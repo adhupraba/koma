@@ -1,0 +1,22 @@
+# ADR-0019: Workspace layout and crate boundaries
+
+- **Status:** Proposed
+- **Date:** 2026-12-01
+- **Proposed by:** Claude · **Approval:** project owner (pending)
+
+## Context
+Owner: "build pieces and integrate them together"; don't over-engineer.
+
+## Decision
+- Cargo workspace with the crates listed in design doc §6.1 plus `xtask`; planned crates (`koma-servers`, `koma-cast`, `koma-sync`) are created only when their phase starts.
+- Dependencies: `koma-core` has no IO and no Koma dependencies; adapters depend on core (+ stated helpers); `koma-library` reaches DB/metadata/sources through core traits; `koma-ui` → core + render; `koma-app` wires everything.
+- `unsafe`: allowed only in `koma-ffmpeg`, `koma-render` (interop module), `koma-audio` (passthrough module), `koma-subs` (libass module), `koma-platform`, and `koma-app`'s GPU-setup module if required. Those crates use `#![deny(unsafe_code)]` with a justified `#[allow(unsafe_code)]` on the specific module; all others `#![forbid(unsafe_code)]`.
+- A trait is introduced only with ≥2 implementations (a needed test fake counts).
+- Each crate has a `README.md`: purpose, public API, invariants, how to test.
+
+## Consequences
+- Pieces can be built and tested independently, then wired in `koma-app`.
+
+## Alternatives considered
+- Single crate: rejected — weak boundaries, slow builds, unsafe not isolatable.
+- Many micro-crates per feature: rejected — over-engineering.

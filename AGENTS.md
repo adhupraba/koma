@@ -1,0 +1,131 @@
+# AGENTS.md — rules for every contributor (human or AI)
+
+Koma is an MIT-licensed, Rust-first desktop video player (Windows, macOS, Linux) with a premium
+media-player look, feel and feature set, defined by the [UI spec](docs/design/ui-spec.md), and its own
+colour scheme and identity. **Read [docs/README.md](docs/README.md) first**, then
+the [owner requirements](docs/requirements/owner-requirements.md), the
+[design doc](docs/superpowers/specs/2026-12-01-koma-design.md) and the [ADR index](docs/adr/README.md).
+Do not read the whole codebase to orient yourself — the docs exist so you don't have to.
+
+## 1. Non-negotiables (owner requirements)
+1. **Quality first:** playback, UI, UX, animations and transitions are the top priority. Never trade them
+   away for convenience.
+2. **Look and feel = the [UI spec](docs/design/ui-spec.md)**, colours = Koma's palette. Never invent behaviour
+   it contradicts. Never name, imitate the branding of, or reuse assets (names, logos, icons, artwork, text)
+   from any other product — in the app, the repository, commit messages or release notes; never commit
+   reference screenshots or third-party artwork. Product references and their analysis live only in the
+   git-ignored `docs/private/` folder.
+3. **Rust-first.** FFI only per [ADR-0002](docs/adr/0002-rust-first-ffi-policy.md), with zero-copy, no
+   per-frame allocation, and `unsafe` only in the crates/modules allowed by [ADR-0019](docs/adr/0019-workspace-and-crate-boundaries.md).
+4. **100% functional coverage** ([ADR-0008](docs/adr/0008-testing-and-coverage.md)): tests first; coverage
+   and mutation gates must pass; exclusions only for logic-free adapters listed in
+   [coverage-exclusions.md](docs/testing/coverage-exclusions.md). Misusing exclusions is a defect.
+5. **Trunk-based on `main`** ([ADR-0011](docs/adr/0011-trunk-based-development.md)): every commit is
+   production-ready — builds, passes `cargo xtask ci`, docs updated.
+6. **Don't over-engineer:** simplest design that meets the quality bar. No trait without ≥2 implementations
+   (a needed test fake counts). No speculative configuration. Complex only where quality demands it.
+7. **Theme tokens only** ([ADR-0007](docs/adr/0007-centralised-theme-tokens.md)): no colour, length or
+   duration literals outside `crates/koma-ui/ui/theme/`.
+8. **MIT-compatible dependencies only** ([ADR-0010](docs/adr/0010-licensing-policy.md)); no GPL/AGPL. Slint is
+   allowed only under its Royalty-free 2.0 licence (explicit exception) — never resolve a `cargo deny` failure
+   by allowing GPL-3.0. Keep `AboutSlint` and third-party notices reachable from a top-level menu.
+9. **No hallucination:** verify facts (APIs, licences, crate features, measurements) before relying on
+   them; mark unverified assumptions **[Verify]** in docs; never present a guess as a fact.
+10. **Privacy:** never put personal data in the repository — e-mail addresses, absolute home paths with user
+   names, the owner's media file names or library contents. Use synthetic examples.
+
+## 2. Workflow for any change
+1. Read the relevant docs/ADRs and the target crate's `README.md`.
+2. If the change alters architecture, a policy, or adds a notable dependency → write/supersede an ADR first.
+3. Write failing tests for the behaviour → implement → refactor.
+4. Run `cargo xtask ci` (fmt, clippy, tests, coverage, mutants on diff, token lint, exclusions check,
+   `cargo deny`, docs check). All must pass. Generated code (Slint output, bindgen) is excluded from coverage
+   by path and listed in the exclusions file.
+5. Update docs in the same commit: crate README, architecture overview, ADR index, roadmap status,
+   glossary terms.
+6. Commit following §6 (crisp Conventional Commits message).
+
+## 3. Rust rules
+- Edition 2024; toolchain pinned in `rust-toolchain.toml`; `Cargo.lock` committed; workspace-level `[lints]`
+  (clippy `all` + selected `pedantic`), warnings are errors. Slint uses a tilde version requirement while its
+  unstable wgpu features are enabled.
+- Enforce in non-test code: `clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::todo`,
+  `clippy::unimplemented`, `clippy::dbg_macro`, `clippy::print_stdout`, `clippy::print_stderr` (deny). Tests may
+  relax these with `clippy.toml` settings where Clippy provides them (e.g. `allow-unwrap-in-tests`,
+  `allow-expect-in-tests` — check the current Clippy docs) or a module-level `#[allow]` on `#[cfg(test)]` modules.
+- Errors: `thiserror` in libraries, `anyhow` only in `koma-app` and `xtask`. No `unwrap`/`expect`/`panic!` in
+  non-test code except documented invariants (`expect("invariant: …")`) reviewed as such.
+- `unsafe`: crates allowed to contain it use `#![deny(unsafe_code)]` and put a justified
+  `#[allow(unsafe_code)]` on the one module that needs it (`forbid` can't be overridden per module); every
+  `unsafe` block has a `// SAFETY:` comment; all other crates use `#![forbid(unsafe_code)]`.
+- Async: never block in async code (use `spawn_blocking`); never block the UI thread (no IO, DB, decode,
+  network, heavy computation).
+- Hot paths (decode, render, audio callback): no allocation per frame/buffer, no locks in the audio
+  callback (lock-free SPSC), no logging per frame above `trace`.
+- Public items documented (`missing_docs` for library crates); examples in docs compile.
+- Prefer std and small, well-maintained crates; new dependency → check licence (`cargo deny`), maintenance,
+  pure-Rust alternatives; notable ones get an ADR.
+- Logging via `tracing`; no `println!` in library code.
+
+## 4. UI rules
+- Screens/components in `.slint`; state in Rust view-models (unit-tested); Slint components tested with the
+  headless testing backend.
+- Every interactive element: focusable in the focus engine, visible focus ring, accessible label, reachable
+  by keyboard/gamepad ([ADR-0013](docs/adr/0013-input-model-and-focus.md)).
+- Motion uses `Motion` tokens ([ADR-0016](docs/adr/0016-motion-system.md)); respect reduced-motion.
+- Lists/grids are virtualised; artwork is loaded asynchronously with placeholder + crossfade.
+- User-visible strings go through Fluent (`.ftl`) keys.
+- Screens not captured in the reference (app Settings, "Get More…" results, list view, Up Next, full HUD)
+  are Koma-original designs in the same visual language — document them in `docs/design/`.
+
+## 5. Spikes
+Throwaway experiments live in the git-ignored `spikes/` folder (excluded in the root `Cargo.toml`), outside
+the workspace and the gates, and are never committed ([ADR-0022](docs/adr/0022-spikes-outside-the-gated-workspace.md)). Record every spike's
+question, setup, measurements and outcome in an ADR. Rewrite production code test-first; never copy spike
+code in wholesale.
+
+## 6. Commit messages (mandatory)
+Every commit message must be **crisp and concise**. Follow these rules exactly:
+1. **Subject line:** Conventional Commits `type(scope): summary` — imperative mood, lowercase, no trailing
+   period, **≤ 50 characters** (hard limit 72). Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`,
+   `ci`, `chore`.
+2. **Body (optional):** a blank line, then **at most 5 bullets** (4 is usually enough). Each bullet is one short
+   line (≤ 72 characters) saying what changed and, only when not obvious, why.
+3. **Plain words only:** no verbose jargon, buzzwords, marketing, filler ("this commit", "various
+   improvements"), line-by-line restatement of the diff, file lists or emojis. Never write e-mail addresses
+   or other personal data in a commit message (author metadata is set by git config).
+4. **Trailers** (e.g. `Co-Authored-By:`) go last, after a blank line, and do not count as bullets.
+5. If the change can't be described in a short subject plus ≤ 5 bullets, the commit is too big — split it.
+
+Good:
+```
+feat(player): add accurate seek on scrub release
+
+- decode and drop frames until the target pts
+- keep keyframe seek while dragging
+- cover both paths with state-machine tests
+```
+Bad: `feat: implemented comprehensive enhancements to the playback subsystem leveraging a robust…`
+
+## 7. Never
+- Commit secrets/API keys, `.env`, reference screenshots, third-party artwork, personal data, or media files
+  that are not redistributable.
+- Add GPL/AGPL code or FFmpeg `--enable-gpl`/`--enable-nonfree`.
+- Use `#[allow(...)]` without a comment justifying it.
+- Skip or weaken a gate to make a commit pass.
+- Use a local image file as artwork unless it has a recognised artwork name (see design doc §8.4).
+- Add telemetry ([ADR-0018](docs/adr/0018-no-telemetry.md)).
+
+## 8. Knowledge capture
+- Decisions → ADR (`docs/adr/`, lifecycle in ADR-0001): Proposed ADRs may be edited; Accepted ADRs are only
+  superseded by new ones.
+- Design specs → `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`; plans → `docs/superpowers/plans/`.
+- Every crate: `README.md` with purpose, public API, invariants, how to test.
+- Facts learned the hard way (driver quirks, API gotchas) → the relevant crate README or design doc
+  section, with date and source.
+
+## 9. Reference material (local only)
+Reference captures live outside the repository; their locations and analysis are in the git-ignored
+`docs/private/` folder on the owner's machines.
+Analyse large videos token-efficiently: decode to small frames locally (e.g. GStreamer), detect motion,
+inspect contact sheets — never load raw media into an AI context.

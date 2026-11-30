@@ -1,0 +1,28 @@
+/target
+**/*.rs.bk
+.env
+.env.*
+!.env.example
+*.local
+*.local.md
+# private notes: third-party product references, local paths, personal data
+/docs/private/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
+/.idea
+/.vscode
+# throwaway spike code (ADR-0022)
+/spikes/
+# never commit reference material or media
+Screenshot*.png
+Screen Recording*
+*.mkv
+*.mp4
+*.m4v
+*.mov
+*.avi
+*.webm
+*.ts
+*.m2ts
+*.iso

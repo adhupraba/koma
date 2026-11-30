@@ -1,0 +1,26 @@
+# Sample media
+
+## Owner's local files (not committed; location in `docs/private/`)
+Inspected 2026-12-01 by file listing only (streams not yet probed; the owner reports embedded subtitles).
+Real file names are kept out of the repository; a local, git-ignored listing may live in
+`docs/testing/sample-media.local.md`. The set has this shape (names below are synthetic):
+
+| Folder pattern | Main file pattern | Sidecars |
+|---|---|---|
+| `Title A (2026) [1080p] [BluRay] [5.1] [GROUP]` | `Title.A.2026.1080p.BluRay.x264.AAC5.1-[GROUP].mp4` (≈ 2 GB, H.264 8-bit, AAC 5.1) | none |
+| `Title B (2026) [1080p] [WEBRip] [x265] [10bit] [GROUP - GROUP2]` | `Title.B.2026.1080p.WEBRip.x265.10bit.AAC-[GROUP - GROUP2].mp4` (HEVC 10-bit, AAC) | `<video name>.srt`; `Subs/<Language>.<lang>.srt` for nine languages (e.g. `English.eng.srt`, `French.fre.srt`, `Malayalam.mal.srt`) |
+| `Title C (2026) [1080p] [WEBRip] [x265] [10bit] [5.1] [GROUP - GROUP2]` | `Title.C.2026.1080p.WEBRip.x265.10bit.AAC5.1-[GROUP - GROUP2].mp4` (HEVC 10-bit, AAC 5.1) | `<video name>.srt`; `Subs/English.srt`, `Subs/Forced.eng.srt`, `Subs/SDH.eng.HI.srt`, `Subs/SDH.ger.HI.srt`, `Subs/SDH.ita.HI.srt`, `Subs/gre.srt`, `Subs/spa.srt` |
+| `<Series> 1080p Dual Audio BDRip x265-GROUP` with season folders `<Series> S01 1080p Dual Audio BDRip 10 bits DD x265-GROUP` and `… S02 … 10 bits DD+ …` | `S01E01-<Title> [CRC32].mkv`, `S02E02-<Title>, <Title> 2 [CRC32].mkv` — 4 episodes, ≈ 300–430 MB each (codecs per names: HEVC 10-bit, AC-3 / E-AC-3, dual audio; not probed) | none seen |
+
+Two of the movie folders also contain a release-group text file and a promotional JPG that the scanner must
+**ignore** and never use as artwork.
+
+Coverage these give: H.264 8-bit, HEVC 10-bit, AAC 2.0/5.1, AC-3/E-AC-3 and dual audio (per names), MP4 and
+MKV containers, TV season/episode folder layouts with CRC tags, sidecar language/forced/SDH naming, junk-file
+filtering, release-group filename noise.
+
+## Gaps to fill with public samples (owner: "collect public samples")
+HDR10, HLG, Dolby Vision (profiles 5, 7, 8), HDR10+, AV1, VP9, VC-1, MPEG-2, MKV with ASS + embedded
+fonts, PGS, VobSub, DVB subtitles, TrueHD/Atmos, DTS/DTS-HD MA, E-AC-3 (Atmos), FLAC/Opus multichannel,
+interlaced content, variable frame rate, very high bitrate 4K. Record sources and licences here when added;
+commit only redistributable files (prefer download scripts with checksums).
