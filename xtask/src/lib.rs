@@ -7,6 +7,7 @@ pub mod exclusions;
 pub mod gates;
 pub mod real_system;
 pub mod system;
+pub mod tokens;
 
 #[cfg(test)]
 mod fake_system;
@@ -33,6 +34,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::CheckExclusions => {
             exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
         }
+        cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => gates::mutants_full(sys, out),
     };
     match result {
@@ -89,6 +91,15 @@ mod tests {
         let code = run(&args(&["ci"]), &mut sys, &mut out);
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(sys.commands, vec!["cargo fmt --all --check"]);
+    }
+
+    #[test]
+    fn run_dispatches_lint_tokens() {
+        let mut sys = FakeSystem::default().with_capture(LS_FILES, "README.md\n");
+        assert_eq!(
+            run(&args(&["lint-tokens"]), &mut sys, &mut Vec::new()),
+            ExitCode::SUCCESS
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use crate::exclusions::{self, Exclusion, coverage_regex};
 use crate::system::{System, stdout_of};
+use crate::tokens;
 use anyhow::Context;
 use std::io::Write;
 use std::time::Duration;
@@ -13,7 +14,10 @@ pub const MUTATION_BUDGET: Duration = Duration::from_mins(10);
 /// Where the diff for `cargo mutants --in-diff` is written.
 pub const DIFF_PATH: &str = "target/xtask/mutants.diff";
 
+type Check = fn(&mut dyn System, &mut dyn Write) -> anyhow::Result<bool>;
+
 enum Gate {
+    Check(Check),
     Cargo(Vec<String>),
     Exclusions,
     Coverage,
@@ -47,6 +51,7 @@ pub fn ci(sys: &mut dyn System, out: &mut dyn Write, base: &str) -> anyhow::Resu
             ])),
         ),
         ("check-exclusions", Gate::Exclusions),
+        ("lint-tokens", Gate::Check(tokens::check)),
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
         (
@@ -58,6 +63,7 @@ pub fn ci(sys: &mut dyn System, out: &mut dyn Write, base: &str) -> anyhow::Resu
     for (name, gate) in gates {
         let verdict = match gate {
             Gate::Cargo(args) => cargo(sys, &args)?,
+            Gate::Check(check) => passed_if(check(sys, out)?, None),
             Gate::Exclusions => match exclusions::check(sys, out)? {
                 Some(checked) => {
                     exclusions = checked;
@@ -263,6 +269,7 @@ mod tests {
                 "cargo fmt --all --check",
                 "cargo clippy --workspace --all-targets --locked -- -D warnings",
                 LS_FILES,
+                LS_FILES,
                 "cargo deny check",
                 r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$",
                 "cargo test --workspace --doc --locked",
@@ -274,9 +281,33 @@ mod tests {
         assert_eq!(sys.read_to_string(DIFF_PATH).unwrap(), RUST_DIFF);
         assert_eq!(
             output(out),
-            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] deny (0.0 s)\n\
+            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] deny (0.0 s)\n\
              [ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
         );
+    }
+
+    #[test]
+    fn ci_runs_lint_tokens_after_exclusions() {
+        let mut out = Vec::new();
+        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        assert!(output(out).contains("[ok] check-exclusions\n[ok] lint-tokens\n"));
+    }
+
+    #[test]
+    fn failing_lint_tokens_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF)
+            .with_capture(LS_FILES, "a.rs\nb.slint\n")
+            .with_file("b.slint", "w: 4px;");
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("[FAILED] lint-tokens\n"));
+    }
+
+    #[test]
+    fn lint_tokens_error_is_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nunreadable.slint\n");
+        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        assert_eq!(error.to_string(), "cannot read unreadable.slint");
     }
 
     #[test]

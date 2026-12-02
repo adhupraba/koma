@@ -8,6 +8,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 |---|---|
 | `ci [--base <rev>]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 10 minutes |
 | `mutants-full` | Mutation testing of the whole workspace, no time budget (weekly schedule) |
+| `lint-tokens` | No colour (`#rgb`, `rgb(`, `hsv(`, `Colors.x`), length (`px`, `phx`, `pt`, `in`, `mm`, `cm`, `rem`) or duration (`ms`, `s`) literal other than zero in `.slint` files outside `crates/koma-ui/ui/theme/` ([ADR-0007](../docs/adr/0007-centralised-theme-tokens.md)); comments and strings are ignored, `%`, `deg` and plain numbers are allowed |
 | `check-exclusions` | Every row of [coverage-exclusions.md](../docs/testing/coverage-exclusions.md) has a path in backticks, a reason and a date, appears once, and matches a file |
 
 ## Public API
@@ -15,6 +16,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `System` — the boundary to the machine (`run`, `capture`, `read_to_string`, `write`); `RealSystem` is the real one, a scripted
   fake lives in the tests. Helpers `system::stdout_of` and `system::list_files` hold the decisions about exit status.
 - `exclusions::{parse_table, load, validate, coverage_regex, check}`.
+- `tokens::{lint_source, is_theme_file, check}`, `LiteralKind`, `Violation`.
 - `gates::{ci, mutants_full, coverage_args, mutants_args, touches_rust, check_budget}`, `MUTATION_BUDGET` (600 s).
 
 ## Invariants
@@ -22,6 +24,8 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   only excluded files.
 - Output goes to the `out` writer; write errors to the terminal are ignored. One line per gate:
   `[ok] name (1.2 s)`, `[FAILED] name[: reason]` or `[skipped] name: reason` (ASCII, for Windows consoles).
+- A number with a unit directly after a letter, digit, `_` or `-` is part of a Slint identifier (`item-16px`), not a
+  literal.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - The coverage regex uses syntax valid both for the `regex` crate and for LLVM's POSIX-style engine, which
   `llvm-cov` applies to `--ignore-filename-regex` (found 2026-12-03: a `(?:` group silently matched nothing).

@@ -10,6 +10,8 @@ pub enum Command {
     },
     /// Validates `docs/testing/coverage-exclusions.md`.
     CheckExclusions,
+    /// Lints `.slint` files for literals that must be theme tokens.
+    LintTokens,
     /// Runs mutation testing on the whole workspace, without the time budget.
     MutantsFull,
 }
@@ -20,6 +22,7 @@ pub const USAGE: &str = "usage: cargo xtask <command>
 commands:
   ci [--base <rev>]  run every gate; mutants test the diff against <rev> (default HEAD)
   check-exclusions   validate docs/testing/coverage-exclusions.md
+  lint-tokens        reject colour, length and duration literals outside the theme
   mutants-full       mutation-test the whole workspace";
 
 /// Parses the arguments that follow the program name.
@@ -40,6 +43,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             base: (*base).to_owned(),
         }),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
+        ["lint-tokens"] => Ok(Command::LintTokens),
         ["mutants-full"] => Ok(Command::MutantsFull),
         _ => Err(USAGE.to_owned()),
     }
@@ -84,6 +88,11 @@ mod tests {
     #[test]
     fn ci_base_without_value_is_usage_error() {
         assert!(parse(&args(&["ci", "--base"])).is_err());
+    }
+
+    #[test]
+    fn parses_lint_tokens() {
+        assert_eq!(parse(&args(&["lint-tokens"])), Ok(Command::LintTokens));
     }
 
     #[test]
