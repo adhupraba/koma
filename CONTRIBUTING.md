@@ -1,7 +1,7 @@
 # Contributing to Koma
 
-Thank you for your interest. Koma is in its **design phase**: there is no application code yet, and the first
-code lands as phase 1 of the [roadmap](docs/roadmap.md).
+Thank you for your interest. Koma is at the start of phase 1 of the [roadmap](docs/roadmap.md): the workspace and
+its gates exist, and the application crates follow.
 
 ## Read first
 - [AGENTS.md](AGENTS.md) is the rulebook for every contributor, human or AI: non-negotiables, workflow, Rust and UI
@@ -15,8 +15,9 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 [ADR-0010](docs/adr/0010-licensing-policy.md).
 
 ## Development setup
-- Rust: install `rustup`; the toolchain will be pinned in `rust-toolchain.toml` (created with the workspace), and
-  `rustup` installs that version automatically.
+- Rust: install `rustup`; `rust-toolchain.toml` pins the toolchain and `rustup` installs it automatically.
+- Gate tools: `cargo install --locked cargo-llvm-cov cargo-mutants cargo-deny` (CI pins the versions in
+  `.github/workflows/ci.yml`).
 - FFmpeg development libraries per OS and other native dependencies: documented in the `koma-ffmpeg` README when
   that crate exists ([ADR-0032](docs/adr/0032-ffmpeg-build-and-shipping.md)).
 - API keys for local builds: copy `.env.example` to `.env` and fill in your own keys; never commit them

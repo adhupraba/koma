@@ -22,7 +22,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 | Unit tests | `cargo test --workspace` (or `cargo nextest`) | all pass |
 | Coverage | `cargo llvm-cov` | 100% lines and regions of the code compiled on each OS, excluding only listed files |
 | Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**); full run scheduled | 0 missed mutants (timeouts investigated) |
-| Exclusions | `cargo xtask check-exclusions` | exclusion regex ≡ [coverage-exclusions.md](coverage-exclusions.md) |
+| Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
 | Tokens | `cargo xtask lint-tokens` | no colour/length/duration literals outside `ui/theme/` |
 | Licenses/advisories | `cargo deny check` | pass ([ADR-0010](../adr/0010-licensing-policy.md)) |
 | Docs | `cargo xtask check-docs` | every crate has README; ADR index up to date; links resolve |
