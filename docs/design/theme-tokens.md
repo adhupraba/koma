@@ -1,171 +1,220 @@
-# Theme tokens (design system)
+# Theme tokens (Marquee)
 
-> Catalogue of Koma's design tokens. Implementation: Slint globals in `crates/koma-ui/ui/theme/`
-> ([ADR-0007](../adr/0007-centralised-theme-tokens.md)). Components may use **only** these tokens
-> (enforced by `cargo xtask lint-tokens`). Values marked **measured** come from the
-> [UI spec](ui-spec.md); **provisional** values are Koma's choice where the spec has no measurement and
-> may be tuned during UI work.
->
-> Units: Slint logical px (= macOS points). Visual mockups: [mockups/](mockups/README.md).
+> Catalogue of Koma's design tokens for the **Marquee** design ([ADR-0024](../adr/0024-marquee-visual-design.md)).
+> Implementation: Slint globals in `crates/koma-ui/ui/theme/` ([ADR-0007](../adr/0007-centralised-theme-tokens.md)):
+> `Palette`, `Type`, `Space`, `Size`, `Radius`, `Elevation`, `Motion`, `Icons`. Components use **only** these
+> tokens (enforced by `cargo xtask lint-tokens`). The [mock-up](mockup/README.md) uses the same values; its CSS
+> variable is given where one exists. Units: Slint logical px.
 
-## 1. Palette — default scheme "Koma Aqua"
+## 1. Palette
 
-Neutral dark greys with one accent: slightly cool neutrals and an
-aqua accent instead of orange. **Swap the scheme by editing `palette.slint` only.**
+A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type and one brass accent.
 
-| Token | Koma Aqua | Use |
-|---|---|---|
-| `bg-canvas` | #1B1C1E | page background |
-| `bg-sidebar` | #242528 | sidebar (with content tint, see materials) |
-| `surface-tile` | #232427 | folder tiles, artwork placeholders |
-| `surface-field` | #303135 | search field, inputs |
-| `surface-row` | #313236 | list rows in sheets/settings |
-| `surface-selected` | #45464B | selected sidebar item, selected row |
-| `surface-capsule` | #2A2B2E | toolbar capsule, top-bar buttons |
-| `surface-button` | #333438 | circular action buttons |
-| `surface-sheet` | #1E1F22 | modal sheet main pane |
-| `surface-sheet-aside` | #26272A | modal sheet side pane |
-| `border-subtle` | #FFFFFF @ 10% | field outlines, separators |
-| `text-primary` | #E1E2E4 | titles, labels |
-| `text-secondary` | #9A9BA0 | subtitles, meta, section captions |
-| `text-tertiary` | #6E6F74 | disabled / decorative only |
-| `text-on-selected-secondary` | `text-primary` @ 75% | secondary text on `surface-selected` rows |
-| `accent` | **#33D1BE** | icons, links ("See All"), progress, unwatched triangle, focus ring, checkmarks, section headers in settings |
-| `accent-pressed` | #27A898 | pressed/hover-darkened accent fills |
-| `on-accent` | #0A1A18 | text/icons on accent fills (white fails contrast on aqua) |
-| `positive` | #3DDC84 | add/enable |
-| `negative` | #FF5A5F | remove/destructive |
-
-Alternative accents shown in the mockups to prove swap-ability (not defaults):
-| Scheme | `accent` | `accent-pressed` | `on-accent` |
+| Token | Value | Mock-up CSS | Use |
 |---|---|---|---|
-| Iris | #9D8CFF | #7F6CF0 | #14121F |
-| Ember | #FF6B57 | #E2523F | #14121F |
-White text fails contrast on all three accents, so `on-accent` is always dark.
+| `house` | #1A0F14 | `--house` | window and page background (Koma's own colour) |
+| `room` | runtime, see §2 | `--room` | page colour taken from artwork; equals `house` when "App colour" is chosen |
+| `velvet` | #2A1820 | `--velvet` | sheets, tiles, artwork placeholders |
+| `velvet-raised` | #3A2230 | `--velvet-2` | top of tile gradients, raised surfaces |
+| `velvet-high` | #4A2C3C | `--velvet-3` | cast placeholder faces |
+| `surface-control` | `ivory` @ 6% | — | fields, chips, segmented controls, select buttons, ghost buttons (8%) |
+| `surface-hover` | `ivory` @ 5–14% | — | hover fills on rows, icon buttons and menu items |
+| `line` | `ivory` @ 12% | `--line` | hairline borders and separators |
+| `line-strong` | `ivory` @ 22% | `--line-2` | stronger outlines, scrub rail base |
+| `text-primary` | #F4E9D8 (ivory) | `--ivory` | titles, labels |
+| `text-body` | #E8DCCB | `--ivory-2` | descriptions and long text |
+| `text-secondary` | #B9A796 (dust) | `--dust` | meta, subtitles, captions |
+| `text-tertiary` | #8E7D70 | `--dust-2` | placeholders, decorative only |
+| `accent` | #E8B04B (brass) | `--brass` | primary buttons, links, lit bulbs, focus ring, checkmarks, selected states |
+| `accent-hover` | #F0BE60 | — | hovered accent fills |
+| `accent-deep` | #B9852C | `--brass-deep` | pressed accent, accent on light areas |
+| `on-accent` | #2A1408 (ink) | `--ink` | text and icons on accent fills |
+| `bulb-off` | `accent` @ 18% | `--bulb-off` | unlit bulbs |
+| `positive` | #86BE84 | `--go` | add buttons (Edit Home) |
+| `negative` | #E2705F | `--stop` | remove, destructive actions, close caption hover |
 
-### Gradients and washes
+## 2. Page colour from artwork (`room`)
+
+When Settings → Appearance → Page colour is **From artwork** (the default), the top of Home and of detail
+pages takes its colour from the featured or opened title:
+
+- `room` = artwork mid colour `.mix(house, 0.4)` → 40% artwork, 60% house, mixed in sRGB (Slint `Color.mix`).
+  The artwork colour is chosen once, when the artwork is imported, and stored with the item.
+- A wash fills the top of the page with `room` and fades to `house` over 1700 px; it scrolls with the page.
+  Hero and backdrop shades fade into `room`, so artwork edges never show.
+- Changing title animates `room` with `motion-room`. Grids, Files, Library, Search and Settings use `house`.
+- The animation lives on a colour property of the page component: a Slint global cannot hold animations, so
+  `Palette.room` only holds the target value.
+
+## 3. Materials, shades and scrims
+
 | Token | Value | Use |
 |---|---|---|
-| `tile-library` | #12C2B0 → #1E7BD8 | Favourites: Library |
-| `tile-films` | #6B5BFF → #A35BFF | Favourites: Films |
-| `tile-tv` | #FF5F8F → #FF8A5B | Favourites: TV Shows |
-| `tile-other` | #7ED957 → #2FBF71 | Favourites: Other |
-| `tile-folder` | #FFC43D → #FF8F3D | Favourites: folders |
-| `genre-wash-1` | #6E3CDC @ 75% → #FF6E50 @ 65% | genre tiles (wash over backdrop) |
-| `genre-wash-2` | #285ABE @ 75% → #2878D2 @ 60% | genre tiles |
-| `genre-wash-3` | #149696 @ 70% → #50BE46 @ 65% | genre tiles |
-| `genre-wash-4…6` | crimson, amber, indigo variants (values set in the UI phase) | genre tiles |
+| `glass` | #2A1820 @ 62% + `backdrop-blur: 24px` + 1 px `line` | menus, toasts, tooltips, player chips, chapters panel, Up next, stats |
+| `glass-strong` | #22131A @ 82% + `backdrop-blur: 24px` | sheets over the player, tooltips |
+| `glass-bar` | `house` @ 70% + `backdrop-blur: 20px` + bottom `line` | top bar once the page scrolls under it |
+| `scrim-modal` | #0C0609 @ 62% | behind sheets |
+| `shade-hero` | `room` 100% → 0% left to right (0–82%), plus 22–64% and bottom 0–40% | hero artwork into the page |
+| `shade-backdrop` | `room` left 0–55% and bottom 0–60% over the backdrop at 50% opacity | detail pages |
+| `shade-player-bottom` | #0A0508 @ 88% → 0% over the bottom 34% | player controls |
+| `shade-player-top` | #0A0508 @ 70% → 0% over the top 18% | player title |
+| `wash-genre` | `house` @ 62% over the genre backdrop | genre signs |
+| `focus-ring` | `accent`, 2 px, 3 px offset | keyboard and gamepad focus |
 
-### Materials and scrims
-| Token | Value | Use |
-|---|---|---|
-| `scrim-modal` | #000000 @ 55% | behind sheets |
-| `scrim-hero` | `bg-canvas` 0% → 100% (bottom 45% of backdrop) | detail hero fade |
-| `material-osd` | #1E1F22 @ 72% + 24 px blur of the video layer (Koma wgpu pass) | player bar, Close pill, HUD |
-| `material-sheet` | #1E1F22 @ 96% (no blur — Slint cannot blur UI content) | menus and sheets over the UI |
-| `sidebar-tint` | dominant artwork colour @ ≤ 8%, radial from bottom-left | content-tinted sidebar |
-| `focus-ring` | `accent`, 2 px, 3 px offset | keyboard/gamepad focus |
-| `menu-highlight` | `accent` fill, `on-accent` text | hovered/focused menu item |
+Backdrop blur is drawn by Slint's Skia renderer (FemtoVG implements it too; the software renderer does not). Over
+the video, the glass materials are fake glass: a blurred 48 × 24 copy of the current frame stands in for the
+backdrop, while tint, hairline and radius stay as listed ([ADR-0025](../adr/0025-video-and-ui-composition.md)).
+Rules for blur with opacity and transforms: [slint-mapping.md](slint-mapping.md).
 
-### Contrast (WCAG 2.x, computed)
+## 4. Contrast (WCAG 2.x, computed 2026-12-01)
+
 | Pair | Ratio | Level |
 |---|---|---|
-| `text-primary` on `bg-canvas` | 13.16:1 | AAA |
-| `text-primary` on `bg-sidebar` | 11.82:1 | AAA |
-| `text-primary` on `surface-row` | 9.88:1 | AAA |
-| `text-primary` on `surface-selected` | 7.26:1 | AAA |
-| `text-secondary` on `bg-canvas` | 6.15:1 | AA |
-| `text-secondary` on `bg-sidebar` | 5.52:1 | AA |
-| `text-secondary` on `surface-row` | 4.62:1 | AA |
-| `text-tertiary` on `bg-canvas` | 3.4:1 | AA large text / non-text only |
-| `accent` on `bg-canvas` | 8.94:1 | AAA |
-| `accent` on `bg-sidebar` | 8.03:1 | AAA |
-| `accent` on `surface-field` | 6.81:1 | AA |
-| `accent` on `surface-row` | 6.71:1 | AA |
-| `accent` on `surface-tile` | 8.13:1 | AAA |
-| `on-accent` on `accent` | 9.37:1 | AAA |
-| `on-accent` on `accent-pressed` | 6.08:1 | AA |
-| `positive` on `surface-row` | 7.18:1 | AAA |
-| `negative` on `surface-row` | 4.19:1 | AA large text / non-text only |
-| `text-secondary` on `surface-selected` | 3.39:1 | AA large text / non-text only |
+| `text-primary` on `house` | 15.59:1 | AAA |
+| `text-primary` on `velvet` | 14.00:1 | AAA |
+| `text-primary` on `velvet-raised` | 12.05:1 | AAA |
+| `text-body` on `house` | 13.84:1 | AAA |
+| `text-secondary` on `house` | 8.05:1 | AAA |
+| `text-secondary` on `velvet` | 7.22:1 | AAA |
+| `text-secondary` on `velvet-raised` | 6.22:1 | AA |
+| `text-secondary` on `surface-control` (over `velvet`) | 6.22:1 | AA |
+| `text-tertiary` on `house` | 4.74:1 | AA |
+| `accent` on `house` | 9.57:1 | AAA |
+| `accent` on `velvet` | 8.59:1 | AAA |
+| `on-accent` on `accent` | 8.94:1 | AAA |
+| `on-accent` on `accent-hover` | 10.18:1 | AAA |
+| `positive` on `velvet` | 7.77:1 | AAA |
+| `negative` on `velvet` | 5.37:1 | AA |
+| `text-primary` on `glass` (over `house`) | 14.64:1 | AAA |
 
-`negative` is used for icons/fills (non-text needs ≥ 3:1). `text-tertiary` is never used for essential text.
-On `surface-selected` rows, secondary text uses `text-on-selected-secondary` = `text-primary` @ 75% opacity
-(composited #BABBBE, 4.9:1, AA) instead of `text-secondary` (3.39:1 fails AA).
+`room` is at most 40% artwork colour over `house`, so text on it stays dark-background text; artwork
+colours are clamped in lightness at import if needed **[Verify]** with real posters.
 
-## 2. Typography — Inter (OFL-1.1)
-Sizes follow the UI spec's measured cap heights (Inter cap height = 0.727 em, so size = cap height /
-0.727). Only cap heights were measured; **weights are estimated by eye**.
+## 5. Typography
 
-| Token | Size / weight | Source |
+Two families, both SIL Open Font License 1.1 (Google Fonts metadata, checked 2026-12-01), bundled:
+**Big Shoulders Display** (condensed display face: titles, headings, numbers) and **Instrument Sans** (UI and
+text). Line heights are Slint `line-height-factor` values, relative to the font's natural line height
+(Big Shoulders Display ≈ 1.19 em, Instrument Sans ≈ 1.22 em, measured in Chrome; **[Verify]** in Slint).
+
+| Token | Family, weight | Size | Line-height factor | Notes |
+|---|---|---|---|---|
+| `type-hero-title` | Display 900 | clamp(84, 8.6% of window width, 132) | 0.71 | upper case, −0.005 em |
+| `type-detail-title` | Display 900 | 104 (84 below 1240 px or for shows) | 0.71 | upper case |
+| `type-page-title` | Display 900 | 96 (80 for folders, 64 for Settings) | 0.71 | upper case |
+| `type-board-title` | Display 900 | 76 | 0.75 | upper case, 0.04 em |
+| `type-pause-title` | Display 900 | 72 | 0.71 | upper case |
+| `type-poster-title` | Display 900 | 46 | 0.73 | upper case, on the one-sheet poster |
+| `type-genre` | Display 900 | 44 | 1 | upper case, 0.06 em |
+| `type-stat` | Display 900 | 64 | 1 | Library counts, in `accent` |
+| `type-mark` | Display 900 | 30 | 1 | "KOMA", 0.04 em |
+| `type-search` | Display 700 | 64 | 1 | search field, upper case, 0.02 em |
+| `type-pane-title` | Display 700 | 36 | 1 | Settings pane titles |
+| `type-sheet-title` | Display 700 | 32 (26 in side panes) | 1 | sheet titles |
+| `type-section` | Display 700 | 30 | 1 | row headings, player title (upper case, 0.02 em) |
+| `type-score` | Display 700 | 22 | 1 | rating numbers |
+| `type-billing` | Display 300 / 700 | 19 | 1 | billing block, upper case, 0.06 em |
+| `type-body-lg` | Sans 400 | 17 | 1.27 | hero description |
+| `type-body` | Sans 400 | 16 | 1.27 | overviews, sheet text |
+| `type-tagline` | Sans 400 italic | 19 | 1.15 | detail tagline |
+| `type-button` | Sans 600 | 16 (14 small) | 1 | buttons |
+| `type-nav` | Sans 500 | 15 | 1 | tabs, settings categories, list labels |
+| `type-meta` | Sans 500 | 15 | 1 | facts row |
+| `type-card-title` | Sans 600 | 15 | 1 | card titles |
+| `type-menu` | Sans 500 | 14.5 | 1 | menu items |
+| `type-card-subtitle` | Sans 400 | 13 | 1 | card subtitles, hints |
+| `type-label` | Sans 500 | 13 | 1 | field labels, spec labels (12.5) |
+| `type-badge` | Sans 500 | 12 | 1 | certificate and picture badges |
+| `type-subtitle` | Sans 500 | 24 / 32 / 42 | 1 | player subtitles (Small/Medium/Large), white or yellow, 5 px outside stroke |
+
+## 6. Space and size
+
+| Token | Value | Use |
 |---|---|---|
-| `type-page-title` | 15 / SemiBold | measured |
-| `type-nav-item` | 15 / Medium | measured |
-| `type-section-heading` | 21 / Bold | measured |
-| `type-link` | 14 / Medium | measured |
-| `type-card-title` | 13 / SemiBold | measured |
-| `type-card-subtitle` | 11 / Regular | measured |
-| `type-subsection` | 15 / SemiBold | estimated ("Cast and Crew", "Season 1") |
-| `type-detail-heading` | 22 / Bold | provisional |
-| `type-meta` | 14 / Regular | provisional |
-| `type-body` | 14 / Regular, line-height 1.4 | provisional |
-| `type-button` | 15 / SemiBold | provisional |
-| `type-hud` | 13 / Regular, tabular figures | provisional |
-| `type-empty-title` | 34 / Bold | provisional |
+| `page-inset` | 48 | left/right page margin |
+| `topbar-height` | 68 | top bar |
+| `row-gap` | 52 | between rows (first row overlaps the hero by 36) |
+| `shelf-gap` | 22 | between cards in a row |
+| `grid-gap` | 30 × 24 | rows × columns in library grids |
+| `hero-height` | clamp(600, 80% of window height, 820) | Home hero |
+| `still` | 320 × 180 | Continue watching |
+| `poster-shelf` | 150 × 225 | posters in rows |
+| `poster-grid` | 168 × 252 | posters in grids |
+| `shelf-tile` | 172 × 91 | Favourites tiles |
+| `genre-sign` | 330 × 130 | genre signs |
+| `episode-card` | 240 × 135 | episodes |
+| `cast-face` | 72 | cast and crew circle |
+| `source-tile` | 250 × 120 | Files sources |
+| `folder-tile` | 168 × 110 | folders on folder pages (same column width as `poster-grid`) |
+| `one-sheet-poster` | 380 × 570 (300 × 450 below 1240 px) | detail poster |
+| `button` | 48 high (38 small) | pill buttons |
+| `round-button` | 48 | detail actions |
+| `icon-button` | 40 | top bar and player top bar |
+| `player-inset` | 40 | player margins |
+| `play-button` | 64 | player play/pause |
+| `chapters-panel` | 380 wide | player chapters |
+| `scrub-preview` | 256 × 128 | scrub thumbnail |
+| `menu-width` | 240–340 | popups |
+| `window-min` | 960 × 600 | ADR-0020 |
+| `caption-button` | 46 × 68 | Windows window buttons (hover `surface-hover`; close hover `negative`) |
+| `caption-round` | 24, gap 10, right inset 16 | Linux window buttons (`ivory` @ 10%, hover 20%; close hover `negative`) |
+| `mac-buttons-inset` | 100 | top bar left inset on macOS, clearing the system buttons (a constant: Slint reports no safe-area insets on macOS) |
 
-## 3. Space and size
-| Token | Value | Source |
+## 7. Radius and elevation
+
+| Token | Value | Use |
 |---|---|---|
-| `sidebar-width` | 250 | measured |
-| `topbar-height` | 52 | measured (approx.) |
-| `page-inset` | 36 | measured (home) |
-| `detail-inset` | 32 | measured (detail) |
-| `gap-shelf` | 24 | measured |
-| `gap-grid` | 21 | measured (approx.) |
-| `gap-compact` | 16 | measured (cast, episodes) |
-| `hero-card` | 331.5 x 186.5 | measured |
-| `fav-tile` | 172 x 91 | measured |
-| `poster-shelf` | 105 x 157.5 | measured |
-| `poster-grid` | 146 x 219 | measured |
-| `cast-photo` | 64 x 64 | measured |
-| `episode-card` | 160 x 90 | measured |
-| `genre-tile` | 331.5 x ≈ 129.5 | estimated from screenshot coordinates |
-| `button-circle` | 36 (top bar), 44 (detail actions, provisional) | measured / provisional |
-| `play-pill` | ≈ 259 x 43 | estimated from screenshot coordinates |
-| `space-1…8` | 4, 8, 12, 16, 20, 24, 32, 40 | provisional scale |
+| `radius-print` | 4 | artwork, tiles, genre signs (printed one-sheets have near-square corners) |
+| `radius-badge` | 3 | badges |
+| `radius-field` | 10 | fields, list rows |
+| `radius-panel` | 14 | menus, source tiles, setting groups, stats |
+| `radius-sheet` | 18 | sheets |
+| `radius-pill` | height / 2 | buttons, chips, segmented controls, toasts |
+| `shadow-poster` | 0 30 60 #000 @ 45% | one-sheet poster, empty-state board |
+| `shadow-sheet` | 0 40 100 #000 @ 55% | sheets |
+| `shadow-menu` | 0 18 40 #000 @ 45% | menus |
+| `glow-bulb` | 0 0 6–10 `accent` | lit bulbs, active tab dot |
 
-## 4. Radius and elevation
-| Token | Value | Source |
+## 8. Motion
+
+Durations and easings are Slint names ([ADR-0016](../adr/0016-motion-system.md)). Reduced motion (the OS setting or
+Settings → Appearance → Motion) turns **every** animation off: all motion tokens become 0, so changes are instant,
+looping animations are static and the hero does not rotate. This follows Slint, which switches every animation
+off when Windows asks for reduced motion **[Call]**.
+
+| Token | Value | Reduced | Use |
+|---|---|---|---|
+| `motion-menu` | 100 ms `ease-out` | 0 | popups fade in and drop 4 px |
+| `motion-artwork` | 100 ms `ease-out` | 0 | placeholder → artwork crossfade |
+| `motion-hover` | 150 ms `ease-out` | 0 | hover fills, play hint, tab dot |
+| `motion-nav` | 240 ms `ease-out-quart` | 0 | push: new page slides in from the right; old page moves 12% left and dims to 45% |
+| `motion-tab` | 240 ms `ease-out-quart` | 0 | switching tabs crossfades pages |
+| `motion-sheet` | 260 ms `ease-out-quart` | 0 | sheet fades in and scales 0.92 → 1; scrim fades |
+| `motion-sheet-level` | 220 ms `ease-out-quart` | 0 | next level inside a sheet slides 40 px and fades |
+| `motion-hud` | 300 ms `ease-out` | 0 | player controls fade out/in |
+| `motion-player` | 450 ms `ease-out-quart` | 0 | player slides in from the right |
+| `motion-hero` | 700 ms `ease-out` | 0 | featured artwork crossfade; text fades out 180 ms `ease-in`, then in |
+| `motion-room` | 900 ms `ease-out` | 0 | page colour change |
+| `motion-hero-rotate` | every 10 s | off | Home rotation, paused on pointer or focus |
+| `motion-idle` | 3 s | 3 s | player controls hide after no input while playing |
+| `motion-chase` | 900 ms per cycle, 150 ms steps | static | bulb spinner (a 150 ms `Timer` steps it) |
+
+## 9. Bulbs
+
+Bulbs are Koma's motif; a lit bulb always means something (progress, new, current, focus, time left).
+
+| Token | Value | Use |
 |---|---|---|
-| `radius-card` | 12 | measured |
-| `radius-tile` | 12 | measured |
-| `radius-control` | 10 | provisional (rows, fields) |
-| `radius-sheet` | 14 | provisional |
-| `radius-osd` | 12 | estimated |
-| `radius-pill` | height / 2 | — |
-| `shadow-card-hover` | 0 8 24 #000 @ 40% | provisional |
-| `shadow-sheet` | 0 24 64 #000 @ 50% | provisional |
+| `bulb` | 7 (5 small, 10 large, 9 rotation and corner) | circles, gap 5 (4 small, 7 large) |
+| `bulb-row-hero` | 24 bulbs | resume progress in the hero |
+| `bulb-row-card` | 18 (stills), 12 (grids), 16 (episodes) | progress under cards |
+| `bulb-countdown` | 10 | Up next countdown, one goes out every ~2 s |
+| `bulb-frame` | dots every 15 px (18 on the board), 5 px stroke, 11 px halo | genre signs (lit on focus or hover) and the empty-state board |
 
-## 5. Motion
-| Token | Value | Source |
-|---|---|---|
-| `motion-nav-push` / `motion-nav-pop` | 250 ms, ease-out; outgoing page shifts left (−30%, provisional) and dims to 70% (provisional) | measured 200–250 ms (±50 ms); pop only partly captured |
-| `motion-artwork-settle` | 200 ms (hero artwork sharpening after push) | measured (approx.) |
-| `motion-player-open` | 450 ms, ease-out, slide from right | measured |
-| `motion-sheet` | 250 ms, fade 0→1 + scale 0.9→1.0 | measured range 150–300 ms |
-| `motion-menu` | 100 ms fade | measured (≤ 100 ms) |
-| `motion-artwork-fade` | 100 ms crossfade | measured (≤ 100 ms) |
-| `motion-hover` | 150 ms | provisional |
-| `motion-focus` | 120 ms | provisional |
-| `easing-standard` | cubic-bezier(0.2, 0.8, 0.2, 1) | provisional (ease-out observed; curve not measurable at 20 fps) |
+## 10. Icons — Phosphor (MIT)
 
-## 6. Icons — Phosphor (MIT)
-Weights: **regular** for navigation and toolbar icons, **bold** for Favourites tile glyphs, **fill** for player transport controls and active states.
-Initial mapping (finalised in the UI phase): Home → `play`, Library →
-`hard-drives`, Files → `folder`; detail actions → `eye`, `bookmark-simple`, `star`, `copy`, `list-plus`;
-player → `speaker-high`, `skip-back`/`skip-forward`, `arrow-counter-clockwise`/`arrow-clockwise`,
-`play`/`pause`, `gear`, `picture-in-picture`, `arrows-in`, `list-bullets`.
-
-## 7. Player controls
-Scrub and volume tracks: filled portion **white** with a white knob (per the UI spec), unfilled
-portion white @ 25%. The accent is not used on player tracks.
+Weights: **regular** for navigation, tools and settings; **bold** for check marks, carets and the skip
+buttons; **fill** for play/pause, transport and active states. Main glyphs: `magnifying-glass`, `dots-three`,
+`caret-left`, `play`, `pause`, `skip-back`, `skip-forward`, `arrow-counter-clockwise`, `arrow-clockwise`,
+`speaker-high`, `subtitles`, `list-numbers`, `gear-six`, `picture-in-picture`, `corners-out`, `check-circle`,
+`heart`, `list-plus`, `film-strip`, `folder-simple`, `folder-star`, `books`, `film-slate`, `television-simple`.

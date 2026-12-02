@@ -8,8 +8,10 @@
 
 ## 1. Product vision
 - A desktop video player for **Windows, macOS and Linux** with the look, feel and feature set of the best
-  premium media players — defined for Koma in the [UI spec](../design/ui-spec.md) — with **Koma's own colour
+  premium media players — defined for Koma in the [design source](../design/README.md) — with **Koma's own colour
   scheme, fonts, icons and branding**.
+- **Design locked (owner, 2026-12-01):** the **Marquee** direction, with the page colour taken from artwork:
+  "i love the design. we can lock this design" ([ADR-0024](../adr/0024-marquee-visual-design.md)).
 - Open source under the **MIT license**. Goal (owner, paraphrased): become the go-to open-source, high-quality,
   best-looking video player on the market.
 - The **full premium feature set** (including features usually sold as paid upgrades) is in scope, free for
@@ -25,6 +27,11 @@
 - UI framework: **Slint**, on the condition that it delivers high-quality UI, best anti-aliasing, good
   transitions and animations, and the best possible fps — "preferably 120+ fps".
 - Follow best Rust practices.
+- **Decision (owner, 2026-12-01, after the Slint capability review):** "we'll proceed with rust and Slint itself" —
+  no framework switch — and a spike of "the hdr video bottom sheet and glass panel top sheet", including its
+  performance. The approach recorded from that decision ([ADR-0025](../adr/0025-video-and-ui-composition.md), spike S7):
+  **two layers**, Koma's own video layer under a transparent Slint window that draws the controls, with **fake
+  glass** over video (a blurred 48 × 24 copy of the current frame behind each panel).
 
 ## 3. Features explicitly requested
 - Metadata, artwork and ratings integrations with third-party services.
@@ -57,7 +64,8 @@
 - **Knowledge base**: architecture, ADRs, docs — so any human or AI agent can pick up work without reading the
   whole codebase.
 - **Git**: trunk-based development on `main`; "each commit should be production ready. the quality must be
-  maintained at high standards."
+  maintained at high standards." How changes reach `main` (direct commits or short-lived pull requests) was not
+  discussed; see §11.
 - **Name**: **Koma** (コマ, Japanese for a single film frame; `koma` was free on crates.io on 2026-12-01).
 - **No hallucination; capture everything; review all docs with another agent** (owner instruction).
 - **Legal caution** (owner concern, 2026-12-01): public docs don't name or reference other commercial products
@@ -91,15 +99,15 @@ source builders supply their own; every user can override every key in Settings.
 ## 9. Reference material
 Owner-provided reference captures and sample media exist **only on the owner's machines**. Their locations
 and analysis are in the git-ignored `docs/private/` folder. Third-party screenshots, artwork and the owner's
-media file names are never committed. The resulting Koma design is in the [UI spec](../design/ui-spec.md);
+media file names are never committed. The resulting Koma design is in the [design source](../design/README.md);
 sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-media.md).
 
 ## 10. Claude proposals carried forward (not objected by owner)
 - Zero telemetry; crash logs stay local.
 - English first, localisation-ready (Fluent).
 - Linux packaging: Flatpak + AppImage first, `.deb` later.
-- Fonts/icons: Inter (OFL-1.1) and Phosphor (MIT) — Apple's SF Pro / SF Symbols are licensed for Apple
-  platforms only.
+- Fonts/icons: Big Shoulders Display and Instrument Sans (OFL-1.1, chosen with the Marquee design; Inter
+  before that) and Phosphor (MIT) — Apple's SF Pro / SF Symbols are licensed for Apple platforms only.
 - No upgrade/paywall UI; everything free.
 - Offline downloads ("Synced") in scope; all source types in scope; MEGA late.
 - Cross-device sync deferred.
@@ -110,3 +118,18 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
   Linux x86_64; best effort = macOS 14–15, Windows 10, Windows arm64, Linux arm64; Intel Macs not targeted.
 - Audio passthrough implemented and spec-tested but labelled **experimental** until verified on real hardware
   (owner has no receiver).
+
+## 11. Pending owner decisions (raised 2026-12-01)
+Written as proposals with Claude's recommendation; nothing changes until the owner decides.
+1. **Merge model — owner decision pending.** Recommended: short-lived pull requests merged the same day, with
+   `cargo xtask ci` required on Linux, Windows and macOS before merge, a ruleset on `main`, and CODEOWNERS approval
+   for `unsafe` modules, CI, licence and security files. Still trunk-based
+   ([ADR-0011](../adr/0011-trunk-based-development.md)).
+2. **Slint licence consequence — owner decision pending.** Official binaries carry Slint's Royalty-free terms (no
+   embedded use; no distributing an app that exposes Slint's APIs), so they are not under an OSI-approved licence
+   as a whole; this can affect free code signing (SignPath) and distribution packaging. Recommended: keep
+   Royalty-free 2.0 and describe Koma as open-source (MIT) code with the binary terms stated
+   ([ADR-0010](../adr/0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence)).
+3. **Smaller open questions:** a first-run notice or consent for online metadata ([privacy](../privacy.md));
+   the 960 px minimum window width versus Windows 11 snap zones ([ADR-0020](../adr/0020-window-chrome-and-resizing.md));
+   design additions for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first).

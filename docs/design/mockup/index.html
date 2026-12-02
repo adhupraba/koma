@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koma mock-up: Marquee</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@300;500;700;900&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" integrity="sha384-6p9AefaqUhEVheRlj1mpAkbngHXy9mbYMrIdcIt4Jlc9lOLIablJq3bBsLOjGwZ7" crossorigin="anonymous">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css" integrity="sha384-pPVoXE8ft+zxKtxIDDI7SfTK6y95NHm4qa+hKEg/hs8VkjW5IP+9/dGOPCbDpUPl" crossorigin="anonymous">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/bold/style.css" integrity="sha384-nblAP2mo2pVPyMQZDw9Xy9Cwgs9lowushAYep4w5+Q9kF4Ibf3n0B/gCMVdR+Vqy" crossorigin="anonymous">
+<link rel="stylesheet" href="app.css">
+</head><body>
+<div class="win" id="app">
+  <div class="room" aria-hidden="true"></div>
+  <main id="stage"></main>
+  <header class="topbar" id="topbar"><div class="bar-glass"></div>
+    <button class="back gone" id="backBtn" aria-label="Back"><i class="ph ph-caret-left"></i></button>
+    <span class="mark">KOMA</span>
+    <nav class="tabs" aria-label="Sections"><button class="tab" data-tab="home">Home</button><button class="tab" data-tab="films">Films</button><button class="tab" data-tab="shows">Shows</button><button class="tab" data-tab="files">Files</button></nav>
+    <div class="tools"><button class="ico" data-act="search" aria-label="Search"><i class="ph ph-magnifying-glass"></i></button><button class="ico" data-act="app-menu" aria-label="Menu"><i class="ph ph-dots-three"></i></button></div>
+  </header>
+
+  <section class="player" id="player" hidden aria-label="Player">
+    <canvas id="amb" width="48" height="24" style="position:absolute;inset:0;width:100%;height:100%;opacity:0"></canvas>
+    <video id="pv" playsinline preload="auto"></video>
+    <video id="pvPrev" muted preload="auto" aria-hidden="true" style="position:absolute;left:50%;top:50%;width:256px;height:128px;margin:-64px 0 0 -128px;z-index:-1;pointer-events:none"></video>
+    <div class="cue"><span id="cueText" hidden></span></div>
+    <div class="p-ui">
+      <div class="p-shade2"></div><div class="p-shade"></div>
+      <div class="p-top"><button class="ico" data-p="close" aria-label="Close player"><i class="ph ph-caret-left"></i></button><div class="ttl"><h3 id="pTitle"></h3><small id="pSub"></small></div>
+        <div class="tools"><button class="ico" data-p="subs" aria-label="Subtitles"><i class="ph ph-subtitles"></i></button><button class="ico" data-p="audio" aria-label="Audio"><i class="ph ph-speaker-high"></i></button><button class="ico" data-p="chapters" aria-label="Chapters"><i class="ph ph-list-numbers"></i></button><button class="ico" data-p="gear" aria-label="Playback settings"><i class="ph ph-gear-six"></i></button></div></div>
+      <div class="pause-card" id="pauseCard"></div>
+      <div class="p-bottom">
+        <div class="scrub" id="scrub" role="slider" aria-label="Position" tabindex="0"><div class="rail"></div><div class="buf"></div><div class="done"></div><div class="knob"></div>
+          <div class="preview" id="preview"><canvas id="prevCanvas" width="256" height="128"></canvas><div class="pt"><span id="prevC"></span><span id="prevT"></span></div></div></div>
+        <div class="times"><span id="tNow">0:00</span><span id="tLeft"></span></div>
+        <div class="ctrls">
+          <div class="side l"><div class="vol"><button class="cbtn sm" data-p="mute" aria-label="Mute"><i id="volIcon" class="ph-fill ph-speaker-high"></i></button><div class="slider" id="volS"><div class="rail"></div><div class="fill" id="volFill" style="width:80%"></div><div class="knob" id="volKnob" style="left:80%"></div></div></div></div>
+          <button class="cbtn" data-p="back10" aria-label="Back 10 seconds"><i class="ph-bold ph-arrow-counter-clockwise"></i></button>
+          <button class="cbtn" data-p="prev" aria-label="Previous chapter"><i class="ph-fill ph-skip-back"></i></button>
+          <button class="pp" id="pp" data-p="pp" aria-label="Pause"><i id="ppIcon" class="ph-fill ph-pause"></i></button>
+          <button class="cbtn" data-p="next" aria-label="Next chapter"><i class="ph-fill ph-skip-forward"></i></button>
+          <button class="cbtn" data-p="fwd10" aria-label="Forward 10 seconds"><i class="ph-bold ph-arrow-clockwise"></i></button>
+          <div class="side r"><button class="cbtn sm" data-p="pip" aria-label="Picture in picture"><i class="ph ph-picture-in-picture"></i></button><button class="cbtn sm" data-p="full" aria-label="Full screen"><i id="fsIcon" class="ph ph-corners-out"></i></button></div>
+        </div>
+      </div>
+    </div>
+    <div class="stats-hud glass" id="stats" hidden></div>
+    <div class="upnext glass" id="upnext"><div class="art" id="unArt"></div><div><small>Up next</small><b id="unTitle"></b><span class="bulbs sm" id="unBulbs"></span><div style="display:flex;gap:8px;margin-top:12px"><button class="btn sm primary" data-p="un-play"><i class="ph-fill ph-play"></i>Play now</button><button class="btn sm ghost" data-p="un-cancel">Cancel</button></div></div></div>
+    <div class="hud-chip glass l" id="chipL"></div><div class="hud-chip glass r" id="chipR"></div><div class="hud-chip glass c" id="chipC"></div>
+    <aside class="drawer glass" id="drawer" aria-label="Chapters"><div class="drawer-h"><h3>Chapters</h3><button class="x" data-p="chapters-close" aria-label="Close chapters"><i class="ph-bold ph-x"></i></button></div><div class="list" id="chapList"></div></aside>
+    <div class="pip-ph" id="pipPh" hidden><div><i class="ph ph-picture-in-picture"></i><p>Playing in a separate window</p><button class="btn ghost" data-p="unpip">Return to this window</button></div></div>
+    <div class="pip-win" id="pipWin" hidden><video id="pipV" muted playsinline></video><div class="pc"><button class="cbtn" data-p="unpip" aria-label="Return to the main window"><i class="ph ph-arrow-square-in"></i></button></div></div>
+  </section>
+
+  <div id="sheets"></div>
+  <div id="chrome" aria-label="Window buttons"></div>
+  <div id="menus"></div><div id="toasts"></div>
+  <div class="tooltip" id="tooltip" role="tooltip"></div>
+  <div class="splash" id="splash" hidden><div><div class="mk">KOMA</div><span class="bulbs lg"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div></div>
+</div>
+<aside class="mock" id="mock" aria-label="Mock-up controls"></aside>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body></html>

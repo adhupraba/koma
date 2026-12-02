@@ -1,8 +1,8 @@
 # AGENTS.md — rules for every contributor (human or AI)
 
 Koma is an MIT-licensed, Rust-first desktop video player (Windows, macOS, Linux) with a premium
-media-player look, feel and feature set, defined by the [UI spec](docs/design/ui-spec.md), and its own
-colour scheme and identity. **Read [docs/README.md](docs/README.md) first**, then
+media-player feature set and its own look: the **Marquee** design, defined in the
+[design source](docs/design/README.md). **Read [docs/README.md](docs/README.md) first**, then
 the [owner requirements](docs/requirements/owner-requirements.md), the
 [design doc](docs/superpowers/specs/2026-12-01-koma-design.md) and the [ADR index](docs/adr/README.md).
 Do not read the whole codebase to orient yourself — the docs exist so you don't have to.
@@ -10,8 +10,10 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
 ## 1. Non-negotiables (owner requirements)
 1. **Quality first:** playback, UI, UX, animations and transitions are the top priority. Never trade them
    away for convenience.
-2. **Look and feel = the [UI spec](docs/design/ui-spec.md)**, colours = Koma's palette. Never invent behaviour
-   it contradicts. Never name, imitate the branding of, or reuse assets (names, logos, icons, artwork, text)
+2. **Look and feel = the [design source](docs/design/README.md)**: the [UI spec](docs/design/ui-spec.md),
+   [theme tokens](docs/design/theme-tokens.md) and the [interactive mock-up](docs/design/mockup/README.md) of the
+   Marquee design, locked by the owner ([ADR-0024](docs/adr/0024-marquee-visual-design.md)). Never invent behaviour
+   they contradict. Never name, imitate the branding of, or reuse assets (names, logos, icons, artwork, text)
    from any other product — in the app, the repository, commit messages or release notes; never commit
    reference screenshots or third-party artwork. Product references and their analysis live only in the
    git-ignored `docs/private/` folder.
@@ -21,7 +23,8 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    and mutation gates must pass; exclusions only for logic-free adapters listed in
    [coverage-exclusions.md](docs/testing/coverage-exclusions.md). Misusing exclusions is a defect.
 5. **Trunk-based on `main`** ([ADR-0011](docs/adr/0011-trunk-based-development.md)): every commit is
-   production-ready — builds, passes `cargo xtask ci`, docs updated.
+   production-ready — builds, passes `cargo xtask ci`, docs updated. Whether changes reach `main` as direct
+   commits or short-lived pull requests is an owner decision pending in ADR-0011.
 6. **Don't over-engineer:** simplest design that meets the quality bar. No trait without ≥2 implementations
    (a needed test fake counts). No speculative configuration. Complex only where quality demands it.
 7. **Theme tokens only** ([ADR-0007](docs/adr/0007-centralised-theme-tokens.md)): no colour, length or
@@ -48,7 +51,7 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
 ## 3. Rust rules
 - Edition 2024; toolchain pinned in `rust-toolchain.toml`; `Cargo.lock` committed; workspace-level `[lints]`
   (clippy `all` + selected `pedantic`), warnings are errors. Slint uses a tilde version requirement while its
-  unstable wgpu features are enabled.
+  unstable wgpu and winit features are enabled.
 - Enforce in non-test code: `clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::todo`,
   `clippy::unimplemented`, `clippy::dbg_macro`, `clippy::print_stdout`, `clippy::print_stderr` (deny). Tests may
   relax these with `clippy.toml` settings where Clippy provides them (e.g. `allow-unwrap-in-tests`,
@@ -72,11 +75,17 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
   headless testing backend.
 - Every interactive element: focusable in the focus engine, visible focus ring, accessible label, reachable
   by keyboard/gamepad ([ADR-0013](docs/adr/0013-input-model-and-focus.md)).
-- Motion uses `Motion` tokens ([ADR-0016](docs/adr/0016-motion-system.md)); respect reduced-motion.
-- Lists/grids are virtualised; artwork is loaded asynchronously with placeholder + crossfade.
-- User-visible strings go through Fluent (`.ftl`) keys.
-- Screens not captured in the reference (app Settings, "Get More…" results, list view, Up Next, full HUD)
-  are Koma-original designs in the same visual language — document them in `docs/design/`.
+- Motion uses `Motion` tokens ([ADR-0016](docs/adr/0016-motion-system.md)); reduced motion turns every animation off.
+- Lists/grids are virtualised (grids are a `ListView` of rows); artwork is loaded asynchronously with placeholder
+  + crossfade.
+- User-visible strings go through Fluent (`.ftl`) keys, supplied to Slint from Rust, not `@tr` ([i18n](docs/i18n.md)).
+- `.slint` files hold no decision logic beyond binding view-model properties (coverage cannot measure it).
+- Menus, sheets, tooltips and toasts are Koma-drawn in-window overlays, not `PopupWindow`, `ContextMenuArea` or
+  `Tooltip` ([slint-mapping.md](docs/design/slint-mapping.md)).
+- Video and glass over video follow [ADR-0025](docs/adr/0025-video-and-ui-composition.md) (two layers, fake glass).
+- Build screens to the UI spec and match the mock-up. A new screen or state is added to the UI spec and the
+  mock-up first; if they disagree, the spec wins and the mock-up is fixed in the same change.
+- The mock-up uses only techniques listed in [slint-mapping.md](docs/design/slint-mapping.md); keep it that way.
 
 ## 5. Spikes
 Throwaway experiments live in the git-ignored `spikes/` folder (excluded in the root `Cargo.toml`), outside
@@ -114,7 +123,9 @@ Bad: `feat: implemented comprehensive enhancements to the playback subsystem lev
 - Use `#[allow(...)]` without a comment justifying it.
 - Skip or weaken a gate to make a commit pass.
 - Use a local image file as artwork unless it has a recognised artwork name (see design doc §8.4).
-- Add telemetry ([ADR-0018](docs/adr/0018-no-telemetry.md)).
+- Add telemetry ([ADR-0018](docs/adr/0018-no-telemetry.md)), or log personal data or secrets unredacted
+  ([ADR-0028](docs/adr/0028-diagnostics-without-telemetry.md)).
+- Discuss a vulnerability in public; follow [SECURITY.md](SECURITY.md).
 
 ## 8. Knowledge capture
 - Decisions → ADR (`docs/adr/`, lifecycle in ADR-0001): Proposed ADRs may be edited; Accepted ADRs are only
@@ -123,6 +134,8 @@ Bad: `feat: implemented comprehensive enhancements to the playback subsystem lev
 - Every crate: `README.md` with purpose, public API, invariants, how to test.
 - Facts learned the hard way (driver quirks, API gotchas) → the relevant crate README or design doc
   section, with date and source.
+- Every open **[Verify]** has a row in [docs/verify-register.md](docs/verify-register.md); add the row with the
+  marker and close it when the fact is confirmed.
 
 ## 9. Reference material (local only)
 Reference captures live outside the repository; their locations and analysis are in the git-ignored

@@ -7,10 +7,12 @@ Real file names are kept out of the repository; a local, git-ignored listing may
 
 | Folder pattern | Main file pattern | Sidecars |
 |---|---|---|
-| `Title A (2026) [1080p] [BluRay] [5.1] [GROUP]` | `Title.A.2026.1080p.BluRay.x264.AAC5.1-[GROUP].mp4` (≈ 2 GB, H.264 8-bit, AAC 5.1) | none |
-| `Title B (2026) [1080p] [WEBRip] [x265] [10bit] [GROUP - GROUP2]` | `Title.B.2026.1080p.WEBRip.x265.10bit.AAC-[GROUP - GROUP2].mp4` (HEVC 10-bit, AAC) | `<video name>.srt`; `Subs/<Language>.<lang>.srt` for nine languages (e.g. `English.eng.srt`, `French.fre.srt`, `Malayalam.mal.srt`) |
-| `Title C (2026) [1080p] [WEBRip] [x265] [10bit] [5.1] [GROUP - GROUP2]` | `Title.C.2026.1080p.WEBRip.x265.10bit.AAC5.1-[GROUP - GROUP2].mp4` (HEVC 10-bit, AAC 5.1) | `<video name>.srt`; `Subs/English.srt`, `Subs/Forced.eng.srt`, `Subs/SDH.eng.HI.srt`, `Subs/SDH.ger.HI.srt`, `Subs/SDH.ita.HI.srt`, `Subs/gre.srt`, `Subs/spa.srt` |
-| `<Series> 1080p Dual Audio BDRip x265-GROUP` with season folders `<Series> S01 1080p Dual Audio BDRip 10 bits DD x265-GROUP` and `… S02 … 10 bits DD+ …` | `S01E01-<Title> [CRC32].mkv`, `S02E02-<Title>, <Title> 2 [CRC32].mkv` — 4 episodes, ≈ 300–430 MB each (codecs per names: HEVC 10-bit, AC-3 / E-AC-3, dual audio; not probed) | none seen |
+| `Title A (2026) [1080p] [BluRay] [5.1] [GROUP]` | `Title.A.2026.1080p.BluRay.x264.AAC5.1-[GROUP].mp4` (H.264 8-bit, AAC 5.1) | none |
+| `Title B (2026) [1080p] [WEBRip] [x265] [10bit] [GROUP - GROUP2]` | `Title.B.2026.1080p.WEBRip.x265.10bit.AAC-[GROUP - GROUP2].mp4` (HEVC 10-bit, AAC) | `<video name>.srt`; `Subs/<Language>.<lang>.srt` in several languages, including non-Latin scripts |
+| `Title C (2026) [1080p] [WEBRip] [x265] [10bit] [5.1] [GROUP - GROUP2]` | `Title.C.2026.1080p.WEBRip.x265.10bit.AAC5.1-[GROUP - GROUP2].mp4` (HEVC 10-bit, AAC 5.1) | `<video name>.srt`; `Subs/<Language>.srt`, `Subs/Forced.<lang>.srt`, `Subs/SDH.<lang>.HI.srt` in several languages, `Subs/<lang>.srt` |
+| `<Series> 1080p Dual Audio BDRip x265-GROUP` with season folders `<Series> S01 1080p Dual Audio BDRip 10 bits DD x265-GROUP` and `… S02 … 10 bits DD+ …` | `S01E01-<Title> [CRC32].mkv`, `S02E02-<Title>, <Title> 2 [CRC32].mkv` — a few episodes (codecs per names: HEVC 10-bit, AC-3 / E-AC-3, dual audio; not probed) | none seen |
+
+The exact titles, counts, sizes and language sets stay in the git-ignored `sample-media.local.md`.
 
 Two of the movie folders also contain a release-group text file and a promotional JPG that the scanner must
 **ignore** and never use as artwork.

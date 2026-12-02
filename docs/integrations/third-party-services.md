@@ -43,8 +43,11 @@ each provider's current terms and limits when implementing it** and update this 
 - Never commit keys. `.env` is git-ignored; `.env.example` lists variable names only.
 - Build-time: `option_env!("KOMA_TMDB_API_KEY")`, `KOMA_FANART_PROJECT_KEY`, `KOMA_OPENSUBTITLES_API_KEY`
   (names final when implemented); CI provides them as secrets for release builds.
-- Runtime: user-entered keys and account tokens are stored in the OS keychain; Settings shows whether a
+- Runtime: user-entered keys and account tokens are stored in the OS credential store, with a session-only
+  fallback when none exists ([ADR-0029](../adr/0029-network-tls-and-credentials.md)); Settings shows whether a
   built-in or user key is active.
+- Only tagged release builds embed project keys; a leaked key is revoked, replaced and shipped in a patch release
+  ([ADR-0009](../adr/0009-api-keys.md)).
 - Missing keys disable only the affected feature, with a clear message — the app must work fully for
   local playback with no keys at all.
 
@@ -54,4 +57,6 @@ used factually. Logos appear only where the trademark holder's terms permit (TMD
 
 ## Network etiquette
 Per-provider rate limiters and retry with backoff (`koma-net`); responses cached on disk with provider-
-appropriate TTLs; images fetched at the size actually displayed.
+appropriate TTLs; images fetched at the size actually displayed; HTTPS only, with the OS certificate verifier
+([ADR-0029](../adr/0029-network-tls-and-credentials.md)). What each service receives and how to turn it off:
+[privacy statement](../privacy.md); offline mode stops all of these requests.

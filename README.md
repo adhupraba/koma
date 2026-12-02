@@ -7,15 +7,20 @@ top-quality playback, fluid UI. *Koma* (コマ) is Japanese for a single frame o
 Repository: https://github.com/adhupraba/koma
 
 - Design: [docs/superpowers/specs/2026-12-01-koma-design.md](docs/superpowers/specs/2026-12-01-koma-design.md)
+- Look and feel: [design source](docs/design/README.md) (UI spec, theme tokens, interactive mock-up)
 - Decisions: [docs/adr/](docs/adr/README.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
-- Contributing (humans and AI agents): [AGENTS.md](AGENTS.md)
+- Contributing (humans and AI agents): [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md)
+- Security: [SECURITY.md](SECURITY.md) · Privacy: [docs/privacy.md](docs/privacy.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## License
-MIT — see [LICENSE](LICENSE). Third-party components keep their own licences (FFmpeg LGPL, dynamically
-linked; Slint Royalty-free 2.0; Inter OFL-1.1; Phosphor MIT; others listed in the app's About → Licenses).
+Koma's source code is MIT — see [LICENSE](LICENSE). Third-party components keep their own licences (FFmpeg LGPL, dynamically
+linked; Slint Royalty-free 2.0; Big Shoulders Display and Instrument Sans OFL-1.1; Phosphor MIT; others listed in the app's About → Licenses).
 Metadata attribution (TMDB etc.) appears in the app's About screen.
 
-**Note for forks:** Koma uses Slint under its Royalty-free 2.0 licence, which requires the "About Slint"
-attribution to stay reachable from a top-level menu and does not cover embedded devices. Forks must keep
-the attribution or obtain another Slint licence.
+**Note on binaries and forks:** Koma uses Slint under its Royalty-free 2.0 licence, which requires the "About
+Slint" attribution to stay reachable from a top-level menu, does not cover embedded devices, and does not allow
+distributing an application that exposes Slint's APIs. Official binaries therefore carry those terms next to
+Koma's MIT licence (how Koma handles this is an open owner decision, see
+[ADR-0010](docs/adr/0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence)).
+Forks must keep the attribution or obtain another Slint licence.

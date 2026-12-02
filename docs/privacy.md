@@ -1,0 +1,37 @@
+# Privacy statement and data flows
+
+Koma has no telemetry: it never sends usage data, crash reports or identifiers anywhere
+([ADR-0018](adr/0018-no-telemetry.md)). Everything else it stores stays on the computer. This page lists every
+request that leaves the device, so users can decide. The app shows the same information in Settings → About
+(added to the UI spec before it is built).
+
+## What leaves the device
+
+| Service | What is sent | When | How to stop it |
+|---|---|---|---|
+| TMDB (API and image CDN) | search titles and years, TMDB ids, language; image paths | matching, enriching and showing artwork | offline mode, or remove the TMDB key |
+| Fanart.tv | TMDB/TVDB ids, the project key and the user's personal key if set | enriching artwork | offline mode |
+| MDBList | TMDB/IMDb ids and the user's account token | showing ratings, only after the user connects an account | disconnect the account, or offline mode |
+| OpenSubtitles | a hash computed from the file's size and its first and last 64 KiB **[Verify]** against OpenSubtitles' documentation, the title, languages, the user's token if signed in | only when the user searches for subtitles ("Get more…") | do not use the search, or offline mode |
+| GitHub Releases | the Koma version and OS in the `User-Agent` | "Check for updates", about once a day when on **[Call]** | turn the setting off, or offline mode |
+| The user's own sources and servers (shares, media servers, cloud accounts) | credentials and file requests | browsing and playing them | remove the source |
+
+Every request reveals the computer's IP address to the service, like any internet request. Requests carry a
+descriptive `User-Agent` with the Koma version and no user identifier. Phase 3 services (for example intro
+markers) are added here before they ship.
+
+## Offline mode
+A setting that stops every request to third-party services in the table above; local files and the user's own
+sources keep working ([ADR-0029](adr/0029-network-tls-and-credentials.md)). Whether online metadata also needs a
+first-run notice is an open owner question ([design doc §19](superpowers/specs/2026-12-01-koma-design.md#19-pending-owner-decisions)).
+
+## What is stored on the computer
+- `user.db`: watch history, ratings, favourites, playlists, collections, Home rows, settings, source definitions.
+- `library.db` and caches: scan results, metadata, artwork and thumbnails (rebuildable).
+- Logs and crash reports, with file names, titles, addresses and secrets redacted
+  ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).
+- Passwords and tokens in the OS credential store, never in the database ([ADR-0029](adr/0029-network-tls-and-credentials.md)).
+
+Uninstalling leaves these in place (OS convention). Deleting Koma's data, cache and log folders and its entries
+in the credential store (service `io.github.adhupraba.koma`) removes everything; the exact folders per OS are listed
+here when they are fixed in phase 1.

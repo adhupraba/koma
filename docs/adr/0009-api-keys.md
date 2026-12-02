@@ -15,6 +15,10 @@ The owner asked whether OSS users must bring their own keys since bundled keys a
 
 Owner confirmed this mix on 2026-12-01: project keys for TMDB, Fanart.tv and OpenSubtitles; each user's own MDBList account.
 
+Operating rules **[Call]**:
+- Only tagged release builds embed project keys; they come from the protected `release` environment ([ADR-0030](0030-supply-chain-and-release-engineering.md)). Other CI artefacts and plain `cargo run` builds have no keys.
+- A leaked or abused key is revoked at the provider, replaced in the CI secrets and shipped in a patch release; users can override it in Settings meanwhile.
+
 ## Consequences
 - Official builds work out of the box; forks don't silently share the project's quota.
 - Keys in binaries are extractable; accepted (common practice for OSS media software).

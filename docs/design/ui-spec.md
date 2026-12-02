@@ -1,155 +1,246 @@
-# Koma UI specification
+# Koma UI specification (Marquee)
 
-> Koma's intended layout, components, behaviour and motion. Sizes are in points (pt), which map 1:1 to
-> Slint logical pixels. **Measured** values were taken from private reference captures (Retina 2x,
-> 1470 x 956 pt window); everything else is a Koma design choice. Colours live in
-> [theme-tokens.md](theme-tokens.md). Screens marked *Koma-original* had no reference and are designed in
-> the same visual language. Labels: **inferred** = function read from an icon, to confirm during UI work.
+> Koma's layout, components, behaviour and motion, in the **Marquee** design locked by the owner on
+> 2026-12-01 ([ADR-0024](../adr/0024-marquee-visual-design.md)). This text is the contract; the
+> [interactive mock-up](mockup/README.md) shows every screen and transition and the [screen gallery](README.md#screens)
+> has stills. Values come from [theme-tokens.md](theme-tokens.md); every technique maps to Slint 1.19 as listed in
+> [slint-mapping.md](slint-mapping.md). Sizes are Slint logical px.
 
 ## 1. Global structure
-- **Sidebar** (left, 250 pt wide, `bg-sidebar`, faint tint from on-screen artwork):
-  - Search field (pill, `surface-field`, thin `border-subtle` outline, magnifier icon, clear button while
-    typing).
-  - Navigation items **Home**, **Library**, **Files**: accent outline icon, label, trailing chevron;
-    selected item on a `surface-selected` rounded rectangle.
-  - Bottom: a vertical "⋮" menu (Settings, About, …). No upgrade/paywall card.
-- **Content area** (`bg-canvas`):
-  - Top bar ≈ 52 pt: optional circular back button (≈ 36 pt), page title, optional centred segmented
-    control (All | Synced, Library | Synced), right-side toolbar (circular buttons and/or a capsule with
-    1–2 icon buttons or a "⋯ ⌄" menu button), sometimes a primary accent button ("Add Files").
-  - Scrollable page with left inset 36 pt (home/grids) or 32 pt (detail).
-- Window chrome: unified title bar ([ADR-0020](../adr/0020-window-chrome-and-resizing.md)).
+
+- **Window:** frameless on Windows and Linux; on macOS a transparent title bar with the system buttons; minimum
+  960 × 600 ([ADR-0020](../adr/0020-window-chrome-and-resizing.md)). Background
+  `house`; Home and detail pages are washed with the page colour taken from artwork (theme tokens §2).
+- **Top bar** (68 px, floats over the page, doubles as the title bar and drag region):
+  - optional round **back** button (only when a page has been pushed), the **KOMA** mark, then four **tabs**:
+    **Home**, **Films**, **Shows**, **Files**. The active tab is ivory with a glowing brass dot under it.
+  - right: **Search** and **⋯ menu** (Settings, Manage library, Edit Home, Add files…, Keyboard shortcuts,
+    About Koma).
+  - transparent at the top of a page; once the page scrolls under it, it turns to `glass-bar` with a hairline.
+- **Window buttons** follow each platform ([ADR-0020](../adr/0020-window-chrome-and-resizing.md)). They sit on their own
+  layer above pages, the player and sheets, so the window can always be minimised or closed; in the player they
+  fade with the controls, and they are hidden in full screen.
+  - **Windows:** minimise, maximise (restore when maximised) and close at the right; flat buttons 46 px wide and
+    as tall as the top bar; close turns `negative` on hover. Hovering maximise opens Windows 11 snap layouts
+    (Koma answers the OS hit-test for the button itself; with the 960 px minimum width Windows offers fewer
+    snap zones, an open owner question in ADR-0020).
+  - **Linux:** round 24 px buttons, 10 px apart, at the right, in the desktop's order (Ubuntu and GNOME:
+    minimise, maximise, close). Koma reads the desktop's button-layout setting itself (access from Flatpak **[Verify]**).
+  - **macOS:** the system's own close, minimise and full-screen buttons at the left, centred in the top bar by
+    Koma's native window code; Koma draws none and starts the top bar 100 px from the left.
+- **Pages:** each tab has a navigation stack. Opening a title, folder, Library, Search or Settings **pushes** a page:
+  it slides in from the right while the old page moves left and dims (`motion-nav`). Back, Esc and Backspace pop.
+  Switching tabs replaces the stack with a crossfade. Pages scroll vertically; rows scroll horizontally.
+- **Layers above pages:** player, sheets (scrim + panel), menus and tooltips, toasts. Koma draws all of them inside
+  the window (no OS popups), so each animates in and out as specified.
+- **Launch:** the KOMA mark on `house`, a row of ten bulbs lights left to right (70 ms apart), then the splash
+  fades out over Home.
 
 ## 2. Screens
 
-### 2.1 Home — empty state
-Centred app logo, welcome title, one-line hint, accent pill button **Add Files**. Toolbar: sort/filter and
-refresh.
+### 2.1 Home
+1. **Featured hero** (height `hero-height`): full-bleed artwork of one featured title, shaded into the page
+   colour from the left and bottom. Bottom-left block, max 760 px wide:
+   - title in `type-hero-title` (wraps to two lines when needed);
+   - facts row: year, runtime (or "2 seasons"), genres, certificate badge, picture badge;
+   - **description**, up to three lines (`type-body-lg`, max ≈ 56 characters per line);
+   - resume row: 24 progress bulbs plus "31 min in, 81 min left", or for shows "Season 2, episode 4, “Interference”:
+     28 min left", or one lit bulb with "Added this week, not watched yet", or all lit with "Watched";
+   - buttons: primary **Resume** / **Resume episode 4** / **Play** / **Play again**, ghost **Details**.
+   Bottom-right: five rotation bulbs; the lit one is the current title, clicking one switches. The hero rotates
+   every 10 s (crossfade, `motion-hero`) and pauses while the pointer or focus is inside it, with reduced
+   motion, or when turned off in Settings. The page colour follows the featured title.
+2. **Rows** (order and visibility set in Edit Home, §3.2): **Continue watching** (stills with 18 progress bulbs,
+   title, "47 min left" or "Season 2, episode 4"; hover shows a round brass play button), **Favourites** (shelf
+   tiles: Library, Films, Shows, Other, favourite folders; "See all"), **Recently added** (posters; a lit bulb in
+   the top-right corner marks unwatched titles; "See all"), **Genres** (signs: backdrop under a dark wash, the
+   genre in `type-genre`, framed by bulbs that light on hover or focus), **Unwatched**. Optional rows: Top rated,
+   Shows, Documentaries.
+3. **End of page:** ghost button **Edit Home** and "Choose which rows appear here and in what order."
 
-### 2.2 Home — populated (vertical stack of rows)
-1. **Continue watching** (no heading): 16:9 backdrop cards **331.5 x 186.5 pt**, gap 24 pt; title + subtitle
-   (year, or "S2 • E1 - <episode title>"); accent progress bar along the artwork's bottom edge; on hover a
-   round play button fades in.
-2. **Favourites** (heading + accent "See All"): gradient tiles **172 x 91 pt**, radius 12 pt, gap 24 pt, large
-   white glyph, label below (Library, Films, TV Shows, Other, favourited folders).
-3. **Recently Added**: 2:3 posters **105 x 157.5 pt**, radius 12 pt, gap 24 pt; title + subtitle
-   (year / "2 Seasons"); **unwatched** marker = accent right-triangle in the poster's top-right corner.
-4. **Genres**: wide tiles (≈ 331.5 x 129.5 pt) — backdrop under a colour wash, centred bold genre name.
-5. **Unwatched**: poster row. Further rows (e.g. top rated) configurable.
-- Rows are configurable via **Edit Home Screen** (§2.12).
-- Section heading bold; "See All" accent text, right-aligned.
+**Empty library:** a velvet board framed by lit bulbs: "NOTHING SHOWING YET", "Add a folder or a network share.
+Koma finds the films and shows in it and brings their artwork and details here.", primary **Add files**.
 
-### 2.3 Library category grid (Films / TV Shows / Other)
-Top bar: back, title, segmented **All | Synced**, grid/list toggle, "⋯ ⌄" menu (sort, filter, view).
-Grid posters **146 x 219 pt** (2:3), radius 12 pt, gap ≈ 21 pt; title + year below. List view is
-*Koma-original*. Empty state: large "prohibited" glyph, "Empty Folder", short hint.
+### 2.2 Films and Shows
+- Header: page title (`type-page-title`), count with active filters ("20 films, western"), and on the right a
+  segmented control **All | Synced**, a sort button showing the current sort, and grid/list round buttons.
+- **Sort menu:** Recently added, Title, Year, Rating, Length (ticked), then **Show ›** (All, Unwatched,
+  In progress) and **Genre ›** (Any genre and each genre).
+- **Grid:** posters 168 × 252 that wrap to the window width; title, year or "2 seasons"; 12 progress bulbs for
+  titles in progress; unwatched corner bulb.
+- **List:** rows with a 48 × 72 poster, title and genres, year, length, TMDB score, and progress bulbs,
+  "Unwatched" with one lit bulb, or "Watched".
+- **Empty:** "Nothing synced yet: films you sync from a media server for offline viewing appear here." or
+  "No matches" with **Clear filters**.
 
-### 2.4 Library page (sidebar → Library)
-"Last Update: <date/time>"; three stat cards (<n> Films, <n> TV Episodes, <n> Other — number in accent);
-per-source group with checkbox rows per share; "Show Library" checkbox row; actions **Scan for Changes**,
-**Refresh Metadata** (with confirmation). Checkboxes use the accent.
+### 2.3 Files
+- Header "FILES", count of sources, primary **Add files**.
+- **Sources** row: tiles (250 × 120) with the source icon in brass, a status dot (lit = connected) and item count
+  or "Not connected"; name and kind below.
+- **Favourite folders** row: shelf tiles with a starred folder glyph.
+- **Folder page** (pushed): folder title, breadcrumb (Files › source › folder), then up to three sections:
+  **Folders** (tiles 168 × 110, so they share the poster grid's columns), **Films and shows** (posters), and
+  **Other videos** (rows for files with no match, shown by file name).
+- **Source not connected:** "Travel drive isn't connected. Connect the drive to this computer, then try again.
+  Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet).
+- **Empty folder:** a large prohibited glyph, "Empty folder", "Videos you put in this folder appear here after
+  the next scan." Local images become artwork only when they have a recognised artwork name (design doc §8.4).
 
-### 2.5 Files (sidebar → Files)
-Grid of shares and favourite folders; top bar: grid toggle, "⋯ ⌄", accent **Add Files**. Folder views mix
-**folder tiles** (`surface-tile`, accent outline folder glyph, name below) and media posters. Local images
-are used as artwork **only** when they have recognised artwork names (design doc §8.4).
+### 2.4 Library (from ⋯ → Manage library, or the Library tile)
+"Last updated today at 09:12"; three stat panels (counts in `type-stat`, brass) for Films, Episodes, Other videos;
+one group per source with a check row per folder (include in library); a "Show Library on Home" check row;
+primary **Scan for changes** (bulb spinner while scanning, then a toast) and ghost **Refresh metadata** (confirm sheet).
 
-### 2.6 Add Share (modal sheet)
-Two panes. Left: close button, **via Direct URL**, **Downloads**, "Saved Shares" with **Add…**, storage bar
-"<n> GB available" (accent fill). Right, titled "Add Share": grouped inset lists — **Local Shares**,
-**Network Shares** (SMB, FTP, NFS, WebDAV, SFTP), **Media Servers**, **Cloud Services** (design doc §5 for
-the full list). Rows: service icon, label, chevron; `surface-row`.
+### 2.5 Search (top bar Search, or `/`)
+A large field in `type-search` with a magnifier, underlined (brass when focused), placeholder "Films, shows,
+people"; **Library | Synced** and the result count. Empty field: **Recent searches** chips and a "Try one of these"
+row. Results update as you type, grouped in rows: Films, Shows, Episodes ("Static Bloom, S2 E4"), People
+(opening a person searches for them). No results: "Nothing matches “…”. Check the spelling, or search for a
+person, a genre or a year."
 
-### 2.7 Search
-Typing in the sidebar search shows "Search results" with segmented **Library | Synced** and grouped
-sections (Movies, TV Shows, Episodes, …) of posters with titles and subtitles ("S2 • E2").
+### 2.6 Film detail: the one-sheet
+- Backdrop at 50% opacity in the top right, shaded into the page colour.
+- Left: the **poster** (380 × 570) with the title set over its foot, like a printed one-sheet.
+- Right: title (`type-detail-title`), italic tagline, a spec row (Released, Runtime, Rated, Picture, Sound),
+  scores (TMDB %, IMDb, Critics %, Audience % — only those available, design doc §8.5), overview clamped to
+  three lines with **More**/**Less**, actions, then the **billing block**: "A Halvorsen picture", cast (first two
+  bold), music, editor, "directed by" (bold), set upper case in `type-billing` (built as one text item per name or
+  phrase in a wrapping row, which keeps the tracking and both weights; see [slint-mapping.md](slint-mapping.md)).
+- Actions: primary **Resume from 1:23:50** / **Play** / **Play again**, ghost **Trailer**, round **Mark as watched**
+  (filled brass when watched), **Favourite**, **Add to playlist** (popup with playlists and New playlist…),
+  **More** (item menu, §4).
+- Below: **Cast and crew** (72 px circles with initials until photos load, name, role), **More like this**
+  (posters), and the technical footer: source and file path, then size, video codec, dimensions, audio,
+  bitrate and frame rate.
+- Below 1240 px wide: poster 300 × 450 and title 84.
 
-### 2.8 Movie detail
-- Full-bleed **backdrop** under the top bar, fading into `bg-canvas` (`scrim-hero`).
-- Left column: **clear logo**, wide **Play** pill (≈ 259 x 43 pt, light translucent fill, dark label); when
-  partially watched: **"Resume <hh:mm:ss>"** with a white progress fill.
-- Five **circular action buttons** (`surface-button`): eye, bookmark, star, stacked squares, list-plus —
-  **inferred**: watched, Add to Watching, favourite, versions/collections, add to playlist.
-- Right column: meta line "<runtime> · <year> · [<rating badge>] · <resolution> · <genres>"; overview
-  (truncated, "MORE"); **ratings row**: TMDB %, IMDb, Rotten Tomatoes critics %, Rotten Tomatoes audience %
-  (only those available; design doc §8.5).
-- Top bar right: bookmark circle and a separate "⋯ ⌄" capsule: Loop, Mark as Watched, Add to Watching,
-  Playlists, Collections, Rate, Edit Metadata, Share, Show in file manager.
-- Below: **Cast and Crew** (64 x 64 pt rounded photos, gap 16 pt; name + role; placeholder glyphs for missing
-  photos), related row, and a **technical footer**: source name, file name, "<size> · <video codec> ·
-  (<resolution>) · <audio codec + channels> · <bitrate> · <fps>".
-- Keyboard/gamepad focus: accent outline ring around the focused card.
+### 2.7 Show detail
+Same one-sheet. Title at 84; the tagline line reads "Season 2, episode 4: Interference"; the spec row shows the
+episode's runtime, air date, certificate, picture and genres; the overview is the episode's. **Episodes** row:
+heading, **Season 2 ⌄** button (popup "Select season" with ticks and episode counts), cards (240 × 135) with
+progress bulbs, "4. Interference" and length; the selected episode has a brass ring and drives the header;
+the play hint plays it. Then Cast and crew and the technical footer.
 
-### 2.9 TV show / episode detail
-Same layout; heading "S1 • E1 - <episode title>"; meta "<runtime> · <air date> · [<rating badge>] ·
-<resolution> · <genres>"; **Season** dropdown (popup "Select Season" with checkmarks); episode cards
-**160 x 90 pt** (16:9), gap 16 pt, "1. <episode title>"; the selected episode (accent ring) drives the header.
+### 2.8 Settings (⋯ → Settings, Ctrl+,)
+Left: "SETTINGS" and categories with icons (selected: brass-tinted fill, brass icon). Right: pane title and
+grouped rows (title, one-line explanation, control on the right).
+- **General:** language, start tab, check for updates.
+- **Appearance:** **Page colour** (App colour | From artwork), **Motion** (Full | Reduced), rotate the featured
+  film, Edit Home.
+- **Playback:** skip interval, play next episode automatically (10 s countdown), resume behaviour, hardware
+  decoding, match display frame rate.
+- **Subtitles:** live preview over artwork, default language, size (Small, Medium, Large), colour (White,
+  Yellow), background box.
+- **Audio:** output device, preferred language, passthrough (experimental), night mode.
+- **Library:** sources with status, scan schedule, local artwork names only, Add files, Manage library.
+- **Metadata:** language, provider keys (built-in TMDB key unless the user adds one; keys stored in the
+  system keychain).
+- **Keyboard and gamepad:** the shortcut list (§6).
+- **About:** KOMA mark, version, MIT licence, "Koma never sends usage data anywhere…", Slint's **AboutSlint**
+  widget, **Third-party notices** ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md), [ADR-0018](../adr/0018-no-telemetry.md)).
 
-### 2.10 Edit Metadata → "Search metadata" sheet
-Title, original file name, search field, "Metadata Language" popup (Auto), "- None - use embedded metadata -"
-row, candidate cards (poster, title, release date, overview, accent checkmark on the current match).
+### 2.9 Player
+- Slides in from the right (`motion-player`); video letterboxed on black. **Ambient light** fills the bars with a
+  soft glow from a 48 × 24 copy of the current frame (Off, Subtle, Balanced, Vivid, Max).
+- The video, its subtitles and the ambient light are drawn by Koma's video layer under the interface
+  ([ADR-0025](../adr/0025-video-and-ui-composition.md)); the glow is rendered there by a shader.
+- **Glass over the video** is fake glass: a blurred 48 × 24 copy of the current frame under the glass tint
+  ([theme tokens §3](theme-tokens.md#3-materials-shades-and-scrims)). It is meant to look like the glass in the mock-up.
+- **Top:** round back button, title in `type-section` upper case with a subtitle line (year and genres, or
+  "Season 2, episode 4: Interference"); right: **Subtitles**, **Audio**, **Chapters**, **Playback settings** (gear).
+  The row leaves room for the window buttons (§1).
+- **Bottom:** scrub bar (2 px rail, 4 px while hovered or dragged; buffered part lighter; played part brass; ivory
+  knob) with **chapter bulbs** that light once passed; elapsed time and "−remaining" below. Controls row:
+  volume (icon; slider opens on hover or focus) at the left; back 10 s, previous chapter, **play/pause** (64 px
+  brass circle), next chapter, forward 10 s in the centre; picture in picture and full screen at the right.
+- **Scrub preview:** hovering the bar shows a 256 × 128 thumbnail with the chapter name and time.
+- **Controls hide** after 3 s without input while playing (`motion-hud`), the cursor hides; subtitles move down.
+  (Koma hides the cursor through the window itself: Slint applies a cursor change only on the next pointer event.)
+- **Subtitles:** bottom centre, `type-subtitle` with a 5 px outside stroke, or a dark box (Settings). They are drawn
+  in the video layer; the Settings preview draws the same style with Slint text.
+- **Menus** (glass, open under their button): Subtitles (Off, tracks, **Get more…**), Audio (tracks), gear:
+  Subtitles ›, Audio ›, Playback speed › (2×, 1.75×, 1.5×, 1.25×, Normal, 0.75×, 0.5×, 0.25×), Volume boost ›
+  (+300% … +50%, Off), Ambient light ›, Playback stats ›, **Advanced options…**.
+- **Options sheet** (glass, two panes): **Video:** zoom (Normal, Crop, Stretch), aspect ratio (Auto, 4:3, 16:10,
+  16:9, 1.85:1, 2.00:1, 2.35:1, 2.39:1, 2.40:1), vertical shift (Top, None, Bottom), playback speed (− slider +),
+  upscaling (Auto, Max, High (4K), Normal (HD), Off), ambient light, playback stats. **Audio:** tracks, volume
+  boost, audio delay (− slider +). **Subtitles:** tracks, **Get more…**, size, colour, subtitle delay.
+- **Chapters panel** (glass, right, 380 px): a close button, numbered chapters with thumbnails and start times;
+  the current one in brass; choosing one jumps and plays. The close button, Esc, the Chapters button or a click
+  on the picture closes it. While it is open, the controls, subtitles and Up next move left so nothing is hidden
+  under it.
+- **Playback stats** (glass, top left): Compact = container, video (codec, SDR/HDR, size, frame rate, bit depth),
+  audio, position; Full adds display, decoder path, buffer and dropped frames.
+- **Feedback chips** (glass): "−10 s"/"+10 s" left or right of centre; volume in the centre with ten bulbs and
+  the percentage.
+- **Pause card:** 3 s after pausing, bottom left above the controls: "Paused" in brass, the title in
+  `type-pause-title`, the description, and "1:30 left, ends at 21:40".
+- **Up next** (shows): in the last 22 s, a glass card bottom right with the next episode's still, "S2 E5, Dead
+  Air", ten countdown bulbs, **Play now** and **Cancel**; it plays the next episode when the current one ends.
+- **Picture in picture:** the video moves to a small separate OS window; the main window shows "Playing in a
+  separate window" and **Return to this window**.
 
-### 2.11 Player
-- **Close** pill top-left; video letterboxed on black.
-- Floating **control bar** bottom-centre (`material-osd`, radius 12 pt): volume icon + slider, previous,
-  skip back, play/pause, skip forward, next, then settings (gear), picture-in-picture, exit full screen and
-  a list icon (**inferred**: chapters/episodes). Second line: elapsed time, scrub bar with round knob,
-  negative remaining time. Tracks are white with white knobs.
-- **Scrub preview:** hovering the bar shows a large thumbnail with its timestamp.
-- **Gear menu** (popup with submenus): Advanced Options; Subtitles ›; Audio ›; Playback Speed › (2x, 1.75x,
-  1.5x, 1.25x, Normal, 0.75x, 0.5x, 0.25x); Volume Boost › (+300% … +50%, Disabled).
-- **Settings sheet** (two panes; accent section headers on the left, options with accent checkmarks on the
-  right), opened from "Advanced Options":
-  - **Video:** Zoom Mode (Normal, Crop, Stretch); Aspect Ratio (Auto, 4:3, 16:10, 16:9, 1.85:1, 2.00:1,
-    2.35:1, 2.39:1, 2.40:1, 36:10); Vertical Shift (Top, None, Bottom); Chapters; Playback Speed (field +
-    slider with −/+); Advanced Upscaling (Auto, Max, High (4K), Normal (HD), Off); AI Upscaling (Auto,
-    Enabled, Disabled); Ambient Mode (Off, Subtle, Balanced, Vivid, Max); Playback Stats (Off, Compact, Full).
-  - **Audio:** tracks; Volume Boost; Delay (ms field + slider).
-  - **Subtitles:** tracks; **Get More…** → online search (results screen *Koma-original*); style settings.
-- **Playback stats HUD:** Compact = container, muxer, video (codec, SDR/HDR, resolution, bitrate, fps, bit
-  depth), audio (codec, sample rate, channels, bitrate). Full adds source/display frame rate, buffer status,
-  decoder path, dropped frames.
-- **Picture-in-picture:** video in a floating OS window with small controls; the main window shows a
-  centred PiP placeholder.
-- **Up Next / end of episode:** *Koma-original*.
-- Subtitles bottom-centre, white with dark outline/shadow (style configurable).
+## 3. Sheets
+All sheets: scrim `scrim-modal`, panel `velvet` (glass over the player), radius 18, title in `type-sheet-title`
+with a round close button, fade + scale from 0.92 (`motion-sheet`), and the same animation in reverse when closing.
+Esc or a scrim click closes. Focus stays inside the open sheet.
 
-### 2.12 Edit Home Screen (modal sheet)
-List of home rows with toggles and reorder handles; add (`positive` +) / remove (`negative` −) circular
-buttons; scrollable catalogue of available rows; full-width reset button at the bottom.
+1. **Add files** (920 × 640, two panes). Left: "Add files", From a URL, Downloads, Saved shares (each source),
+   **Add a source** (selected), storage bar "412 GB available on this computer". Right: "Add a source" — "Koma reads
+   your videos where they are. Nothing is copied." — groups: On this computer (Folder, External drive), Network
+   shares (SMB, NFS, WebDAV, SFTP, FTP), Media servers (Jellyfin, Emby, Plex, UPnP/DLNA), Cloud services. Picking
+   one slides in its form (`motion-sheet-level`): name, address, user name, password, Remember password (system
+   keychain), **Cancel**/**Connect**; while connecting, a bulb spinner and "Connecting to nas.local…"; on success
+   the sheet closes and a toast says "Living room NAS added. Scanning 118 items."
+2. **Edit Home** (560 wide): "On Home" rows with a red remove button, a show/hide switch and a drag handle
+   (drag to reorder); "More rows" with green add buttons; full-width **Reset to default**. Home updates live.
+3. **Search metadata** (from the item menu): file path, search field with the title and a language select,
+   "None — use the details embedded in the file", candidates (poster, title, year, overview); the current match
+   has a brass check.
+4. **Confirm** (480 wide): question as title, consequence in plain words, **Cancel** and the action named exactly
+   ("Refresh", "Remove").
+5. **About**, **Third-party notices**, **Add your key** (masked field; stored in the system keychain).
+6. **Get more subtitles** (glass, over the player): search field, language select, results (language, release
+   name, how it matches, rating, downloads, **Use**).
 
-### 2.13 Other behaviour
-- **Launch:** brief splash with the centred logo on dark background.
-- **Context menus:** right-click (or menu key / gamepad button) on cards.
-- **Artwork loading:** placeholder (BlurHash or tile colour), then crossfade.
-- App Settings pages: *Koma-original*.
+## 4. Menus, tooltips and toasts
+- **Menus** are glass popups (radius 14, 240–340 wide) that fade in and drop 4 px (`motion-menu`) and fade out
+  when they close. Items: icon,
+  label, optional hint or value, tick column when choices are exclusive, caret for submenus. **Submenus open in
+  place**: the list slides sideways and gains a back row with the submenu's name. Arrow keys move, → or Enter
+  opens a submenu, ← or Esc goes back, Esc closes.
+- **Item menu** (⋯ on detail, right-click, Menu key or Shift+F10 on a card): Play/Resume, Mark as watched/unwatched,
+  Add to playlist ›, Loop, Rate ›, Edit metadata…, Show in file manager, and for titles in progress "Remove from
+  Continue watching" (red).
+- **Tooltips** name icon-only buttons after 600 ms of hover, centred under the button (Koma's own tooltip; Slint's
+  built-in one has a fixed 500 ms delay at the pointer).
+- **Toasts** are glass pills at the bottom centre with a brass check, the outcome in the past tense ("Marked as
+  watched") and **Undo** where the action can be undone; they leave after 4 s.
 
-## 3. Measured layout values
-| Item | Value |
-|---|---|
-| Sidebar width | 250 pt |
-| Top bar height | ≈ 52 pt |
-| Content inset | 36 pt (home/grids), 32 pt (detail) |
-| Card/tile radius | 12 pt |
-| Shelf gap / grid gap / compact gap | 24 / ≈ 21 / 16 pt |
-| Hero card | 331.5 x 186.5 pt (16:9) |
-| Favourites tile | 172 x 91 pt |
-| Shelf poster | 105 x 157.5 pt (2:3) |
-| Grid poster | 146 x 219 pt (2:3) |
-| Cast photo | 64 x 64 pt |
-| Episode card | 160 x 90 pt |
-| Back button | ≈ 36 pt circle |
-| Cap heights | page title 11 pt, nav item 11 pt, section heading 15.5 pt, link 10.5 pt, card title 9.5 pt, card subtitle 8 pt |
+## 5. Components
+- **Buttons:** primary (brass fill, ink text, pill), ghost (`surface-control` + hairline), danger (`negative`), small
+  variants 38 px; round icon buttons 48 px (detail) and 40 px (bars).
+- **Segmented control:** pill track with a brass thumb that slides to the chosen option (200 ms `ease-out-quart`).
+- **Switch:** 44 × 26, brass when on; **check box:** 22 px rounded square, brass when checked.
+- **Slider:** 3 px rail, brass fill, 16 px ivory knob. **Field:** 44 px, radius 10, brass inner border when focused.
+- **Select:** pill with value and caret; opens a menu of options.
+- **Focus ring:** 2 px brass, 3 px outside every focusable element. Cards ring their artwork only; text fields
+  show focus on their container (the field's brass border, the search underline), never as a box around the text.
+- **Artwork:** placeholder in the title's dark colour, then the image fades in (`motion-artwork`).
 
-## 4. Motion (measured at 20 fps sampling → ±50 ms)
-| Interaction | Behaviour | Duration |
-|---|---|---|
-| Navigate forward | New page slides in from the right over the current one; current page shifts left and dims; sidebar static; hero artwork sharpens after arriving | slide ≈ 200–250 ms; artwork settle ≈ +200 ms |
-| Navigate back | Reverse (only partly captured) | same token |
-| Open player | Black player view slides in from the right | ≈ 450 ms |
-| Sheets | Background dims; sheet fades in while scaling up from ~0.9 | 150–300 ms |
-| Popup menus | Quick fade | ≤ 100 ms |
-| Artwork load | Placeholder → image crossfade | ≤ 100 ms |
-| Card hover | Round play button fades in | not measured (provisional token) |
+## 6. Input
+One focus engine for keyboard, gamepad and remotes ([ADR-0013](../adr/0013-input-model-and-focus.md)): arrow keys
+move focus to the nearest control in that direction and scroll it into view; Enter activates; Esc or Backspace
+goes back or closes the top layer; `/` opens Search; Ctrl+, opens Settings; Shift+F10 or the Menu key opens the
+focused card's menu. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
+I playback stats. Gamepad: stick or D-pad moves focus, A selects, B goes back.
 
-Easing: decelerating (ease-out) observed; exact curves not measurable at 20 fps.
+## 7. Responsive behaviour
+Rows scroll horizontally; grids wrap to the window width; the hero title scales with the window width (84–132)
+and the hero height with the window height; the detail page uses the smaller poster and title below 1240 px.
+The minimum window is 960 × 600.
+
+## 8. Motion summary
+Push/pop 240 ms, tab crossfade 240 ms, sheets 260 ms, sheet levels 220 ms, menus 100 ms, artwork 100 ms, hover
+150 ms, player 450 ms, player controls 300 ms, hero crossfade 700 ms, page colour 900 ms, hero rotation 10 s.
+Easings: [theme tokens §8](theme-tokens.md#8-motion). With reduced motion every animation is off and changes are instant.

@@ -1,11 +1,11 @@
 # Koma — design
 
-- **Status:** Draft for owner approval (revision 2 — review findings applied, see §17)
+- **Status:** Draft for owner approval (revision 3 — second review round applied 2026-12-01, see §17; pending owner decisions in §19)
 - **Date:** 2026-12-01
 - **Owner requirements:** [docs/requirements/owner-requirements.md](../../requirements/owner-requirements.md) (authoritative for *what*)
-- **UI spec:** [docs/design/ui-spec.md](../../design/ui-spec.md) (authoritative for layout, components and motion)
-- **Decisions:** [docs/adr/](../../adr/README.md) (all *Proposed* until the owner approves this design)
-- **Reviews:** builder check and independent review, 2026-12-01
+- **Design source:** [docs/design/](../../design/README.md): the [UI spec](../../design/ui-spec.md) (authoritative for layout, components and motion), theme tokens and the interactive mock-up of the Marquee design ([ADR-0024](../../adr/0024-marquee-visual-design.md), locked by the owner 2026-12-01)
+- **Decisions:** [docs/adr/](../../adr/README.md) (ADR-0024 Accepted; the rest *Proposed* until the owner approves this design)
+- **Reviews:** builder check and independent review, 2026-12-01; enterprise documentation review and Slint 1.19.1 capability review, 2026-12-01
 
 Legend: **[Owner]** = owner decision. **[Call]** = Claude's call (revisable by the owner). **[Verify]** =
 assumption to confirm in a spike or before first use. **[Ext]** = fact from an external source checked on
@@ -17,7 +17,8 @@ assumption to confirm in a spike or before first use. **[Ext]** = fact from an e
 
 Koma is an open-source (MIT) desktop video player for Windows, macOS and Linux with the look, feel
 and feature set of the best premium media players — including features usually sold as paid upgrades —
-with its own colour scheme and identity. The look and feel is defined in the [UI spec](../../design/ui-spec.md).
+with its own colour scheme and identity. The look and feel is Koma's Marquee design, defined in the [UI spec](../../design/ui-spec.md)
+and shown in the [interactive mock-up](../../design/mockup/README.md).
 It should become the default choice for people who want a free, high-quality, beautiful player for
 their own media. **[Owner]**
 
@@ -52,6 +53,8 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
 - Cross-device sync. **[Call]**
 - Disc menus; encrypted discs (CSS/AACS/BD+). **[Call]**
 - Mobile platforms, web.
+- A plugin or scripting API: Slint's Royalty-free licence forbids distributing an app that exposes Slint's APIs
+  ([ADR-0010](../../adr/0010-licensing-policy.md)). **[Call]**
 
 ### Anti-goals (failure even if it "works")
 - Janky UI: missed frames while scrolling or animating; stutter or judder during playback.
@@ -75,7 +78,8 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
 - **Platforms [Call]:**
   - Tier 1 (tested on owner hardware): **Windows 11 x86_64**, **macOS on Apple Silicon at the version the
     owner's MacBook Air M5 runs** (a 2026 model ships with macOS 26 or later **[Verify]**), **Linux x86_64**
-    (Wayland and X11, Vulkan).
+    (Wayland and X11, Vulkan). Minimum OS versions, GPU APIs and what happens below them:
+    [platforms](../../platforms.md).
   - Best effort (built in CI, not tested on hardware): macOS 14–15 (support status **[Verify]**), Windows 10
     22H2 (out of Microsoft support), Windows arm64, Linux arm64.
   - Not targeted: Intel Macs; macOS ≤ 13.
@@ -96,26 +100,33 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
 ### 4.2 UI framework
 | Option | Trade-off | Verdict |
 |---|---|---|
-| **A. Slint, Skia renderer drawing into wgpu** | Declarative `.slint`; states, transitions, animations; Skia anti-aliasing and text; imports wgpu textures; wgpu underlays/overlays; headless test backend with mocked time. Unstable wgpu feature flags; 120+ fps unproven. | **Chosen**, gated by spike S2 ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md)) |
+| **A. Slint, Skia renderer drawing into wgpu** | Declarative `.slint`; states, transitions, animations; Skia anti-aliasing and text; imports RGBA8 wgpu textures; transparent windows; headless test backend with mocked time. Unstable feature flags; 8-bit surface (HDR needs Koma's own video layer, [ADR-0025](../../adr/0025-video-and-ui-composition.md)); 120+ fps unproven. | **Chosen** (owner confirmed 2026-12-01), gated by spike S2 ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md)) |
 | B. Fully custom (wgpu + Vello or own renderer + taffy + cosmic-text) | Total control; estimated +6 months; widgets, text input and accessibility built ourselves. | Fallback if S2 fails |
 | C. GPUI | Very fast, but its own renderer (not wgpu), API churn, hard video integration. | Rejected |
 | D. Iced / egui / Dioxus | Weaker animation story (Iced), immediate-mode look (egui), webview by default (Dioxus). | Rejected |
 
-Facts checked in Slint docs on 2026-12-01 **[Ext]**: latest seen 1.19.1 on docs.rs; Skia renderers that
-render into wgpu textures exist behind `unstable-wgpu-29`/`unstable-wgpu-30` features (tilde version pin
-recommended); `slint::Image::try_from(wgpu::Texture)` imports external textures;
-`Window::set_rendering_notifier` allows wgpu underlays/overlays; a `WGPUConfiguration` type exists for
-configuring the wgpu setup (whether it accepts an application-created device with extra extensions is
-**[Verify]** in S1/S2); FemtoVG's text/path quality is described as "sometimes sub-optimal", Skia as high
-quality with a large footprint; easing includes cubic-bezier, elastic and bounce; states with in/out
-transitions; no spring physics and no backdrop-blur primitive were found; the testing backend runs
-headless with mocked time (`mock_elapsed_time`) and element queries (`ElementHandle`). License: GPL-3.0
-/ Royalty-free 2.0 / commercial; Koma uses **Royalty-free 2.0**, which requires an `AboutSlint` screen
-reachable from a top-level menu (or a Slint badge on the download page) and excludes embedded use.
+Facts checked on 2026-12-01 against the published Slint 1.19.1 crate sources **[Ext]** (details and source
+references in [ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md) and the [Slint mapping](../../design/slint-mapping.md)):
+Skia renderers that render into wgpu exist behind `unstable-wgpu-29`/`unstable-wgpu-30` (tilde pin recommended);
+`WGPUConfiguration::Manual` accepts an application-created instance, adapter, device and queue;
+`slint::Image::try_from(wgpu::Texture)` imports `Rgba8Unorm`/`Rgba8UnormSrgb` textures only; the rendering notifier
+gets the device and queue but no frame texture, so video cannot be drawn as an underlay beneath Skia; the window
+surface is 8-bit (`Rgba8Unorm`/`Bgra8Unorm`) with `AutoVsync`, and transparent windows are supported; easing
+includes the named curves, `cubic-bezier`, `elastic`, `bounce` and `spring(bounce)`; `Flickable` has built-in fling;
+`backdrop-blur` exists and is implemented by the Skia and FemtoVG renderers (not the software renderer);
+`ListView` virtualises vertical lists only; the OS reduced-motion preference is read on Windows only and then turns
+every animation off; `@tr` uses gettext or bundled `.po` files; FemtoVG's text/path quality is described as
+"sometimes sub-optimal", Skia as high quality with a large footprint; the testing backend runs headless with
+mocked time (`mock_elapsed_time`) and element queries (`ElementHandle`). Licence expression:
+`GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`; Koma uses **Royalty-free 2.0**,
+which requires an `AboutSlint` screen reachable from a top-level menu (or a Slint badge on the download page),
+excludes embedded use and forbids exposing Slint's APIs ([ADR-0010](../../adr/0010-licensing-policy.md); the
+consequence for official binaries is a pending owner decision, §19).
 
 ### 4.3 Library database
-SQLite via `rusqlite` (bundled; WAL; FTS5 **[Verify]** enabled in the bundled build) — relational queries
-for shelves, filters and sorting, plus full-text search. Pure-Rust alternatives (redb + tantivy) would
+SQLite via `rusqlite` (bundled; WAL; FTS5, which the bundled build enables) — relational queries
+for shelves, filters and sorting, plus full-text search. Two files, migrations, backups and recovery:
+[ADR-0027](../../adr/0027-data-lifecycle.md). Pure-Rust alternatives (redb + tantivy) would
 need our own query layer. **Chosen: SQLite** ([ADR-0006](../../adr/0006-sqlite-library-database.md)).
 
 ## 5. Product scope
@@ -126,16 +137,16 @@ re-verified before it is built. Phases: [roadmap](../../roadmap.md).
 
 | Area | Features | Phase |
 |---|---|---|
-| Shell | Sidebar (search, Home, Library, Files, ⋮ menu incl. Settings and About), top bar (back, title, segmented control, toolbar), navigation stack with push/pop motion, window chrome (§10.6), launch splash | 1 |
-| Home | Continue watching, Favourites tiles, Recently Added, Genres, Unwatched, other rows; hover play; context menus | 1 |
+| Shell | Top bar with tabs (Home, Films, Shows, Files), back, Search and ⋯ menu (Settings, Manage library, Edit Home, Add files, shortcuts, About), a navigation stack per tab with push/pop motion, window chrome (§10.6), launch splash | 1 |
+| Home | Rotating featured hero with description, Continue watching, Favourites tiles, Recently Added, Genres, Unwatched, other rows; hover play; context menus; page colour from artwork | 1 |
 | Home config | Edit Home Screen (toggle/reorder/add/remove rows) | 2 |
 | Library | Films, TV Shows, Other; grid/list; All/Synced; sort/filter; genres; favourites; watch state; "Add to Watching"; Library page (stats, per-source include, Show Library, Scan for Changes, Refresh Metadata) | 1 |
 | Library extras | Collections, playlists, rating, shuffle (collections/playlists), share | 2 |
 | Parental controls | Rating and folder restrictions with PIN; filter applied to every library query | 3 |
-| Detail | Backdrop, clear logo, Play/Resume with progress, five action buttons, meta line, overview with "More", ratings row, season picker, episodes, cast & crew, related row, technical footer, "⋯" menu (Loop, Mark as Watched, Add to Watching, Playlists, Collections, Rate, Edit Metadata, Share, Show in file manager) | 1 (Playlists, Collections, Rate, Share: 2) |
+| Detail | One-sheet: poster, backdrop, title, tagline, spec row, ratings row, overview with "More", Play/Resume, Trailer, action buttons, billing block, season picker, episodes, cast & crew, related row, technical footer, "⋯" menu (Loop, Mark as Watched, Add to Watching, Playlists, Collections, Rate, Edit Metadata, Share, Show in file manager) | 1 (Playlists, Collections, Rate, Share: 2) |
 | Trailers | In-app trailer playback (source **[Verify]**) | 3 |
 | Fix match | "Search metadata" sheet: language, "use embedded metadata", candidates | 1 |
-| Search | Sidebar search, grouped results, Library/Synced | 1 |
+| Search | Search page (top bar or `/`), live grouped results, recent searches, Library/Synced | 1 |
 | Files | Shares grid, folder browsing (folders + posters), Add Files → Add Share sheet | 1 |
 | File shares | Local folder; SMB | 1 |
 | | NFS, FTP/FTPS, SFTP **[Call: Koma addition]**, WebDAV, direct URL | 2 |
@@ -143,7 +154,7 @@ re-verified before it is built. Phases: [roadmap](../../roadmap.md).
 | | MEGA; Aliyun Drive, 123 Drive, 115 Drive, Baidu NetDisk, GuangYaPan (API access **[Verify]**) | 4 |
 | Media servers | Plex, Emby, Jellyfin: browse, play, two-way watch-state/rating sync (§9.1); UPnP/DLNA browsing | 2 |
 | Offline | Downloads ("Synced") of remote items | 3 |
-| Player | Close, control bar, scrub with thumbnails, skip, prev/next, volume, gear menu (subtitles, audio, speed, volume boost), settings sheet (zoom, aspect presets, vertical shift, chapters, speed, delay, tracks), HUD (Off/Compact/Full), full screen, Loop, **Up Next** (Koma-original design) | 1 |
+| Player | Close, control bar, scrub with thumbnails, skip, prev/next, volume, gear menu (subtitles, audio, speed, volume boost), settings sheet (zoom, aspect presets, vertical shift, chapters, speed, delay, tracks), HUD (Off/Compact/Full), chapters panel, pause card, full screen, Loop, **Up Next** | 1 |
 | | Picture-in-picture | 2 |
 | | Skip intro/credits (IntroDB.app / TheIntroDB.org data **[Verify]**) | 3 |
 | Casting | AirPlay and Google Cast sending from desktop (protocol feasibility and terms **[Verify]**) | 4 |
@@ -169,8 +180,8 @@ Notes:
   phase 4, and SFTP.
 - **Accepted difference:** out of the box Koma shows only the TMDB rating; IMDb/Rotten Tomatoes/
   Metacritic appear once the user connects a free MDBList account (no official free API exists for them).
-- Screens without a reference (app Settings pages, "Get More…" subtitle results, list view, Up Next, full
-  HUD) are *Koma-original* designs in the same visual language (UI spec).
+- Every screen, including the app Settings pages, "Get More…" subtitle results, list view, Up Next and the
+  stats HUD, is designed in the Marquee UI spec and mock-up.
 
 ## 6. Architecture
 
@@ -183,16 +194,17 @@ crates/
   koma-core       domain types, commands/events, use-cases, traits ("ports") — no IO
   koma-db         SQLite (rusqlite), migrations, repositories, FTS5 search, settings storage
   koma-library    scanner, change detection, filename parser, matcher, job queue
-  koma-metadata   providers: TMDB, Fanart.tv, MDBList, NFO; merge rules
+  koma-metadata   providers: TMDB, Fanart.tv, MDBList, NFO; merge rules; OpenSubtitles search and download
   koma-artwork    fetch, decode, resize buckets, BlurHash, disk + GPU caches, colour extraction
   koma-net        HTTP client, rate limiting, retry/backoff, response cache, User-Agent
   koma-sources    virtual file system + protocol clients; RandomAccess byte streams
   koma-player     playback engine: state machine, clock, demux/decode threads, Playables, frame scheduler
   koma-ffmpeg     the only FFmpeg binding: thin safe wrapper over raw sys bindings (isolates unsafe)
-  koma-render     wgpu video pipeline, shaders, HW-frame interop, subtitle compositing, effects
+  koma-render     wgpu video pipeline and video layer, shaders, HW-frame interop, subtitles, ambient light
   koma-audio      output, resampling, downmix, volume boost, delay, IEC 61937 passthrough
-  koma-subs       subtitle parsers, text renderer, libass bridge, sidecar matching, OpenSubtitles client
-  koma-platform   OS integration: keychain, media keys/now playing, sleep inhibit, display modes, reveal
+  koma-subs       subtitle parsers, text renderer, libass bridge, sidecar matching
+  koma-platform   OS integration: credentials, media keys/now playing, sleep inhibit, display modes, reveal,
+                  window chrome, video-layer surfaces, reduced-motion preference (native per-OS modules)
 xtask/            dev automation: ci gate, token lint, coverage-exclusion check, docs checks
 ```
 Planned, created only when their phase starts (no speculative crates): `koma-servers` (Plex/Emby/
@@ -202,9 +214,10 @@ Dependency rules:
 - `koma-core` defines domain types and traits; it has no IO and depends on no other Koma crate.
 - Adapter crates (db, library, metadata, artwork, net, sources, player, subs, audio, render, platform)
   depend on `koma-core` and on lower-level helpers only where stated: `koma-player` → `koma-ffmpeg`,
-  `koma-render`, `koma-audio`, `koma-subs`; `koma-metadata`/`koma-artwork`/`koma-subs` → `koma-net`.
+  `koma-render`, `koma-audio`, `koma-subs`; `koma-metadata`/`koma-artwork` → `koma-net`. `koma-subs` stays off the
+  network so the playback path does not link the HTTP stack.
   `koma-library` talks to the DB, metadata and sources **through core traits** wired by `koma-app`.
-- `koma-ui` depends on `koma-core` and `koma-render` (the video layer it embeds in the Slint scene).
+- `koma-ui` depends on `koma-core` and `koma-render` (video-layer geometry, fake-glass and fallback images).
 - `koma-app` depends on everything and is the only place concrete adapters are constructed.
 - `unsafe`: allowed only in `koma-ffmpeg`, `koma-render` (interop module), `koma-audio` (passthrough module),
   `koma-subs` (libass module), `koma-platform` and `koma-app`'s GPU-setup module if Slint's API requires it.
@@ -217,17 +230,24 @@ Dependency rules:
 - **Tokio** multi-thread runtime for IO (network, DB via `spawn_blocking`, scanning).
 - **Playback threads:** demux, video decode, audio decode, and the real-time audio output callback
   (lock-free SPSC ring).
-- **UI thread:** the Slint event loop. It owns the window surface and presents frames. It never blocks.
-- **One wgpu device shared by Slint and the video pipeline.** `koma-app` creates the wgpu instance,
-  adapter and device with the extensions needed for hardware-frame import (Vulkan external memory /
-  DMA-BUF, D3D12 shared handles, Metal IOSurface) and hands them to Slint (**[Verify]** S1/S2; if Slint
-  cannot accept an external device, use the device Slint creates and request the features through its
-  configuration, or fall back per §15).
-- **Frame scheduling inside Slint's render callback.** There is no separate presenter thread. During
-  playback Koma requests a redraw every vsync; in the rendering notifier's before-rendering phase the
-  **frame scheduler** (pure, unit-tested logic in `koma-player`) chooses the decoded frame for the upcoming
-  display time from the master clock, and `koma-render` draws it (plus subtitles and effects) as the
-  underlay. Slint then draws the UI on top and presents.
+- **UI thread:** the Slint event loop. It draws the interface and never blocks.
+- **Two layers** ([ADR-0025](../../adr/0025-video-and-ui-composition.md), owner decision 2026-12-01): Koma's
+  **video layer** (a Wayland subsurface, a DirectComposition visual or a Core Animation layer) is created by
+  `koma-platform`, rendered and presented by `koma-render`, and sits below Slint's **transparent window**, which
+  draws the controls. The video layer can present HDR; the UI layer stays 8-bit sRGB and the OS composites it.
+  Glass over the video is fake glass (a blurred 48 × 24 frame copy drawn behind each panel). X11 and any OS where
+  spike S7 fails use the **single-layer fallback**: the frame is rendered into an RGBA8 texture and Slint draws it
+  as an `Image` (SDR only).
+- **One wgpu device shared by Slint and the video pipeline.** `koma-app` creates the wgpu instance, adapter and
+  device with the extensions needed for hardware-frame import (Vulkan external memory / DMA-BUF, D3D12 shared
+  handles, Metal IOSurface) and hands them to Slint with `WGPUConfiguration::Manual`; whether Skia works on such a
+  device is checked in S1.
+- **Frame scheduling.** In two-layer mode the **frame scheduler** (pure, unit-tested logic in `koma-player`) runs
+  on the video presenter, paced by the video layer's vsync, and picks the decoded frame for the upcoming display
+  time from the master clock; `koma-render` draws it with subtitles and ambient light and presents. A dedicated
+  presenter thread is preferred **[Call]** and verified in S7. The UI repaints only when the interface changes. In
+  the single-layer fallback the scheduler runs in Slint's before-rendering notifier and every video frame repaints
+  the UI.
 - **GPU selection (hybrid laptops):** render and decode on the GPU that drives the display showing the
   window; when the window moves to a display driven by another GPU, rebuild decode/render on that GPU
   (brief pause) — a cross-GPU copy is only a fallback. The owner's laptop: internal panel on the AMD
@@ -240,7 +260,30 @@ season | episode | other; `origin` = scanned file or media server), `versions` (
 per item), `external_ids` (tmdb, imdb, tvdb, server ids), `people`, `credits`, `genres`, `artwork` (kind, url,
 cache path, blurhash, dominant colours), `ratings` (source, value, updated_at), `collections`, `playlists`,
 `user_state` (progress, watched, favourite, watching list, rating, sync bookkeeping for server items),
-`home_rows` (Edit Home Screen), `parental_rules`, `settings`, `jobs`, FTS5 index.
+`home_rows` (Edit Home Screen), `parental_rules`, `settings`, `jobs`, FTS5 index. They are split into a rebuildable
+`library.db` and an irreplaceable `user.db`; user state is keyed by a stable item key so rescans, moves and Fix match
+keep it ([ADR-0027](../../adr/0027-data-lifecycle.md)).
+
+### 6.4 Concurrency, lifecycle and frame hand-off
+Summary of [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md) and the hand-off contract in
+[ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md):
+- **Tokio ↔ Slint:** results reach the UI through `slint::invoke_from_event_loop`, coalesced to at most one pending
+  update per view-model; UI callbacks only send `Command`s. Workers build `SharedPixelBuffer`s; the UI thread wraps
+  them in `Image`s (`Image` is not `Send`).
+- **Cancellation:** view-scoped jobs carry a generation number and are aborted when the view goes; stale results
+  are dropped. Scans stop at item boundaries and resume from the job queue.
+- **Blocking reads:** `RandomAccess::read_at` returns within a bounded time or when its stream's interrupt flag is
+  set; FFmpeg's `AVIOInterruptCB` reads the same flag, so stop and seek stay responsive on stalled sources.
+- **Resume position:** saved every 10 s while playing and on pause, seek, stop, end and quit.
+- **Shutdown:** stop commands → save resume position and stop playback threads → cancel tasks and persist jobs →
+  flush and checkpoint the databases → release the video layer, then the window → exit (hard limit 3 s).
+- **Panics:** release builds unwind; worker panics become errors; UI-thread panics write a crash report
+  ([ADR-0028](../../adr/0028-diagnostics-without-telemetry.md)); every `extern "C"` callback catches panics and
+  returns an error code (an unwind out of `extern "C"` aborts since Rust 1.81).
+- **Frame hand-off:** `koma-ffmpeg` owns decoder surfaces and hands `koma-player` a `DecodedFrame` that returns its
+  surface to the pool on drop; `koma-render` defines `GpuFrame`, a plain descriptor (platform handle, format, size,
+  colour metadata) without FFmpeg types, and imports each pooled surface once; `koma-player` keeps a frame alive
+  until the GPU work that samples it has completed. Cross-API synchronisation per OS is fixed in S1.
 
 ## 7. Playback engine
 
@@ -251,8 +294,10 @@ Source RandomAccess ─► Demux thread (libavformat via custom AVIOContext)
    │      └─► Video decode thread (HW first, SW fallback) ─► GPU frame queue (3–8 frames)
    ├─► audio packet queue ─► Audio decode ─► resample/downmix/boost/delay ─► SPSC ring ─► output callback
    └─► subtitle packet queue ─► Subtitle decode ─► timed cue store
-UI thread, every vsync: frame scheduler picks frame by master clock ─► koma-render draws video + subs
-   as underlay ─► Slint draws UI ─► present
+Video presenter, every vsync of the video layer: frame scheduler picks frame by master clock
+   ─► koma-render draws video + subs + ambient light into the video layer ─► present
+UI thread, only when the interface changes: Slint draws the transparent UI layer ─► present
+(single-layer fallback: the scheduler runs in Slint's notifier and the frame is drawn as an Image)
 ```
 - **State machine:** Idle → Opening → Buffering ⇄ Playing ⇄ Paused → Seeking → Ended | Error. Explicit,
   pure, unit-tested transition function.
@@ -261,8 +306,7 @@ UI thread, every vsync: frame scheduler picks frame by master clock ─► koma-
 - **Display-rate policy** (content fps ≠ refresh): (1) switch the display mode to a matching rate where the
   OS allows (Windows, macOS; Linux best effort); (2) else use variable refresh rate where available;
   (3) else present with an exact, evenly distributed cadence (at 240 Hz, 23.976 fps maps to ~10 refreshes
-  per frame). Optional frame blending ("smooth motion") may come later; the GPU frame queue always holds
-  ≥ 2 future frames so blending can be added without re-architecture. **[Call]**
+  per frame). The GPU frame queue holds ≥ 2 future frames to absorb decode jitter. **[Call]**
 - **Frame pools:** hardware decoder pools are sized for the GPU queue depth plus decoder references
   (FFmpeg `extra_hw_frames` or equivalent).
 - **Trickplay thumbnails:** generated in the background from keyframes at low resolution, cached as sprite
@@ -277,7 +321,7 @@ main-title heuristics robust to decoy playlists) that outputs a Playable. No eng
 ### 7.3 Hardware decode and zero copy — [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md)
 | OS | Decode | Into wgpu |
 |---|---|---|
-| Windows | D3D11VA → shared handle → D3D12 texture; or FFmpeg's D3D12 decoder directly (**[Verify]** availability and maturity in the pinned FFmpeg) | D3D12 texture import |
+| Windows | D3D11VA → shared handle → D3D12 texture; or FFmpeg's D3D12VA decoder directly (in FFmpeg since 7.0; maturity compared in S1) | D3D12 texture import |
 | macOS | VideoToolbox | CVPixelBuffer → IOSurface → Metal texture |
 | Linux, AMD/Intel | VA-API | DMA-BUF → Vulkan external-memory import |
 | Linux, NVIDIA | NVDEC/CUDA or Vulkan Video **[Verify]** | Vulkan import |
@@ -290,15 +334,15 @@ NV12/P010 (or planar SW) → YUV→RGB (BT.601/709/2020, limited/full) → linea
 **Dolby Vision** reshaping (RPU parsed by the Rust `dolby_vision` crate, MIT — it only parses/writes metadata;
 reshaping and tone mapping are Koma shaders) → **HDR10+** dynamic metadata → tone map (BT.2390-style,
 dynamic peak from a compute histogram) → gamut map (BT.2020→BT.709) → scale (bilinear / bicubic /
-EWA-Lanczos / FSR 1 EASU+RCAS per "Advanced Upscaling") → ambient-mode glow (optional) → dither →
-subtitles → underlay output.
-- **HDR output** when the display is HDR (Windows scRGB/HDR10, macOS EDR, Wayland colour management):
-  the swapchain format is chosen by Slint, and the SDR UI must be composited into the HDR surface at the
-  correct reference white. Both are **[Verify]** in S3; fallback: a separate native video surface (Wayland
-  subsurface, CAMetalLayer sublayer, DirectComposition visual) under the UI.
-- **Frosted glass:** Koma's blur pass works on the video layer, so the player bar, Close pill and HUD get
-  real blur over video. Menus and sheets drawn over the UI use an opaque/translucent `material-sheet`
-  fallback (Slint has no backdrop blur). S5 validates this.
+EWA-Lanczos / FSR 1 EASU+RCAS per "Advanced Upscaling") → ambient-light glow (optional) → dither →
+subtitles → video-layer output; the blurred 48 × 24 frame copy for ambient light and fake glass is produced here.
+- **HDR output** when the display is HDR (Windows scRGB/HDR10, macOS EDR, Wayland colour management): the
+  video layer uses an HDR colour space; the 8-bit SDR UI layer is composited by the OS at its SDR reference
+  white ([ADR-0025](../../adr/0025-video-and-ui-composition.md); mechanism in S7, picture correctness in S3).
+  Slint itself cannot present HDR (8-bit surface, RGBA8 texture import).
+- **Glass:** over the interface, Slint's `backdrop-blur`; over the video, fake glass from the blurred 48 × 24
+  frame copy, because the UI layer cannot read the video layer. In the single-layer fallback real blur sees the
+  video. S7 checks the look and cost of fake glass; S2 measures real blur.
 - **Trademarks:** Dolby Vision, Dolby Atmos, DTS etc. are named factually in UI and HUD; no logos without a
   licence. **[Call]**
 
@@ -311,14 +355,17 @@ the spec) + per-OS bitstream output; **experimental** until a tester with a rece
 ### 7.6 Subtitles — [ADR-0015](../../adr/0015-subtitle-stack.md)
 - Parsers (Rust, own): SRT, WebVTT, SSA/ASS, TTML, MicroDVD **[Call]**. Bitmap formats (PGS, VobSub, DVB)
   decoded via FFmpeg into textures.
-- Rendering: text via `cosmic-text`/`swash` into a glyph atlas; full ASS fidelity via **libass** (ISC) FFI.
+- Rendering: text via `cosmic-text`/`swash` into a glyph atlas; full ASS fidelity via **libass** (ISC) FFI. Player
+  subtitles are composited by `koma-render` in the video layer; the Settings preview draws the chosen style with
+  Slint `Text` and an outside stroke.
   libass pulls in FriBidi (LGPL-2.1 → dynamic linking), FreeType (choose the FreeType License; credit
   required), HarfBuzz and, on Linux, fontconfig **[Verify]** licences at integration. Embedded MKV font
   attachments are loaded.
 - Sidecar matching (patterns seen in the owner's files, see [sample media](../../testing/sample-media.md)):
   `<video>.srt`, `<video>.<lang>.srt`, `Subs/<Language>.<lang>.srt`, `Subs/<Language>.srt`,
   `Subs/Forced.<lang>.srt`, `Subs/SDH.<lang>.HI.srt`, `Subs/<lang>.srt` → language, forced and SDH/HI flags.
-- Online: OpenSubtitles REST API (moviehash + title search), two-step download; "Get More…" UI.
+- Online: OpenSubtitles REST API (moviehash + title search), two-step download; "Get More…" UI. The client lives
+  in `koma-metadata`.
 - Auto-sync: **not** `alass` (GPL-3.0). Own implementation later or omitted. Manual delay always available.
 
 ## 8. Library and metadata
@@ -327,6 +374,12 @@ the spec) + per-OS bitstream output; **experimental** until a tester with a rece
 Enumerate source → detect changes (local: `notify`; remote: periodic diff of path/size/mtime) →
 **parse filename** → probe (container, streams, duration, HDR/DV, chapters) → **match** → enrich
 (metadata, artwork, ratings) → index. Persistent priority job queue: items on screen first; resumable.
+- **Unavailable is not deleted:** each source has an availability state; items of an offline source stay in the
+  library, marked unavailable, and an item is removed only after a successful listing shows its file is gone.
+- **Offline work:** jobs that fail for lack of network or source are retried with backoff, never dropped.
+- **Offline mode:** a setting stops all requests to third-party services; own sources keep working
+  ([ADR-0029](../../adr/0029-network-tls-and-credentials.md), [privacy](../../privacy.md)). Details:
+  [ADR-0027](../../adr/0027-data-lifecycle.md).
 
 ### 8.2 Filename parser
 Own Rust parser with table-driven tests over realistic names. Patterns to handle (synthetic examples
@@ -346,9 +399,11 @@ mark "needs review" (visible in UI) → user override via the "Search metadata" 
 ### 8.4 Artwork
 Sources: TMDB posters/backdrops/logos/stills/profiles, Fanart.tv clear logos/clearart, and local files
 only with recognised names (`poster.*`, `folder.*`, `fanart.*`, `<video>-poster.*`, …) — **never arbitrary
-images**. Pipeline: fetch → decode off-thread → resize to size buckets (shelf, grid, hero, backdrop) →
-disk cache → GPU texture LRU with a byte budget → BlurHash placeholder → crossfade. Precomputed blurred
-backdrops and dominant colours (sidebar tint, genre washes).
+images**. Pipeline: fetch → decode off-thread (with the size limits of [ADR-0026](../../adr/0026-security-model.md)) →
+resize to the physical display size of each use (shelf, grid, hero, backdrop) for the current scale factor, since
+Skia draws without mipmaps → disk cache → GPU texture LRU with a byte budget ([performance budgets](../../testing/performance.md))
+→ BlurHash placeholder → crossfade. Precomputed blurred
+backdrops and dominant colours (page colour from artwork, genre washes).
 
 ### 8.5 Ratings
 TMDB rating always (with a TMDB key). IMDb, Rotten Tomatoes (critics + audience), Metacritic etc. via
@@ -371,7 +426,9 @@ pub trait RandomAccess: Send {
 }
 ```
 FFmpeg reads through a custom `AVIOContext` over `RandomAccess` with read-ahead, range requests and retry;
-FFmpeg never touches the network. Credentials and OAuth tokens live in the OS keychain (`keyring`).
+FFmpeg never touches the network. `read_at` returns within a bounded time or when interrupted
+([ADR-0031](../../adr/0031-concurrency-and-lifecycle.md)). Credentials and OAuth tokens live in the OS credential
+store; TLS, self-signed certificates and plaintext protocols follow [ADR-0029](../../adr/0029-network-tls-and-credentials.md).
 Protocol crate choices (SMB2/3, NFS, FTP, SFTP, WebDAV, cloud REST/OAuth, MEGA) are made when each source
 is built and recorded in an ADR; pure-Rust and MIT-compatible preferred. **[Verify]**
 
@@ -380,56 +437,66 @@ Plex, Emby and Jellyfin are **library providers**, not file systems: they supply
 metadata, artwork, watch state and playable URLs. Koma imports them as `media_items` with
 `origin = server` (no TMDB matching unless the server lacks metadata), plays them through an HTTP
 `RandomAccess` (direct play first), and runs a two-way sync job for progress/watched/rating. UPnP/DLNA is
-browse-and-play (file-system-like). The core traits and the `origin`/sync columns exist from phase 1 so
-phase 2 adds only the `koma-servers` crate.
+browse-and-play (file-system-like). Phase 2 adds the `koma-servers` crate, its traits and a migration for the
+`origin`/sync columns ([ADR-0027](../../adr/0027-data-lifecycle.md)); nothing is built for servers in phase 1.
 
 ## 10. UI architecture
 
 ### 10.1 Structure
 - Slint `.slint` files for components and screens; Rust **view-models** expose plain data to Slint and are
   unit-tested without Slint.
-- **Navigation stack** per sidebar section with push/pop motion (§10.4); modal sheets on an overlay layer;
-  popup menus.
-- **Virtualised** shelves and grids (only visible items + overscan instantiated).
-- Video layer: drawn as the Slint render underlay by `koma-render` (§6.2).
+- **Navigation stack** per tab with push/pop motion (§10.4), driven by a Rust page-stack model that removes a
+  popped page only after its exit animation. Modal sheets, menus, tooltips and toasts are Koma-drawn in-window
+  overlays (not Slint `PopupWindow`, `ContextMenuArea` or `Tooltip`, which cannot animate out or look as
+  specified; [Slint mapping](../../design/slint-mapping.md)).
+- **Virtualised** shelves and grids (only visible items + overscan instantiated): grids are a `ListView` of rows;
+  long horizontal rows are windowed by hand, because `ListView` virtualises vertical lists only.
+- `.slint` files hold no decision logic beyond binding view-model properties (it cannot be coverage-measured).
+- Video layer: Koma's own layer under the transparent Slint window (§6.2).
 
 ### 10.2 Theme store — [ADR-0007](../../adr/0007-centralised-theme-tokens.md)
 Single source of truth: Slint globals under `crates/koma-ui/ui/theme/` — `Palette`, `Type`, `Space`, `Size`,
 `Radius`, `Elevation`, `Motion`, `Icons`. Components reference tokens only; `cargo xtask lint-tokens` fails on
 colour literals, raw lengths (except 0) or raw durations outside `ui/theme/`. Swapping the colour scheme =
 editing `palette.slint`. Catalogue and default palette: [theme-tokens.md](../../design/theme-tokens.md);
-mockups in `docs/design/mockups/`.
+interactive mock-up in [`docs/design/mockup/`](../../design/mockup/README.md).
 
 ### 10.3 Input and focus — [ADR-0013](../../adr/0013-input-model-and-focus.md)
 One **focus engine** in Rust: every interactive component registers a focus node; **spatial navigation**
 (arrow keys, D-pad, gamepad via `gilrs`, remotes that emit arrow/media keys) picks the nearest node in the
-pressed direction; focus ring = accent outline (as in the reference). Mouse hover, touch and trackpad
+pressed direction; focus ring = 2 px brass outline. Slint cannot enumerate focusable items, so components
+register id and rectangle with the engine; inside virtualised lists navigation works on model indices. Mouse hover, touch and trackpad
 gestures map to the same commands. OS media keys/now-playing via `souvlaki` **[Verify]**. Keyboard
 shortcuts documented in the UI spec.
 
 ### 10.4 Motion — [ADR-0016](../../adr/0016-motion-system.md)
-Motion tokens seeded from reference timings ([UI spec §4](../../design/ui-spec.md#4-motion-measured-at-20-fps-sampling--50-ms)):
-navigate forward ≈ 200–250 ms ease-out (outgoing page shifts left and dims), artwork settles ≈ 200 ms
-later; navigate back uses the same token (only its start was captured); player open ≈ 450 ms; sheets
-150–300 ms (Search metadata ≈ 150–200 ms, Edit Home Screen ≈ 300 ms) fade + scale from ~0.9; menus
-≈ 100 ms; artwork crossfade ≤ 100 ms. Slint easing (cubic-bezier) implements these; interruptible,
-velocity-based motion (fling, drag) is driven from Rust.
+Motion tokens are set by the Marquee design ([theme tokens §8](../../design/theme-tokens.md#8-motion)): push/pop
+240 ms `ease-out-quart` (outgoing page moves left and dims), tab crossfade 240 ms, sheets 260 ms fade + scale
+from 0.92, menus 100 ms, artwork crossfade 100 ms, player open 450 ms, player controls 300 ms, featured-hero
+crossfade 700 ms, page colour 900 ms. They started from timings measured in a private reference recording.
+Slint's named easing curves implement these (`spring()` exists too); scrolling and fling use `Flickable`'s
+built-in behaviour. **Reduced motion** (OS or Settings) turns every animation off, as Slint does on Windows;
+Koma reads the preference itself on macOS and Linux and zeroes the `Motion` tokens **[Call]**.
 
 ### 10.5 Performance budgets
+Full table and measurement protocol: [performance budgets](../../testing/performance.md).
 - UI: zero missed vsyncs at each display's native refresh rate in the S2 scenario (§14); 120 fps is the floor
-  on high-refresh displays.
-- No artwork decode, DB query or network call on the UI thread.
+  on high-refresh displays; UI-thread work per frame within the budget table.
+- No artwork decode, DB query or network call on the UI thread; no redraws while idle.
 - Playback: zero dropped or repeated frames beyond the cadence the display-rate policy (§7.1) dictates,
   in a 10-minute 4K HEVC 10-bit test on each tier-1 platform.
+- Start-up, time to first frame, seek, library queries, memory and VRAM have **[Call]** budgets in the table.
 
 ### 10.6 Window chrome and resizing — [ADR-0020](../../adr/0020-window-chrome-and-resizing.md)
-- The UI spec calls for a unified title bar: the sidebar runs to the top of the window. Koma: on macOS a transparent
-  title bar with the window buttons over the sidebar; on Windows and Linux a frameless window with
-  Koma-drawn caption buttons and drag regions (sidebar top, top bar) — both **[Verify]** with Slint's
-  winit backend; fall back to native decorations if a platform cannot support it well.
-- Minimum window size 960 x 600 **[Call]**; the sidebar stays 250 pt; grids compute column count from the
-  available width with `gap-grid`; shelves scroll horizontally; the detail page reflows the right column
-  under the left column below a breakpoint (designed in the UI phase).
+- The UI spec calls for a unified title bar: the top bar (mark, tabs, tools) floats over the page and is the
+  title bar. Koma: on macOS a transparent title bar with the system buttons at the left of the top bar; on
+  Windows and Linux a frameless window with Koma-drawn caption buttons at the right and the top bar as the drag
+  region. Slint and winit cover the frameless window and dragging; Windows 11 snap layouts, macOS button
+  positioning and the Linux button order need a small native module in `koma-platform`; fall back to native
+  decorations if a platform cannot support it well.
+- Minimum window size 960 x 600 **[Call]**; grids compute column count from the available width; rows scroll
+  horizontally; the hero title scales with the window; the detail page uses a smaller poster and title below
+  1240 px.
 - Full screen (player and app), remembered window size/position per display.
 
 ## 11. Third-party services and keys — [ADR-0009](../../adr/0009-api-keys.md)
@@ -443,23 +510,41 @@ Project accounts for these services are registered by the owner when the integra
 
 ## 12. Cross-cutting
 - **Errors:** `thiserror` enums per crate; `anyhow` only in `koma-app`/`xtask`; no `unwrap`/`expect`/`panic!`
-  outside tests except documented invariants (enforced with clippy lints, see AGENTS.md).
-- **Logging:** `tracing`; rotating local log files; no telemetry.
-- **Settings:** SQLite `settings` table; typed accessors in `koma-db`.
-- **i18n:** Fluent (`.ftl`), English first; all user-visible strings via keys.
-- **Accessibility:** Slint accessibility properties on every interactive element (also used by tests).
+  outside tests except documented invariants (enforced with clippy lints, see AGENTS.md). How errors reach the
+  user: [ADR-0028](../../adr/0028-diagnostics-without-telemetry.md).
+- **Logging and diagnostics:** `tracing`; rotating local log files with personal data and secrets redacted at
+  the source; crash reports, a diagnostics bundle and safe mode; no telemetry ([ADR-0028](../../adr/0028-diagnostics-without-telemetry.md)).
+- **Security:** threat model, input limits, fuzzing, patch deadline for bundled C libraries and disclosure
+  ([ADR-0026](../../adr/0026-security-model.md), [SECURITY.md](../../../SECURITY.md)).
+- **Network and credentials:** TLS with the OS verifier, per-source pinning of self-signed certificates, OS
+  credential store with a session-only fallback, offline mode ([ADR-0029](../../adr/0029-network-tls-and-credentials.md)).
+- **Privacy:** what leaves the device and how to stop it: [privacy statement](../../privacy.md).
+- **Data:** `library.db` and `user.db`, forward-only migrations with a backup, integrity check, recovery and
+  export ([ADR-0027](../../adr/0027-data-lifecycle.md)). Settings live in `user.db` with typed accessors in `koma-db`.
+- **Paths, caches and command line** **[Call]**: data, cache and log folders follow each OS's conventions under
+  the app ID; the artwork and trickplay disk caches have size caps with least-recently-used eviction and a "Clear
+  cache" action; command line: `koma [FILE|URL]`, `--safe-mode`, `--log-level <level>`.
+- **i18n:** Fluent (`.ftl`), English first; strings reach Slint from Rust; font fallback for scripts the bundled
+  fonts do not cover ([i18n](../../i18n.md)).
+- **Accessibility:** target WCAG 2.2 AA where applicable, full keyboard use, screen-reader checks per release
+  ([accessibility](../../accessibility.md)).
 - **Licence notices:** a generated third-party notices file (e.g. `cargo-about` **[Verify]**) plus the texts
   for C/C++ components (FFmpeg LGPL, dav1d BSD, libass ISC, FriBidi LGPL, FreeType FTL, HarfBuzz, fontconfig,
-  SQLite public domain, Skia BSD, Inter OFL, Phosphor MIT) shown in **Settings → About → Licenses**. Every release publishes the exact FFmpeg source and
+  SQLite public domain, Skia BSD, Big Shoulders Display and Instrument Sans OFL, Phosphor MIT) shown in **Settings → About → Licenses**. Every release publishes the exact FFmpeg source and
   configure flags (LGPL compliance).
 - **Packaging/updates:** installable builds from CI for all tier-1 OSes from phase 1, unsigned until release
   time but signing-ready (hardened runtime, ad-hoc signing verified in CI, secret-gated signing steps —
   [ADR-0023](../../adr/0023-release-signing-readiness.md), [runbook](../../release/signing.md)); `cargo-packager` (MSI/NSIS, .app/.dmg, AppImage, later .deb), Flatpak
-  manifest; self-update via Velopack **[Verify]** in phase 3. Skia is fetched as prebuilt binaries by its
-  build script, which breaks offline (Flatpak) builds — vendor or build from source there **[Verify]**.
-- **FFmpeg build:** pinned version, LGPL configuration (no `--enable-gpl`, no nonfree), all decoders/
-  demuxers/parsers, dav1d, hwaccels; built in CI; dynamically linked.
-- **Fonts/icons:** Inter (OFL-1.1) bundled; Phosphor icons (MIT).
+  manifest. From phase 1 "Check for updates" shows a notice when GitHub Releases has a newer version
+  ([ADR-0026](../../adr/0026-security-model.md)); self-update via Velopack **[Verify]** in phase 3. Skia is fetched
+  as prebuilt binaries by its build script; release builds pin them and offline (Flatpak) builds vendor or build
+  from source **[Verify]**.
+- **Supply chain and releases:** pinned toolchain, `deny.toml` policy, scheduled advisory checks, Dependabot,
+  SHA-pinned actions, SBOM, checksums, attestations, SemVer and changelog ([ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md)).
+- **FFmpeg build:** pinned version (≥ 7.0), LGPL configuration (no `--enable-gpl`, no nonfree), all decoders,
+  demuxers and parsers, dav1d, hwaccels; network, protocols, encoders, muxers, devices and filters disabled;
+  built in CI; dynamically linked ([ADR-0032](../../adr/0032-ffmpeg-build-and-shipping.md)).
+- **Fonts/icons:** Big Shoulders Display and Instrument Sans (OFL-1.1) bundled; Phosphor icons (MIT) ([ADR-0017](../../adr/0017-fonts-and-icons.md)).
 - **App identity:** app ID `io.github.adhupraba.koma` (Flatpak ID, macOS bundle ID, Windows AppUserModelID,
   keychain service, data folders), fixed now and kept even if the repository later moves to an organisation
   ([ADR-0023](../../adr/0023-release-signing-readiness.md)). Repository: `github.com/adhupraba/koma` (public,
@@ -473,51 +558,67 @@ Full strategy: [docs/testing/strategy.md](../../testing/strategy.md).
 - Untestable code lives only in thin adapter files with no decisions, each listed in
   [coverage-exclusions.md](../../testing/coverage-exclusions.md); generated code (Slint build output, bindgen
   bindings) is excluded by path; `xtask` checks list ≡ exclusion regex.
-- UI: view-models unit-tested in Rust; Slint components via the headless testing backend.
+- UI: view-models unit-tested in Rust; Slint components via the headless testing backend; `.slint` files hold no
+  decision logic.
+- Coverage is enforced per OS for the code compiled on that OS; exclusions are per file.
 - Render: golden-image shader tests on software GPUs (lavapipe/WARP) **[Verify]** in CI.
-- Integration tests (real FFmpeg, sample media, GPU) don't count toward unit coverage.
+- Integration tests (real FFmpeg, sample media, GPU) don't count toward unit coverage; nor do the scheduled
+  fuzz targets for every parser of untrusted input ([ADR-0026](../../adr/0026-security-model.md)).
 - Local gate before every commit: `cargo xtask ci`, run on whichever OS the work targets — the owner
   switches between Windows 11, Ubuntu and macOS machines for local development and real-hardware tests.
-- CI: GitHub-hosted runners (Linux, Windows, macOS) repeat the gates on every push. Hosted runners have no
-  usable GPU/HDR/audio hardware, so GPU, HDR and audio checks run locally per the hardware matrix.
+- CI: GitHub-hosted runners (Linux, Windows, macOS) repeat the gates on every push; pipeline, schedules and
+  release jobs in [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md). Hosted runners have no
+  usable GPU/HDR/audio hardware, so GPU, HDR and audio checks run locally per the hardware matrix. Whether
+  pull requests with required checks on all three OSes replace direct commits is a pending owner decision (§19).
 
 ## 14. Roadmap and spikes
 Phases: [docs/roadmap.md](../../roadmap.md). Spikes live in a git-ignored `spikes/` folder outside the
 workspace and the gates ([ADR-0022](../../adr/0022-spikes-outside-the-gated-workspace.md)); their results
-become ADRs with measurements.
+become ADRs with measurements. Questions and pass criteria in full: [roadmap](../../roadmap.md#phase-0--spikes).
 - **S1** zero-copy HW decode → wgpu: Linux AMD (VA-API, internal panel) and NVIDIA (HDMI), Windows
-  (D3D11VA and/or D3D12), macOS (VideoToolbox); shared-device setup with Slint.
-- **S2** Slint (Skia on wgpu): scripted 60 s scenario — virtualised 5,000-poster grid, shelf scrolling,
-  push/pop and sheet animations — over playing 4K HEVC 10-bit video, at native resolution, on the owner's
+  (D3D11VA and/or D3D12VA), macOS (VideoToolbox); shared-device setup with Slint (`WGPUConfiguration::Manual`);
+  the frame hand-off contract and cross-API synchronisation ([ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md)).
+- **S2** Slint (Skia on wgpu): scripted 60 s scenario — virtualised 5,000-poster grid, shelf scrolling (mouse,
+  Shift+wheel, trackpads), push/pop of a freshly built page, tab crossfade, menu and sheet overlays — over playing
+  4K HEVC 10-bit video, in two-layer mode and in the single-layer fallback, at native resolution, on the owner's
   high-refresh displays (internal panel 165 Hz; Odyssey G40B 240 Hz at 1920x1080). **Pass:** zero missed
   vsyncs at the native refresh rate. **Owner decides:** zero missed at 120 Hz but not at native rate.
   **Fail:** misses at 120 Hz. Displays below 120 Hz (the MacBook Air's refresh rate is **[Verify]**) must
-  show zero missed vsyncs at their native rate. Plus a side-by-side visual check of text and
-  anti-aliasing against the private reference captures.
-- **S3** HDR: HDR10 to the Odyssey G40B on Linux and on Windows (connecting it to the Windows PC is
-  **[Verify]** with the owner); EDR on the MacBook Air; SDR UI composited at correct reference white;
-  swapchain format control under Slint.
+  show zero missed vsyncs at their native rate. Also measured: GPU cost of real backdrop blur per element,
+  frame-interval histograms per OS, UI-thread time per frame, a screen reader running, window resize during
+  playback on the hybrid laptop, reduced motion, cursor hiding, and a window-chrome check (snap layouts, macOS
+  button position, GNOME Wayland look, Linux button order). Plus a side-by-side visual check of text and
+  anti-aliasing against the design mock-up stills and the private reference captures.
+- **S3** HDR correctness on S7's video layer: HDR10 to the Odyssey G40B on Linux and on Windows (connecting it to
+  the Windows PC is **[Verify]** with the owner); EDR on the MacBook Air; PQ/HLG signalling and metadata; tone
+  mapping on SDR displays; SDR UI at the OS's reference white.
 - **S4** audio: multichannel PCM on all OSes; IEC 61937 packer spec tests.
-- **S5** frosted-glass OSD over video with Slint on top at full frame rate; menu/sheet fallback material.
+- **S5** frosted glass over video: superseded by S7 (fake glass) and S2 (real blur cost).
+- **S6** SMB client: throughput, seek latency, reconnect, SMB3 signing and encryption against Windows and Samba
+  servers, before phase 1 step 10.
+- **S7** HDR video layer under a transparent Slint layer, with fake glass, on each OS (running since
+  2026-12-01; results go into [ADR-0025](../../adr/0025-video-and-ui-composition.md)).
 
 ## 15. Risks
 | Risk | Mitigation |
 |---|---|
 | wgpu external-texture interop / shared device with Slint (S1) | Spike first; fallback: GPU-to-GPU copy (never a CPU round trip) |
 | Slint can't hold the S2 bar or lacks needed effects | Custom wgpu UI (§4.2 B) via superseding ADR |
-| HDR swapchain/compositing under Slint (S3) | Native video surface under the UI per OS |
+| Two-layer composition per OS (S7): layer APIs, layer alignment during transitions | Single-layer 8-bit fallback (SDR, real blur) |
+| Real backdrop-blur cost at high refresh (S2) | Lower blur radius, or opaque `glass-strong` |
 | Hybrid GPUs (decode on one GPU, display on another) | GPU-follows-display rule (§6.2); copy fallback |
 | Passthrough unverifiable without hardware | Spec tests + "experimental" label + community testers |
 | Third-party API terms/quotas change | Provider traits, user-overridable keys, caching |
-| Protocol crates immature (SMB/NFS/MEGA/Chinese clouds) | Evaluate per source; ADR; order by maturity |
+| Protocol crates immature (SMB/NFS/MEGA/Chinese clouds) | SMB: spike S6 before phase 1 step 10; others evaluated per source; ADR; order by maturity |
+| Vulnerabilities in bundled C/C++ libraries | Minimal FFmpeg build, input limits, fuzzing, 14-day patch deadline ([ADR-0026](../../adr/0026-security-model.md)) |
 | Casting (AirPlay/Google Cast) feasibility/terms from desktop | Phase 4; research before committing |
 | Skia prebuilt-binary downloads break offline packaging | Vendor/build from source for Flatpak |
 | Scope (premium-player parity is years of work) | Phased roadmap; each phase shippable |
 
 ## 16. Left to the builder
 Exact crate versions; module layout inside each crate; SQL schema details; shader implementation details;
-keyboard shortcut map (covering every action, documented); Koma-original designs for uncaptured screens
-in the established visual language; protocol crate choices (ADR each); responsive breakpoints.
+keyboard shortcut map (covering every action, documented); designs for any new screen, added to the UI spec
+and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
 
 ## 17. Corrections and review log
 - `alass-core` (suggested early in the conversation) is **GPL-3.0** → removed.
@@ -545,6 +646,24 @@ in the established visual language; protocol crate choices (ADR each); responsiv
   development on all three OSes locally with GitHub-hosted CI; MDBList facts verified from its OpenAPI spec;
   commit-message rules added to AGENTS.md.
 
+- Round 4 (owner, 2026-12-01): the owner locked the **Marquee** visual design ([ADR-0024](../../adr/0024-marquee-visual-design.md)).
+  The UI spec and theme tokens were rewritten for it, the interactive mock-up became the visual reference, the
+  sidebar became top-bar tabs, fonts changed from Inter to Big Shoulders Display and Instrument Sans, and the
+  explorations and earlier mock-ups were removed. Slint 1.19.1 turned out to have `backdrop-blur` (described then as Skia-only; corrected in round 5).
+
+- Round 5 (2026-12-01): an enterprise documentation review and a Slint 1.19.1 capability review. The owner kept
+  Rust and Slint and chose two layers for HDR video with fake glass over video
+  ([ADR-0025](../../adr/0025-video-and-ui-composition.md)). Corrected: Slint cannot draw an underlay on wgpu or
+  present HDR (8-bit surface, RGBA8-only texture import); `spring()` easing and built-in fling exist; backdrop
+  blur is not Skia-only; reduced motion is read on Windows only and turns every animation off (Koma follows that,
+  **[Call]**); menus, sheets, tooltips and toasts become Koma-drawn overlays; library grids are a `ListView` of rows;
+  window chrome needs native code in `koma-platform`. Closed: FTS5 in the bundled SQLite, FFmpeg D3D12VA (since
+  7.0), Slint accepting an external wgpu device, variable-font weights. Added ADR-0025 to ADR-0032 (composition,
+  security, data lifecycle, diagnostics, network and credentials, supply chain and releases, concurrency, FFmpeg
+  build), §6.4, governance files, platform, performance, accessibility, i18n and privacy documents, the
+  [Verify register](../../verify-register.md), and spikes S6 and S7; S5 folded into S2 and S7. The OpenSubtitles
+  client moved to `koma-metadata`; server columns now arrive by migration in phase 2.
+
 ## 18. Resolved owner decisions (2026-12-01)
 1. **Hosting:** the owner's personal GitHub account for now; an organisation later when needed. App ID fixed
    regardless (§12).
@@ -556,3 +675,21 @@ in the established visual language; protocol crate choices (ADR each); responsiv
    every key.
 5. **Release-time owner tasks (not blocking):** register the TMDB, Fanart.tv, OpenSubtitles and MDBList
    developer accounts when those integrations are built; enrol for signing before the first public release.
+6. **Framework and HDR (second session, 2026-12-01):** keep Rust and Slint; HDR video through two layers (Koma's
+   video layer under a transparent Slint window); fake glass over video
+   ([ADR-0025](../../adr/0025-video-and-ui-composition.md), spike S7).
+
+## 19. Pending owner decisions
+Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.
+1. **Merge model** ([ADR-0011](../../adr/0011-trunk-based-development.md)): recommended — short-lived pull requests
+   with required `cargo xtask ci` checks on Linux, Windows and macOS, a ruleset on `main`, and CODEOWNERS approval
+   for `unsafe`, CI, licence and security files. Still trunk-based.
+2. **Slint licence consequence** ([ADR-0010](../../adr/0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence)):
+   official binaries carry Slint's Royalty-free terms (no embedded use, no exposing Slint's APIs), so they are not
+   under an OSI-approved licence as a whole. Recommended — keep Royalty-free 2.0 and describe Koma as open-source
+   (MIT) code with the binary terms stated.
+3. **Smaller open questions:** whether online metadata needs a first-run notice or consent (recommended: a one-time
+   notice that names the services and points to offline mode, [privacy](../../privacy.md)); whether to lower the
+   960 px minimum window width for Windows 11 snap zones ([ADR-0020](../../adr/0020-window-chrome-and-resizing.md);
+   recommended: keep 960 px, the layouts are designed for it); design additions for the offline-mode setting and
+   "Export diagnostics…" (UI spec and mock-up first).

@@ -5,21 +5,49 @@
 | Playable | What the engine plays: ordered segments + chapters + track map ([ADR-0012](adr/0012-segment-based-playable-model.md)) |
 | Segment | A byte source plus in/out time range within a Playable |
 | Title resolver | Turns a library item/file set into a Playable (single file, multi-part; Blu-ray later) |
-| Frame scheduler | Pure logic that picks the decoded frame for the next display refresh, run in Slint's render callback |
-| Video layer | `koma-render`'s drawing of video + subtitles as the underlay beneath the Slint UI |
+| Frame scheduler | Pure logic that picks the decoded frame for the next display refresh; runs on the video presenter (in Slint's render callback in the single-layer fallback) |
+| Video layer | Koma's own surface under the transparent Slint window, where `koma-render` draws video, subtitles and ambient light ([ADR-0025](adr/0025-video-and-ui-composition.md)) |
+| UI layer | Slint's transparent window above the video layer, drawing the interface |
+| Two-layer composition | Video layer plus UI layer in one window, joined by the OS compositor (Wayland subsurface, DirectComposition, Core Animation) |
+| Single-layer fallback | The frame drawn as a Slint `Image` inside the UI (SDR only); used on X11, in safe mode and where spike S7 fails |
+| Fake glass | Glass over video drawn from a blurred 48 × 24 copy of the current frame, because the UI layer cannot blur the video layer |
+| Video presenter | The code (preferably a dedicated thread) that paces and presents the video layer |
+| DecodedFrame / GpuFrame | The frame hand-off types: `koma-ffmpeg`'s pooled decoder frame and `koma-render`'s plain descriptor of it ([ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md)) |
 | Source | A configured location (local folder, SMB share, cloud drive…) exposed through the VFS |
 | Media server | Plex/Emby/Jellyfin: a library provider with its own metadata and watch state ([ADR-0021](adr/0021-media-server-libraries.md)) |
 | Origin | Whether a library item comes from a scanned file or a media server |
 | RandomAccess | Koma's blocking, seekable byte-stream trait that FFmpeg reads through |
-| Shelf | Horizontal row on Home/detail (Continue watching, Recently Added…) |
-| Hero card | 16:9 Continue-watching card |
-| Clear logo | Transparent title artwork shown on detail pages |
-| Unwatched triangle | Accent corner marker on unwatched items |
+| Row (shelf) | Horizontal list on Home and detail pages (Continue watching, Recently added…) |
+| Marquee | Koma's visual design: a cinema house at showtime ([ADR-0024](adr/0024-marquee-visual-design.md)) |
+| House colour | Koma's own page colour, plum-black `house` |
+| Page colour | The colour washed over the top of Home and detail pages, taken from the featured title's artwork (`room`) |
+| Bulbs | Koma's motif: small lights that show progress, new titles, chapters, the current item and countdowns |
+| Featured hero | The rotating title at the top of Home, with its description and resume bulbs |
+| Still | 16:9 Continue-watching card |
+| One-sheet | The detail page layout: poster on the left, title, facts and billing block on the right |
+| Billing block | Upper-case credits under a title, as on a film poster |
+| Genre sign | A Home tile with the genre name, framed by bulbs that light on focus |
+| Unwatched bulb | Lit bulb in a poster's corner marking an unwatched title |
+| Glass | Translucent panel with backdrop blur (Slint `backdrop-blur` over the interface; fake glass over video) |
+| Mock-up | The interactive HTML reference of the design in `docs/design/mockup/` |
 | HUD | Playback statistics overlay (Off/Compact/Full) |
 | OSD | On-screen player controls |
 | Tokens | Named design values (colour, type, space, radius, motion) in `ui/theme/` |
 | Humble object | Thin adapter around untestable IO with no decision logic |
 | Spike | Throwaway experiment answering one question, kept outside the repo history ([ADR-0022](adr/0022-spikes-outside-the-gated-workspace.md)) |
+| Spike gate | An ADR that is accepted only if its spike passes (ADR-0003 on S2, ADR-0005 on S1, ADR-0025 on S7) |
+| Tier 1 | Platforms tested on the owner's hardware before every release ([platforms](platforms.md)) |
+| Trickplay | Small thumbnails along the timeline, shown in the scrub preview |
+| Synced | Remote items downloaded for offline viewing (phase 3); the "Synced" filter in the library |
+| WAL | SQLite's write-ahead log mode, used by both database files |
+| FTS5 | SQLite's full-text search module, used for Search |
+| Stable item key | The key user state is stored under (for example `tmdb:movie:<id>`), so rescans and Fix match keep watch history ([ADR-0027](adr/0027-data-lifecycle.md)) |
+| Unavailable | A source that cannot be reached; its items stay in the library and are not treated as deleted |
+| Offline mode | A setting that stops all requests to third-party services ([privacy](privacy.md)) |
+| Diagnostics bundle | A `.zip` with redacted logs and system details that the user exports for a bug report ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)) |
+| Safe mode | Start-up with software decoding and the single-layer fallback, for driver problems |
+| SBOM | Software bill of materials published with each release ([ADR-0030](adr/0030-supply-chain-and-release-engineering.md)) |
+| [Verify] | An unconfirmed assumption, listed in the [Verify register](verify-register.md) until resolved |
 | Passthrough | Sending compressed audio (AC-3, TrueHD, DTS…) untouched to a receiver via IEC 61937 |
 | EDR | macOS Extended Dynamic Range (HDR headroom on Apple displays) |
 | RPU | Dolby Vision per-frame metadata used for reshaping/tone mapping |

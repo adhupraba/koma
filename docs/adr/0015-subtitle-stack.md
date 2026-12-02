@@ -11,7 +11,8 @@ Local and online subtitles are required; ASS styling fidelity matters; MIT const
 - Own Rust parsers for text formats; bitmap formats decoded via FFmpeg.
 - Text rendering with `cosmic-text`/`swash`; full ASS rendering through libass (ISC) FFI behind a renderer trait. libass dependencies: FriBidi (LGPL-2.1 → dynamic), FreeType (FTL, credited), HarfBuzz, fontconfig on Linux — licences **[Verify]** at integration.
 - Sidecar matching rules derived from real file layouts (see sample media doc).
-- Online: OpenSubtitles REST API.
+- Online: OpenSubtitles REST API; its client lives in `koma-metadata`, so `koma-subs` (on the playback path) does not depend on `koma-net`.
+- Player subtitles are drawn by `koma-render` into the video layer ([ADR-0025](0025-video-and-ui-composition.md)); the Settings preview uses Slint `Text` with an outside stroke.
 - Automatic sync: no GPL code (alass rejected); own algorithm later or not at all.
 
 ## Consequences

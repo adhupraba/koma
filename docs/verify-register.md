@@ -1,0 +1,98 @@
+# [Verify] register
+
+Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When you add a [Verify] marker, add a row;
+when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
+"Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
+spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
+2026-12-01.
+
+## Open
+
+| ID | Assumption | Where | Resolved by | Owner | Status |
+|---|---|---|---|---|---|
+| | **Platforms and hardware** | | | | |
+| V-01 | The owner's MacBook Air M5 runs macOS 26 or later | [design §3](superpowers/specs/2026-12-01-koma-design.md#3-constraints), [platforms](platforms.md) | phase 1 start (read from the machine) | Owner | Open |
+| V-02 | Support status of macOS 14–15 for the toolchain and dependencies | [design §3](superpowers/specs/2026-12-01-koma-design.md#3-constraints) | phase 1 packaging | Claude | Open |
+| V-03 | MacBook Air display: EDR headroom and refresh rate | [owner requirements §8](requirements/owner-requirements.md#8-owners-test-hardware), [hardware matrix](testing/hardware-matrix.md), design §14 (S2) | before S2 | Owner | Open |
+| V-04 | The Odyssey G40B can be connected to the Windows PC for HDR tests | design §14 (S3) | before S3 | Owner | Open |
+| V-05 | Minimum Direct3D 12 feature level for wgpu and Skia | [platforms](platforms.md) | S1 | Claude | Open |
+| V-06 | Minimum Vulkan driver versions (Mesa, NVIDIA) | [platforms](platforms.md) | S1, S7 | Claude | Open |
+| V-07 | Wayland compositors (GNOME, KDE) offer the colour management needed for HDR | [platforms](platforms.md), [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
+| | **Video and UI composition** | | | | |
+| V-08 | Which wgpu 30 backends implement the HDR surface colour spaces | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
+| V-09 | Windows: a DirectComposition video visual under the UI swap chain in one window; scRGB or HDR10 swap chain | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
+| V-10 | macOS: a `CAMetalLayer` under Slint's layer; EDR with a float, extended-range layer | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
+| V-11 | Layer geometry changes apply atomically with the UI frame on each OS | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
+| V-12 | Every OS allows presenting the video layer from a dedicated thread | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
+| V-13 | The OS composites the SDR UI layer at its SDR reference white over HDR video | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7, S3 | Claude | Open |
+| V-62 | The picture-in-picture window shares the wgpu device and gets its own video layer | [UI spec §2.9](design/ui-spec.md#29-player) | phase 2 (PiP) | Claude | Open |
+| | **Decoding** | | | | |
+| V-14 | Linux NVIDIA decode path: NVDEC/CUDA or Vulkan Video | [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) | S1 | Claude | Open |
+| V-15 | Decoder-to-renderer synchronisation per OS (D3D fences, DMA-BUF sync, IOSurface) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) | S1 | Claude | Open |
+| | **Slint UI** | | | | |
+| V-16 | Natural line heights in Slint match Chrome's (1.19 em, 1.22 em) | [theme tokens §5](design/theme-tokens.md#5-typography), [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
+| V-17 | Cost of real backdrop blur per element at 1080p and 4K | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
+| V-18 | Backdrop blur under `transform-scale` and during fades | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
+| V-19 | Zero-length round-cap dashes draw dots (bulb frames) | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
+| V-20 | Look of the system font fallback for non-Latin text on each OS | [i18n](i18n.md), [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
+| V-21 | macOS window buttons stay centred across resize, full screen and display changes | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
+| V-22 | Windows: Koma's maximise button handles hover, press and click as non-client messages | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
+| V-23 | Reading GNOME's button layout from inside Flatpak (settings portal) | [ADR-0020](adr/0020-window-chrome-and-resizing.md), [UI spec §1](design/ui-spec.md#1-global-structure) | S2 window-chrome check | Claude | Open |
+| V-24 | Look of a frameless window on GNOME Wayland (shadow, corners) | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
+| V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once | [ADR-0016](adr/0016-motion-system.md) | S2 and a headless test | Claude | Open |
+| V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | S2 | Claude | Open |
+| V-27 | Golden-image shader tests run on lavapipe and WARP in hosted CI | [design §13](superpowers/specs/2026-12-01-koma-design.md#13-quality-and-testing--adr-0008) | phase 1 CI | Claude | Open |
+| V-28 | Artwork colours need lightness clamping to keep text contrast on `room` | [theme tokens §4](design/theme-tokens.md#4-contrast-wcag-2x-computed-2026-12-01) | phase 1, with real posters | Claude | Open |
+| | **Licences and dependencies** | | | | |
+| V-29 | Licences of libass's dependencies (FriBidi, FreeType, HarfBuzz, fontconfig) | [ADR-0015](adr/0015-subtitle-stack.md), design §7.6 | phase 1 integration | Claude | Open |
+| V-30 | CDLA-Permissive-2.0 data (webpki-roots) if it appears in the tree | [ADR-0010](adr/0010-licensing-policy.md) | when it appears | Claude | Open |
+| V-31 | FFmpeg's "LGPL 2.1 or later" is GPL-3.0-compatible (only for licence option 2) | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 2 | Claude | Open |
+| V-32 | SignPath Foundation accepts binaries with Slint's Royalty-free terms | [ADR-0010](adr/0010-licensing-policy.md), [signing](release/signing.md) | before the first signed release | Owner | Open |
+| V-33 | Linux distributions' licence rules for packaging Koma | [ADR-0010](adr/0010-licensing-policy.md) | when packaging for a distribution | Claude | Open |
+| V-34 | Cost and terms of the commercial Slint licence | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 3 | Owner | Open |
+| V-35 | Licences of the Fluent crates | [i18n](i18n.md) | phase 1 (`koma-ui`) | Claude | Open |
+| V-36 | Script coverage of the bundled fonts | [i18n](i18n.md) | phase 1 | Claude | Open |
+| V-37 | Protocol crates per source (SMB first, via S6) | [design §9](superpowers/specs/2026-12-01-koma-design.md#9-sources) | S6, then per source | Claude | Open |
+| V-38 | `souvlaki` for media keys and now playing | [design §10.3](superpowers/specs/2026-12-01-koma-design.md#103-input-and-focus--adr-0013) | phase 1 | Claude | Open |
+| V-39 | `cargo-about` for third-party notices | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 | Claude | Open |
+| | **Network** | | | | |
+| V-40 | HTTP client crate on rustls | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 (`koma-net`) | Claude | Open |
+| V-41 | System proxy support per OS with that client | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 | Claude | Open |
+| V-42 | `keyring` works through the Secret portal in Flatpak | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 | Claude | Open |
+| | **Build, packaging and release** | | | | |
+| V-43 | FFmpeg configure flag list against the pinned version | [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md) | phase 1 (`koma-ffmpeg`) | Claude | Open |
+| V-44 | Bundle layouts for the FFmpeg libraries with `cargo-packager` | [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md) | phase 1 packaging | Claude | Open |
+| V-45 | LGPL relinking instructions for a signed macOS bundle | [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md) | before the first signed release | Claude | Open |
+| V-46 | Hosted arm64 runners for each OS on public repositories | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | phase 1 CI | Claude | Open |
+| V-47 | Pinning or building Skia from source for releases and offline Flatpak builds | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 packaging | Claude | Open |
+| V-48 | SBOM tool (CycloneDX) | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | first release | Claude | Open |
+| V-49 | Store channels and Windows installer type with `cargo-packager` | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | phase 1 packaging | Claude | Open |
+| V-50 | `cargo-packager` signing hooks | [ADR-0023](adr/0023-release-signing-readiness.md) | phase 1 packaging | Claude | Open |
+| V-51 | Flathub verification if the repository moves to an organisation | [ADR-0023](adr/0023-release-signing-readiness.md) | Flathub submission | Owner | Open |
+| V-52 | Microsoft Artifact Signing eligibility and price | [signing](release/signing.md) | at signing time | Owner | Open |
+| V-53 | Velopack for self-update | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 3 | Claude | Open |
+| | **Services** | | | | |
+| V-54 | MDBList terms of use (attribution, caching) | [third-party services](integrations/third-party-services.md) | phase 2 | Claude | Open |
+| V-55 | MDBList `tomatoes` = critics and `audience` = audience score | [third-party services](integrations/third-party-services.md) | phase 2 | Claude | Open |
+| V-56 | IntroDB.app / TheIntroDB.org terms, API and licence | [third-party services](integrations/third-party-services.md), design §5 | phase 3 | Claude | Open |
+| V-57 | Plex account and API terms | [third-party services](integrations/third-party-services.md) | phase 2 | Claude | Open |
+| V-58 | Source for in-app trailers | design §5 | phase 3 | Claude | Open |
+| V-59 | API access for the phase 4 cloud services | design §5 | phase 4 | Claude | Open |
+| V-60 | Feasibility and terms of AirPlay and Google Cast sending from desktop | design §5 | phase 4 | Claude | Open |
+| V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
+
+## Closed on 2026-12-01
+Closed by the enterprise documentation review and the Slint 1.19.1 capability review (sources in the linked
+documents).
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| FTS5 is enabled in the bundled SQLite build | yes: `libsqlite3-sys` 0.40.0 builds with `-DSQLITE_ENABLE_FTS5` | [ADR-0006](adr/0006-sqlite-library-database.md) |
+| FFmpeg's D3D12 decoder is available | yes, since FFmpeg 7.0 (maturity compared in S1) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) |
+| Slint accepts an application-created wgpu device | yes: `WGPUConfiguration::Manual` (Skia on such a device is still checked in S1) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) |
+| Slint can pick an HDR swap-chain format | no: 8-bit surface only, hence two layers | [ADR-0025](adr/0025-video-and-ui-composition.md) |
+| Backdrop blur sees the video | only when the video is an `Image` in the Slint scene (single-layer fallback); never in two-layer mode, hence fake glass | [ADR-0025](adr/0025-video-and-ui-composition.md) |
+| Variable-font weights work in Slint, or static instances are needed | they work; no static instances needed | [ADR-0017](adr/0017-fonts-and-icons.md) |
+| macOS window buttons can be positioned through winit | no: native `NSWindow` code in `koma-platform` | [ADR-0020](adr/0020-window-chrome-and-resizing.md) |
+| Windows 11 snap layouts work through Slint's winit backend | no: Koma answers `WM_NCHITTEST` with `HTMAXBUTTON` itself | [ADR-0020](adr/0020-window-chrome-and-resizing.md) |
+| Frameless chrome through Slint's winit backend | yes for frameless windows, dragging and resizing; button layout and snap layouts need native code | [ADR-0020](adr/0020-window-chrome-and-resizing.md) |

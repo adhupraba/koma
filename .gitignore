@@ -1,4 +1,6 @@
 /target
+# cargo-mutants output (ADR-0008)
+mutants.out*/
 **/*.rs.bk
 .env
 .env.*

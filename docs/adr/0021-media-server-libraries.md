@@ -10,10 +10,10 @@ The owner wants the full feature set of premium commercial players, which common
 ## Decision
 - Model server content as library items with `origin = server` (no TMDB matching unless the server lacks metadata), played through an HTTP `RandomAccess` (direct play first), with a two-way sync job for progress/watched/rating.
 - UPnP/DLNA is treated as a browsable source (file-system-like).
-- Core traits and DB columns (`origin`, sync bookkeeping) exist from phase 1; the `koma-servers` crate arrives in phase 2.
+- Server columns (`origin`, sync bookkeeping) and traits are added by a normal migration when phase 2 starts ([ADR-0027](0027-data-lifecycle.md)); nothing is built for them in phase 1. The `koma-servers` crate arrives in phase 2.
 
 ## Consequences
-- No schema or engine rework when servers arrive.
+- No engine rework when servers arrive; the schema grows through a forward migration.
 
 ## Alternatives considered
 - Treat servers as file shares and re-match with TMDB: rejected — loses server metadata and watch-state sync.

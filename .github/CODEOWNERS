@@ -1,0 +1,26 @@
+# Code owners. Owner approval is required for these paths once the repository's ruleset requires code-owner
+# review (proposed in docs/adr/0011-trunk-based-development.md; owner decision pending).
+
+# CI, release and repository settings
+/.github/                  @adhupraba
+/xtask/                    @adhupraba
+
+# Toolchain, lints, licence and dependency policy
+/rust-toolchain.toml       @adhupraba
+/Cargo.toml                @adhupraba
+/deny.toml                 @adhupraba
+/LICENSE                   @adhupraba
+
+# Rules, security and decisions
+/AGENTS.md                 @adhupraba
+/CLAUDE.md                 @adhupraba
+/SECURITY.md               @adhupraba
+/docs/adr/                 @adhupraba
+
+# Crates allowed to contain unsafe code (ADR-0019); narrow to their unsafe modules once those exist
+/crates/koma-ffmpeg/       @adhupraba
+/crates/koma-render/       @adhupraba
+/crates/koma-audio/        @adhupraba
+/crates/koma-subs/         @adhupraba
+/crates/koma-platform/     @adhupraba
+/crates/koma-app/          @adhupraba
