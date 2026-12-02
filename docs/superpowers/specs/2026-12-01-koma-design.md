@@ -100,7 +100,7 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
 ### 4.2 UI framework
 | Option | Trade-off | Verdict |
 |---|---|---|
-| **A. Slint, Skia renderer drawing into wgpu** | Declarative `.slint`; states, transitions, animations; Skia anti-aliasing and text; imports RGBA8 wgpu textures; transparent windows; headless test backend with mocked time. Unstable feature flags; 8-bit surface (HDR needs Koma's own video layer, [ADR-0025](../../adr/0025-video-and-ui-composition.md)); 120+ fps unproven. | **Chosen** (owner confirmed 2026-12-01), gated by spike S2 ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md)) |
+| **A. Slint, Skia renderer drawing into wgpu** | Declarative `.slint`; states, transitions, animations; Skia anti-aliasing and text; imports RGBA8 wgpu textures; transparent windows; headless test backend with mocked time. Unstable feature flags; 8-bit surface (HDR output needs a surface of Koma's own, phase 2, [ADR-0025](../../adr/0025-video-and-ui-composition.md)); 120+ fps unproven. | **Chosen** (owner confirmed 2026-12-01), gated by spike S2 ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md)) |
 | B. Fully custom (wgpu + Vello or own renderer + taffy + cosmic-text) | Total control; estimated +6 months; widgets, text input and accessibility built ourselves. | Fallback if S2 fails |
 | C. GPUI | Very fast, but its own renderer (not wgpu), API churn, hard video integration. | Rejected |
 | D. Iced / egui / Dioxus | Weaker animation story (Iced), immediate-mode look (egui), webview by default (Dioxus). | Rejected |
@@ -200,7 +200,7 @@ crates/
   koma-sources    virtual file system + protocol clients; RandomAccess byte streams
   koma-player     playback engine: state machine, clock, demux/decode threads, Playables, frame scheduler
   koma-ffmpeg     the only FFmpeg binding: thin safe wrapper over raw sys bindings (isolates unsafe)
-  koma-render     wgpu video pipeline and video layer, shaders, HW-frame interop, subtitles, ambient light
+  koma-render     wgpu video pipeline, shaders, HW-frame interop, subtitles, ambient light
   koma-audio      output, resampling, downmix, volume boost, delay, IEC 61937 passthrough
   koma-subs       subtitle parsers, text renderer, libass bridge, sidecar matching
   koma-platform   OS integration: credentials, media keys/now playing, sleep inhibit, display modes, reveal,
@@ -217,7 +217,7 @@ Dependency rules:
   `koma-render`, `koma-audio`, `koma-subs`; `koma-metadata`/`koma-artwork` → `koma-net`. `koma-subs` stays off the
   network so the playback path does not link the HTTP stack.
   `koma-library` talks to the DB, metadata and sources **through core traits** wired by `koma-app`.
-- `koma-ui` depends on `koma-core` and `koma-render` (video-layer geometry, fake-glass and fallback images).
+- `koma-ui` depends on `koma-core` and `koma-render` (the video picture as a Slint image).
 - `koma-app` depends on everything and is the only place concrete adapters are constructed.
 - `unsafe`: allowed only in `koma-ffmpeg`, `koma-render` (interop module), `koma-audio` (passthrough module),
   `koma-subs` (libass module), `koma-platform` and `koma-app`'s GPU-setup module if Slint's API requires it.
@@ -231,23 +231,21 @@ Dependency rules:
 - **Playback threads:** demux, video decode, audio decode, and the real-time audio output callback
   (lock-free SPSC ring).
 - **UI thread:** the Slint event loop. It draws the interface and never blocks.
-- **Two layers** ([ADR-0025](../../adr/0025-video-and-ui-composition.md), owner decision 2026-12-01): Koma's
-  **video layer** (a Wayland subsurface, a DirectComposition visual or a Core Animation layer) is created by
-  `koma-platform`, rendered and presented by `koma-render`, and sits below Slint's **transparent window**, which
-  draws the controls. The video layer can present HDR; the UI layer stays 8-bit sRGB and the OS composites it.
-  Glass over the video is fake glass (a blurred 48 × 24 frame copy drawn behind each panel). X11 and any OS where
-  spike S7 fails use the **single-layer fallback**: the frame is rendered into an RGBA8 texture and Slint draws it
-  as an `Image` (SDR only).
+- **One layer in phase 1** ([ADR-0025](../../adr/0025-video-and-ui-composition.md), owner decisions 2026-12-01
+  and 2026-12-03): `koma-render` draws video, subtitles and ambient light into an RGBA8 texture that Slint draws as
+  an `Image`, so the output is SDR (HDR content is tone-mapped) and glass over the video uses real blur. HDR output
+  needs a surface of Koma's own (two layers, or a Koma-owned swap chain with Slint rendered off-screen) and is
+  decided by spike in phase 2; ADR-0025's rules keep that change inside `koma-render`, `koma-platform` and
+  `koma-app`.
 - **One wgpu device shared by Slint and the video pipeline.** `koma-app` creates the wgpu instance, adapter and
   device with the extensions needed for hardware-frame import (Vulkan external memory / DMA-BUF, D3D12 shared
   handles, Metal IOSurface) and hands them to Slint with `WGPUConfiguration::Manual`; whether Skia works on such a
   device is checked in S1.
-- **Frame scheduling.** In two-layer mode the **frame scheduler** (pure, unit-tested logic in `koma-player`) runs
-  on the video presenter, paced by the video layer's vsync, and picks the decoded frame for the upcoming display
-  time from the master clock; `koma-render` draws it with subtitles and ambient light and presents. A dedicated
-  presenter thread is preferred **[Call]** and verified in S7. The UI repaints only when the interface changes. In
-  the single-layer fallback the scheduler runs in Slint's before-rendering notifier and every video frame repaints
-  the UI.
+- **Frame scheduling.** The **frame scheduler** (pure, unit-tested logic in `koma-player`) picks the decoded
+  frame for the predicted display time of the next frame from the master clock; that time comes from presentation
+  feedback, not from Slint's render callback. In phase 1 the scheduler is called from Slint's before-rendering
+  notifier on the UI thread and every video frame repaints the UI, so the UI-thread budget (§10.5) also protects
+  playback.
 - **GPU selection (hybrid laptops):** render and decode on the GPU that drives the display showing the
   window; when the window moves to a display driven by another GPU, rebuild decode/render on that GPU
   (brief pause) — a cross-GPU copy is only a fallback. The owner's laptop: internal panel on the AMD
@@ -276,7 +274,7 @@ Summary of [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md) and the hand-
   set; FFmpeg's `AVIOInterruptCB` reads the same flag, so stop and seek stay responsive on stalled sources.
 - **Resume position:** saved every 10 s while playing and on pause, seek, stop, end and quit.
 - **Shutdown:** stop commands → save resume position and stop playback threads → cancel tasks and persist jobs →
-  flush and checkpoint the databases → release the video layer, then the window → exit (hard limit 3 s).
+  flush and checkpoint the databases → release GPU resources, then the window → exit (hard limit 3 s).
 - **Panics:** release builds unwind; worker panics become errors; UI-thread panics write a crash report
   ([ADR-0028](../../adr/0028-diagnostics-without-telemetry.md)); every `extern "C"` callback catches panics and
   returns an error code (an unwind out of `extern "C"` aborts since Rust 1.81).
@@ -294,10 +292,10 @@ Source RandomAccess ─► Demux thread (libavformat via custom AVIOContext)
    │      └─► Video decode thread (HW first, SW fallback) ─► GPU frame queue (3–8 frames)
    ├─► audio packet queue ─► Audio decode ─► resample/downmix/boost/delay ─► SPSC ring ─► output callback
    └─► subtitle packet queue ─► Subtitle decode ─► timed cue store
-Video presenter, every vsync of the video layer: frame scheduler picks frame by master clock
-   ─► koma-render draws video + subs + ambient light into the video layer ─► present
-UI thread, only when the interface changes: Slint draws the transparent UI layer ─► present
-(single-layer fallback: the scheduler runs in Slint's notifier and the frame is drawn as an Image)
+UI thread, before each frame while playing: frame scheduler picks frame by master clock
+   ─► koma-render draws video + subs + ambient light into the video texture
+   ─► Slint draws the interface with the video as an Image ─► present
+(phase 2 HDR output: video drawn and presented on a surface of Koma's own, ADR-0025)
 ```
 - **State machine:** Idle → Opening → Buffering ⇄ Playing ⇄ Paused → Seeking → Ended | Error. Explicit,
   pure, unit-tested transition function.
@@ -334,15 +332,17 @@ NV12/P010 (or planar SW) → YUV→RGB (BT.601/709/2020, limited/full) → linea
 **Dolby Vision** reshaping (RPU parsed by the Rust `dolby_vision` crate, MIT — it only parses/writes metadata;
 reshaping and tone mapping are Koma shaders) → **HDR10+** dynamic metadata → tone map (BT.2390-style,
 dynamic peak from a compute histogram) → gamut map (BT.2020→BT.709) → scale (bilinear / bicubic /
-EWA-Lanczos / FSR 1 EASU+RCAS per "Advanced Upscaling") → ambient-light glow (optional) → dither →
-subtitles → video-layer output; the blurred 48 × 24 frame copy for ambient light and fake glass is produced here.
-- **HDR output** when the display is HDR (Windows scRGB/HDR10, macOS EDR, Wayland colour management): the
-  video layer uses an HDR colour space; the 8-bit SDR UI layer is composited by the OS at its SDR reference
-  white ([ADR-0025](../../adr/0025-video-and-ui-composition.md); mechanism in S7, picture correctness in S3).
+EWA-Lanczos / FSR 1 EASU+RCAS per "Advanced Upscaling") → ambient-light glow (optional) → subtitles (in linear
+light, at an explicit SDR white) → **output pass** (encode for the target with dither: 8-bit sRGB in phase 1; PQ,
+scRGB or extended range in phase 2); the 48 × 24 frame copy for ambient light is produced here. Intermediate
+textures are linear `Rgba16Float` ([ADR-0025](../../adr/0025-video-and-ui-composition.md) rules).
+- **HDR output (phase 2)** when the display is HDR (Windows scRGB/HDR10, macOS EDR, Wayland colour
+  management): the output pass targets the HDR encoding on a surface of Koma's own, and the SDR interface sits at
+  the display's SDR reference white ([ADR-0025](../../adr/0025-video-and-ui-composition.md); composition by spike
+  S7 or S8, picture correctness in S3).
   Slint itself cannot present HDR (8-bit surface, RGBA8 texture import).
-- **Glass:** over the interface, Slint's `backdrop-blur`; over the video, fake glass from the blurred 48 × 24
-  frame copy, because the UI layer cannot read the video layer. In the single-layer fallback real blur sees the
-  video. S7 checks the look and cost of fake glass; S2 measures real blur.
+- **Glass:** Slint's `backdrop-blur`, over the interface and, in phase 1, over the video, which is part of the
+  Slint scene; S2 measures its cost. Glass over HDR video is decided with the phase-2 composition.
 - **Trademarks:** Dolby Vision, Dolby Atmos, DTS etc. are named factually in UI and HUD; no logos without a
   licence. **[Call]**
 
@@ -356,7 +356,7 @@ the spec) + per-OS bitstream output; **experimental** until a tester with a rece
 - Parsers (Rust, own): SRT, WebVTT, SSA/ASS, TTML, MicroDVD **[Call]**. Bitmap formats (PGS, VobSub, DVB)
   decoded via FFmpeg into textures.
 - Rendering: text via `cosmic-text`/`swash` into a glyph atlas; full ASS fidelity via **libass** (ISC) FFI. Player
-  subtitles are composited by `koma-render` in the video layer; the Settings preview draws the chosen style with
+  subtitles are composited by `koma-render` into the video picture; the Settings preview draws the chosen style with
   Slint `Text` and an outside stroke.
   libass pulls in FriBidi (LGPL-2.1 → dynamic linking), FreeType (choose the FreeType License; credit
   required), HarfBuzz and, on Linux, fontconfig **[Verify]** licences at integration. Embedded MKV font
@@ -452,7 +452,7 @@ browse-and-play (file-system-like). Phase 2 adds the `koma-servers` crate, its t
 - **Virtualised** shelves and grids (only visible items + overscan instantiated): grids are a `ListView` of rows;
   long horizontal rows are windowed by hand, because `ListView` virtualises vertical lists only.
 - `.slint` files hold no decision logic beyond binding view-model properties (it cannot be coverage-measured).
-- Video layer: Koma's own layer under the transparent Slint window (§6.2).
+- Video: drawn by `koma-render` into a texture that Slint shows as an `Image` (§6.2).
 
 ### 10.2 Theme store — [ADR-0007](../../adr/0007-centralised-theme-tokens.md)
 Single source of truth: Slint globals under `crates/koma-ui/ui/theme/` — `Palette`, `Type`, `Space`, `Size`,
@@ -484,7 +484,8 @@ Full table and measurement protocol: [performance budgets](../../testing/perform
   on high-refresh displays; UI-thread work per frame within the budget table.
 - No artwork decode, DB query or network call on the UI thread; no redraws while idle.
 - Playback: zero dropped or repeated frames beyond the cadence the display-rate policy (§7.1) dictates,
-  in a 10-minute 4K HEVC 10-bit test on each tier-1 platform.
+  in a 10-minute 4K HEVC 10-bit test on each tier-1 platform. In phase 1 every video frame is a UI frame, so UI-thread
+  work counts against this budget too.
 - Start-up, time to first frame, seek, library queries, memory and VRAM have **[Call]** budgets in the table.
 
 ### 10.6 Window chrome and resizing — [ADR-0020](../../adr/0020-window-chrome-and-resizing.md)
@@ -580,7 +581,7 @@ become ADRs with measurements. Questions and pass criteria in full: [roadmap](..
   the frame hand-off contract and cross-API synchronisation ([ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md)).
 - **S2** Slint (Skia on wgpu): scripted 60 s scenario — virtualised 5,000-poster grid, shelf scrolling (mouse,
   Shift+wheel, trackpads), push/pop of a freshly built page, tab crossfade, menu and sheet overlays — over playing
-  4K HEVC 10-bit video, in two-layer mode and in the single-layer fallback, at native resolution, on the owner's
+  4K HEVC 10-bit video, with the single-layer composition, at native resolution, on the owner's
   high-refresh displays (internal panel 165 Hz; Odyssey G40B 240 Hz at 1920x1080). **Pass:** zero missed
   vsyncs at the native refresh rate. **Owner decides:** zero missed at 120 Hz but not at native rate.
   **Fail:** misses at 120 Hz. Displays below 120 Hz (the MacBook Air's refresh rate is **[Verify]**) must
@@ -589,22 +590,26 @@ become ADRs with measurements. Questions and pass criteria in full: [roadmap](..
   playback on the hybrid laptop, reduced motion, cursor hiding, and a window-chrome check (snap layouts, macOS
   button position, GNOME Wayland look, Linux button order). Plus a side-by-side visual check of text and
   anti-aliasing against the design mock-up stills and the private reference captures.
-- **S3** HDR correctness on S7's video layer: HDR10 to the Odyssey G40B on Linux and on Windows (connecting it to
-  the Windows PC is **[Verify]** with the owner); EDR on the MacBook Air; PQ/HLG signalling and metadata; tone
-  mapping on SDR displays; SDR UI at the OS's reference white.
+- **S3** (phase 2) HDR output correctness on the composition chosen by S7 or S8: HDR10 to the Odyssey G40B on
+  Linux and on Windows (connecting it to the Windows PC is **[Verify]** with the owner); EDR on the MacBook Air;
+  PQ/HLG signalling and metadata; SDR UI at the OS's reference white. Tone mapping to SDR is phase 1 work, checked
+  by golden-image tests and on the owner's displays.
 - **S4** audio: multichannel PCM on all OSes; IEC 61937 packer spec tests.
-- **S5** frosted glass over video: superseded by S7 (fake glass) and S2 (real blur cost).
+- **S5** frosted glass over video: superseded by S2 (real blur cost, also over playing video).
 - **S6** SMB client: throughput, seek latency, reconnect, SMB3 signing and encryption against Windows and Samba
   servers, before phase 1 step 10.
-- **S7** HDR video layer under a transparent Slint layer, with fake glass, on each OS (running since
-  2026-12-01; results go into [ADR-0025](../../adr/0025-video-and-ui-composition.md)).
+- **S7** (phase 2 candidate) HDR video layer under a transparent Slint layer, with fake glass, on each OS (Linux
+  part run 2026-12-01 to 2026-12-02 in SDR and HDR mode; results in [ADR-0025](../../adr/0025-video-and-ui-composition.md)).
+- **S8** (phase 2 candidate) one HDR swap chain owned by Koma, with Slint's interface rendered off-screen and
+  composited into it ([ADR-0025](../../adr/0025-video-and-ui-composition.md)).
 
 ## 15. Risks
 | Risk | Mitigation |
 |---|---|
 | wgpu external-texture interop / shared device with Slint (S1) | Spike first; fallback: GPU-to-GPU copy (never a CPU round trip) |
 | Slint can't hold the S2 bar or lacks needed effects | Custom wgpu UI (§4.2 B) via superseding ADR |
-| Two-layer composition per OS (S7): layer APIs, layer alignment during transitions | Single-layer 8-bit fallback (SDR, real blur) |
+| One layer in phase 1: video cadence depends on the UI thread (every video frame repaints the UI) | UI-thread budget enforced by the performance gate; nothing blocks the UI thread; S2 measures it with video playing |
+| HDR output (phase 2) needs a new composition (S7 or S8) | ADR-0025's rules keep the change inside `koma-render`, `koma-platform` and `koma-app` |
 | Real backdrop-blur cost at high refresh (S2) | Lower blur radius, or opaque `glass-strong` |
 | Hybrid GPUs (decode on one GPU, display on another) | GPU-follows-display rule (§6.2); copy fallback |
 | Passthrough unverifiable without hardware | Spec tests + "experimental" label + community testers |
@@ -664,7 +669,12 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
   [Verify register](../../verify-register.md), and spikes S6 and S7; S5 folded into S2 and S7. The OpenSubtitles
   client moved to `koma-metadata`; server columns now arrive by migration in phase 2.
 
-## 18. Resolved owner decisions (2026-12-01)
+- Round 6 (2026-12-02 to 2026-12-03): spike S7's Linux part ran with the monitor in SDR and in HDR mode (results
+  in [ADR-0025](../../adr/0025-video-and-ui-composition.md)). The owner deferred HDR output to phase 2: phase 1
+  draws the video inside the Slint scene (SDR output, real blur over video); two layers (S7) or a Koma-owned swap
+  chain (new spike S8) are chosen in phase 2, followed by S3.
+
+## 18. Resolved owner decisions
 1. **Hosting:** the owner's personal GitHub account for now; an organisation later when needed. App ID fixed
    regardless (§12).
 2. **Commit identity:** the owner's git identity (name and e-mail) stays in commit metadata; e-mail addresses
@@ -677,7 +687,11 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
    developer accounts when those integrations are built; enrol for signing before the first public release.
 6. **Framework and HDR (second session, 2026-12-01):** keep Rust and Slint; HDR video through two layers (Koma's
    video layer under a transparent Slint window); fake glass over video
-   ([ADR-0025](../../adr/0025-video-and-ui-composition.md), spike S7).
+   ([ADR-0025](../../adr/0025-video-and-ui-composition.md), spike S7). Replaced for phase 1 by decision 7.
+7. **HDR output deferred (2026-12-03):** phase 1 ships the single-layer composition (SDR output, HDR content
+   tone-mapped, real blur over video); HDR output and its composition are decided by spike (S7 or S8) in phase 2,
+   then S3. Glass over video may then differ between SDR and HDR; revisited in phase 2
+   ([ADR-0025](../../adr/0025-video-and-ui-composition.md)).
 
 ## 19. Pending owner decisions
 Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.

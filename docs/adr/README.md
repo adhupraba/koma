@@ -30,7 +30,7 @@ are accepted only when their spike passes. Two ADRs contain proposals marked **o
 | [0022](0022-spikes-outside-the-gated-workspace.md) | Spikes outside the gated workspace | Proposed |
 | [0023](0023-release-signing-readiness.md) | Release signing readiness | Proposed |
 | [0024](0024-marquee-visual-design.md) | Marquee visual design | Accepted (owner, 2026-12-01); glass over video is rendered per 0025 |
-| [0025](0025-video-and-ui-composition.md) | Video and UI composition (two layers, fake glass, HDR) | Proposed — accepted only if spike S7 passes |
+| [0025](0025-video-and-ui-composition.md) | Video and UI composition (one layer in phase 1; HDR output in phase 2) | Proposed — phase 1 accepted only if spike S2 passes; HDR output decided in phase 2 (S7 or S8) |
 | [0026](0026-security-model.md) | Security model | Proposed |
 | [0027](0027-data-lifecycle.md) | Data lifecycle | Proposed |
 | [0028](0028-diagnostics-without-telemetry.md) | Diagnostics without telemetry | Proposed |

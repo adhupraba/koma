@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-01.
+2026-12-03.
 
 ## Open
 
@@ -14,18 +14,18 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-01 | The owner's MacBook Air M5 runs macOS 26 or later | [design §3](superpowers/specs/2026-12-01-koma-design.md#3-constraints), [platforms](platforms.md) | phase 1 start (read from the machine) | Owner | Open |
 | V-02 | Support status of macOS 14–15 for the toolchain and dependencies | [design §3](superpowers/specs/2026-12-01-koma-design.md#3-constraints) | phase 1 packaging | Claude | Open |
 | V-03 | MacBook Air display: EDR headroom and refresh rate | [owner requirements §8](requirements/owner-requirements.md#8-owners-test-hardware), [hardware matrix](testing/hardware-matrix.md), design §14 (S2) | before S2 | Owner | Open |
-| V-04 | The Odyssey G40B can be connected to the Windows PC for HDR tests | design §14 (S3) | before S3 | Owner | Open |
+| V-04 | The Odyssey G40B can be connected to the Windows PC for HDR tests | design §14 (S3) | before S3 (phase 2) | Owner | Open |
 | V-05 | Minimum Direct3D 12 feature level for wgpu and Skia | [platforms](platforms.md) | S1 | Claude | Open |
-| V-06 | Minimum Vulkan driver versions (Mesa, NVIDIA) | [platforms](platforms.md) | S1, S7 | Claude | Open |
-| V-07 | Wayland compositors (GNOME, KDE) offer the colour management needed for HDR | [platforms](platforms.md), [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
+| V-06 | Minimum Vulkan driver versions (Mesa, NVIDIA) | [platforms](platforms.md) | S1 | Claude | Open |
+| V-07 | Wayland compositors (GNOME, KDE) offer the colour management needed for HDR | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); GNOME 50.1 does (S7, 2026-12-02), KDE unchecked | Claude | Open, deferred to phase 2 |
 | | **Video and UI composition** | | | | |
-| V-08 | Which wgpu 30 backends implement the HDR surface colour spaces | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
-| V-09 | Windows: a DirectComposition video visual under the UI swap chain in one window; scRGB or HDR10 swap chain | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
-| V-10 | macOS: a `CAMetalLayer` under Slint's layer; EDR with a float, extended-range layer | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
-| V-11 | Layer geometry changes apply atomically with the UI frame on each OS | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
-| V-12 | Every OS allows presenting the video layer from a dedicated thread | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7 | Claude | Open |
-| V-13 | The OS composites the SDR UI layer at its SDR reference white over HDR video | [ADR-0025](adr/0025-video-and-ui-composition.md) | S7, S3 | Claude | Open |
-| V-62 | The picture-in-picture window shares the wgpu device and gets its own video layer | [UI spec §2.9](design/ui-spec.md#29-player) | phase 2 (PiP) | Claude | Open |
+| V-08 | Which wgpu 30 backends implement the HDR surface colour spaces | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); Linux Vulkan: PQ in `Rgb10a2Unorm`, no scRGB (S7, 2026-12-02) | Claude | Open, deferred to phase 2 |
+| V-09 | Windows: scRGB or HDR10 swap chain; for two layers, a DirectComposition video visual under the UI swap chain in one window | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
+| V-10 | macOS: EDR with a float, extended-range layer; for two layers, a `CAMetalLayer` under Slint's layer | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
+| V-11 | Layer geometry changes apply atomically with the UI frame on each OS (two layers only) | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7) | Claude | Open, deferred to phase 2 |
+| V-12 | Every OS allows presenting the video layer from a dedicated thread (two layers only) | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7) | Claude | Open, deferred to phase 2 |
+| V-13 | The SDR interface appears at the display's SDR reference white over HDR video | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8, then S3) | Claude | Open, deferred to phase 2 |
+| V-62 | The picture-in-picture window shares the wgpu device and shows the same video picture | [UI spec §2.9](design/ui-spec.md#29-player) | phase 2 (PiP) | Claude | Open |
 | | **Decoding** | | | | |
 | V-14 | Linux NVIDIA decode path: NVDEC/CUDA or Vulkan Video | [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) | S1 | Claude | Open |
 | V-15 | Decoder-to-renderer synchronisation per OS (D3D fences, DMA-BUF sync, IOSurface) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) | S1 | Claude | Open |
@@ -90,8 +90,8 @@ documents).
 | FTS5 is enabled in the bundled SQLite build | yes: `libsqlite3-sys` 0.40.0 builds with `-DSQLITE_ENABLE_FTS5` | [ADR-0006](adr/0006-sqlite-library-database.md) |
 | FFmpeg's D3D12 decoder is available | yes, since FFmpeg 7.0 (maturity compared in S1) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) |
 | Slint accepts an application-created wgpu device | yes: `WGPUConfiguration::Manual` (Skia on such a device is still checked in S1) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) |
-| Slint can pick an HDR swap-chain format | no: 8-bit surface only, hence two layers | [ADR-0025](adr/0025-video-and-ui-composition.md) |
-| Backdrop blur sees the video | only when the video is an `Image` in the Slint scene (single-layer fallback); never in two-layer mode, hence fake glass | [ADR-0025](adr/0025-video-and-ui-composition.md) |
+| Slint can pick an HDR swap-chain format | no: 8-bit surface only, so HDR output needs a surface of Koma's own (phase 2) | [ADR-0025](adr/0025-video-and-ui-composition.md) |
+| Backdrop blur sees the video | only when the video is an `Image` in the Slint scene (the phase-1 composition); not with two layers | [ADR-0025](adr/0025-video-and-ui-composition.md) |
 | Variable-font weights work in Slint, or static instances are needed | they work; no static instances needed | [ADR-0017](adr/0017-fonts-and-icons.md) |
 | macOS window buttons can be positioned through winit | no: native `NSWindow` code in `koma-platform` | [ADR-0020](adr/0020-window-chrome-and-resizing.md) |
 | Windows 11 snap layouts work through Slint's winit backend | no: Koma answers `WM_NCHITTEST` with `HTMAXBUTTON` itself | [ADR-0020](adr/0020-window-chrome-and-resizing.md) |

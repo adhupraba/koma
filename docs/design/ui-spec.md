@@ -142,10 +142,11 @@ grouped rows (title, one-line explanation, control on the right).
 ### 2.9 Player
 - Slides in from the right (`motion-player`); video letterboxed on black. **Ambient light** fills the bars with a
   soft glow from a 48 × 24 copy of the current frame (Off, Subtle, Balanced, Vivid, Max).
-- The video, its subtitles and the ambient light are drawn by Koma's video layer under the interface
-  ([ADR-0025](../adr/0025-video-and-ui-composition.md)); the glow is rendered there by a shader.
-- **Glass over the video** is fake glass: a blurred 48 × 24 copy of the current frame under the glass tint
-  ([theme tokens §3](theme-tokens.md#3-materials-shades-and-scrims)). It is meant to look like the glass in the mock-up.
+- The video, its subtitles and the ambient light are drawn by Koma's renderer into the picture the interface
+  shows ([ADR-0025](../adr/0025-video-and-ui-composition.md)); the glow is rendered there by a shader.
+- **Glass over the video** uses the same backdrop blur and tint as everywhere else
+  ([theme tokens §3](theme-tokens.md#3-materials-shades-and-scrims)), as in the mock-up. A later HDR mode may draw it
+  differently (ADR-0025).
 - **Top:** round back button, title in `type-section` upper case with a subtitle line (year and genres, or
   "Season 2, episode 4: Interference"); right: **Subtitles**, **Audio**, **Chapters**, **Playback settings** (gear).
   The row leaves room for the window buttons (§1).
@@ -157,7 +158,7 @@ grouped rows (title, one-line explanation, control on the right).
 - **Controls hide** after 3 s without input while playing (`motion-hud`), the cursor hides; subtitles move down.
   (Koma hides the cursor through the window itself: Slint applies a cursor change only on the next pointer event.)
 - **Subtitles:** bottom centre, `type-subtitle` with a 5 px outside stroke, or a dark box (Settings). They are drawn
-  in the video layer; the Settings preview draws the same style with Slint text.
+  by Koma's renderer with the video; the Settings preview draws the same style with Slint text.
 - **Menus** (glass, open under their button): Subtitles (Off, tracks, **Get more…**), Audio (tracks), gear:
   Subtitles ›, Audio ›, Playback speed › (2×, 1.75×, 1.5×, 1.25×, Normal, 0.75×, 0.5×, 0.25×), Volume boost ›
   (+300% … +50%, Off), Ambient light ›, Playback stats ›, **Advanced options…**.

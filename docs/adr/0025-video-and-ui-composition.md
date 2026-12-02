@@ -1,8 +1,9 @@
 # ADR-0025: Video and UI composition
 
-- **Status:** Proposed — accepted only if spike S7 passes
-- **Date:** 2026-12-01
-- **Proposed by:** Claude, from the owner's decision of 2026-12-01 · **Approval:** project owner (pending)
+- **Status:** Proposed — phase 1 (one layer, SDR output) accepted only if spike S2 passes; HDR output is decided in
+  phase 2
+- **Date:** 2026-12-01; revised 2026-12-03 (HDR output deferred to phase 2)
+- **Proposed by:** Claude, from the owner's decisions of 2026-12-01 and 2026-12-03 · **Approval:** project owner (pending)
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md), [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0024](0024-marquee-visual-design.md), [ADR-0031](0031-concurrency-and-lifecycle.md)
 
 ## Context
@@ -27,54 +28,77 @@ published Slint 1.19.1 sources (checked 2026-12-01; paths are inside the crates)
 - wgpu 30 itself offers HDR surface colour spaces (`SurfaceColorSpace`: `Bt2100Pq`, `Bt2100Hlg`,
   `ExtendedSrgbLinear` and others, `wgpu-types-30.0.2/src/surface.rs:242-430`) and a D3D12 swap chain built on a
   DirectComposition visual (`Dx12SwapchainKind::DxgiFromVisual`, `wgpu-types-30.0.2/src/backend.rs:675-691`).
-  Which backends implement which colour spaces is **[Verify]** in S7.
+  Which backends implement which colour spaces is **[Verify]** in phase 2 (Linux Vulkan: PQ in `Rgb10a2Unorm`, S7).
 
 **Owner decision (2026-12-01):** keep Rust and Slint; HDR video uses two layers (Koma's own video layer under a
-transparent Slint window that draws the controls); glass over video is "fake glass".
+transparent Slint window that draws the controls); glass over video is "fake glass". Spike S7 tested this on Linux
+(results below): the two layers work, but on GNOME the Slint layer then missed about 21 % of its animation frames,
+while the single layer met the refresh rate and cannot output HDR.
+
+**Owner decision (2026-12-03):** start development without HDR output. Phase 1 uses one layer; HDR output and the
+composition it needs are decided in phase 2.
 
 ## Decision
-- **Two layers in one window.** The **video layer** (bottom) is a surface that `koma-render` creates, renders
-  and presents with wgpu: video, player subtitles and ambient light. The **UI layer** (top) is Slint's window,
-  created transparent; the player page leaves the video area transparent, library pages stay opaque `house`.
-  The UI layer receives all input; the video layer takes none.
-- **Per operating system** (native layer creation lives in `koma-platform`'s `video_layer` module, which is
-  allowed `unsafe` by [ADR-0019](0019-workspace-and-crate-boundaries.md); `koma-render` creates the wgpu surface on it):
 
-  | OS | Video layer | HDR output |
-  |---|---|---|
-  | Linux, Wayland | `wl_subsurface` of the window's surface, placed below it, empty input region | colour management protocol where the compositor offers it **[Verify]** |
-  | Windows 11 | DirectComposition visual below the UI's visual in the same window | scRGB (FP16) or HDR10 swap chain when Windows HDR is on **[Verify]** |
-  | macOS | `CAMetalLayer` below Slint's layer in the window's layer tree | EDR with a 16-bit float, extended-range layer **[Verify]** |
-  | Linux X11, or any OS where S7 fails | single-layer fallback (below) | none (tone-mapped SDR) |
-
-- **Independent presentation.** The video layer is presented on its own cadence; the UI layer repaints only
-  when the interface changes. Layer geometry changes (player slide-in, window resize, letterbox, picture in
-  picture) are applied atomically with the UI frame (Wayland synchronised subsurface commit, DirectComposition
-  commit, Core Animation transaction) **[Verify]** in S7.
-- **Frame scheduling.** In two-layer mode the frame scheduler runs on the video presenter and is paced by the
-  video layer's own vsync, not by Slint's render callback. A dedicated presenter thread is preferred so UI-thread
-  work cannot delay video **[Call]**; whether every OS allows presenting from it is **[Verify]** in S7.
-- **HDR path.** When the display is in HDR mode, the video layer uses an HDR colour space and `koma-render` outputs
-  PQ/HLG or extended-range values; otherwise it tone-maps to SDR. The UI layer stays 8-bit sRGB, and the OS
-  compositor places it at the user's SDR reference white, so Koma does not composite SDR UI into HDR itself
-  **[Verify]** per OS in S7/S3.
-- **Fake glass over video.** `koma-render` produces a blurred 48 × 24 copy of the current frame (the same source as
-  ambient light) and hands it to Slint as a CPU `SharedPixelBuffer` image. Every glass element over the video
-  (player chips, menus, sheets, chapters panel, Up next, stats, tooltips, toasts) draws that image stretched to
-  the video rectangle and clipped to its own shape, then the material tint and hairline of
-  [theme tokens §3](../design/theme-tokens.md#3-materials-shades-and-scrims). Glass over the interface (scrolled
-  top bar, menus and sheets on library pages) keeps Slint's real `backdrop-blur`. How often the copy is refreshed
-  while glass is visible is measured in S7.
-- **Single-layer 8-bit fallback.** Used on X11, where S7 fails, and in safe mode
-  ([ADR-0028](0028-diagnostics-without-telemetry.md)): `koma-render` renders the tone-mapped frame into an `Rgba8`
-  texture in Slint's before-rendering notifier and Slint draws it as an `Image`. Real backdrop blur then sees the
-  video; every video frame repaints the whole UI (cost measured in S2).
+### Phase 1: one layer, SDR output
+- **Video inside the Slint scene.** `koma-render` renders the picture (video, player subtitles and ambient light)
+  into an `Rgba8Unorm` texture, and Slint draws it as an `Image` (`slint::Image::try_from(wgpu::Texture)`). HDR
+  content is tone-mapped to SDR (design doc §7.4). Every platform, X11 included, uses this composition.
+- **Where it runs.** `koma-render` records its work on the UI thread in Slint's before-rendering notifier. Skia
+  submits through the backend's raw queue, outside wgpu's tracking (`i-slint-renderer-skia-1.19.1/wgpu_30_surface.rs:455`),
+  so no other thread may submit on the shared device. While video plays, every video frame repaints the whole
+  interface, so the UI-thread budget ([performance](../testing/performance.md)) protects video cadence as well.
+- **Glass.** Slint's `backdrop-blur` everywhere, over the video too, as in the mock-up.
 - **One wgpu device.** `koma-app` creates the device and hands it to Slint with
   `WGPUConfiguration::Manual { instance, adapter, device, queue }` (`i-slint-core-1.19.1/graphics/wgpu_30.rs:96-112`),
-  so hardware frames and the fallback's texture import share it ([ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md)).
-- **Relation to ADR-0024 (Accepted).** The Marquee look is unchanged. Over video, its glass is rendered as fake
-  glass. ADR-0024's remark that backdrop blur is Skia-only is out of date: the FemtoVG renderer implements it too
-  and only the software renderer lacks it (see [ADR-0003](0003-slint-ui-with-skia-wgpu.md)).
+  so hardware frames and the video texture share it ([ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md)).
+
+### Rules that keep HDR output affordable
+They apply from the first line of `koma-render`, so phase 2 changes the output and the surface, not the pipeline:
+1. The colour pipeline works in linear light (`Rgba16Float` intermediates) and ends in **one output pass** whose
+   target is a parameter: 8-bit sRGB in phase 1; PQ, scRGB or extended range later.
+2. The video renderer draws into a texture it is given and makes no Slint calls; the Slint import is one consumer
+   of its output.
+3. Playback timing comes from presentation feedback (the predicted display time of the next frame), not from
+   Slint's render callback, so drawing can later move to another thread or surface. The frame scheduler stays pure
+   logic.
+4. Subtitles and on-screen information drawn by `koma-render` are composited in linear light at an explicit
+   SDR-white level before the output pass, never onto an 8-bit picture.
+5. Colour metadata travels with every frame ([ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md)).
+6. Glass is one Slint component whose backdrop can be switched between live blur and a supplied image.
+
+### Phase 2: HDR output
+- Slint presents 8-bit only, so HDR output needs a surface that Koma presents itself. Phase 2 picks one of two
+  candidates by spike:
+  - **Two layers** (spike S7): `koma-render` presents a video layer below Slint's transparent window; native layer
+    creation lives in `koma-platform` (`unsafe` allowed by [ADR-0019](0019-workspace-and-crate-boundaries.md)).
+    Open: the GNOME animation misses, clipping and resize alignment (S7 results), whether layer geometry changes
+    apply atomically with the UI frame and whether the video layer can be presented from its own thread on each OS
+    **[Verify]**, and the Windows and macOS runs.
+  - **One Koma-owned HDR swap chain** (spike S8): Koma presents one HDR swap chain and composites Slint's interface,
+    rendered off-screen (`SkiaWGPU30Renderer::render_to_texture`), into it. Needs a public renderer hook in
+    Slint's winit backend, which 1.19.1 lacks (the renderer trait is private and chosen by a fixed match,
+    `i-slint-backend-winit-1.19.1/lib.rs:74-110, 1339-1421`), or a maintained patch of that backend that keeps
+    accessibility, IME and window chrome unchanged; plus Koma's own pacing for UI frames.
+- HDR output per OS, for either candidate:
+
+  | OS | HDR output |
+  |---|---|
+  | Linux, Wayland | HDR10 PQ through the colour-management protocol where the compositor offers it **[Verify]** (GNOME 50.1: yes, S7) |
+  | Windows 11 | scRGB (FP16) or HDR10 swap chain when Windows HDR is on **[Verify]** |
+  | macOS | EDR with a 16-bit float, extended-range layer **[Verify]** |
+  | Linux X11 | none: one layer, tone-mapped SDR |
+
+- The SDR interface must appear at the display's SDR reference white over HDR video **[Verify]** per OS.
+- Glass over HDR video is decided with the composition (a blurred copy of the frame, or blur by Koma). Glass may
+  then look different in SDR and HDR; the owner accepted this on 2026-12-03, to be revisited in phase 2.
+- The one-layer composition stays as the fallback on X11 and in safe mode
+  ([ADR-0028](0028-diagnostics-without-telemetry.md)).
+
+### Relation to ADR-0024 (Accepted)
+The Marquee look is unchanged; in phase 1 glass over video is real blur, as in the mock-up. ADR-0024's remark that
+backdrop blur is Skia-only is out of date: the FemtoVG renderer implements it too and only the software renderer
+lacks it (see [ADR-0003](0003-slint-ui-with-skia-wgpu.md)).
 
 ## Spike results
 **Linux / Wayland part, 2026-12-01 to 2026-12-02** (GNOME 50.1 on Wayland; NVIDIA RTX 4060 Laptop driving the Odyssey G40B over
@@ -90,26 +114,44 @@ wgpu; video layer = a wgpu `wl_subsurface` below the transparent Slint window; s
 | Q3 performance | **Single layer** (video as an 8-bit Slint image) meets the refresh rate: 7 missed animation frames of 2 810 at 240 Hz, 2 of 1 914 at 165 Hz; with real 24 px backdrop blur 1 and 6, at ≈ 0.3 ms extra UI CPU per frame (UI-thread CPU ≈ 1.2–1.6 ms per frame). **Two layers** keep the video layer smooth even with 30 ms UI-thread stalls (9–12 missed of 7 100 at 240 Hz, 4–5 of 4 900 at 165 Hz), **but the Slint layer then misses ≈ 21 % of its animation frames** at both refresh rates when the video presents every vblank with FIFO. Mailbox video with sync during slides reduced this to 2.5 % (240 Hz) and 4.9 % (165 Hz); 24 fps video gave 3.7 %. Diagnostic runs ruled out fake-glass updates and Slint's redraw scheduling; the cause lies in how mutter schedules two surfaces that both commit every frame and was not isolated within the time-box. |
 | Q4 fake glass | Compared on still frames (side-by-side crops in the spike results). At the 62 % tint fake glass is close to real blur: softer (one 48 × 24 texel covers ≈ 40 × 45 px of a 1080p frame) and it pulls in bright content from further away, while real blur keeps more structure; no bilinear creases were visible. Fake glass needs a per-frame 48 × 24 GPU read-back (sharing a texture with Slint's device instead is unsafe across threads because Skia uses the raw queue) and makes Slint redraw at video rate while glass is visible. Glass in motion was not compared. **Owner to judge** the comparisons. |
 
+
+**Linux HDR session, 2026-12-02** (the Odyssey in GNOME's HDR mode; same machine, builds and configurations):
+
+| Check | Result |
+|---|---|
+| HDR signal | The kernel sends HDR10 to the monitor (BT.2020 colorimetry, PQ in the HDR infoframe) with all static metadata zero, on the idle desktop and with the PQ video layer full screen. |
+| Compositor data | GNOME 50.1's colour management describes the HDR output as BT.2020 / PQ, 0.005–10 000 cd/m², reference white 142 cd/m²; the monitor's 400 cd/m² peak (EDID) is not exposed, so Koma cannot tone-map to the panel's peak from protocol data on GNOME. |
+| Formats | Unchanged from SDR mode: PQ only in `Rgb10a2Unorm`, no scRGB; wgpu reports no HDR display data on Linux. |
+| Pacing | Unchanged by HDR mode: two-layer Slint misses ≈ 21 % (FIFO) and ≈ 3 % (Mailbox, sync while sliding); one layer ≤ 1 miss in 30 s at 240 Hz and 165 Hz; UI-thread CPU 1.2–1.5 ms per frame (p50). |
+| Switching | Reconfiguring the video swap chain between PQ and SDR at run time cost at most ≈ 2 vblanks (16 switches). |
+| Screen capture | GNOME's screencast of an HDR output is a separate 8-bit SDR render, so it cannot verify HDR on the panel. |
+| Picture | Unmeasured: the owner's visual check of highlights and of where SDR-level video white sits in PQ (80 or 203 cd/m²) was not done; deferred with HDR output. |
+
 **Outcome (Linux):** the two-layer design is feasible but **does not yet meet the zero-miss gate of ADR-0003**,
-because of the Slint-layer misses on GNOME. The single-layer path meets it but cannot output HDR. Open: real HDR
-output with the monitor's HDR mode on; the GNOME two-surface scheduling problem (the spike suggests presenting both
-layers from one thread in the same vblank, or commit-timing targets for both surfaces); the owner's judgement of
-fake glass; Windows (DirectComposition) and macOS (Core Animation) runs.
+because of the Slint-layer misses on GNOME. The single layer meets the refresh rate but cannot output HDR; it is the
+phase-1 composition. Open for phase 2: the GNOME two-surface scheduling problem (the spike suggests presenting both
+layers from one thread in the same vblank, or commit-timing targets for both surfaces); the owner's judgement of fake
+glass and of HDR on the panel; Windows (DirectComposition) and macOS (Core Animation) runs; spike S8.
 
 ## Consequences
-- HDR output becomes possible without changing Slint, and video pacing no longer depends on UI repaints.
-- Three native compositing paths (Wayland, DirectComposition, Core Animation) to build and test, plus the
-  single-layer fallback.
-- Two presentation clocks must stay aligned during transitions; misalignment is a visible defect.
-- Fake glass blurs a 48 × 24 copy of the whole frame, not the exact pixels under each panel; the difference shows
-  only at sharp edges behind small panels. The owner judges it against the mock-up in S7.
-- X11 is SDR only.
+- Phase 1 has one composition path on every OS and no per-OS layer code; glass looks as in the mock-up; X11 is not a
+  special case.
+- No HDR output in phase 1: HDR content is tone-mapped to SDR, also on HDR displays.
+- Video smoothness depends on the UI thread. In S7 a 30 ms UI stall every 500 ms caused 21 missed frames in 20 s with
+  one layer, while the two-layer video layer stayed smooth. The UI-thread budget is therefore a playback budget,
+  enforced by the performance gate.
+- Every video frame repaints the whole interface, and visible glass is re-filtered each time (cost measured in S2).
+- If the six rules hold, phase 2 changes stay inside `koma-render`, `koma-platform` and `koma-app`; screens,
+  view-models, decoding, audio and subtitles do not change.
+- Glass over video may differ between SDR and HDR from phase 2.
 
 ## Alternatives considered
-- **Single 8-bit layer everywhere** (video as an imported texture): simplest and real blur works, but no HDR
-  output and a full UI repaint per video frame. Kept as the fallback.
-- **Koma owns an HDR swap chain and Slint renders off-screen** (`SkiaWGPU30Renderer::render_to_texture` under a
-  custom `slint::platform::Platform`): Koma would have to write its own window adapter, input and accessibility
-  plumbing (effort unverified). Rejected for now.
+- **Two layers from phase 1** (the plan of 2026-12-01): HDR output and video pacing independent of the UI thread,
+  but on GNOME the Slint layer missed ≈ 21 % of its animation frames, it needs three native compositing paths, and
+  glass over video becomes fake glass. Deferred to phase 2 as a candidate.
+- **One Koma-owned HDR swap chain with Slint rendered off-screen:** the best possible picture and real blur over HDR
+  video, but it needs Slint's renderer hook or a maintained backend patch, Koma's own UI frame pacing, and
+  synchronisation if Slint and the video use separate devices. Deferred to phase 2 as a candidate (S8).
 - **Add HDR swap-chain formats to Slint upstream:** not something Koma can schedule; may be revisited.
-- **Real blur over the video layer:** impossible, because the UI layer cannot read the video layer's pixels.
+- **Fake glass everywhere from phase 1,** so that SDR and HDR glass match later: rejected for now; real blur matches
+  the mock-up, and the phase-2 composition may blur HDR video itself.

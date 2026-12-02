@@ -14,10 +14,10 @@ virtual machine without a working Vulkan driver therefore cannot show Koma's int
 
 | Platform | Tier | OS | GPU and drivers | Composition ([ADR-0025](adr/0025-video-and-ui-composition.md)) |
 |---|---|---|---|---|
-| Windows x86_64 | 1 | Windows 11, a release Microsoft still supports **[Call]** | Direct3D 12 GPU and driver (minimum feature level **[Verify]**); hardware decode through D3D11VA or D3D12VA | two layers (DirectComposition); HDR when Windows HDR is on |
-| macOS, Apple Silicon | 1 | the version the owner's MacBook Air runs (macOS 26 or later **[Verify]**) | Metal (every Apple Silicon Mac); VideoToolbox | two layers (Core Animation); EDR on displays with headroom |
-| Linux x86_64, Wayland | 1 | glibc of the oldest Ubuntu LTS still supported at release time for the AppImage **[Call]**; Flatpak with the freedesktop runtime | Vulkan driver (Mesa RADV/ANV, NVIDIA proprietary; minimum versions **[Verify]**); VA-API, NVDEC or Vulkan Video for decoding | two layers (subsurface); HDR where the compositor supports colour management **[Verify]** |
-| Linux x86_64, X11 | 1 | as above | as above | single layer, SDR only |
+| Windows x86_64 | 1 | Windows 11, a release Microsoft still supports **[Call]** | Direct3D 12 GPU and driver (minimum feature level **[Verify]**); hardware decode through D3D11VA or D3D12VA | one layer, SDR output; HDR output in phase 2 |
+| macOS, Apple Silicon | 1 | the version the owner's MacBook Air runs (macOS 26 or later **[Verify]**) | Metal (every Apple Silicon Mac); VideoToolbox | one layer, SDR output; EDR in phase 2 |
+| Linux x86_64, Wayland | 1 | glibc of the oldest Ubuntu LTS still supported at release time for the AppImage **[Call]**; Flatpak with the freedesktop runtime | Vulkan driver (Mesa RADV/ANV, NVIDIA proprietary; minimum versions **[Verify]**); VA-API, NVDEC or Vulkan Video for decoding | one layer, SDR output; HDR output in phase 2 |
+| Linux x86_64, X11 | 1 | as above | as above | one layer, SDR only (also in phase 2) |
 | macOS 14–15, Windows 10 22H2, Windows arm64, Linux arm64 | best effort | built in CI, not tested on hardware | as above | as above |
 | Intel Macs, macOS 13 and older | not targeted | — | — | — |
 
@@ -26,6 +26,5 @@ GPU but costs CPU and battery.
 
 ## When a requirement is not met
 Koma does not crash. If no supported GPU API is available it shows a native message box that names the missing
-requirement and links to this page ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)). A failed two-layer
-setup falls back to the single layer; a failed hardware decoder falls back to software decoding; `--safe-mode`
-forces both fallbacks.
+requirement and links to this page ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)). A failed hardware
+decoder falls back to software decoding; `--safe-mode` forces software decoding and the single-layer composition.

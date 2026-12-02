@@ -32,6 +32,10 @@
   performance. The approach recorded from that decision ([ADR-0025](../adr/0025-video-and-ui-composition.md), spike S7):
   **two layers**, Koma's own video layer under a transparent Slint window that draws the controls, with **fake
   glass** over video (a blurred 48 × 24 copy of the current frame behind each panel).
+- **Decision (owner, 2026-12-03, after the Linux part of S7):** start development without HDR output. Phase 1
+  draws the video inside the Slint window (SDR output, HDR content tone-mapped, real blur over video); HDR output
+  and its composition (two layers or a Koma-owned swap chain) are decided in phase 2. Glass over video may then
+  differ between SDR and HDR; revisited in phase 2.
 
 ## 3. Features explicitly requested
 - Metadata, artwork and ratings integrations with third-party services.

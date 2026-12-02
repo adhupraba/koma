@@ -82,7 +82,8 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
 - `.slint` files hold no decision logic beyond binding view-model properties (coverage cannot measure it).
 - Menus, sheets, tooltips and toasts are Koma-drawn in-window overlays, not `PopupWindow`, `ContextMenuArea` or
   `Tooltip` ([slint-mapping.md](docs/design/slint-mapping.md)).
-- Video and glass over video follow [ADR-0025](docs/adr/0025-video-and-ui-composition.md) (two layers, fake glass).
+- Video and glass over video follow [ADR-0025](docs/adr/0025-video-and-ui-composition.md) (phase 1: one layer, real
+  blur, SDR output; keep its rules for later HDR output).
 - Build screens to the UI spec and match the mock-up. A new screen or state is added to the UI spec and the
   mock-up first; if they disagree, the spec wins and the mock-up is fixed in the same change.
 - The mock-up uses only techniques listed in [slint-mapping.md](docs/design/slint-mapping.md); keep it that way.

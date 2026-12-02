@@ -15,7 +15,7 @@ CI uses GitHub-hosted runners, which have no usable GPU/HDR/audio hardware — t
 
 The MacBook Air screen size is inferred from the reference screenshots (1470x956 pt default scaling).
 
-Each release is checked on every row above, including an X11 session (single-layer fallback), moving the player
+Each release is checked on every row above, including an X11 session, moving the player
 between the laptop panel and the external monitor (GPU follows display), and the release checks in
 [strategy.md §3](strategy.md#3-test-layers). Not covered by owner hardware: Intel GPUs, KDE and other compositors,
 Windows on ARM and HDR on Windows until the monitor is connected there; community testers with the bug-report

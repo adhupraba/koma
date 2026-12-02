@@ -5,13 +5,14 @@
 | Playable | What the engine plays: ordered segments + chapters + track map ([ADR-0012](adr/0012-segment-based-playable-model.md)) |
 | Segment | A byte source plus in/out time range within a Playable |
 | Title resolver | Turns a library item/file set into a Playable (single file, multi-part; Blu-ray later) |
-| Frame scheduler | Pure logic that picks the decoded frame for the next display refresh; runs on the video presenter (in Slint's render callback in the single-layer fallback) |
-| Video layer | Koma's own surface under the transparent Slint window, where `koma-render` draws video, subtitles and ambient light ([ADR-0025](adr/0025-video-and-ui-composition.md)) |
-| UI layer | Slint's transparent window above the video layer, drawing the interface |
-| Two-layer composition | Video layer plus UI layer in one window, joined by the OS compositor (Wayland subsurface, DirectComposition, Core Animation) |
-| Single-layer fallback | The frame drawn as a Slint `Image` inside the UI (SDR only); used on X11, in safe mode and where spike S7 fails |
-| Fake glass | Glass over video drawn from a blurred 48 × 24 copy of the current frame, because the UI layer cannot blur the video layer |
-| Video presenter | The code (preferably a dedicated thread) that paces and presents the video layer |
+| Frame scheduler | Pure logic that picks the decoded frame for the next display refresh from presentation feedback; in phase 1 it is called from Slint's before-rendering notifier |
+| Video layer | Phase-2 candidate: Koma's own surface under a transparent Slint window, where `koma-render` would draw video, subtitles and ambient light ([ADR-0025](adr/0025-video-and-ui-composition.md)) |
+| UI layer | Phase-2 candidate: Slint's transparent window above the video layer, drawing the interface |
+| Two-layer composition | Phase-2 candidate: video layer plus UI layer in one window, joined by the OS compositor (Wayland subsurface, DirectComposition, Core Animation; spike S7) |
+| Koma-owned swap chain | Phase-2 candidate: one HDR swap chain that Koma presents, with Slint's interface rendered off-screen and composited into it (spike S8) |
+| Single-layer composition | The frame drawn as a Slint `Image` inside the UI (SDR output); Koma's composition in phase 1, and the fallback on X11 and in safe mode once HDR output exists |
+| Fake glass | Phase-2 option: glass over HDR video drawn from a blurred 48 × 24 copy of the current frame, where the UI cannot blur the video |
+| Video presenter | Phase-2 option: the code (preferably a dedicated thread) that paces and presents a surface of Koma's own |
 | DecodedFrame / GpuFrame | The frame hand-off types: `koma-ffmpeg`'s pooled decoder frame and `koma-render`'s plain descriptor of it ([ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md)) |
 | Source | A configured location (local folder, SMB share, cloud drive…) exposed through the VFS |
 | Media server | Plex/Emby/Jellyfin: a library provider with its own metadata and watch state ([ADR-0021](adr/0021-media-server-libraries.md)) |
@@ -28,14 +29,14 @@
 | Billing block | Upper-case credits under a title, as on a film poster |
 | Genre sign | A Home tile with the genre name, framed by bulbs that light on focus |
 | Unwatched bulb | Lit bulb in a poster's corner marking an unwatched title |
-| Glass | Translucent panel with backdrop blur (Slint `backdrop-blur` over the interface; fake glass over video) |
+| Glass | Translucent panel with backdrop blur (Slint `backdrop-blur`, over video too in phase 1) |
 | Mock-up | The interactive HTML reference of the design in `docs/design/mockup/` |
 | HUD | Playback statistics overlay (Off/Compact/Full) |
 | OSD | On-screen player controls |
 | Tokens | Named design values (colour, type, space, radius, motion) in `ui/theme/` |
 | Humble object | Thin adapter around untestable IO with no decision logic |
 | Spike | Throwaway experiment answering one question, kept outside the repo history ([ADR-0022](adr/0022-spikes-outside-the-gated-workspace.md)) |
-| Spike gate | An ADR that is accepted only if its spike passes (ADR-0003 on S2, ADR-0005 on S1, ADR-0025 on S7) |
+| Spike gate | An ADR that is accepted only if its spike passes (ADR-0003 and ADR-0025 on S2, ADR-0005 on S1) |
 | Tier 1 | Platforms tested on the owner's hardware before every release ([platforms](platforms.md)) |
 | Trickplay | Small thumbnails along the timeline, shown in the scrub preview |
 | Synced | Remote items downloaded for offline viewing (phase 3); the "Synced" filter in the library |
@@ -45,7 +46,7 @@
 | Unavailable | A source that cannot be reached; its items stay in the library and are not treated as deleted |
 | Offline mode | A setting that stops all requests to third-party services ([privacy](privacy.md)) |
 | Diagnostics bundle | A `.zip` with redacted logs and system details that the user exports for a bug report ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)) |
-| Safe mode | Start-up with software decoding and the single-layer fallback, for driver problems |
+| Safe mode | Start-up with software decoding and the single-layer composition, for driver problems |
 | SBOM | Software bill of materials published with each release ([ADR-0030](adr/0030-supply-chain-and-release-engineering.md)) |
 | [Verify] | An unconfirmed assumption, listed in the [Verify register](verify-register.md) until resolved |
 | Passthrough | Sending compressed audio (AC-3, TrueHD, DTS…) untouched to a receiver via IEC 61937 |

@@ -6,14 +6,15 @@
 - **Related:** [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md) (frame hand-off), [ADR-0025](0025-video-and-ui-composition.md), [ADR-0028](0028-diagnostics-without-telemetry.md)
 
 ## Context
-Koma runs a Slint event loop, a Tokio runtime, playback threads with a real-time audio callback and, in
-two-layer mode, a video presenter. Hangs on stop or seek over a stalled network source, lost resume positions and
+Koma runs a Slint event loop, a Tokio runtime and playback threads with a real-time audio callback; a phase-2
+HDR surface may add a video presenter ([ADR-0025](0025-video-and-ui-composition.md)). Hangs on stop or seek over a stalled network source, lost resume positions and
 panics crossing C callbacks are among the most visible failures of a media player. None of this was specified.
 
 ## Decision
 - **Threads.** UI (Slint event loop) · Tokio multi-thread runtime for IO · its blocking pool for SQLite and
-  artwork decoding · demux · video decode · audio decode · real-time audio callback · video presenter (two-layer
-  mode, [ADR-0025](0025-video-and-ui-composition.md)). The UI thread never blocks and never does IO.
+  artwork decoding · demux · video decode · audio decode · real-time audio callback. In phase 1 the video is drawn on the UI
+  thread in Slint's before-rendering notifier ([ADR-0025](0025-video-and-ui-composition.md)). The UI thread never
+  blocks and never does IO.
 - **Tokio to Slint.** Results reach the UI thread through `slint::invoke_from_event_loop` or
   `Weak::upgrade_in_event_loop` (`i-slint-core-1.19.1/api.rs:1243, 1302`). Each view-model coalesces bursts: workers
   write into a pending snapshot and schedule at most one UI update until the UI thread has applied it **[Call]**.
@@ -34,7 +35,7 @@ panics crossing C callbacks are among the most visible failures of a media playe
 - **Shutdown order.** (1) stop accepting commands; (2) the player saves the resume position, sets interrupt flags,
   stops the audio stream and joins its threads; (3) Tokio tasks are cancelled and the job queue is persisted;
   (4) pending database writes are flushed, the WAL is checkpointed and connections close; (5) GPU resources are
-  released, video layer first, then the window; (6) exit. If shutdown takes longer than 3 s **[Call]**, the
+  released, then the window; (6) exit. If shutdown takes longer than 3 s **[Call]**, the
   process exits anyway; steps 2 and 4 have already saved what matters.
 - **Panics.** Release builds unwind **[Call]**. A panic on a worker or playback thread is caught at the thread's
   entry and becomes an error (the player enters its Error state; a job fails and is retried or reported). A panic

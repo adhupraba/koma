@@ -6,7 +6,7 @@ Living summary. Full rationale: [design doc](../superpowers/specs/2026-12-01-kom
 ## Crate map
 ```
 koma-app (composition root: constructs adapters, creates the wgpu device, wires Slint)
-  ├─► koma-ui ──► koma-core, koma-render (video-layer geometry, fake-glass and fallback images)
+  ├─► koma-ui ──► koma-core, koma-render (the video picture as a Slint image)
   └─► every adapter crate
 Adapters ──► koma-core (traits) ; helpers as listed:
   koma-player ──► koma-ffmpeg, koma-render, koma-audio, koma-subs
@@ -27,34 +27,35 @@ koma-core ──► nothing in Koma (no IO)
 | koma-sources | VFS + protocol clients, RandomAccess | no (a protocol needing FFI requires an ADR) |
 | koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
-| koma-render | wgpu pipeline, shaders, HW interop, video layer and its presenter, single-layer fallback | **yes** (interop module) |
+| koma-render | wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
 | koma-audio | output, DSP, passthrough | **yes** (passthrough module) |
 | koma-subs | parsers, renderer, libass bridge, sidecar matching | **yes** (libass module) |
-| koma-platform | OS integrations: credentials, media keys, window chrome, video-layer surfaces, reduced-motion preference | **yes** |
+| koma-platform | OS integrations: credentials, media keys, window chrome, reduced-motion preference (video-layer surfaces if phase 2 adopts them) | **yes** |
 | xtask | dev automation and gates | no |
 Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).
 
-## Window layers
-Two layers per window ([ADR-0025](../adr/0025-video-and-ui-composition.md)): Koma's video layer (Wayland subsurface,
-DirectComposition visual or Core Animation layer) at the bottom, presented by `koma-render`; Slint's transparent
-window on top, drawing the interface. Glass over video is fake glass. X11 and platforms where spike S7 fails use
-the single-layer fallback (video drawn as a Slint `Image`, SDR only).
+## Video and UI composition
+One layer in phase 1 ([ADR-0025](../adr/0025-video-and-ui-composition.md)): `koma-render` draws video, subtitles
+and ambient light into a texture that Slint shows as an `Image`, so the output is SDR (HDR content is tone-mapped)
+and glass over video uses Slint's real blur. HDR output arrives in phase 2 with a surface of Koma's own (two layers
+or a Koma-owned swap chain, decided by spike); ADR-0025 lists the rules that keep that change contained.
 
 ## Threads
 UI (Slint event loop; draws the interface; never blocks) · Tokio pool (IO) and its blocking pool (SQLite, artwork
-decode) · demux · video decode · audio decode · audio callback (real-time) · video presenter (two-layer mode;
-paces video by the video layer's vsync) · background jobs (scan, thumbnails) on Tokio. Bridges, cancellation,
+decode) · demux · video decode · audio decode · audio callback (real-time) · background jobs (scan, thumbnails) on
+Tokio. In phase 1 the video is drawn on the UI thread, in Slint's before-rendering notifier. Bridges, cancellation,
 shutdown order and panic policy: [ADR-0031](../adr/0031-concurrency-and-lifecycle.md).
 
 ## Main flows
 - **Play:** UI command → core resolves item → title resolver builds Playable → player opens segments via
-  `koma-sources` RandomAccess → FFmpeg demux/decode (HW) → `DecodedFrame`s in the GPU frame queue → each vsync of
-  the video layer the frame scheduler picks a frame → `koma-render` imports it (`GpuFrame`, [ADR-0005](../adr/0005-zero-copy-hw-decode-into-wgpu.md))
-  and draws video, subtitles and ambient light → present; Slint redraws the controls only when they change.
+  `koma-sources` RandomAccess → FFmpeg demux/decode (HW) → `DecodedFrame`s in the GPU frame queue → before each UI
+  frame the frame scheduler picks a frame for the predicted display time → `koma-render` imports it (`GpuFrame`,
+  [ADR-0005](../adr/0005-zero-copy-hw-decode-into-wgpu.md)) and draws video, subtitles and ambient light into the
+  video texture → Slint draws it with the interface and presents.
 - **Scan:** source change → parser → probe → matcher (TMDB) → artwork/ratings jobs → DB → UI snapshot. An offline
   source keeps its items ([ADR-0027](../adr/0027-data-lifecycle.md)).
 - **Media server (phase 2):** server sync job → items with `origin = server` → DB → UI; progress written back.
 - **Fix match:** UI sheet → metadata search → user picks → DB update (user state moves to the new stable key) →
   affected views refresh.
-- **Shutdown:** save resume position → stop playback → cancel jobs → checkpoint databases → release video layer
-  and window ([ADR-0031](../adr/0031-concurrency-and-lifecycle.md)).
+- **Shutdown:** save resume position → stop playback → cancel jobs → checkpoint databases → release GPU resources
+  and the window ([ADR-0031](../adr/0031-concurrency-and-lifecycle.md)).

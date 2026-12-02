@@ -1,8 +1,8 @@
 # Performance budgets and measurement
 
-Implements [design doc §10.5](../superpowers/specs/2026-12-01-koma-design.md#105-performance-budgets). The S2 and
-S7 spikes set the first baselines; after that every release is measured on the owner's hardware
-([hardware matrix](hardware-matrix.md)).
+Implements [design doc §10.5](../superpowers/specs/2026-12-01-koma-design.md#105-performance-budgets). Spike S2 sets
+the first baselines (S7 recorded early Linux numbers in [ADR-0025](../adr/0025-video-and-ui-composition.md)); after
+that every release is measured on the owner's hardware ([hardware matrix](hardware-matrix.md)).
 
 ## Budgets
 Values marked **[Call]** are Claude's starting proposals; spikes may adjust them with the owner's agreement.
@@ -10,8 +10,8 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 | Area | Budget | How it is measured |
 |---|---|---|
 | UI frame pacing | zero missed vsyncs at native refresh in the S2 scenario; 120 fps floor on high-refresh displays | frame-interval histogram per OS |
-| UI-thread work | ≤ 2 ms per frame at p99 at 240 Hz **[Call]** | Tracy spans around event handling, layout and rendering |
-| Playback cadence | zero dropped or repeated frames beyond the display-rate policy in 10 min of 4K HEVC 10-bit | presenter statistics (the HUD's dropped-frame counter) |
+| UI-thread work | ≤ 2 ms per frame at p99 at 240 Hz **[Call]**; in phase 1 every video frame is a UI frame, so this budget also protects playback | Tracy spans around event handling, layout and rendering |
+| Playback cadence | zero dropped or repeated frames beyond the display-rate policy in 10 min of 4K HEVC 10-bit | renderer statistics (the HUD's dropped-frame counter) |
 | Idle | no redraws while nothing animates and nothing plays; CPU < 1 % **[Call]** | redraw counter; OS CPU sampling |
 | Start-up | first interactive frame ≤ 1.5 s cold, ≤ 0.8 s warm **[Call]** | timestamp from process start to first presented frame |
 | Open to first video frame | ≤ 500 ms local, ≤ 1.5 s SMB on wired LAN **[Call]** | command to first presented frame |

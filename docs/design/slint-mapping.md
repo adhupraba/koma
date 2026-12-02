@@ -33,7 +33,7 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | `box-shadow` (offset, blur, spread) | `drop-shadow-offset-x/y`, `-blur`, `-spread`, `-color`; rendered once into a cached texture and faded and scaled with its element. Animate a lit bulb's `opacity`, not its shadow colour | `compiler/builtin_elements.rs:644-677`; `core/graphics/boxshadowcache.rs:17, 62-99` |
 | Linear and radial gradients with transparent stops | `@linear-gradient`, `@radial-gradient` (Skia interpolates premultiplied, like CSS) | `skia/itemrenderer.rs:309-339` |
 | `backdrop-filter: blur(n)` over the interface (scrolled top bar, menus and sheets on library pages) | `Rectangle { backdrop-blur: n; }`, same standard deviation as CSS; implemented by the Skia and FemtoVG renderers, not the software renderer. **Rule:** put `opacity` and transforms on the same element as `backdrop-blur`; an ancestor with opacity below 1 or `cache-rendering-hint` hides the backdrop, so the glass would "pop" when a fade ends. On wgpu every frame is a full repaint, so every visible glass element is re-filtered every frame | `compiler/builtin_elements.rs:710-761`; `skia/itemrenderer.rs:943-968`; `i-slint-renderer-femtovg/itemrenderer.rs:669` |
-| `backdrop-filter` over the video (player chips, menus, sheets, panels, toasts) | fake glass: an `Image` of the blurred 48 × 24 frame copy, stretched to the video rectangle and clipped to the panel, under the glass tint ([ADR-0025](../adr/0025-video-and-ui-composition.md)) | — |
+| `backdrop-filter` over the video (player chips, menus, sheets, panels, toasts) | the same `backdrop-blur`: in phase 1 the video is an `Image` in the Slint scene ([ADR-0025](../adr/0025-video-and-ui-composition.md)). Each video frame repaints the window, so glass over playing video is re-filtered every frame (cost measured in S2) | — |
 | `opacity` | `opacity`; an element with more than one drawn child gets an offscreen layer (a tab crossfade is two full-window layers for 240 ms) | `core/items.rs:953-978`; `skia/itemrenderer.rs:1090-1128` |
 | `transform: translate/scale` | `x`/`y`, `transform-scale-x/y`, `transform-origin` | `compiler/typeregister.rs:337-345` |
 | `transition` with `cubic-bezier` | `animate prop { duration; delay; easing; }`; the mock's curves are Slint's named ones (`ease-out`, `ease-out-quart`, …); `spring(bounce)` also exists. A new target restarts from the current value, like CSS transitions | `compiler/lookup.rs:955-995`; `core/properties/properties_animations.rs:399-430` |
@@ -47,7 +47,7 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | `-webkit-line-clamp`, `text-overflow: ellipsis` | `max-lines` + `overflow: elide` + `wrap: word-wrap` (the ellipsis goes on the last visible line) | `compiler/builtin_elements.rs:1109-1113, 1153-1163` |
 | `text-transform: uppercase` | `.to-uppercase()` on `Text`; `TextInput` has no text transform, so the upper-case search field upper-cases the edited string in Rust | `compiler/lookup.rs:1361`; `compiler/builtin_elements.rs:2419-2500` |
 | Mixed weights in one wrapped block (billing block 300/700 with tracking) | `StyledText` has no letter-spacing, default weight, line-height factor or elide (issue #14586, open), so the billing block is one `Text` per name or phrase in a wrapping `FlexboxLayout` (wraps between word groups) | `compiler/builtin_elements.rs:1263-1365` |
-| Subtitle outline (`-webkit-text-stroke`, `paint-order`) in the Settings preview | `Text` `stroke`, `stroke-width`, `stroke-style: outside`. Player subtitles are drawn by `koma-render` in the video layer | `compiler/builtin_elements.rs:1191-1215`; `common/enums.rs:75-82` |
+| Subtitle outline (`-webkit-text-stroke`, `paint-order`) in the Settings preview | `Text` `stroke`, `stroke-width`, `stroke-style: outside`. Player subtitles are drawn by `koma-render` with the video picture | `compiler/builtin_elements.rs:1191-1215`; `common/enums.rs:75-82` |
 | Icons (Phosphor font in the mock) | Phosphor SVGs via `@image-url` with `colorize` | `compiler/builtin_elements.rs:823-830` |
 | Artwork `object-fit: cover/contain` | `Image` `image-fit: cover/contain/fill`. Skia filters linearly without mipmaps, so a 3× downscale aliases: `koma-artwork` delivers images at the physical display size for the current scale factor | `compiler/builtin_elements.rs:848-880`; `skia/itemrenderer.rs:508-513, 564-569` |
 | Artwork loaded off the UI thread | decode into a `SharedPixelBuffer` on a worker, wrap it in an `Image` on the UI thread (`Image` is not `Send`) | `core/graphics/image.rs:981-999` |
@@ -71,10 +71,10 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 
 | Need | Not in Slint 1.19.1 | Koma's approach (mirrored in the mock-up) |
 |---|---|---|
-| Video picture | no video element, no underlay under Skia on wgpu, no HDR surface | Koma's own video layer under a transparent Slint window ([ADR-0025](../adr/0025-video-and-ui-composition.md)). Fallback: the frame rendered into an `Rgba8Unorm` texture and shown with `slint::Image::try_from(wgpu::Texture)`, which accepts `Rgba8Unorm`/`Rgba8UnormSrgb` only (`core/graphics/wgpu_30.rs:120-139`). The mock uses an HTML `<video>`. |
-| Glass over the video | the UI layer cannot read the video layer's pixels | fake glass from the blurred 48 × 24 frame copy ([ADR-0025](../adr/0025-video-and-ui-composition.md)). The mock blurs the real `<video>` with `backdrop-filter`. |
+| Video picture | no video element, no underlay under Skia on wgpu, no HDR surface | `koma-render` renders the frame, with subtitles and ambient light, into an `Rgba8Unorm` texture shown with `slint::Image::try_from(wgpu::Texture)`, which accepts `Rgba8Unorm`/`Rgba8UnormSrgb` only (`core/graphics/wgpu_30.rs:120-139`): SDR output. HDR output (phase 2) needs a surface of Koma's own ([ADR-0025](../adr/0025-video-and-ui-composition.md)). The mock uses an HTML `<video>`. |
+| Glass over HDR video (phase 2) | Slint cannot blur pixels of a surface it does not draw | decided with the phase-2 composition, for example from the blurred 48 × 24 frame copy ([ADR-0025](../adr/0025-video-and-ui-composition.md)). In phase 1 real blur sees the video, as in the mock, which blurs the real `<video>` with `backdrop-filter`. |
 | Scrub preview and chapter thumbnails | no frame grabbing | a second decode session produces small frames off the UI thread and hands them over as `SharedPixelBuffer` images. The mock uses a second `<video>` element. |
-| Ambient light around letterboxed video | no image blur; bilinear upscaling of a 48 × 24 image by about 40× shows banding (`skia/itemrenderer.rs:508-513`) | `koma-render` draws the glow in the video layer with a shader from the 48 × 24 copy of the current frame (design doc §7.4). The mock draws the same 48 × 24 canvas, which the browser upscales smoothly. |
+| Ambient light around letterboxed video | no image blur; bilinear upscaling of a 48 × 24 image by about 40× shows banding (`skia/itemrenderer.rs:508-513`) | `koma-render` draws the glow into the video picture with a shader from the 48 × 24 copy of the current frame (design doc §7.4). The mock draws the same 48 × 24 canvas, which the browser upscales smoothly. |
 | Page colour from artwork | no colour extraction | Rust picks the artwork's mid colour once, at import, and stores it; Slint mixes it with the house colour (`Color.mix`). The mock-up uses each title's stored palette. |
 | Keyframe animations | no `@keyframes` | a `Timer` drives the bulb spinner and the splash bulbs. |
 | Exit animations of popups | `PopupWindow` closes at once | menus, sheets, tooltips and toasts are Koma's in-window overlays, removed after their fade-out. |
@@ -82,11 +82,11 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | Tabular (fixed-width) digits | no OpenType feature control found | time labels sit in fixed-width boxes so they do not jitter. |
 | CSS filters, masks, blend modes, clip paths | none | not used anywhere in the mock-up (see the header of `mockup/app.css`). |
 
-## Open points for spikes S2 and S7
+## Open points for spike S2
 
-- **Blur over the video.** In two-layer mode the blur cannot see the video, so glass over the player is fake
-  glass; its look and refresh cost are checked in S7. In the single-layer fallback the video is part of the Slint
-  scene and real `backdrop-blur` sees it.
+- **Blur over the video.** In phase 1 the video is part of the Slint scene, so real `backdrop-blur` sees it; every
+  video frame repaints the window, so S2 measures glass over playing video. Glass over HDR video is a phase-2
+  question ([ADR-0025](../adr/0025-video-and-ui-composition.md)).
 - **[Verify]** Cost of real backdrop blur: Slint warns that it "re-reads and filters every pixel beneath the
   rectangle each time the area is redrawn", and users report it as slow (issue #15248). S2 measures GPU time per
   glass element at 1080p and 4K, at blur 24 and 12, with lower blur or opaque `glass-strong` as fallbacks.

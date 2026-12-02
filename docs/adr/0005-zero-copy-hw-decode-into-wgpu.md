@@ -33,7 +33,7 @@ Best performance requires decoded frames to stay on the GPU. The owner's Linux l
   explicit DMA-BUF synchronisation with Vulkan; IOSurface completion on macOS) is measured and fixed in S1
   **[Verify]**.
 - **Presentation:** the frame scheduler in `koma-player` picks the frame; `koma-render` draws it into the video
-  layer, or into the single-layer fallback's texture ([ADR-0025](0025-video-and-ui-composition.md)).
+  texture that Slint shows (phase 1), or into a phase-2 HDR surface ([ADR-0025](0025-video-and-ui-composition.md)).
 
 ## Consequences
 - Highest technical risk; validated first, on both Linux GPUs, Windows and macOS. Fallback: GPU-to-GPU copy (never a CPU round trip).
@@ -41,5 +41,5 @@ Best performance requires decoded frames to stay on the GPU. The owner's Linux l
 
 ## Alternatives considered
 - Always copy decoded frames through CPU memory: rejected — bandwidth cost at 4K HDR.
-- Let FFmpeg or the OS render video into its own native surface: rejected; Koma's own video layer
+- Let FFmpeg or the OS render video into its own native surface: rejected; Koma's own renderer
   ([ADR-0025](0025-video-and-ui-composition.md)) keeps tone mapping, subtitles and pacing under Koma's control.

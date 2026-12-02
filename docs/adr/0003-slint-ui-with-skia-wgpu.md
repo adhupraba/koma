@@ -38,13 +38,13 @@ crate sources (checked 2026-12-01; paths inside the crates; full list in the [Sl
 - Use **Slint** with the **Skia renderer rendering into wgpu**, on a wgpu device that `koma-app` creates and
   passes in with `WGPUConfiguration::Manual`; whether Skia works on a device created with the external-memory
   features is checked in S1.
-- Video and UI are combined as [ADR-0025](0025-video-and-ui-composition.md) decides: Slint draws a transparent UI
-  layer over Koma's video layer; the single-layer fallback imports the video as an `Image`.
+- Video and UI are combined as [ADR-0025](0025-video-and-ui-composition.md) decides: in phase 1 the video is
+  imported into the Slint scene as an `Image` (SDR output); HDR output in phase 2 needs a surface of Koma's own.
 - Pin Slint with a tilde requirement while using unstable features. Unstable features in use: `unstable-wgpu-30`
   and `unstable-winit-030` (needed for the winit window-attributes hook and the cursor workaround,
   `i-slint-backend-selector-1.19.1/api.rs:176-186`, [ADR-0020](0020-window-chrome-and-resizing.md)).
-- Skia is chosen for its text and anti-aliasing quality. Frosted glass over the interface uses `backdrop-blur`;
-  over video it uses fake glass ([ADR-0025](0025-video-and-ui-composition.md)). Declarative motion uses Slint
+- Skia is chosen for its text and anti-aliasing quality. Frosted glass uses `backdrop-blur`, over the
+  interface and, in phase 1, over video ([ADR-0025](0025-video-and-ui-composition.md)). Declarative motion uses Slint
   animations, including `spring()`; scrolling uses `Flickable`'s own fling; custom velocity-driven motion is
   driven from Rust only if S2 shows a need.
 - Menus, sheets, tooltips and toasts are Koma-drawn in-window overlays, not `PopupWindow`, `ContextMenuArea` or
