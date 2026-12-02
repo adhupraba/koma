@@ -3,6 +3,7 @@
 #![deny(missing_docs)]
 
 pub mod cli;
+pub mod docs;
 pub mod exclusions;
 pub mod gates;
 pub mod real_system;
@@ -34,6 +35,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::CheckExclusions => {
             exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
         }
+        cli::Command::CheckDocs => docs::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => gates::mutants_full(sys, out),
     };
@@ -98,6 +100,15 @@ mod tests {
         let mut sys = FakeSystem::default().with_capture(LS_FILES, "README.md\n");
         assert_eq!(
             run(&args(&["lint-tokens"]), &mut sys, &mut Vec::new()),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn run_dispatches_check_docs() {
+        let mut sys = FakeSystem::default().with_capture(LS_FILES, "a.rs\n");
+        assert_eq!(
+            run(&args(&["check-docs"]), &mut sys, &mut Vec::new()),
             ExitCode::SUCCESS
         );
     }

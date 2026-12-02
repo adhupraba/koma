@@ -3,7 +3,7 @@
 
 use crate::exclusions::{self, Exclusion, coverage_regex};
 use crate::system::{System, stdout_of};
-use crate::tokens;
+use crate::{docs, tokens};
 use anyhow::Context;
 use std::io::Write;
 use std::time::Duration;
@@ -52,6 +52,7 @@ pub fn ci(sys: &mut dyn System, out: &mut dyn Write, base: &str) -> anyhow::Resu
         ),
         ("check-exclusions", Gate::Exclusions),
         ("lint-tokens", Gate::Check(tokens::check)),
+        ("check-docs", Gate::Check(docs::check)),
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
         (
@@ -270,6 +271,7 @@ mod tests {
                 "cargo clippy --workspace --all-targets --locked -- -D warnings",
                 LS_FILES,
                 LS_FILES,
+                LS_FILES,
                 "cargo deny check",
                 r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$",
                 "cargo test --workspace --doc --locked",
@@ -281,7 +283,7 @@ mod tests {
         assert_eq!(sys.read_to_string(DIFF_PATH).unwrap(), RUST_DIFF);
         assert_eq!(
             output(out),
-            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] deny (0.0 s)\n\
+            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] deny (0.0 s)\n\
              [ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
         );
     }
@@ -308,6 +310,21 @@ mod tests {
         let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nunreadable.slint\n");
         let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
         assert_eq!(error.to_string(), "cannot read unreadable.slint");
+    }
+
+    #[test]
+    fn ci_runs_check_docs_after_lint_tokens() {
+        let mut out = Vec::new();
+        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        assert!(output(out).contains("[ok] lint-tokens\n[ok] check-docs\n[ok] deny"));
+    }
+
+    #[test]
+    fn failing_check_docs_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nx/Cargo.toml\n");
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("x has no README.md\n[FAILED] check-docs\n"));
     }
 
     #[test]

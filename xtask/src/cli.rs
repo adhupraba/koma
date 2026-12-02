@@ -8,6 +8,8 @@ pub enum Command {
         /// The revision whose merge base with `HEAD` the diff starts from.
         base: String,
     },
+    /// Checks links, anchors, crate READMEs and the ADR index.
+    CheckDocs,
     /// Validates `docs/testing/coverage-exclusions.md`.
     CheckExclusions,
     /// Lints `.slint` files for literals that must be theme tokens.
@@ -21,6 +23,7 @@ pub const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
   ci [--base <rev>]  run every gate; mutants test the diff against <rev> (default HEAD)
+  check-docs         check links, anchors, crate READMEs and the ADR index
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
   mutants-full       mutation-test the whole workspace";
@@ -42,6 +45,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["ci", "--base", base] => Ok(Command::Ci {
             base: (*base).to_owned(),
         }),
+        ["check-docs"] => Ok(Command::CheckDocs),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["mutants-full"] => Ok(Command::MutantsFull),
@@ -93,6 +97,11 @@ mod tests {
     #[test]
     fn parses_lint_tokens() {
         assert_eq!(parse(&args(&["lint-tokens"])), Ok(Command::LintTokens));
+    }
+
+    #[test]
+    fn parses_check_docs() {
+        assert_eq!(parse(&args(&["check-docs"])), Ok(Command::CheckDocs));
     }
 
     #[test]
