@@ -25,7 +25,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-11 | Layer geometry changes apply atomically with the UI frame on each OS (two layers only) | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7) | Claude | Open, deferred to phase 2 |
 | V-12 | Every OS allows presenting the video layer from a dedicated thread (two layers only) | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7) | Claude | Open, deferred to phase 2 |
 | V-13 | The SDR interface appears at the display's SDR reference white over HDR video | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8, then S3) | Claude | Open, deferred to phase 2 |
-| V-62 | The picture-in-picture window shares the wgpu device and shows the same video picture | [UI spec §2.9](design/ui-spec.md#29-player) | phase 2 (PiP) | Claude | Open |
+| V-63 | The picture-in-picture window shares the wgpu device and shows the same video picture | [UI spec §2.9](design/ui-spec.md#29-player) | phase 2 (PiP) | Claude | Open |
 | | **Decoding** | | | | |
 | V-14 | Linux NVIDIA decode path: NVDEC/CUDA or Vulkan Video | [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) | S1 | Claude | Open |
 | V-15 | Decoder-to-renderer synchronisation per OS (D3D fences, DMA-BUF sync, IOSurface) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) | S1 | Claude | Open |

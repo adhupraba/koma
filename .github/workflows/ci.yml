@@ -1,0 +1,47 @@
+# The commit gate on every tier-1 OS (ADR-0011, ADR-0030). Required checks: gate / linux, gate / windows,
+# gate / macos. Third-party actions are pinned by commit SHA; the comment names the release.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gate:
+    name: gate / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: linux }
+          - { os: windows-latest, label: windows }
+          - { os: macos-latest, label: macos }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-03)
+        with:
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 (checked 2026-12-03)
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
+        with:
+          tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-deny@0.19.4
+      - name: cargo xtask ci
+        shell: bash
+        env:
+          # Pull requests: mutants test the diff from the base branch. Pushes to main: the last commit.
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
+        run: cargo xtask ci --base "$BASE"

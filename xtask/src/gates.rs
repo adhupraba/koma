@@ -1,0 +1,525 @@
+//! The `ci` gate: every check a commit must pass, in order, stopping at the first failure
+//! ([testing strategy §2](../../docs/testing/strategy.md)).
+
+use crate::exclusions::{self, Exclusion, coverage_regex};
+use crate::system::{System, stdout_of};
+use crate::{docs, tokens};
+use anyhow::Context;
+use std::io::Write;
+use std::time::Duration;
+
+/// The longest a mutation run on a diff may take; a longer run means the change is too big.
+pub const MUTATION_BUDGET: Duration = Duration::from_mins(10);
+
+/// Where the diff for `cargo mutants --in-diff` is written.
+pub const DIFF_PATH: &str = "target/xtask/mutants.diff";
+
+type Check = fn(&mut dyn System, &mut dyn Write) -> anyhow::Result<bool>;
+
+enum Gate {
+    Check(Check),
+    Cargo(Vec<String>),
+    Exclusions,
+    Coverage,
+    Mutants,
+}
+
+enum Verdict {
+    Passed(Option<Duration>),
+    Failed(Option<String>),
+    Skipped(&'static str),
+}
+
+/// Runs every gate in order and stops at the first failure.
+///
+/// # Errors
+/// Fails when a tool cannot be started, git fails, or a file cannot be read or written.
+pub fn ci(sys: &mut dyn System, out: &mut dyn Write, base: &str) -> anyhow::Result<bool> {
+    let mut exclusions = Vec::new();
+    let gates = [
+        ("fmt", Gate::Cargo(strings(&["fmt", "--all", "--check"]))),
+        (
+            "clippy",
+            Gate::Cargo(strings(&[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--locked",
+                "--",
+                "-D",
+                "warnings",
+            ])),
+        ),
+        ("check-exclusions", Gate::Exclusions),
+        ("lint-tokens", Gate::Check(tokens::check)),
+        ("check-docs", Gate::Check(docs::check)),
+        ("deny", Gate::Cargo(strings(&["deny", "check"]))),
+        ("coverage", Gate::Coverage),
+        (
+            "doc tests",
+            Gate::Cargo(strings(&["test", "--workspace", "--doc", "--locked"])),
+        ),
+        ("mutants", Gate::Mutants),
+    ];
+    for (name, gate) in gates {
+        let verdict = match gate {
+            Gate::Cargo(args) => cargo(sys, &args)?,
+            Gate::Check(check) => passed_if(check(sys, out)?, None),
+            Gate::Exclusions => match exclusions::check(sys, out)? {
+                Some(checked) => {
+                    exclusions = checked;
+                    Verdict::Passed(None)
+                }
+                None => Verdict::Failed(None),
+            },
+            Gate::Coverage => cargo(sys, &coverage_args(&exclusions))?,
+            Gate::Mutants => mutants_on_diff(sys, base, &exclusions)?,
+        };
+        if !report(out, name, &verdict) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Runs mutation testing on the whole workspace, without the time budget (scheduled weekly).
+///
+/// # Errors
+/// Fails when the exclusion table cannot be loaded or `cargo mutants` cannot be started.
+pub fn mutants_full(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> {
+    let exclusions = exclusions::load(sys)?;
+    let verdict = cargo(sys, &mutants_args(None, &exclusions))?;
+    Ok(report(out, "mutants", &verdict))
+}
+
+/// Arguments for `cargo llvm-cov`: 100 % lines and regions of every file not excluded.
+#[must_use]
+pub fn coverage_args(exclusions: &[Exclusion]) -> Vec<String> {
+    let mut args = strings(&[
+        "llvm-cov",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--fail-under-lines",
+        "100",
+        "--fail-under-regions",
+        "100",
+    ]);
+    if let Some(regex) = coverage_regex(exclusions) {
+        args.extend(["--ignore-filename-regex".to_owned(), regex]);
+    }
+    args
+}
+
+/// Arguments for `cargo mutants`, limited to the diff in `diff_path` when given.
+#[must_use]
+pub fn mutants_args(diff_path: Option<&str>, exclusions: &[Exclusion]) -> Vec<String> {
+    let mut args = strings(&["mutants", "--workspace"]);
+    if let Some(path) = diff_path {
+        args.extend(["--in-diff".to_owned(), path.to_owned()]);
+    }
+    for exclusion in exclusions {
+        args.extend(["--exclude".to_owned(), exclusion.glob.clone()]);
+    }
+    args
+}
+
+/// Whether a unified diff changes any Rust source file.
+#[must_use]
+pub fn touches_rust(diff: &str) -> bool {
+    diff.lines()
+        .any(|line| line.starts_with("diff --git ") && is_rust_file(line))
+}
+
+/// Accepts a mutation run that took at most [`MUTATION_BUDGET`].
+///
+/// # Errors
+/// Explains how far over the budget the run was.
+pub fn check_budget(elapsed: Duration) -> Result<(), String> {
+    if elapsed > MUTATION_BUDGET {
+        return Err(format!(
+            "took {:.1} s, over the {} s budget; split the change",
+            elapsed.as_secs_f64(),
+            MUTATION_BUDGET.as_secs()
+        ));
+    }
+    Ok(())
+}
+
+fn mutants_on_diff(
+    sys: &mut dyn System,
+    base: &str,
+    exclusions: &[Exclusion],
+) -> anyhow::Result<Verdict> {
+    let untracked: Vec<String> =
+        stdout_of(sys, "git", &["ls-files", "--others", "--exclude-standard"])?
+            .lines()
+            .filter(|path| is_rust_file(path))
+            .map(str::to_owned)
+            .collect();
+    if !untracked.is_empty() {
+        return Ok(Verdict::Failed(Some(format!(
+            "untracked Rust files: {}; stage them (git add) so mutation testing sees them",
+            untracked.join(", ")
+        ))));
+    }
+    let diff = stdout_of(
+        sys,
+        "git",
+        // Fixed prefixes and unquoted paths whatever the user's git config, or cargo-mutants finds no files.
+        &[
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--merge-base",
+            base,
+            "--no-color",
+            "--no-ext-diff",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ],
+    )?;
+    if !touches_rust(&diff) {
+        return Ok(Verdict::Skipped("no Rust changes"));
+    }
+    sys.write(DIFF_PATH, &diff)
+        .with_context(|| format!("cannot write {DIFF_PATH}"))?;
+    let verdict = cargo(sys, &mutants_args(Some(DIFF_PATH), exclusions))?;
+    Ok(match verdict {
+        Verdict::Passed(Some(elapsed)) => match check_budget(elapsed) {
+            Ok(()) => verdict,
+            Err(problem) => Verdict::Failed(Some(problem)),
+        },
+        other => other,
+    })
+}
+
+fn cargo(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict> {
+    let outcome = sys
+        .run("cargo", args)
+        .with_context(|| format!("cannot start `cargo {}`", args.join(" ")))?;
+    Ok(passed_if(outcome.success, Some(outcome.elapsed)))
+}
+
+fn passed_if(success: bool, elapsed: Option<Duration>) -> Verdict {
+    if success {
+        Verdict::Passed(elapsed)
+    } else {
+        Verdict::Failed(None)
+    }
+}
+
+/// Writes one line for the gate and says whether it let the run continue.
+fn report(out: &mut dyn Write, name: &str, verdict: &Verdict) -> bool {
+    let (line, passed) = match verdict {
+        Verdict::Passed(Some(elapsed)) => (
+            format!("[ok] {name} ({:.1} s)", elapsed.as_secs_f64()),
+            true,
+        ),
+        Verdict::Passed(None) => (format!("[ok] {name}"), true),
+        Verdict::Failed(None) => (format!("[FAILED] {name}"), false),
+        Verdict::Failed(Some(reason)) => (format!("[FAILED] {name}: {reason}"), false),
+        Verdict::Skipped(reason) => (format!("[skipped] {name}: {reason}"), true),
+    };
+    let _ = writeln!(out, "{line}");
+    passed
+}
+
+/// Rust sources end in `.rs` exactly; rustc does not accept other cases.
+fn is_rust_file(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension == "rs")
+}
+
+fn strings(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake_system::FakeSystem;
+
+    const TABLE: &str =
+        "| Path | Reason | Added |\n|---|---|---|\n| `a.rs` | wiring | 2026-12-03 |\n";
+    const LS_FILES: &str = "git ls-files --cached --others --exclude-standard";
+    const UNTRACKED: &str = "git ls-files --others --exclude-standard";
+    const DIFF: &str = "git -c core.quotePath=false diff --merge-base HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/";
+    const RUST_DIFF: &str = "diff --git a/xtask/src/lib.rs b/xtask/src/lib.rs\n+// change\n";
+    const COVERAGE: &str = r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$";
+    const MUTANTS: &str =
+        "cargo mutants --workspace --in-diff target/xtask/mutants.diff --exclude a.rs";
+
+    fn exclusion(glob: &str) -> Exclusion {
+        Exclusion {
+            glob: glob.to_owned(),
+            reason: "r".to_owned(),
+        }
+    }
+
+    fn passing_system(diff: &str) -> FakeSystem {
+        FakeSystem::default()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_capture(LS_FILES, "a.rs\n")
+            .with_capture(UNTRACKED, "")
+            .with_capture(DIFF, diff)
+    }
+
+    fn output(out: Vec<u8>) -> String {
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn ci_runs_gates_in_order() {
+        let mut sys = passing_system(RUST_DIFF);
+        let mut out = Vec::new();
+        assert!(ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert_eq!(
+            sys.commands,
+            vec![
+                "cargo fmt --all --check",
+                "cargo clippy --workspace --all-targets --locked -- -D warnings",
+                LS_FILES,
+                LS_FILES,
+                LS_FILES,
+                "cargo deny check",
+                r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$",
+                "cargo test --workspace --doc --locked",
+                UNTRACKED,
+                DIFF,
+                MUTANTS,
+            ]
+        );
+        assert_eq!(sys.read_to_string(DIFF_PATH).unwrap(), RUST_DIFF);
+        assert_eq!(
+            output(out),
+            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] deny (0.0 s)\n\
+             [ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
+        );
+    }
+
+    #[test]
+    fn ci_runs_lint_tokens_after_exclusions() {
+        let mut out = Vec::new();
+        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        assert!(output(out).contains("[ok] check-exclusions\n[ok] lint-tokens\n"));
+    }
+
+    #[test]
+    fn failing_lint_tokens_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF)
+            .with_capture(LS_FILES, "a.rs\nb.slint\n")
+            .with_file("b.slint", "w: 4px;");
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("[FAILED] lint-tokens\n"));
+    }
+
+    #[test]
+    fn lint_tokens_error_is_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nunreadable.slint\n");
+        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        assert_eq!(error.to_string(), "cannot read unreadable.slint");
+    }
+
+    #[test]
+    fn ci_runs_check_docs_after_lint_tokens() {
+        let mut out = Vec::new();
+        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        assert!(output(out).contains("[ok] lint-tokens\n[ok] check-docs\n[ok] deny"));
+    }
+
+    #[test]
+    fn failing_check_docs_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nx/Cargo.toml\n");
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("x has no README.md\n[FAILED] check-docs\n"));
+    }
+
+    #[test]
+    fn ci_stops_at_first_failing_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_run(
+            "cargo clippy --workspace --all-targets --locked -- -D warnings",
+            false,
+            3,
+        );
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert_eq!(sys.commands.len(), 2);
+        assert_eq!(output(out), "[ok] fmt (0.0 s)\n[FAILED] clippy\n");
+    }
+
+    #[test]
+    fn failing_check_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "b.rs\n");
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("a.rs matches no file\n[FAILED] check-exclusions\n"));
+        assert_eq!(sys.commands.len(), 3);
+    }
+
+    #[test]
+    fn gate_that_cannot_start_is_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_unstartable("cargo fmt --all --check");
+        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        assert_eq!(error.to_string(), "cannot start `cargo fmt --all --check`");
+    }
+
+    #[test]
+    fn check_error_stops_the_gate() {
+        let mut sys =
+            passing_system(RUST_DIFF).with_failed_capture(LS_FILES, "not a git repository");
+        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        assert!(error.to_string().contains("not a git repository"));
+    }
+
+    #[test]
+    fn coverage_that_cannot_start_is_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_unstartable(COVERAGE);
+        assert!(ci(&mut sys, &mut Vec::new(), "HEAD").is_err());
+    }
+
+    #[test]
+    fn untracked_listing_failure_is_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_failed_capture(UNTRACKED, "broken index");
+        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        assert!(error.to_string().contains("broken index"));
+    }
+
+    #[test]
+    fn mutants_that_cannot_start_are_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_unstartable(MUTANTS);
+        assert!(ci(&mut sys, &mut Vec::new(), "HEAD").is_err());
+    }
+
+    #[test]
+    fn elapsed_time_is_reported_in_seconds() {
+        let mut sys = passing_system(RUST_DIFF).with_run("cargo fmt --all --check", true, 90);
+        let mut out = Vec::new();
+        ci(&mut sys, &mut out, "HEAD").unwrap();
+        assert!(output(out).starts_with("[ok] fmt (90.0 s)\n"));
+    }
+
+    #[test]
+    fn coverage_args_omit_regex_without_exclusions() {
+        assert!(!coverage_args(&[]).contains(&"--ignore-filename-regex".to_owned()));
+        assert_eq!(coverage_args(&[]).len(), 8);
+    }
+
+    #[test]
+    fn coverage_args_include_regex() {
+        let args = coverage_args(&[exclusion("a.rs")]);
+        assert_eq!(
+            &args[8..],
+            [
+                r"--ignore-filename-regex".to_owned(),
+                r"(^|[/\\])(a\.rs)$".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn touches_rust_detects_rs_files() {
+        assert!(touches_rust("diff --git a/x/y.rs b/x/y.rs\n"));
+        assert!(!touches_rust(
+            "diff --git a/docs/a.md b/docs/a.md\n+see x.rs\n"
+        ));
+        assert!(!touches_rust(""));
+    }
+
+    #[test]
+    fn mutants_skipped_when_diff_has_no_rust() {
+        let mut sys = passing_system("diff --git a/docs/a.md b/docs/a.md\n");
+        let mut out = Vec::new();
+        assert!(ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("[skipped] mutants: no Rust changes\n"));
+        assert!(!sys.commands.contains(&MUTANTS.to_owned()));
+    }
+
+    #[test]
+    fn untracked_rust_files_fail_the_gate() {
+        let mut sys =
+            passing_system(RUST_DIFF).with_capture(UNTRACKED, "notes.txt\nxtask/src/new.rs\n");
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with(
+            "[FAILED] mutants: untracked Rust files: xtask/src/new.rs; stage them (git add) so mutation testing sees them\n"
+        ));
+        assert!(!sys.commands.contains(&DIFF.to_owned()));
+    }
+
+    #[test]
+    fn unknown_base_fails_naming_the_rev() {
+        let mut sys = passing_system(RUST_DIFF).with_failed_capture(
+            "git -c core.quotePath=false diff --merge-base origin/main --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/",
+            "fatal: bad revision",
+        );
+        let error = ci(&mut sys, &mut Vec::new(), "origin/main").unwrap_err();
+        assert!(error.to_string().contains("origin/main"));
+    }
+
+    #[test]
+    fn unwritable_diff_file_is_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_unwritable(DIFF_PATH);
+        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        assert_eq!(error.to_string(), "cannot write target/xtask/mutants.diff");
+    }
+
+    #[test]
+    fn missed_mutants_fail_the_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_run(MUTANTS, false, 5);
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("[FAILED] mutants\n"));
+    }
+
+    #[test]
+    fn mutation_budget_exceeded_fails() {
+        let mut sys = passing_system(RUST_DIFF).with_run(MUTANTS, true, 601);
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with(
+            "[FAILED] mutants: took 601.0 s, over the 600 s budget; split the change\n"
+        ));
+    }
+
+    #[test]
+    fn budget_at_limit_passes() {
+        assert_eq!(check_budget(MUTATION_BUDGET), Ok(()));
+        assert!(check_budget(MUTATION_BUDGET + Duration::from_millis(1)).is_err());
+    }
+
+    #[test]
+    fn mutants_full_has_no_diff_and_no_budget() {
+        let mut sys = FakeSystem::default()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_run("cargo mutants --workspace --exclude a.rs", true, 3 * 3600);
+        let mut out = Vec::new();
+        assert!(mutants_full(&mut sys, &mut out).unwrap());
+        assert_eq!(
+            sys.commands,
+            vec!["cargo mutants --workspace --exclude a.rs"]
+        );
+        assert_eq!(output(out), "[ok] mutants (10800.0 s)\n");
+    }
+
+    #[test]
+    fn mutants_full_that_cannot_start_is_an_error() {
+        let mut sys = FakeSystem::default()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_unstartable("cargo mutants --workspace --exclude a.rs");
+        assert!(mutants_full(&mut sys, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn mutants_full_reports_failure() {
+        let mut sys = FakeSystem::default()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_run("cargo mutants --workspace --exclude a.rs", false, 1);
+        let mut out = Vec::new();
+        assert!(!mutants_full(&mut sys, &mut out).unwrap());
+        assert_eq!(output(out), "[FAILED] mutants\n");
+    }
+}

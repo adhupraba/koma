@@ -1,0 +1,26 @@
+[workspace]
+members = ["xtask"]
+# Throwaway spikes stay outside the workspace and the gates (ADR-0022).
+exclude = ["spikes"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/adhupraba/koma"
+publish = false
+
+# AGENTS.md §3: clippy `all` and `pedantic` plus the restriction lints below; warnings are errors in the gate.
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

@@ -1,0 +1,23 @@
+# Weekly grouped updates (ADR-0030); every update passes the full gate in its pull request.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+    ignore:
+      # Upgraded by hand together with the toolchain (ADR-0003, ADR-0030).
+      - dependency-name: "slint*"
+      - dependency-name: "i-slint-*"
+      - dependency-name: "wgpu*"
+      - dependency-name: "skia-*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,6 @@
+# Tests may use these; non-test code may not (AGENTS.md §3). Keys checked against clippy 1.95 on 2026-12-03.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true

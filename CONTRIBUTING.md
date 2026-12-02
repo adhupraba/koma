@@ -1,7 +1,7 @@
 # Contributing to Koma
 
-Thank you for your interest. Koma is in its **design phase**: there is no application code yet, and the first
-code lands as phase 1 of the [roadmap](docs/roadmap.md).
+Thank you for your interest. Koma is at the start of phase 1 of the [roadmap](docs/roadmap.md): the workspace and
+its gates exist, and the application crates follow.
 
 ## Read first
 - [AGENTS.md](AGENTS.md) is the rulebook for every contributor, human or AI: non-negotiables, workflow, Rust and UI
@@ -15,20 +15,44 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 [ADR-0010](docs/adr/0010-licensing-policy.md).
 
 ## Development setup
-- Rust: install `rustup`; the toolchain will be pinned in `rust-toolchain.toml` (created with the workspace), and
-  `rustup` installs that version automatically.
+- Rust: install `rustup`; `rust-toolchain.toml` pins the toolchain and `rustup` installs it automatically.
+- Gate tools: `cargo install --locked cargo-llvm-cov cargo-mutants cargo-deny` (CI pins the versions in
+  `.github/workflows/ci.yml`).
 - FFmpeg development libraries per OS and other native dependencies: documented in the `koma-ffmpeg` README when
   that crate exists ([ADR-0032](docs/adr/0032-ffmpeg-build-and-shipping.md)).
 - API keys for local builds: copy `.env.example` to `.env` and fill in your own keys; never commit them
   ([ADR-0009](docs/adr/0009-api-keys.md)). Without keys, only the online features are disabled.
-- Before every commit: `cargo xtask ci` (format, lint, tests, coverage, mutation testing on the diff, token lint,
-  licence and advisory checks, docs checks). All gates must pass.
+- Before every commit: `git add` new files, then `cargo xtask ci` (format, lint, tests, coverage, mutation testing
+  on the diff, token lint, licence and advisory checks, docs checks). All gates must pass; the order and the
+  rules of each are in the [testing strategy](docs/testing/strategy.md#2-gates-run-by-cargo-xtask-ci-before-every-commit-repeated-in-ci).
+
+## Continuous integration
+- `.github/workflows/ci.yml` runs `cargo xtask ci` on Linux, Windows and macOS for every pull request (mutation
+  testing covers the diff from the base branch) and for every push to `main` (the last commit). The checks
+  `gate / linux`, `gate / windows` and `gate / macos` must pass before a merge.
+- `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue) and runs
+  `cargo xtask mutants-full` weekly.
+- Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
+
+## Repository settings
+Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md)); their definitions live in
+`.github/rulesets/` and a repository admin applies a changed file with
+`gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json` (or `--method PUT` on
+`repos/adhupraba/koma/rulesets/<id>` to update one).
+- `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
+  merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and the three `gate` checks from GitHub Actions
+  (app 15368), run on the latest base.
+- `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
+  `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5 **[Verify]**, V-62) may bypass it on pull requests only.
+- Field names checked on 2026-12-03 against GitHub's REST description
+  (`github/rest-api-description`, `descriptions/api.github.com/api.github.com.json`, schemas
+  `repository-ruleset-bypass-actor`, `repository-rule-pull-request`, `repository-rule-required-status-checks`).
 
 ## Making a change
 1. Read the relevant docs and ADRs; for an architecture or policy change, write or supersede an ADR first.
 2. Write failing tests, then the code (100 % functional coverage, [ADR-0008](docs/adr/0008-testing-and-coverage.md)).
 3. Update the docs in the same change.
-4. Commit messages follow AGENTS.md §6.
+4. Commit messages follow AGENTS.md §6, and so does the squash commit message of the pull request.
 5. Every change, the maintainers' included, reaches `main` through a short-lived pull request; the template lists
    the checks, and CI runs the gate on Linux, Windows and macOS ([ADR-0011](docs/adr/0011-trunk-based-development.md)).
 

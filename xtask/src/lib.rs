@@ -1,0 +1,159 @@
+//! Development automation for Koma: `cargo xtask <command>`.
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+pub mod cli;
+pub mod docs;
+pub mod exclusions;
+pub mod gates;
+pub mod real_system;
+pub mod system;
+pub mod tokens;
+
+#[cfg(test)]
+mod fake_system;
+
+use std::io::Write;
+use std::process::ExitCode;
+
+pub use real_system::RealSystem;
+pub use system::System;
+
+/// Runs the command named by `args` (the arguments after the program name).
+///
+/// Exit codes: 0 when the command passes, 1 when it fails or errors, 2 for a usage error.
+pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCode {
+    let command = match cli::parse(args) {
+        Ok(command) => command,
+        Err(usage) => {
+            let _ = writeln!(out, "{usage}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match command {
+        cli::Command::Ci { base } => gates::ci(sys, out, &base),
+        cli::Command::CheckExclusions => {
+            exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
+        }
+        cli::Command::CheckDocs => docs::check(sys, out),
+        cli::Command::LintTokens => tokens::check(sys, out),
+        cli::Command::MutantsFull => gates::mutants_full(sys, out),
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            let _ = writeln!(out, "error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake_system::FakeSystem;
+    use std::process::ExitCode;
+
+    const LS_FILES: &str = "git ls-files --cached --others --exclude-standard";
+    const TABLE_PATH: &str = "docs/testing/coverage-exclusions.md";
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn run_maps_usage_error_to_exit_2() {
+        let mut out = Vec::new();
+        let code = run(&args(&["bogus"]), &mut FakeSystem::default(), &mut out);
+        assert_eq!(code, ExitCode::from(2));
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("usage: cargo xtask")
+        );
+    }
+
+    #[test]
+    fn run_returns_success_for_passing_check() {
+        let mut sys = FakeSystem::default()
+            .with_file(
+                TABLE_PATH,
+                "| Path | Reason | Added |\n|---|---|---|\n| `a.rs` | wiring | 2026-12-03 |\n",
+            )
+            .with_capture(LS_FILES, "a.rs\n");
+        let code = run(&args(&["check-exclusions"]), &mut sys, &mut Vec::new());
+        assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn run_dispatches_ci() {
+        let mut out = Vec::new();
+        let mut sys = FakeSystem::default().with_unstartable("cargo fmt --all --check");
+        let code = run(&args(&["ci"]), &mut sys, &mut out);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert_eq!(sys.commands, vec!["cargo fmt --all --check"]);
+    }
+
+    #[test]
+    fn run_dispatches_lint_tokens() {
+        let mut sys = FakeSystem::default().with_capture(LS_FILES, "README.md\n");
+        assert_eq!(
+            run(&args(&["lint-tokens"]), &mut sys, &mut Vec::new()),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn run_dispatches_check_docs() {
+        let mut sys = FakeSystem::default().with_capture(LS_FILES, "a.rs\n");
+        assert_eq!(
+            run(&args(&["check-docs"]), &mut sys, &mut Vec::new()),
+            ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn run_dispatches_mutants_full() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["mutants-full"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read docs/testing/coverage-exclusions.md")
+        );
+    }
+
+    #[test]
+    fn run_returns_failure_for_failing_check() {
+        let mut sys = FakeSystem::default()
+            .with_file(
+                TABLE_PATH,
+                "| Path | Reason | Added |\n|---|---|---|\n| `gone.rs` | wiring | 2026-12-03 |\n",
+            )
+            .with_capture(LS_FILES, "a.rs\n");
+        let code = run(&args(&["check-exclusions"]), &mut sys, &mut Vec::new());
+        assert_eq!(code, ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn run_reports_errors_and_fails() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["check-exclusions"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read docs/testing/coverage-exclusions.md")
+        );
+    }
+}
