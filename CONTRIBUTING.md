@@ -34,6 +34,20 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   `cargo xtask mutants-full` weekly.
 - Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
 
+## Repository settings
+Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md)); their definitions live in
+`.github/rulesets/` and a repository admin applies a changed file with
+`gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json` (or `--method PUT` on
+`repos/adhupraba/koma/rulesets/<id>` to update one).
+- `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
+  merged by squash or rebase with resolved review threads, and the three `gate` checks from GitHub Actions
+  (app 15368), run on the latest base.
+- `code-owner-review.json`: one code-owner approval for paths in `.github/CODEOWNERS`, dismissed by new pushes;
+  repository admins (role 5 **[Verify]**, V-62) may bypass it on pull requests only.
+- Field names checked on 2026-12-03 against GitHub's REST description
+  (`github/rest-api-description`, `descriptions/api.github.com/api.github.com.json`, schemas
+  `repository-ruleset-bypass-actor`, `repository-rule-pull-request`, `repository-rule-required-status-checks`).
+
 ## Making a change
 1. Read the relevant docs and ADRs; for an architecture or policy change, write or supersede an ADR first.
 2. Write failing tests, then the code (100 % functional coverage, [ADR-0008](docs/adr/0008-testing-and-coverage.md)).
