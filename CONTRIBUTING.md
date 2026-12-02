@@ -26,6 +26,14 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   on the diff, token lint, licence and advisory checks, docs checks). All gates must pass; the order and the
   rules of each are in the [testing strategy](docs/testing/strategy.md#2-gates-run-by-cargo-xtask-ci-before-every-commit-repeated-in-ci).
 
+## Continuous integration
+- `.github/workflows/ci.yml` runs `cargo xtask ci` on Linux, Windows and macOS for every pull request (mutation
+  testing covers the diff from the base branch) and for every push to `main` (the last commit). The checks
+  `gate / linux`, `gate / windows` and `gate / macos` must pass before a merge.
+- `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue) and runs
+  `cargo xtask mutants-full` weekly.
+- Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
+
 ## Making a change
 1. Read the relevant docs and ADRs; for an architecture or policy change, write or supersede an ADR first.
 2. Write failing tests, then the code (100 % functional coverage, [ADR-0008](docs/adr/0008-testing-and-coverage.md)).
