@@ -1,10 +1,10 @@
 # Koma — design
 
-- **Status:** Draft for owner approval (revision 3 — second review round applied 2026-12-01, see §17; pending owner decisions in §19)
+- **Status:** Approved by the owner 2026-12-03 (revision 3 — second review round applied 2026-12-01, see §17; owner decisions in §18, smaller open questions in §19)
 - **Date:** 2026-12-01
 - **Owner requirements:** [docs/requirements/owner-requirements.md](../../requirements/owner-requirements.md) (authoritative for *what*)
 - **Design source:** [docs/design/](../../design/README.md): the [UI spec](../../design/ui-spec.md) (authoritative for layout, components and motion), theme tokens and the interactive mock-up of the Marquee design ([ADR-0024](../../adr/0024-marquee-visual-design.md), locked by the owner 2026-12-01)
-- **Decisions:** [docs/adr/](../../adr/README.md) (ADR-0024 Accepted; the rest *Proposed* until the owner approves this design)
+- **Decisions:** [docs/adr/](../../adr/README.md) (all Accepted since the owner approved this design on 2026-12-03, except the spike-gated ADR-0003, ADR-0005 and ADR-0025)
 - **Reviews:** builder check and independent review, 2026-12-01; enterprise documentation review and Slint 1.19.1 capability review, 2026-12-01
 
 Legend: **[Owner]** = owner decision. **[Call]** = Claude's call (revisable by the owner). **[Verify]** =
@@ -120,8 +120,8 @@ every animation off; `@tr` uses gettext or bundled `.po` files; FemtoVG's text/p
 mocked time (`mock_elapsed_time`) and element queries (`ElementHandle`). Licence expression:
 `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`; Koma uses **Royalty-free 2.0**,
 which requires an `AboutSlint` screen reachable from a top-level menu (or a Slint badge on the download page),
-excludes embedded use and forbids exposing Slint's APIs ([ADR-0010](../../adr/0010-licensing-policy.md); the
-consequence for official binaries is a pending owner decision, §19).
+excludes embedded use and forbids exposing Slint's APIs ([ADR-0010](../../adr/0010-licensing-policy.md); official
+binaries keep these terms, owner decision 2026-12-03, §18).
 
 ### 4.3 Library database
 SQLite via `rusqlite` (bundled; WAL; FTS5, which the bundled build enables) — relational queries
@@ -567,10 +567,11 @@ Full strategy: [docs/testing/strategy.md](../../testing/strategy.md).
   fuzz targets for every parser of untrusted input ([ADR-0026](../../adr/0026-security-model.md)).
 - Local gate before every commit: `cargo xtask ci`, run on whichever OS the work targets — the owner
   switches between Windows 11, Ubuntu and macOS machines for local development and real-hardware tests.
-- CI: GitHub-hosted runners (Linux, Windows, macOS) repeat the gates on every push; pipeline, schedules and
-  release jobs in [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md). Hosted runners have no
-  usable GPU/HDR/audio hardware, so GPU, HDR and audio checks run locally per the hardware matrix. Whether
-  pull requests with required checks on all three OSes replace direct commits is a pending owner decision (§19).
+- CI: GitHub-hosted runners (Linux, Windows, macOS) run the gates on every pull request and every push to
+  `main`; pipeline, schedules and release jobs in [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md).
+  Hosted runners have no usable GPU/HDR/audio hardware, so GPU, HDR and audio checks run locally per the hardware
+  matrix. Changes reach `main` only through short-lived pull requests with the gate required on all three OSes
+  ([ADR-0011](../../adr/0011-trunk-based-development.md), owner decision 2026-12-03).
 
 ## 14. Roadmap and spikes
 Phases: [docs/roadmap.md](../../roadmap.md). Spikes live in a git-ignored `spikes/` folder outside the
@@ -692,18 +693,22 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
    tone-mapped, real blur over video); HDR output and its composition are decided by spike (S7 or S8) in phase 2,
    then S3. Glass over video may then differ between SDR and HDR; revisited in phase 2
    ([ADR-0025](../../adr/0025-video-and-ui-composition.md)).
+8. **Design approved (2026-12-03):** this document (revision 3) and ADRs 0001–0032 are approved; the spike-gated
+   ADR-0003, ADR-0005 and ADR-0025 are accepted when spikes S1 and S2 pass.
+9. **Merge model (2026-12-03):** short-lived pull requests with `cargo xtask ci` required on Linux, Windows and macOS,
+   two rulesets on `main` and CODEOWNERS review for sensitive paths; still trunk-based
+   ([ADR-0011](../../adr/0011-trunk-based-development.md)).
+10. **Slint licence (2026-12-03):** official binaries keep Slint's Royalty-free 2.0 terms; Koma is described as
+    open-source (MIT) code with the binary terms stated ([ADR-0010](../../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
+11. **Start of implementation (2026-12-03):** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
+    (workspace, gates, CI) is built alongside while the Windows and macOS parts of the spikes wait for the owner's
+    machines ([roadmap](../../roadmap.md)).
 
 ## 19. Pending owner decisions
 Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.
-1. **Merge model** ([ADR-0011](../../adr/0011-trunk-based-development.md)): recommended — short-lived pull requests
-   with required `cargo xtask ci` checks on Linux, Windows and macOS, a ruleset on `main`, and CODEOWNERS approval
-   for `unsafe`, CI, licence and security files. Still trunk-based.
-2. **Slint licence consequence** ([ADR-0010](../../adr/0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence)):
-   official binaries carry Slint's Royalty-free terms (no embedded use, no exposing Slint's APIs), so they are not
-   under an OSI-approved licence as a whole. Recommended — keep Royalty-free 2.0 and describe Koma as open-source
-   (MIT) code with the binary terms stated.
-3. **Smaller open questions:** whether online metadata needs a first-run notice or consent (recommended: a one-time
-   notice that names the services and points to offline mode, [privacy](../../privacy.md)); whether to lower the
-   960 px minimum window width for Windows 11 snap zones ([ADR-0020](../../adr/0020-window-chrome-and-resizing.md);
-   recommended: keep 960 px, the layouts are designed for it); design additions for the offline-mode setting and
-   "Export diagnostics…" (UI spec and mock-up first).
+None is needed before phase 1 step 9.
+1. Whether online metadata needs a first-run notice or consent (recommended: a one-time notice that names the
+   services and points to offline mode, [privacy](../../privacy.md)).
+2. Whether to lower the 960 px minimum window width for Windows 11 snap zones
+   ([ADR-0020](../../adr/0020-window-chrome-and-resizing.md); recommended: keep 960 px, the layouts are designed for it).
+3. Design additions for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first).

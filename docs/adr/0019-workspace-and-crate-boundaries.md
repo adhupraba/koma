@@ -1,8 +1,8 @@
 # ADR-0019: Workspace layout and crate boundaries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Owner: "build pieces and integrate them together"; don't over-engineer.

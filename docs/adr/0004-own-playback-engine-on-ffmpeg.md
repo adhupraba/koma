@@ -1,8 +1,8 @@
 # ADR-0004: Own playback engine on FFmpeg demux/decode
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Playback quality is the top priority; video must be composited with a wgpu-based UI without copies; HDR/Dolby Vision handling must be precisely controlled.

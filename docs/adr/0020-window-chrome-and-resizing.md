@@ -1,8 +1,8 @@
 # ADR-0020: Window chrome and resizing
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0019](0019-workspace-and-crate-boundaries.md), [UI spec §1](../design/ui-spec.md#1-global-structure)
 
 ## Context

@@ -1,8 +1,8 @@
 # ADR-0016: Motion system
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md), [ADR-0007](0007-centralised-theme-tokens.md), [accessibility](../accessibility.md)
 
 ## Context

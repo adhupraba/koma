@@ -1,5 +1,5 @@
-# Code owners. Owner approval is required for these paths once the repository's ruleset requires code-owner
-# review (proposed in docs/adr/0011-trunk-based-development.md; owner decision pending).
+# Code owners. Owner approval is required for these paths through the code-owner ruleset on main
+# (docs/adr/0011-trunk-based-development.md).
 
 # CI, release and repository settings
 /.github/                  @adhupraba

@@ -1,8 +1,8 @@
 # ADR-0006: SQLite for the library database
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Library views need relational queries (shelves, filters, sorting, joins) and full-text search.

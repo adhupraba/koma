@@ -21,6 +21,6 @@ Metadata attribution (TMDB etc.) appears in the app's About screen.
 **Note on binaries and forks:** Koma uses Slint under its Royalty-free 2.0 licence, which requires the "About
 Slint" attribution to stay reachable from a top-level menu, does not cover embedded devices, and does not allow
 distributing an application that exposes Slint's APIs. Official binaries therefore carry those terms next to
-Koma's MIT licence (how Koma handles this is an open owner decision, see
-[ADR-0010](docs/adr/0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence)).
+Koma's MIT licence: Koma's code is open source (MIT), and the binaries' extra terms are stated here (see
+[ADR-0010](docs/adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
 Forks must keep the attribution or obtain another Slint licence.

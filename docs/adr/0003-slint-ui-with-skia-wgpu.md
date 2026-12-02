@@ -1,8 +1,8 @@
 # ADR-0003: Slint UI with the Skia renderer on wgpu
 
-- **Status:** Proposed — accepted only if spike S2 passes; licence consequence: **owner decision pending** (below)
+- **Status:** Proposed — accepted only if spike S2 passes
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner approved the design 2026-12-03; this ADR is accepted when spike S2 passes
 - **Related:** [ADR-0010](0010-licensing-policy.md), [ADR-0016](0016-motion-system.md), [ADR-0025](0025-video-and-ui-composition.md), [Slint mapping](../design/slint-mapping.md)
 
 ## Context
@@ -55,10 +55,10 @@ crate sources (checked 2026-12-01; paths inside the crates; full list in the [Sl
   reachable from the top bar ⋯ menu (About Koma) and the macOS app menu: the licence's §2(a) requires it in an
   "About" screen "accessible from the top level menu of the Application". The README tells fork maintainers about
   the licence's limits.
-- **Owner decision pending — consequence of the Royalty-free licence.** Official binaries carry Slint's
+- **Consequence of the Royalty-free licence (owner decision 2026-12-03).** Official binaries carry Slint's
   Royalty-free terms next to Koma's MIT source. Those terms exclude use "within Embedded Systems" and forbid
-  distributing an application "that exposes the APIs, in part or in total, of the Software" (§3). The options and
-  the recommendation are in [ADR-0010](0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence).
+  distributing an application "that exposes the APIs, in part or in total, of the Software" (§3). The owner keeps
+  Royalty-free 2.0; the options considered are in [ADR-0010](0010-licensing-policy.md#binaries-under-slints-royalty-free-licence).
 - **Gate (S2, design doc §14):** pass = zero missed vsyncs at native refresh (165/240 Hz) on the owner's
   high-refresh displays plus a visual check of text and anti-aliasing against the [design mock-up](../design/mockup/README.md)
   stills and the private reference captures; zero missed only at 120 Hz → owner decides; misses at 120 Hz → fail,

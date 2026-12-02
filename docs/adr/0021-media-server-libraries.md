@@ -1,8 +1,8 @@
 # ADR-0021: Media servers as library providers
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 The owner wants the full feature set of premium commercial players, which commonly connect to Plex, Emby and Jellyfin (with watch-history/rating sync) and UPnP/DLNA. Media servers provide metadata, artwork, watch state and stream URLs — they are not plain file systems.

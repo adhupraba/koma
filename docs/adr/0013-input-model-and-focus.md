@@ -1,8 +1,8 @@
 # ADR-0013: All input methods, one focus engine, desktop layout
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Owner: all input models from day one; desktop layout only; TV layout later if needed.

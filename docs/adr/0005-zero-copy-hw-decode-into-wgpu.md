@@ -2,7 +2,7 @@
 
 - **Status:** Proposed — accepted only if spike S1 passes
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner approved the design 2026-12-03; this ADR is accepted when spike S1 passes
 - **Related:** [ADR-0025](0025-video-and-ui-composition.md), [ADR-0031](0031-concurrency-and-lifecycle.md), [ADR-0032](0032-ffmpeg-build-and-shipping.md)
 
 ## Context

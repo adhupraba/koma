@@ -1,8 +1,8 @@
 # ADR-0031: Concurrency and lifecycle
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md) (frame hand-off), [ADR-0025](0025-video-and-ui-composition.md), [ADR-0028](0028-diagnostics-without-telemetry.md)
 
 ## Context

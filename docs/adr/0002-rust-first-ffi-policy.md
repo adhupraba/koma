@@ -1,8 +1,8 @@
 # ADR-0002: Rust-first with performance-critical FFI
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 The owner originally required pure Rust. No production-quality pure-Rust decoders exist for H.264, HEVC, VC-1, MPEG-2, AC-3, E-AC-3, DTS or TrueHD; hardware decoding is only reachable through OS/driver APIs. The owner accepted Rust-first on the condition of "absolute best performance" and support for all codecs.

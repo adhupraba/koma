@@ -23,8 +23,8 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    and mutation gates must pass; exclusions only for logic-free adapters listed in
    [coverage-exclusions.md](docs/testing/coverage-exclusions.md). Misusing exclusions is a defect.
 5. **Trunk-based on `main`** ([ADR-0011](docs/adr/0011-trunk-based-development.md)): every commit is
-   production-ready — builds, passes `cargo xtask ci`, docs updated. Whether changes reach `main` as direct
-   commits or short-lived pull requests is an owner decision pending in ADR-0011.
+   production-ready — builds, passes `cargo xtask ci`, docs updated. Changes reach `main` only through
+   short-lived pull requests with the gate required on Linux, Windows and macOS.
 6. **Don't over-engineer:** simplest design that meets the quality bar. No trait without ≥2 implementations
    (a needed test fake counts). No speculative configuration. Complex only where quality demands it.
 7. **Theme tokens only** ([ADR-0007](docs/adr/0007-centralised-theme-tokens.md)): no colour, length or
@@ -46,7 +46,7 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    by path and listed in the exclusions file.
 5. Update docs in the same commit: crate README, architecture overview, ADR index, roadmap status,
    glossary terms.
-6. Commit following §6 (crisp Conventional Commits message).
+6. Commit following §6 (crisp Conventional Commits message) and open a short-lived pull request (ADR-0011).
 
 ## 3. Rust rules
 - Edition 2024; toolchain pinned in `rust-toolchain.toml`; `Cargo.lock` committed; workspace-level `[lints]`

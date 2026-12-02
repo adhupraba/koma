@@ -1,8 +1,8 @@
 # ADR-0015: Subtitle stack
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Local and online subtitles are required; ASS styling fidelity matters; MIT constraint.
