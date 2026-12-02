@@ -3,15 +3,24 @@
 /// A command `cargo xtask` can run.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    /// Runs every gate; the mutation gate tests the diff against `base`.
+    Ci {
+        /// The revision whose merge base with `HEAD` the diff starts from.
+        base: String,
+    },
     /// Validates `docs/testing/coverage-exclusions.md`.
     CheckExclusions,
+    /// Runs mutation testing on the whole workspace, without the time budget.
+    MutantsFull,
 }
 
 /// Printed when the command is missing or unknown.
 pub const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
-  check-exclusions  validate docs/testing/coverage-exclusions.md";
+  ci [--base <rev>]  run every gate; mutants test the diff against <rev> (default HEAD)
+  check-exclusions   validate docs/testing/coverage-exclusions.md
+  mutants-full       mutation-test the whole workspace";
 
 /// Parses the arguments that follow the program name.
 ///
@@ -24,7 +33,14 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        ["ci"] => Ok(Command::Ci {
+            base: "HEAD".to_owned(),
+        }),
+        ["ci", "--base", base] => Ok(Command::Ci {
+            base: (*base).to_owned(),
+        }),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
+        ["mutants-full"] => Ok(Command::MutantsFull),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -43,6 +59,36 @@ mod tests {
             parse(&args(&["check-exclusions"])),
             Ok(Command::CheckExclusions)
         );
+    }
+
+    #[test]
+    fn ci_defaults_base_to_head() {
+        assert_eq!(
+            parse(&args(&["ci"])),
+            Ok(Command::Ci {
+                base: "HEAD".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn ci_accepts_base() {
+        assert_eq!(
+            parse(&args(&["ci", "--base", "origin/main"])),
+            Ok(Command::Ci {
+                base: "origin/main".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn ci_base_without_value_is_usage_error() {
+        assert!(parse(&args(&["ci", "--base"])).is_err());
+    }
+
+    #[test]
+    fn parses_mutants_full() {
+        assert_eq!(parse(&args(&["mutants-full"])), Ok(Command::MutantsFull));
     }
 
     #[test]

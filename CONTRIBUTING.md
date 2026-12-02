@@ -22,8 +22,9 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   that crate exists ([ADR-0032](docs/adr/0032-ffmpeg-build-and-shipping.md)).
 - API keys for local builds: copy `.env.example` to `.env` and fill in your own keys; never commit them
   ([ADR-0009](docs/adr/0009-api-keys.md)). Without keys, only the online features are disabled.
-- Before every commit: `cargo xtask ci` (format, lint, tests, coverage, mutation testing on the diff, token lint,
-  licence and advisory checks, docs checks). All gates must pass.
+- Before every commit: `git add` new files, then `cargo xtask ci` (format, lint, tests, coverage, mutation testing
+  on the diff, token lint, licence and advisory checks, docs checks). All gates must pass; the order and the
+  rules of each are in the [testing strategy](docs/testing/strategy.md#2-gates-run-by-cargo-xtask-ci-before-every-commit-repeated-in-ci).
 
 ## Making a change
 1. Read the relevant docs and ADRs; for an architecture or policy change, write or supersede an ADR first.

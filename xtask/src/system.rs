@@ -2,6 +2,16 @@
 
 use anyhow::{Context, bail};
 use std::io;
+use std::time::Duration;
+
+/// How a command whose output went to the terminal ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunOutcome {
+    /// Whether the command exited successfully.
+    pub success: bool,
+    /// How long it ran.
+    pub elapsed: Duration,
+}
 
 /// The result of a command whose output was captured.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +28,12 @@ pub struct Captured {
 ///
 /// Implementations hold no decisions: those live in the helpers below and in the checks.
 pub trait System {
+    /// Runs `program` with `args`, its output streamed to the terminal.
+    ///
+    /// # Errors
+    /// Fails when the program cannot be started.
+    fn run(&mut self, program: &str, args: &[String]) -> io::Result<RunOutcome>;
+
     /// Runs `program` with `args` and captures its output.
     ///
     /// # Errors
@@ -29,6 +45,12 @@ pub trait System {
     /// # Errors
     /// Fails when the file cannot be read.
     fn read_to_string(&self, path: &str) -> io::Result<String>;
+
+    /// Writes a file, creating its folder when needed.
+    ///
+    /// # Errors
+    /// Fails when the folder or the file cannot be written.
+    fn write(&mut self, path: &str, contents: &str) -> io::Result<()>;
 }
 
 /// Runs a command and returns its standard output.

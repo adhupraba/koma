@@ -4,6 +4,7 @@
 
 pub mod cli;
 pub mod exclusions;
+pub mod gates;
 pub mod real_system;
 pub mod system;
 
@@ -28,7 +29,11 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         }
     };
     let result = match command {
-        cli::Command::CheckExclusions => exclusions::check(sys, out),
+        cli::Command::Ci { base } => gates::ci(sys, out, &base),
+        cli::Command::CheckExclusions => {
+            exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
+        }
+        cli::Command::MutantsFull => gates::mutants_full(sys, out),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -75,6 +80,31 @@ mod tests {
             .with_capture(LS_FILES, "a.rs\n");
         let code = run(&args(&["check-exclusions"]), &mut sys, &mut Vec::new());
         assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn run_dispatches_ci() {
+        let mut out = Vec::new();
+        let mut sys = FakeSystem::default().with_unstartable("cargo fmt --all --check");
+        let code = run(&args(&["ci"]), &mut sys, &mut out);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert_eq!(sys.commands, vec!["cargo fmt --all --check"]);
+    }
+
+    #[test]
+    fn run_dispatches_mutants_full() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["mutants-full"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read docs/testing/coverage-exclusions.md")
+        );
     }
 
     #[test]

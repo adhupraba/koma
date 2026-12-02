@@ -1,0 +1,43 @@
+# Dependency policy checked by `cargo deny check` in `cargo xtask ci`.
+# Licences: ADR-0010. Advisories, bans and sources: ADR-0030. Keys as in cargo-deny 0.19.4.
+
+[graph]
+all-features = true
+
+[advisories]
+# Each ignore needs a written reason and an expiry date (ADR-0030), e.g.
+# { id = "RUSTSEC-0000-0000", reason = "…; expires 2027-01-01" }
+ignore = []
+yanked = "deny"
+
+[licenses]
+# ADR-0010. LGPL is allowed only for dynamically linked C libraries, which cargo-deny does not see.
+# Slint's Royalty-free 2.0 exception is added together with Slint; never allow GPL-3.0 instead.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Workspace crates are not published; their licence is the workspace's MIT.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

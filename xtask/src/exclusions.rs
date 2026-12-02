@@ -77,6 +77,18 @@ fn parse_row(line: &str) -> Result<Exclusion, &'static str> {
     })
 }
 
+/// Reads and parses the exclusion table.
+///
+/// # Errors
+/// Fails when the table cannot be read or has problems (`check` reports them one by one).
+pub fn load(sys: &dyn System) -> anyhow::Result<Vec<Exclusion>> {
+    let table = sys
+        .read_to_string(PATH)
+        .with_context(|| format!("cannot read {PATH}"))?;
+    parse_table(&table)
+        .map_err(|problems| anyhow::anyhow!("{PATH} is invalid: {}", problems.join("; ")))
+}
+
 /// Checks that every glob matches at least one of `files` (paths with either separator).
 #[must_use]
 pub fn validate(exclusions: &[Exclusion], files: &[String]) -> Vec<String> {
@@ -115,22 +127,26 @@ pub fn coverage_regex(exclusions: &[Exclusion]) -> Option<String> {
     Some(format!(r"(^|[/\\])({})$", globs.join("|")))
 }
 
-/// Validates the table against the files in the repository and reports each problem.
+/// Validates the table against the files in the repository and reports each problem; returns the exclusions
+/// when there are none.
 ///
 /// # Errors
 /// Fails when the table cannot be read or git cannot list the files.
-pub fn check(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> {
+pub fn check(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<Option<Vec<Exclusion>>> {
     let table = sys
         .read_to_string(PATH)
         .with_context(|| format!("cannot read {PATH}"))?;
-    let problems = match parse_table(&table) {
-        Ok(exclusions) => validate(&exclusions, &list_files(sys)?),
-        Err(problems) => problems,
+    let (exclusions, problems) = match parse_table(&table) {
+        Ok(exclusions) => {
+            let problems = validate(&exclusions, &list_files(sys)?);
+            (exclusions, problems)
+        }
+        Err(problems) => (Vec::new(), problems),
     };
     for problem in &problems {
         let _ = writeln!(out, "{PATH}: {problem}");
     }
-    Ok(problems.is_empty())
+    Ok(problems.is_empty().then_some(exclusions))
 }
 
 /// Translates a glob into a regex fragment that accepts `/` and `\` as separators. The syntax is valid both
@@ -397,12 +413,33 @@ Intro text.
     }
 
     #[test]
+    fn load_returns_the_exclusions() {
+        let sys = FakeSystem::default().with_file(PATH, TABLE);
+        assert_eq!(load(&sys).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn load_rejects_invalid_table() {
+        let sys = FakeSystem::default().with_file(PATH, &table("| a.rs | r | d |\n"));
+        let error = load(&sys).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "docs/testing/coverage-exclusions.md is invalid: line 3: the path must be in backticks"
+        );
+    }
+
+    #[test]
+    fn load_fails_when_table_is_missing() {
+        assert!(load(&FakeSystem::default()).is_err());
+    }
+
+    #[test]
     fn check_passes_on_valid_table() {
         let mut sys = FakeSystem::default()
             .with_file(PATH, TABLE)
             .with_capture(LS_FILES, "xtask/src/main.rs\nxtask/src/real_system.rs\n");
         let mut out = Vec::new();
-        assert!(check(&mut sys, &mut out).unwrap());
+        assert_eq!(check(&mut sys, &mut out).unwrap().unwrap().len(), 2);
         assert!(out.is_empty());
     }
 
@@ -412,7 +449,7 @@ Intro text.
             .with_file(PATH, TABLE)
             .with_capture(LS_FILES, "xtask/src/main.rs\n");
         let mut out = Vec::new();
-        assert!(!check(&mut sys, &mut out).unwrap());
+        assert_eq!(check(&mut sys, &mut out).unwrap(), None);
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "docs/testing/coverage-exclusions.md: xtask/src/real_system.rs matches no file\n"
@@ -423,7 +460,7 @@ Intro text.
     fn check_reports_table_errors_and_fails() {
         let mut sys = FakeSystem::default().with_file(PATH, &table("| a.rs | r | d |\n"));
         let mut out = Vec::new();
-        assert!(!check(&mut sys, &mut out).unwrap());
+        assert_eq!(check(&mut sys, &mut out).unwrap(), None);
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "docs/testing/coverage-exclusions.md: line 3: the path must be in backticks\n"

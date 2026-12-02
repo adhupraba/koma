@@ -19,7 +19,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 |---|---|---|
 | Format | `cargo fmt --check` | clean |
 | Lint | `cargo clippy --all-targets -- -D warnings` | clean (workspace lint config) |
-| Unit tests | `cargo test --workspace` (or `cargo nextest`) | all pass |
+| Unit tests | run by the coverage gate (`cargo llvm-cov`); doc tests by `cargo test --workspace --doc` | all pass |
 | Coverage | `cargo llvm-cov` | 100% lines and regions of the code compiled on each OS, excluding only listed files |
 | Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**); full run scheduled | 0 missed mutants (timeouts investigated) |
 | Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
@@ -29,6 +29,13 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 
 Branch coverage in `cargo llvm-cov` requires nightly; the CI may add a nightly branch-coverage report,
 but the blocking gates run on the pinned stable toolchain.
+
+`cargo xtask ci` runs the gates in this order and stops at the first failure: fmt, clippy, check-exclusions,
+lint-tokens, check-docs, deny, coverage, doc tests, mutants. Doc tests run on their own because `cargo llvm-cov`
+measures them only on nightly. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
+CI passes the pull request's base branch) to the working tree: untracked `.rs` files fail the gate, so stage new
+files first; a diff without Rust files skips it; a run over 10 minutes fails, meaning the change should be split.
+`cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule.
 
 ## 3. Test layers
 | Layer | Where | Counts toward unit coverage | When |

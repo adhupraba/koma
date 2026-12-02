@@ -6,18 +6,23 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 ## Commands
 | Command | What it checks |
 |---|---|
+| `ci [--base <rev>]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 10 minutes |
+| `mutants-full` | Mutation testing of the whole workspace, no time budget (weekly schedule) |
 | `check-exclusions` | Every row of [coverage-exclusions.md](../docs/testing/coverage-exclusions.md) has a path in backticks, a reason and a date, appears once, and matches a file |
 
 ## Public API
 - `run(args, sys, out) -> ExitCode` — parses and runs a command; 0 = pass, 1 = fail or error, 2 = usage error.
-- `System` — the boundary to the machine (`capture`, `read_to_string`); `RealSystem` is the real one, a scripted
+- `System` — the boundary to the machine (`run`, `capture`, `read_to_string`, `write`); `RealSystem` is the real one, a scripted
   fake lives in the tests. Helpers `system::stdout_of` and `system::list_files` hold the decisions about exit status.
-- `exclusions::{parse_table, validate, coverage_regex, check}`.
+- `exclusions::{parse_table, load, validate, coverage_regex, check}`.
+- `gates::{ci, mutants_full, coverage_args, mutants_args, touches_rust, check_budget}`, `MUTATION_BUDGET` (600 s).
 
 ## Invariants
 - Every decision is in pure, unit-tested code; `main.rs` and `real_system.rs` only pass parameters and are the
   only excluded files.
-- Output goes to the `out` writer; write errors to the terminal are ignored.
+- Output goes to the `out` writer; write errors to the terminal are ignored. One line per gate:
+  `[ok] name (1.2 s)`, `[FAILED] name[: reason]` or `[skipped] name: reason` (ASCII, for Windows consoles).
+- Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - The coverage regex uses syntax valid both for the `regex` crate and for LLVM's POSIX-style engine, which
   `llvm-cov` applies to `--ignore-filename-regex` (found 2026-12-03: a `(?:` group silently matched nothing).
 
