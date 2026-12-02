@@ -27,7 +27,7 @@ the owner's machines; then S4; S6 before phase 1 step 10.
 
 ## Phase 1 — Core player and library (local + SMB)
 Build order (each step is a tested crate before integration):
-1. Workspace, `xtask` gates, CI on three OSes and the rulesets on `main` ([ADR-0011](adr/0011-trunk-based-development.md)), signing-ready packaging skeleton ([ADR-0023](adr/0023-release-signing-readiness.md)), supply-chain setup ([ADR-0030](adr/0030-supply-chain-and-release-engineering.md)).
+1. Workspace, `xtask` gates, CI on three OSes and the rulesets on `main` ([ADR-0011](adr/0011-trunk-based-development.md)), signing-ready packaging skeleton ([ADR-0023](adr/0023-release-signing-readiness.md)), supply-chain setup ([ADR-0030](adr/0030-supply-chain-and-release-engineering.md)). **Status (2026-12-03):** workspace, `xtask` gates, CI and the ruleset definitions done ([plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md)); packaging skeleton and the rest of the supply-chain setup next (plan 1b).
 2. `koma-core` domain types and traits.
 3. `koma-ffmpeg` wrapper and the FFmpeg build ([ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)).
 4. `koma-player` headless (Playable, FSM, clock, scheduler, interrupts and shutdown per [ADR-0031](adr/0031-concurrency-and-lifecycle.md)) with `koma-audio` PCM output.

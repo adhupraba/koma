@@ -1,15 +1,16 @@
 # xtask
 
-Development automation for Koma, run as `cargo xtask <command>` (alias in `.cargo/config.toml`). It holds the
+Development automation for Koma, run as `cargo xtask <command>` (alias in `.cargo/config.toml`, with `--locked` so a
+`Cargo.lock` that does not match the manifests fails instead of being rewritten). It holds the
 gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-0008](../docs/adr/0008-testing-and-coverage.md)).
 
 ## Commands
 | Command | What it checks |
 |---|---|
-| `ci [--base <rev>]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 10 minutes |
+| `ci [--base <rev>]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, lint-tokens, check-docs, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 10 minutes |
 | `mutants-full` | Mutation testing of the whole workspace, no time budget (weekly schedule) |
 | `lint-tokens` | No colour (`#rgb`, `rgb(`, `hsv(`, `Colors.x`), length (`px`, `phx`, `pt`, `in`, `mm`, `cm`, `rem`) or duration (`ms`, `s`) literal other than zero in `.slint` files outside `crates/koma-ui/ui/theme/` ([ADR-0007](../docs/adr/0007-centralised-theme-tokens.md)); comments and strings are ignored, `%`, `deg` and plain numbers are allowed |
-| `check-docs` | In every Markdown file git lists: relative links name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
+| `check-docs` | In every Markdown file git lists: relative targets of inline links, images and reference definitions name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
 | `check-exclusions` | Every row of [coverage-exclusions.md](../docs/testing/coverage-exclusions.md) has a path in backticks, a reason and a date, appears once, and matches a file |
 
 ## Public API
@@ -28,8 +29,11 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   `[ok] name (1.2 s)`, `[FAILED] name[: reason]` or `[skipped] name: reason` (ASCII, for Windows consoles).
 - A number with a unit directly after a letter, digit, `_` or `-` is part of a Slint identifier (`item-16px`), not a
   literal.
-- `check-docs` reads ATX headings (`# …`) and inline links; links with a scheme (`https:`, `mailto:`) are not
-  fetched. Repeated headings get GitHub's smallest unused `-N` suffix.
+- `check-docs` reads ATX headings (`# …`), inline links and images (link text may wrap; the reported line holds the
+  target) and reference definitions (`[name]: path`, not footnotes); targets with a scheme (`https:`, `mailto:`) are
+  not fetched. Repeated headings get GitHub's smallest unused `-N` suffix.
+- The mutation diff is written with fixed `a/` and `b/` prefixes and unquoted paths, whatever the user's git
+  config (`diff.mnemonicPrefix`, `diff.noprefix`, `core.quotePath`), because cargo-mutants reads only that form.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - The coverage regex uses syntax valid both for the `regex` crate and for LLVM's POSIX-style engine, which
   `llvm-cov` applies to `--ignore-filename-regex` (found 2026-12-03: a `(?:` group silently matched nothing).

@@ -1,5 +1,7 @@
 //! `cargo xtask` entry point: wiring only (excluded from coverage, see docs/testing/coverage-exclusions.md).
 
+#![forbid(unsafe_code)]
+
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

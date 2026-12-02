@@ -166,7 +166,18 @@ fn mutants_on_diff(
     let diff = stdout_of(
         sys,
         "git",
-        &["diff", "--merge-base", base, "--no-color", "--no-ext-diff"],
+        // Fixed prefixes and unquoted paths whatever the user's git config, or cargo-mutants finds no files.
+        &[
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--merge-base",
+            base,
+            "--no-color",
+            "--no-ext-diff",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ],
     )?;
     if !touches_rust(&diff) {
         return Ok(Verdict::Skipped("no Rust changes"));
@@ -234,7 +245,7 @@ mod tests {
         "| Path | Reason | Added |\n|---|---|---|\n| `a.rs` | wiring | 2026-12-03 |\n";
     const LS_FILES: &str = "git ls-files --cached --others --exclude-standard";
     const UNTRACKED: &str = "git ls-files --others --exclude-standard";
-    const DIFF: &str = "git diff --merge-base HEAD --no-color --no-ext-diff";
+    const DIFF: &str = "git -c core.quotePath=false diff --merge-base HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/";
     const RUST_DIFF: &str = "diff --git a/xtask/src/lib.rs b/xtask/src/lib.rs\n+// change\n";
     const COVERAGE: &str = r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$";
     const MUTANTS: &str =
@@ -442,7 +453,7 @@ mod tests {
     #[test]
     fn unknown_base_fails_naming_the_rev() {
         let mut sys = passing_system(RUST_DIFF).with_failed_capture(
-            "git diff --merge-base origin/main --no-color --no-ext-diff",
+            "git -c core.quotePath=false diff --merge-base origin/main --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/",
             "fatal: bad revision",
         );
         let error = ci(&mut sys, &mut Vec::new(), "origin/main").unwrap_err();

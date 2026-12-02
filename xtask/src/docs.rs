@@ -26,7 +26,14 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| {
 
 #[allow(clippy::expect_used)] // invariant: constant pattern
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"!?\[[^\]]*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)"#)
+    Regex::new(r#"!?\[[^\]]*\]\(\s*(?:<([^>\n]*)>|([^)\s]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"#)
+        .expect("invariant: constant pattern")
+});
+
+/// A reference definition such as `[name]: path`; footnotes (`[^1]: text`) are not links.
+#[allow(clippy::expect_used)] // invariant: constant pattern
+static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^ {0,3}\[[^\]^][^\]]*\]:[ \t]*(?:<([^>\n]*)>|(\S+))")
         .expect("invariant: constant pattern")
 });
 
@@ -64,7 +71,7 @@ fn is_mark(c: char) -> bool {
 #[must_use]
 pub fn anchors(markdown: &str) -> HashSet<String> {
     let mut seen = HashSet::new();
-    for (_, line) in prose_lines(markdown) {
+    for line in without_fences(markdown).lines() {
         let Some(captures) = HEADING.captures(line) else {
             continue;
         };
@@ -85,23 +92,28 @@ pub fn anchors(markdown: &str) -> HashSet<String> {
     seen
 }
 
-/// Inline links and images outside code, except those with a scheme (`https:`, `mailto:` …).
+/// Inline links, images and reference definitions outside code, except those with a scheme (`https:`,
+/// `mailto:` …). Link text may wrap across lines; the line is the one holding the target.
 #[must_use]
 pub fn links(markdown: &str) -> Vec<Link> {
-    let mut found = Vec::new();
-    for (line, text) in prose_lines(markdown) {
-        let text = CODE_SPAN.replace_all(text, "");
-        for captures in LINK.captures_iter(&text) {
-            let target = &captures[1];
-            if !SCHEME.is_match(target) {
-                found.push(Link {
-                    line,
-                    target: target.to_owned(),
-                });
-            }
-        }
-    }
-    found
+    let prose = without_fences(markdown);
+    let prose = CODE_SPAN.replace_all(&prose, |span: &regex::Captures| {
+        span[0].replace(|c: char| c != '\n', " ")
+    });
+    let mut targets: Vec<regex::Match> = LINK
+        .captures_iter(&prose)
+        .chain(DEFINITION.captures_iter(&prose))
+        .filter_map(|captures| captures.get(1).or_else(|| captures.get(2)))
+        .filter(|target| !SCHEME.is_match(target.as_str()))
+        .collect();
+    targets.sort_by_key(regex::Match::start);
+    targets
+        .into_iter()
+        .map(|target| Link {
+            line: 1 + prose[..target.start()].matches('\n').count(),
+            target: target.as_str().to_owned(),
+        })
+        .collect()
 }
 
 /// Checks every relative link in `files` (Markdown path → contents) against `all_paths`, and every anchor into a
@@ -222,18 +234,19 @@ pub fn check(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> 
     Ok(problems.is_empty())
 }
 
-/// Lines outside fenced code blocks, with their 1-based numbers.
-fn prose_lines(markdown: &str) -> impl Iterator<Item = (usize, &str)> {
+/// The Markdown text with the lines of fenced code blocks emptied, so line numbers stay the same.
+fn without_fences(markdown: &str) -> String {
     let mut fenced = false;
-    markdown
+    let lines: Vec<&str> = markdown
         .lines()
-        .enumerate()
-        .filter_map(move |(index, line)| {
+        .map(|line| {
             let fence =
                 line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
             fenced ^= fence;
-            (!fence && !fenced).then_some((index + 1, line))
+            if fence || fenced { "" } else { line }
         })
+        .collect();
+    lines.join("\n")
 }
 
 /// Joins a relative target to a folder, resolving `.` and `..`; `None` when it leaves the repository.
@@ -386,6 +399,55 @@ mod tests {
                 target: "h.md".to_owned()
             }]
         );
+    }
+
+    #[test]
+    fn links_span_wrapped_text() {
+        assert_eq!(
+            links("x\nsee the [testing\nstrategy](a.md) now\n"),
+            vec![Link {
+                line: 3,
+                target: "a.md".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn code_spans_across_lines_hide_links() {
+        assert_eq!(
+            links("`a\n[b](c.md)` [e](f.md)\n"),
+            vec![Link {
+                line: 2,
+                target: "f.md".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn links_include_reference_definitions() {
+        let found = links("[x]: ../b.md\n  [y]: <c d.md>\n[z]: https://x.org\n[^1]: a footnote\n");
+        assert_eq!(
+            found,
+            vec![
+                Link {
+                    line: 1,
+                    target: "../b.md".to_owned()
+                },
+                Link {
+                    line: 2,
+                    target: "c d.md".to_owned()
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn links_accept_angle_targets_and_single_quoted_titles() {
+        let targets: Vec<String> = links("[a](<b c.md>) [d](e.md 'title')")
+            .into_iter()
+            .map(|link| link.target)
+            .collect();
+        assert_eq!(targets, vec!["b c.md", "e.md"]);
     }
 
     #[test]

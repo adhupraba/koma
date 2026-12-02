@@ -40,10 +40,10 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 `gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json` (or `--method PUT` on
 `repos/adhupraba/koma/rulesets/<id>` to update one).
 - `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
-  merged by squash or rebase with resolved review threads, and the three `gate` checks from GitHub Actions
+  merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and the three `gate` checks from GitHub Actions
   (app 15368), run on the latest base.
-- `code-owner-review.json`: one code-owner approval for paths in `.github/CODEOWNERS`, dismissed by new pushes;
-  repository admins (role 5 **[Verify]**, V-62) may bypass it on pull requests only.
+- `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
+  `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5 **[Verify]**, V-62) may bypass it on pull requests only.
 - Field names checked on 2026-12-03 against GitHub's REST description
   (`github/rest-api-description`, `descriptions/api.github.com/api.github.com.json`, schemas
   `repository-ruleset-bypass-actor`, `repository-rule-pull-request`, `repository-rule-required-status-checks`).
@@ -52,7 +52,7 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 1. Read the relevant docs and ADRs; for an architecture or policy change, write or supersede an ADR first.
 2. Write failing tests, then the code (100 % functional coverage, [ADR-0008](docs/adr/0008-testing-and-coverage.md)).
 3. Update the docs in the same change.
-4. Commit messages follow AGENTS.md §6.
+4. Commit messages follow AGENTS.md §6, and so does the squash commit message of the pull request.
 5. Every change, the maintainers' included, reaches `main` through a short-lived pull request; the template lists
    the checks, and CI runs the gate on Linux, Windows and macOS ([ADR-0011](docs/adr/0011-trunk-based-development.md)).
 
