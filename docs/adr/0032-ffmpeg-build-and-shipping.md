@@ -1,8 +1,8 @@
 # ADR-0032: FFmpeg build and shipping
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0002](0002-rust-first-ffi-policy.md), [ADR-0004](0004-own-playback-engine-on-ffmpeg.md), [ADR-0010](0010-licensing-policy.md), [ADR-0026](0026-security-model.md), [ADR-0030](0030-supply-chain-and-release-engineering.md)
 
 ## Context

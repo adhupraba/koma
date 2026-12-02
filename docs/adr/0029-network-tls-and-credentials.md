@@ -1,8 +1,8 @@
 # ADR-0029: Network, TLS and credentials
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0009](0009-api-keys.md), [ADR-0021](0021-media-server-libraries.md), [ADR-0026](0026-security-model.md)
 
 ## Context

@@ -1,8 +1,8 @@
 # ADR-0022: Spikes outside the gated workspace
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Phase 0 spikes are throwaway experiments (GPU interop, UI performance, HDR, audio). The owner requires every commit on `main` to be production-ready with 100% coverage.

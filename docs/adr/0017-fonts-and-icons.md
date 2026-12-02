@@ -1,8 +1,8 @@
 # ADR-0017: Fonts and icons
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 The [Marquee design](0024-marquee-visual-design.md) needs a tall condensed display face for marquee-style titles and a clear text face for the interface, both bundled and MIT-compatible. Apple's SF Pro and SF Symbols are licensed for Apple platforms only.

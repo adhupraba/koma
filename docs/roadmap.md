@@ -10,6 +10,10 @@ outcomes recorded as ADRs. Numbers marked **[Call]** are Claude's proposals; the
 spike starts. S3, S7 and S8 belong to phase 2: they run before HDR output is built
 ([ADR-0025](adr/0025-video-and-ui-composition.md)).
 
+**Order (owner, 2026-12-03):** S2 and S1 first, on Linux, as one throwaway program (S2 needs real decoded video); phase 1
+step 1 is built alongside, since it depends on no spike, while the Windows and macOS parts of the spikes wait for
+the owner's machines; then S4; S6 before phase 1 step 10.
+
 | Spike | Question | Go criterion |
 |---|---|---|
 | S1 | Zero-copy HW decode into a wgpu device shared with Slint | Imported textures displayed without CPU copies on Linux AMD (internal panel) and NVIDIA (HDMI), Windows, macOS; Skia works on the device Koma creates (`WGPUConfiguration::Manual`); the frame hand-off contract and per-OS synchronisation of [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) hold (no use-after-free, no per-frame allocation) |
@@ -23,7 +27,7 @@ spike starts. S3, S7 and S8 belong to phase 2: they run before HDR output is bui
 
 ## Phase 1 — Core player and library (local + SMB)
 Build order (each step is a tested crate before integration):
-1. Workspace, `xtask` gates, CI on three OSes, signing-ready packaging skeleton ([ADR-0023](adr/0023-release-signing-readiness.md)), supply-chain setup ([ADR-0030](adr/0030-supply-chain-and-release-engineering.md)).
+1. Workspace, `xtask` gates, CI on three OSes and the rulesets on `main` ([ADR-0011](adr/0011-trunk-based-development.md)), signing-ready packaging skeleton ([ADR-0023](adr/0023-release-signing-readiness.md)), supply-chain setup ([ADR-0030](adr/0030-supply-chain-and-release-engineering.md)).
 2. `koma-core` domain types and traits.
 3. `koma-ffmpeg` wrapper and the FFmpeg build ([ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)).
 4. `koma-player` headless (Playable, FSM, clock, scheduler, interrupts and shutdown per [ADR-0031](adr/0031-concurrency-and-lifecycle.md)) with `koma-audio` PCM output.

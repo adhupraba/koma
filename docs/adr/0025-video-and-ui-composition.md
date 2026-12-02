@@ -3,7 +3,7 @@
 - **Status:** Proposed — phase 1 (one layer, SDR output) accepted only if spike S2 passes; HDR output is decided in
   phase 2
 - **Date:** 2026-12-01; revised 2026-12-03 (HDR output deferred to phase 2)
-- **Proposed by:** Claude, from the owner's decisions of 2026-12-01 and 2026-12-03 · **Approval:** project owner (pending)
+- **Proposed by:** Claude, from the owner's decisions of 2026-12-01 and 2026-12-03 · **Approval:** project owner approved the design 2026-12-03; this ADR is accepted when spike S2 passes
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md), [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0024](0024-marquee-visual-design.md), [ADR-0031](0031-concurrency-and-lifecycle.md)
 
 ## Context

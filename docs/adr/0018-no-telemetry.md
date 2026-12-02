@@ -1,8 +1,8 @@
 # ADR-0018: No telemetry
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Privacy-respecting OSS player.

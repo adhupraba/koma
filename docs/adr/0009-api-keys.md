@@ -1,8 +1,8 @@
 # ADR-0009: Third-party API keys in an open-source app
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 The owner asked whether OSS users must bring their own keys since bundled keys are public.

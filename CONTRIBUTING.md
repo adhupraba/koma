@@ -29,8 +29,8 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 2. Write failing tests, then the code (100 % functional coverage, [ADR-0008](docs/adr/0008-testing-and-coverage.md)).
 3. Update the docs in the same change.
 4. Commit messages follow AGENTS.md §6.
-5. External contributions arrive as pull requests; the template lists the checks. How changes reach `main` is
-   described in [ADR-0011](docs/adr/0011-trunk-based-development.md).
+5. Every change, the maintainers' included, reaches `main` through a short-lived pull request; the template lists
+   the checks, and CI runs the gate on Linux, Windows and macOS ([ADR-0011](docs/adr/0011-trunk-based-development.md)).
 
 ## Please never
 - commit personal data, reference screenshots, third-party artwork or media files;

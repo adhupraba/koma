@@ -1,8 +1,8 @@
 # ADR-0026: Security model
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [SECURITY.md](../../SECURITY.md), [ADR-0029](0029-network-tls-and-credentials.md), [ADR-0030](0030-supply-chain-and-release-engineering.md), [ADR-0032](0032-ffmpeg-build-and-shipping.md)
 
 ## Context

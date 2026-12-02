@@ -1,8 +1,8 @@
 # ADR-0028: Diagnostics without telemetry
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0018](0018-no-telemetry.md), [ADR-0026](0026-security-model.md), [ADR-0031](0031-concurrency-and-lifecycle.md)
 
 ## Context

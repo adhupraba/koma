@@ -71,6 +71,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-51 | Flathub verification if the repository moves to an organisation | [ADR-0023](adr/0023-release-signing-readiness.md) | Flathub submission | Owner | Open |
 | V-52 | Microsoft Artifact Signing eligibility and price | [signing](release/signing.md) | at signing time | Owner | Open |
 | V-53 | Velopack for self-update | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 3 | Claude | Open |
+| V-62 | A ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | [ADR-0011](adr/0011-trunk-based-development.md) | phase 1 step 1 (ruleset set-up) | Claude | Open |
 | | **Services** | | | | |
 | V-54 | MDBList terms of use (attribution, caching) | [third-party services](integrations/third-party-services.md) | phase 2 | Claude | Open |
 | V-55 | MDBList `tomatoes` = critics and `audience` = audience score | [third-party services](integrations/third-party-services.md) | phase 2 | Claude | Open |

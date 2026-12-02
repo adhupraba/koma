@@ -1,8 +1,8 @@
 # ADR-0012: Segment-based Playable model
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 Owner: Blu-ray is deferred but must be addable later "without any friction or lots of refactoring". Multi-part files (CD1/CD2) need sequential playback now. Blu-ray specifics learned during design: playlists (MPLS) reference multiple clips (M2TS/CLPI); some studio discs ship many decoy playlists, so main-title detection needs heuristics; ISOs need a UDF reader; encrypted discs and menus are out of scope.

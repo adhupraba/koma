@@ -68,8 +68,8 @@
 - **Knowledge base**: architecture, ADRs, docs — so any human or AI agent can pick up work without reading the
   whole codebase.
 - **Git**: trunk-based development on `main`; "each commit should be production ready. the quality must be
-  maintained at high standards." How changes reach `main` (direct commits or short-lived pull requests) was not
-  discussed; see §11.
+  maintained at high standards." Changes reach `main` through short-lived pull requests with the gate required
+  on Linux, Windows and macOS (owner decision 2026-12-03, §11).
 - **Name**: **Koma** (コマ, Japanese for a single film frame; `koma` was free on crates.io on 2026-12-01).
 - **No hallucination; capture everything; review all docs with another agent** (owner instruction).
 - **Legal caution** (owner concern, 2026-12-01): public docs don't name or reference other commercial products
@@ -123,17 +123,20 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
 - Audio passthrough implemented and spec-tested but labelled **experimental** until verified on real hardware
   (owner has no receiver).
 
-## 11. Pending owner decisions (raised 2026-12-01)
-Written as proposals with Claude's recommendation; nothing changes until the owner decides.
-1. **Merge model — owner decision pending.** Recommended: short-lived pull requests merged the same day, with
-   `cargo xtask ci` required on Linux, Windows and macOS before merge, a ruleset on `main`, and CODEOWNERS approval
-   for `unsafe` modules, CI, licence and security files. Still trunk-based
-   ([ADR-0011](../adr/0011-trunk-based-development.md)).
-2. **Slint licence consequence — owner decision pending.** Official binaries carry Slint's Royalty-free terms (no
-   embedded use; no distributing an app that exposes Slint's APIs), so they are not under an OSI-approved licence
-   as a whole; this can affect free code signing (SignPath) and distribution packaging. Recommended: keep
-   Royalty-free 2.0 and describe Koma as open-source (MIT) code with the binary terms stated
-   ([ADR-0010](../adr/0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence)).
-3. **Smaller open questions:** a first-run notice or consent for online metadata ([privacy](../privacy.md));
-   the 960 px minimum window width versus Windows 11 snap zones ([ADR-0020](../adr/0020-window-chrome-and-resizing.md));
-   design additions for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first).
+## 11. Owner decisions of 2026-12-03
+1. **Design approved:** "do all" in answer to Claude's proposals — the design doc (revision 3) and ADRs 0001–0032 are
+   approved; the spike-gated ADR-0003, ADR-0005 and ADR-0025 are accepted when spikes S1 and S2 pass.
+2. **Merge model:** short-lived pull requests merged the same day, with `cargo xtask ci` required on Linux, Windows
+   and macOS before merge, rulesets on `main`, and CODEOWNERS review for `unsafe` modules, CI, licence and
+   security files. Still trunk-based ([ADR-0011](../adr/0011-trunk-based-development.md)).
+3. **Slint licence:** keep Royalty-free 2.0; Koma is described as open-source (MIT) code with the binary terms
+   stated ([ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
+4. **Start of implementation:** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
+   (workspace, gates, CI) is built alongside while the Windows and macOS parts of the spikes wait for the owner's
+   machines.
+
+## 12. Pending owner decisions (raised 2026-12-01)
+Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before
+phase 1 step 9: a first-run notice or consent for online metadata ([privacy](../privacy.md)); the 960 px minimum
+window width versus Windows 11 snap zones ([ADR-0020](../adr/0020-window-chrome-and-resizing.md)); design additions
+for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first).

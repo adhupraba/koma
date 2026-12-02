@@ -1,8 +1,8 @@
 # ADR-0008: Testing: 100% functional coverage via coverage + mutation gates
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 The owner requires 100% functional unit coverage from the first commit — "not just line coverage for the sake of it" — with exclusions only for genuinely untestable code.

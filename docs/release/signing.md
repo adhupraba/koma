@@ -17,8 +17,8 @@ Choose one:
 - **SignPath Foundation** (free for qualifying OSS projects): requires an OSI-approved licence, fully automated
   builds from the public repository, MFA for all team members, and no proprietary components; SignPath becomes
   the named publisher. Ask them whether Slint's Royalty-free licence is acceptable **[Verify]**: official binaries
-  are not under an OSI-approved licence as a whole, an owner decision pending in
-  [ADR-0010](../adr/0010-licensing-policy.md#owner-decision-pending-binaries-under-slints-royalty-free-licence).
+  are not under an OSI-approved licence as a whole (the owner kept Royalty-free 2.0 on 2026-12-03,
+  [ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
 - **Microsoft Artifact Signing** (formerly Trusted Signing): paid monthly; eligibility and price **[Verify]**.
 - A classic OV/EV certificate from a CA (paid yearly).
 Then add the provider's credentials as repository secrets and run the release workflow.

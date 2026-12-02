@@ -1,8 +1,8 @@
 # ADR-0007: Centralised theme tokens as Slint globals
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 The owner wants one centralised, reusable theme/design store so the colour scheme can be swapped easily; the approach was delegated to Claude.

@@ -1,8 +1,8 @@
 # ADR-0014: Audio output and experimental passthrough
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 All codecs must play. The owner has no AV receiver or Atmos soundbar.

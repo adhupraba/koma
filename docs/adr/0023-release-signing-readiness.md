@@ -1,8 +1,8 @@
 # ADR-0023: Release signing readiness
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner (pending)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 
 ## Context
 The owner wants Apple and Windows code signing done at release time, with little or no friction. Unsigned
