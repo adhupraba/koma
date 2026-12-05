@@ -28,7 +28,7 @@ push. On 2026-12-03 the owner chose short-lived pull requests.
      (`deny.toml`, [ADR-0010](0010-licensing-policy.md)) and security files ([SECURITY.md](../../SECURITY.md),
      [ADR-0026](0026-security-model.md)). GitHub does not let the author of a pull request approve it, so without
      the bypass the owner's own pull requests could never merge; the bypass skips only this ruleset, never the
-     required checks **[Verify]** (V-62).
+     required checks (V-62, confirmed 2026-12-06).
 - An independent review (human or a separate AI reviewer) is recorded on each pull request.
 - Conventional Commits messages, crisp per AGENTS.md §6 (subject + at most 5 short bullets); `Cargo.lock` committed.
 - Spikes never land on `main` as code (ADR-0022).
