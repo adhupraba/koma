@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-03.
+2026-12-06.
 
 ## Open
 
@@ -71,7 +71,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-51 | Flathub verification if the repository moves to an organisation | [ADR-0023](adr/0023-release-signing-readiness.md) | Flathub submission | Owner | Open |
 | V-52 | Microsoft Artifact Signing eligibility and price | [signing](release/signing.md) | at signing time | Owner | Open |
 | V-53 | Velopack for self-update | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 3 | Claude | Open |
-| V-62 | A ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | [ADR-0011](adr/0011-trunk-based-development.md) | phase 1 step 1 (ruleset set-up) | Claude | Open |
 | | **Services** | | | | |
 | V-54 | MDBList terms of use (attribution, caching) | [third-party services](integrations/third-party-services.md) | phase 2 | Claude | Open |
 | V-55 | MDBList `tomatoes` = critics and `audience` = audience score | [third-party services](integrations/third-party-services.md) | phase 2 | Claude | Open |
@@ -81,6 +80,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-59 | API access for the phase 4 cloud services | design §5 | phase 4 | Claude | Open |
 | V-60 | Feasibility and terms of AirPlay and Google Cast sending from desktop | design §5 | phase 4 | Claude | Open |
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
+
+## Closed on 2026-12-06
+Closed by applying the rulesets on `main` (phase 1 step 1).
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-62: a ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | yes: GraphQL `bypassActors` names role 5 `admin` with mode `PULL_REQUEST` on "code owner review"; "main protection" has no bypass actors and the REST API reports `current_user_can_bypass: never` for it | [CONTRIBUTING](../CONTRIBUTING.md#repository-settings), [ADR-0011](adr/0011-trunk-based-development.md) |
 
 ## Closed on 2026-12-01
 Closed by the enterprise documentation review and the Slint 1.19.1 capability review (sources in the linked

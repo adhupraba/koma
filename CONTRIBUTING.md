@@ -43,10 +43,15 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
   merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and the three `gate` checks from GitHub Actions
   (app 15368), run on the latest base.
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
-  `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5 **[Verify]**, V-62) may bypass it on pull requests only.
+  `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the bypass never covers the
+  checks of `main-protection.json`.
 - Field names checked on 2026-12-03 against GitHub's REST description
   (`github/rest-api-description`, `descriptions/api.github.com/api.github.com.json`, schemas
   `repository-ruleset-bypass-actor`, `repository-rule-pull-request`, `repository-rule-required-status-checks`).
+- Applied on 2026-12-06 (ruleset ids 28830149 and 28830150). Checked the same day: GraphQL
+  `bypassActors.repositoryRoleName` names role 5 `admin`, and the REST API reports `current_user_can_bypass:
+  never` for "main protection". GitHub adds `require_extra_approval_for_unattributed_changes: true` to each
+  `pull_request` rule; it only affects pull requests that Copilot opens without a human collaborator.
 
 ## Making a change
 1. Read the relevant docs and ADRs; for an architecture or policy change, write or supersede an ADR first.
