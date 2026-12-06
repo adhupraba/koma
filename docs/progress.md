@@ -8,13 +8,15 @@ Last updated: 2026-12-07
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
+- Phase 1 step 2 (`koma-core` playback types) is done since 2026-12-07: [spec](superpowers/specs/2026-12-07-koma-core-playback-types-design.md), [plan](superpowers/plans/2026-12-07-phase1-step2-koma-core.md), [crate README](../crates/koma-core/README.md). `koma-core` holds media time, source paths, the Playable and the `RandomAccess` byte-stream contract; later steps add their own types to it.
 
 ## Next action
-Phase 1 step 2: `koma-core` domain types and traits, which depends on no spike. It has no spec or plan yet. Workflow:
-brainstorm, then a spec in `docs/superpowers/specs/`, then a plan in `docs/superpowers/plans/`, then test-driven
-implementation, `cargo xtask ci` and a short-lived pull request. The Windows and macOS parts of spikes S1 and S4 run on
-the owner's machines when they are available; spike code stays in the git-ignored `spikes/` folder and its outcome
-goes into an ADR ([ADR-0022](adr/0022-spikes-outside-the-gated-workspace.md)). Spike S6 (SMB) comes before step 10.
+Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines, following the
+[session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md): on each machine the owner opens Claude Code in the repository and asks it to run that plan.
+They come before phase 1 step 3 (`koma-ffmpeg` and the FFmpeg build), because step 3 builds on ADR-0005's frame
+hand-off. Step 3 then starts with a spec (brainstorm, spec in `docs/superpowers/specs/`, plan in
+`docs/superpowers/plans/`, test-driven implementation, `cargo xtask ci`, a short-lived pull request); it also adds the
+local-file `RandomAccess` as the first module of `koma-sources` (spec of step 2). Spike S6 (SMB) comes before step 10.
 
 ## In flight
 None: no open pull requests, no active plan.
@@ -29,7 +31,7 @@ Open owner rows of the [verify register](verify-register.md):
 - V-51: Flathub verification if the repository moves to an organisation.
 - V-52: Windows signing provider and Microsoft Artifact Signing eligibility.
 - V-75: record the Windows PC's display in the hardware matrix.
-- Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines.
+- Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)).
 
 ## Deferred findings
 Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057), the others from the plan's per-task reviews:

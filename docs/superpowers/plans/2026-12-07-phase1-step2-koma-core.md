@@ -61,7 +61,7 @@ ADR-0026, ADR-0028, ADR-0031; design doc §7.2 and §9; AGENTS.md §3.
     `pub const fn new(num: i32, den: i32) -> Option<TimeBase>` (`Some` only when both are > 0);
     `pub const fn num(self) -> i32`; `pub const fn den(self) -> i32`.
 
-- [ ] **Step 1: Create the crate.** `crates/koma-core/Cargo.toml`: `name = "koma-core"`, `description = "Koma's
+- [x] **Step 1: Create the crate.** `crates/koma-core/Cargo.toml`: `name = "koma-core"`, `description = "Koma's
   domain types and traits (no IO)"`, workspace `version`, `edition`, `rust-version`, `license`, `repository`,
   `publish`; `[lints] workspace = true`; `[features] fakes = []`; `thiserror = "2.0.21"`;
   `[dev-dependencies] proptest = "1.12.0"`. Add `"crates/koma-core"` to the workspace `members`. `lib.rs` holds the
@@ -69,7 +69,7 @@ ADR-0026, ADR-0028, ADR-0031; design doc §7.2 and §9; AGENTS.md §3.
   `pub use time::{MediaTime, TimeBase};`. `README.md` with the four AGENTS.md §8 headings (purpose, public API,
   invariants, how to test: `cargo test -p koma-core`), filled for this task.
 
-- [ ] **Step 2: Write the failing tests** in `time.rs`'s `#[cfg(test)] mod tests`:
+- [x] **Step 2: Write the failing tests** in `time.rs`'s `#[cfg(test)] mod tests`:
 
 ```rust
 fn base(num: i32, den: i32) -> TimeBase { TimeBase::new(num, den).unwrap() }
@@ -145,9 +145,9 @@ proptest! {
 }
 ```
 
-- [ ] **Step 3: Run** `cargo test -p koma-core`. Expected: compile errors for the missing items.
+- [x] **Step 3: Run** `cargo test -p koma-core`. Expected: compile errors for the missing items.
 
-- [ ] **Step 4: Implement `time.rs`.** Conversions compute in `i128`: `from_ticks` = round(ticks × num ×
+- [x] **Step 4: Implement `time.rs`.** Conversions compute in `i128`: `from_ticks` = round(ticks × num ×
   1 000 000 000 ÷ den), `to_ticks` = round(nanos × den ÷ (num × 1 000 000 000)), then `i64::try_from(..).ok()`.
   One private helper rounds a division with a positive divisor, halves away from zero:
 
@@ -159,10 +159,10 @@ fn div_round(numerator: i128, divisor: i128) -> i128 {
 }
 ```
 
-- [ ] **Step 5: Run** `cargo test -p koma-core` and `cargo clippy -p koma-core --all-targets -- -D warnings`.
+- [x] **Step 5: Run** `cargo test -p koma-core` and `cargo clippy -p koma-core --all-targets -- -D warnings`.
   Expected: all pass, no warnings.
 
-- [ ] **Step 6: Commit** — `feat(core): add koma-core with media time` (AGENTS.md §6 body and trailer).
+- [x] **Step 6: Commit** — `feat(core): add koma-core with media time` (AGENTS.md §6 body and trailer).
 
 ### Task 2: `SourceId` and `VPath`
 
@@ -181,7 +181,7 @@ fn div_round(numerator: i128, divisor: i128) -> i128 {
     `BadComponent` "the path has an empty, '.' or '..' component"; `Backslash` "the path contains a backslash";
     `Nul` "the path contains a NUL character".
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```rust
 #[test]
@@ -217,12 +217,12 @@ fn every_error_has_a_message() {
 }
 ```
 
-- [ ] **Step 2: Run** `cargo test -p koma-core location`. Expected: compile errors.
-- [ ] **Step 3: Implement `location.rs`.** Check in this order: empty, NUL, backslash, leading `/`, then each
+- [x] **Step 2: Run** `cargo test -p koma-core location`. Expected: compile errors.
+- [x] **Step 3: Implement `location.rs`.** Check in this order: empty, NUL, backslash, leading `/`, then each
   `/`-separated component for `""`, `"."` or `".."`. Add the module and re-exports to `lib.rs`; add the API to
   the README.
-- [ ] **Step 4: Run** `cargo test -p koma-core` and Clippy as in Task 1. Expected: pass.
-- [ ] **Step 5: Commit** — `feat(core): add source paths`.
+- [x] **Step 4: Run** `cargo test -p koma-core` and Clippy as in Task 1. Expected: pass.
+- [x] **Step 5: Commit** — `feat(core): add source paths`.
 
 ### Task 3: `Playable`
 
@@ -255,7 +255,7 @@ fn every_error_has_a_message() {
     `DuplicateTrack { id: TrackId }` "track {id.0} appears twice" (format the inner number);
     `StreamCountMismatch { id: TrackId }` "track {id.0} does not list one stream per segment".
 
-- [ ] **Step 1: Write the failing tests.** Fixture: `fn s(secs: i64) -> MediaTime` (`from_millis(secs * 1000)`),
+- [x] **Step 1: Write the failing tests.** Fixture: `fn s(secs: i64) -> MediaTime` (`from_millis(secs * 1000)`),
   `fn segment(start: i64, end: i64) -> Segment` on `VPath::new(SourceId(1), "a.mkv")`, `fn track(id: u32, streams:
   usize) -> Track` (audio, `streams` entries of `Some(1)`), and `fn two_parts() -> Playable` = segments
   `[10 s, 70 s)` and `[0 s, 30 s)`, chapters at 5 s and 40 s, one track with two streams.
@@ -330,14 +330,14 @@ fn every_error_has_a_message() { /* to_string() of each PlayableError variant is
   `offsets_add_up` (`segment_start(i + 1) == segment_start(i) + length(i)` and the last start plus its length is
   `duration`).
 
-- [ ] **Step 2: Run** `cargo test -p koma-core`. Expected: compile errors.
-- [ ] **Step 3: Implement `playable.rs`.** `new` validates in this order: segments (none, then each), the running
+- [x] **Step 2: Run** `cargo test -p koma-core`. Expected: compile errors.
+- [x] **Step 3: Implement `playable.rs`.** `new` validates in this order: segments (none, then each), the running
   total with `checked_add` (`TooLong`), chapters in order, then tracks (duplicate id via a sorted copy of ids or a
   `HashSet`, then stream counts). `locate` clamps to `[ZERO, duration]`, returns the end of the last segment for
   `duration`, and otherwise picks the segment with `offsets.partition_point(|o| *o <= t) - 1` (no panicking index:
   use `get` and fall back to the last segment). `chapter_at` uses `partition_point` the same way.
-- [ ] **Step 4: Run** tests and Clippy. Expected: pass.
-- [ ] **Step 5: Commit** — `feat(core): add the playable model`.
+- [x] **Step 4: Run** tests and Clippy. Expected: pass.
+- [x] **Step 5: Commit** — `feat(core): add the playable model`.
 
 ### Task 4: `RandomAccess`, `Interrupt`, `SourceError` and the memory fake
 
@@ -366,7 +366,7 @@ fn every_error_has_a_message() { /* to_string() of each PlayableError variant is
   most `buf.len()`, the bytes left and the cap; a read starting at the failure offset fails with that error, and
   a read that would cross it stops just before it.
 
-- [ ] **Step 1: Write the failing tests** (`source.rs`):
+- [x] **Step 1: Write the failing tests** (`source.rs`):
 
 ```rust
 #[test]
@@ -440,14 +440,14 @@ fn reads_stop_before_and_fail_at_the_failure_offset() {
 }
 ```
 
-- [ ] **Step 2: Run** `cargo test -p koma-core`. Expected: compile errors.
-- [ ] **Step 3: Implement `source.rs` and `fakes.rs`.** Offsets past `usize` use `usize::try_from` and count as
+- [x] **Step 2: Run** `cargo test -p koma-core`. Expected: compile errors.
+- [x] **Step 3: Implement `source.rs` and `fakes.rs`.** Offsets past `usize` use `usize::try_from` and count as
   past the end; copying uses `get` ranges and `copy_from_slice`, never a panicking index. Add
   `#[cfg(any(test, feature = "fakes"))] pub mod fakes;`, `pub mod source;` and the re-exports to `lib.rs`; add the
   trait contract and the fake to the README.
-- [ ] **Step 4: Run** tests and Clippy, also `cargo clippy -p koma-core --features fakes -- -D warnings` (the fake
+- [x] **Step 4: Run** tests and Clippy, also `cargo clippy -p koma-core --features fakes -- -D warnings` (the fake
   in a non-test build). Expected: pass.
-- [ ] **Step 5: Commit** — `feat(core): add byte streams and a memory fake`.
+- [x] **Step 5: Commit** — `feat(core): add byte streams and a memory fake`.
 
 ### Task 5: Documents and the full gate
 
@@ -457,8 +457,8 @@ fn reads_stop_before_and_fail_at_the_failure_offset() {
   macOS spike sessions in [their plan](2026-12-07-spikes-s1-s4-windows-macos.md)), `docs/glossary.md` (MediaTime,
   Interrupt, VPath), this plan's checkboxes.
 
-- [ ] **Step 1: Update the documents** as listed; the crate README is complete (every public item, invariants:
+- [x] **Step 1: Update the documents** as listed; the crate README is complete (every public item, invariants:
   no IO, no panics, fakes behind a feature).
-- [ ] **Step 2: Run** `cargo xtask ci`. Expected: every gate `[ok]`, including coverage 100 % and mutants with
+- [x] **Step 2: Run** `cargo xtask ci`. Expected: every gate `[ok]`, including coverage 100 % and mutants with
   zero missed. A missed mutant means a test is missing: add it to the owning task's test module, never an exclusion.
-- [ ] **Step 3: Commit** — `docs: record koma-core in progress and roadmap`.
+- [x] **Step 3: Commit** — `docs: record koma-core in progress and roadmap`.

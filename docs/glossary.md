@@ -17,7 +17,10 @@
 | Source | A configured location (local folder, SMB share, cloud drive…) exposed through the VFS |
 | Media server | Plex/Emby/Jellyfin: a library provider with its own metadata and watch state ([ADR-0021](adr/0021-media-server-libraries.md)) |
 | Origin | Whether a library item comes from a scanned file or a media server |
-| RandomAccess | Koma's blocking, seekable byte-stream trait that FFmpeg reads through |
+| RandomAccess | Koma's blocking, seekable byte-stream trait that FFmpeg reads through (`koma-core`) |
+| Interrupt | The flag that stops a stream's blocking reads on stop, seek and close; FFmpeg's interrupt callback reads it too ([ADR-0031](adr/0031-concurrency-and-lifecycle.md)) |
+| MediaTime | Koma's time on a media timeline, in nanoseconds; converted from container time bases with FFmpeg's rounding (`koma-core`) |
+| VPath | A file inside a source: the source's id and a `/`-separated relative path that cannot climb out of it (`koma-core`) |
 | Row (shelf) | Horizontal list on Home and detail pages (Continue watching, Recently added…) |
 | Marquee | Koma's visual design: a cinema house at showtime ([ADR-0024](adr/0024-marquee-visual-design.md)) |
 | House colour | Koma's own page colour, plum-black `house` |
