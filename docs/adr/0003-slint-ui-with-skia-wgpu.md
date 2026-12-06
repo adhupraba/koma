@@ -1,9 +1,9 @@
 # ADR-0003: Slint UI with the Skia renderer on wgpu
 
-- **Status:** Proposed — accepted only if spike S2 passes; the Linux run of 2026-12-06 did not meet the zero-miss
-  gate and the 120 Hz run is not yet done (see Spike results)
+- **Status:** Accepted (2026-12-06) — the Linux run of spike S2 did not meet the zero-miss gate; Slint stays and the
+  bar moves to `koma-ui` (see Decision after the spike)
 - **Date:** 2026-12-01
-- **Proposed by:** Claude · **Approval:** project owner approved the design 2026-12-03; this ADR is accepted when spike S2 passes
+- **Proposed by:** Claude · **Approval:** project owner approved the design 2026-12-03; accepted after spike S2 by Claude, with the owner's delegation, 2026-12-06
 - **Related:** [ADR-0010](0010-licensing-policy.md), [ADR-0016](0016-motion-system.md), [ADR-0025](0025-video-and-ui-composition.md), [Slint mapping](../design/slint-mapping.md)
 
 ## Context
@@ -87,7 +87,7 @@ Video: no frame dropped; frames shown late per pass went from ≈ 3 (NVIDIA) and
 1 813. UI-thread CPU per frame after the fixes, p50 / p99: 1.6 / 3.3 ms (NVIDIA), 2.0 / 3.4 ms (AMD), above the budget of
 ≤ 2 ms at p99 at 240 Hz in [performance](../testing/performance.md).
 
-Fixes, meant to keep the mock-up's look and blur levels (the owner's visual check is open, V-70):
+Fixes, meant to keep the mock-up's look and blur levels (a visual check against the mock-up is open, V-70):
 1. Glass exactly as the mock-up: the player's round buttons are `house` at 55 % without blur (the first build blurred
    them).
 2. Glass over playing video samples the video frame blurred once per video frame instead of live `backdrop-blur`
@@ -115,8 +115,15 @@ the window-chrome check, Windows and macOS.
 
 **Outcome (Linux):** the gate is **not met**: at native refresh 0.17 % (NVIDIA) and 0.9 % (AMD) of frames miss, and the UI thread's p99 is above its 2 ms budget. Under
 the gate, the 120 Hz run decides between "owner decides" and "fail"; it has not been run. The owner time-boxed the
-fixes on 2026-12-06 and directed that development start afterwards. This ADR stays Proposed until the 120 Hz run and
-the owner's decision.
+fixes on 2026-12-06 and directed that development start afterwards.
+
+**Decision after the spike (2026-12-06, Claude, with the owner's delegation):** accept Slint. The remaining misses have named
+causes that production code can remove (per-frame allocations, the frame scheduler's lead, the 10 s hitch; V-65 to
+V-67, V-69), no alternative meets ADR-0002 with real backdrop blur, and the spike code was throwaway. The bar is kept,
+not lowered: zero missed vsyncs at native refresh in the S2 scenario is the UI frame-pacing budget of
+[performance](../testing/performance.md), which `koma-ui` must meet on the owner's displays before phase 1 ends. The
+120 Hz run (V-64) is withdrawn: it only chose between "owner decides" and "fail", and the decision no longer depends
+on it.
 
 ## Consequences
 - Declarative UI, good tooling, headless UI tests.

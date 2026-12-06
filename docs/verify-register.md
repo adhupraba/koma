@@ -19,7 +19,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-06 | Minimum Vulkan driver versions (Mesa, NVIDIA) | [platforms](platforms.md) | S1 | Claude | Open |
 | V-07 | Wayland compositors (GNOME, KDE) offer the colour management needed for HDR | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); GNOME 50.1 does (S7, 2026-12-02), KDE unchecked | Claude | Open, deferred to phase 2 |
 | | **Video and UI composition** | | | | |
-| V-70 | Glass over playing video (the blurred video frame with the player shades redrawn) matches the mock-up's glass over video | [ADR-0025](adr/0025-video-and-ui-composition.md) | owner's visual check, phase 1 step 5 | Owner | Open |
+| V-70 | Glass over playing video (the blurred video frame with the player shades redrawn) matches the mock-up's glass over video | [ADR-0025](adr/0025-video-and-ui-composition.md) | Claude's side-by-side check against the mock-up when the player UI is built (owner delegated, 2026-12-06), phase 1 step 7 | Claude | Open |
 | V-08 | Which wgpu 30 backends implement the HDR surface colour spaces | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); Linux Vulkan: PQ in `Rgb10a2Unorm`, no scRGB (S7, 2026-12-02) | Claude | Open, deferred to phase 2 |
 | V-09 | Windows: scRGB or HDR10 swap chain; for two layers, a DirectComposition video visual under the UI swap chain in one window | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
 | V-10 | macOS: EDR with a float, extended-range layer; for two layers, a `CAMetalLayer` under Slint's layer | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
@@ -43,7 +43,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-24 | Look of a frameless window on GNOME Wayland (shadow, corners) | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
 | V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once | [ADR-0016](adr/0016-motion-system.md) | S2 and a headless test | Claude | Open |
 | V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | S2 (Linux: Wayland presentation feedback works, 2026-12-06) | Claude | Open |
-| V-64 | S2 at 120 Hz on both Linux displays, the gate's fallback bar; the owner switches the display mode by hand, since switching it during a run hung the desktop twice | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | S2 | Owner | Open |
 | V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
 | V-66 | Cause of the AMD misses at the video frame interval during scrolls and animations (hypothesis: the integrated GPU shares its time and memory bandwidth with the compositor) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
 | V-27 | Golden-image shader tests run on lavapipe and WARP in hosted CI | [design §13](superpowers/specs/2026-12-01-koma-design.md#13-quality-and-testing--adr-0008) | phase 1 CI | Claude | Open |
@@ -88,11 +87,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
 
 ## Closed on 2026-12-06
-Closed by applying the rulesets on `main` (phase 1 step 1) and by the Linux part of spike S1.
+Closed by applying the rulesets on `main` (phase 1 step 1), by the Linux part of spike S1 and by the decision after
+spike S2 (ADR-0003).
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-62: a ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | yes: GraphQL `bypassActors` names role 5 `admin` with mode `PULL_REQUEST` on "code owner review"; "main protection" has no bypass actors and the REST API reports `current_user_can_bypass: never` for it | [CONTRIBUTING](../CONTRIBUTING.md#repository-settings), [ADR-0011](adr/0011-trunk-based-development.md) |
+| V-64: S2 at 120 Hz on both Linux displays, the gate's fallback bar | withdrawn: ADR-0003 was accepted after S2 without it, and the zero-miss bar moved to `koma-ui` at native refresh (Claude, with the owner's delegation, 2026-12-06) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) |
 | V-14: Linux NVIDIA decode path, NVDEC/CUDA or Vulkan Video | Vulkan Video on the wgpu device shared with Slint: 272.7 fps decode of 4K HEVC 10-bit, zero-copy, clean under Vulkan synchronisation validation (S1, 2026-12-06) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results), [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) |
 
 ## Closed on 2026-12-01

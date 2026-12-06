@@ -9,7 +9,7 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 
 | Area | Budget | How it is measured |
 |---|---|---|
-| UI frame pacing | zero missed vsyncs at native refresh in the S2 scenario; 120 fps floor on high-refresh displays | frame-interval histogram per OS |
+| UI frame pacing | zero missed vsyncs at native refresh in the S2 scenario, met by `koma-ui` on the owner's displays before phase 1 ends ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md)); 120 fps floor on high-refresh displays | frame-interval histogram per OS |
 | UI-thread work | ≤ 2 ms per frame at p99 at 240 Hz **[Call]**; in phase 1 every video frame is a UI frame, so this budget also protects playback | Tracy spans around event handling, layout and rendering |
 | Playback cadence | zero dropped or repeated frames beyond the display-rate policy in 10 min of 4K HEVC 10-bit | renderer statistics (the HUD's dropped-frame counter) |
 | Idle | no redraws while nothing animates and nothing plays; CPU < 1 % **[Call]** | redraw counter; OS CPU sampling |

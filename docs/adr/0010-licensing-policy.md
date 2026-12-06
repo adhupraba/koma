@@ -1,6 +1,7 @@
 # ADR-0010: Licensing and dependency policy
 
-- **Status:** Accepted — official binaries keep Slint's Royalty-free 2.0 terms (owner decision 2026-12-03, below)
+- **Status:** Accepted — official binaries keep Slint's Royalty-free 2.0 terms (owner decision 2026-12-03, below);
+  superseded in part by [ADR-0033](0033-ffmpeg-raw-bindings.md) (crate-level WTFPL exception for `ffmpeg-sys-next`)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md), [ADR-0030](0030-supply-chain-and-release-engineering.md), [ADR-0032](0032-ffmpeg-build-and-shipping.md)

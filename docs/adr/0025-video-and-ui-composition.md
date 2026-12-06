@@ -1,9 +1,9 @@
 # ADR-0025: Video and UI composition
 
-- **Status:** Proposed — phase 1 (one layer, SDR output) accepted only if spike S2 passes; HDR output is decided in
-  phase 2
+- **Status:** Phase 1 (one layer, SDR output) Accepted (2026-12-06, with ADR-0003 after spike S2); HDR output is
+  decided in phase 2
 - **Date:** 2026-12-01; revised 2026-12-03 (HDR output deferred to phase 2); revised 2026-12-06 (glass over playing video, from S2)
-- **Proposed by:** Claude, from the owner's decisions of 2026-12-01 and 2026-12-03 · **Approval:** project owner approved the design 2026-12-03; this ADR is accepted when spike S2 passes
+- **Proposed by:** Claude, from the owner's decisions of 2026-12-01 and 2026-12-03 · **Approval:** project owner approved the design 2026-12-03; phase 1 accepted by Claude, with the owner's delegation, 2026-12-06
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md), [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0024](0024-marquee-visual-design.md), [ADR-0031](0031-concurrency-and-lifecycle.md)
 
 ## Context
@@ -57,7 +57,7 @@ composition it needs are decided in phase 2.
   `backdrop-blur` over playing video re-filters every glass element on every UI frame: in S2 a sheet with live blur
   over the video made the AMD panel miss about 140 of ≈ 740 vsyncs in 4.5 s ([ADR-0003](0003-slint-ui-with-skia-wgpu.md#spike-results)).
   The glass component draws the player shades over the blurred image where they lie in the player, so the backdrop
-  keeps the mock-up's look; the owner's visual check is open (V-70 in the [verify register](../verify-register.md)).
+  keeps the mock-up's look; a visual check against the mock-up is open (V-70 in the [verify register](../verify-register.md)).
 - **One wgpu device.** `koma-app` creates the device and hands it to Slint with
   `WGPUConfiguration::Manual { instance, adapter, device, queue }` (`i-slint-core-1.19.1/graphics/wgpu_30.rs:96-112`),
   so hardware frames and the video texture share it ([ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md)).

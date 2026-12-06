@@ -4,7 +4,7 @@
 - **Date:** 2026-12-01
 - **Owner requirements:** [docs/requirements/owner-requirements.md](../../requirements/owner-requirements.md) (authoritative for *what*)
 - **Design source:** [docs/design/](../../design/README.md): the [UI spec](../../design/ui-spec.md) (authoritative for layout, components and motion), theme tokens and the interactive mock-up of the Marquee design ([ADR-0024](../../adr/0024-marquee-visual-design.md), locked by the owner 2026-12-01)
-- **Decisions:** [docs/adr/](../../adr/README.md) (all Accepted since the owner approved this design on 2026-12-03, except the spike-gated ADR-0003, ADR-0005 and ADR-0025, and ADR-0033, proposed later from spike S1)
+- **Decisions:** [docs/adr/](../../adr/README.md) (all Accepted since the owner approved this design on 2026-12-03, except the spike-gated ADR-0005; ADR-0003, ADR-0025 phase 1, ADR-0033 and ADR-0034 were accepted on 2026-12-06)
 - **Reviews:** builder check and independent review, 2026-12-01; enterprise documentation review and Slint 1.19.1 capability review, 2026-12-01
 
 Legend: **[Owner]** = owner decision. **[Call]** = Claude's call (revisable by the owner). **[Verify]** =

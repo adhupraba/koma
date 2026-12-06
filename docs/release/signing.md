@@ -23,6 +23,10 @@ Choose one:
 - A classic OV/EV certificate from a CA (paid yearly).
 Then add the provider's credentials as repository secrets and run the release workflow.
 
+**Decision (2026-12-06, Claude with the owner's delegation):** choose at the first public release, in this order:
+SignPath Foundation (free), then Artifact Signing, then a classic OV certificate. Until then the release workflow
+supports a PFX certificate (an OV certificate), the one path that needs no provider-specific code.
+
 ## Linux
 No signing purchase needed. Flathub submission uses the app ID `io.github.adhupraba.koma`; AppImage builds are
 unsigned (optional GPG signature).
