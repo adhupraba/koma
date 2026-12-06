@@ -91,12 +91,12 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 
 ## Closed on 2026-12-06
 Closed by applying the rulesets on `main` (phase 1 step 1), by the Linux part of spike S1, by the decision after
-spike S2 (ADR-0003) by the packaging and release setup (plan 1b) and by its first dry-run release.
+spike S2 (ADR-0003), by the packaging and release setup (plan 1b) and by its first dry-run release.
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-62: a ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | yes: GraphQL `bypassActors` names role 5 `admin` with mode `PULL_REQUEST` on "code owner review"; "main protection" has no bypass actors and the REST API reports `current_user_can_bypass: never` for it | [CONTRIBUTING](../CONTRIBUTING.md#repository-settings), [ADR-0011](adr/0011-trunk-based-development.md) |
-| V-48: SBOM tool (CycloneDX) and its output | `cargo-cyclonedx` 0.5.10 writes `koma-0.1.0.cdx.json`: CycloneDX 1.3, root component `koma-app` 0.1.0, 11 components. It covers the host target only; covering the other targets is a deferred review item. Seen in the first dry-run release (`release.yml` run 47668286724, 2026-12-06) | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [release.yml](../.github/workflows/release.yml) |
+| V-48: SBOM tool (CycloneDX) and its output | `cargo-cyclonedx` 0.5.10 wrote `koma-0.1.0.cdx.json`, found in the `release-dist` artefact of the first dry-run release (`release.yml` run 47668286724, 2026-12-06): CycloneDX 1.3, root component `koma-app` 0.1.0, 11 components. It covers the host target only; covering the other targets is tracked as item M2 of the [final review of plan 1b on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057) | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [release.yml](../.github/workflows/release.yml) |
 | V-50: `cargo-packager` signing hooks | secret-gated signing and notarisation steps in `release.yml` and `cargo xtask sign-windows`; steps skip without secrets | [ADR-0034](adr/0034-packaging-and-installers.md), [signing](release/signing.md) |
 | V-64: S2 at 120 Hz on both Linux displays, the gate's fallback bar | withdrawn: ADR-0003 was accepted after S2 without it, and the zero-miss bar moved to `koma-ui` at native refresh (Claude, with the owner's delegation, 2026-12-06) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) |
 | V-14: Linux NVIDIA decode path, NVDEC/CUDA or Vulkan Video | Vulkan Video on the wgpu device shared with Slint: 272.7 fps decode of 4K HEVC 10-bit, zero-copy, clean under Vulkan synchronisation validation (S1, 2026-12-06) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results), [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) |
