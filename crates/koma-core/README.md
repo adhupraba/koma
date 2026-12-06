@@ -21,7 +21,7 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `Track { id, kind, language, title, default, forced, streams }` with `TrackId(u32)` and
   `TrackKind::{Video, Audio, Subtitle}`.
 - `RandomAccess` — the blocking byte stream FFmpeg reads through: `read_at(offset, buf) -> Result<usize, SourceError>`
-  and `size() -> Option<u64>`. Contract: `Ok(0)` only at the end; returns within a bounded time (5 s, ADR-0031) or with
+  and `size() -> Option<u64>`. Contract: `Ok(0)` only at the end or for an empty `buf`; returns within a bounded time (5 s, ADR-0031) or with
   `SourceError::Interrupted` soon after the stream's `Interrupt` is triggered.
 - `Interrupt` — a flag shared by clones: `new()`, `trigger()`, `clear()`, `is_triggered()`.
 - `SourceError` — `NotFound`, `PermissionDenied`, `Unavailable`, `TimedOut`, `Interrupted`, `Io(ErrorKind)`, with

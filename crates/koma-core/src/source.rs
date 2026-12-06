@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 ///
 /// Blocking by design, because FFmpeg's `AVIOContext` read and seek callbacks are synchronous. Contract:
 /// - `read_at` copies up to `buf.len()` bytes starting at `offset` and returns how many it copied; it returns
-///   `Ok(0)` only at or past the end of the stream.
+///   `Ok(0)` only at or past the end of the stream, or when `buf` is empty.
 /// - It returns within a bounded time (5 s, ADR-0031), or with [`SourceError::Interrupted`] soon after the
 ///   stream's [`Interrupt`] is triggered.
 /// - Network implementations serve reads from a read-ahead buffer filled by asynchronous tasks.

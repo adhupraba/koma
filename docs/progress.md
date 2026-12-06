@@ -34,6 +34,17 @@ Open owner rows of the [verify register](verify-register.md):
 - Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)).
 
 ## Deferred findings
+Phase 1 step 2, from the [final whole-branch review on PR #11](https://github.com/adhupraba/koma/pull/11#issuecomment-7464444586):
+- `Debug` of `VPath`, and of `Segment`, `Chapter`, `Track` and `Playable` through it, prints paths and titles; log them
+  only through ADR-0028's `Redacted` wrapper once it exists.
+- The time-base round-trip property draws denominators from 1 000 only; bound the ticks per base to bring back 1/1,
+  1/25 and 1/30. Its regression file keeps a seed of the abandoned strategy.
+- Step 3: the Windows local source must join a `VPath` component by component and reject drive prefixes (`C:`),
+  alternate data streams (`a.mkv:s`), device names (`CON`) and components ending in a dot or space; `VPath` accepts
+  them by design.
+- Step 3: check for FFmpeg's `AV_NOPTS_VALUE` before `MediaTime::from_ticks`.
+- Step 10: decide whether `StaleNetworkFileHandle` and `ResourceBusy` map to `SourceError::Unavailable`.
+
 Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057), the others from the plan's per-task reviews:
 - SBOM covers the host target only (`--target all`, M2).
 - Check that every seeded cargo-packager tool exists after seeding (M3).
