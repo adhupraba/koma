@@ -39,8 +39,8 @@ Facts checked on 2026-12-06 and 2026-12-07:
    system without a sound server, where `default` is often a stereo device **[Verify]**. The `pipewire` feature is
    not enabled.
 3. **Channel positions:** Koma's mixer writes each frame in the positions the host declares for the device's channel
-   count (Context above). For 2, 6 and 8 channels these are FFmpeg's stereo, 5.1 and 7.1 orders (FFmpeg's back pair
-   is the rear pair), and they played correctly on every sink tested. Other counts differ from FFmpeg's layouts
+   count (Context above). For 2, 6 and 8 channels the order matches FFmpeg's stereo, 5.1 and 7.1 layouts (the surround
+   pair of FFmpeg's 5.1, side or back, goes to the host's rear pair), and it played correctly on every sink tested. Other counts differ from FFmpeg's layouts
    (FFmpeg's 6.1 has side channels, the host's 7 channels have a rear centre) and were not tested, so Koma remixes
    every source layout into the declared positions and never writes FFmpeg's order unchanged.
 4. **Devices:** Koma plays to the default device unless the user picks one. A stream on the default device follows
@@ -71,7 +71,7 @@ Facts checked on 2026-12-06 and 2026-12-07:
 - `koma-audio` handles `ErrorKind::DeviceChanged` and `ErrorKind::DeviceNotAvailable` from the error callback; on
   the PulseAudio host a removed device moves the stream to the default device without an error.
 - A/V sync takes the output delay from `OutputCallbackInfo` timestamps. On the PulseAudio host `cpal` reported
-  about twice the requested buffer, and every run began with a 0 ms value; whether the timestamps match the moment
+  1.5 to 2 times the requested buffer, and every run began with a 0 ms value; whether the timestamps match the moment
   sound leaves the device was not measured **[Verify]**.
 - The Windows (WASAPI) and macOS (CoreAudio) parts of S4 wait for the owner's machines and check the same channel
   order and buffer behaviour there. Their results go into a new ADR, because an accepted ADR is not rewritten
@@ -105,7 +105,7 @@ processes per cycle.
 | 5.1 sink in ALSA order | correct | wrong (linked by index) | not run |
 | 6 channels to a stereo sink | downmixed by the server: centre and surrounds −3 dB, LFE −9 dB | only front left and right heard | not run |
 | Stereo to a 7.1 sink | front pair only, no upmix | front pair only, no upmix | not run |
-| Latency reported by `cpal` | ≈ 1.93 s at `Default` (callbacks up to 96 000 frames); 11 ms at `Fixed(256)`, 15 ms at 480, 29.5 ms at 960 (callbacks of one to two times the next power of two) | 21.3 ms at `Default` (1 024-frame quantum); 5.3 ms at 256; 480 rounded down to 256 and 960 to 512 | 6.2 ms (`pipewire`), 12.6–12.9 ms (`pulse`), 240-frame periods |
+| Latency reported by `cpal` | ≈ 1.93 s at `Default` (callbacks up to 96 000 frames); 11 ms at `Fixed(256)`, 15 ms at 480, 29.5 ms at 960 (callbacks from the next power of two up to twice the requested size) | 21.3 ms at `Default` (1 024-frame quantum); 5.3 ms at 256; 480 rounded down to 256 and 960 to 512 | 6.2 ms (`pipewire`), 12.6–12.9 ms (`pulse`), 240-frame periods |
 | Sink removed while playing | stream moves to the default device after a 74.5 ms gap, no error | stream stops, `DeviceNotAvailable` | stream moves to the default device, no error (`pipewire` plugin only) |
 | Default device changed | default stream follows; a stream on a chosen device stays | follows (`DeviceChanged` reported); chosen device stays | follows; chosen device stays |
 | 10 minutes, 8 channels, three hosts at once | no errors; frames matched the clock; longest callback gap 21.5 ms | no errors; gap 21.2 ms; quantum fell to 128 frames while the ALSA client ran | no errors; gap 7.5 ms |
@@ -121,9 +121,9 @@ skips it, so those outputs match once that burst is left out.
 
 | Codec | Burst format found | Streams | Result |
 |---|---|---|---|
-| AC-3 | data-type 0x01, bit-stream mode in Pc bits 8–10; one frame per burst; repetition 1 536 frames; Pd in bits | synthetic 5.1 at 448 kb/s, 48 kHz; synthetic 2.0 at 44.1 kHz; the owner's 2.0 track (ends mid-frame) | identical |
-| E-AC-3 | data-type 0x15; frames gathered until independent substream 0 has six audio blocks (dependent substreams and an AC-3 core included); repetition 6 144 frames; Pd in bytes | synthetic 5.1 and 2.0; the owner's 2.0 track (ends mid-frame); test-suite 7.1 (AC-3 core plus dependent substream), 5.1 at 1 536 kb/s, 5.1 and 2.0 with spectral extension (the 2.0 file starts mid-frame), 2.0 at 192 kb/s | identical |
-| DTS | data-type 0x0B, 0x0C or 0x0D for 512, 1 024 or 2 048 samples; repetition = samples; Pd in bits; core only (extension substream dropped) | synthetic 5.1 at 1 509 kb/s; test-suite DTS-ES, DTS-HD Master Audio 7.1 core, DTS:X core (two frames) | identical |
+| AC-3 | data-type 0x01, bit-stream mode in Pc bits 8–10; one frame per burst; repetition 1 536 frames; Pd counts bits | synthetic 5.1 at 448 kb/s, 48 kHz; synthetic 2.0 at 44.1 kHz; the owner's 2.0 track (ends mid-frame) | identical |
+| E-AC-3 | data-type 0x15; frames gathered until independent substream 0 has six audio blocks (dependent substreams and an AC-3 core included); repetition 6 144 frames; Pd counts bytes | synthetic 5.1 and 2.0; the owner's 2.0 track (ends mid-frame); test-suite 7.1 (AC-3 core plus dependent substream), 5.1 at 1 536 kb/s, 5.1 and 2.0 with spectral extension (the 2.0 file starts mid-frame), 2.0 at 192 kb/s | identical |
+| DTS | data-type 0x0B, 0x0C or 0x0D for 512, 1 024 or 2 048 samples; repetition = samples; Pd counts bits; core only (extension substream dropped) | synthetic 5.1 at 1 509 kb/s; test-suite DTS-ES, DTS-HD Master Audio 7.1 core, DTS:X core (two frames) | identical |
 | DTS-HD | data-type 0x11, Pc bits 8–12 = log2(repetition / 512); 12-byte header (`01 00 00 00 00 00 00 00 FE FE` and the frame length) before the whole frame; preamble plus payload padded to 16-byte units; repetition = samples × interface rate ÷ core rate | test-suite DTS-HD Master Audio 7.1 at 768 and 192 kHz, DTS:X 7.1.4 at 768 kHz (two frames) | identical |
 | TrueHD | data-type 0x16; 61 440-byte bursts, Pd 61 424; MAT start code (20 bytes) after the preamble, middle code (12 bytes) at payload offset 30 708, end code (16 bytes) at payload offset 61 408; access units on a grid of 2 560 bytes per 1/1 200 s from each unit's input timing; after a timing jump the next unit follows at once and the grid restarts | synthetic 2.0 and 5.1; test-suite Atmos 7.1, mono, a stream with timing jumps | identical |
 
