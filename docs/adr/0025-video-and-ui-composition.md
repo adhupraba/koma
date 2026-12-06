@@ -2,7 +2,7 @@
 
 - **Status:** Proposed — phase 1 (one layer, SDR output) accepted only if spike S2 passes; HDR output is decided in
   phase 2
-- **Date:** 2026-12-01; revised 2026-12-03 (HDR output deferred to phase 2)
+- **Date:** 2026-12-01; revised 2026-12-03 (HDR output deferred to phase 2); revised 2026-12-06 (glass over playing video, from S2)
 - **Proposed by:** Claude, from the owner's decisions of 2026-12-01 and 2026-12-03 · **Approval:** project owner approved the design 2026-12-03; this ADR is accepted when spike S2 passes
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md), [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0024](0024-marquee-visual-design.md), [ADR-0031](0031-concurrency-and-lifecycle.md)
 
@@ -46,9 +46,18 @@ composition it needs are decided in phase 2.
   content is tone-mapped to SDR (design doc §7.4). Every platform, X11 included, uses this composition.
 - **Where it runs.** `koma-render` records its work on the UI thread in Slint's before-rendering notifier. Skia
   submits through the backend's raw queue, outside wgpu's tracking (`i-slint-renderer-skia-1.19.1/wgpu_30_surface.rs:455`),
-  so no other thread may submit on the shared device. While video plays, every video frame repaints the whole
+  so no other thread may submit on the graphics queue that wgpu and Skia use. FFmpeg's decoder submits on its own
+  video-decode and compute queues of the same device; the graphics family is listed to FFmpeg only to share images and
+  is flagged so that FFmpeg never submits there (S1, [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md#spike-results)). While video plays, every video frame repaints the whole
   interface, so the UI-thread budget ([performance](../testing/performance.md)) protects video cadence as well.
-- **Glass.** Slint's `backdrop-blur` everywhere, over the video too, as in the mock-up.
+- **Glass.** Slint's `backdrop-blur` over the interface. Over playing video, glass shows the video frame blurred once
+  per video frame: `koma-render` downsamples the picture to a quarter of its width and height and applies a separable
+  Gaussian with the mock-up's blur (standard deviation 24 logical pixels); the glass component draws that image under
+  its rounded clip, aligned with the video, with the mock-up's tint, hairline and radius (rule 6). Live
+  `backdrop-blur` over playing video re-filters every glass element on every UI frame: in S2 a sheet with live blur
+  over the video made the AMD panel miss about 140 of ≈ 740 vsyncs in 4.5 s ([ADR-0003](0003-slint-ui-with-skia-wgpu.md#spike-results)).
+  The glass component draws the player shades over the blurred image where they lie in the player, so the backdrop
+  keeps the mock-up's look; the owner's visual check is open (V-70 in the [verify register](../verify-register.md)).
 - **One wgpu device.** `koma-app` creates the device and hands it to Slint with
   `WGPUConfiguration::Manual { instance, adapter, device, queue }` (`i-slint-core-1.19.1/graphics/wgpu_30.rs:96-112`),
   so hardware frames and the video texture share it ([ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md)).
@@ -96,11 +105,18 @@ They apply from the first line of `koma-render`, so phase 2 changes the output a
   ([ADR-0028](0028-diagnostics-without-telemetry.md)).
 
 ### Relation to ADR-0024 (Accepted)
-The Marquee look is unchanged; in phase 1 glass over video is real blur, as in the mock-up. ADR-0024's remark that
+The Marquee look is unchanged; in phase 1 glass over video is a real blur of the video frame at the mock-up's blur
+level, computed once per video frame. ADR-0024's remark that
 backdrop blur is Skia-only is out of date: the FemtoVG renderer implements it too and only the software renderer
 lacks it (see [ADR-0003](0003-slint-ui-with-skia-wgpu.md)).
 
 ## Spike results
+**Phase 1, Linux, spike S2 (2026-12-06):** full results in [ADR-0003](0003-slint-ui-with-skia-wgpu.md#spike-results).
+The one-layer composition played 4K HEVC 10-bit with no dropped video frames while the scripted interface scenario ran
+at native refresh. After the fixes listed there, 0.17 % (NVIDIA, 240 Hz) and 0.9 % (AMD, 165 Hz) of UI frames missed
+their vsync, and 1–5 (NVIDIA) and 13–16 (AMD) of 1 813 video frames per pass were shown late. Glass over playing video
+uses the blurred frame (Decision above).
+
 **Linux / Wayland part, 2026-12-01 to 2026-12-02** (GNOME 50.1 on Wayland; NVIDIA RTX 4060 Laptop driving the Odyssey G40B over
 HDMI at 239.76 Hz; AMD Phoenix iGPU driving the built-in 2560 × 1600 panel at 165 Hz; Slint 1.19.1 with Skia on
 wgpu; video layer = a wgpu `wl_subsurface` below the transparent Slint window; synthetic animated test pattern;
@@ -140,7 +156,8 @@ glass and of HDR on the panel; Windows (DirectComposition) and macOS (Core Anima
 - Video smoothness depends on the UI thread. In S7 a 30 ms UI stall every 500 ms caused 21 missed frames in 20 s with
   one layer, while the two-layer video layer stayed smooth. The UI-thread budget is therefore a playback budget,
   enforced by the performance gate.
-- Every video frame repaints the whole interface, and visible glass is re-filtered each time (cost measured in S2).
+- Every video frame repaints the whole interface; glass over the interface is re-filtered each time, while glass over
+  playing video only samples the frame blurred once per video frame (S2).
 - If the six rules hold, phase 2 changes stay inside `koma-render`, `koma-platform` and `koma-app`; screens,
   view-models, decoding, audio and subtitles do not change.
 - Glass over video may differ between SDR and HDR from phase 2.

@@ -7,7 +7,7 @@ CI uses GitHub-hosted runners, which have no usable GPU/HDR/audio hardware — t
 | Platform | Machine | GPU / decode path to test | Display | Notes |
 |---|---|---|---|---|
 | Linux x86_64 (Ubuntu, Wayland and an X11 session) | dev laptop | **AMD Phoenix1 iGPU** drives the internal panel → VA-API → Vulkan | internal panel (XWayland reported 3840x2400@165) | primary dev box |
-| Linux x86_64 (same laptop) | dev laptop | **NVIDIA RTX 4060 Mobile** drives HDMI → NVDEC/Vulkan | Samsung Odyssey G40B: native 1920x1080, 60/120/239.76 Hz, HDR10 (PQ), BT.2020, ≈ 400 nit | HDR and 240 Hz tests |
+| Linux x86_64 (same laptop) | dev laptop | **NVIDIA RTX 4060 Mobile** drives HDMI → Vulkan Video | Samsung Odyssey G40B: native 1920x1080, 60/120/239.76 Hz, HDR10 (PQ), BT.2020, ≈ 400 nit | HDR and 240 Hz tests |
 | Windows 11 x86_64 | owner PC | D3D11VA and/or D3D12 decode | to be recorded | tier 1 |
 | macOS (Apple Silicon) | MacBook Air M5 (2026), 13-inch class | VideoToolbox → Metal | built-in; XDR/EDR headroom and refresh rate **[Verify]** | tier 1 at the macOS version it runs; EDR path |
 | macOS 14–15, Windows 10, Windows arm64, Linux arm64 | — | — | — | best effort: CI build only |

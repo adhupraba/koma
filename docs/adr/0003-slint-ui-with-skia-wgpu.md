@@ -1,6 +1,7 @@
 # ADR-0003: Slint UI with the Skia renderer on wgpu
 
-- **Status:** Proposed — accepted only if spike S2 passes
+- **Status:** Proposed — accepted only if spike S2 passes; the Linux run of 2026-12-06 did not meet the zero-miss
+  gate and the 120 Hz run is not yet done (see Spike results)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner approved the design 2026-12-03; this ADR is accepted when spike S2 passes
 - **Related:** [ADR-0010](0010-licensing-policy.md), [ADR-0016](0016-motion-system.md), [ADR-0025](0025-video-and-ui-composition.md), [Slint mapping](../design/slint-mapping.md)
@@ -43,8 +44,8 @@ crate sources (checked 2026-12-01; paths inside the crates; full list in the [Sl
 - Pin Slint with a tilde requirement while using unstable features. Unstable features in use: `unstable-wgpu-30`
   and `unstable-winit-030` (needed for the winit window-attributes hook and the cursor workaround,
   `i-slint-backend-selector-1.19.1/api.rs:176-186`, [ADR-0020](0020-window-chrome-and-resizing.md)).
-- Skia is chosen for its text and anti-aliasing quality. Frosted glass uses `backdrop-blur`, over the
-  interface and, in phase 1, over video ([ADR-0025](0025-video-and-ui-composition.md)). Declarative motion uses Slint
+- Skia is chosen for its text and anti-aliasing quality. Frosted glass uses `backdrop-blur` over the
+  interface; over playing video it shows the video frame blurred once per video frame ([ADR-0025](0025-video-and-ui-composition.md)). Declarative motion uses Slint
   animations, including `spring()`; scrolling uses `Flickable`'s own fling; custom velocity-driven motion is
   driven from Rust only if S2 shows a need.
 - Menus, sheets, tooltips and toasts are Koma-drawn in-window overlays, not `PopupWindow`, `ContextMenuArea` or
@@ -63,6 +64,59 @@ crate sources (checked 2026-12-01; paths inside the crates; full list in the [Sl
   high-refresh displays plus a visual check of text and anti-aliasing against the [design mock-up](../design/mockup/README.md)
   stills and the private reference captures; zero missed only at 120 Hz → owner decides; misses at 120 Hz → fail,
   and a superseding ADR moves to a custom wgpu UI.
+
+## Spike results
+**Linux part, 2026-12-06** (machine, drivers and versions as in [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md#spike-results);
+window full screen at native resolution and refresh: NVIDIA to the Odyssey G40B, 1920 × 1080 at 239.76 Hz, scale 1;
+AMD to the built-in panel, 2560 × 1600 at 165 Hz, scale 1.33. The scripted 60 s scenario of the
+[roadmap](../roadmap.md#phase-0--spikes): 5,000-poster grid as a `ListView` of rows, scripted shelf scrolls, push and
+pop of a freshly built page, tab crossfade, menus, sheets and toasts, then the player with HUD, menus and chapters, all
+over playing 4K HEVC 10-bit decoded with Vulkan Video; screens and glass follow the mock-up; redraw forced every vsync; missed vsyncs from Wayland
+presentation feedback. Spike code is throwaway ([ADR-0022](0022-spikes-outside-the-gated-workspace.md)).)
+
+Missed vsyncs per 60 s pass:
+
+| Configuration | NVIDIA, 240 Hz (≈ 14 300 frames) | AMD, 165 Hz (≈ 9 700 frames) |
+|---|---|---|
+| First build, glass on (2 runs of 2 passes) | 65–98 (0.45–0.69 %) | 291–311 (3.1–3.3 %) |
+| First build, glass off (reference, 1 pass) | 33 | 185 |
+| Fixes 1, 2 and 4 with the HUD and scrim fades (1 pass) | 24 | 93 |
+| Final build, all fixes below | 25 (1 pass, 0.17 %) | 83 and 90 (2 passes, 0.85–0.92 %) |
+
+Video: no frame dropped; frames shown late per pass went from ≈ 3 (NVIDIA) and ≈ 20 (AMD) to 1–5 and 13–16, of
+1 813. UI-thread CPU per frame after the fixes, p50 / p99: 1.6 / 3.3 ms (NVIDIA), 2.0 / 3.4 ms (AMD), above the budget of
+≤ 2 ms at p99 at 240 Hz in [performance](../testing/performance.md).
+
+Fixes, meant to keep the mock-up's look and blur levels (the owner's visual check is open, V-70):
+1. Glass exactly as the mock-up: the player's round buttons are `house` at 55 % without blur (the first build blurred
+   them).
+2. Glass over playing video samples the video frame blurred once per video frame instead of live `backdrop-blur`
+   ([ADR-0025](0025-video-and-ui-composition.md)).
+3. Fades by colour alpha instead of `opacity` on groups, so no offscreen layers: HUD, menus, toasts, sheet scrim.
+4. Tab crossfade with one layer (the incoming page fades over the opaque outgoing one) and the push dim by an overlay
+   instead of page opacity ([Slint mapping](../design/slint-mapping.md)).
+
+Tried without a reliable gain: `cache-rendering-hint` on fading pages (AMD worse: tab misses 5 → 12); VA-API instead
+of Vulkan Video on AMD (86); converting the next video frame right after each UI frame is submitted (NVIDIA 13 and 23,
+AMD 98 and 106).
+
+Blur cost (first build; the player with menu, chapters, toast, chip and HUD glass open over playing video; UI-thread
+render CPU p50, 5 s per configuration with the first 0.5 s skipped): glass without blur 0.80 ms (NVIDIA) and 0.75 ms (AMD); blur 12 1.34 and
+1.43 ms; blur 24 1.46 and 1.55 ms; adding a sheet with blur 24 over the video 1.76 and 2.15 ms, with 6 of ≈ 1 070 and
+about 140 of ≈ 740 vsyncs missed. GPU time per element was not measured.
+
+Remaining misses: NVIDIA ≈ 20 per pass while browsing (scrolls and page animations) and ≈ 5 in the player. On AMD they
+come about every 33 ms, the video frame interval, during scrolls and animations (cause open, V-66 in the
+[verify register](../verify-register.md)). Both GPUs show one hitch every 10 s in every run, cause unknown (V-65).
+
+Not yet checked: the 120 Hz run (switching the display mode during the run hung the desktop twice; V-64), the owner's
+visual check of text and anti-aliasing, a screen reader, window resize during playback, reduced motion, cursor hiding,
+the window-chrome check, Windows and macOS.
+
+**Outcome (Linux):** the gate is **not met**: at native refresh 0.17 % (NVIDIA) and 0.9 % (AMD) of frames miss, and the UI thread's p99 is above its 2 ms budget. Under
+the gate, the 120 Hz run decides between "owner decides" and "fail"; it has not been run. The owner time-boxed the
+fixes on 2026-12-06 and directed that development start afterwards. This ADR stays Proposed until the 120 Hz run and
+the owner's decision.
 
 ## Consequences
 - Declarative UI, good tooling, headless UI tests.

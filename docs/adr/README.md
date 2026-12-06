@@ -3,14 +3,15 @@
 Format and lifecycle: [ADR-0001](0001-record-architecture-decisions.md). Read this index before designing
 anything. ADR-0024 was accepted on 2026-12-01. The owner approved the design on 2026-12-03, which accepted every
 other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted only when their spike passes.
+ADR-0033 was proposed on 2026-12-06 from spike S1 and awaits the owner's approval.
 
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-rust-first-ffi-policy.md) | Rust-first with performance-critical FFI | Accepted |
-| [0003](0003-slint-ui-with-skia-wgpu.md) | Slint UI with the Skia renderer on wgpu | Proposed — accepted only if spike S2 passes |
+| [0003](0003-slint-ui-with-skia-wgpu.md) | Slint UI with the Skia renderer on wgpu | Proposed — accepted only if spike S2 passes (Linux run 2026-12-06: gate not met; 120 Hz run open) |
 | [0004](0004-own-playback-engine-on-ffmpeg.md) | Own playback engine on FFmpeg demux/decode | Accepted |
-| [0005](0005-zero-copy-hw-decode-into-wgpu.md) | Zero-copy hardware decode into wgpu (with the frame hand-off contract) | Proposed — accepted only if spike S1 passes |
+| [0005](0005-zero-copy-hw-decode-into-wgpu.md) | Zero-copy hardware decode into wgpu (with the frame hand-off contract) | Proposed — accepted only if spike S1 passes (Linux part met 2026-12-06) |
 | [0006](0006-sqlite-library-database.md) | SQLite for the library database | Accepted |
 | [0007](0007-centralised-theme-tokens.md) | Centralised theme tokens as Slint globals | Accepted |
 | [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted |
@@ -38,3 +39,4 @@ other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted onl
 | [0030](0030-supply-chain-and-release-engineering.md) | Supply chain and release engineering | Accepted |
 | [0031](0031-concurrency-and-lifecycle.md) | Concurrency and lifecycle | Accepted |
 | [0032](0032-ffmpeg-build-and-shipping.md) | FFmpeg build and shipping | Accepted |
+| [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Proposed (from spike S1; owner approval pending) |

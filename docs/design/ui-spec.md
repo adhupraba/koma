@@ -145,8 +145,8 @@ grouped rows (title, one-line explanation, control on the right).
 - The video, its subtitles and the ambient light are drawn by Koma's renderer into the picture the interface
   shows ([ADR-0025](../adr/0025-video-and-ui-composition.md)); the glow is rendered there by a shader.
 - **Glass over the video** uses the same backdrop blur and tint as everywhere else
-  ([theme tokens §3](theme-tokens.md#3-materials-shades-and-scrims)), as in the mock-up. A later HDR mode may draw it
-  differently (ADR-0025).
+  ([theme tokens §3](theme-tokens.md#3-materials-shades-and-scrims)), as in the mock-up. In phase 1 its backdrop is the video frame blurred once
+  per video frame, with the player shades redrawn over it (ADR-0025). A later HDR mode may draw it differently.
 - **Top:** round back button, title in `type-section` upper case with a subtitle line (year and genres, or
   "Season 2, episode 4: Interference"); right: **Subtitles**, **Audio**, **Chapters**, **Playback settings** (gear).
   The row leaves room for the window buttons (§1).

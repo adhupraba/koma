@@ -33,8 +33,8 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | `box-shadow` (offset, blur, spread) | `drop-shadow-offset-x/y`, `-blur`, `-spread`, `-color`; rendered once into a cached texture and faded and scaled with its element. Animate a lit bulb's `opacity`, not its shadow colour | `compiler/builtin_elements.rs:644-677`; `core/graphics/boxshadowcache.rs:17, 62-99` |
 | Linear and radial gradients with transparent stops | `@linear-gradient`, `@radial-gradient` (Skia interpolates premultiplied, like CSS) | `skia/itemrenderer.rs:309-339` |
 | `backdrop-filter: blur(n)` over the interface (scrolled top bar, menus and sheets on library pages) | `Rectangle { backdrop-blur: n; }`, same standard deviation as CSS; implemented by the Skia and FemtoVG renderers, not the software renderer. **Rule:** put `opacity` and transforms on the same element as `backdrop-blur`; an ancestor with opacity below 1 or `cache-rendering-hint` hides the backdrop, so the glass would "pop" when a fade ends. On wgpu every frame is a full repaint, so every visible glass element is re-filtered every frame | `compiler/builtin_elements.rs:710-761`; `skia/itemrenderer.rs:943-968`; `i-slint-renderer-femtovg/itemrenderer.rs:669` |
-| `backdrop-filter` over the video (player chips, menus, sheets, panels, toasts) | the same `backdrop-blur`: in phase 1 the video is an `Image` in the Slint scene ([ADR-0025](../adr/0025-video-and-ui-composition.md)). Each video frame repaints the window, so glass over playing video is re-filtered every frame (cost measured in S2) | — |
-| `opacity` | `opacity`; an element with more than one drawn child gets an offscreen layer (a tab crossfade is two full-window layers for 240 ms) | `core/items.rs:953-978`; `skia/itemrenderer.rs:1090-1128` |
+| `backdrop-filter` over the video (player chips, menus, sheets, panels, toasts) | the glass component shows the video frame blurred once per video frame by `koma-render`: an `Image` under the panel's rounded `clip`, placed where the video lies relative to the panel, with the player shades drawn over it where they lie and the same tint, hairline and radius ([ADR-0025](../adr/0025-video-and-ui-composition.md)). Live `backdrop-blur` would re-filter on every UI frame: in S2 a sheet with live blur over playing video missed about 140 of ≈ 740 vsyncs in 4.5 s on the AMD panel | S2, 2026-12-06 ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results)) |
+| `opacity` | `opacity` on a leaf element (no children) needs no layer; on an element with children Skia draws an offscreen layer. **Rule (S2, 2026-12-06):** fade groups by multiplying a fade factor into their colours' alpha (`with-alpha`, `transparentize`) instead of `opacity`, and check overlapping children, which then show through each other. A tab crossfade fades only the incoming page over the opaque outgoing one; a push dims the page below with an overlay `Rectangle`; a sheet scrim fades its colour. `cache-rendering-hint` on fading pages made the AMD panel worse (tab misses 5 → 12). With glass over video from the blurred frame, these rules cut missed frames per 60 s pass from 65–98 to 25 (NVIDIA, 240 Hz) and from 291–311 to 83–90 (AMD, 165 Hz) | `core/items.rs:953-978`; `skia/itemrenderer.rs:1090-1145`; S2 ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results)) |
 | `transform: translate/scale` | `x`/`y`, `transform-scale-x/y`, `transform-origin` | `compiler/typeregister.rs:337-345` |
 | `transition` with `cubic-bezier` | `animate prop { duration; delay; easing; }`; the mock's curves are Slint's named ones (`ease-out`, `ease-out-quart`, …); `spring(bounce)` also exists. A new target restarts from the current value, like CSS transitions | `compiler/lookup.rs:955-995`; `core/properties/properties_animations.rs:399-430` |
 | Reduced motion (`.reduced` in the mock) | Slint skips every `animate` when the platform reports reduced motion; it reads the OS only on Windows. Koma sets every `Motion` duration to 0 for the in-app setting and the macOS/Linux preference ([ADR-0016](../adr/0016-motion-system.md)) | `compiler/llr/lower_expression.rs:775-790`; `winit/windows_settings.rs:13-34` |
@@ -84,12 +84,15 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 
 ## Open points for spike S2
 
-- **Blur over the video.** In phase 1 the video is part of the Slint scene, so real `backdrop-blur` sees it; every
-  video frame repaints the window, so S2 measures glass over playing video. Glass over HDR video is a phase-2
-  question ([ADR-0025](../adr/0025-video-and-ui-composition.md)).
+- **Blur over the video:** settled on Linux in S2 (2026-12-06): glass over playing video uses the frame blurred once
+  per video frame (mapping table above). Glass over HDR video is a phase-2 question
+  ([ADR-0025](../adr/0025-video-and-ui-composition.md)).
 - **[Verify]** Cost of real backdrop blur: Slint warns that it "re-reads and filters every pixel beneath the
   rectangle each time the area is redrawn", and users report it as slow (issue #15248). S2 measures GPU time per
-  glass element at 1080p and 4K, at blur 24 and 12, with lower blur or opaque `glass-strong` as fallbacks.
+  glass element at 1080p and 4K, at blur 24 and 12, with lower blur or opaque `glass-strong` as fallbacks. Linux (S2,
+  2026-12-06; the player with five glass elements open over playing video; UI-thread render CPU p50): no blur 0.80 ms
+  (NVIDIA, 1080p) and 0.75 ms (AMD, 2560 × 1600), blur 12 1.34 and 1.43 ms, blur 24 1.46 and 1.55 ms. GPU time per
+  element, 4K output, Windows and macOS are still open.
 - **[Verify]** Blur under `transform-scale` (sheets scale from 0.92) and glass during fades: no pop, correct blur.
 - **[Verify]** The natural line heights used for `line-height-factor` (Big Shoulders Display 1.19 em, Instrument
   Sans 1.22 em) were measured in Chrome; Slint computes ascent + descent + line gap itself and may differ slightly.

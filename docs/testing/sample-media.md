@@ -21,6 +21,13 @@ Coverage these give: H.264 8-bit, HEVC 10-bit, AAC 2.0/5.1, AC-3/E-AC-3 and dual
 MKV containers, TV season/episode folder layouts with CRC tags, sidecar language/forced/SDH naming, junk-file
 filtering, release-group filename noise.
 
+## Public samples
+Not committed: download from the source and check the SHA-256. Used by spikes S1 and S2.
+
+| File | Source | Size, SHA-256 | Streams (FFmpeg 8.0.1, 2026-12-06) | Licence |
+|---|---|---|---|---|
+| `jellyfish-120-mbps-4k-uhd-hevc-10bit.mkv` | [Jellyfin's Jellyfish archive](https://repo.jellyfin.org/archive/jellyfish/media/), downloaded 2026-12-06 | 450 874 733 bytes; `25e4d773c9acd9cf08feb827506f830bcf61263f8273c69c53fc7b4afe701b0c` | HEVC Main 10 (`yuv420p10le`), 3840 × 2160, 29.97 fps, 30.1 s, ≈ 120 Mb/s; colour primaries, transfer and matrix unspecified; limited range | not stated by the source **[Verify]** |
+
 ## Gaps to fill with public samples (owner: "collect public samples")
 HDR10, HLG, Dolby Vision (profiles 5, 7, 8), HDR10+, AV1, VP9, VC-1, MPEG-2, MKV with ASS + embedded
 fonts, PGS, VobSub, DVB subtitles, TrueHD/Atmos, DTS/DTS-HD MA, E-AC-3 (Atmos), FLAC/Opus multichannel,
