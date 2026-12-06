@@ -16,7 +16,7 @@ koma-core ──► nothing in Koma (no IO)
 ```
 | Crate | Responsibility | unsafe |
 |---|---|---|
-| koma-app | composition root, startup, GPU/device setup, single instance, command line | only GPU-setup module, if Slint's API requires |
+| koma-app | composition root, startup, GPU/device setup, single instance, command line (today a skeleton that carries the application identity used by packaging) | only GPU-setup module, if Slint's API requires |
 | koma-ui | Slint UI, theme tokens, view-models, navigation, focus, motion, in-window overlays | no |
 | koma-core | domain types, commands/events, traits, use-cases (no IO) | no |
 | koma-db | SQLite (`library.db`, `user.db`), migrations, backups, integrity check, repositories, FTS, settings | no |

@@ -69,13 +69,11 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-43 | FFmpeg configure flag list against the pinned version | [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md) | phase 1 (`koma-ffmpeg`) | Claude | Open |
 | V-44 | Bundle layouts for the FFmpeg libraries with `cargo-packager` | [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md) | phase 1 packaging | Claude | Open |
 | V-45 | LGPL relinking instructions for a signed macOS bundle | [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md) | before the first signed release | Claude | Open |
-| V-46 | Hosted arm64 runners for each OS on public repositories | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | phase 1 CI | Claude | Open |
+| V-46 | Hosted arm64 runners for each OS on public repositories. Labels `ubuntu-24.04-arm` and `windows-11-arm` exist (actions/runner-images README, 2026-12-06); best-effort arm64 packages are built with phase 1 step 11, when FFmpeg is bundled per architecture | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | phase 1 step 11 | Claude | Open |
 | V-47 | Pinning or building Skia from source for releases and offline Flatpak builds | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 packaging | Claude | Open |
-| V-48 | SBOM tool (CycloneDX) | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | first release | Claude | Open |
-| V-49 | Store channels and Windows installer type with `cargo-packager` | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | phase 1 packaging | Claude | Open |
-| V-50 | `cargo-packager` signing hooks | [ADR-0023](adr/0023-release-signing-readiness.md) | phase 1 packaging | Claude | Open |
+| V-49 | Store channels (the Windows installer is decided: NSIS, owner 2026-12-06) | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [ADR-0034](adr/0034-packaging-and-installers.md) | the first public release | Claude | Open |
 | V-51 | Flathub verification if the repository moves to an organisation | [ADR-0023](adr/0023-release-signing-readiness.md) | Flathub submission | Owner | Open |
-| V-52 | Microsoft Artifact Signing eligibility and price | [signing](release/signing.md) | at signing time | Owner | Open |
+| V-52 | Microsoft Artifact Signing eligibility and price; which Windows signing provider to use. Only the PFX path exists in `sign-windows`: since 2023-06-01 publicly trusted code-signing keys live in hardware, so a provider adds its own branch to `sign-windows` when chosen | [signing](release/signing.md), [ADR-0034](adr/0034-packaging-and-installers.md) | at signing time | Owner | Open |
 | V-53 | Velopack for self-update | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 3 | Claude | Open |
 | V-71 | Koma's final mark and app icon (the packages ship a placeholder: a `house` rounded square with an `accent` disc) | [koma-app icons](../crates/koma-app/icons/README.md), [ADR-0034](adr/0034-packaging-and-installers.md) | before the first public release (designed by Claude with the owner's delegation, 2026-12-06) | Claude | Open |
 | | **Services** | | | | |
@@ -89,11 +87,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
 
 ## Closed on 2026-12-06
-Closed by applying the rulesets on `main` (phase 1 step 1) and by the Linux part of spike S1.
+Closed by applying the rulesets on `main` (phase 1 step 1), by the Linux part of spike S1 and by the packaging and release setup (plan 1b).
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-62: a ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | yes: GraphQL `bypassActors` names role 5 `admin` with mode `PULL_REQUEST` on "code owner review"; "main protection" has no bypass actors and the REST API reports `current_user_can_bypass: never` for it | [CONTRIBUTING](../CONTRIBUTING.md#repository-settings), [ADR-0011](adr/0011-trunk-based-development.md) |
+| V-48: SBOM tool (CycloneDX) | `cargo-cyclonedx` 0.5.10, run by `release.yml`; the SBOM is attached to the draft release | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), `.github/workflows/release.yml` |
+| V-50: `cargo-packager` signing hooks | secret-gated signing and notarisation steps in `release.yml` and `cargo xtask sign-windows`; steps skip without secrets | [ADR-0034](adr/0034-packaging-and-installers.md), [signing](release/signing.md) |
 | V-14: Linux NVIDIA decode path, NVDEC/CUDA or Vulkan Video | Vulkan Video on the wgpu device shared with Slint: 272.7 fps decode of 4K HEVC 10-bit, zero-copy, clean under Vulkan synchronisation validation (S1, 2026-12-06) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results), [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) |
 
 ## Closed on 2026-12-01

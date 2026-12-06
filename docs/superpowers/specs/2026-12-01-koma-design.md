@@ -535,7 +535,7 @@ Project accounts for these services are registered by the owner when the integra
   configure flags (LGPL compliance).
 - **Packaging/updates:** installable builds from CI for all tier-1 OSes from phase 1, unsigned until release
   time but signing-ready (hardened runtime, ad-hoc signing verified in CI, secret-gated signing steps —
-  [ADR-0023](../../adr/0023-release-signing-readiness.md), [runbook](../../release/signing.md)); `cargo-packager` (MSI/NSIS, .app/.dmg, AppImage, later .deb), Flatpak
+  [ADR-0023](../../adr/0023-release-signing-readiness.md), [runbook](../../release/signing.md)); `cargo-packager` (NSIS installer, .app/.dmg, AppImage and .deb, per [ADR-0034](../../adr/0034-packaging-and-installers.md)), Flatpak
   manifest. From phase 1 "Check for updates" shows a notice when GitHub Releases has a newer version
   ([ADR-0026](../../adr/0026-security-model.md)); self-update via Velopack **[Verify]** in phase 3. Skia is fetched
   as prebuilt binaries by its build script; release builds pin them and offline (Flatpak) builds vendor or build
