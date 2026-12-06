@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod location;
 pub mod time;
 
+pub use location::{SourceId, VPath, VPathError};
 pub use time::{MediaTime, TimeBase};
