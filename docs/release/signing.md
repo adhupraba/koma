@@ -16,10 +16,10 @@ steps at the time of doing them — vendors change them.
 Choose one:
 - **SignPath Foundation** (free for qualifying OSS projects): requires an OSI-approved licence, fully automated
   builds from the public repository, MFA for all team members, and no proprietary components; SignPath becomes
-  the named publisher. Ask them whether Slint's Royalty-free licence is acceptable **[Verify]** (V-32), and whether they can sign each
-  file separately as `cargo-packager` requests it (application, uninstaller, installer) **[Verify]** (V-74): official binaries
-  are not under an OSI-approved licence as a whole (the owner kept Royalty-free 2.0 on 2026-12-03,
-  [ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
+  the named publisher. Ask them whether Slint's Royalty-free licence is acceptable **[Verify]** (V-32):
+  official binaries are not under an OSI-approved licence as a whole (the owner kept Royalty-free 2.0 on 2026-12-03,
+  [ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)). Also ask whether they can
+  sign each file separately as `cargo-packager` requests it (application, uninstaller, installer) **[Verify]** (V-74).
 - **Microsoft Artifact Signing** (formerly Trusted Signing): paid monthly; price **[Verify]**. Public-trust identities
   are offered only to individuals in the USA and Canada and to organisations in the USA, Canada, the EU and the UK
   (Microsoft Learn, Artifact Signing quickstart, checked 2026-12-06); whether the owner is eligible is open (V-52).
@@ -33,8 +33,8 @@ Choose one:
 Then add the provider's branch to `cargo xtask sign-windows`, add its credentials as repository secrets and run the
 release workflow.
 
-**Decision (2026-12-06, Claude with the owner's delegation, [ADR-0035](../adr/0035-windows-signing-provider.md)):** choose at the first public release, in this order:
-SignPath Foundation (free), then Artifact Signing, then a CA's cloud-HSM signing service (a classic certificate on
+**Decision (2026-12-06, Claude with the owner's delegation,
+[ADR-0035](../adr/0035-windows-signing-provider.md)):** choose at the first public release, in this order: SignPath Foundation (free), then Artifact Signing, then a CA's cloud-HSM signing service (a classic certificate on
 a token is not usable in hosted CI). Until then the release workflow's PFX branch
 ([ADR-0034](../adr/0034-packaging-and-installers.md)) works only with a certificate whose key can be exported, such
 as a private-trust or test certificate. It proves the signing hook and the secret handling, not a publicly trusted

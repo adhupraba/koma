@@ -61,22 +61,22 @@ crate sources (checked 2026-12-01; paths inside the crates; full list in the [Sl
   distributing an application "that exposes the APIs, in part or in total, of the Software" (§3). The owner keeps
   Royalty-free 2.0; the options considered are in [ADR-0010](0010-licensing-policy.md#binaries-under-slints-royalty-free-licence).
 - **Gate (S2, design doc §14): not met on Linux on 2026-12-06; replaced by the phase 1 step 11 exit criterion.** The
-  original gate was zero missed vsyncs at native refresh plus a visual check of text and anti-aliasing against the
-  [design mock-up](../design/mockup/README.md) stills and the private reference captures (ADR-0024's private quality bar:
-  text, anti-aliasing, motion smoothness); zero missed only at 120 Hz → owner decides; misses at 120 Hz → fail and a
-  superseding ADR moves to a custom wgpu UI. After the spike (see "Decision after the spike" below) Slint is kept and
-  the bar is kept, not lowered. Zero missed vsyncs at native refresh in the S2 scenario is the UI frame-pacing budget of
+  original gate was zero missed vsyncs at native refresh plus a visual check of text, anti-aliasing and motion smoothness, against the mock-up and the private reference captures ([ADR-0024](0024-marquee-visual-design.md));
+  zero missed only at 120 Hz → owner decides; misses at 120 Hz → fail and a superseding ADR moves to a custom wgpu UI.
+  After the spike (see "Decision after the spike" below) Slint is kept and the bar is kept, not lowered. Zero missed
+  vsyncs at native refresh in the S2 scenario is the UI frame-pacing budget of
   [performance](../testing/performance.md):
-  - **When it is measured:** in phase 1 step 11 of the [roadmap](../roadmap.md#phase-1--core-player-and-library-local--smb),
-    the first step where the library grid and the player UI exist: the S2 scenario is rerun on `koma-ui` and
-    `koma-app` with zero missed vsyncs at native refresh on each tier-1 machine's display: the 165 Hz panel and the 240 Hz Odyssey on Linux, the Windows PC's display (recorded in the [hardware matrix](../testing/hardware-matrix.md) before then) and the MacBook Air's panel (V-03). Earlier steps measure
-    parts of it (UI-thread time, V-67, V-69), so problems surface before step 11.
+  - **When it is measured:** in phase 1 step 11 of the
+    [roadmap](../roadmap.md#phase-1--core-player-and-library-local--smb), the first step where the library grid and the
+    player UI exist: the S2 scenario is rerun on `koma-ui` and `koma-app` with zero missed vsyncs at native refresh
+    on each tier-1 machine's display: the 165 Hz panel and the 240 Hz Odyssey on Linux, the Windows PC's display
+    (recorded in the [hardware matrix](../testing/hardware-matrix.md) before then, V-75) and the MacBook Air's panel
+    (V-03). Earlier steps measure parts of it (UI-thread time, V-67, V-69), so problems surface before step 11.
   - **If it is missed:** profile and fix, starting with the open causes (V-65, V-66). If the bar is still missed when
     phase 1 should end, a new ADR decides, for example accepting a measured bar with its numbers, or changing
     renderer or toolkit (the custom wgpu UI). Phase 1 is not declared done with the bar silently missed.
-  - **Visual check:** text and anti-aliasing are compared side by side with the mock-up and the private reference
-    captures (V-72); window resize during playback on the hybrid laptop and cursor hiding are checked in the same
-    step.
+  - **Visual check (V-72):** text, anti-aliasing and motion smoothness, against the mock-up and the private reference captures ([ADR-0024](0024-marquee-visual-design.md)); window resize during playback on the hybrid laptop and cursor hiding are checked in
+    the same step.
 
 ## Spike results
 **Linux part, 2026-12-06** (machine, drivers and versions as in [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md#spike-results);
@@ -126,24 +126,25 @@ Not yet checked: the 120 Hz run (switching the display mode during the run hung 
 visual check of text and anti-aliasing, a screen reader, window resize during playback, reduced motion, cursor hiding,
 the window-chrome check, Windows and macOS.
 
-**Outcome (Linux):** the gate is **not met**: at native refresh 0.17 % (NVIDIA) and 0.9 % (AMD) of frames miss, and the UI thread's p99 is above its 2 ms budget. Under
-the gate, the 120 Hz run decides between "owner decides" and "fail"; it has not been run. The owner time-boxed the
+**Outcome (Linux):** the gate is **not met**: at native refresh 0.17 % (NVIDIA) and 0.9 % (AMD) of frames miss, and the UI thread's p99 is above its 2 ms budget.
+Under the gate, the 120 Hz run decides between "owner decides" and "fail"; it has not been run. The owner time-boxed the
 fixes on 2026-12-06 and directed that development start afterwards.
 
 **Decision after the spike (2026-12-06, Claude, with the owner's delegation):** accept Slint although the gate was
 not met. This is a judgement, not a measured result. What the spike supports: the fixes above cut the misses (NVIDIA
-from 65–98 to 25 per pass, AMD from 291–311 to 83–90) Only UI-thread CPU time was measured, not GPU
-time, and no UI-thread figures from before the fixes are recorded. What it does not support: none of the remaining misses has a confirmed cause. The cause of the 10 s
-hitch is unknown (V-65); the AMD misses at the video frame interval are a hypothesis about the shared integrated GPU
+from 65–98 to 25 per pass, AMD from 291–311 to 83–90). Only UI-thread CPU time was measured, not GPU
+time, and no UI-thread figures from before the fixes are recorded. What it does not support: none of the remaining
+misses has a confirmed cause. The cause of the 10 s hitch is unknown (V-65); the AMD misses at the video frame interval are a hypothesis about the shared integrated GPU
 (V-66); the NVIDIA misses while browsing and the UI thread's p99 above its budget were not analysed further. Two items
 are known work for production code but were not shown to cause the misses: the wgpu command-encoder allocation per
-video frame (V-67) and the frame scheduler's lead, which left 21 of 834 video frames late on NVIDIA (V-69). So the
+video frame (V-67), and the frame scheduler's lead, which left 21 of 834 video frames late on NVIDIA (V-69). So the
 misses may not all be removable in `koma-ui`, `koma-render` and `koma-player`: **accepting Slint takes the risk that an
 open cause lies in Slint or Skia themselves.** The spike code was throwaway.
 
 **Why Slint is kept over the alternatives:** the options are in "Alternatives considered". A custom wgpu UI is the
-only option not already rejected that would remove the risk, but it was estimated at about six months more work and builds widgets, text input
-and accessibility from scratch; it was not measured, so there is no evidence it would miss fewer vsyncs. Slint with
+only option not already rejected that would remove the risk. It was estimated at about six months more work and builds
+widgets, text input and accessibility from scratch, and it was not measured, so there is no evidence it would miss
+fewer vsyncs. Slint with
 FemtoVG implements backdrop blur, but Slint's own docs describe its text and path quality as "sometimes sub-optimal",
 and this ADR records no FemtoVG measurement. The other frameworks were rejected earlier (design doc §4.2) and the owner
 chose Slint on 2026-12-01. Keeping Slint over the custom UI is Claude's call, made on cost and the size of the
@@ -161,7 +162,8 @@ on it.
 - Larger binary (Skia); Skia's prebuilt-binary download needs pinning for releases and special handling for
   offline (Flatpak) builds.
 - Slint renders on the UI thread only; heavy UI work competes with animation (measured in S2).
-- The zero-miss bar is an exit criterion of phase 1 step 11; if `koma-ui` misses it, a new ADR decides (see the Decision section).
+- The zero-miss bar is an exit criterion of phase 1 step 11; if `koma-ui` misses it, a new ADR decides (see the
+  Decision section).
 
 ## Alternatives considered
 - Custom wgpu UI (Vello/taffy/cosmic-text): fallback; estimated +6 months.

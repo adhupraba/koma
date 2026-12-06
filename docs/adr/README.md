@@ -4,7 +4,8 @@ Format and lifecycle: [ADR-0001](0001-record-architecture-decisions.md). Read th
 anything. ADR-0024 was accepted on 2026-12-01. The owner approved the design on 2026-12-03, which accepted every
 other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted only when their spike passes.
 On 2026-12-06 the owner delegated the open decisions to Claude: ADR-0003 and ADR-0025 (phase 1) were accepted after
-spike S2 although its gate was not met, and ADR-0033, ADR-0034 and ADR-0035 were accepted. ADR-0005 waits for the Windows and macOS parts of spike S1.
+spike S2 although its gate was not met, and ADR-0033, ADR-0034 and ADR-0035 were accepted. ADR-0005 waits for the Windows and macOS parts
+of spike S1.
 
 | ADR | Title | Status |
 |---|---|---|

@@ -45,10 +45,13 @@ Build order (each step is a tested crate before integration):
     update notice, diagnostics export and safe mode ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).
     **Exit criterion (phase 1 is not done without it,
     [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision)):** the S2 scenario rerun on `koma-ui` and `koma-app`
-    with zero missed vsyncs at native refresh on each tier-1 machine's display: the 165 Hz panel and the 240 Hz Odyssey on Linux, the Windows PC's display and the MacBook Air's panel (V-03); the text, anti-aliasing and motion check against the mock-up and the private
-    reference captures (V-72); and window resize during playback on the hybrid laptop and cursor hiding. If it is
-    missed, profile and fix; if it is still missed, a new ADR decides (accept a measured bar, or change renderer or
-    toolkit). The Windows PC's display is recorded in the [hardware matrix](testing/hardware-matrix.md) before then.
+    with zero missed vsyncs at native refresh on each tier-1 machine's display: the 165 Hz panel and the 240 Hz
+    Odyssey on Linux, the Windows PC's display and the MacBook Air's panel (V-03); the visual check of text,
+    anti-aliasing and motion smoothness, against the mock-up and the private reference captures
+    ([ADR-0024](adr/0024-marquee-visual-design.md), V-72); and window resize during playback on the hybrid laptop and
+    cursor hiding. If it is missed, profile and fix; if it is still missed, a new ADR decides (accept a measured bar,
+    or change renderer or toolkit). The Windows PC's display is recorded in the
+    [hardware matrix](testing/hardware-matrix.md) before then (V-75).
 
 Applies from the first crate: input limits and fuzz targets for each parser ([ADR-0026](adr/0026-security-model.md)),
 redacted logging, and the platform minimums in [platforms](platforms.md).

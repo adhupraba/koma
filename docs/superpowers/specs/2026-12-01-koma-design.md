@@ -703,7 +703,10 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
 11. **Start of implementation (2026-12-03):** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
     (workspace, gates, CI) is built alongside while the Windows and macOS parts of the spikes wait for the owner's
     machines ([roadmap](../../roadmap.md)).
-12. **Owner decisions of 2026-12-06:** The owner time-boxed the S2 fixes and directed that development start afterwards; the owner delegated the open decisions to Claude: the S2 outcome (ADR-0003, and ADR-0025 for phase 1), ADR-0033, plan 1b and ADR-0034, the withdrawn 120 Hz run, the glass-over-video check, the Windows signing provider and the app icon. This replaces decision 8 for
+12. **Owner decisions of 2026-12-06:** The owner time-boxed the S2 fixes and directed that
+    development start afterwards; the owner delegated the open decisions to Claude: the S2 outcome (ADR-0003, and ADR-0025 for
+    phase 1), ADR-0033, plan 1b and ADR-0034, the withdrawn 120 Hz run, the glass-over-video check, the Windows signing
+    provider and the app icon. This replaces decision 8 for
     ADR-0003 and ADR-0025: they are accepted although spike S2's gate was not met on Linux, with the zero-miss bar
     moved to a phase 1 exit criterion ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md#decision)). ADR-0005 still
     waits for spike S1.

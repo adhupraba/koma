@@ -2,7 +2,8 @@
 
 Implements [design doc §10.5](../superpowers/specs/2026-12-01-koma-design.md#105-performance-budgets). Spike S2 recorded
 the first Linux numbers (2026-12-06, [ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results); spike S7 recorded
-early ones in [ADR-0025](../adr/0025-video-and-ui-composition.md)); after that every release is measured on the owner's hardware ([hardware matrix](hardware-matrix.md)).
+early ones in [ADR-0025](../adr/0025-video-and-ui-composition.md)); after that every release is measured on the owner's hardware
+([hardware matrix](hardware-matrix.md)).
 
 ## Budgets
 Values marked **[Call]** are Claude's starting proposals; spikes may adjust them with the owner's agreement.
