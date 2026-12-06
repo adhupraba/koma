@@ -348,11 +348,11 @@ textures are linear `Rgba16Float` ([ADR-0025](../../adr/0025-video-and-ui-compos
 
 ### 7.5 Audio — [ADR-0014](../../adr/0014-audio-output-and-passthrough.md)
 Decode everything to float PCM via FFmpeg; resample (`rubato`), channel map/downmix, volume boost (+50…
-+300% with a limiter), delay; output via `cpal` (WASAPI / CoreAudio / ALSA, PulseAudio, PipeWire). On Linux Koma uses
-`cpal`'s PulseAudio host with a fixed buffer, and its ALSA host as the fallback (spike S4,
++300% with a limiter), delay; output via `cpal`: WASAPI, CoreAudio, and on Linux its PulseAudio host (also served by
+PipeWire desktops) with a fixed buffer, falling back to its ALSA host (spike S4,
 [ADR-0037](../../adr/0037-linux-audio-output-and-iec61937-packer.md)).
 **Passthrough** (AC-3, E-AC-3, TrueHD/Atmos, DTS, DTS-HD): IEC 61937 packing in Rust (unit-tested against
-the spec) + per-OS bitstream output; **experimental** until a tester with a receiver verifies it.
+the public part of the spec, codec mappings compared with FFmpeg's `spdif` muxer, ADR-0037) + per-OS bitstream output; **experimental** until a tester with a receiver verifies it.
 
 ### 7.6 Subtitles — [ADR-0015](../../adr/0015-subtitle-stack.md)
 - Parsers (Rust, own): SRT, WebVTT, SSA/ASS, TTML, MicroDVD **[Call]**. Bitmap formats (PGS, VobSub, DVB)

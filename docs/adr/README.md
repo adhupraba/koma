@@ -6,7 +6,8 @@ other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted onl
 On 2026-12-06 the owner delegated the open decisions to Claude: ADR-0003 and ADR-0025 (phase 1) were accepted after
 spike S2 although its gate was not met, and ADR-0033, ADR-0034 and ADR-0035 were accepted. On the same day the owner approved ADR-0036, which
 disables the required code-owner review while one person has write access. ADR-0005 waits for the Windows and macOS parts
-of spike S1. On 2026-12-07 ADR-0037 recorded the Linux part of spike S4 (audio output and the IEC 61937 packer).
+of spike S1. On 2026-12-07 ADR-0037 recorded the Linux part of spike S4 (audio output and the IEC 61937 packer), accepted by
+Claude with the owner's delegation.
 
 | ADR | Title | Status |
 |---|---|---|
