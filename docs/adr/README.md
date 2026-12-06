@@ -3,7 +3,8 @@
 Format and lifecycle: [ADR-0001](0001-record-architecture-decisions.md). Read this index before designing
 anything. ADR-0024 was accepted on 2026-12-01. The owner approved the design on 2026-12-03, which accepted every
 other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted only when their spike passes.
-ADR-0033 was proposed on 2026-12-06 from spike S1 and awaits the owner's approval.
+ADR-0033 (from spike S1) was proposed on 2026-12-06 and awaits the owner's approval. ADR-0034 (packaging) was accepted
+on 2026-12-06 with plan 1b, by Claude with the owner's delegation.
 
 | ADR | Title | Status |
 |---|---|---|
@@ -40,3 +41,4 @@ ADR-0033 was proposed on 2026-12-06 from spike S1 and awaits the owner's approva
 | [0031](0031-concurrency-and-lifecycle.md) | Concurrency and lifecycle | Accepted |
 | [0032](0032-ffmpeg-build-and-shipping.md) | FFmpeg build and shipping | Accepted |
 | [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Proposed (from spike S1; owner approval pending) |
+| [0034](0034-packaging-and-installers.md) | Packaging and installers | Accepted (2026-12-06, with plan 1b) |
