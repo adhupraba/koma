@@ -20,6 +20,14 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `Segment { location, start, end }` (file time), `Chapter { start, title }` (Playable time),
   `Track { id, kind, language, title, default, forced, streams }` with `TrackId(u32)` and
   `TrackKind::{Video, Audio, Subtitle}`.
+- `RandomAccess` — the blocking byte stream FFmpeg reads through: `read_at(offset, buf) -> Result<usize, SourceError>`
+  and `size() -> Option<u64>`. Contract: `Ok(0)` only at the end; returns within a bounded time (5 s, ADR-0031) or with
+  `SourceError::Interrupted` soon after the stream's `Interrupt` is triggered.
+- `Interrupt` — a flag shared by clones: `new()`, `trigger()`, `clear()`, `is_triggered()`.
+- `SourceError` — `NotFound`, `PermissionDenied`, `Unavailable`, `TimedOut`, `Interrupted`, `Io(ErrorKind)`, with
+  `From<std::io::Error>` (connection and network kinds map to `Unavailable`).
+- `fakes::MemoryRandomAccess` (feature `fakes`; always built for this crate's tests) — bytes in memory:
+  `new(data, interrupt)`, `with_max_read(n)` for short reads, `failing_at(offset, error)`.
 
 ## Invariants
 - Tick conversions compute in `i128` and round to the nearest value with halves away from zero, as FFmpeg's
@@ -29,7 +37,9 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - A `Playable` always has at least one segment with `0 <= start < end`, a duration that fits in `MediaTime`,
   chapters strictly increasing inside `[0, duration)`, unique track ids and one stream entry per segment per track.
   `locate` clamps to `[0, duration]`; a time on a boundary belongs to the segment that starts there.
+- Error messages carry no paths or other user data (ADR-0028).
 - No `unsafe`, no IO, no panics in non-test code.
 
 ## How to test
-`cargo test -p koma-core`: unit tests in each module, property tests in `tests/properties.rs`.
+`cargo test -p koma-core`: unit tests in each module, property tests in `tests/properties.rs`. Other crates' tests
+use the fakes with `koma-core = { path = "../koma-core", features = ["fakes"] }` under `[dev-dependencies]`.
