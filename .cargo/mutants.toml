@@ -1,0 +1,3 @@
+# cargo-mutants settings (ADR-0008). Copy only tracked and unignored files into the scratch build tree, so git-ignored
+# folders such as spikes/ and their build output never fill the temporary disk.
+gitignore = true
