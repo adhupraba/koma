@@ -42,8 +42,8 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 - `.github/workflows/package.yml` runs `cargo xtask package` on Linux, Windows and macOS (setup in
   `.github/actions/prepare-packaging`) and uploads the installers as `koma-<os>` artefacts for 14 days.
   `.github/workflows/flatpak.yml` builds, validates and smoke-tests the Flatpak bundle (`koma-flatpak`) when
-  Flatpak, app or lock-file paths change. Both are listed in `main-protection.json` (the package checks as `package / <os>`) and become required once the
-  owner applies that file.
+  Flatpak, app or lock-file paths change. Both are listed in `main-protection.json` (the package checks as `package / <os>`); the package checks have been
+  required since 2026-12-06.
 - `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue) and runs
   `cargo xtask mutants-full` weekly.
 - Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
@@ -55,14 +55,18 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 `repos/adhupraba/koma/rulesets/<id>` to update one).
 - `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
   merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and six checks from GitHub Actions
-  (app 15368), run on the latest base: the three `gate` checks and the three `package` checks. The package checks go
-  live when the owner applies the file.
+  (app 15368), run on the latest base: the three `gate` checks and the three `package` checks. The package checks are live
+  (applied 2026-12-06).
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
   `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the
   bypass never covers the checks of `main-protection.json`. **It is disabled since 2026-12-06**
   ([ADR-0036](docs/adr/0036-review-requirement-with-one-maintainer.md)): one person has write access and the author
   cannot approve their own pull request. The independent review is still recorded on every pull request. To enable it
   again, run `gh api --method PUT repos/adhupraba/koma/rulesets/28830150 -f enforcement=active`.
+- Environment `release` (created 2026-12-06): the owner is the required reviewer, and deployments are allowed only
+  from branch `main` and tags `v*`. The `package` jobs of `release.yml` run in it, so every release run waits for that approval.
+  A manual run (`workflow_dispatch`) is always a dry run that keeps the files as an artefact; the first one (run
+  47668286724 on 2026-12-06) succeeded.
 - Field names checked on 2026-12-03 against GitHub's REST description
   (`github/rest-api-description`, `descriptions/api.github.com/api.github.com.json`, schemas
   `repository-ruleset-bypass-actor`, `repository-rule-pull-request`, `repository-rule-required-status-checks`).

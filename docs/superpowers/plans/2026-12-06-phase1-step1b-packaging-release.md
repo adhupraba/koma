@@ -370,7 +370,7 @@ then `git merge-base --is-ancestor HEAD origin/main`).
 - [ ] **Step 1:** Write the doc changes; `cargo xtask ci` — all `[ok]`; commit `docs: record packaging setup`.
 - [ ] **Step 2:** Independent review of the whole branch (separate reviewer subagent), findings fixed test-first, review
   recorded on the PR; squash-merge when every required check is green.
-- [ ] **Step 3:** With the owner's go-ahead: apply the updated `main-protection.json` (`gh api --method PUT repos/adhupraba/koma/rulesets/28830149 --input …`);
+- [x] **Step 3 (done 2026-12-06):** With the owner's go-ahead: apply the updated `main-protection.json` (`gh api --method PUT repos/adhupraba/koma/rulesets/28830149 --input …`);
   create the `release` environment with the owner as required reviewer and deployments limited to tags `v*` and
   branch `main`; run `gh workflow run release.yml` (dry run) and
   check `SHA256SUMS`, the SBOM and `gh attestation verify dist/<file> -R adhupraba/koma` for one artefact.
