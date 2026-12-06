@@ -134,6 +134,10 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
 4. **Start of implementation:** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
    (workspace, gates, CI) is built alongside while the Windows and macOS parts of the spikes wait for the owner's
    machines.
+5. **Owner decisions of 2026-12-06:** The owner time-boxed the S2 fixes and directed that development start afterwards; the owner delegated the open decisions to Claude: the S2 outcome (ADR-0003, and ADR-0025 for phase 1), ADR-0033, plan 1b and ADR-0034, the withdrawn 120 Hz run, the glass-over-video check, the Windows signing provider and the app icon. This replaces item 1 for
+   ADR-0003 and ADR-0025: they are accepted although spike S2's gate was not met on Linux, with the zero-miss bar
+   moved to a phase 1 exit criterion ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#decision)). ADR-0005 still
+   waits for spike S1.
 
 ## 12. Pending owner decisions (raised 2026-12-01)
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before

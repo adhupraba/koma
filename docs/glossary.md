@@ -36,7 +36,7 @@
 | Tokens | Named design values (colour, type, space, radius, motion) in `ui/theme/` |
 | Humble object | Thin adapter around untestable IO with no decision logic |
 | Spike | Throwaway experiment answering one question, kept outside the repo history ([ADR-0022](adr/0022-spikes-outside-the-gated-workspace.md)) |
-| Spike gate | An ADR that is accepted only if its spike passes (ADR-0005 on S1; ADR-0003 and ADR-0025 were gated on S2 and accepted after it on 2026-12-06) |
+| Spike gate | An ADR that is accepted only if its spike passes (ADR-0005 on S1; ADR-0003 and ADR-0025 were gated on S2 and accepted after it on 2026-12-06, although its gate was not met) |
 | Tier 1 | Platforms tested on the owner's hardware before every release ([platforms](platforms.md)) |
 | Trickplay | Small thumbnails along the timeline, shown in the scrub preview |
 | Synced | Remote items downloaded for offline viewing (phase 3); the "Synced" filter in the library |

@@ -100,8 +100,8 @@ artwork-rich library that organises itself, and a fluid, animated UI at high ref
 ### 4.2 UI framework
 | Option | Trade-off | Verdict |
 |---|---|---|
-| **A. Slint, Skia renderer drawing into wgpu** | Declarative `.slint`; states, transitions, animations; Skia anti-aliasing and text; imports RGBA8 wgpu textures; transparent windows; headless test backend with mocked time. Unstable feature flags; 8-bit surface (HDR output needs a surface of Koma's own, phase 2, [ADR-0025](../../adr/0025-video-and-ui-composition.md)); 120+ fps unproven. | **Chosen** (owner confirmed 2026-12-01), accepted after spike S2 on 2026-12-06; the zero-miss bar moves to `koma-ui` ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md)) |
-| B. Fully custom (wgpu + Vello or own renderer + taffy + cosmic-text) | Total control; estimated +6 months; widgets, text input and accessibility built ourselves. | Fallback if `koma-ui` misses the zero-miss bar, via a superseding ADR |
+| **A. Slint, Skia renderer drawing into wgpu** | Declarative `.slint`; states, transitions, animations; Skia anti-aliasing and text; imports RGBA8 wgpu textures; transparent windows; headless test backend with mocked time. Unstable feature flags; 8-bit surface (HDR output needs a surface of Koma's own, phase 2, [ADR-0025](../../adr/0025-video-and-ui-composition.md)); 120+ fps unproven. | **Chosen** (owner confirmed 2026-12-01), accepted after spike S2 on 2026-12-06 although its gate was not met; the zero-miss bar moves to `koma-ui` ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md)) |
+| B. Fully custom (wgpu + Vello or own renderer + taffy + cosmic-text) | Total control; estimated +6 months; widgets, text input and accessibility built ourselves. | If `koma-ui` misses the zero-miss bar, a new ADR chooses between a measured bar, another renderer or toolkit, and this option |
 | C. GPUI | Very fast, but its own renderer (not wgpu), API churn, hard video integration. | Rejected |
 | D. Iced / egui / Dioxus | Weaker animation story (Iced), immediate-mode look (egui), webview by default (Dioxus). | Rejected |
 
@@ -608,8 +608,8 @@ become ADRs with measurements. Questions and pass criteria in full: [roadmap](..
 | Risk | Mitigation |
 |---|---|
 | wgpu external-texture interop / shared device with Slint (S1) | Spike first; fallback: GPU-to-GPU copy (never a CPU round trip) |
-| Slint (`koma-ui`) can't hold the zero-miss bar or lacks needed effects | Custom wgpu UI (§4.2 B) via superseding ADR |
-| One layer in phase 1: video cadence depends on the UI thread (every video frame repaints the UI) | UI-thread budget enforced by the performance gate; nothing blocks the UI thread; S2 measures it with video playing |
+| Slint (`koma-ui`) can't hold the zero-miss bar or lacks needed effects | A new ADR chooses: a measured bar, another renderer or toolkit, or the custom wgpu UI (§4.2 B) ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md#decision)) |
+| One layer in phase 1: video cadence depends on the UI thread (every video frame repaints the UI) | UI-thread budget enforced by the performance gate; nothing blocks the UI thread; the step 11 rerun of the S2 scenario on `koma-ui` measures it with video playing |
 | HDR output (phase 2) needs a new composition (S7 or S8) | ADR-0025's rules keep the change inside `koma-render`, `koma-platform` and `koma-app` |
 | Real backdrop-blur cost at high refresh (S2) | Lower blur radius, or opaque `glass-strong` |
 | Hybrid GPUs (decode on one GPU, display on another) | GPU-follows-display rule (§6.2); copy fallback |
@@ -703,6 +703,10 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
 11. **Start of implementation (2026-12-03):** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
     (workspace, gates, CI) is built alongside while the Windows and macOS parts of the spikes wait for the owner's
     machines ([roadmap](../../roadmap.md)).
+12. **Owner decisions of 2026-12-06:** The owner time-boxed the S2 fixes and directed that development start afterwards; the owner delegated the open decisions to Claude: the S2 outcome (ADR-0003, and ADR-0025 for phase 1), ADR-0033, plan 1b and ADR-0034, the withdrawn 120 Hz run, the glass-over-video check, the Windows signing provider and the app icon. This replaces decision 8 for
+    ADR-0003 and ADR-0025: they are accepted although spike S2's gate was not met on Linux, with the zero-miss bar
+    moved to a phase 1 exit criterion ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md#decision)). ADR-0005 still
+    waits for spike S1.
 
 ## 19. Pending owner decisions
 Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.

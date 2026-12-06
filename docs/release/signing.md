@@ -16,7 +16,8 @@ steps at the time of doing them — vendors change them.
 Choose one:
 - **SignPath Foundation** (free for qualifying OSS projects): requires an OSI-approved licence, fully automated
   builds from the public repository, MFA for all team members, and no proprietary components; SignPath becomes
-  the named publisher. Ask them whether Slint's Royalty-free licence is acceptable **[Verify]**: official binaries
+  the named publisher. Ask them whether Slint's Royalty-free licence is acceptable **[Verify]** (V-32), and whether they can sign each
+  file separately as `cargo-packager` requests it (application, uninstaller, installer) **[Verify]** (V-74): official binaries
   are not under an OSI-approved licence as a whole (the owner kept Royalty-free 2.0 on 2026-12-03,
   [ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
 - **Microsoft Artifact Signing** (formerly Trusted Signing): paid monthly; price **[Verify]**. Public-trust identities
@@ -29,9 +30,10 @@ Choose one:
   Private Keys" (2022-09) and DigiCert's blog post on improved code-signing key protection (checked 2026-12-06). A
   CA-issued certificate therefore cannot be exported as a PFX file into a secret for hosted CI. It means a USB token
   (not usable on hosted runners) or the CA's cloud-HSM signing service, which needs provider-specific signing code.
-Then add the provider's credentials as repository secrets and run the release workflow.
+Then add the provider's branch to `cargo xtask sign-windows`, add its credentials as repository secrets and run the
+release workflow.
 
-**Decision (2026-12-06, Claude with the owner's delegation):** choose at the first public release, in this order:
+**Decision (2026-12-06, Claude with the owner's delegation, [ADR-0035](../adr/0035-windows-signing-provider.md)):** choose at the first public release, in this order:
 SignPath Foundation (free), then Artifact Signing, then a CA's cloud-HSM signing service (a classic certificate on
 a token is not usable in hosted CI). Until then the release workflow's PFX branch
 ([ADR-0034](../adr/0034-packaging-and-installers.md)) works only with a certificate whose key can be exported, such

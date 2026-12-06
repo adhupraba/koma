@@ -1,7 +1,7 @@
 # ADR-0025: Video and UI composition
 
-- **Status:** Phase 1 (one layer, SDR output) Accepted (2026-12-06, with ADR-0003 after spike S2); HDR output is
-  decided in phase 2
+- **Status:** Accepted for phase 1 (one layer, SDR output), 2026-12-06, with ADR-0003 after spike S2; HDR output is
+  decided in phase 2 by a superseding ADR
 - **Date:** 2026-12-01; revised 2026-12-03 (HDR output deferred to phase 2); revised 2026-12-06 (glass over playing video, from S2)
 - **Proposed by:** Claude, from the owner's decisions of 2026-12-01 and 2026-12-03 · **Approval:** project owner approved the design 2026-12-03; phase 1 accepted by Claude, with the owner's delegation, 2026-12-06
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md), [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0024](0024-marquee-visual-design.md), [ADR-0031](0031-concurrency-and-lifecycle.md)
@@ -111,7 +111,8 @@ backdrop blur is Skia-only is out of date: the FemtoVG renderer implements it to
 lacks it (see [ADR-0003](0003-slint-ui-with-skia-wgpu.md)).
 
 ## Spike results
-**Phase 1, Linux, spike S2 (2026-12-06):** full results in [ADR-0003](0003-slint-ui-with-skia-wgpu.md#spike-results).
+**Phase 1, Linux, spike S2 (2026-12-06):** full results in [ADR-0003](0003-slint-ui-with-skia-wgpu.md#spike-results); the S2 gate was
+not met and ADR-0003's [decision](0003-slint-ui-with-skia-wgpu.md#decision) explains why the composition is accepted anyway.
 The one-layer composition played 4K HEVC 10-bit with no dropped video frames while the scripted interface scenario ran
 at native refresh. After the fixes listed there, 0.17 % (NVIDIA, 240 Hz) and 0.9 % (AMD, 165 Hz) of UI frames missed
 their vsync, and 1–5 (NVIDIA) and 13–16 (AMD) of 1 813 video frames per pass were shown late. Glass over playing video

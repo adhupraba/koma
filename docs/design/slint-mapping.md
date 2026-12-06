@@ -25,7 +25,7 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | Wrapping poster grids (`flex-wrap`) in the library | a `ListView` whose items are grid **rows**; the Rust model re-chunks the items when the width changes. A Koma component named `ListView` with the same properties is also virtualised, so scrollbars can be Koma's | `core/model/repeater.rs:280-546`; `compiler/object_tree.rs:2124-2137` |
 | Small wraps (chips, option pills, recent searches) | `FlexboxLayout` (instantiates every child: fine for tens of items, not for grids) | `compiler/builtin_elements.rs:2983-3176` |
 | Vertical page scrolling, wheel smoothing, trackpad momentum | `Flickable` (built-in fling, per-OS velocity tracking); set `mouse-drag-pan-enabled: false` so mouse presses are not held back 100 ms | `core/items/flickable.rs:66-81`; `compiler/builtin_elements.rs:1657-1677` |
-| Horizontal rows inside the vertical page | `Flickable` per row. `ListView` virtualises vertical lists only, so long rows (Unwatched, More like this) are windowed by hand from `content-x` (slint-ui/slint issue #3614, open). A trackpad gesture with horizontal drift is captured by the row and its vertical part is lost (no axis lock); measured in S2 | `compiler/widgets/common/listview.slint:13`; `core/items/flickable.rs:591-604, 694-706` |
+| Horizontal rows inside the vertical page | `Flickable` per row. `ListView` virtualises vertical lists only, so long rows (Unwatched, More like this) are windowed by hand from `content-x` (slint-ui/slint issue #3614, open). A trackpad gesture with horizontal drift is captured by the row and its vertical part is lost (no axis lock); to be checked in phase 1 step 7 (V-73) | `compiler/widgets/common/listview.slint:13`; `core/items/flickable.rs:591-604, 694-706` |
 | Scrollbars | `Flickable` draws none; a thin bar drawn from `content-y` | `compiler/builtin_elements.rs:1651-1652` |
 | `border-radius` (per corner), solid borders, inset hairlines | `Rectangle` `border-*-radius`, `border-width`, `border-color` (borders are drawn inside the geometry) | `compiler/builtin_elements.rs:553-643` |
 | `overflow: hidden` with rounded corners | `clip: true` on a rounded `Rectangle`; `Image` has no radius, so artwork sits in a clipped `Rectangle` | `compiler/builtin_elements.rs:579-625, 820-967` |
@@ -82,7 +82,7 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | Tabular (fixed-width) digits | no OpenType feature control found | time labels sit in fixed-width boxes so they do not jitter. |
 | CSS filters, masks, blend modes, clip paths | none | not used anywhere in the mock-up (see the header of `mockup/app.css`). |
 
-## Open points from spike S2
+## Open points for `koma-ui` and the spike results
 
 - **Blur over the video:** settled on Linux in S2 (2026-12-06): glass over playing video uses the frame blurred once
   per video frame (mapping table above). Glass over HDR video is a phase-2 question
