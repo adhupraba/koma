@@ -12,16 +12,18 @@ pinned inputs. Facts checked on 2026-12-06 in the published sources of `cargo-pa
 MIT OR Apache-2.0; paths inside the crate):
 - Formats: NSIS, WiX, `.app`, DMG, AppImage, `.deb` and pacman (`src/package/`). NSIS installs per user without
   administrator rights by default (`config/mod.rs:1125-1132`).
-- It reads `[package.metadata.packager]` from `Cargo.toml`, with camelCase keys and unknown keys rejected
-  (`config/mod.rs`, `cli/mod.rs:47-52`).
+- It reads `[package.metadata.packager]` from `Cargo.toml` (`cli/config.rs:127-160`), with camelCase keys and unknown
+  keys rejected (`config/mod.rs`).
 - On macOS it signs only when `signingIdentity` is configured (`package/app/mod.rs:146-165`) and always adds
   `--timestamp` (`codesign/macos.rs:212-252`); the identity cannot come from an environment variable.
-- On Windows a `signCommand` with `%1` replaces `signtool` and signs both the program and the installer
-  (`config/mod.rs:1432-1440`, `package/nsis/mod.rs:358, 602`).
+- On Windows a `signCommand` with `%1` replaces `signtool` and signs the program, the uninstaller (through
+  `!uninstfinalize`, run from `<out>/.cargo-packager/nsis/x64`) and the installer (`config/mod.rs:1432-1440`,
+  `package/nsis/mod.rs:358, 394-396, 602`). The command is split on spaces (`codesign/windows.rs:130-138`).
 - Tools are downloaded into `<user cache>/.cargo-packager` and reused when present (`package/context.rs:23-25`).
-  Some downloads carry no checksum: AppRun and linuxdeploy (`package/appimage/mod.rs:26-40`), the NSIS
-  ApplicationID plugin (`package/nsis/mod.rs:317`). One of them follows the moving `continuous` tag of
-  linuxdeploy-plugin-appimage.
+  The AppImage tools (AppRun, linuxdeploy and linuxdeploy-plugin-appimage, the last from the moving `continuous` tag;
+  `package/appimage/mod.rs:26-40`) and the NSIS ApplicationID plugin (`package/nsis/mod.rs:317`) carry no checksum;
+  the NSIS zip and `nsis_tauri_utils.dll` are checked with SHA-1 only. appimagetool, inside the plugin, also downloads
+  the AppImage runtime from `continuous` unless given `--runtime-file` (`LDAI_RUNTIME_FILE` for the plugin).
 - `winresource` 0.1.34 (MIT) writes version and publisher metadata into the Windows program from
   `[package.metadata.winresource]`.
 
@@ -39,7 +41,7 @@ MIT OR Apache-2.0; paths inside the crate):
   from `Cargo.lock`, on the freedesktop 26.08 runtime.
 - **Pinned tools.** `cargo xtask package` places every tool that `cargo-packager` would download into its cache first,
   each checked against a SHA-256 recorded in `xtask`; the AppImage plugin comes from a dated release instead of
-  `continuous`.
+  `continuous`, and a dated AppImage runtime is pinned too and passed as `LDAI_RUNTIME_FILE`.
 - **Signing.** `cargo xtask package` signs the macOS app itself with the hardened runtime and the checked-in
   entitlements: ad-hoc (`-`) unless `KOMA_MACOS_SIGNING_IDENTITY` is set, then verifies the signature. On Windows,
   `signCommand` calls `cargo xtask sign-windows %1`, which signs with `signtool` and a PFX certificate when its
