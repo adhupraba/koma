@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
+- **Related:** refined for Linux by [ADR-0037](0037-linux-audio-output-and-iec61937-packer.md) (spike S4: output host, channel positions, packer tests)
 
 ## Context
 All codecs must play. The owner has no AV receiver or Atmos soundbar.

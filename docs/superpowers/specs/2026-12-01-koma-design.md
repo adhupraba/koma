@@ -348,9 +348,11 @@ textures are linear `Rgba16Float` ([ADR-0025](../../adr/0025-video-and-ui-compos
 
 ### 7.5 Audio — [ADR-0014](../../adr/0014-audio-output-and-passthrough.md)
 Decode everything to float PCM via FFmpeg; resample (`rubato`), channel map/downmix, volume boost (+50…
-+300% with a limiter), delay; output via `cpal` (WASAPI / CoreAudio / ALSA, PulseAudio, PipeWire).
++300% with a limiter), delay; output via `cpal`: WASAPI, CoreAudio, and on Linux its PulseAudio host (also served by
+PipeWire desktops) with a fixed buffer, falling back to its ALSA host (spike S4,
+[ADR-0037](../../adr/0037-linux-audio-output-and-iec61937-packer.md)).
 **Passthrough** (AC-3, E-AC-3, TrueHD/Atmos, DTS, DTS-HD): IEC 61937 packing in Rust (unit-tested against
-the spec) + per-OS bitstream output; **experimental** until a tester with a receiver verifies it.
+the public part of the spec, codec mappings compared with FFmpeg's `spdif` muxer, ADR-0037) + per-OS bitstream output; **experimental** until a tester with a receiver verifies it.
 
 ### 7.6 Subtitles — [ADR-0015](../../adr/0015-subtitle-stack.md)
 - Parsers (Rust, own): SRT, WebVTT, SSA/ASS, TTML, MicroDVD **[Call]**. Bitmap formats (PGS, VobSub, DVB)
@@ -595,7 +597,8 @@ become ADRs with measurements. Questions and pass criteria in full: [roadmap](..
   Linux and on Windows (connecting it to the Windows PC is **[Verify]** with the owner); EDR on the MacBook Air;
   PQ/HLG signalling and metadata; SDR UI at the OS's reference white. Tone mapping to SDR is phase 1 work, checked
   by golden-image tests and on the owner's displays.
-- **S4** audio: multichannel PCM on all OSes; IEC 61937 packer spec tests.
+- **S4** audio: multichannel PCM on all OSes; IEC 61937 packer spec tests (Linux part run 2026-12-06 to 2026-12-07,
+  results in [ADR-0037](../../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)).
 - **S5** frosted glass over video: superseded by S2 (real blur cost, also over playing video).
 - **S6** SMB client: throughput, seek latency, reconnect, SMB3 signing and encryption against Windows and Samba
   servers, before phase 1 step 10.

@@ -43,7 +43,7 @@ files first; a diff without Rust files skips it; a run over 10 minutes fails, me
 | Unit | `#[cfg(test)]` modules and `tests/` per crate, no IO | yes | every commit |
 | UI component | Slint testing backend (headless, `mock_elapsed_time`, `ElementHandle` queries by accessible label, motion preference for reduced motion) | yes (view-models + component logic; `.slint` files hold no decision logic) | every commit |
 | Property | `proptest` for parsers (filename, subtitles, IEC 61937 framing, segment-time mapping) | yes | every commit |
-| Snapshot | `insta` for parser outputs and generated data | yes | every commit |
+| Snapshot | `insta` for parser outputs and generated data; golden files for IEC 61937 bursts, compared byte for byte with committed fixtures made by FFmpeg's `spdif` muxer ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md)) | yes | every commit |
 | Pseudo-localisation | UI tests in a lengthened, accented test locale ([i18n](../i18n.md)) | yes | every commit |
 | Fuzz | `cargo-fuzz` target per parser of untrusted input ([ADR-0026](../adr/0026-security-model.md)) | no | scheduled (nightly toolchain) |
 | Golden image | wgpu shaders rendered on a software adapter, compared with tolerance | no (integration) | every commit in CI |

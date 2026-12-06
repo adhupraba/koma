@@ -141,6 +141,8 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
    ADR-0003 and ADR-0025: they are accepted although spike S2's gate was not met on Linux, with the zero-miss bar
    moved to a phase 1 exit criterion ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#decision)). ADR-0005 still
    waits for spike S1.
+6. **Owner decision of 2026-12-07:** for spike S4 the owner told Claude to "do whatever else is required for this
+   task", delegating its Linux outcome and ADR-0037 to Claude.
 
 ## 12. Pending owner decisions (raised 2026-12-01)
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before

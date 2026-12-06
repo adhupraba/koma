@@ -28,6 +28,10 @@ Not committed: download from the source and check the SHA-256. Used by spikes S1
 |---|---|---|---|---|
 | `jellyfish-120-mbps-4k-uhd-hevc-10bit.mkv` | [Jellyfin's Jellyfish archive](https://repo.jellyfin.org/archive/jellyfish/media/), downloaded 2026-12-06 | 450 874 733 bytes; `25e4d773c9acd9cf08feb827506f830bcf61263f8273c69c53fc7b4afe701b0c` | HEVC Main 10 (`yuv420p10le`), 3840 × 2160, 29.97 fps, 30.1 s, ≈ 120 Mb/s; colour primaries, transfer and matrix unspecified; limited range | not stated by the source **[Verify]** |
 
+Spike S4 also used audio files from FFmpeg's test suite (`rsync://fate-suite.ffmpeg.org/fate-suite/`, folders
+`dts/`, `eac3/` and `truehd/`), downloaded 2026-12-06 and kept local; their licence is not stated **[Verify]**
+([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)).
+
 ## Gaps to fill with public samples (owner: "collect public samples")
 HDR10, HLG, Dolby Vision (profiles 5, 7, 8), HDR10+, AV1, VP9, VC-1, MPEG-2, MKV with ASS + embedded
 fonts, PGS, VobSub, DVB subtitles, TrueHD/Atmos, DTS/DTS-HD MA, E-AC-3 (Atmos), FLAC/Opus multichannel,
