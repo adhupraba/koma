@@ -15,7 +15,8 @@ updates:
       - dependency-name: "wgpu*"
       - dependency-name: "skia-*"
   - package-ecosystem: github-actions
-    directory: /
+    # The composite action under .github/actions has its own pins.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
     groups:

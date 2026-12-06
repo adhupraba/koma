@@ -1,0 +1,69 @@
+# Builds, validates and smoke-tests the Flatpak bundle (ADR-0034). Path-filtered, so it is not a required check.
+# Third-party actions are pinned by commit SHA; the comment names the release.
+name: flatpak
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "packaging/flatpak/**"
+      - "crates/koma-app/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/flatpak.yml"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  APP_ID: io.github.adhupraba.koma
+  # flatpak-builder-tools commit that provides flatpak-cargo-generator.py, and the SHA-256 of that file.
+  GENERATOR_COMMIT: 9d86d336a39b9af38b86f114b6ce5820fe260f91
+  GENERATOR_SHA256: 0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-06)
+      - name: Install flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream desktop-file-utils python3-aiohttp python3-yaml python3-tomlkit
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Generate the cargo sources
+        run: |
+          mkdir -p target/flatpak
+          curl -fsSL -o target/flatpak/flatpak-cargo-generator.py \
+            "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$GENERATOR_COMMIT/cargo/flatpak-cargo-generator.py"
+          echo "$GENERATOR_SHA256  target/flatpak/flatpak-cargo-generator.py" | sha256sum -c -
+          python3 target/flatpak/flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+      - name: Validate the desktop file and the metainfo
+        run: |
+          desktop-file-validate "packaging/flatpak/$APP_ID.desktop"
+          appstreamcli validate --no-net "packaging/flatpak/$APP_ID.metainfo.xml"
+      - name: Build the Flatpak
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --force-clean \
+            --repo=target/flatpak/repo target/flatpak/build "packaging/flatpak/$APP_ID.yml"
+      - name: Bundle and smoke-test
+        run: |
+          mkdir -p target/packages
+          flatpak build-bundle target/flatpak/repo target/packages/koma.flatpak "$APP_ID"
+          flatpak install --user -y target/packages/koma.flatpak
+          flatpak run "$APP_ID" --version | tee target/flatpak/version.txt
+          grep -Eq '^Koma [0-9]' target/flatpak/version.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
+        with:
+          name: koma-flatpak
+          path: target/packages/koma.flatpak
+          if-no-files-found: error
+          retention-days: 14
