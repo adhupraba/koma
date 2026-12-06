@@ -40,6 +40,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
         }
         cli::Command::CheckDocs => docs::check(sys, out),
+        cli::Command::CheckIdentity => identity::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => gates::mutants_full(sys, out),
         cli::Command::Package => tools::HostOs::current()
@@ -130,6 +131,22 @@ mod tests {
         let code = run(&args(&["ci"]), &mut sys, &mut out);
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(sys.commands, vec!["cargo fmt --all --check"]);
+    }
+
+    #[test]
+    fn run_dispatches_check_identity() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["check-identity"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read crates/koma-app/Cargo.toml")
+        );
     }
 
     #[test]

@@ -10,6 +10,8 @@ pub enum Command {
     },
     /// Checks links, anchors, crate READMEs and the ADR index.
     CheckDocs,
+    /// Checks that every copy of the app identity agrees.
+    CheckIdentity,
     /// Validates `docs/testing/coverage-exclusions.md`.
     CheckExclusions,
     /// Lints `.slint` files for literals that must be theme tokens.
@@ -31,6 +33,7 @@ pub const USAGE: &str = "usage: cargo xtask <command>
 commands:
   ci [--base <rev>]  run every gate; mutants test the diff against <rev> (default HEAD)
   check-docs         check links, anchors, crate READMEs and the ADR index
+  check-identity     check that the Flatpak files, authors and Windows metadata match the identity
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
   mutants-full       mutation-test the whole workspace
@@ -55,6 +58,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             base: (*base).to_owned(),
         }),
         ["check-docs"] => Ok(Command::CheckDocs),
+        ["check-identity"] => Ok(Command::CheckIdentity),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["mutants-full"] => Ok(Command::MutantsFull),
@@ -120,6 +124,14 @@ mod tests {
     #[test]
     fn parses_mutants_full() {
         assert_eq!(parse(&args(&["mutants-full"])), Ok(Command::MutantsFull));
+    }
+
+    #[test]
+    fn parses_check_identity() {
+        assert_eq!(
+            parse(&args(&["check-identity"])),
+            Ok(Command::CheckIdentity)
+        );
     }
 
     #[test]
