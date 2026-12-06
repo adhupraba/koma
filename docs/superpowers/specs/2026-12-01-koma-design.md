@@ -696,7 +696,7 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
 8. **Design approved (2026-12-03):** this document (revision 3) and ADRs 0001–0032 are approved; the spike-gated
    ADR-0003, ADR-0005 and ADR-0025 are accepted when spikes S1 and S2 pass.
 9. **Merge model (2026-12-03):** short-lived pull requests with `cargo xtask ci` required on Linux, Windows and macOS,
-   two rulesets on `main` and CODEOWNERS review for sensitive paths; still trunk-based
+   two rulesets on `main` and CODEOWNERS review for sensitive paths (disabled since 2026-12-06, ADR-0036); still trunk-based
    ([ADR-0011](../../adr/0011-trunk-based-development.md)).
 10. **Slint licence (2026-12-03):** official binaries keep Slint's Royalty-free 2.0 terms; Koma is described as
     open-source (MIT) code with the binary terms stated ([ADR-0010](../../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).

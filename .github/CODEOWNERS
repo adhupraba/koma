@@ -1,5 +1,5 @@
-# Code owners. Owner approval is required for these paths through the code-owner ruleset on main
-# (docs/adr/0011-trunk-based-development.md). That ruleset is disabled while one person has write access
+# Code owners. Owner approval is required for these paths when the code-owner ruleset on main is
+# active (docs/adr/0011-trunk-based-development.md). That ruleset is disabled while one person has write access
 # (docs/adr/0036-review-requirement-with-one-maintainer.md); the file stays for when it is enabled again.
 
 # CI, release and repository settings

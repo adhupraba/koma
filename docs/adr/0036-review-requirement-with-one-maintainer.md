@@ -25,6 +25,8 @@ not be merged unless the owner merged each one by hand.
 ## Consequences
 - Anyone with write access (today only the owner) can merge once the required checks pass.
 - Contributors without write access still need the owner to merge their pull requests.
+- The CODEOWNERS paths (`unsafe` modules, CI and release workflows, `deny.toml` and licence policy, security files)
+  are no longer gated by GitHub; the recorded independent review is the only control until the ruleset is active again.
 
 ## Alternatives considered
 - Keep the bypass and have the owner merge every pull request by hand: rejected by the owner.
