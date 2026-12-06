@@ -15,8 +15,11 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 
 ## Public API
 - `run(args, sys, out) -> ExitCode` — parses and runs a command; 0 = pass, 1 = fail or error, 2 = usage error.
-- `System` — the boundary to the machine (`run`, `capture`, `read_to_string`, `write`); `RealSystem` is the real one, a scripted
-  fake lives in the tests. Helpers `system::stdout_of` and `system::list_files` hold the decisions about exit status.
+- `System` — the boundary to the machine (`run`, `capture`, `read_to_string`, `write`, `read_bytes`, `create_dir_all`,
+  `remove_path`, `copy`, `env_var`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
+  `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
+- `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
+  `cargo-packager` would download, placed in its cache from SHA-256-pinned downloads ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)).
 - `exclusions::{parse_table, load, validate, coverage_regex, check}`.
 - `docs::{slug, anchors, links, link_problems, missing_readmes, adr_index_problems, check}`, `Link`.
 - `tokens::{lint_source, is_theme_file, check}`, `LiteralKind`, `Violation`.

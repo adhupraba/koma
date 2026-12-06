@@ -51,6 +51,33 @@ pub trait System {
     /// # Errors
     /// Fails when the folder or the file cannot be written.
     fn write(&mut self, path: &str, contents: &str) -> io::Result<()>;
+
+    /// Reads a file as bytes.
+    ///
+    /// # Errors
+    /// Fails when the file cannot be read.
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>>;
+
+    /// Creates a folder and its parents.
+    ///
+    /// # Errors
+    /// Fails when a folder cannot be created.
+    fn create_dir_all(&mut self, path: &str) -> io::Result<()>;
+
+    /// Removes a file or a folder with its contents; a path that does not exist counts as removed.
+    ///
+    /// # Errors
+    /// Fails when something cannot be removed.
+    fn remove_path(&mut self, path: &str) -> io::Result<()>;
+
+    /// Copies a file, creating the destination folder when needed.
+    ///
+    /// # Errors
+    /// Fails when the source cannot be read or the destination written.
+    fn copy(&mut self, from: &str, to: &str) -> io::Result<()>;
+
+    /// The value of an environment variable, or `None` when it is unset or not Unicode.
+    fn env_var(&self, key: &str) -> Option<String>;
 }
 
 /// Runs a command and returns its standard output.
@@ -70,6 +97,22 @@ pub fn stdout_of(sys: &mut dyn System, program: &str, args: &[&str]) -> anyhow::
         );
     }
     Ok(captured.stdout)
+}
+
+/// Runs a command with its output on the terminal and fails unless it succeeds.
+///
+/// # Errors
+/// Fails when the command cannot start or exits unsuccessfully; the message names the command.
+pub fn run_checked(sys: &mut dyn System, program: &str, args: &[&str]) -> anyhow::Result<()> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let command = format!("{program} {}", args.join(" "));
+    let outcome = sys
+        .run(program, &args)
+        .with_context(|| format!("cannot start `{command}`"))?;
+    if !outcome.success {
+        bail!("`{command}` failed");
+    }
+    Ok(())
 }
 
 /// Lists the files git tracks or would track (untracked files that are not ignored).
@@ -120,5 +163,30 @@ mod tests {
             list_files(&mut sys).unwrap(),
             vec!["a.rs".to_owned(), "docs/b.md".to_owned()]
         );
+    }
+
+    #[test]
+    fn run_checked_passes_on_success() {
+        let mut sys = FakeSystem::default();
+        run_checked(&mut sys, "tool", &["a", "b"]).unwrap();
+        assert_eq!(sys.commands, ["tool a b"]);
+    }
+
+    #[test]
+    fn run_checked_fails_naming_the_command() {
+        let mut sys = FakeSystem::default().with_run("tool a", false, 0);
+        let error = run_checked(&mut sys, "tool", &["a"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "`tool a` failed");
+    }
+
+    #[test]
+    fn run_checked_fails_when_unstartable() {
+        let mut sys = FakeSystem::default().with_unstartable("tool a");
+        let error = run_checked(&mut sys, "tool", &["a"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "cannot start `tool a`");
     }
 }

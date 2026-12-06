@@ -15,6 +15,7 @@ pub struct FakeSystem {
     /// `None` means the program cannot be started; unscripted commands succeed instantly.
     runs: BTreeMap<String, Option<RunOutcome>>,
     unwritable: BTreeSet<String>,
+    env: BTreeMap<String, String>,
 }
 
 impl FakeSystem {
@@ -44,6 +45,27 @@ impl FakeSystem {
             .join(" ");
         self.commands.push(command.clone());
         command
+    }
+
+    pub fn with_env(mut self, key: &str, value: &str) -> Self {
+        self.env.insert(key.to_owned(), value.to_owned());
+        self
+    }
+
+    /// Fails for paths marked unwritable.
+    fn writable(&self, path: &str) -> io::Result<()> {
+        if self.unwritable.contains(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                path.to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Records a file-system change as a pseudo-command, so tests see it in order with the processes.
+    fn note(&mut self, change: String) {
+        self.commands.push(change);
     }
 
     pub fn with_file(mut self, path: &str, contents: &str) -> Self {
@@ -101,13 +123,36 @@ impl System for FakeSystem {
     }
 
     fn write(&mut self, path: &str, contents: &str) -> io::Result<()> {
-        if self.unwritable.contains(path) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                path.to_owned(),
-            ));
-        }
+        self.writable(path)?;
         self.files.insert(path.to_owned(), contents.to_owned());
         Ok(())
+    }
+
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.read_to_string(path).map(String::into_bytes)
+    }
+
+    fn create_dir_all(&mut self, path: &str) -> io::Result<()> {
+        self.note(format!("[mkdir] {path}"));
+        self.writable(path)
+    }
+
+    fn remove_path(&mut self, path: &str) -> io::Result<()> {
+        self.note(format!("[remove] {path}"));
+        self.writable(path)?;
+        let inside = format!("{path}/");
+        self.files
+            .retain(|file, _| file != path && !file.starts_with(&inside));
+        Ok(())
+    }
+
+    fn copy(&mut self, from: &str, to: &str) -> io::Result<()> {
+        self.note(format!("[copy] {from} {to}"));
+        let contents = self.read_to_string(from);
+        contents.and_then(|contents| self.write(to, &contents))
+    }
+
+    fn env_var(&self, key: &str) -> Option<String> {
+        self.env.get(key).cloned()
     }
 }

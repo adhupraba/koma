@@ -56,4 +56,32 @@ impl System for RealSystem {
         std::fs::create_dir_all(path.parent().unwrap_or(&self.root))?;
         std::fs::write(path, contents)
     }
+
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        std::fs::read(self.root.join(path))
+    }
+
+    fn create_dir_all(&mut self, path: &str) -> io::Result<()> {
+        std::fs::create_dir_all(self.root.join(path))
+    }
+
+    fn remove_path(&mut self, path: &str) -> io::Result<()> {
+        let path = self.root.join(path);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+            Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(path),
+            Ok(_) => std::fs::remove_file(path),
+        }
+    }
+
+    fn copy(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let to = self.root.join(to);
+        std::fs::create_dir_all(to.parent().unwrap_or(&self.root))?;
+        std::fs::copy(self.root.join(from), to).map(|_| ())
+    }
+
+    fn env_var(&self, key: &str) -> Option<String> {
+        std::env::var(key).ok()
+    }
 }

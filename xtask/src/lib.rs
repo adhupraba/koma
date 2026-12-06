@@ -9,6 +9,7 @@ pub mod gates;
 pub mod real_system;
 pub mod system;
 pub mod tokens;
+pub mod tools;
 
 #[cfg(test)]
 mod fake_system;
