@@ -1,6 +1,8 @@
 [package]
 name = "koma-app"
 description = "Koma video player"
+# The `.deb` Maintainer field; `cargo xtask check-identity` keeps it equal to the publisher.
+authors = ["Koma contributors"]
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,8 +21,8 @@ path = "src/main.rs"
 anyhow = "1.0.105"
 toml = "1.2.3"
 
-# Built on every host; build.rs acts only when the target is Windows (winresource README).
-[build-dependencies]
+# Windows only: CI builds natively on each OS, never cross-compiles, so build.rs selects by `cfg` alone.
+[target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
 
 # The one config file for the app identity (ADR-0023, ADR-0034): read by cargo-packager and, embedded, by the app.
