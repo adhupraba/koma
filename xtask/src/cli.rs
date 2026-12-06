@@ -18,6 +18,11 @@ pub enum Command {
     MutantsFull,
     /// Builds and checks the installable packages for this OS.
     Package,
+    /// Signs one Windows file when a certificate is configured.
+    SignWindows {
+        /// The file to sign.
+        path: String,
+    },
 }
 
 /// Printed when the command is missing or unknown.
@@ -29,7 +34,8 @@ commands:
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
   mutants-full       mutation-test the whole workspace
-  package            build and check the installable packages for this OS";
+  package            build and check the installable packages for this OS
+  sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set";
 
 /// Parses the arguments that follow the program name.
 ///
@@ -53,6 +59,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["mutants-full"] => Ok(Command::MutantsFull),
         ["package"] => Ok(Command::Package),
+        ["sign-windows", path] => Ok(Command::SignWindows {
+            path: (*path).to_owned(),
+        }),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -116,6 +125,17 @@ mod tests {
     #[test]
     fn parses_package() {
         assert_eq!(parse(&args(&["package"])), Ok(Command::Package));
+    }
+
+    #[test]
+    fn parses_sign_windows() {
+        assert_eq!(
+            parse(&args(&["sign-windows", "a b.exe"])),
+            Ok(Command::SignWindows {
+                path: "a b.exe".to_owned()
+            })
+        );
+        assert!(parse(&args(&["sign-windows"])).is_err());
     }
 
     #[test]

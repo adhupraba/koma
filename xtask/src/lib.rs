@@ -9,6 +9,7 @@ pub mod gates;
 pub mod identity;
 pub mod package;
 pub mod real_system;
+pub mod sign;
 pub mod system;
 pub mod tokens;
 pub mod tools;
@@ -44,6 +45,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::Package => tools::HostOs::current()
             .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
             .map(|()| true),
+        cli::Command::SignWindows { path } => sign::windows(&path, sys, out),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -79,6 +81,22 @@ mod tests {
         );
         assert_eq!(code, ExitCode::FAILURE);
         assert!(String::from_utf8(out).unwrap().starts_with("error: "));
+    }
+
+    #[test]
+    fn run_dispatches_sign_windows() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["sign-windows", "koma.exe"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("[skipped] signing koma.exe")
+        );
     }
 
     #[test]
