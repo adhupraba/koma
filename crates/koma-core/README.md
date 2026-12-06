@@ -14,12 +14,21 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `SourceId(i64)` — a source's id in the library database.
 - `VPath` — a file inside a source: `new(source, path)` (`Err(VPathError)` for an empty path, NUL, a backslash, a
   leading `/`, or an empty, `.` or `..` component), `source()`, `path()`.
+- `Playable` (ADR-0012) — `new(segments, chapters, tracks)` checks them (`Err(PlayableError)`); `segments()`,
+  `chapters()`, `tracks()`, `duration()`, `segment_start(i)`, `locate(time) -> Located { segment, file_time }`,
+  `playable_time(segment, file_time)`, `chapter_at(time)`.
+- `Segment { location, start, end }` (file time), `Chapter { start, title }` (Playable time),
+  `Track { id, kind, language, title, default, forced, streams }` with `TrackId(u32)` and
+  `TrackKind::{Video, Audio, Subtitle}`.
 
 ## Invariants
 - Tick conversions compute in `i128` and round to the nearest value with halves away from zero, as FFmpeg's
   `av_rescale_q` (`AV_ROUND_NEAR_INF`); a result that does not fit in `i64` is `None`, never a wrapped value.
 - A `VPath` cannot climb out of its source by `..` or by `\` as a Windows separator; each source still joins the
   components safely for its own system (ADR-0026).
+- A `Playable` always has at least one segment with `0 <= start < end`, a duration that fits in `MediaTime`,
+  chapters strictly increasing inside `[0, duration)`, unique track ids and one stream entry per segment per track.
+  `locate` clamps to `[0, duration]`; a time on a boundary belongs to the segment that starts there.
 - No `unsafe`, no IO, no panics in non-test code.
 
 ## How to test

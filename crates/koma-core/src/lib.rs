@@ -4,7 +4,9 @@
 #![deny(missing_docs)]
 
 pub mod location;
+pub mod playable;
 pub mod time;
 
 pub use location::{SourceId, VPath, VPathError};
+pub use playable::{Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind};
 pub use time::{MediaTime, TimeBase};
