@@ -13,13 +13,14 @@ spike starts. S3, S7 and S8 belong to phase 2: they run before HDR output is bui
 **Order (owner, 2026-12-03):** S2 and S1 first, on Linux, as one throwaway program (S2 needs real decoded video); phase 1
 step 1 is built alongside, since it depends on no spike, while the Windows and macOS parts of the spikes wait for
 the owner's machines; then S4; S6 before phase 1 step 10. **Status (2026-12-06):** the Linux parts of S1 and S2 are
-run; development continues with plan 1b while the 120 Hz run, the owner's S2 decision and the Windows and macOS parts
-are open.
+run. ADR-0003 was accepted after S2 on 2026-12-06 (Claude, with the owner's delegation): its zero-miss bar, and the
+S2 measurements on Windows and macOS, move to `koma-ui` as the exit criterion of step 11. The Windows and macOS parts
+of S1 wait for the owner's machines.
 
 | Spike | Question | Go criterion |
 |---|---|---|
 | S1 | Zero-copy HW decode into a wgpu device shared with Slint (Linux part run 2026-12-06: criterion met on AMD and NVIDIA — see [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results); Windows and macOS not yet run) | Imported textures displayed without CPU copies on Linux AMD (internal panel) and NVIDIA (HDMI), Windows, macOS; Skia works on the device Koma creates (`WGPUConfiguration::Manual`); the frame hand-off contract and per-OS synchronisation of [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) hold (no use-after-free, no per-frame allocation) |
-| S2 | Slint (Skia on wgpu) UI performance and quality (Linux part run 2026-12-06: after fixes 0.17 % (NVIDIA, 240 Hz) and 0.9 % (AMD, 165 Hz) of frames missed, so the zero-miss bar is not met; the 120 Hz run, the owner's decision, Windows and macOS are open — see [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results)) | Scripted 60 s scenario (5,000-poster grid as a `ListView` of rows, shelf scroll with mouse, Shift+wheel and trackpads, push/pop of a freshly built page, tab crossfade, menu and sheet overlays with fade-out) over playing 4K HEVC 10-bit, at native resolution, with the single-layer composition ([ADR-0025](adr/0025-video-and-ui-composition.md)). **Pass:** zero missed vsyncs at native refresh on the 165 Hz and 240 Hz displays + text/AA visual check. **Owner decides:** clean only at 120 Hz. **Fail:** misses at 120 Hz. Also recorded: missed video frames while the UI animates, GPU cost of real backdrop blur per element (1080p and 4K, blur 24 and 12, also over playing video), frame-interval histograms per OS, UI-thread time per frame, a screen reader running, window resize during playback on the hybrid laptop, reduced motion, cursor hiding, and a window-chrome check (Windows 11 snap layouts, macOS button position, GNOME Wayland look, Linux button order) |
+| S2 | Slint (Skia on wgpu) UI performance and quality (Linux part run 2026-12-06: after fixes 0.17 % (NVIDIA, 240 Hz) and 0.9 % (AMD, 165 Hz) of frames missed, so the zero-miss bar is not met; Slint accepted on 2026-12-06 with the bar moved to `koma-ui`, which also takes the Windows and macOS measurements — see [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results)) | Scripted 60 s scenario (5,000-poster grid as a `ListView` of rows, shelf scroll with mouse, Shift+wheel and trackpads, push/pop of a freshly built page, tab crossfade, menu and sheet overlays with fade-out) over playing 4K HEVC 10-bit, at native resolution, with the single-layer composition ([ADR-0025](adr/0025-video-and-ui-composition.md)). **Pass:** zero missed vsyncs at native refresh on the 165 Hz and 240 Hz displays + text/AA visual check. **Owner decides:** clean only at 120 Hz. **Fail:** misses at 120 Hz. Also recorded: missed video frames while the UI animates, GPU cost of real backdrop blur per element (1080p and 4K, blur 24 and 12, also over playing video), frame-interval histograms per OS, UI-thread time per frame, a screen reader running, window resize during playback on the hybrid laptop, reduced motion, cursor hiding, and a window-chrome check (Windows 11 snap layouts, macOS button position, GNOME Wayland look, Linux button order) |
 | S3 | **Phase 2.** HDR output correctness on the composition chosen by S7 or S8 | HDR10 to the Odyssey G40B (Linux; Windows if it can be connected there); EDR on MacBook Air; PQ and HLG signalled with correct metadata; the SDR UI appears at the OS's SDR reference white. (Tone mapping to SDR is phase 1 work in `koma-render`: golden-image tests and a check against the SDR reference on the owner's displays.) |
 | S4 | Audio | Multichannel PCM on all OSes; IEC 61937 packer passes spec tests |
 | S5 | Frosted-glass OSD | **Superseded:** the cost of real blur, over the interface and over playing video, is measured in S2; glass over HDR video is a phase-2 question ([ADR-0025](adr/0025-video-and-ui-composition.md)) |
@@ -42,6 +43,15 @@ Build order (each step is a tested crate before integration):
 11. Integration in `koma-app`: Home, Library, Files, detail, search, player UI (gear menu, settings sheet,
     HUD, scrub thumbnails, Loop, Up Next), Fix match, settings incl. About/attribution/licences, splash,
     update notice, diagnostics export and safe mode ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).
+    **Exit criterion (phase 1 is not done without it,
+    [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision)):** the S2 scenario rerun on `koma-ui` and `koma-app`
+    with zero missed vsyncs at native refresh on each tier-1 machine's display: the 165 Hz panel and the 240 Hz
+    Odyssey on Linux, the Windows PC's display and the MacBook Air's panel (V-03); the visual check of text,
+    anti-aliasing and motion smoothness, against the mock-up and the private reference captures
+    ([ADR-0024](adr/0024-marquee-visual-design.md), V-72); and window resize during playback on the hybrid laptop and
+    cursor hiding. If it is missed, profile and fix; if it is still missed, a new ADR decides (accept a measured bar,
+    or change renderer or toolkit). The Windows PC's display is recorded in the
+    [hardware matrix](testing/hardware-matrix.md) before then (V-75).
 
 Applies from the first crate: input limits and fuzz targets for each parser ([ADR-0026](adr/0026-security-model.md)),
 redacted logging, and the platform minimums in [platforms](platforms.md).

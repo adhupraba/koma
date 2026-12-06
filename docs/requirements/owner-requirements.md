@@ -128,12 +128,19 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
    approved; the spike-gated ADR-0003, ADR-0005 and ADR-0025 are accepted when spikes S1 and S2 pass.
 2. **Merge model:** short-lived pull requests merged the same day, with `cargo xtask ci` required on Linux, Windows
    and macOS before merge, rulesets on `main`, and CODEOWNERS review for `unsafe` modules, CI, licence and
-   security files. Still trunk-based ([ADR-0011](../adr/0011-trunk-based-development.md)).
+   security files (disabled since 2026-12-06, ADR-0036). Still trunk-based ([ADR-0011](../adr/0011-trunk-based-development.md)).
 3. **Slint licence:** keep Royalty-free 2.0; Koma is described as open-source (MIT) code with the binary terms
    stated ([ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
 4. **Start of implementation:** spikes S2 and S1 first, on Linux, as one throwaway program; phase 1 step 1
    (workspace, gates, CI) is built alongside while the Windows and macOS parts of the spikes wait for the owner's
    machines.
+5. **Owner decisions of 2026-12-06:** The owner time-boxed the S2 fixes and directed that
+   development start afterwards; the owner delegated the open decisions to Claude: the S2 outcome (ADR-0003, and ADR-0025 for
+   phase 1), ADR-0033, plan 1b and ADR-0034, the withdrawn 120 Hz run, the glass-over-video check, the Windows signing
+   provider and the app icon. This replaces item 1 for
+   ADR-0003 and ADR-0025: they are accepted although spike S2's gate was not met on Linux, with the zero-miss bar
+   moved to a phase 1 exit criterion ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#decision)). ADR-0005 still
+   waits for spike S1.
 
 ## 12. Pending owner decisions (raised 2026-12-01)
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before

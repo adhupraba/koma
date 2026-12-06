@@ -3,22 +3,24 @@
 Format and lifecycle: [ADR-0001](0001-record-architecture-decisions.md). Read this index before designing
 anything. ADR-0024 was accepted on 2026-12-01. The owner approved the design on 2026-12-03, which accepted every
 other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted only when their spike passes.
-ADR-0033 (from spike S1) was proposed on 2026-12-06 and awaits the owner's approval. ADR-0034 (packaging) was accepted
-on 2026-12-06 with plan 1b, by Claude with the owner's delegation.
+On 2026-12-06 the owner delegated the open decisions to Claude: ADR-0003 and ADR-0025 (phase 1) were accepted after
+spike S2 although its gate was not met, and ADR-0033, ADR-0034 and ADR-0035 were accepted. On the same day the owner approved ADR-0036, which
+disables the required code-owner review while one person has write access. ADR-0005 waits for the Windows and macOS parts
+of spike S1.
 
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-rust-first-ffi-policy.md) | Rust-first with performance-critical FFI | Accepted |
-| [0003](0003-slint-ui-with-skia-wgpu.md) | Slint UI with the Skia renderer on wgpu | Proposed — accepted only if spike S2 passes (Linux run 2026-12-06: gate not met; 120 Hz run open) |
+| [0003](0003-slint-ui-with-skia-wgpu.md) | Slint UI with the Skia renderer on wgpu | Accepted (2026-12-06, although the S2 gate was not met; the zero-miss bar is an exit criterion of phase 1 step 11, on `koma-ui`) |
 | [0004](0004-own-playback-engine-on-ffmpeg.md) | Own playback engine on FFmpeg demux/decode | Accepted |
 | [0005](0005-zero-copy-hw-decode-into-wgpu.md) | Zero-copy hardware decode into wgpu (with the frame hand-off contract) | Proposed — accepted only if spike S1 passes (Linux part met 2026-12-06) |
 | [0006](0006-sqlite-library-database.md) | SQLite for the library database | Accepted |
 | [0007](0007-centralised-theme-tokens.md) | Centralised theme tokens as Slint globals | Accepted |
 | [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted |
 | [0009](0009-api-keys.md) | Third-party API keys in an open-source app | Accepted |
-| [0010](0010-licensing-policy.md) | Licensing and dependency policy | Accepted — binaries keep Slint's Royalty-free terms (owner, 2026-12-03) |
-| [0011](0011-trunk-based-development.md) | Trunk-based development on main | Accepted — short-lived pull requests (owner, 2026-12-03) |
+| [0010](0010-licensing-policy.md) | Licensing and dependency policy | Accepted — binaries keep Slint's Royalty-free terms (owner, 2026-12-03); superseded in part by 0033 |
+| [0011](0011-trunk-based-development.md) | Trunk-based development on main | Accepted — short-lived pull requests (owner, 2026-12-03); superseded in part by 0036 (review requirement) |
 | [0012](0012-segment-based-playable-model.md) | Segment-based Playable model | Accepted |
 | [0013](0013-input-model-and-focus.md) | All input methods, one focus engine, desktop layout | Accepted |
 | [0014](0014-audio-output-and-passthrough.md) | Audio output and experimental passthrough | Accepted |
@@ -30,9 +32,9 @@ on 2026-12-06 with plan 1b, by Claude with the owner's delegation.
 | [0020](0020-window-chrome-and-resizing.md) | Window chrome and resizing | Accepted |
 | [0021](0021-media-server-libraries.md) | Media servers as library providers | Accepted |
 | [0022](0022-spikes-outside-the-gated-workspace.md) | Spikes outside the gated workspace | Accepted |
-| [0023](0023-release-signing-readiness.md) | Release signing readiness | Accepted |
+| [0023](0023-release-signing-readiness.md) | Release signing readiness | Accepted; superseded in part by 0035 (Windows signing) |
 | [0024](0024-marquee-visual-design.md) | Marquee visual design | Accepted (owner, 2026-12-01); glass over video is rendered per 0025 |
-| [0025](0025-video-and-ui-composition.md) | Video and UI composition (one layer in phase 1; HDR output in phase 2) | Proposed — phase 1 accepted only if spike S2 passes; HDR output decided in phase 2 (S7 or S8) |
+| [0025](0025-video-and-ui-composition.md) | Video and UI composition (one layer in phase 1; HDR output in phase 2) | Accepted for phase 1 (2026-12-06); HDR output is decided in phase 2 by a superseding ADR (S7 or S8) |
 | [0026](0026-security-model.md) | Security model | Accepted |
 | [0027](0027-data-lifecycle.md) | Data lifecycle | Accepted |
 | [0028](0028-diagnostics-without-telemetry.md) | Diagnostics without telemetry | Accepted |
@@ -40,5 +42,7 @@ on 2026-12-06 with plan 1b, by Claude with the owner's delegation.
 | [0030](0030-supply-chain-and-release-engineering.md) | Supply chain and release engineering | Accepted |
 | [0031](0031-concurrency-and-lifecycle.md) | Concurrency and lifecycle | Accepted |
 | [0032](0032-ffmpeg-build-and-shipping.md) | FFmpeg build and shipping | Accepted |
-| [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Proposed (from spike S1; owner approval pending) |
+| [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Accepted (2026-12-06) |
 | [0034](0034-packaging-and-installers.md) | Packaging and installers | Accepted (2026-12-06, with plan 1b) |
+| [0035](0035-windows-signing-provider.md) | Windows signing provider | Accepted (2026-12-06) |
+| [0036](0036-review-requirement-with-one-maintainer.md) | Review requirement with one maintainer | Accepted (owner, 2026-12-06) |

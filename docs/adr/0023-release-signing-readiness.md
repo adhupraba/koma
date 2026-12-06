@@ -1,6 +1,6 @@
 # ADR-0023: Release signing readiness
 
-- **Status:** Accepted
+- **Status:** Accepted; superseded in part by [ADR-0035](0035-windows-signing-provider.md) (Windows signing)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 

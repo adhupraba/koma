@@ -27,5 +27,5 @@ Koma meets the **WCAG 2.2 level AA** success criteria where they apply to a desk
 - Headless UI tests find elements by accessible label, so a missing label fails a test.
 - Each release: a manual pass with Narrator or NVDA (Windows), VoiceOver (macOS) and Orca (Linux) over the main
   flows (browse, open a title, play, change subtitles, settings) **[Call]**.
-- S2 measures the CPU cost of AccessKit while scrolling virtualised lists with a screen reader running (slint-ui/slint
-  issue #3867, open as of 2026-12-01).
+- The step 11 rerun of the S2 scenario on `koma-ui` measures the CPU cost of AccessKit while scrolling virtualised
+  lists with a screen reader running (slint-ui/slint issue #3867, open as of 2026-12-01).
