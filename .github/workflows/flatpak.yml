@@ -34,6 +34,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-06)
+        with:
+          persist-credentials: false
       - name: Install flatpak tooling
         run: |
           sudo apt-get update
@@ -60,7 +62,9 @@ jobs:
           flatpak build-bundle target/flatpak/repo target/packages/koma.flatpak "$APP_ID"
           flatpak install --user -y target/packages/koma.flatpak
           flatpak run "$APP_ID" --version | tee target/flatpak/version.txt
-          grep -Eq '^Koma [0-9]' target/flatpak/version.txt
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml)"
+          test -n "$version"
+          test "$(cat target/flatpak/version.txt)" = "Koma $version"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
         with:
           name: koma-flatpak

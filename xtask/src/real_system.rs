@@ -65,14 +65,8 @@ impl System for RealSystem {
         std::fs::create_dir_all(self.root.join(path))
     }
 
-    fn remove_path(&mut self, path: &str) -> io::Result<()> {
-        let path = self.root.join(path);
-        match std::fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-            Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(path),
-            Ok(_) => std::fs::remove_file(path),
-        }
+    fn remove_dir_all(&mut self, path: &str) -> io::Result<()> {
+        std::fs::remove_dir_all(self.root.join(path))
     }
 
     fn copy(&mut self, from: &str, to: &str) -> io::Result<()> {

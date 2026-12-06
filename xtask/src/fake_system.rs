@@ -143,10 +143,16 @@ impl System for FakeSystem {
         self.writable(path)
     }
 
-    fn remove_path(&mut self, path: &str) -> io::Result<()> {
+    fn remove_dir_all(&mut self, path: &str) -> io::Result<()> {
         self.note(format!("[remove] {path}"));
+        self.writable(path)?;
+        let inside = format!("{path}/");
         // Files stay: tests script what the commands after the removal produce.
-        self.writable(path)
+        if self.files.keys().any(|file| file.starts_with(&inside)) {
+            Ok(())
+        } else {
+            Err(io::Error::new(io::ErrorKind::NotFound, path.to_owned()))
+        }
     }
 
     fn copy(&mut self, from: &str, to: &str) -> io::Result<()> {

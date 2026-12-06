@@ -2,7 +2,7 @@
 //! (ADR-0023, ADR-0034).
 
 use crate::identity::{self, AppIdentity};
-use crate::system::{System, run_checked, stdout_of};
+use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
 use crate::tools::{self, APPIMAGE_RUNTIME, HostOs, PinnedTool};
 use anyhow::{Context, bail, ensure};
 use std::collections::BTreeMap;
@@ -42,7 +42,7 @@ pub fn run_with(
 ) -> anyhow::Result<()> {
     let identity = identity::read(sys)?;
     // cargo-packager canonicalises --out-dir only when it exists (cli/mod.rs:116-121).
-    sys.remove_path(OUT_DIR)
+    remove_dir_if_present(sys, OUT_DIR)
         .and_then(|()| sys.create_dir_all(OUT_DIR))
         .with_context(|| format!("cannot recreate {OUT_DIR}"))?;
     tools::install(os, tools, sys, out)?;

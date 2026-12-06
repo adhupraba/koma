@@ -23,7 +23,7 @@ Choose one:
   [ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
 - **Microsoft Artifact Signing** (formerly Trusted Signing): paid monthly; eligibility and price **[Verify]**.
 - A classic OV/EV certificate from a CA (paid yearly).
-Then add the provider's credentials as repository secrets and run the release workflow.
+Then add the provider's credentials as secrets of the protected `release` environment and run the release workflow.
 
 ## Linux
 No signing purchase needed. Flathub submission uses the app ID `io.github.adhupraba.koma`; AppImage builds are

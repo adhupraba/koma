@@ -3,7 +3,7 @@
 An open-source (MIT), Rust-first desktop video player for Windows, macOS and Linux — beautiful library,
 top-quality playback, fluid UI. *Koma* (コマ) is Japanese for a single frame of film.
 
-**Status:** design phase — no application code yet. See the [knowledge base](docs/README.md).
+**Status:** design phase — only a minimal `koma-app` binary and the packaging pipeline exist so far. See the [knowledge base](docs/README.md).
 Repository: https://github.com/adhupraba/koma
 
 - Test builds: the `koma-<label>` and `koma-flatpak` artefacts of the `package` and `flatpak` workflow runs on GitHub Actions (kept 14 days; unsigned). Releases are drafted by `release.yml` ([ADR-0034](docs/adr/0034-packaging-and-installers.md)).

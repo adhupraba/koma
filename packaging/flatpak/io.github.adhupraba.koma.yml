@@ -23,6 +23,7 @@ modules:
       - type: dir
         path: ../..
         skip:
+          - .git
           - target
           - spikes
           - mutants.out

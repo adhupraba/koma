@@ -1,4 +1,4 @@
-# Builds and verifies the installers on every tier-1 OS (ADR-0034). Not a required check yet; the artefacts are
+# Builds and verifies the installers on every tier-1 OS (ADR-0034). Its checks are listed in .github/rulesets/main-protection.json and are required once the owner applies that file; the artefacts are
 # kept for 14 days. Third-party actions are pinned by commit SHA; the comment names the release.
 name: package
 

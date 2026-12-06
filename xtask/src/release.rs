@@ -36,7 +36,7 @@ pub fn check(
     out: &mut dyn Write,
 ) -> anyhow::Result<bool> {
     if let Err(message) = check_tag(tag, version) {
-        let _ = writeln!(out, "[failed] {message}");
+        let _ = writeln!(out, "[FAILED] {message}");
         return Ok(false);
     }
     let args = ["merge-base", "--is-ancestor", "HEAD", "origin/main"].map(str::to_owned);
@@ -45,7 +45,7 @@ pub fn check(
         .context("cannot start git")?
         .success;
     if !on_main {
-        let _ = writeln!(out, "[failed] tag `{tag}` is not on origin/main");
+        let _ = writeln!(out, "[FAILED] tag `{tag}` is not on origin/main");
         return Ok(false);
     }
     let _ = writeln!(
@@ -100,7 +100,7 @@ mod tests {
         assert!(!check("v0.1.0", "0.1.0", &mut sys, &mut out).unwrap());
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "[failed] tag `v0.1.0` is not on origin/main\n"
+            "[FAILED] tag `v0.1.0` is not on origin/main\n"
         );
     }
 
@@ -111,7 +111,7 @@ mod tests {
         assert!(!check("v0.2.0", "0.1.0", &mut sys, &mut out).unwrap());
         assert!(sys.commands.is_empty());
         let text = String::from_utf8(out).unwrap();
-        assert!(text.starts_with("[failed] ") && text.contains("v0.2.0") && text.contains("0.1.0"));
+        assert!(text.starts_with("[FAILED] ") && text.contains("v0.2.0") && text.contains("0.1.0"));
     }
 
     #[test]

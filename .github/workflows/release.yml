@@ -1,5 +1,5 @@
-# Builds, signs and attests a release (ADR-0034, ADR-0030). A `v*` tag creates a draft GitHub release; a manual run
-# is a dry run that builds everything and keeps the files as an artefact. Third-party actions are pinned by commit
+# Builds, signs and attests a release (ADR-0034, ADR-0030). A `v*` tag push creates a draft GitHub release; a manual
+# run is always a dry run that builds everything and keeps the files as an artefact. Third-party actions are pinned by commit
 # SHA; the comment names the release.
 name: release
 
@@ -22,7 +22,7 @@ env:
 
 jobs:
   check:
-    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -56,6 +56,33 @@ jobs:
           fetch-depth: 0
       # Every build, including xtask in the profile `cargo xtask` uses, happens here, before any secret exists.
       - uses: ./.github/actions/prepare-packaging
+
+      # macOS: signing is all or nothing. None of the six secrets is an unsigned dry run; some but not all fails here,
+      # before any secret is used. Only the names of the missing secrets are printed.
+      - name: Check the macOS signing secrets
+        if: ${{ matrix.label == 'macos' }}
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          missing=""
+          set_count=0
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -n "${!name}" ]; then
+              set_count=$((set_count + 1))
+            else
+              missing="$missing $name"
+            fi
+          done
+          if [ "$set_count" -ne 0 ] && [ "$set_count" -ne 6 ]; then
+            echo "macOS signing is half configured. Missing secrets:$missing"
+            exit 1
+          fi
 
       # macOS: a temporary keychain with a random password, deleted at the end.
       - name: Import the Developer ID certificate
@@ -182,6 +209,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-06)
+        with:
+          persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install && rustup show active-toolchain
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (checked 2026-12-06)
@@ -193,6 +222,7 @@ jobs:
         with:
           tool: cargo-cyclonedx@0.5.10
       - name: Create the SBOM and the checksums
+        shell: bash
         run: |
           version="$(cargo pkgid -p koma-app | sed 's/.*[#@]//')"
           cargo cyclonedx --manifest-path crates/koma-app/Cargo.toml --format json --override-filename "koma-$version.cdx"
@@ -207,14 +237,14 @@ jobs:
         with:
           subject-path: dist/*
       - name: Create the draft release
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" dist/* -R "${{ github.repository }}" --draft --verify-tag --title "Koma ${TAG#v}"
       - name: Keep the files of a dry run
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ github.event_name != 'push' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
         with:
           name: release-dist

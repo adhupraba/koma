@@ -4,7 +4,7 @@
 //! (`package/appimage/mod.rs:26-40`, `package/nsis/mod.rs:317`) and skips any tool already in its cache. Placing
 //! checked copies there first makes every packaging run use exactly these files.
 
-use crate::system::{System, run_checked};
+use crate::system::{System, remove_dir_if_present, run_checked};
 use anyhow::{Context, bail};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -204,7 +204,7 @@ pub fn install(
         .filter_map(|tool| tool.dest.split('/').next())
         .collect();
     for folder in folders {
-        sys.remove_path(&format!("{cache}/{folder}"))?;
+        remove_dir_if_present(sys, &format!("{cache}/{folder}"))?;
     }
     let downloads = format!("{cache}/downloads");
     sys.create_dir_all(&downloads)?;

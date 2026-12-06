@@ -64,11 +64,11 @@ pub trait System {
     /// Fails when a folder cannot be created.
     fn create_dir_all(&mut self, path: &str) -> io::Result<()>;
 
-    /// Removes a file or a folder with its contents; a path that does not exist counts as removed.
+    /// Removes a folder with its contents.
     ///
     /// # Errors
-    /// Fails when something cannot be removed.
-    fn remove_path(&mut self, path: &str) -> io::Result<()>;
+    /// Fails with `NotFound` when the folder does not exist, and when something cannot be removed.
+    fn remove_dir_all(&mut self, path: &str) -> io::Result<()>;
 
     /// Copies a file, creating the destination folder when needed.
     ///
@@ -87,6 +87,17 @@ pub trait System {
 
     /// Whether a file or folder exists.
     fn exists(&self, path: &str) -> bool;
+}
+
+/// Removes a folder; one that does not exist counts as removed.
+///
+/// # Errors
+/// Fails when the folder exists and cannot be removed.
+pub fn remove_dir_if_present(sys: &mut dyn System, path: &str) -> io::Result<()> {
+    match sys.remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 /// Runs a command and returns its standard output.
@@ -141,6 +152,32 @@ pub fn list_files(sys: &mut dyn System) -> anyhow::Result<Vec<String>> {
 mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
+
+    #[test]
+    fn remove_dir_if_present_treats_a_missing_folder_as_removed() {
+        let mut sys = FakeSystem::default();
+        assert_eq!(
+            sys.remove_dir_all("target/x").unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        remove_dir_if_present(&mut sys, "target/x").unwrap();
+        assert_eq!(sys.commands.last().unwrap(), "[remove] target/x");
+    }
+
+    #[test]
+    fn remove_dir_if_present_removes_an_existing_folder() {
+        let mut sys = FakeSystem::default();
+        sys.write("target/x/a.txt", "a").unwrap();
+        remove_dir_if_present(&mut sys, "target/x").unwrap();
+        assert_eq!(sys.commands, ["[remove] target/x"]);
+    }
+
+    #[test]
+    fn remove_dir_if_present_passes_other_errors_on() {
+        let mut sys = FakeSystem::default().with_unwritable("target/x");
+        let error = remove_dir_if_present(&mut sys, "target/x").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn stdout_of_returns_stdout_on_success() {

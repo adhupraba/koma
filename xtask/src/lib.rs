@@ -97,7 +97,7 @@ mod tests {
             &mut out,
         );
         assert_eq!(code, ExitCode::FAILURE);
-        assert!(String::from_utf8(out).unwrap().starts_with("[failed] tag"));
+        assert!(String::from_utf8(out).unwrap().starts_with("[FAILED] tag"));
     }
 
     #[test]
