@@ -96,17 +96,17 @@ public release).
     argument or `--version`: `"Koma 0.1.0\n"`, success; `--help`: `"usage: koma [--version | --help]\n"`, success;
     anything else: the usage line, exit 2; manifest error: `"error: …\n"`, exit 1.
 
-- [ ] **Step 1: Write the failing tests** in `identity.rs` and `lib.rs`: `parse_reads_packager_metadata`,
+- [x] **Step 1: Write the failing tests** in `identity.rs` and `lib.rs`: `parse_reads_packager_metadata`,
   `parse_names_missing_identifier` (error text contains `identifier`), `parse_rejects_invalid_toml`,
   `embedded_manifest_has_the_fixed_identity` (the real `Cargo.toml` → `io.github.adhupraba.koma`, `Koma`,
   `Koma contributors`), `no_arguments_print_name_and_version`, `version_flag_prints_name_and_version`,
   `help_prints_usage`, `unknown_argument_is_usage_error` (exit 2), `broken_manifest_fails_with_message` (exit 1, output
   starts with `error:`).
-- [ ] **Step 2: Run** `cargo test -p koma-app` — FAIL (missing items).
-- [ ] **Step 3: Implement** `identity.rs`, `lib.rs`, `main.rs`, `build.rs`, the manifest, entitlements, icons and README.
-- [ ] **Step 4: Run** `git add -A && cargo xtask ci` — every gate `[ok]`; `cargo run -p koma-app -- --version` prints
+- [x] **Step 2: Run** `cargo test -p koma-app` — FAIL (missing items).
+- [x] **Step 3: Implement** `identity.rs`, `lib.rs`, `main.rs`, `build.rs`, the manifest, entitlements, icons and README.
+- [x] **Step 4: Run** `git add -A && cargo xtask ci` — every gate `[ok]`; `cargo run -p koma-app -- --version` prints
   `Koma 0.1.0`.
-- [ ] **Step 5: Commit** — `feat(app): add koma-app skeleton with identity`.
+- [x] **Step 5: Commit** — `feat(app): add koma-app skeleton with identity`.
 
 ### Task 2: Pinned tool cache for `cargo-packager`
 
@@ -156,19 +156,19 @@ has no tools. The runtime row exists because appimagetool, bundled in the plugin
 the moving `continuous` tag unless `--runtime-file` names one; Task 3 passes the pinned copy as `LDAI_RUNTIME_FILE`
 (read by the plugin, `src/main.cpp:186-187` at tag `1-alpha-20250213-1`).
 
-- [ ] **Step 1: Record the hashes:** download each URL once, compute SHA-256, write them into the table in `tools.rs` with
+- [x] **Step 1: Record the hashes:** download each URL once, compute SHA-256, write them into the table in `tools.rs` with
   the date in a comment.
-- [ ] **Step 2: Write the failing tests:** `sha256_of_abc` (`ba7816bf…15ad`), `host_os_from_name`,
+- [x] **Step 2: Write the failing tests:** `sha256_of_abc` (`ba7816bf…15ad`), `host_os_from_name`,
   `unknown_host_os_fails`, `cache_dir_linux_prefers_xdg`,
   `cache_dir_linux_falls_back_to_home`, `cache_dir_macos`, `cache_dir_windows_keeps_backslashes`,
   `cache_dir_without_home_fails` (message names `HOME`), `linux_seeds_files_with_exec_bit` (exact command list),
   `windows_extracts_nsis_and_plugins` (exact `tar` commands), `macos_seeds_nothing`, `mismatched_download_fails`
   (message contains the URL, expected and actual hash), `existing_tool_is_replaced` (`remove_path(<cache>/NSIS)` before the first download),
   `failed_download_stops_seeding`; `RealSystem` additions get no tests (humble, already excluded).
-- [ ] **Step 3: Run** `cargo test -p xtask` — FAIL.
-- [ ] **Step 4: Implement** the `System` additions (real and fake) and `tools.rs`.
-- [ ] **Step 5: Run** `git add -A && cargo xtask ci` — all `[ok]`.
-- [ ] **Step 6: Commit** — `build(xtask): pin cargo-packager tool downloads`.
+- [x] **Step 3: Run** `cargo test -p xtask` — FAIL.
+- [x] **Step 4: Implement** the `System` additions (real and fake) and `tools.rs`.
+- [x] **Step 5: Run** `git add -A && cargo xtask ci` — all `[ok]`.
+- [x] **Step 6: Commit** — `build(xtask): pin cargo-packager tool downloads`.
 
 ### Task 3: `cargo xtask package`
 
@@ -203,18 +203,18 @@ Flow (exact commands; `P` = `target/packages`):
    `powershell -NoProfile -Command "(Get-Item '<exe>').VersionInfo | ConvertTo-Json"` has `CompanyName` = publisher,
    `ProductName` = product name, `ProductVersion` starting with `version`.
 
-- [ ] **Step 1: Write the failing tests** (FakeSystem, each OS on any host): `parses_package`, `identity_read_from_manifest`,
+- [x] **Step 1: Write the failing tests** (FakeSystem, each OS on any host): `parses_package`, `identity_read_from_manifest`,
   `package_clears_previous_outputs` (first command removes `target/packages`, the next creates it),
   `linux_flow_runs_in_order` (packager through `env LDAI_RUNTIME_FILE=…`), `deb_maintainer_mismatch_fails`,
   `macos_flow_signs_ad_hoc_without_identity` (`--timestamp=none --sign -`, no DMG signing),
   `macos_flow_signs_dmg_with_identity`, `macos_without_hardened_runtime_fails`, `windows_flow_installs_silently`,
   `windows_metadata_mismatch_fails` (message names `CompanyName`), `two_debs_fail_verification`,
   `appimage_wrong_version_fails`, `failing_build_stops_before_packaging`.
-- [ ] **Step 2: Run** `cargo test -p xtask` — FAIL.
-- [ ] **Step 3: Implement** `identity.rs`, `package.rs`, CLI and dispatch.
-- [ ] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`; on Linux also `cargo xtask package` — a `.deb` and an
+- [x] **Step 2: Run** `cargo test -p xtask` — FAIL.
+- [x] **Step 3: Implement** `identity.rs`, `package.rs`, CLI and dispatch.
+- [x] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`; on Linux also `cargo xtask package` — a `.deb` and an
   AppImage in `target/packages`, verification passes. (macOS and Windows run first in Task 6's CI.)
-- [ ] **Step 5: Commit** — `build(xtask): package and verify koma per os`.
+- [x] **Step 5: Commit** — `build(xtask): package and verify koma per os`.
 
 ### Task 4: `cargo xtask sign-windows <path>`
 
@@ -232,13 +232,13 @@ the command line (not `run_checked`, which names its arguments). `cargo-packager
 uninstaller (`makensis` runs `!uninstfinalize` from `target/packages/.cargo-packager/nsis/x64`, `nsis/mod.rs:394-396`)
 and the installer; every such folder is inside the workspace, so the `cargo xtask` alias resolves (ADR-0034).
 
-- [ ] **Step 1: Failing tests:** `parses_sign_windows`, `skips_without_any_variable`, `signs_and_verifies_with_all_variables`
+- [x] **Step 1: Failing tests:** `parses_sign_windows`, `skips_without_any_variable`, `signs_and_verifies_with_all_variables`
   (exact commands), `partial_configuration_fails_naming_missing_variables`, `failed_signing_fails`,
   `output_never_contains_the_password` (password `s3cr3t-Pw` absent from `out` in every case).
-- [ ] **Step 2: Run** `cargo test -p xtask` — FAIL.
-- [ ] **Step 3: Implement** `sign.rs` and wire it in.
-- [ ] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`.
-- [ ] **Step 5: Commit** — `build(xtask): add secret-gated windows signing`.
+- [x] **Step 2: Run** `cargo test -p xtask` — FAIL.
+- [x] **Step 3: Implement** `sign.rs` and wire it in.
+- [x] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`.
+- [x] **Step 5: Commit** — `build(xtask): add secret-gated windows signing`.
 
 ### Task 5: Flatpak files and the `check-identity` gate
 
@@ -266,17 +266,17 @@ check-docs), `xtask/README.md`.
 **Interfaces:** Produces `Command::CheckIdentity`; `pub fn identity::problems(id: &AppIdentity, files: &BTreeMap<String, String>) -> Vec<String>`;
 `pub fn identity::check(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool>`.
 
-- [ ] **Step 1: Failing tests:** `matching_copies_pass`, `flatpak_id_mismatch_is_reported`
+- [x] **Step 1: Failing tests:** `matching_copies_pass`, `flatpak_id_mismatch_is_reported`
   (`"packaging/flatpak/io.github.adhupraba.koma.yml: id io.example.other differs from io.github.adhupraba.koma"`),
   `desktop_name_mismatch_is_reported`, `desktop_icon_mismatch_is_reported`, `metainfo_id_mismatch_is_reported`,
   `metainfo_developer_mismatch_is_reported`, `winresource_company_mismatch_is_reported`, `authors_mismatch_is_reported`,
   `missing_copy_is_reported`,
   `ci_runs_check_identity_after_check_docs`.
-- [ ] **Step 2: Run** `cargo test -p xtask` — FAIL.
-- [ ] **Step 3: Implement** the Flatpak files and `check-identity`; build locally per the README if `flatpak-builder` is
+- [x] **Step 2: Run** `cargo test -p xtask` — FAIL.
+- [x] **Step 3: Implement** the Flatpak files and `check-identity`; build locally per the README if `flatpak-builder` is
   installed (otherwise first in Task 6's CI).
-- [ ] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`, including `check-identity`.
-- [ ] **Step 5: Commit** — `build(packaging): add flatpak manifest and identity check`.
+- [x] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`, including `check-identity`.
+- [x] **Step 5: Commit** — `build(packaging): add flatpak manifest and identity check`.
 
 ### Task 6: Packaging in CI
 
@@ -300,14 +300,14 @@ check-docs), `xtask/README.md`.
   `target/packages/koma.flatpak`; install the bundle and `flatpak run io.github.adhupraba.koma --version` must print
   `Koma <version>`; upload as `koma-flatpak`. Not a required check (path-filtered).
 
-- [ ] **Step 1:** Look up the full commit SHA behind each new action tag (dereference annotated tags) and the SHA-256 of
+- [x] **Step 1:** Look up the full commit SHA behind each new action tag (dereference annotated tags) and the SHA-256 of
   the generator script; pin them with the tag and date.
-- [ ] **Step 2:** `cargo xtask ci` — all `[ok]`.
-- [ ] **Step 3: Commit** — `ci: build and verify packages on every os`.
-- [ ] **Step 4:** Push the branch; open the pull request. Expected: `gate / *`, `package / linux|windows|macos` and
+- [x] **Step 2:** `cargo xtask ci` — all `[ok]`.
+- [x] **Step 3: Commit** — `ci: build and verify packages on every os`.
+- [x] **Step 4:** Push the branch; open the pull request. Expected: `gate / *`, `package / linux|windows|macos` and
   `flatpak` green; download each artefact once and record sizes and durations in the PR. Fix failures on the branch,
   test-first; correct the Task 3 install path if the run shows another.
-- [ ] **Step 5:** Add `package / linux`, `package / windows`, `package / macos` to the required checks in
+- [x] **Step 5:** Add `package / linux`, `package / windows`, `package / macos` to the required checks in
   `main-protection.json` (commit `ci: require package checks`); apply it to the live ruleset only with the owner's
   go-ahead, after merge.
 
@@ -348,12 +348,12 @@ then `git merge-base --is-ancestor HEAD origin/main`).
   `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `WINDOWS_CERTIFICATE` (base64 PFX), `WINDOWS_CERTIFICATE_PASSWORD`,
   `WINDOWS_TIMESTAMP_URL`, all in the `release` environment.
 
-- [ ] **Step 1: Failing tests:** `parses_release_check`, `tag_must_match_workspace_version` (`v0.2.0` vs `0.1.0` →
+- [x] **Step 1: Failing tests:** `parses_release_check`, `tag_must_match_workspace_version` (`v0.2.0` vs `0.1.0` →
   `Err` naming both), `tag_needs_v_prefix`, `matching_tag_on_main_passes`, `tag_not_on_main_fails`.
-- [ ] **Step 2: Run** `cargo test -p xtask` — FAIL.
-- [ ] **Step 3: Implement** `release.rs`, the workflow (actions pinned as in Task 6) and the runbook update.
-- [ ] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`.
-- [ ] **Step 5: Commit** — `ci: add release workflow with sbom and attestations`.
+- [x] **Step 2: Run** `cargo test -p xtask` — FAIL.
+- [x] **Step 3: Implement** `release.rs`, the workflow (actions pinned as in Task 6) and the runbook update.
+- [x] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`.
+- [x] **Step 5: Commit** — `ci: add release workflow with sbom and attestations`.
 
 ### Task 8: Docs, review, merge and repository settings
 
@@ -367,8 +367,8 @@ then `git merge-base --is-ancestor HEAD origin/main`).
   channels at the first public release) and V-52 (only the PFX path exists; another provider adds its branch to
   `sign-windows`).
 
-- [ ] **Step 1:** Write the doc changes; `cargo xtask ci` — all `[ok]`; commit `docs: record packaging setup`.
-- [ ] **Step 2:** Independent review of the whole branch (separate reviewer subagent), findings fixed test-first, review
+- [x] **Step 1:** Write the doc changes; `cargo xtask ci` — all `[ok]`; commit `docs: record packaging setup`.
+- [x] **Step 2:** Independent review of the whole branch (separate reviewer subagent), findings fixed test-first, review
   recorded on the PR; squash-merge when every required check is green.
 - [x] **Step 3 (done 2026-12-06; attestations checked through the REST API (subject digest, workflow, Sigstore certificate and log entry); `gh attestation verify` not run (local gh 2.46)):** With the owner's go-ahead: apply the updated `main-protection.json` (`gh api --method PUT repos/adhupraba/koma/rulesets/28830149 --input …`);
   create the `release` environment with the owner as required reviewer and deployments limited to tags `v*` and

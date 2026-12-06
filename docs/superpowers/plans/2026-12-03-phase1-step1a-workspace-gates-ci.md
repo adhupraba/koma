@@ -69,7 +69,7 @@ release workflow, SBOM, checksums, attestations.
   - `pub fn coverage_regex(exclusions: &[Exclusion]) -> Option<String>` (`None` when the list is empty — an empty regex would exclude everything)
   - `pub fn check(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool>` — lists files with `git ls-files --cached --others --exclude-standard`.
 
-- [ ] **Step 1: Write the failing tests** in `cli.rs` and `exclusions.rs`:
+- [x] **Step 1: Write the failing tests** in `cli.rs` and `exclusions.rs`:
   - `parses_check_exclusions` → `Ok(Command::CheckExclusions)`; `unknown_command_is_usage_error` and `no_command_is_usage_error` → `Err` containing `"usage: cargo xtask"`.
   - `parse_table_reads_rows`: `| `xtask/src/main.rs` | wiring | 2026-12-03 |` → `Exclusion { glob: "xtask/src/main.rs", reason: "wiring" }`; header and separator rows ignored.
   - `row_without_backticked_path_is_rejected`, `row_without_reason_is_rejected`, `duplicate_glob_is_rejected` → `Err` naming the row.
@@ -78,11 +78,11 @@ release workflow, SBOM, checksums, attestations.
   - `regex_matches_both_separators`: regex from `xtask/src/main.rs` matches `/w/koma/xtask/src/main.rs` and `C:\w\koma\xtask\src\main.rs`; not `xtask/src/cli.rs` or `xtask/src/main.rs.bak`.
   - `no_exclusions_gives_no_regex` → `None`.
   - `check_reports_problems_and_fails` / `check_passes_on_valid_table` with `FakeSystem`; `run_maps_usage_error_to_exit_2`.
-- [ ] **Step 2: Run** `cargo test -p xtask` — expected: compile errors / failures for the missing items.
-- [ ] **Step 3: Implement.** Glob → regex: escape, `**/` → `(?:[^/\\]+[/\\])*`, `*` → `[^/\\]*`, `/` → `[/\\]`; whole regex `(?:^|[/\\])(?:g1|g2|…)$`. `validate` normalises file paths to `/` before matching.
-- [ ] **Step 4: Run** `cargo test -p xtask` — PASS; `cargo xtask check-exclusions` — exit 0.
-- [ ] **Step 5: Run the gate by hand** (`ci` arrives in Task 2): `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex '(?:^|[/\\])(?:xtask[/\\]src[/\\]main\.rs|xtask[/\\]src[/\\]real_system\.rs)$'`; `cargo mutants --in-place --file 'xtask/src/*.rs' --exclude xtask/src/main.rs --exclude xtask/src/real_system.rs` (first read `cargo mutants --help` and confirm `--in-diff`, `--exclude` and `--file` exist in 27.1.0; record the result in the xtask README). All clean, zero missed mutants.
-- [ ] **Step 6: Commit** — `build: add workspace and xtask exclusions check`.
+- [x] **Step 2: Run** `cargo test -p xtask` — expected: compile errors / failures for the missing items.
+- [x] **Step 3: Implement.** Glob → regex: escape, `**/` → `(?:[^/\\]+[/\\])*`, `*` → `[^/\\]*`, `/` → `[/\\]`; whole regex `(?:^|[/\\])(?:g1|g2|…)$`. `validate` normalises file paths to `/` before matching.
+- [x] **Step 4: Run** `cargo test -p xtask` — PASS; `cargo xtask check-exclusions` — exit 0.
+- [x] **Step 5: Run the gate by hand** (`ci` arrives in Task 2): `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex '(?:^|[/\\])(?:xtask[/\\]src[/\\]main\.rs|xtask[/\\]src[/\\]real_system\.rs)$'`; `cargo mutants --in-place --file 'xtask/src/*.rs' --exclude xtask/src/main.rs --exclude xtask/src/real_system.rs` (first read `cargo mutants --help` and confirm `--in-diff`, `--exclude` and `--file` exist in 27.1.0; record the result in the xtask README). All clean, zero missed mutants.
+- [x] **Step 6: Commit** — `build: add workspace and xtask exclusions check`.
 
 ### Task 2: `cargo xtask ci` gate and `deny.toml`
 
@@ -105,7 +105,7 @@ fmt → clippy → check-exclusions → deny (`cargo deny check`) → coverage (
 
 `deny.toml` (keys as in `cargo deny init` 0.19.4): licences allow-list exactly as ADR-0010 (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `Unicode-DFS-2016`, `CC0-1.0`, `MPL-2.0`), `unused-allowed-license = "allow"`, `[licenses.private] ignore = true`; `[advisories] yanked = "deny"`, `ignore = []` (an entry needs a reason and an expiry date); `[bans] wildcards = "deny"`, `allow-wildcard-paths = true`, `multiple-versions = "warn"`; `[sources] unknown-registry = "deny"`, `unknown-git = "deny"`. Slint's exception is added with Slint, not now.
 
-- [ ] **Step 1: Write the failing tests** (FakeSystem):
+- [x] **Step 1: Write the failing tests** (FakeSystem):
   - `ci_defaults_base_to_head`, `ci_accepts_base`, `ci_base_without_value_is_usage_error`, `parses_mutants_full`.
   - `ci_runs_gates_in_order` → `fake.commands` equals the full ordered list above (exact strings).
   - `ci_stops_at_first_failing_gate` (clippy fails → nothing after it runs; returns `Ok(false)`; output contains `"[FAILED] clippy"`).
@@ -116,10 +116,10 @@ fmt → clippy → check-exclusions → deny (`cargo deny check`) → coverage (
   - `unknown_base_fails_naming_the_rev` (git diff capture error → message contains `origin/main`).
   - `mutation_budget_exceeded_fails` (601 s → `Err` containing `"split the change"`); `budget_at_limit_passes` (600 s).
   - `mutants_full_has_no_diff_and_no_budget` (args are `--workspace` plus excludes; 3 h elapsed still passes).
-- [ ] **Step 2: Run** `cargo test -p xtask` — FAIL as expected.
-- [ ] **Step 3: Implement** `gates.rs`, CLI variants and dispatch; `deny.toml`.
-- [ ] **Step 4: Run** `git add -A && cargo xtask ci` — every gate `[ok]`, exit 0. Paste the summary into the commit's PR later.
-- [ ] **Step 5: Commit** — `build(xtask): add ci gate and deny policy`.
+- [x] **Step 2: Run** `cargo test -p xtask` — FAIL as expected.
+- [x] **Step 3: Implement** `gates.rs`, CLI variants and dispatch; `deny.toml`.
+- [x] **Step 4: Run** `git add -A && cargo xtask ci` — every gate `[ok]`, exit 0. Paste the summary into the commit's PR later.
+- [x] **Step 5: Commit** — `build(xtask): add ci gate and deny policy`.
 
 ### Task 3: `cargo xtask lint-tokens`
 
@@ -130,11 +130,11 @@ fmt → clippy → check-exclusions → deny (`cargo deny check`) → coverage (
 
 Rules (ADR-0007): comments (`//`, `/* */`) and `"…"` strings are blanked first, keeping positions. Colour = `#` + 3/4/6/8 hex digits not followed by an identifier character, `rgb(`, `rgba(`, `hsv(`, `Colors.<name>`. Length = number + `px|phx|pt|in|mm|cm|rem`; duration = number + `ms|s`; number = `\d+(\.\d+)?|\.\d+`, optionally negative; zero values allowed. A literal preceded by an identifier character, or by `-` that itself follows an identifier character, is part of an identifier (Slint identifiers contain `-` and digits). `%`, `deg` and unitless numbers are allowed **[Call]**.
 
-- [ ] **Step 1: Failing tests:** `flags_hex_colour` (`"background: #1a1018;"` → Colour at 1:13), `flags_short_hex`, `flags_rgb_function`, `flags_named_colour`, `flags_length_px`, `flags_fractional_length` (`1.5px`, `.5phx`), `flags_negative_length` (`x: -16px`), `flags_duration_ms_and_s` (`120ms`, `.3s`), `allows_zero_length_and_duration` (`0px`, `0ms`, `0.0s`), `allows_percent_and_degrees`, `ignores_comments_and_strings`, `ignores_identifiers_with_digits` (`item-16px`, `x2`, `h1`), `reports_line_and_column_with_crlf` (`"a: 1;\r\nb: 2px;"` → 2:4), `theme_files_are_exempt`, `check_fails_on_violation_outside_theme`, `check_passes_without_slint_files`, `ci_runs_lint_tokens_after_exclusions`.
-- [ ] **Step 2: Run** `cargo test -p xtask` — FAIL.
-- [ ] **Step 3: Implement** `tokens.rs` and wire it in.
-- [ ] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`.
-- [ ] **Step 5: Commit** — `build(xtask): add theme token lint`.
+- [x] **Step 1: Failing tests:** `flags_hex_colour` (`"background: #1a1018;"` → Colour at 1:13), `flags_short_hex`, `flags_rgb_function`, `flags_named_colour`, `flags_length_px`, `flags_fractional_length` (`1.5px`, `.5phx`), `flags_negative_length` (`x: -16px`), `flags_duration_ms_and_s` (`120ms`, `.3s`), `allows_zero_length_and_duration` (`0px`, `0ms`, `0.0s`), `allows_percent_and_degrees`, `ignores_comments_and_strings`, `ignores_identifiers_with_digits` (`item-16px`, `x2`, `h1`), `reports_line_and_column_with_crlf` (`"a: 1;\r\nb: 2px;"` → 2:4), `theme_files_are_exempt`, `check_fails_on_violation_outside_theme`, `check_passes_without_slint_files`, `ci_runs_lint_tokens_after_exclusions`.
+- [x] **Step 2: Run** `cargo test -p xtask` — FAIL.
+- [x] **Step 3: Implement** `tokens.rs` and wire it in.
+- [x] **Step 4: Run** `git add -A && cargo xtask ci` — all `[ok]`.
+- [x] **Step 5: Commit** — `build(xtask): add theme token lint`.
 
 ### Task 4: `cargo xtask check-docs`
 
@@ -145,12 +145,12 @@ Rules (ADR-0007): comments (`//`, `/* */`) and `"…"` strings are blanked first
 
 Rules: Markdown files = listed `*.md` files. Slug as GitHub renders it: link syntax reduced to its text, backticks and `*` removed, lower-cased, every character that is not a letter, number, mark, space, `-` or `_` dropped, spaces → `-` (no collapsing); duplicates get `-1`, `-2`. Headings and links inside fenced code blocks and inline code are ignored. Links with a scheme (`http:`, `https:`, `mailto:`) are not checked. A relative link resolves from the linking file's folder; it must name a listed file or a folder containing one, and its `#anchor` (when the target is Markdown) must exist. READMEs: every folder with a `Cargo.toml` other than the root has `README.md`. ADR index: every `docs/adr/NNNN-*.md` appears in the index table, and the first word of its index status equals the first word of the file's `**Status:**` line.
 
-- [ ] **Step 1: Failing tests:** `slug_lowercases_and_hyphenates` (`"Phase 0 — Spikes"` → `"phase-0--spikes"`), `slug_uses_link_text` (`"7.2 Segment model — [ADR-0012](x.md)"` → `"72-segment-model--adr-0012"`), `slug_drops_code_ticks_and_apostrophes` (`"Binaries under Slint's Royalty-free licence"` → `"binaries-under-slints-royalty-free-licence"`), `slug_keeps_non_ascii_letters` (`"コマ"` → `"コマ"`), `duplicate_headings_get_suffixes`, `headings_in_code_fences_are_ignored`, `crlf_headings_are_parsed`, `links_skip_urls_and_code`, `broken_file_link_is_reported` (`"docs/a.md:3: missing file ../b.md"`), `broken_anchor_is_reported`, `same_file_anchor_resolves`, `links_resolve_relative_to_file_folder`, `links_to_folders_resolve`, `crate_without_readme_is_reported`, `adr_missing_from_index_is_reported`, `index_status_mismatch_is_reported`, `ci_runs_check_docs_after_lint_tokens`.
-- [ ] **Step 2: Run** `cargo test -p xtask` — FAIL.
-- [ ] **Step 3: Implement** `docs.rs` and wire it in.
-- [ ] **Step 4: Run** `cargo xtask check-docs`; fix each reported real problem in the docs (a reported problem that is a checker bug gets a failing test first).
-- [ ] **Step 5: Run** `git add -A && cargo xtask ci` — all `[ok]`.
-- [ ] **Step 6: Commit** — `build(xtask): add docs check`.
+- [x] **Step 1: Failing tests:** `slug_lowercases_and_hyphenates` (`"Phase 0 — Spikes"` → `"phase-0--spikes"`), `slug_uses_link_text` (`"7.2 Segment model — [ADR-0012](x.md)"` → `"72-segment-model--adr-0012"`), `slug_drops_code_ticks_and_apostrophes` (`"Binaries under Slint's Royalty-free licence"` → `"binaries-under-slints-royalty-free-licence"`), `slug_keeps_non_ascii_letters` (`"コマ"` → `"コマ"`), `duplicate_headings_get_suffixes`, `headings_in_code_fences_are_ignored`, `crlf_headings_are_parsed`, `links_skip_urls_and_code`, `broken_file_link_is_reported` (`"docs/a.md:3: missing file ../b.md"`), `broken_anchor_is_reported`, `same_file_anchor_resolves`, `links_resolve_relative_to_file_folder`, `links_to_folders_resolve`, `crate_without_readme_is_reported`, `adr_missing_from_index_is_reported`, `index_status_mismatch_is_reported`, `ci_runs_check_docs_after_lint_tokens`.
+- [x] **Step 2: Run** `cargo test -p xtask` — FAIL.
+- [x] **Step 3: Implement** `docs.rs` and wire it in.
+- [x] **Step 4: Run** `cargo xtask check-docs`; fix each reported real problem in the docs (a reported problem that is a checker bug gets a failing test first).
+- [x] **Step 5: Run** `git add -A && cargo xtask ci` — all `[ok]`.
+- [x] **Step 6: Commit** — `build(xtask): add docs check`.
 
 ### Task 5: CI on three OSes, scheduled jobs, Dependabot
 
@@ -160,11 +160,11 @@ Rules: Markdown files = listed `*.md` files. Slug as GitHub renders it: link syn
 - `scheduled.yml`: daily `cargo deny check advisories` on Linux; on failure, open an issue labelled `advisory` unless one is open (`permissions: issues: write` for that job only); weekly `cargo xtask mutants-full` on Linux. Fuzzing and nightly branch coverage are added when parsers exist.
 - `dependabot.yml`: `cargo` and `github-actions`, weekly, one group each; ignore `slint*`, `i-slint-*`, `wgpu*`, `skia-*` (upgraded by hand, ADR-0030).
 
-- [ ] **Step 1:** Look up the current release tag and full commit SHA of each action on GitHub; pin `uses: owner/action@<sha> # vX.Y.Z (checked YYYY-MM-DD)`.
-- [ ] **Step 2:** `cargo xtask ci` locally — all `[ok]` (the docs check now covers CONTRIBUTING).
-- [ ] **Step 3: Commit** — `ci: run the gate on linux, windows and macos`.
-- [ ] **Step 4:** With the owner's go-ahead, push the branch and open the pull request (template filled, gate output pasted). Expected: `gate / linux`, `gate / windows`, `gate / macos` all green; record each run's duration against the 30-minute target in the PR. A failure is debugged on the branch, test-first.
-- [ ] **Step 5:** Independent review of the whole branch (separate reviewer), fixes, then the owner merges.
+- [x] **Step 1:** Look up the current release tag and full commit SHA of each action on GitHub; pin `uses: owner/action@<sha> # vX.Y.Z (checked YYYY-MM-DD)`.
+- [x] **Step 2:** `cargo xtask ci` locally — all `[ok]` (the docs check now covers CONTRIBUTING).
+- [x] **Step 3: Commit** — `ci: run the gate on linux, windows and macos`.
+- [x] **Step 4:** With the owner's go-ahead, push the branch and open the pull request (template filled, gate output pasted). Expected: `gate / linux`, `gate / windows`, `gate / macos` all green; record each run's duration against the 30-minute target in the PR. A failure is debugged on the branch, test-first.
+- [x] **Step 5:** Independent review of the whole branch (separate reviewer), fixes, then the owner merges.
 
 ### Task 6: Rulesets on `main`
 
@@ -173,7 +173,7 @@ Rules: Markdown files = listed `*.md` files. Slug as GitHub renders it: link syn
 - `main-protection.json`: target `~DEFAULT_BRANCH`, no bypass actors; rules `deletion`, `non_fast_forward`, `required_linear_history`, `pull_request` (0 approvals, `allowed_merge_methods: ["squash", "rebase"]`, review threads resolved), `required_status_checks` (strict; contexts `gate / linux`, `gate / windows`, `gate / macos`).
 - `code-owner-review.json`: target `~DEFAULT_BRANCH`; rule `pull_request` with `require_code_owner_review: true` and 1 approval; bypass actor = repository admin role with bypass mode "pull requests only".
 
-- [ ] **Step 1:** Check every field name and the admin-role bypass actor against GitHub's REST reference for repository rulesets; record the URL and date in CONTRIBUTING.
-- [ ] **Step 2: Commit** on a new short branch — `ci: add rulesets for main`; PR, CI green, owner merges.
-- [ ] **Step 3:** With the owner's go-ahead, apply both: `gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json`.
-- [ ] **Step 4: Verify** `gh api repos/adhupraba/koma/rules/branches/main` lists the rules of both rulesets; the next pull request shows the three required checks and, for a CODEOWNERS path, the owner's bypass option. Close V-62 with the source and date.
+- [x] **Step 1:** Check every field name and the admin-role bypass actor against GitHub's REST reference for repository rulesets; record the URL and date in CONTRIBUTING.
+- [x] **Step 2: Commit** on a new short branch — `ci: add rulesets for main`; PR, CI green, owner merges.
+- [x] **Step 3:** With the owner's go-ahead, apply both: `gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json`.
+- [x] **Step 4: Verify** `gh api repos/adhupraba/koma/rules/branches/main` lists the rules of both rulesets; the next pull request shows the three required checks and, for a CODEOWNERS path, the owner's bypass option. Close V-62 with the source and date.

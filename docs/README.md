@@ -2,11 +2,12 @@
 
 Start here. Read in this order when picking up work:
 
-1. [Owner requirements](requirements/owner-requirements.md) — what the owner asked for (authoritative), including pending decisions.
-2. [Design doc](superpowers/specs/2026-12-01-koma-design.md) — the system design and scope.
-3. [ADR index](adr/README.md) — every significant decision and why.
-4. [Architecture overview](architecture/overview.md) — crates, layers, threads, flows (living).
-5. [Roadmap](roadmap.md) — phases and spikes.
+1. [Progress](progress.md) — where work stands and where to pick up.
+2. [Owner requirements](requirements/owner-requirements.md) — what the owner asked for (authoritative), including pending decisions.
+3. [Design doc](superpowers/specs/2026-12-01-koma-design.md) — the system design and scope.
+4. [ADR index](adr/README.md) — every significant decision and why.
+5. [Architecture overview](architecture/overview.md) — crates, layers, threads, flows (living).
+6. [Roadmap](roadmap.md) — phases and spikes.
 
 | Area | Docs |
 |---|---|

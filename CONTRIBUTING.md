@@ -78,7 +78,7 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 ## Making a change
 1. Read the relevant docs and ADRs; for an architecture or policy change, write or supersede an ADR first.
 2. Write failing tests, then the code (100 % functional coverage, [ADR-0008](docs/adr/0008-testing-and-coverage.md)).
-3. Update the docs in the same change.
+3. Update the docs in the same change, including [docs/progress.md](docs/progress.md).
 4. Commit messages follow AGENTS.md §6, and so does the squash commit message of the pull request.
 5. Every change, the maintainers' included, reaches `main` through a short-lived pull request; the template lists
    the checks, and CI runs the gate on Linux, Windows and macOS ([ADR-0011](docs/adr/0011-trunk-based-development.md)).

@@ -10,7 +10,7 @@ Repository: https://github.com/adhupraba/koma
 - Design: [docs/superpowers/specs/2026-12-01-koma-design.md](docs/superpowers/specs/2026-12-01-koma-design.md)
 - Look and feel: [design source](docs/design/README.md) (UI spec, theme tokens, interactive mock-up)
 - Decisions: [docs/adr/](docs/adr/README.md)
-- Roadmap: [docs/roadmap.md](docs/roadmap.md)
+- Progress: [docs/progress.md](docs/progress.md) · Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Contributing (humans and AI agents): [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md)
 - Security: [SECURITY.md](SECURITY.md) · Privacy: [docs/privacy.md](docs/privacy.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 

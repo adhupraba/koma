@@ -38,13 +38,13 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    names, the owner's media file names or library contents. Use synthetic examples.
 
 ## 2. Workflow for any change
-1. Read the relevant docs/ADRs and the target crate's `README.md`.
+1. Start from [docs/progress.md](docs/progress.md), then read the relevant docs/ADRs and the target crate's `README.md`.
 2. If the change alters architecture, a policy, or adds a notable dependency → write/supersede an ADR first.
 3. Write failing tests for the behaviour → implement → refactor.
 4. Run `cargo xtask ci` (fmt, clippy, tests, coverage, mutants on diff, token lint, exclusions check,
    `cargo deny`, docs check). All must pass. Generated code (Slint output, bindgen) is excluded from coverage
    by path and listed in the exclusions file.
-5. Update docs in the same commit: crate README, architecture overview, ADR index, roadmap status,
+5. Update docs in the same commit: `docs/progress.md`, crate README, architecture overview, ADR index, roadmap status,
    glossary terms.
 6. Commit following §6 (crisp Conventional Commits message) and open a short-lived pull request (ADR-0011).
 
