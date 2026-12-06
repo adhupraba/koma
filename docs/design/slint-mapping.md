@@ -82,13 +82,14 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | Tabular (fixed-width) digits | no OpenType feature control found | time labels sit in fixed-width boxes so they do not jitter. |
 | CSS filters, masks, blend modes, clip paths | none | not used anywhere in the mock-up (see the header of `mockup/app.css`). |
 
-## Open points for spike S2
+## Open points from spike S2
 
 - **Blur over the video:** settled on Linux in S2 (2026-12-06): glass over playing video uses the frame blurred once
   per video frame (mapping table above). Glass over HDR video is a phase-2 question
   ([ADR-0025](../adr/0025-video-and-ui-composition.md)).
 - **[Verify]** Cost of real backdrop blur: Slint warns that it "re-reads and filters every pixel beneath the
-  rectangle each time the area is redrawn", and users report it as slow (issue #15248). S2 measures GPU time per
+  rectangle each time the area is redrawn", and users report it as slow (issue #15248). The step 11 rerun of the S2
+  scenario on `koma-ui` measures GPU time per
   glass element at 1080p and 4K, at blur 24 and 12, with lower blur or opaque `glass-strong` as fallbacks. Linux (S2,
   2026-12-06; the player with five glass elements open over playing video; UI-thread render CPU p50): no blur 0.80 ms
   (NVIDIA, 1080p) and 0.75 ms (AMD, 2560 × 1600), blur 12 1.34 and 1.43 ms, blur 24 1.46 and 1.55 ms. GPU time per

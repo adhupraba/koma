@@ -1,7 +1,7 @@
 # Performance budgets and measurement
 
-Implements [design doc §10.5](../superpowers/specs/2026-12-01-koma-design.md#105-performance-budgets). Spike S2 sets
-the first baselines (S7 recorded early Linux numbers in [ADR-0025](../adr/0025-video-and-ui-composition.md)); after
+Implements [design doc §10.5](../superpowers/specs/2026-12-01-koma-design.md#105-performance-budgets). Spike S2 set
+the first baselines (Linux, 2026-12-06) (S7 recorded early Linux numbers in [ADR-0025](../adr/0025-video-and-ui-composition.md)); after
 that every release is measured on the owner's hardware ([hardware matrix](hardware-matrix.md)).
 
 ## Budgets
@@ -27,7 +27,7 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 - **Conditions:** release build; mains power; display at its native refresh rate; other applications closed;
   three runs, median reported, worst run kept.
 - **Frame timing per OS:** PresentMon on Windows, Core Animation/Metal presentation timestamps on macOS, the
-  Wayland presentation-time protocol on Linux **[Verify]** each tool in S2; Slint's Windows and X11 frame timer
+  Wayland presentation-time protocol on Linux **[Verify]** each tool per OS in phase 1 step 11 (V-26); Slint's Windows and X11 frame timer
   rounds the refresh period down to whole milliseconds (4 ms at 239.76 Hz, `i-slint-backend-winit-1.19.1/frame_throttle.rs:13-28, 53-61`),
   so intervals are judged against vsync, not against the timer.
 - **Tooling:** a `cargo xtask perf` command (built in phase 1) runs the scripted scenarios and writes results to a

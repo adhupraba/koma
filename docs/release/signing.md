@@ -19,13 +19,24 @@ Choose one:
   the named publisher. Ask them whether Slint's Royalty-free licence is acceptable **[Verify]**: official binaries
   are not under an OSI-approved licence as a whole (the owner kept Royalty-free 2.0 on 2026-12-03,
   [ADR-0010](../adr/0010-licensing-policy.md#binaries-under-slints-royalty-free-licence)).
-- **Microsoft Artifact Signing** (formerly Trusted Signing): paid monthly; eligibility and price **[Verify]**.
-- A classic OV/EV certificate from a CA (paid yearly).
+- **Microsoft Artifact Signing** (formerly Trusted Signing): paid monthly; price **[Verify]**. Public-trust identities
+  are offered only to individuals in the USA and Canada and to organisations in the USA, Canada, the EU and the UK
+  (Microsoft Learn, Artifact Signing quickstart, checked 2026-12-06); whether the owner is eligible is open (V-52).
+- A classic OV/EV certificate from a CA (paid yearly). Since 2023-06-01 the CA/Browser Forum Code Signing Baseline
+  Requirements (§6.2.7.4.2) require the private keys of OV and EV code-signing certificates to be generated and kept
+  in a hardware crypto module (FIPS 140-2 Level 2 or Common Criteria EAL 4+); sources: the CA/Browser Forum code
+  signing requirements, Entrust's blog post "CA/Browser Forum Updates Requirements for Code Signing Certificate
+  Private Keys" (2022-09) and DigiCert's blog post on improved code-signing key protection (checked 2026-12-06). A
+  CA-issued certificate therefore cannot be exported as a PFX file into a secret for hosted CI. It means a USB token
+  (not usable on hosted runners) or the CA's cloud-HSM signing service, which needs provider-specific signing code.
 Then add the provider's credentials as repository secrets and run the release workflow.
 
 **Decision (2026-12-06, Claude with the owner's delegation):** choose at the first public release, in this order:
-SignPath Foundation (free), then Artifact Signing, then a classic OV certificate. Until then the release workflow
-supports a PFX certificate (an OV certificate), the one path that needs no provider-specific code.
+SignPath Foundation (free), then Artifact Signing, then a CA's cloud-HSM signing service (a classic certificate on
+a token is not usable in hosted CI). Until then the release workflow's PFX branch
+([ADR-0034](../adr/0034-packaging-and-installers.md)) works only with a certificate whose key can be exported, such
+as a private-trust or test certificate. It proves the signing hook and the secret handling, not a publicly trusted
+signature. The chosen provider adds its own branch to `cargo xtask sign-windows` at the first public release.
 
 ## Linux
 No signing purchase needed. Flathub submission uses the app ID `io.github.adhupraba.koma`; AppImage builds are

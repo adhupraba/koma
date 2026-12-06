@@ -1,7 +1,7 @@
 # ADR-0003: Slint UI with the Skia renderer on wgpu
 
 - **Status:** Accepted (2026-12-06) — the Linux run of spike S2 did not meet the zero-miss gate; Slint stays and the
-  bar moves to `koma-ui` (see Decision after the spike)
+  bar moves to `koma-ui` as a phase 1 exit criterion (see Decision after the spike)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner approved the design 2026-12-03; accepted after spike S2 by Claude, with the owner's delegation, 2026-12-06
 - **Related:** [ADR-0010](0010-licensing-policy.md), [ADR-0016](0016-motion-system.md), [ADR-0025](0025-video-and-ui-composition.md), [Slint mapping](../design/slint-mapping.md)
@@ -117,12 +117,39 @@ the window-chrome check, Windows and macOS.
 the gate, the 120 Hz run decides between "owner decides" and "fail"; it has not been run. The owner time-boxed the
 fixes on 2026-12-06 and directed that development start afterwards.
 
-**Decision after the spike (2026-12-06, Claude, with the owner's delegation):** accept Slint. The remaining misses have named
-causes that production code can remove (per-frame allocations, the frame scheduler's lead, the 10 s hitch; V-65 to
-V-67, V-69), no alternative meets ADR-0002 with real backdrop blur, and the spike code was throwaway. The bar is kept,
-not lowered: zero missed vsyncs at native refresh in the S2 scenario is the UI frame-pacing budget of
-[performance](../testing/performance.md), which `koma-ui` must meet on the owner's displays before phase 1 ends. The
-120 Hz run (V-64) is withdrawn: it only chose between "owner decides" and "fail", and the decision no longer depends
+**Decision after the spike (2026-12-06, Claude, with the owner's delegation):** accept Slint although the gate was
+not met. This is a judgement, not a measured result. What the spike supports: the fixes above cut the misses (NVIDIA
+from 65–98 to 25 per pass, AMD from 291–311 to 83–90) and the measured costs were in the UI thread's render work, which
+the fixes reduced. What it does not support: none of the remaining misses has a confirmed cause. The cause of the 10 s
+hitch is unknown (V-65); the AMD misses at the video frame interval are a hypothesis about the shared integrated GPU
+(V-66); the NVIDIA misses while browsing and the UI thread's p99 above its budget were not analysed further. Two items
+are known work for production code but were not shown to cause the misses: the wgpu command-encoder allocation per
+video frame (V-67) and the frame scheduler's lead, which left 21 of 834 video frames late on NVIDIA (V-69). So the
+misses may not all be removable in `koma-ui`, `koma-render` and `koma-player`: **accepting Slint takes the risk that an
+open cause lies in Slint or Skia themselves.** The spike code was throwaway.
+
+**Why Slint is kept over the alternatives:** the options are in "Alternatives considered". A custom wgpu UI is the
+only one that would remove the risk, but it was estimated at about six months more work and builds widgets, text input
+and accessibility from scratch; it was not measured, so there is no evidence it would miss fewer vsyncs. Slint with
+FemtoVG implements backdrop blur, but Slint's own docs describe its text and path quality as "sometimes sub-optimal",
+and this ADR records no FemtoVG measurement. The other frameworks were rejected earlier (design doc §4.2) and the owner
+chose Slint on 2026-12-01. Keeping Slint over the custom UI is Claude's call, made on cost and the size of the
+remaining misses (0.17 % and 0.9 % of frames); it is not a finding that no alternative could meet
+[ADR-0002](0002-rust-first-ffi-policy.md)'s requirements.
+
+**The bar is kept, not lowered, and has a consequence.** Zero missed vsyncs at native refresh in the S2 scenario is the UI
+frame-pacing budget of [performance](../testing/performance.md).
+- **When it is measured:** in phase 1 step 11 of the [roadmap](../roadmap.md#phase-1--core-player-and-library-local--smb),
+  the first step where the library grid and the player UI exist: the S2 scenario is rerun on `koma-ui` and `koma-app`
+  at native refresh on the owner's 165 Hz and 240 Hz displays, on Linux, Windows and macOS. The earlier steps measure
+  parts of it (UI-thread time, V-67, V-69), so problems surface before step 11.
+- **If it is missed:** profile and fix, starting with the open causes (V-65, V-66). If the bar is still missed when
+  phase 1 should end, a new ADR decides, for example accepting a measured bar with its numbers, or changing renderer or
+  toolkit (the custom wgpu UI). Phase 1 is not declared done with the bar silently missed.
+- **The visual check** of text and anti-aliasing, the other half of S2's pass criterion, is part of the same exit
+  criterion (V-72).
+
+The 120 Hz run (V-64) is withdrawn: it only chose between "owner decides" and "fail", and the decision no longer depends
 on it.
 
 ## Consequences
@@ -131,6 +158,7 @@ on it.
 - Larger binary (Skia); Skia's prebuilt-binary download needs pinning for releases and special handling for
   offline (Flatpak) builds.
 - Slint renders on the UI thread only; heavy UI work competes with animation (measured in S2).
+- The zero-miss bar is an exit criterion of phase 1 step 11; if `koma-ui` misses it, a new ADR decides (see the decision above).
 
 ## Alternatives considered
 - Custom wgpu UI (Vello/taffy/cosmic-text): fallback; estimated +6 months.

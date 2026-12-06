@@ -10,7 +10,7 @@ spike S2, and ADR-0033 and ADR-0034 were accepted. ADR-0005 waits for the Window
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-rust-first-ffi-policy.md) | Rust-first with performance-critical FFI | Accepted |
-| [0003](0003-slint-ui-with-skia-wgpu.md) | Slint UI with the Skia renderer on wgpu | Accepted (2026-12-06; zero-miss bar moved to `koma-ui`) |
+| [0003](0003-slint-ui-with-skia-wgpu.md) | Slint UI with the Skia renderer on wgpu | Accepted (2026-12-06; zero-miss bar is an exit criterion of phase 1 step 11, on `koma-ui`) |
 | [0004](0004-own-playback-engine-on-ffmpeg.md) | Own playback engine on FFmpeg demux/decode | Accepted |
 | [0005](0005-zero-copy-hw-decode-into-wgpu.md) | Zero-copy hardware decode into wgpu (with the frame hand-off contract) | Proposed — accepted only if spike S1 passes (Linux part met 2026-12-06) |
 | [0006](0006-sqlite-library-database.md) | SQLite for the library database | Accepted |

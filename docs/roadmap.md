@@ -14,7 +14,7 @@ spike starts. S3, S7 and S8 belong to phase 2: they run before HDR output is bui
 step 1 is built alongside, since it depends on no spike, while the Windows and macOS parts of the spikes wait for
 the owner's machines; then S4; S6 before phase 1 step 10. **Status (2026-12-06):** the Linux parts of S1 and S2 are
 run. ADR-0003 was accepted after S2 on 2026-12-06 (Claude, with the owner's delegation): its zero-miss bar, and the
-S2 measurements on Windows and macOS, move to `koma-ui`. The Windows and macOS parts of S1 wait for the owner's
+S2 measurements on Windows and macOS, move to `koma-ui` as the exit criterion of step 11. The Windows and macOS parts of S1 wait for the owner's
 machines.
 
 | Spike | Question | Go criterion |
@@ -43,6 +43,11 @@ Build order (each step is a tested crate before integration):
 11. Integration in `koma-app`: Home, Library, Files, detail, search, player UI (gear menu, settings sheet,
     HUD, scrub thumbnails, Loop, Up Next), Fix match, settings incl. About/attribution/licences, splash,
     update notice, diagnostics export and safe mode ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).
+    **Exit criterion (phase 1 is not done without it, [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results)):**
+    the S2 scenario rerun on `koma-ui` and `koma-app`, with zero missed vsyncs at native refresh on the owner's 165 Hz
+    and 240 Hz displays on Linux, Windows and macOS, and the text and anti-aliasing visual check against the mock-up
+    (V-72). If it is missed, profile and fix; if it is still missed, a new ADR decides (accept a measured bar, or
+    change renderer or toolkit).
 
 Applies from the first crate: input limits and fuzz targets for each parser ([ADR-0026](adr/0026-security-model.md)),
 redacted logging, and the platform minimums in [platforms](platforms.md).
