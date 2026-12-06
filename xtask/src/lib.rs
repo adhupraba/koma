@@ -9,6 +9,7 @@ pub mod gates;
 pub mod identity;
 pub mod package;
 pub mod real_system;
+pub mod release;
 pub mod sign;
 pub mod system;
 pub mod tokens;
@@ -46,6 +47,9 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::Package => tools::HostOs::current()
             .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
             .map(|()| true),
+        cli::Command::ReleaseCheck { tag } => {
+            release::check(&tag, env!("CARGO_PKG_VERSION"), sys, out)
+        }
         cli::Command::SignWindows { path } => sign::windows(&path, sys, out),
     };
     match result {
@@ -82,6 +86,18 @@ mod tests {
         );
         assert_eq!(code, ExitCode::FAILURE);
         assert!(String::from_utf8(out).unwrap().starts_with("error: "));
+    }
+
+    #[test]
+    fn run_dispatches_release_check() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["release-check", "--tag", "v0.0.0-nope"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(String::from_utf8(out).unwrap().starts_with("[failed] tag"));
     }
 
     #[test]
