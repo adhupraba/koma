@@ -58,8 +58,11 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
   (app 15368), run on the latest base: the three `gate` checks and the three `package` checks. The package checks go
   live when the owner applies the file.
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
-  `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the bypass never covers the
-  checks of `main-protection.json`.
+  `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the
+  bypass never covers the checks of `main-protection.json`. **It is disabled since 2026-12-06**
+  ([ADR-0036](docs/adr/0036-review-requirement-with-one-maintainer.md)): one person has write access and the author
+  cannot approve their own pull request. The independent review is still recorded on every pull request. To enable it
+  again, run `gh api --method PUT repos/adhupraba/koma/rulesets/28830150 -f enforcement=active`.
 - Field names checked on 2026-12-03 against GitHub's REST description
   (`github/rest-api-description`, `descriptions/api.github.com/api.github.com.json`, schemas
   `repository-ruleset-bypass-actor`, `repository-rule-pull-request`, `repository-rule-required-status-checks`).

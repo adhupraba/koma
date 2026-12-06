@@ -13,13 +13,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | | **Platforms and hardware** | | | | |
 | V-01 | The owner's MacBook Air M5 runs macOS 26 or later | [design §3](superpowers/specs/2026-12-01-koma-design.md#3-constraints), [platforms](platforms.md) | phase 1 start (read from the machine) | Owner | Open |
 | V-02 | Support status of macOS 14–15 for the toolchain and dependencies | [design §3](superpowers/specs/2026-12-01-koma-design.md#3-constraints) | phase 1 packaging | Claude | Open |
-| V-03 | MacBook Air display: EDR headroom and refresh rate | [owner requirements §8](requirements/owner-requirements.md#8-owners-test-hardware), [hardware matrix](testing/hardware-matrix.md), design §14 (S2) | before S2 | Owner | Open |
+| V-03 | MacBook Air display: EDR headroom and refresh rate | [owner requirements §8](requirements/owner-requirements.md#8-owners-test-hardware), [hardware matrix](testing/hardware-matrix.md), design §14 (S2) | before the step 11 measurement on macOS | Owner | Open |
 | V-04 | The Odyssey G40B can be connected to the Windows PC for HDR tests | design §14 (S3) | before S3 (phase 2) | Owner | Open |
 | V-05 | Minimum Direct3D 12 feature level for wgpu and Skia | [platforms](platforms.md) | S1 | Claude | Open |
 | V-06 | Minimum Vulkan driver versions (Mesa, NVIDIA) | [platforms](platforms.md) | S1 | Claude | Open |
 | V-07 | Wayland compositors (GNOME, KDE) offer the colour management needed for HDR | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); GNOME 50.1 does (S7, 2026-12-02), KDE unchecked | Claude | Open, deferred to phase 2 |
 | | **Video and UI composition** | | | | |
-| V-70 | Glass over playing video (the blurred video frame with the player shades redrawn) matches the mock-up's glass over video | [ADR-0025](adr/0025-video-and-ui-composition.md) | owner's visual check, phase 1 step 5 | Owner | Open |
+| V-70 | Glass over playing video (the blurred video frame with the player shades redrawn) matches the mock-up's glass over video | [ADR-0025](adr/0025-video-and-ui-composition.md) | Claude's side-by-side check against the mock-up when the player UI is built (owner delegated, 2026-12-06), phase 1 step 11 | Claude | Open |
 | V-08 | Which wgpu 30 backends implement the HDR surface colour spaces | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); Linux Vulkan: PQ in `Rgb10a2Unorm`, no scRGB (S7, 2026-12-02) | Claude | Open, deferred to phase 2 |
 | V-09 | Windows: scRGB or HDR10 swap chain; for two layers, a DirectComposition video visual under the UI swap chain in one window | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
 | V-10 | macOS: EDR with a float, extended-range layer; for two layers, a `CAMetalLayer` under Slint's layer | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
@@ -32,20 +32,21 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-67 | The conversion and glass-blur passes record a wgpu command encoder per video frame, which allocates inside wgpu; how the no-per-frame-allocation rule applies (S1 counted only Koma's hand-off code) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results) | phase 1 step 5 | Claude | Open |
 | V-69 | Frame scheduler lead: how far ahead of the target vsync a video frame is prepared so none is late at 240 Hz (a plain timer to the next frame time left 21 of 834 late on NVIDIA) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results) | phase 1 steps 4–5 | Claude | Open |
 | | **Slint UI** | | | | |
-| V-16 | Natural line heights in Slint match Chrome's (1.19 em, 1.22 em) | [theme tokens §5](design/theme-tokens.md#5-typography), [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
-| V-17 | Cost of real backdrop blur per element at 1080p and 4K | [Slint mapping](design/slint-mapping.md) | S2 (Linux UI-thread cost measured 2026-12-06; GPU time per element, 4K, Windows and macOS open) | Claude | Open |
-| V-18 | Backdrop blur under `transform-scale` and during fades | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
-| V-19 | Zero-length round-cap dashes draw dots (bulb frames) | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
-| V-20 | Look of the system font fallback for non-Latin text on each OS | [i18n](i18n.md), [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
-| V-21 | macOS window buttons stay centred across resize, full screen and display changes | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
-| V-22 | Windows: Koma's maximise button handles hover, press and click as non-client messages | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
-| V-23 | Reading GNOME's button layout from inside Flatpak (settings portal) | [ADR-0020](adr/0020-window-chrome-and-resizing.md), [UI spec §1](design/ui-spec.md#1-global-structure) | S2 window-chrome check | Claude | Open |
-| V-24 | Look of a frameless window on GNOME Wayland (shadow, corners) | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
-| V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once | [ADR-0016](adr/0016-motion-system.md) | S2 and a headless test | Claude | Open |
-| V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | S2 (Linux: Wayland presentation feedback works, 2026-12-06) | Claude | Open |
-| V-64 | S2 at 120 Hz on both Linux displays, the gate's fallback bar; the owner switches the display mode by hand, since switching it during a run hung the desktop twice | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | S2 | Owner | Open |
-| V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
-| V-66 | Cause of the AMD misses at the video frame interval during scrolls and animations (hypothesis: the integrated GPU shares its time and memory bandwidth with the compositor) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
+| V-72 | Text, anti-aliasing and motion smoothness of `koma-ui` match the mock-up and the private reference captures (the visual half of S2's pass criterion, which the Linux spike did not run) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision), [ADR-0024](adr/0024-marquee-visual-design.md), [mock-up](design/mockup/README.md) | Claude's side-by-side check against the mock-up and the private captures when the screens exist (owner delegated, 2026-12-06): phase 1 step 11 exit criterion, on each OS | Claude | Open |
+| V-73 | A trackpad gesture with horizontal drift on a horizontal `Flickable` row loses its vertical part (no axis lock) | [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` shelf rows) | Claude | Open |
+| V-16 | Natural line heights in Slint match Chrome's (1.19 em, 1.22 em) | [theme tokens §5](design/theme-tokens.md#5-typography), [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` text, checked against the mock-up) | Claude | Open |
+| V-17 | Cost of real backdrop blur per element at 1080p and 4K | [Slint mapping](design/slint-mapping.md) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) (Linux UI-thread cost measured in S2 on 2026-12-06; GPU time per element, 4K, Windows and macOS open) | Claude | Open |
+| V-18 | Backdrop blur under `transform-scale` and during fades | [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` sheets and fades) | Claude | Open |
+| V-19 | Zero-length round-cap dashes draw dots (bulb frames) | [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` theme and components) | Claude | Open |
+| V-20 | Look of the system font fallback for non-Latin text on each OS | [i18n](i18n.md), [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` text), each OS | Claude | Open |
+| V-21 | macOS window buttons stay centred across resize, full screen and display changes | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
+| V-22 | Windows: Koma's maximise button handles hover, press and click as non-client messages | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
+| V-23 | Reading GNOME's button layout from inside Flatpak (settings portal) | [ADR-0020](adr/0020-window-chrome-and-resizing.md), [UI spec §1](design/ui-spec.md#1-global-structure) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
+| V-24 | Look of a frameless window on GNOME Wayland (shadow, corners) | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
+| V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once | [ADR-0016](adr/0016-motion-system.md) | phase 1 step 7 (motion in `koma-ui`) and a headless test | Claude | Open |
+| V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | per OS in phase 1 step 11, with `cargo xtask perf` (Linux: Wayland presentation feedback works, S2, 2026-12-06) | Claude | Open |
+| V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) | Claude | Open |
+| V-66 | Cause of the AMD misses at the video frame interval during scrolls and animations (hypothesis: the integrated GPU shares its time and memory bandwidth with the compositor) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) | Claude | Open |
 | V-27 | Golden-image shader tests run on lavapipe and WARP in hosted CI | [design §13](superpowers/specs/2026-12-01-koma-design.md#13-quality-and-testing--adr-0008) | phase 1 CI | Claude | Open |
 | V-28 | Artwork colours need lightness clamping to keep text contrast on `room` | [theme tokens §4](design/theme-tokens.md#4-contrast-wcag-2x-computed-2026-12-01) | phase 1, with real posters | Claude | Open |
 | | **Licences and dependencies** | | | | |
@@ -54,6 +55,8 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-30 | CDLA-Permissive-2.0 data (webpki-roots) if it appears in the tree | [ADR-0010](adr/0010-licensing-policy.md) | when it appears | Claude | Open |
 | V-31 | FFmpeg's "LGPL 2.1 or later" is GPL-3.0-compatible (only for licence option 2) | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 2 | Claude | Open |
 | V-32 | SignPath Foundation accepts binaries with Slint's Royalty-free terms | [ADR-0010](adr/0010-licensing-policy.md), [signing](release/signing.md) | before the first signed release | Owner | Open |
+| V-74 | SignPath can sign each file separately as `cargo-packager` calls `sign-windows` (application, uninstaller, installer) | [ADR-0035](adr/0035-windows-signing-provider.md), [signing](release/signing.md) | before the first signed release | Claude | Open |
+| V-75 | Record the Windows PC's display (model, resolution, refresh rate) in the hardware matrix | [hardware matrix](testing/hardware-matrix.md), [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision) | before phase 1 step 11 | Owner | Open |
 | V-33 | Linux distributions' licence rules for packaging Koma | [ADR-0010](adr/0010-licensing-policy.md) | when packaging for a distribution | Claude | Open |
 | V-34 | Cost and terms of the commercial Slint licence | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 3 | Owner | Open |
 | V-35 | Licences of the Fluent crates | [i18n](i18n.md) | phase 1 (`koma-ui`) | Claude | Open |
@@ -74,7 +77,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-48 | SBOM tool (CycloneDX): tool chosen `cargo-cyclonedx` 0.5.10 (2026-12-06); the output name and content are unconfirmed until the first dry-run release shows the SBOM file; then close | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), `.github/workflows/release.yml` | first dry-run release | Claude | Open |
 | V-49 | Store channels (the Windows installer is decided: NSIS, owner 2026-12-06) | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [ADR-0034](adr/0034-packaging-and-installers.md) | the first public release | Claude | Open |
 | V-51 | Flathub verification if the repository moves to an organisation | [ADR-0023](adr/0023-release-signing-readiness.md) | Flathub submission | Owner | Open |
-| V-52 | Microsoft Artifact Signing eligibility and price; which Windows signing provider to use. Only the PFX path exists in `sign-windows`: since 2023-06-01 publicly trusted code-signing keys live in hardware (CA/Browser Forum Code Signing Baseline Requirements §6.2.7.4.2, effective 2023-06-01, checked 2026-12-06), so a provider adds its own branch to `sign-windows` when chosen | [signing](release/signing.md), [ADR-0034](adr/0034-packaging-and-installers.md) | at signing time | Owner | Open |
+| V-52 | Microsoft Artifact Signing eligibility and price; which Windows signing provider to use. Only the PFX path exists in `sign-windows`: since 2023-06-01 publicly trusted code-signing keys live in hardware (CA/Browser Forum Code Signing Baseline Requirements §6.2.7.4.2, effective 2023-06-01, checked 2026-12-06), so a provider adds its own branch to `sign-windows` when chosen | [signing](release/signing.md), [ADR-0034](adr/0034-packaging-and-installers.md), [ADR-0035](adr/0035-windows-signing-provider.md) | at signing time | Owner | Open |
 | V-53 | Velopack for self-update | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 3 | Claude | Open |
 | V-71 | Koma's final mark and app icon (the packages ship a placeholder: a `house` rounded square with an `accent` disc) | [koma-app icons](../crates/koma-app/icons/README.md), [ADR-0034](adr/0034-packaging-and-installers.md) | before the first public release (designed by Claude with the owner's delegation, 2026-12-06) | Claude | Open |
 | | **Services** | | | | |
@@ -88,12 +91,14 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
 
 ## Closed on 2026-12-06
-Closed by applying the rulesets on `main` (phase 1 step 1), by the Linux part of spike S1 and by the packaging and release setup (plan 1b).
+Closed by applying the rulesets on `main` (phase 1 step 1), by the Linux part of spike S1, by the decision after
+spike S2 (ADR-0003) and by the packaging and release setup (plan 1b).
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-62: a ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | yes: GraphQL `bypassActors` names role 5 `admin` with mode `PULL_REQUEST` on "code owner review"; "main protection" has no bypass actors and the REST API reports `current_user_can_bypass: never` for it | [CONTRIBUTING](../CONTRIBUTING.md#repository-settings), [ADR-0011](adr/0011-trunk-based-development.md) |
 | V-50: `cargo-packager` signing hooks | secret-gated signing and notarisation steps in `release.yml` and `cargo xtask sign-windows`; steps skip without secrets | [ADR-0034](adr/0034-packaging-and-installers.md), [signing](release/signing.md) |
+| V-64: S2 at 120 Hz on both Linux displays, the gate's fallback bar | withdrawn: ADR-0003 was accepted after S2 without it, and the zero-miss bar moved to `koma-ui` at native refresh (Claude, with the owner's delegation, 2026-12-06) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) |
 | V-14: Linux NVIDIA decode path, NVDEC/CUDA or Vulkan Video | Vulkan Video on the wgpu device shared with Slint: 272.7 fps decode of 4K HEVC 10-bit, zero-copy, clean under Vulkan synchronisation validation (S1, 2026-12-06) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results), [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) |
 
 ## Closed on 2026-12-01

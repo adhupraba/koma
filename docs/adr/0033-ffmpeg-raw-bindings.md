@@ -1,10 +1,10 @@
 # ADR-0033: FFmpeg raw bindings crate
 
-- **Status:** Proposed — awaiting the owner's approval
+- **Status:** Accepted (2026-12-06)
 - **Date:** 2026-12-06
-- **Proposed by:** Claude, from spike S1 · **Approval:** pending
+- **Proposed by:** Claude, from spike S1 · **Approval:** Claude, with the owner's delegation, 2026-12-06
 - **Supersedes:** [ADR-0010](0010-licensing-policy.md) in part (its list of allowed licences gains a crate-level
-  WTFPL exception), once accepted; ADR-0010 then gets a link here (ADR-0001)
+  WTFPL exception); ADR-0010 links here (ADR-0001)
 - **Related:** [ADR-0004](0004-own-playback-engine-on-ffmpeg.md), [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0010](0010-licensing-policy.md), [ADR-0032](0032-ffmpeg-build-and-shipping.md)
 
 ## Context

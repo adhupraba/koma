@@ -1,6 +1,6 @@
 # ADR-0011: Trunk-based development on main
 
-- **Status:** Accepted — merge model: short-lived pull requests (owner decision 2026-12-03)
+- **Status:** Accepted — merge model: short-lived pull requests (owner decision 2026-12-03); superseded in part by [ADR-0036](0036-review-requirement-with-one-maintainer.md) (code-owner review ruleset)
 - **Date:** 2026-12-01; merge model decided 2026-12-03
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03
 - **Related:** [ADR-0030](0030-supply-chain-and-release-engineering.md), [CONTRIBUTING.md](../../CONTRIBUTING.md)
