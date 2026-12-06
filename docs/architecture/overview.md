@@ -37,7 +37,7 @@ Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).
 ## Video and UI composition
 One layer in phase 1 ([ADR-0025](../adr/0025-video-and-ui-composition.md)): `koma-render` draws video, subtitles
 and ambient light into a texture that Slint shows as an `Image`, so the output is SDR (HDR content is tone-mapped)
-and glass over video uses Slint's real blur. HDR output arrives in phase 2 with a surface of Koma's own (two layers
+and glass over video shows the video frame blurred once per video frame (spike S2). HDR output arrives in phase 2 with a surface of Koma's own (two layers
 or a Koma-owned swap chain, decided by spike); ADR-0025 lists the rules that keep that change contained.
 
 ## Threads

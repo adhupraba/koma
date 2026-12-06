@@ -4,7 +4,7 @@
 - **Date:** 2026-12-01
 - **Owner requirements:** [docs/requirements/owner-requirements.md](../../requirements/owner-requirements.md) (authoritative for *what*)
 - **Design source:** [docs/design/](../../design/README.md): the [UI spec](../../design/ui-spec.md) (authoritative for layout, components and motion), theme tokens and the interactive mock-up of the Marquee design ([ADR-0024](../../adr/0024-marquee-visual-design.md), locked by the owner 2026-12-01)
-- **Decisions:** [docs/adr/](../../adr/README.md) (all Accepted since the owner approved this design on 2026-12-03, except the spike-gated ADR-0003, ADR-0005 and ADR-0025)
+- **Decisions:** [docs/adr/](../../adr/README.md) (all Accepted since the owner approved this design on 2026-12-03, except the spike-gated ADR-0003, ADR-0005 and ADR-0025, and ADR-0033, proposed later from spike S1)
 - **Reviews:** builder check and independent review, 2026-12-01; enterprise documentation review and Slint 1.19.1 capability review, 2026-12-01
 
 Legend: **[Owner]** = owner decision. **[Call]** = Claude's call (revisable by the owner). **[Verify]** =
@@ -322,7 +322,7 @@ main-title heuristics robust to decoy playlists) that outputs a Playable. No eng
 | Windows | D3D11VA → shared handle → D3D12 texture; or FFmpeg's D3D12VA decoder directly (in FFmpeg since 7.0; maturity compared in S1) | D3D12 texture import |
 | macOS | VideoToolbox | CVPixelBuffer → IOSurface → Metal texture |
 | Linux, AMD/Intel | VA-API | DMA-BUF → Vulkan external-memory import |
-| Linux, NVIDIA | NVDEC/CUDA or Vulkan Video **[Verify]** | Vulkan import |
+| Linux, NVIDIA | Vulkan Video (S1, 2026-12-06) | Vulkan import |
 
 Imports go through `wgpu-hal` raw-texture APIs. Software decoding uploads into pooled textures.
 **Highest technical risk → spike S1 first**, on both of the owner's Linux GPUs.
@@ -341,8 +341,8 @@ textures are linear `Rgba16Float` ([ADR-0025](../../adr/0025-video-and-ui-compos
   the display's SDR reference white ([ADR-0025](../../adr/0025-video-and-ui-composition.md); composition by spike
   S7 or S8, picture correctness in S3).
   Slint itself cannot present HDR (8-bit surface, RGBA8 texture import).
-- **Glass:** Slint's `backdrop-blur`, over the interface and, in phase 1, over the video, which is part of the
-  Slint scene; S2 measures its cost. Glass over HDR video is decided with the phase-2 composition.
+- **Glass:** Slint's `backdrop-blur` over the interface; over playing video, the video frame blurred once per video
+  frame (S2 showed live blur there costs too many frames; ADR-0025). Glass over HDR video is decided with the phase-2 composition.
 - **Trademarks:** Dolby Vision, Dolby Atmos, DTS etc. are named factually in UI and HUD; no logos without a
   licence. **[Call]**
 

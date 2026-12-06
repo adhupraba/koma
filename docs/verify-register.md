@@ -27,11 +27,12 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-13 | The SDR interface appears at the display's SDR reference white over HDR video | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8, then S3) | Claude | Open, deferred to phase 2 |
 | V-63 | The picture-in-picture window shares the wgpu device and shows the same video picture | [UI spec §2.9](design/ui-spec.md#29-player) | phase 2 (PiP) | Claude | Open |
 | | **Decoding** | | | | |
-| V-14 | Linux NVIDIA decode path: NVDEC/CUDA or Vulkan Video | [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) | S1 | Claude | Open |
-| V-15 | Decoder-to-renderer synchronisation per OS (D3D fences, DMA-BUF sync, IOSurface) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) | S1 | Claude | Open |
+| V-15 | Decoder-to-renderer synchronisation per OS (D3D fences, DMA-BUF sync, IOSurface) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) | S1 (Linux done 2026-12-06; Windows and macOS open) | Claude | Open |
+| V-67 | The conversion and glass-blur passes record a wgpu command encoder per video frame, which allocates inside wgpu; how the no-per-frame-allocation rule applies (S1 counted only Koma's hand-off code) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results) | phase 1 step 5 | Claude | Open |
+| V-69 | Frame scheduler lead: how far ahead of the target vsync a video frame is prepared so none is late at 240 Hz (a plain timer to the next frame time left 21 of 834 late on NVIDIA) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results) | phase 1 steps 4–5 | Claude | Open |
 | | **Slint UI** | | | | |
 | V-16 | Natural line heights in Slint match Chrome's (1.19 em, 1.22 em) | [theme tokens §5](design/theme-tokens.md#5-typography), [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
-| V-17 | Cost of real backdrop blur per element at 1080p and 4K | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
+| V-17 | Cost of real backdrop blur per element at 1080p and 4K | [Slint mapping](design/slint-mapping.md) | S2 (Linux UI-thread cost measured 2026-12-06; GPU time per element, 4K, Windows and macOS open) | Claude | Open |
 | V-18 | Backdrop blur under `transform-scale` and during fades | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
 | V-19 | Zero-length round-cap dashes draw dots (bulb frames) | [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
 | V-20 | Look of the system font fallback for non-Latin text on each OS | [i18n](i18n.md), [Slint mapping](design/slint-mapping.md) | S2 | Claude | Open |
@@ -40,7 +41,11 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-23 | Reading GNOME's button layout from inside Flatpak (settings portal) | [ADR-0020](adr/0020-window-chrome-and-resizing.md), [UI spec §1](design/ui-spec.md#1-global-structure) | S2 window-chrome check | Claude | Open |
 | V-24 | Look of a frameless window on GNOME Wayland (shadow, corners) | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | S2 window-chrome check | Claude | Open |
 | V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once | [ADR-0016](adr/0016-motion-system.md) | S2 and a headless test | Claude | Open |
-| V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | S2 | Claude | Open |
+| V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | S2 (Linux: Wayland presentation feedback works, 2026-12-06) | Claude | Open |
+| V-64 | S2 at 120 Hz on both Linux displays, the gate's fallback bar; the owner switches the display mode by hand, since switching it during a run hung the desktop twice | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | S2 | Owner | Open |
+| V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
+| V-66 | Cause of the AMD misses at the video frame interval during scrolls and animations (hypothesis: the integrated GPU shares its time and memory bandwidth with the compositor) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
+| V-68 | Licence and redistribution terms of the Jellyfish test clips | [sample media](testing/sample-media.md#public-samples) | before a clip is committed or fetched by CI | Claude | Open |
 | V-27 | Golden-image shader tests run on lavapipe and WARP in hosted CI | [design §13](superpowers/specs/2026-12-01-koma-design.md#13-quality-and-testing--adr-0008) | phase 1 CI | Claude | Open |
 | V-28 | Artwork colours need lightness clamping to keep text contrast on `room` | [theme tokens §4](design/theme-tokens.md#4-contrast-wcag-2x-computed-2026-12-01) | phase 1, with real posters | Claude | Open |
 | | **Licences and dependencies** | | | | |
@@ -82,11 +87,12 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
 
 ## Closed on 2026-12-06
-Closed by applying the rulesets on `main` (phase 1 step 1).
+Closed by applying the rulesets on `main` (phase 1 step 1) and by the Linux part of spike S1.
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-62: a ruleset bypass limited to pull requests exempts the owner from the code-owner ruleset only, never from the required checks | yes: GraphQL `bypassActors` names role 5 `admin` with mode `PULL_REQUEST` on "code owner review"; "main protection" has no bypass actors and the REST API reports `current_user_can_bypass: never` for it | [CONTRIBUTING](../CONTRIBUTING.md#repository-settings), [ADR-0011](adr/0011-trunk-based-development.md) |
+| V-14: Linux NVIDIA decode path, NVDEC/CUDA or Vulkan Video | Vulkan Video on the wgpu device shared with Slint: 272.7 fps decode of 4K HEVC 10-bit, zero-copy, clean under Vulkan synchronisation validation (S1, 2026-12-06) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results), [design §7.3](superpowers/specs/2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005) |
 
 ## Closed on 2026-12-01
 Closed by the enterprise documentation review and the Slint 1.19.1 capability review (sources in the linked

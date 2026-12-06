@@ -61,10 +61,9 @@ pages takes its colour from the featured or opened title:
 | `wash-genre` | `house` @ 62% over the genre backdrop | genre signs |
 | `focus-ring` | `accent`, 2 px, 3 px offset | keyboard and gamepad focus |
 
-Backdrop blur is drawn by Slint's Skia renderer (FemtoVG implements it too; the software renderer does not). In
-phase 1 the video is part of the Slint scene, so the same blur applies over it; a later HDR mode may replace the
-backdrop over video with a blurred copy of the frame, while tint, hairline and radius stay as listed
-([ADR-0025](../adr/0025-video-and-ui-composition.md)).
+Backdrop blur is drawn by Slint's Skia renderer (FemtoVG implements it too; the software renderer does not). Over
+playing video the backdrop is the video frame blurred once per video frame at the same blur level; tint, hairline and
+radius stay as listed ([ADR-0025](../adr/0025-video-and-ui-composition.md)).
 Rules for blur with opacity and transforms: [slint-mapping.md](slint-mapping.md).
 
 ## 4. Contrast (WCAG 2.x, computed 2026-12-01)

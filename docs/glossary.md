@@ -29,7 +29,7 @@
 | Billing block | Upper-case credits under a title, as on a film poster |
 | Genre sign | A Home tile with the genre name, framed by bulbs that light on focus |
 | Unwatched bulb | Lit bulb in a poster's corner marking an unwatched title |
-| Glass | Translucent panel with backdrop blur (Slint `backdrop-blur`, over video too in phase 1) |
+| Glass | Translucent panel with backdrop blur (Slint `backdrop-blur`; over playing video, the video frame blurred once per video frame) |
 | Mock-up | The interactive HTML reference of the design in `docs/design/mockup/` |
 | HUD | Playback statistics overlay (Off/Compact/Full) |
 | OSD | On-screen player controls |
