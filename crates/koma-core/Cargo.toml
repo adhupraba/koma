@@ -1,0 +1,22 @@
+[package]
+name = "koma-core"
+description = "Koma's domain types and traits (no IO)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Exposes `koma_core::fakes` (in-memory fakes of the traits) to other crates' tests.
+fakes = []
+
+[dependencies]
+thiserror = "2.0.21"
+
+[dev-dependencies]
+proptest = "1.12.0"

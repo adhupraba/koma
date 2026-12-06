@@ -18,7 +18,7 @@ koma-core ──► nothing in Koma (no IO)
 |---|---|---|
 | koma-app | composition root, startup, GPU/device setup, single instance, command line (today a skeleton that carries the application identity used by packaging) | only GPU-setup module, if Slint's API requires |
 | koma-ui | Slint UI, theme tokens, view-models, navigation, focus, motion, in-window overlays | no |
-| koma-core | domain types, commands/events, traits, use-cases (no IO) | no |
+| koma-core | domain types, commands/events, traits, use-cases (no IO); since step 2: media time, source paths, the Playable and the `RandomAccess` byte stream ([README](../../crates/koma-core/README.md)) | no |
 | koma-db | SQLite (`library.db`, `user.db`), migrations, backups, integrity check, repositories, FTS, settings | no |
 | koma-library | scan, change detection, source availability, filename parser, matcher, jobs | no |
 | koma-metadata | TMDB, Fanart.tv, MDBList, NFO providers; merge; OpenSubtitles search | no |

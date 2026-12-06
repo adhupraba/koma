@@ -424,7 +424,7 @@ pub trait MediaSource: Send + Sync {
 /// are synchronous. Network implementations serve reads from a read-ahead buffer filled by async tasks.
 pub trait RandomAccess: Send {
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError>;
-    fn len(&self) -> Option<u64>;
+    fn size(&self) -> Option<u64>; // `len` in the first draft; renamed for Clippy (koma-core spec, 2026-12-07)
 }
 ```
 FFmpeg reads through a custom `AVIOContext` over `RandomAccess` with read-ahead, range requests and retry;

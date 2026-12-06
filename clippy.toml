@@ -4,3 +4,5 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-dbg-in-tests = true
 allow-print-in-tests = true
+# Product names Clippy's `doc_markdown` would otherwise ask to put in backticks; ".." keeps Clippy's defaults.
+doc-valid-idents = ["FFmpeg", ".."]
