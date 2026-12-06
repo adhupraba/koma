@@ -33,7 +33,7 @@ Open owner rows of the [verify register](verify-register.md):
 - Run the Windows and macOS parts of spike S1 on the owner's machines.
 
 ## Deferred findings
-Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057), the others from the per-task reviews of Tasks 4 to 7 of the plan:
+Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057), the others from the plan's per-task reviews:
 - SBOM covers the host target only (`--target all`, M2).
 - Check that every seeded cargo-packager tool exists after seeding (M3).
 - A previous Windows install can satisfy the installed-file check on a developer machine (M5).
@@ -52,7 +52,7 @@ Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on 
 - Weak negative assertion in `empty_signing_identity_signs_ad_hoc`.
 - `System::remove_dir_all` no longer removes files (callers pass folders).
 
-Plan 1a (from its reviews, [PR #2](https://github.com/adhupraba/koma/pull/2)):
+Plan 1a (from the plan's reviews; merged in [PR #2](https://github.com/adhupraba/koma/pull/2)):
 - Exclusion-glob matchers disagree on a trailing `dir/**`.
 - Heading-slug edge cases (`_emphasis_`, entities, closing hashes, image alt text).
 - Checkout `persist-credentials` in ci.yml.
