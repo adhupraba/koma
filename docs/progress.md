@@ -9,7 +9,13 @@ Last updated: 2026-12-06
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 
 ## Next action
-Phase 1 step 2: `koma-core` domain types and traits ([roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)). No plan exists yet. Follow the workflow: brainstorm, then a spec in `docs/superpowers/specs/`, then a plan in `docs/superpowers/plans/`, then test-driven implementation, then `cargo xtask ci` and a short-lived pull request. The roadmap orders spike S4 (audio) after step 1 and spike S6 before step 10; neither blocks step 2.
+Spike S4 (audio: multichannel PCM on all OSes, IEC 61937 packer spec tests) is next in the owner's order of
+2026-12-03 ([roadmap](roadmap.md)); its Linux part can run now, the Windows and macOS parts need the owner's machines.
+Alongside it, phase 1 step 2: `koma-core` domain types and traits, which depends on no spike (as step 1 was built
+alongside S1 and S2). Neither has a spec or plan yet. Workflow: brainstorm, then a spec in
+`docs/superpowers/specs/`, then a plan in `docs/superpowers/plans/`, then test-driven implementation, `cargo xtask
+ci` and a short-lived pull request; spike code stays in the git-ignored `spikes/` folder and its outcome goes into an
+ADR ([ADR-0022](adr/0022-spikes-outside-the-gated-workspace.md)). Spike S6 (SMB) comes before step 10.
 
 ## In flight
 None: no open pull requests, no active plan.
