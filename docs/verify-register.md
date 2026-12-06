@@ -19,6 +19,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-06 | Minimum Vulkan driver versions (Mesa, NVIDIA) | [platforms](platforms.md) | S1 | Claude | Open |
 | V-07 | Wayland compositors (GNOME, KDE) offer the colour management needed for HDR | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); GNOME 50.1 does (S7, 2026-12-02), KDE unchecked | Claude | Open, deferred to phase 2 |
 | | **Video and UI composition** | | | | |
+| V-70 | Glass over playing video (the blurred video frame with the player shades redrawn) matches the mock-up's glass over video | [ADR-0025](adr/0025-video-and-ui-composition.md) | owner's visual check, phase 1 step 5 | Owner | Open |
 | V-08 | Which wgpu 30 backends implement the HDR surface colour spaces | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); Linux Vulkan: PQ in `Rgb10a2Unorm`, no scRGB (S7, 2026-12-02) | Claude | Open, deferred to phase 2 |
 | V-09 | Windows: scRGB or HDR10 swap chain; for two layers, a DirectComposition video visual under the UI swap chain in one window | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
 | V-10 | macOS: EDR with a float, extended-range layer; for two layers, a `CAMetalLayer` under Slint's layer | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
@@ -45,10 +46,10 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-64 | S2 at 120 Hz on both Linux displays, the gate's fallback bar; the owner switches the display mode by hand, since switching it during a run hung the desktop twice | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | S2 | Owner | Open |
 | V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
 | V-66 | Cause of the AMD misses at the video frame interval during scrolls and animations (hypothesis: the integrated GPU shares its time and memory bandwidth with the compositor) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 performance gate | Claude | Open |
-| V-68 | Licence and redistribution terms of the Jellyfish test clips | [sample media](testing/sample-media.md#public-samples) | before a clip is committed or fetched by CI | Claude | Open |
 | V-27 | Golden-image shader tests run on lavapipe and WARP in hosted CI | [design §13](superpowers/specs/2026-12-01-koma-design.md#13-quality-and-testing--adr-0008) | phase 1 CI | Claude | Open |
 | V-28 | Artwork colours need lightness clamping to keep text contrast on `room` | [theme tokens §4](design/theme-tokens.md#4-contrast-wcag-2x-computed-2026-12-01) | phase 1, with real posters | Claude | Open |
 | | **Licences and dependencies** | | | | |
+| V-68 | Licence and redistribution terms of the Jellyfish test clips | [sample media](testing/sample-media.md#public-samples) | before a clip is committed or fetched by CI | Claude | Open |
 | V-29 | Licences of libass's dependencies (FriBidi, FreeType, HarfBuzz, fontconfig) | [ADR-0015](adr/0015-subtitle-stack.md), design §7.6 | phase 1 integration | Claude | Open |
 | V-30 | CDLA-Permissive-2.0 data (webpki-roots) if it appears in the tree | [ADR-0010](adr/0010-licensing-policy.md) | when it appears | Claude | Open |
 | V-31 | FFmpeg's "LGPL 2.1 or later" is GPL-3.0-compatible (only for licence option 2) | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 2 | Claude | Open |

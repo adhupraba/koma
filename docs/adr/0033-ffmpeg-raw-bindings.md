@@ -3,6 +3,8 @@
 - **Status:** Proposed — awaiting the owner's approval
 - **Date:** 2026-12-06
 - **Proposed by:** Claude, from spike S1 · **Approval:** pending
+- **Supersedes:** [ADR-0010](0010-licensing-policy.md) in part (its list of allowed licences gains a crate-level
+  WTFPL exception), once accepted; ADR-0010 then gets a link here (ADR-0001)
 - **Related:** [ADR-0004](0004-own-playback-engine-on-ffmpeg.md), [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0010](0010-licensing-policy.md), [ADR-0032](0032-ffmpeg-build-and-shipping.md)
 
 ## Context
@@ -24,8 +26,8 @@ contexts). Checked on crates.io and in the published crate sources on 2026-12-06
 ## Decision
 - `koma-ffmpeg` uses `ffmpeg-sys-next`, pinned to an exact version, with only the features it calls.
 - `deny.toml` gets a licence exception for `WTFPL` limited to that crate, added together with the crate; the
-  third-party notices list it. This is one crate-level exception next to ADR-0010's list, like the Slint exception
-  there.
+  third-party notices list it. This supersedes ADR-0010 in part: it adds one crate-level exception to ADR-0010's
+  list, like the Slint exception there.
 
 ## Consequences
 - The hardware-context bindings for every OS come from one crate; Koma maintains no bindings of its own.

@@ -46,15 +46,18 @@ composition it needs are decided in phase 2.
   content is tone-mapped to SDR (design doc §7.4). Every platform, X11 included, uses this composition.
 - **Where it runs.** `koma-render` records its work on the UI thread in Slint's before-rendering notifier. Skia
   submits through the backend's raw queue, outside wgpu's tracking (`i-slint-renderer-skia-1.19.1/wgpu_30_surface.rs:455`),
-  so no other thread may submit on the shared device. While video plays, every video frame repaints the whole
+  so no other thread may submit on the graphics queue that wgpu and Skia use. FFmpeg's decoder submits on its own
+  video-decode and compute queues of the same device; the graphics family is listed to FFmpeg only to share images and
+  is flagged so that FFmpeg never submits there (S1, [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md#spike-results)). While video plays, every video frame repaints the whole
   interface, so the UI-thread budget ([performance](../testing/performance.md)) protects video cadence as well.
 - **Glass.** Slint's `backdrop-blur` over the interface. Over playing video, glass shows the video frame blurred once
   per video frame: `koma-render` downsamples the picture to a quarter of its width and height and applies a separable
   Gaussian with the mock-up's blur (standard deviation 24 logical pixels); the glass component draws that image under
   its rounded clip, aligned with the video, with the mock-up's tint, hairline and radius (rule 6). Live
   `backdrop-blur` over playing video re-filters every glass element on every UI frame: in S2 a sheet with live blur
-  over the video made the AMD panel miss 142 of about 740 frames in 5 s ([ADR-0003](0003-slint-ui-with-skia-wgpu.md#spike-results)).
-  Interface layers between the video and the glass, such as the player shades, are not part of this backdrop.
+  over the video made the AMD panel miss about 140 of ≈ 740 vsyncs in 4.5 s ([ADR-0003](0003-slint-ui-with-skia-wgpu.md#spike-results)).
+  The glass component draws the player shades over the blurred image where they lie in the player, so the backdrop
+  keeps the mock-up's look; the owner's visual check is open (V-70 in the [verify register](../verify-register.md)).
 - **One wgpu device.** `koma-app` creates the device and hands it to Slint with
   `WGPUConfiguration::Manual { instance, adapter, device, queue }` (`i-slint-core-1.19.1/graphics/wgpu_30.rs:96-112`),
   so hardware frames and the video texture share it ([ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md)).

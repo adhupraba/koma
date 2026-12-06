@@ -62,7 +62,7 @@ pages takes its colour from the featured or opened title:
 | `focus-ring` | `accent`, 2 px, 3 px offset | keyboard and gamepad focus |
 
 Backdrop blur is drawn by Slint's Skia renderer (FemtoVG implements it too; the software renderer does not). Over
-playing video the backdrop is the video frame blurred once per video frame at the same blur level; tint, hairline and
+playing video the backdrop is the video frame blurred once per video frame at the same blur level, with the player shades redrawn over it; tint, hairline and
 radius stay as listed ([ADR-0025](../adr/0025-video-and-ui-composition.md)).
 Rules for blur with opacity and transforms: [slint-mapping.md](slint-mapping.md).
 

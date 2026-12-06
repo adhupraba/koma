@@ -3,6 +3,7 @@
 Format and lifecycle: [ADR-0001](0001-record-architecture-decisions.md). Read this index before designing
 anything. ADR-0024 was accepted on 2026-12-01. The owner approved the design on 2026-12-03, which accepted every
 other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted only when their spike passes.
+ADR-0033 was proposed on 2026-12-06 from spike S1 and awaits the owner's approval.
 
 | ADR | Title | Status |
 |---|---|---|

@@ -71,21 +71,23 @@ window full screen at native resolution and refresh: NVIDIA to the Odyssey G40B,
 AMD to the built-in panel, 2560 × 1600 at 165 Hz, scale 1.33. The scripted 60 s scenario of the
 [roadmap](../roadmap.md#phase-0--spikes): 5,000-poster grid as a `ListView` of rows, scripted shelf scrolls, push and
 pop of a freshly built page, tab crossfade, menus, sheets and toasts, then the player with HUD, menus and chapters, all
-over playing 4K HEVC 10-bit; screens and glass follow the mock-up; redraw forced every vsync; missed vsyncs from Wayland
+over playing 4K HEVC 10-bit decoded with Vulkan Video; screens and glass follow the mock-up; redraw forced every vsync; missed vsyncs from Wayland
 presentation feedback. Spike code is throwaway ([ADR-0022](0022-spikes-outside-the-gated-workspace.md)).)
 
 Missed vsyncs per 60 s pass:
 
 | Configuration | NVIDIA, 240 Hz (≈ 14 300 frames) | AMD, 165 Hz (≈ 9 700 frames) |
 |---|---|---|
-| First build, glass on | 65–74 (≈ 0.5 %) | 292–311 (≈ 3.2 %) |
-| First build, glass off (reference) | 33 | 185 |
-| After the fixes below (repeat runs) | 23–25 (0.17 %) | 83–93 (≈ 0.9 %) |
+| First build, glass on (2 runs of 2 passes) | 65–98 (0.45–0.69 %) | 291–311 (3.1–3.3 %) |
+| First build, glass off (reference, 1 pass) | 33 | 185 |
+| Fixes 1, 2 and 4 with the HUD and scrim fades (1 pass) | 24 | 93 |
+| Final build, all fixes below | 25 (1 pass, 0.17 %) | 83 and 90 (2 passes, 0.85–0.92 %) |
 
 Video: no frame dropped; frames shown late per pass went from ≈ 3 (NVIDIA) and ≈ 20 (AMD) to 1–5 and 13–16, of
-1 813. UI-thread CPU per frame after the fixes, p50 / p99: 1.6 / 3.3 ms (NVIDIA), 2.0 / 3.4 ms (AMD).
+1 813. UI-thread CPU per frame after the fixes, p50 / p99: 1.6 / 3.3 ms (NVIDIA), 2.0 / 3.4 ms (AMD), above the budget of
+≤ 2 ms at p99 at 240 Hz in [performance](../testing/performance.md).
 
-Fixes, all keeping the mock-up's look and blur levels:
+Fixes, meant to keep the mock-up's look and blur levels (the owner's visual check is open, V-70):
 1. Glass exactly as the mock-up: the player's round buttons are `house` at 55 % without blur (the first build blurred
    them).
 2. Glass over playing video samples the video frame blurred once per video frame instead of live `backdrop-blur`
@@ -99,9 +101,9 @@ of Vulkan Video on AMD (86); converting the next video frame right after each UI
 AMD 98 and 106).
 
 Blur cost (first build; the player with menu, chapters, toast, chip and HUD glass open over playing video; UI-thread
-render CPU p50, 5 s per configuration): glass without blur 0.80 ms (NVIDIA) and 0.75 ms (AMD); blur 12 1.34 and
+render CPU p50, 5 s per configuration with the first 0.5 s skipped): glass without blur 0.80 ms (NVIDIA) and 0.75 ms (AMD); blur 12 1.34 and
 1.43 ms; blur 24 1.46 and 1.55 ms; adding a sheet with blur 24 over the video 1.76 and 2.15 ms, with 6 of ≈ 1 070 and
-142 of ≈ 740 frames missed. GPU time per element was not measured.
+about 140 of ≈ 740 vsyncs missed. GPU time per element was not measured.
 
 Remaining misses: NVIDIA ≈ 20 per pass while browsing (scrolls and page animations) and ≈ 5 in the player. On AMD they
 come about every 33 ms, the video frame interval, during scrolls and animations (cause open, V-66 in the
@@ -111,7 +113,7 @@ Not yet checked: the 120 Hz run (switching the display mode during the run hung 
 visual check of text and anti-aliasing, a screen reader, window resize during playback, reduced motion, cursor hiding,
 the window-chrome check, Windows and macOS.
 
-**Outcome (Linux):** the gate is **not met**: at native refresh 0.17 % (NVIDIA) and 0.9 % (AMD) of frames miss. Under
+**Outcome (Linux):** the gate is **not met**: at native refresh 0.17 % (NVIDIA) and 0.9 % (AMD) of frames miss, and the UI thread's p99 is above its 2 ms budget. Under
 the gate, the 120 Hz run decides between "owner decides" and "fail"; it has not been run. The owner time-boxed the
 fixes on 2026-12-06 and directed that development start afterwards. This ADR stays Proposed until the 120 Hz run and
 the owner's decision.
