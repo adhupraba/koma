@@ -11,7 +11,8 @@ CI uses GitHub-hosted runners, which have no usable GPU/HDR/audio hardware — t
 | Windows 11 x86_64 | owner PC | D3D11VA and/or D3D12 decode | to be recorded | tier 1 |
 | macOS (Apple Silicon) | MacBook Air M5 (2026), 13-inch class | VideoToolbox → Metal | built-in; XDR/EDR headroom and refresh rate **[Verify]** | tier 1 at the macOS version it runs; EDR path |
 | macOS 14–15, Windows 10, Windows arm64, Linux arm64 | — | — | — | best effort: CI build only |
-| Audio passthrough | — | — | — | no receiver/soundbar: spec tests only; "experimental" |
+| Audio PCM, Linux (dev laptop) | — | — | built-in speakers, USB earphones, HDMI to the Odyssey G40B | every output is stereo (the Odyssey's HDMI audio: 2 channels at 32, 44.1 and 48 kHz, read through ALSA on 2026-12-06); multichannel order is checked on virtual PipeWire sinks ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)) |
+| Audio passthrough | — | — | — | no receiver/soundbar: bursts byte-compared with FFmpeg's `spdif` muxer only ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md)); "experimental" |
 
 The MacBook Air screen size is inferred from the reference screenshots (1470x956 pt default scaling).
 

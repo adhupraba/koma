@@ -6,7 +6,7 @@ other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted onl
 On 2026-12-06 the owner delegated the open decisions to Claude: ADR-0003 and ADR-0025 (phase 1) were accepted after
 spike S2 although its gate was not met, and ADR-0033, ADR-0034 and ADR-0035 were accepted. On the same day the owner approved ADR-0036, which
 disables the required code-owner review while one person has write access. ADR-0005 waits for the Windows and macOS parts
-of spike S1.
+of spike S1. On 2026-12-07 ADR-0037 recorded the Linux part of spike S4 (audio output and the IEC 61937 packer).
 
 | ADR | Title | Status |
 |---|---|---|
@@ -46,3 +46,4 @@ of spike S1.
 | [0034](0034-packaging-and-installers.md) | Packaging and installers | Accepted (2026-12-06, with plan 1b) |
 | [0035](0035-windows-signing-provider.md) | Windows signing provider | Accepted (2026-12-06) |
 | [0036](0036-review-requirement-with-one-maintainer.md) | Review requirement with one maintainer | Accepted (owner, 2026-12-06) |
+| [0037](0037-linux-audio-output-and-iec61937-packer.md) | Linux audio output and the IEC 61937 packer (spike S4, Linux part); refines 0014 | Accepted for Linux (2026-12-07); the Windows and macOS parts of S4 are not yet run |

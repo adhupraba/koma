@@ -50,6 +50,8 @@
 | SBOM | Software bill of materials published with each release ([ADR-0030](adr/0030-supply-chain-and-release-engineering.md)) |
 | [Verify] | An unconfirmed assumption, listed in the [Verify register](verify-register.md) until resolved |
 | Passthrough | Sending compressed audio (AC-3, TrueHD, DTS…) untouched to a receiver via IEC 61937 |
+| Data-burst | One IEC 61937 packet: the preamble Pa, Pb, Pc, Pd and a compressed audio frame, padded to the codec's repetition period ([ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md)) |
+| MAT frame | The 61 440-byte data-burst that carries 24 TrueHD access units, with fixed start, middle and end codes ([ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md)) |
 | EDR | macOS Extended Dynamic Range (HDR headroom on Apple displays) |
 | RPU | Dolby Vision per-frame metadata used for reshaping/tone mapping |
 | VRR | Variable refresh rate (display refreshes when a frame is ready) |

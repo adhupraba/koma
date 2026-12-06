@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-06.
+2026-12-07.
 
 ## Open
 
@@ -31,6 +31,9 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-15 | Decoder-to-renderer synchronisation per OS (D3D fences, DMA-BUF sync, IOSurface) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) | S1 (Linux done 2026-12-06; Windows and macOS open) | Claude | Open |
 | V-67 | The conversion and glass-blur passes record a wgpu command encoder per video frame, which allocates inside wgpu; how the no-per-frame-allocation rule applies (S1 counted only Koma's hand-off code) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results) | phase 1 step 5 | Claude | Open |
 | V-69 | Frame scheduler lead: how far ahead of the target vsync a video frame is prepared so none is late at 240 Hz (a plain timer to the next frame time left 21 of 834 late on NVIDIA) | [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md#spike-results) | phase 1 steps 4–5 | Claude | Open |
+| | **Audio** | | | | |
+| V-76 | The CI image and the Flatpak runtime provide the ALSA development files that `cpal` needs to build | [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md#consequences) | phase 1 step 4 (`koma-audio`) | Claude | Open |
+| V-77 | The stuffing limit after a TrueHD timing jump (half a MAT frame) matches receivers' expectations; FFmpeg's test sample pins only a 30-unit jump | [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results) | phase 3 passthrough (production packer) | Claude | Open |
 | | **Slint UI** | | | | |
 | V-72 | Text, anti-aliasing and motion smoothness of `koma-ui` match the mock-up and the private reference captures (the visual half of S2's pass criterion, which the Linux spike did not run) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision), [ADR-0024](adr/0024-marquee-visual-design.md), [mock-up](design/mockup/README.md) | Claude's side-by-side check against the mock-up and the private captures when the screens exist (owner delegated, 2026-12-06): phase 1 step 11 exit criterion, on each OS | Claude | Open |
 | V-73 | A trackpad gesture with horizontal drift on a horizontal `Flickable` row loses its vertical part (no axis lock) | [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` shelf rows) | Claude | Open |
@@ -51,6 +54,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-28 | Artwork colours need lightness clamping to keep text contrast on `room` | [theme tokens §4](design/theme-tokens.md#4-contrast-wcag-2x-computed-2026-12-01) | phase 1, with real posters | Claude | Open |
 | | **Licences and dependencies** | | | | |
 | V-68 | Licence and redistribution terms of the Jellyfish test clips | [sample media](testing/sample-media.md#public-samples) | before a clip is committed or fetched by CI | Claude | Open |
+| V-78 | Licence and redistribution terms of the FFmpeg test-suite audio files used by spike S4 | [sample media](testing/sample-media.md#public-samples) | before a file is committed or fetched by CI | Claude | Open |
 | V-29 | Licences of libass's dependencies (FriBidi, FreeType, HarfBuzz, fontconfig) | [ADR-0015](adr/0015-subtitle-stack.md), design §7.6 | phase 1 integration | Claude | Open |
 | V-30 | CDLA-Permissive-2.0 data (webpki-roots) if it appears in the tree | [ADR-0010](adr/0010-licensing-policy.md) | when it appears | Claude | Open |
 | V-31 | FFmpeg's "LGPL 2.1 or later" is GPL-3.0-compatible (only for licence option 2) | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 2 | Claude | Open |
