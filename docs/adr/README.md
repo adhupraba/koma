@@ -4,7 +4,8 @@ Format and lifecycle: [ADR-0001](0001-record-architecture-decisions.md). Read th
 anything. ADR-0024 was accepted on 2026-12-01. The owner approved the design on 2026-12-03, which accepted every
 other ADR except the spike-gated ones (0003, 0005, 0025): those are accepted only when their spike passes.
 On 2026-12-06 the owner delegated the open decisions to Claude: ADR-0003 and ADR-0025 (phase 1) were accepted after
-spike S2 although its gate was not met, and ADR-0033, ADR-0034 and ADR-0035 were accepted. ADR-0005 waits for the Windows and macOS parts
+spike S2 although its gate was not met, and ADR-0033, ADR-0034 and ADR-0035 were accepted. On the same day the owner approved ADR-0036, which
+disables the required code-owner review while one person has write access. ADR-0005 waits for the Windows and macOS parts
 of spike S1.
 
 | ADR | Title | Status |
@@ -19,7 +20,7 @@ of spike S1.
 | [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted |
 | [0009](0009-api-keys.md) | Third-party API keys in an open-source app | Accepted |
 | [0010](0010-licensing-policy.md) | Licensing and dependency policy | Accepted — binaries keep Slint's Royalty-free terms (owner, 2026-12-03); superseded in part by 0033 |
-| [0011](0011-trunk-based-development.md) | Trunk-based development on main | Accepted — short-lived pull requests (owner, 2026-12-03) |
+| [0011](0011-trunk-based-development.md) | Trunk-based development on main | Accepted — short-lived pull requests (owner, 2026-12-03); superseded in part by 0036 (review requirement) |
 | [0012](0012-segment-based-playable-model.md) | Segment-based Playable model | Accepted |
 | [0013](0013-input-model-and-focus.md) | All input methods, one focus engine, desktop layout | Accepted |
 | [0014](0014-audio-output-and-passthrough.md) | Audio output and experimental passthrough | Accepted |
@@ -44,3 +45,4 @@ of spike S1.
 | [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Accepted (2026-12-06) |
 | [0034](0034-packaging-and-installers.md) | Packaging and installers | Accepted (2026-12-06, with plan 1b) |
 | [0035](0035-windows-signing-provider.md) | Windows signing provider | Accepted (2026-12-06) |
+| [0036](0036-review-requirement-with-one-maintainer.md) | Review requirement with one maintainer | Accepted (owner, 2026-12-06) |
