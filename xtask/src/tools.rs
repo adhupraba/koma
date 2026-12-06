@@ -216,10 +216,10 @@ pub fn install(
             "curl",
             &["-fsSL", "--retry", "3", "-o", &download, tool.url],
         )?;
-        let actual = sha256_hex(
-            &sys.read_bytes(&download)
-                .with_context(|| format!("cannot read {download}"))?,
-        );
+        let actual =
+            sha256_hex(&sys.read_bytes(&download).with_context(|| {
+                format!("cannot read {download}, downloaded from {}", tool.url)
+            })?);
         if actual != tool.sha256 {
             bail!(
                 "{}: SHA-256 {actual} differs from the pinned {}",

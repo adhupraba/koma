@@ -78,6 +78,15 @@ pub trait System {
 
     /// The value of an environment variable, or `None` when it is unset or not Unicode.
     fn env_var(&self, key: &str) -> Option<String>;
+
+    /// The names in a folder, sorted.
+    ///
+    /// # Errors
+    /// Fails when the folder cannot be read.
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>>;
+
+    /// Whether a file or folder exists.
+    fn exists(&self, path: &str) -> bool;
 }
 
 /// Runs a command and returns its standard output.

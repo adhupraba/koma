@@ -84,4 +84,16 @@ impl System for RealSystem {
     fn env_var(&self, key: &str) -> Option<String> {
         std::env::var(key).ok()
     }
+
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>> {
+        let mut names = std::fs::read_dir(self.root.join(path))?
+            .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+            .collect::<io::Result<Vec<_>>>()?;
+        names.sort();
+        Ok(names)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.root.join(path).exists()
+    }
 }

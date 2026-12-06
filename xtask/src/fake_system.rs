@@ -16,6 +16,7 @@ pub struct FakeSystem {
     runs: BTreeMap<String, Option<RunOutcome>>,
     unwritable: BTreeSet<String>,
     env: BTreeMap<String, String>,
+    unreadable: BTreeSet<String>,
 }
 
 impl FakeSystem {
@@ -45,6 +46,11 @@ impl FakeSystem {
             .join(" ");
         self.commands.push(command.clone());
         command
+    }
+
+    pub fn with_unreadable(mut self, path: &str) -> Self {
+        self.unreadable.insert(path.to_owned());
+        self
     }
 
     pub fn with_env(mut self, key: &str, value: &str) -> Self {
@@ -139,11 +145,8 @@ impl System for FakeSystem {
 
     fn remove_path(&mut self, path: &str) -> io::Result<()> {
         self.note(format!("[remove] {path}"));
-        self.writable(path)?;
-        let inside = format!("{path}/");
-        self.files
-            .retain(|file, _| file != path && !file.starts_with(&inside));
-        Ok(())
+        // Files stay: tests script what the commands after the removal produce.
+        self.writable(path)
     }
 
     fn copy(&mut self, from: &str, to: &str) -> io::Result<()> {
@@ -154,5 +157,27 @@ impl System for FakeSystem {
 
     fn env_var(&self, key: &str) -> Option<String> {
         self.env.get(key).cloned()
+    }
+
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>> {
+        if self.unreadable.contains(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                path.to_owned(),
+            ));
+        }
+        let inside = format!("{path}/");
+        let names: BTreeSet<String> = self
+            .files
+            .keys()
+            .filter_map(|file| file.strip_prefix(&inside))
+            .filter_map(|rest| rest.split('/').next())
+            .map(str::to_owned)
+            .collect();
+        Ok(names.into_iter().collect())
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.files.contains_key(path)
     }
 }

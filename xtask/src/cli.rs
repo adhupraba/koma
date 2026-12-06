@@ -16,6 +16,8 @@ pub enum Command {
     LintTokens,
     /// Runs mutation testing on the whole workspace, without the time budget.
     MutantsFull,
+    /// Builds and checks the installable packages for this OS.
+    Package,
 }
 
 /// Printed when the command is missing or unknown.
@@ -26,7 +28,8 @@ commands:
   check-docs         check links, anchors, crate READMEs and the ADR index
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
-  mutants-full       mutation-test the whole workspace";
+  mutants-full       mutation-test the whole workspace
+  package            build and check the installable packages for this OS";
 
 /// Parses the arguments that follow the program name.
 ///
@@ -49,6 +52,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["check-exclusions"] => Ok(Command::CheckExclusions),
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["mutants-full"] => Ok(Command::MutantsFull),
+        ["package"] => Ok(Command::Package),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -107,6 +111,11 @@ mod tests {
     #[test]
     fn parses_mutants_full() {
         assert_eq!(parse(&args(&["mutants-full"])), Ok(Command::MutantsFull));
+    }
+
+    #[test]
+    fn parses_package() {
+        assert_eq!(parse(&args(&["package"])), Ok(Command::Package));
     }
 
     #[test]
