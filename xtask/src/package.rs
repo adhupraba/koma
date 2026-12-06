@@ -108,7 +108,9 @@ fn macos(
 ) -> anyhow::Result<()> {
     run_checked(sys, "cargo", &packager("app"))?;
     let app = format!("{OUT_DIR}/{}.app", identity.product_name);
-    let signer = sys.env_var("KOMA_MACOS_SIGNING_IDENTITY");
+    let signer = sys
+        .env_var("KOMA_MACOS_SIGNING_IDENTITY")
+        .filter(|name| !name.is_empty());
     let (sign_as, timestamp) = match &signer {
         Some(name) => (name.as_str(), "--timestamp"),
         None => ("-", "--timestamp=none"),
@@ -563,6 +565,18 @@ publisher = "Koma contributors"
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn empty_signing_identity_signs_ad_hoc() {
+        let mut sys = macos().with_env("KOMA_MACOS_SIGNING_IDENTITY", "");
+        package(HostOs::MacOs, &mut sys).unwrap();
+        assert!(
+            sys.commands
+                .iter()
+                .any(|c| c.contains("--timestamp=none --sign -"))
+        );
+        assert!(!sys.commands.iter().any(|c| c.contains("--sign  ")));
     }
 
     #[test]

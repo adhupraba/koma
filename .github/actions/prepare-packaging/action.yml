@@ -13,6 +13,10 @@ runs:
     - name: Install cargo-packager
       shell: bash
       run: cargo install --locked cargo-packager@0.11.8
+    # `cargo xtask` runs xtask in the dev profile (see .cargo/config.toml), so build exactly that here; the app
+    # build is the one `cargo xtask package` runs, so it finds everything built.
     - name: Build the app and xtask
       shell: bash
-      run: cargo build --release --locked -p koma-app -p xtask
+      run: |
+        cargo build --release --locked -p koma-app
+        cargo build --locked -p xtask

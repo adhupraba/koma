@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-06)
         with:
           fetch-depth: 0
-      # Every build happens here, before any secret exists on the runner.
+      # Every build, including xtask in the profile `cargo xtask` uses, happens here, before any secret exists.
       - uses: ./.github/actions/prepare-packaging
 
       # macOS: a temporary keychain with a random password, deleted at the end.
@@ -132,9 +132,16 @@ jobs:
           key="$RUNNER_TEMP/koma-notary.p8"
           printf '%s' "$APPLE_API_KEY" | base64 --decode > "$key"
           # notarytool prints the verdict; require it, because an exit code alone is not a reliable signal.
-          result="$(xcrun notarytool submit "$dmg" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait 2>&1)"
+          rc=0
+          result="$(xcrun notarytool submit "$dmg" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait 2>&1)" || rc=$?
           echo "$result"
-          echo "$result" | grep -q 'status: Accepted'
+          if [ "$rc" -ne 0 ] || ! echo "$result" | grep -q 'status: Accepted'; then
+            id="$(echo "$result" | sed -n 's/^ *id: *//p' | head -n 1)"
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" || true
+            fi
+            exit 1
+          fi
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
 
@@ -166,6 +173,7 @@ jobs:
 
   publish:
     needs: [package, flatpak]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
