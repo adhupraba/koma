@@ -51,6 +51,18 @@
           {
             "context": "gate / macos",
             "integration_id": 15368
+          },
+          {
+            "context": "package / linux",
+            "integration_id": 15368
+          },
+          {
+            "context": "package / windows",
+            "integration_id": 15368
+          },
+          {
+            "context": "package / macos",
+            "integration_id": 15368
           }
         ]
       }

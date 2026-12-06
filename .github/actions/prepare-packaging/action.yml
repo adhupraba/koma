@@ -1,0 +1,22 @@
+# Shared setup for the packaging jobs (ADR-0034): the pinned toolchain, the build cache, cargo-packager and the
+# release builds of the app and xtask. Takes no inputs and no secrets. Third-party actions are pinned by commit SHA.
+name: Prepare packaging
+description: Install the pinned toolchain and cargo-packager, then build koma-app and xtask in release mode.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned toolchain
+      shell: bash
+      run: rustup toolchain install && rustup show active-toolchain
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 (checked 2026-12-06)
+    - name: Install cargo-packager
+      shell: bash
+      run: cargo install --locked cargo-packager@0.11.8
+    # `cargo xtask` runs xtask in the dev profile (see .cargo/config.toml), so build exactly that here; the app
+    # build is the one `cargo xtask package` runs, so it finds everything built.
+    - name: Build the app and xtask
+      shell: bash
+      run: |
+        cargo build --release --locked -p koma-app
+        cargo build --locked -p xtask

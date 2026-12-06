@@ -10,12 +10,26 @@ pub enum Command {
     },
     /// Checks links, anchors, crate READMEs and the ADR index.
     CheckDocs,
+    /// Checks that every copy of the app identity agrees.
+    CheckIdentity,
     /// Validates `docs/testing/coverage-exclusions.md`.
     CheckExclusions,
     /// Lints `.slint` files for literals that must be theme tokens.
     LintTokens,
     /// Runs mutation testing on the whole workspace, without the time budget.
     MutantsFull,
+    /// Builds and checks the installable packages for this OS.
+    Package,
+    /// Checks that a release tag matches the workspace version and is on `origin/main`.
+    ReleaseCheck {
+        /// The tag, such as `v0.1.0`.
+        tag: String,
+    },
+    /// Signs one Windows file when a certificate is configured.
+    SignWindows {
+        /// The file to sign.
+        path: String,
+    },
 }
 
 /// Printed when the command is missing or unknown.
@@ -24,9 +38,13 @@ pub const USAGE: &str = "usage: cargo xtask <command>
 commands:
   ci [--base <rev>]  run every gate; mutants test the diff against <rev> (default HEAD)
   check-docs         check links, anchors, crate READMEs and the ADR index
+  check-identity     check that the Flatpak files, authors and Windows metadata match the identity
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
-  mutants-full       mutation-test the whole workspace";
+  mutants-full       mutation-test the whole workspace
+  package            build and check the installable packages for this OS
+  release-check --tag <tag>  check the tag names the workspace version and is on origin/main
+  sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set";
 
 /// Parses the arguments that follow the program name.
 ///
@@ -46,9 +64,17 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             base: (*base).to_owned(),
         }),
         ["check-docs"] => Ok(Command::CheckDocs),
+        ["check-identity"] => Ok(Command::CheckIdentity),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["mutants-full"] => Ok(Command::MutantsFull),
+        ["package"] => Ok(Command::Package),
+        ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
+            tag: (*tag).to_owned(),
+        }),
+        ["sign-windows", path] => Ok(Command::SignWindows {
+            path: (*path).to_owned(),
+        }),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -107,6 +133,41 @@ mod tests {
     #[test]
     fn parses_mutants_full() {
         assert_eq!(parse(&args(&["mutants-full"])), Ok(Command::MutantsFull));
+    }
+
+    #[test]
+    fn parses_check_identity() {
+        assert_eq!(
+            parse(&args(&["check-identity"])),
+            Ok(Command::CheckIdentity)
+        );
+    }
+
+    #[test]
+    fn parses_package() {
+        assert_eq!(parse(&args(&["package"])), Ok(Command::Package));
+    }
+
+    #[test]
+    fn parses_release_check() {
+        assert_eq!(
+            parse(&args(&["release-check", "--tag", "v0.1.0"])),
+            Ok(Command::ReleaseCheck {
+                tag: "v0.1.0".to_owned()
+            })
+        );
+        assert!(parse(&args(&["release-check"])).is_err());
+    }
+
+    #[test]
+    fn parses_sign_windows() {
+        assert_eq!(
+            parse(&args(&["sign-windows", "a b.exe"])),
+            Ok(Command::SignWindows {
+                path: "a b.exe".to_owned()
+            })
+        );
+        assert!(parse(&args(&["sign-windows"])).is_err());
     }
 
     #[test]

@@ -51,6 +51,53 @@ pub trait System {
     /// # Errors
     /// Fails when the folder or the file cannot be written.
     fn write(&mut self, path: &str, contents: &str) -> io::Result<()>;
+
+    /// Reads a file as bytes.
+    ///
+    /// # Errors
+    /// Fails when the file cannot be read.
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>>;
+
+    /// Creates a folder and its parents.
+    ///
+    /// # Errors
+    /// Fails when a folder cannot be created.
+    fn create_dir_all(&mut self, path: &str) -> io::Result<()>;
+
+    /// Removes a folder with its contents.
+    ///
+    /// # Errors
+    /// Fails with `NotFound` when the folder does not exist, and when something cannot be removed.
+    fn remove_dir_all(&mut self, path: &str) -> io::Result<()>;
+
+    /// Copies a file, creating the destination folder when needed.
+    ///
+    /// # Errors
+    /// Fails when the source cannot be read or the destination written.
+    fn copy(&mut self, from: &str, to: &str) -> io::Result<()>;
+
+    /// The value of an environment variable, or `None` when it is unset or not Unicode.
+    fn env_var(&self, key: &str) -> Option<String>;
+
+    /// The names in a folder, sorted.
+    ///
+    /// # Errors
+    /// Fails when the folder cannot be read.
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>>;
+
+    /// Whether a file or folder exists.
+    fn exists(&self, path: &str) -> bool;
+}
+
+/// Removes a folder; one that does not exist counts as removed.
+///
+/// # Errors
+/// Fails when the folder exists and cannot be removed.
+pub fn remove_dir_if_present(sys: &mut dyn System, path: &str) -> io::Result<()> {
+    match sys.remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 /// Runs a command and returns its standard output.
@@ -72,6 +119,22 @@ pub fn stdout_of(sys: &mut dyn System, program: &str, args: &[&str]) -> anyhow::
     Ok(captured.stdout)
 }
 
+/// Runs a command with its output on the terminal and fails unless it succeeds.
+///
+/// # Errors
+/// Fails when the command cannot start or exits unsuccessfully; the message names the command.
+pub fn run_checked(sys: &mut dyn System, program: &str, args: &[&str]) -> anyhow::Result<()> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let command = format!("{program} {}", args.join(" "));
+    let outcome = sys
+        .run(program, &args)
+        .with_context(|| format!("cannot start `{command}`"))?;
+    if !outcome.success {
+        bail!("`{command}` failed");
+    }
+    Ok(())
+}
+
 /// Lists the files git tracks or would track (untracked files that are not ignored).
 ///
 /// # Errors
@@ -89,6 +152,32 @@ pub fn list_files(sys: &mut dyn System) -> anyhow::Result<Vec<String>> {
 mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
+
+    #[test]
+    fn remove_dir_if_present_treats_a_missing_folder_as_removed() {
+        let mut sys = FakeSystem::default();
+        assert_eq!(
+            sys.remove_dir_all("target/x").unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        remove_dir_if_present(&mut sys, "target/x").unwrap();
+        assert_eq!(sys.commands.last().unwrap(), "[remove] target/x");
+    }
+
+    #[test]
+    fn remove_dir_if_present_removes_an_existing_folder() {
+        let mut sys = FakeSystem::default();
+        sys.write("target/x/a.txt", "a").unwrap();
+        remove_dir_if_present(&mut sys, "target/x").unwrap();
+        assert_eq!(sys.commands, ["[remove] target/x"]);
+    }
+
+    #[test]
+    fn remove_dir_if_present_passes_other_errors_on() {
+        let mut sys = FakeSystem::default().with_unwritable("target/x");
+        let error = remove_dir_if_present(&mut sys, "target/x").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn stdout_of_returns_stdout_on_success() {
@@ -120,5 +209,30 @@ mod tests {
             list_files(&mut sys).unwrap(),
             vec!["a.rs".to_owned(), "docs/b.md".to_owned()]
         );
+    }
+
+    #[test]
+    fn run_checked_passes_on_success() {
+        let mut sys = FakeSystem::default();
+        run_checked(&mut sys, "tool", &["a", "b"]).unwrap();
+        assert_eq!(sys.commands, ["tool a b"]);
+    }
+
+    #[test]
+    fn run_checked_fails_naming_the_command() {
+        let mut sys = FakeSystem::default().with_run("tool a", false, 0);
+        let error = run_checked(&mut sys, "tool", &["a"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "`tool a` failed");
+    }
+
+    #[test]
+    fn run_checked_fails_when_unstartable() {
+        let mut sys = FakeSystem::default().with_unstartable("tool a");
+        let error = run_checked(&mut sys, "tool", &["a"])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "cannot start `tool a`");
     }
 }

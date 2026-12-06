@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.adhupraba.koma</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Koma</name>
+  <summary>Video player and media library</summary>
+  <developer id="io.github.adhupraba">
+    <name>Koma contributors</name>
+  </developer>
+  <description>
+    <p>Koma is a Rust-first desktop video player with a media library and its own look.</p>
+  </description>
+  <launchable type="desktop-id">io.github.adhupraba.koma.desktop</launchable>
+  <url type="homepage">https://github.com/adhupraba/koma</url>
+  <content_rating type="oars-1.1" />
+</component>

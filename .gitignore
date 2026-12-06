@@ -28,3 +28,6 @@ Screen Recording*
 *.ts
 *.m2ts
 *.iso
+# Flatpak build output (packaging/flatpak/README.md)
+/packaging/flatpak/cargo-sources.json
+.flatpak-builder/

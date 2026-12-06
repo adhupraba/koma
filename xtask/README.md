@@ -7,16 +7,27 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 ## Commands
 | Command | What it checks |
 |---|---|
-| `ci [--base <rev>]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, lint-tokens, check-docs, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 10 minutes |
+| `ci [--base <rev>]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, lint-tokens, check-docs, check-identity, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 10 minutes |
 | `mutants-full` | Mutation testing of the whole workspace, no time budget (weekly schedule) |
 | `lint-tokens` | No colour (`#rgb`, `rgb(`, `hsv(`, `Colors.x`), length (`px`, `phx`, `pt`, `in`, `mm`, `cm`, `rem`) or duration (`ms`, `s`) literal other than zero in `.slint` files outside `crates/koma-ui/ui/theme/` ([ADR-0007](../docs/adr/0007-centralised-theme-tokens.md)); comments and strings are ignored, `%`, `deg` and plain numbers are allowed |
 | `check-docs` | In every Markdown file git lists: relative targets of inline links, images and reference definitions name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
+| `check-identity` | The identity in `crates/koma-app/Cargo.toml` (`[package.metadata.packager]`) equals its copies: the Flatpak manifest `id`, desktop file `Name` and `Icon`, metainfo `<id>`, `<name>` and developer `<name>`, `[package.metadata.winresource]` `CompanyName` and `ProductName`, and `authors` (= the publisher); the Flatpak files must exist, named after the identifier ([packaging/flatpak](../packaging/flatpak/README.md)). Validators (`desktop-file-validate`, `appstreamcli`) run in CI, not here |
 | `check-exclusions` | Every row of [coverage-exclusions.md](../docs/testing/coverage-exclusions.md) has a path in backticks, a reason and a date, appears once, and matches a file |
+| `package` | Builds and checks the installable packages for this OS |
+| `release-check --tag <tag>` | The tag is `v` plus the workspace version (the error names both) and `HEAD` is an ancestor of `origin/main` (needs a full clone; the release workflow checks out with `fetch-depth: 0`) |
+| `sign-windows <path>` | Signs a file with a PFX certificate and verifies it (called by `cargo-packager` through `signCommand`). Uses `KOMA_SIGNTOOL`, `KOMA_WINDOWS_PFX`, `KOMA_WINDOWS_PFX_PASSWORD`, `KOMA_WINDOWS_TIMESTAMP_URL`; none set (or empty) skips with success, some set fails naming the missing ones. Errors never show the signtool command line, which holds the password. Publicly trusted CA code-signing keys have been hardware-bound since 2023-06-01 (CA/Browser Forum Code Signing Baseline Requirements §6.2.7.4.2, effective 2023-06-01, checked 2026-12-06) and cannot be exported as a PFX; provider-specific branches come later ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)) |
 
 ## Public API
 - `run(args, sys, out) -> ExitCode` — parses and runs a command; 0 = pass, 1 = fail or error, 2 = usage error.
-- `System` — the boundary to the machine (`run`, `capture`, `read_to_string`, `write`); `RealSystem` is the real one, a scripted
-  fake lives in the tests. Helpers `system::stdout_of` and `system::list_files` hold the decisions about exit status.
+- `System` — the boundary to the machine (`run`, `capture`, `read_to_string`, `write`, `read_bytes`, `create_dir_all`,
+  `remove_dir_all`, `copy`, `env_var`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
+  `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
+- `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
+  `cargo-packager` would download, placed in its cache from SHA-256-pinned downloads ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)).
+- `package::{run, run_with, OUT_DIR, ENTITLEMENTS}` — builds the packages for the host OS and checks them against the identity and version.
+- `sign::windows` — signs a file with a PFX certificate and verifies it, or skips when no signing variable is set.
+- `release::{check_tag, check}` — the tag matches the workspace version and `HEAD` is on `origin/main`.
+- `identity::{AppIdentity, read, problems, check}` — the identity and the check that its copies agree.
 - `exclusions::{parse_table, load, validate, coverage_regex, check}`.
 - `docs::{slug, anchors, links, link_problems, missing_readmes, adr_index_problems, check}`, `Link`.
 - `tokens::{lint_source, is_theme_file, check}`, `LiteralKind`, `Violation`.

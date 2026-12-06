@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Koma
+Comment=Video player and media library
+Exec=koma
+Icon=io.github.adhupraba.koma
+Terminal=false
+Categories=AudioVideo;Video;Player;

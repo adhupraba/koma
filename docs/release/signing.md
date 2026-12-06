@@ -8,8 +8,10 @@ steps at the time of doing them — vendors change them.
 1. Enrol in the Apple Developer Program (US$99/year as of 2026-12-01; individuals cannot get a fee waiver).
 2. Create a **Developer ID Application** certificate; export it as `.p12` with a password.
 3. Create an App Store Connect API key for `notarytool` (key ID, issuer ID, `.p8` file).
-4. Add GitHub repository secrets (names fixed when the workflow is written): certificate (base64), certificate
-   password, API key ID, issuer ID, API key (base64).
+4. Add GitHub secrets to the `release` environment (see [Secret names](#secret-names)): certificate (base64,
+   `APPLE_CERTIFICATE`), its password (`APPLE_CERTIFICATE_PASSWORD`), the identity name
+   (`APPLE_SIGNING_IDENTITY`), API key (base64, `APPLE_API_KEY`), key ID (`APPLE_API_KEY_ID`) and issuer ID
+   (`APPLE_API_ISSUER`).
 5. Run the release workflow — it signs with the hardened runtime, submits for notarisation, and staples the ticket.
 
 ## Windows
@@ -30,8 +32,8 @@ Choose one:
   Private Keys" (2022-09) and DigiCert's blog post on improved code-signing key protection (checked 2026-12-06). A
   CA-issued certificate therefore cannot be exported as a PFX file into a secret for hosted CI. It means a USB token
   (not usable on hosted runners) or the CA's cloud-HSM signing service, which needs provider-specific signing code.
-Then add the provider's branch to `cargo xtask sign-windows`, add its credentials as repository secrets and run the
-release workflow.
+Then add the provider's branch to `cargo xtask sign-windows`, add its credentials as secrets of the protected `release`
+environment and run the release workflow.
 
 **Decision (2026-12-06, Claude with the owner's delegation,
 [ADR-0035](../adr/0035-windows-signing-provider.md)):** choose at the first public release, in this order: SignPath Foundation (free), then Artifact Signing, then a CA's cloud-HSM signing service (a classic certificate on
@@ -43,6 +45,13 @@ signature. The chosen provider adds its own branch to `cargo xtask sign-windows`
 ## Linux
 No signing purchase needed. Flathub submission uses the app ID `io.github.adhupraba.koma`; AppImage builds are
 unsigned (optional GPG signature).
+
+## Secret names
+All are secrets of the protected `release` environment; the workflow reads them only in the steps that need them.
+
+- `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`
+- `APPLE_API_KEY` (base64 `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`
+- `WINDOWS_CERTIFICATE` (base64 PFX), `WINDOWS_CERTIFICATE_PASSWORD`, `WINDOWS_TIMESTAMP_URL`
 
 ## Before the first public release
 - [ ] Third-party notices complete (Settings → About → Licenses)

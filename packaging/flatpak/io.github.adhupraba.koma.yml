@@ -1,0 +1,31 @@
+# Flatpak manifest (ADR-0034). Build locally with the commands in README.md.
+id: io.github.adhupraba.koma
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: koma
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/koma/cargo
+modules:
+  - name: koma
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release --locked -p koma-app
+      - install -Dm755 target/release/koma /app/bin/koma
+      - install -Dm644 packaging/flatpak/io.github.adhupraba.koma.desktop /app/share/applications/io.github.adhupraba.koma.desktop
+      - install -Dm644 packaging/flatpak/io.github.adhupraba.koma.metainfo.xml /app/share/metainfo/io.github.adhupraba.koma.metainfo.xml
+      - install -Dm644 crates/koma-app/icons/512x512.png /app/share/icons/hicolor/512x512/apps/io.github.adhupraba.koma.png
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+          - spikes
+          - mutants.out
+          - mutants.out.old
+      - cargo-sources.json

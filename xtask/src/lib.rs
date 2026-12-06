@@ -6,9 +6,14 @@ pub mod cli;
 pub mod docs;
 pub mod exclusions;
 pub mod gates;
+pub mod identity;
+pub mod package;
 pub mod real_system;
+pub mod release;
+pub mod sign;
 pub mod system;
 pub mod tokens;
+pub mod tools;
 
 #[cfg(test)]
 mod fake_system;
@@ -36,8 +41,16 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
         }
         cli::Command::CheckDocs => docs::check(sys, out),
+        cli::Command::CheckIdentity => identity::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => gates::mutants_full(sys, out),
+        cli::Command::Package => tools::HostOs::current()
+            .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
+            .map(|()| true),
+        cli::Command::ReleaseCheck { tag } => {
+            release::check(&tag, env!("CARGO_PKG_VERSION"), sys, out)
+        }
+        cli::Command::SignWindows { path } => sign::windows(&path, sys, out),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -56,10 +69,51 @@ mod tests {
     use std::process::ExitCode;
 
     const LS_FILES: &str = "git ls-files --cached --others --exclude-standard";
+
     const TABLE_PATH: &str = "docs/testing/coverage-exclusions.md";
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn package_errors_exit_with_failure() {
+        let mut out = Vec::new();
+        let code = run(
+            &["package".to_owned()],
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(String::from_utf8(out).unwrap().starts_with("error: "));
+    }
+
+    #[test]
+    fn run_dispatches_release_check() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["release-check", "--tag", "v0.0.0-nope"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(String::from_utf8(out).unwrap().starts_with("[FAILED] tag"));
+    }
+
+    #[test]
+    fn run_dispatches_sign_windows() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["sign-windows", "koma.exe"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("[skipped] signing koma.exe")
+        );
     }
 
     #[test]
@@ -93,6 +147,22 @@ mod tests {
         let code = run(&args(&["ci"]), &mut sys, &mut out);
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(sys.commands, vec!["cargo fmt --all --check"]);
+    }
+
+    #[test]
+    fn run_dispatches_check_identity() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["check-identity"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read crates/koma-app/Cargo.toml")
+        );
     }
 
     #[test]

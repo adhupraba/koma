@@ -56,4 +56,38 @@ impl System for RealSystem {
         std::fs::create_dir_all(path.parent().unwrap_or(&self.root))?;
         std::fs::write(path, contents)
     }
+
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        std::fs::read(self.root.join(path))
+    }
+
+    fn create_dir_all(&mut self, path: &str) -> io::Result<()> {
+        std::fs::create_dir_all(self.root.join(path))
+    }
+
+    fn remove_dir_all(&mut self, path: &str) -> io::Result<()> {
+        std::fs::remove_dir_all(self.root.join(path))
+    }
+
+    fn copy(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let to = self.root.join(to);
+        std::fs::create_dir_all(to.parent().unwrap_or(&self.root))?;
+        std::fs::copy(self.root.join(from), to).map(|_| ())
+    }
+
+    fn env_var(&self, key: &str) -> Option<String> {
+        std::env::var(key).ok()
+    }
+
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>> {
+        let mut names = std::fs::read_dir(self.root.join(path))?
+            .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+            .collect::<io::Result<Vec<_>>>()?;
+        names.sort();
+        Ok(names)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.root.join(path).exists()
+    }
 }

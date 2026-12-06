@@ -26,10 +26,24 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   on the diff, token lint, licence and advisory checks, docs checks). All gates must pass; the order and the
   rules of each are in the [testing strategy](docs/testing/strategy.md#2-gates-run-by-cargo-xtask-ci-before-every-commit-repeated-in-ci).
 
+## Packaging locally
+`cargo xtask package` builds and checks the installers for the OS you run it on. Install the packager once:
+`cargo install --locked cargo-packager@0.11.8`. Besides it, the command calls these host tools:
+- Linux: `dpkg-deb` (checks the `.deb`), `curl` and `sha256` tooling for the pinned build tools. It runs the built
+  AppImage to check `--version`.
+- macOS: `codesign` and `hdiutil` (ad hoc signing when no signing identity is given).
+- Windows: the system `tar.exe` (unpacks the pinned NSIS files) and PowerShell. It **installs Koma silently for the
+  current user** (`%LOCALAPPDATA%\Koma`) to check the result.
+
 ## Continuous integration
 - `.github/workflows/ci.yml` runs `cargo xtask ci` on Linux, Windows and macOS for every pull request (mutation
   testing covers the diff from the base branch) and for every push to `main` (the last commit). The checks
   `gate / linux`, `gate / windows` and `gate / macos` must pass before a merge.
+- `.github/workflows/package.yml` runs `cargo xtask package` on Linux, Windows and macOS (setup in
+  `.github/actions/prepare-packaging`) and uploads the installers as `koma-<os>` artefacts for 14 days.
+  `.github/workflows/flatpak.yml` builds, validates and smoke-tests the Flatpak bundle (`koma-flatpak`) when
+  Flatpak, app or lock-file paths change. Both are listed in `main-protection.json` (the package checks as `package / <os>`) and become required once the
+  owner applies that file.
 - `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue) and runs
   `cargo xtask mutants-full` weekly.
 - Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
@@ -40,8 +54,9 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 `gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json` (or `--method PUT` on
 `repos/adhupraba/koma/rulesets/<id>` to update one).
 - `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
-  merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and the three `gate` checks from GitHub Actions
-  (app 15368), run on the latest base.
+  merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and six checks from GitHub Actions
+  (app 15368), run on the latest base: the three `gate` checks and the three `package` checks. The package checks go
+  live when the owner applies the file.
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
   `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the
   bypass never covers the checks of `main-protection.json`. **It is disabled since 2026-12-06**

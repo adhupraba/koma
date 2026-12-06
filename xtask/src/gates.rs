@@ -3,7 +3,7 @@
 
 use crate::exclusions::{self, Exclusion, coverage_regex};
 use crate::system::{System, stdout_of};
-use crate::{docs, tokens};
+use crate::{docs, identity, tokens};
 use anyhow::Context;
 use std::io::Write;
 use std::time::Duration;
@@ -53,6 +53,7 @@ pub fn ci(sys: &mut dyn System, out: &mut dyn Write, base: &str) -> anyhow::Resu
         ("check-exclusions", Gate::Exclusions),
         ("lint-tokens", Gate::Check(tokens::check)),
         ("check-docs", Gate::Check(docs::check)),
+        ("check-identity", Gate::Check(identity::check)),
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
         (
@@ -247,6 +248,10 @@ mod tests {
     const UNTRACKED: &str = "git ls-files --others --exclude-standard";
     const DIFF: &str = "git -c core.quotePath=false diff --merge-base HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/";
     const RUST_DIFF: &str = "diff --git a/xtask/src/lib.rs b/xtask/src/lib.rs\n+// change\n";
+    const FLATPAK: &str = "packaging/flatpak/io.example.koma";
+    const IDENTITY_MANIFEST: &str = "[package]\nauthors = [\"P\"]\n[package.metadata.packager]\nproductName = \"Koma\"\nidentifier = \"io.example.koma\"\npublisher = \"P\"\n[package.metadata.winresource]\nCompanyName = \"P\"\nProductName = \"Koma\"\n";
+    const IDENTITY_METAINFO: &str =
+        "<id>io.example.koma</id><name>Koma</name><developer id=\"x\"><name>P</name></developer>";
     const COVERAGE: &str = r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$";
     const MUTANTS: &str =
         "cargo mutants --workspace --in-diff target/xtask/mutants.diff --exclude a.rs";
@@ -261,6 +266,13 @@ mod tests {
     fn passing_system(diff: &str) -> FakeSystem {
         FakeSystem::default()
             .with_file(crate::exclusions::PATH, TABLE)
+            .with_file(identity::MANIFEST, IDENTITY_MANIFEST)
+            .with_file(&format!("{FLATPAK}.yml"), "id: io.example.koma\n")
+            .with_file(
+                &format!("{FLATPAK}.desktop"),
+                "Name=Koma\nIcon=io.example.koma\n",
+            )
+            .with_file(&format!("{FLATPAK}.metainfo.xml"), IDENTITY_METAINFO)
             .with_capture(LS_FILES, "a.rs\n")
             .with_capture(UNTRACKED, "")
             .with_capture(DIFF, diff)
@@ -294,8 +306,8 @@ mod tests {
         assert_eq!(sys.read_to_string(DIFF_PATH).unwrap(), RUST_DIFF);
         assert_eq!(
             output(out),
-            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] deny (0.0 s)\n\
-             [ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
+            "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity\n\
+             [ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
         );
     }
 
@@ -327,7 +339,24 @@ mod tests {
     fn ci_runs_check_docs_after_lint_tokens() {
         let mut out = Vec::new();
         ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
-        assert!(output(out).contains("[ok] lint-tokens\n[ok] check-docs\n[ok] deny"));
+        assert!(output(out).contains("[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity"));
+    }
+
+    #[test]
+    fn ci_runs_check_identity_after_check_docs() {
+        let mut out = Vec::new();
+        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        assert!(output(out).contains("[ok] check-docs\n[ok] check-identity\n[ok] deny"));
+    }
+
+    #[test]
+    fn failing_check_identity_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF)
+            .with_file(&format!("{FLATPAK}.yml"), "id: io.example.other\n");
+        let mut out = Vec::new();
+        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(output(out).ends_with("[FAILED] check-identity\n"));
+        assert!(!sys.commands.contains(&"cargo deny check".to_owned()));
     }
 
     #[test]
