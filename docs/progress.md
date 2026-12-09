@@ -2,9 +2,10 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 ## Now
+- Phase 1 step 3a (the FFmpeg build) is in progress on draft pull request #14: `cargo xtask ffmpeg build` and `ffmpeg env`, the gate refusing a stale build, and the CI steps are done and green on Linux, Windows and macOS (2026-12-09). The `koma-ffmpeg` crate is next.
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
@@ -23,7 +24,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-None: no open pull requests, no active plan.
+Pull request #14 (draft): [plan for step 3a](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md). Tasks 1 to 4 and 6 (CI, docs) are done; Task 5 (the `koma-ffmpeg` crate with a version check) is next and needs the FFmpeg build tools on the development machine (nasm and meson on Linux, see [CONTRIBUTING](../CONTRIBUTING.md#development-setup)).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

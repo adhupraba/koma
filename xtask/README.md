@@ -26,6 +26,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
   `cargo-packager` would download, placed in its cache from SHA-256-pinned downloads ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)).
 - `ffmpeg::{build, env, pins, recipe}` — the FFmpeg build: pin file parsing and stamp, the pure recipe (commands, checks, tool lists), the ordered runner `build`, and `env::{environment, render, ready}` (the environment for FFmpeg and the stamp check the gates use).
+- `System::absolute` (a path below the workspace root, with the root's separator), `System::set_child_env` (variables every later child process gets) and `System::parallelism` (the job count for `make` and `ninja`).
 - `system::{normalize, absolute_path}` — lexical path normalisation and root-relative paths with the root's separator.
 - `package::{run, run_with, OUT_DIR, ENTITLEMENTS}` — builds the packages for the host OS and checks them against the identity and version.
 - `sign::windows` — signs a file with a PFX certificate and verifies it, or skips when no signing variable is set.
@@ -37,6 +38,13 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `gates::{ci(os, ..), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget}`, `MUTATION_BUDGET` (600 s).
 
 ## Invariants
+- The gates refuse a stale FFmpeg build: `ci` and `mutants-full` fail with `[FAILED] ffmpeg: ...` unless
+  `.ffmpeg/install/koma-ffmpeg.stamp` holds the SHA-256 of the current `xtask/ffmpeg.toml`, and every child process
+  they start gets `FFMPEG_DIR` and the run-time library path from `ffmpeg::env::environment`. The build writes the
+  stamp last, after the `config.h` and run-path checks pass. `.cargo/config.toml` also sets `FFMPEG_DIR` for plain cargo runs.
+- On Windows the build runs FFmpeg's `configure` and `make` through the MSYS2 login shell (`KOMA_MSYS2`, default
+  `C:\msys64`), and dav1d (meson) and zlib (CMake, static) with the MSVC tools; paths for MSYS2 are converted to
+  `/c/...` form.
 - Every decision is in pure, unit-tested code; `main.rs` and `real_system.rs` only pass parameters and are the
   only excluded files.
 - Output goes to the `out` writer; write errors to the terminal are ignored. One line per gate:
@@ -51,6 +59,20 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - The coverage regex uses syntax valid both for the `regex` crate and for LLVM's POSIX-style engine, which
   `llvm-cov` applies to `--ignore-filename-regex` (found 2026-12-03: a `(?:` group silently matched nothing).
+
+## Platform facts about the FFmpeg build
+Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
+- MSYS2's login shell (`bash -l`) runs `/etc/profile`, which resets `PKG_CONFIG_PATH`. The recipe therefore passes it
+  to FFmpeg's `configure` as `env PKG_CONFIG_PATH=...` and names `--pkg-config=pkgconf`, because the Windows runner image
+  also has Strawberry Perl's broken `pkg-config.bat` on `PATH`.
+- A job-wide MSVC environment (`VCINSTALLDIR` and the like set for every step) makes rustc take the first `link.exe`
+  on `PATH`; in Git Bash that is Git's coreutils `link`, so Rust builds fail. CI enters the MSVC environment
+  (`Enter-VsDevShell`) only inside the FFmpeg build step. Developers run `cargo xtask ffmpeg build` from a Developer
+  PowerShell for Visual Studio and do not run the gate from Git Bash with an MSVC environment loaded.
+- Current Xcode's `otool` is LLVM-based and rejects `-version`, so the tool check uses `--version`.
+- FFmpeg's `configure` evaluates its arguments, so Windows paths in `--extra-cflags` and `--extra-ldflags` use forward
+  slashes.
+- Cold build times on GitHub-hosted runners: Linux x64 4 min 17 s, Windows x64 6 min 56 s, macOS arm64 3 min 46 s.
 
 ## How to test
 `cargo test -p xtask`. Mutation testing: `cargo mutants --file 'xtask/src/*.rs' --exclude xtask/src/main.rs
