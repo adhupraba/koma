@@ -13,10 +13,9 @@ Last updated: 2026-12-10
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 3 (`koma-ffmpeg` and the FFmpeg build, [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)) starts with a
-spec: brainstorm, spec in `docs/superpowers/specs/`, plan in `docs/superpowers/plans/`, test-driven implementation,
-`cargo xtask ci`, a short-lived pull request. It also adds the local-file `RandomAccess` as the first module of
-`koma-sources` (spec of step 2). Until the Windows and macOS parts of S1 and S4 have run
+Finish the review and merge of pull request #14 (step 3a: the FFmpeg build and `koma-ffmpeg` with a version check,
+[ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)), then write the plan for step 3b (demuxing and decoding in
+`koma-ffmpeg`, and the local-file `RandomAccess` as the first module of `koma-sources`, spec of step 2). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
@@ -24,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request #14 (draft): [plan for step 3a](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md). Tasks 1 to 4 and 6 (CI, docs) are done; Task 5 (the `koma-ffmpeg` crate with a version check) is next and needs the FFmpeg build tools on the development machine (nasm and meson on Linux, see [CONTRIBUTING](../CONTRIBUTING.md#development-setup)).
+Pull request #14 (draft): [plan for step 3a](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md). All tasks are done (the FFmpeg build, CI, docs, and the `koma-ffmpeg` crate with a version check); the pull request waits for review and merge.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
