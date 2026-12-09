@@ -52,9 +52,6 @@ jobs:
       - name: Install the FFmpeg build tools (macOS)
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
         run: brew install meson ninja pkgconf
-      - name: Set up the MSVC environment (Windows)
-        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0 (checked 2026-12-09)
       - name: Install the FFmpeg build tools (Windows)
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
         run: |
@@ -62,7 +59,17 @@ jobs:
           Rename-Item C:\msys64\usr\bin\link.exe link.exe.msys2
           pip install meson ninja
       - name: Build FFmpeg
+        if: runner.os != 'Windows'
         run: cargo xtask ffmpeg build
+      # The MSVC environment is scoped to this step: a job-wide one makes rustc use Git's link.exe in later bash steps.
+      - name: Build FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cargo xtask ffmpeg build
       - name: Save the FFmpeg build
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)
