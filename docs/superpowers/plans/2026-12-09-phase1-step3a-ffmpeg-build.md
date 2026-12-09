@@ -65,7 +65,7 @@ ADR-0032, ADR-0033; AGENTS.md §3 and §6.
   - `pub fn stamp(pins_text: &str) -> String` (`tools::sha256_hex` of the bytes)
   - `impl Pins { pub fn configure_for(&self, os: HostOs) -> Vec<String> }` (common options, then the OS's)
 
-- [ ] **Step 1: Write `xtask/ffmpeg.toml`.** A header comment saying what defines the build, that `revision` is raised
+- [x] **Step 1: Write `xtask/ffmpeg.toml`.** A header comment saying what defines the build, that `revision` is raised
   when a change in `xtask/src/ffmpeg/` changes the output, and that each hash was checked against the archive's
   signature on the date given (key fingerprints as in the spec; no e-mail addresses). Content:
   - `revision = 1`; tables `[ffmpeg]`, `[dav1d]` and `[zlib]` (comment: Windows only) with `url` and `sha256` from
@@ -78,7 +78,7 @@ ADR-0032, ADR-0033; AGENTS.md §3 and §6.
     spec explains the escaping); `macos` = `--enable-pthreads`, `--install-name-dir=@rpath`,
     `--extra-ldsoflags=-Wl,-rpath,@loader_path`; `windows` = `--toolchain=msvc`, `--enable-w32threads`.
 
-- [ ] **Step 2: Write the failing tests** in `pins.rs`:
+- [x] **Step 2: Write the failing tests** in `pins.rs`:
 
 ```rust
 const REAL: &str = include_str!("../../ffmpeg.toml");
@@ -130,11 +130,11 @@ fn the_stamp_is_the_hash_of_the_text() {
 }
 ```
 
-- [ ] **Step 3: Run** `cargo test -p xtask ffmpeg::pins` — Expected: compile errors for the missing items.
-- [ ] **Step 4: Implement** `parse_pins`, `stamp`, `Archive` and `configure_for` with `toml::Table` as in `identity.rs`;
+- [x] **Step 3: Run** `cargo test -p xtask ffmpeg::pins` — Expected: compile errors for the missing items.
+- [x] **Step 4: Implement** `parse_pins`, `stamp`, `Archive` and `configure_for` with `toml::Table` as in `identity.rs`;
   errors name the dotted key (`ffmpeg.sha256`); a URL must start with `https://` and end with `.tar.xz`.
-- [ ] **Step 5: Run** `cargo test -p xtask` — Expected: PASS. Then `cargo xtask ci` — Expected: every gate `[ok]`.
-- [ ] **Step 6: Commit** `build(xtask): pin the ffmpeg build sources`.
+- [x] **Step 5: Run** `cargo test -p xtask` — Expected: PASS. Then `cargo xtask ci` — Expected: every gate `[ok]`.
+- [x] **Step 6: Commit** `build(xtask): pin the ffmpeg build sources`.
 
 ### Task 2: Build recipe (pure)
 
