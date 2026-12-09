@@ -713,6 +713,9 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
     ADR-0003 and ADR-0025: they are accepted although spike S2's gate was not met on Linux, with the zero-miss bar
     moved to a phase 1 exit criterion ([ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md#decision)). ADR-0005 still
     waits for spike S1.
+13. **Spikes deferred (2026-12-09):** with no access to the Windows PC or the MacBook Air for now, the owner deferred
+    the Windows and macOS parts of spikes S1 and S4 and directed that development continue; phase 1 goes on from step 3
+    on Linux ([roadmap](../../roadmap.md#phase-0--spikes)).
 
 ## 19. Pending owner decisions
 Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.

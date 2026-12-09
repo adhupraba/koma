@@ -1,11 +1,15 @@
 # Spikes S1 and S4 on Windows and macOS — session plan
 
 - **Date:** 2026-12-07
+- **Status:** deferred by the owner on 2026-12-09: they have no access to the Windows PC or the MacBook Air for now;
+  phase 1 continues on Linux, and this plan runs when the machines are available
 - **For:** Claude Code running on the owner's Windows 11 PC and MacBook Air, in a clone of this repository
 - **Related:** [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md) (S1, still Proposed), [ADR-0037](../../adr/0037-linux-audio-output-and-iec61937-packer.md) (S4 Linux part), [ADR-0022](../../adr/0022-spikes-outside-the-gated-workspace.md), [ADR-0032](../../adr/0032-ffmpeg-build-and-shipping.md), [ADR-0033](../../adr/0033-ffmpeg-raw-bindings.md), [roadmap](../../roadmap.md#phase-0--spikes)
 
-The Linux parts of S1 and S4 are done. This plan runs the rest on the owner's machines before phase 1 step 3, so
-that the frame hand-off of ADR-0005 is proven on every OS before `koma-ffmpeg` and `koma-render` are built on it.
+The Linux parts of S1 and S4 are done. This plan runs the rest on the owner's machines, so that the frame hand-off of
+ADR-0005 is proven on every OS before the Windows and macOS hardware-decode paths of `koma-ffmpeg` and `koma-render`
+are built on it, and so that Windows and macOS multichannel output is settled before `koma-audio` relies on it. It was
+meant to run before phase 1 step 3; since its deferral (2026-12-09) it runs before those paths.
 Spike code goes into the git-ignored `spikes/` folder and is never committed (ADR-0022); only the results are.
 
 The facts below come from reading the sources of the pinned crates and FFmpeg 8.0's headers and `configure` on
@@ -13,7 +17,10 @@ The facts below come from reading the sources of the pinned crates and FFmpeg 8.
 
 ## 1. Every session
 1. Read AGENTS.md, [progress](../../progress.md), ADR-0005 (the Linux results and the hand-off contract), ADR-0037,
-   ADR-0032, ADR-0033 and the S1 and S4 rows of the roadmap.
+   ADR-0032, ADR-0033 and the S1 and S4 rows of the roadmap. If phase 1 step 3 has landed, also read the `koma-ffmpeg`
+   README: use its pinned FFmpeg version and build in place of §2's where they differ, and check S1 against the
+   hand-off as built. If step 4 has landed, also read the `koma-audio` README and check S4 against its Windows and
+   macOS output path.
 2. Record the machine for the hardware matrix: OS version and build, CPU, GPU and driver version, each display
    (model, resolution, refresh rate, HDR or EDR), and each audio output device. On Windows this closes V-75.
 3. Install the toolchain from `rust-toolchain.toml` with `rustup`. Fetch the sample listed in

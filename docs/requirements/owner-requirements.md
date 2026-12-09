@@ -143,6 +143,9 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
    waits for spike S1.
 6. **Owner decision of 2026-12-07:** for spike S4 the owner told Claude to "do whatever else is required for this
    task", delegating its Linux outcome and ADR-0037 to Claude.
+7. **Owner decision of 2026-12-09:** with no access to the Windows PC or the MacBook Air for now, the owner deferred
+   the Windows and macOS parts of spikes S1 and S4 and directed that development continue; phase 1 goes on from step 3
+   on Linux ([roadmap](../roadmap.md#phase-0--spikes)).
 
 ## 12. Pending owner decisions (raised 2026-12-01)
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before

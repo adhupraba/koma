@@ -2,21 +2,25 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-07
+Last updated: 2026-12-09
 
 ## Now
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
 - Phase 1 step 2 (`koma-core` playback types) is done since 2026-12-07: [spec](superpowers/specs/2026-12-07-koma-core-playback-types-design.md), [plan](superpowers/plans/2026-12-07-phase1-step2-koma-core.md), [crate README](../crates/koma-core/README.md). `koma-core` holds media time, source paths, the Playable and the `RandomAccess` byte-stream contract; later steps add their own types to it.
+- The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines, following the
-[session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md): on each machine the owner opens Claude Code in the repository and asks it to run that plan.
-They come before phase 1 step 3 (`koma-ffmpeg` and the FFmpeg build), because step 3 builds on ADR-0005's frame
-hand-off. Step 3 then starts with a spec (brainstorm, spec in `docs/superpowers/specs/`, plan in
-`docs/superpowers/plans/`, test-driven implementation, `cargo xtask ci`, a short-lived pull request); it also adds the
-local-file `RandomAccess` as the first module of `koma-sources` (spec of step 2). Spike S6 (SMB) comes before step 10.
+Phase 1 step 3 (`koma-ffmpeg` and the FFmpeg build, [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)) starts with a
+spec: brainstorm, spec in `docs/superpowers/specs/`, plan in `docs/superpowers/plans/`, test-driven implementation,
+`cargo xtask ci`, a short-lived pull request. It also adds the local-file `RandomAccess` as the first module of
+`koma-sources` (spec of step 2). Until the Windows and macOS parts of S1 and S4 have run
+([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
+the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
+hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
+Windows and macOS use its software-decode upload meanwhile. If their spike parts change the contract, `koma-ffmpeg`,
+`koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
 None: no open pull requests, no active plan.
@@ -31,7 +35,10 @@ Open owner rows of the [verify register](verify-register.md):
 - V-51: Flathub verification if the repository moves to an organisation.
 - V-52: Windows signing provider and Microsoft Artifact Signing eligibility.
 - V-75: record the Windows PC's display in the hardware matrix.
-- Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)).
+- Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)):
+  deferred by the owner on 2026-12-09 until they have access to the machines again. They come before ADR-0005 is
+  accepted, before the Windows and macOS hardware-decode paths are built and before Windows and macOS multichannel
+  output is settled in `koma-audio`.
 
 ## Deferred findings
 Phase 1 step 2, from the [final whole-branch review on PR #11](https://github.com/adhupraba/koma/pull/11#issuecomment-7464444586):

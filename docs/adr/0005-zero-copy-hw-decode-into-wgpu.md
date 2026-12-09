@@ -60,7 +60,9 @@ runs on Koma's device, the hand-off contract and the synchronisation hold, and t
 frame. Windows and macOS remain.
 
 ## Consequences
-- Highest technical risk; validated first, on both Linux GPUs, Windows and macOS. Fallback: GPU-to-GPU copy (never a CPU round trip).
+- Highest technical risk; validated first on both Linux GPUs (S1, 2026-12-06). Windows and macOS are validated before
+  their hardware-decode paths are built; the owner deferred their S1 parts on 2026-12-09, and until then they use the
+  software-decode upload. Fallback: GPU-to-GPU copy (never a CPU round trip).
 - The hottest and most `unsafe` interface has one owner per side and an explicit lifetime rule.
 
 ## Alternatives considered
