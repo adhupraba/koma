@@ -179,7 +179,7 @@ fn the_stamp_is_the_hash_of_the_text() {
     from a Developer PowerShell for Visual Studio), `cmake`, `meson`, `ninja` (hint `pip install meson ninja`). The
     MSYS2 checks are Task 3's.
 
-- [ ] **Step 1: Write the failing tests** (one per behaviour, values exact):
+- [x] **Step 1: Write the failing tests** (one per behaviour, values exact):
   - `in_dir_keeps_paths_with_spaces_as_one_argument`: Linux `in_dir(&shell(HostOs::Linux, ""), "/home/a b/k", &["make"])`
     gives program `sh` and args `["-c", "cd \"$1\" && shift && exec \"$@\"", "sh", "/home/a b/k", "make"]` (Rust
     literals); Windows with root `C:\msys64` gives program `C:\msys64\usr\bin\bash.exe` and `-l` first.
@@ -196,10 +196,10 @@ fn the_stamp_is_the_hash_of_the_text() {
     gives `None` and `[/usr/lib]` gives `Some`; otool `"libavcodec.dylib:\n@rpath/libavcodec.62.dylib\n"` gives `None`
     and an absolute name `Some`; Windows `None`.
   - `required_tools_differ_per_os` (Linux has `nasm`, macOS does not; Windows has `cl`).
-- [ ] **Step 2: Run** `cargo test -p xtask ffmpeg::recipe` — Expected: FAIL (items missing).
-- [ ] **Step 3: Implement** the functions in `recipe.rs` with the signatures above.
-- [ ] **Step 4: Run** `cargo test -p xtask`, then `cargo xtask ci` — Expected: PASS, every gate `[ok]`.
-- [ ] **Step 5: Commit** `build(xtask): add the ffmpeg build recipe`.
+- [x] **Step 2: Run** `cargo test -p xtask ffmpeg::recipe` — Expected: FAIL (items missing).
+- [x] **Step 3: Implement** the functions in `recipe.rs` with the signatures above.
+- [x] **Step 4: Run** `cargo test -p xtask`, then `cargo xtask ci` — Expected: PASS, every gate `[ok]`.
+- [x] **Step 5: Commit** `build(xtask): add the ffmpeg build recipe`.
 
 ### Task 3: `cargo xtask ffmpeg build`
 
