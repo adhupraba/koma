@@ -188,13 +188,21 @@ pub fn ffmpeg_steps(os: HostOs, pins: &Pins, root: &str, jobs: usize, shell: &Sh
     } else {
         (source, install.clone())
     };
-    let mut configure = vec!["./configure".to_owned(), format!("--prefix={prefix}")];
+    let mut configure = Vec::new();
+    if windows {
+        // MSYS2's login profile resets PKG_CONFIG_PATH, so it is set again right here.
+        let pkg_config = msys_path(&below(root, &format!("{INSTALL}/lib/pkgconfig")));
+        configure.extend(["env".to_owned(), format!("PKG_CONFIG_PATH={pkg_config}")]);
+    }
+    configure.extend(["./configure".to_owned(), format!("--prefix={prefix}")]);
     configure.extend(pins.configure_for(os));
     if windows {
         // FFmpeg's configure evaluates its arguments, which would eat backslashes.
         let slashed = install.replace('\\', "/");
         configure.push(format!("--extra-cflags=-I{slashed}/include"));
         configure.push(format!("--extra-ldflags=-LIBPATH:{slashed}/lib"));
+        // pkgconf avoids other pkg-config wrappers on PATH (a broken one ships with Strawberry Perl).
+        configure.push("--pkg-config=pkgconf".to_owned());
     }
     vec![
         in_dir(shell, &dir, &configure),
@@ -419,15 +427,22 @@ mod tests {
         let args = &steps[0].args;
         assert_eq!(args[..2], strings(&["-l", "-c"])[..]);
         assert_eq!(args[4], "/c/ws/.ffmpeg/src/ffmpeg-9.1");
-        assert_eq!(args[6], "--prefix=/c/ws/.ffmpeg/install");
+        assert_eq!(args[5], "env");
+        assert_eq!(
+            args[6],
+            "PKG_CONFIG_PATH=/c/ws/.ffmpeg/install/lib/pkgconfig"
+        );
+        assert_eq!(args[7], "./configure");
+        assert_eq!(args[8], "--prefix=/c/ws/.ffmpeg/install");
+        assert_eq!(args[args.len() - 1], "--pkg-config=pkgconf");
         assert!(args.contains(&"--toolchain=msvc".to_owned()));
         let n = args.len();
         assert_eq!(
-            args[n - 2],
+            args[n - 3],
             "--extra-cflags=-IC:/ws/.ffmpeg/install/include"
         );
         assert_eq!(
-            args[n - 1],
+            args[n - 2],
             "--extra-ldflags=-LIBPATH:C:/ws/.ffmpeg/install/lib"
         );
         assert_eq!(steps[1].args[5..], strings(&["make", "-j8"])[..]);
