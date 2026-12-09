@@ -36,6 +36,9 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 (checked 2026-12-03)
+        with:
+          # ffmpeg-sys-next's generated bindings depend on the FFmpeg headers, not on Cargo.lock.
+          key: ${{ hashFiles('xtask/ffmpeg.toml') }}
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
         with:
           tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-deny@0.19.4
@@ -57,7 +60,8 @@ jobs:
         run: |
           C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils
           Rename-Item C:\msys64\usr\bin\link.exe link.exe.msys2
-          pip install meson ninja
+          # Pinned on 2026-12-10 (both versions exist on PyPI, checked with pip index versions).
+          pip install meson==1.10.1 ninja==1.13.2
       - name: Build FFmpeg
         if: runner.os != 'Windows'
         run: cargo xtask ffmpeg build
