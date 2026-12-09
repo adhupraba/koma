@@ -204,11 +204,21 @@ pub fn ffmpeg_steps(os: HostOs, pins: &Pins, root: &str, jobs: usize, shell: &Sh
         // pkgconf avoids other pkg-config wrappers on PATH (a broken one ships with Strawberry Perl).
         configure.push("--pkg-config=pkgconf".to_owned());
     }
-    vec![
+    let mut steps = vec![
         in_dir(shell, &dir, &configure),
         in_dir(shell, &dir, &["make".to_owned(), format!("-j{jobs}")]),
         in_dir(shell, &dir, &words(&["make", "install"])),
-    ]
+    ];
+    if windows {
+        // FFmpeg's MSVC shared build installs the import libraries into bin; ffmpeg-sys-next looks in lib.
+        let mut copy = words(&["cp"]);
+        copy.extend(
+            ["avutil", "avcodec", "avformat"].map(|name| format!("{prefix}/bin/{name}.lib")),
+        );
+        copy.push(format!("{prefix}/lib"));
+        steps.push(in_dir(shell, &dir, &copy));
+    }
+    steps
 }
 
 /// What is wrong with the `config.h` FFmpeg's configure wrote: one message per problem.
@@ -443,6 +453,22 @@ mod tests {
         );
         assert_eq!(steps[1].args[5..], strings(&["make", "-j8"])[..]);
         assert_eq!(steps[2].args[5..], strings(&["make", "install"])[..]);
+        // The MSVC shared build installs the import libraries into bin; ffmpeg-sys-next looks in lib.
+        assert_eq!(steps.len(), 4);
+        assert_eq!(
+            steps[3],
+            in_dir(
+                &sh,
+                "/c/ws/.ffmpeg/src/ffmpeg-9.1",
+                &strings(&[
+                    "cp",
+                    "/c/ws/.ffmpeg/install/bin/avutil.lib",
+                    "/c/ws/.ffmpeg/install/bin/avcodec.lib",
+                    "/c/ws/.ffmpeg/install/bin/avformat.lib",
+                    "/c/ws/.ffmpeg/install/lib"
+                ])
+            )
+        );
 
         let sh = shell(HostOs::MacOs, "");
         let steps = ffmpeg_steps(HostOs::MacOs, &pins, "/Users/x", 2, &sh);

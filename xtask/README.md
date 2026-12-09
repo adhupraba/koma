@@ -72,6 +72,8 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
 - Current Xcode's `otool` is LLVM-based and rejects `-version`, so the tool check uses `--version`.
 - FFmpeg's `configure` evaluates its arguments, so Windows paths in `--extra-cflags` and `--extra-ldflags` use forward
   slashes.
+- FFmpeg's MSVC shared build installs its import libraries (`avutil.lib` and the others) into `bin/`, next to the DLLs
+  (2026-12-09). The build copies the three it needs to `lib/`, where `ffmpeg-sys-next` looks.
 - Cold build times on GitHub-hosted runners: Linux x64 4 min 17 s, Windows x64 6 min 56 s, macOS arm64 3 min 46 s.
 
 ## How to test

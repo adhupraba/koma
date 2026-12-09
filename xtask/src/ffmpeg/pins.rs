@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(pins.ffmpeg.folder(), "ffmpeg-9.1");
         assert_eq!(pins.dav1d.file_name(), "dav1d-1.5.5.tar.xz");
         assert_eq!(pins.zlib.folder(), "zlib-1.4");
-        assert_eq!(pins.revision, 1);
+        assert_eq!(pins.revision, 2);
         assert!(pins.configure.contains(&"--disable-autodetect".to_owned()));
         assert!(
             pins.dav1d_options
@@ -226,14 +226,14 @@ mod tests {
                 .to_string()
                 .contains("configure.windows")
         );
-        let text = REAL.replace("revision = 1", "revision = \"1\"");
+        let text = REAL.replace("revision = 2", "revision = \"1\"");
         assert!(
             parse_pins(&text)
                 .unwrap_err()
                 .to_string()
                 .contains("revision")
         );
-        let text = REAL.replace("revision = 1", "revision = -1");
+        let text = REAL.replace("revision = 2", "revision = -1");
         assert!(
             parse_pins(&text)
                 .unwrap_err()
@@ -333,7 +333,7 @@ mod tests {
         );
         assert_ne!(
             stamp(REAL),
-            stamp(&REAL.replace("revision = 1", "revision = 2"))
+            stamp(&REAL.replace("revision = 2", "revision = 3"))
         );
     }
 }

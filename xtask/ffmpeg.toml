@@ -7,7 +7,7 @@
 # (5ED4 6A67 21D3 6558 7791 E2AA 783F CD8E 58BC AFBA). The build itself checks only the hash.
 # LGPL only: never add the GPL, version 3 or nonfree switches.
 
-revision = 1
+revision = 2
 
 [ffmpeg]
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
