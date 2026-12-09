@@ -17,6 +17,9 @@ run. ADR-0003 was accepted after S2 on 2026-12-06 (Claude, with the owner's dele
 S2 measurements on Windows and macOS, move to `koma-ui` as the exit criterion of step 11. The Windows and macOS parts
 of S1 wait for the owner's machines. **S4 (2026-12-07):** the Linux part is run and recorded in
 [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md); its Windows and macOS parts wait for the owner's machines.
+**Deferred (2026-12-09):** the owner has no access to the Windows PC or the MacBook Air for now, so phase 1 continues
+on Linux from step 3. The Windows and macOS parts of S1 and S4 still run before ADR-0005 is accepted and before the
+Windows and macOS hardware-decode paths and audio output are built.
 
 | Spike | Question | Go criterion |
 |---|---|---|

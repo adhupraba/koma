@@ -1,11 +1,14 @@
 # Spikes S1 and S4 on Windows and macOS — session plan
 
 - **Date:** 2026-12-07
+- **Status:** deferred on 2026-12-09: the owner has no access to the machines for now; phase 1 continues on Linux,
+  and this plan runs when they are available
 - **For:** Claude Code running on the owner's Windows 11 PC and MacBook Air, in a clone of this repository
 - **Related:** [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md) (S1, still Proposed), [ADR-0037](../../adr/0037-linux-audio-output-and-iec61937-packer.md) (S4 Linux part), [ADR-0022](../../adr/0022-spikes-outside-the-gated-workspace.md), [ADR-0032](../../adr/0032-ffmpeg-build-and-shipping.md), [ADR-0033](../../adr/0033-ffmpeg-raw-bindings.md), [roadmap](../../roadmap.md#phase-0--spikes)
 
-The Linux parts of S1 and S4 are done. This plan runs the rest on the owner's machines before phase 1 step 3, so
-that the frame hand-off of ADR-0005 is proven on every OS before `koma-ffmpeg` and `koma-render` are built on it.
+The Linux parts of S1 and S4 are done. This plan runs the rest on the owner's machines, so that the frame hand-off of
+ADR-0005 is proven on every OS before the Windows and macOS hardware-decode paths of `koma-ffmpeg` and `koma-render`
+are built on it. It was meant to run before phase 1 step 3; since its deferral (2026-12-09) it runs before those paths.
 Spike code goes into the git-ignored `spikes/` folder and is never committed (ADR-0022); only the results are.
 
 The facts below come from reading the sources of the pinned crates and FFmpeg 8.0's headers and `configure` on
