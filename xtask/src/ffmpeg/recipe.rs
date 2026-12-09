@@ -310,11 +310,7 @@ pub fn required_tools(os: HostOs) -> Vec<Tool> {
                 tool("meson", brew),
                 tool("ninja", brew),
                 tool("pkg-config", brew),
-                Tool {
-                    program: "otool",
-                    version_arg: "-version",
-                    hint: "xcode-select --install",
-                },
+                tool("otool", "xcode-select --install"),
             ]
         }
         HostOs::Windows => {
@@ -707,7 +703,8 @@ mod tests {
                 .iter()
                 .any(|t| t.hint == "brew install meson ninja pkgconf")
         );
-        assert_eq!(macos.last().unwrap().version_arg, "-version");
+        assert_eq!(macos.last().unwrap().program, "otool");
+        assert!(macos.iter().all(|t| t.version_arg == "--version"));
         let windows = required_tools(HostOs::Windows);
         assert!(windows[1].hint.contains("Developer PowerShell"));
         assert_eq!(windows[1].version_arg, "/?");
