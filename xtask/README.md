@@ -13,6 +13,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 | `check-docs` | In every Markdown file git lists: relative targets of inline links, images and reference definitions name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
 | `check-identity` | The identity in `crates/koma-app/Cargo.toml` (`[package.metadata.packager]`) equals its copies: the Flatpak manifest `id`, desktop file `Name` and `Icon`, metainfo `<id>`, `<name>` and developer `<name>`, `[package.metadata.winresource]` `CompanyName` and `ProductName`, and `authors` (= the publisher); the Flatpak files must exist, named after the identifier ([packaging/flatpak](../packaging/flatpak/README.md)). Validators (`desktop-file-validate`, `appstreamcli`) run in CI, not here |
 | `check-exclusions` | Every row of [coverage-exclusions.md](../docs/testing/coverage-exclusions.md) has a path in backticks, a reason and a date, appears once, and matches a file |
+| `ffmpeg build` | Builds FFmpeg 9.1 (LGPL, with dav1d, and zlib on Windows) from the sources pinned in `xtask/ffmpeg.toml` into `.ffmpeg/install`: checks the tools, downloads and hash-checks the archives, builds, checks `config.h` and the library's run path, then writes a stamp; does nothing when the stamp matches the pin file. `ffmpeg env` is parsed but not yet implemented |
 | `package` | Builds and checks the installable packages for this OS |
 | `release-check --tag <tag>` | The tag is `v` plus the workspace version (the error names both) and `HEAD` is an ancestor of `origin/main` (needs a full clone; the release workflow checks out with `fetch-depth: 0`) |
 | `sign-windows <path>` | Signs a file with a PFX certificate and verifies it (called by `cargo-packager` through `signCommand`). Uses `KOMA_SIGNTOOL`, `KOMA_WINDOWS_PFX`, `KOMA_WINDOWS_PFX_PASSWORD`, `KOMA_WINDOWS_TIMESTAMP_URL`; none set (or empty) skips with success, some set fails naming the missing ones. Errors never show the signtool command line, which holds the password. Publicly trusted CA code-signing keys have been hardware-bound since 2023-06-01 (CA/Browser Forum Code Signing Baseline Requirements §6.2.7.4.2, effective 2023-06-01, checked 2026-12-06) and cannot be exported as a PFX; provider-specific branches come later ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)) |
@@ -20,10 +21,12 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 ## Public API
 - `run(args, sys, out) -> ExitCode` — parses and runs a command; 0 = pass, 1 = fail or error, 2 = usage error.
 - `System` — the boundary to the machine (`run`, `capture`, `read_to_string`, `write`, `read_bytes`, `create_dir_all`,
-  `remove_dir_all`, `copy`, `env_var`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
+  `remove_dir_all`, `copy`, `env_var`, `list_dir`, `exists`, `absolute`, `set_child_env`, `parallelism`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
   `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
 - `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
   `cargo-packager` would download, placed in its cache from SHA-256-pinned downloads ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)).
+- `ffmpeg::{build, pins, recipe}` — the FFmpeg build: pin file parsing and stamp, the pure recipe (commands, checks, tool lists) and the ordered runner `build`.
+- `system::{normalize, absolute_path}` — lexical path normalisation and root-relative paths with the root's separator.
 - `package::{run, run_with, OUT_DIR, ENTITLEMENTS}` — builds the packages for the host OS and checks them against the identity and version.
 - `sign::windows` — signs a file with a PFX certificate and verifies it, or skips when no signing variable is set.
 - `release::{check_tag, check}` — the tag matches the workspace version and `HEAD` is on `origin/main`.

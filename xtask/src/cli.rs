@@ -25,6 +25,10 @@ pub enum Command {
         /// The tag, such as `v0.1.0`.
         tag: String,
     },
+    /// Builds FFmpeg from the pinned sources into `.ffmpeg/install`.
+    FfmpegBuild,
+    /// Prints the environment that makes the built FFmpeg usable.
+    FfmpegEnv,
     /// Signs one Windows file when a certificate is configured.
     SignWindows {
         /// The file to sign.
@@ -41,6 +45,8 @@ commands:
   check-identity     check that the Flatpak files, authors and Windows metadata match the identity
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
+  ffmpeg build       build FFmpeg from the pinned sources into .ffmpeg/install
+  ffmpeg env         print the environment that makes the built FFmpeg usable
   mutants-full       mutation-test the whole workspace
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
@@ -67,6 +73,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["check-identity"] => Ok(Command::CheckIdentity),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
         ["lint-tokens"] => Ok(Command::LintTokens),
+        ["ffmpeg", "build"] => Ok(Command::FfmpegBuild),
+        ["ffmpeg", "env"] => Ok(Command::FfmpegEnv),
         ["mutants-full"] => Ok(Command::MutantsFull),
         ["package"] => Ok(Command::Package),
         ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
@@ -133,6 +141,14 @@ mod tests {
     #[test]
     fn parses_mutants_full() {
         assert_eq!(parse(&args(&["mutants-full"])), Ok(Command::MutantsFull));
+    }
+
+    #[test]
+    fn cli_parses_ffmpeg_build_and_env() {
+        assert_eq!(parse(&args(&["ffmpeg", "build"])), Ok(Command::FfmpegBuild));
+        assert_eq!(parse(&args(&["ffmpeg", "env"])), Ok(Command::FfmpegEnv));
+        assert!(parse(&args(&["ffmpeg"])).is_err());
+        assert!(parse(&args(&["ffmpeg", "build", "x"])).is_err());
     }
 
     #[test]

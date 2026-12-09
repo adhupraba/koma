@@ -237,7 +237,7 @@ Order inside `build` (any failure stops it with `[FAILED] ffmpeg: <reason>` and 
 7. `config_problems(os, <src>/ffmpeg-9.1/config.h)`, then `link_check` and `link_problem`.
 8. Write `STAMP` and print `[ok] ffmpeg: built FFmpeg 9.1 into .ffmpeg/install`.
 
-- [ ] **Step 1: Write the failing tests** (`FakeSystem`, Linux unless named):
+- [x] **Step 1: Write the failing tests** (`FakeSystem`, Linux unless named):
   `build_is_a_no_op_when_the_stamp_matches` (no commands); `build_reports_every_missing_tool_with_its_hint` (two
   unscripted tools, one `[FAILED]` line naming both, nothing removed or downloaded);
   `build_starts_from_clean_folders` (install present without stamp: the three `[remove]` entries come before the
@@ -248,11 +248,11 @@ Order inside `build` (any failure stops it with `[FAILED] ffmpeg: <reason>` and 
   `a_bad_config_h_fails_without_writing_the_stamp`; `a_missing_runpath_fails_without_writing_the_stamp`;
   `cli_parses_ffmpeg_build_and_env`; `run_dispatches_ffmpeg_build`; `normalize_removes_dot_and_dot_dot`
   (`/a/xtask/..` → `/a`; `C:\a\xtask\..` → `C:\a`; `/a/./b` → `/a/b`).
-- [ ] **Step 2: Run** `cargo test -p xtask ffmpeg::build` — Expected: FAIL.
-- [ ] **Step 3: Implement** the `System` additions, `build`, and the CLI entries; dispatch `FfmpegBuild` in `lib.rs` as
+- [x] **Step 2: Run** `cargo test -p xtask ffmpeg::build` — Expected: FAIL.
+- [x] **Step 3: Implement** the `System` additions, `build`, and the CLI entries; dispatch `FfmpegBuild` in `lib.rs` as
   `tools::HostOs::current().and_then(|os| ffmpeg::build(os, sys, out))`.
-- [ ] **Step 4: Run** `cargo test -p xtask`, then `cargo xtask ci` — Expected: PASS.
-- [ ] **Step 5: Commit** `build(xtask): add cargo xtask ffmpeg build`.
+- [x] **Step 4: Run** `cargo test -p xtask`, then `cargo xtask ci` — Expected: PASS.
+- [x] **Step 5: Commit** `build(xtask): add cargo xtask ffmpeg build`.
 
 ### Task 4: Environment and the gates
 

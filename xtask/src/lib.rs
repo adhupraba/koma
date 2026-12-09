@@ -45,6 +45,10 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::CheckIdentity => identity::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => gates::mutants_full(sys, out),
+        cli::Command::FfmpegBuild => {
+            tools::HostOs::current().and_then(|os| ffmpeg::build(os, sys, out))
+        }
+        cli::Command::FfmpegEnv => Err(anyhow::anyhow!("`ffmpeg env` is not available yet")),
         cli::Command::Package => tools::HostOs::current()
             .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
             .map(|()| true),
@@ -82,6 +86,34 @@ mod tests {
         let mut out = Vec::new();
         let code = run(
             &["package".to_owned()],
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(String::from_utf8(out).unwrap().starts_with("error: "));
+    }
+
+    #[test]
+    fn run_dispatches_ffmpeg_build() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["ffmpeg", "build"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("[FAILED] ffmpeg: cannot read xtask/ffmpeg.toml")
+        );
+    }
+
+    #[test]
+    fn run_reports_that_ffmpeg_env_is_not_available_yet() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["ffmpeg", "env"]),
             &mut FakeSystem::default(),
             &mut out,
         );
