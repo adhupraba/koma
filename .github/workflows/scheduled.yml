@@ -54,5 +54,23 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
         with:
           tool: cargo-mutants@27.1.0
+      # Restore and save are split so a built FFmpeg is cached even when a later gate step fails.
+      - name: Restore the FFmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)
+        with:
+          path: .ffmpeg/install
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
+      - name: Install the FFmpeg build tools (Linux)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm meson ninja-build zlib1g-dev
+      - name: Build FFmpeg
+        run: cargo xtask ffmpeg build
+      - name: Save the FFmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)
+        with:
+          path: .ffmpeg/install
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
       - name: Full mutation run
         run: cargo xtask mutants-full

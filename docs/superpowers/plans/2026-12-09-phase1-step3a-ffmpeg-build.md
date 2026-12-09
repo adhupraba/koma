@@ -367,7 +367,7 @@ fn the_loaded_ffmpeg_is_lgpl() {
   `docs/architecture/overview.md`, `docs/verify-register.md`, `docs/progress.md`, `docs/roadmap.md`; the recipe and pins
   only as CI shows (with tests)
 
-- [ ] **Step 1: Gate job.** In `ci.yml`'s `gate`, after `rust-cache` and before `cargo xtask ci`: restore `.ffmpeg/install`
+- [x] **Step 1: Gate job.** In `ci.yml`'s `gate`, after `rust-cache` and before `cargo xtask ci`: restore `.ffmpeg/install`
   with `actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)` (id `ffmpeg-cache`, key
   `ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}`). Only on a miss, install the tools:
   Linux `sudo apt-get update && sudo apt-get install -y nasm meson ninja-build`; macOS `brew install meson ninja pkgconf`;
@@ -375,7 +375,7 @@ fn the_loaded_ffmpeg_is_lgpl() {
   `C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils`, the rename of
   `C:\msys64\usr\bin\link.exe`, and `pip install meson ninja`. Then always run `cargo xtask ffmpeg build` (a no-op on a
   hit). Raise `timeout-minutes` to 90 for cold builds.
-- [ ] **Step 2: Scheduled mutants job:** the same cache, Linux tools and build step before `cargo xtask mutants-full`.
+- [x] **Step 2: Scheduled mutants job:** the same cache, Linux tools and build step before `cargo xtask mutants-full`.
 - [ ] **Step 3: Docs.** CONTRIBUTING "Development setup": the tools per OS, `cargo xtask ffmpeg build` (the first run
   takes 10 to 30 minutes), `cargo xtask ffmpeg env` for plain `cargo test`, and on Windows the MSYS2 `link.exe` rename
   and `KOMA_MSYS2`. xtask README: the two commands, the `System` additions, the `ffmpeg` module in Public API, and an
