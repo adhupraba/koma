@@ -19,8 +19,8 @@ spec: brainstorm, spec in `docs/superpowers/specs/`, plan in `docs/superpowers/p
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
-Windows and macOS use its software-decode upload meanwhile. If their spike parts change the contract, `koma-ffmpeg`
-and `koma-render` follow. Spike S6 (SMB) comes before step 10.
+Windows and macOS use its software-decode upload meanwhile. If their spike parts change the contract, `koma-ffmpeg`,
+`koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
 None: no open pull requests, no active plan.

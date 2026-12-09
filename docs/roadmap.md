@@ -20,7 +20,7 @@ of S1 wait for the owner's machines. **S4 (2026-12-07):** the Linux part is run 
 **Deferred (owner, 2026-12-09):** the owner has no access to the Windows PC or the MacBook Air for now, so phase 1
 continues on Linux from step 3. The Windows and macOS parts of S1 and S4 still run before ADR-0005 is accepted, before
 the Windows and macOS hardware-decode paths are built and before Windows and macOS multichannel output is settled in
-`koma-audio`.
+`koma-audio`. Phase 1 is not done until they have run (hardware decode on every OS, design doc §5).
 
 | Spike | Question | Go criterion |
 |---|---|---|

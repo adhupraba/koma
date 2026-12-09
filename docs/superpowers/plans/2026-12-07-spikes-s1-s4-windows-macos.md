@@ -19,7 +19,8 @@ The facts below come from reading the sources of the pinned crates and FFmpeg 8.
 1. Read AGENTS.md, [progress](../../progress.md), ADR-0005 (the Linux results and the hand-off contract), ADR-0037,
    ADR-0032, ADR-0033 and the S1 and S4 rows of the roadmap. If phase 1 step 3 has landed, also read the `koma-ffmpeg`
    README: use its pinned FFmpeg version and build in place of §2's where they differ, and check S1 against the
-   hand-off as built.
+   hand-off as built. If step 4 has landed, also read the `koma-audio` README and check S4 against its Windows and
+   macOS output path.
 2. Record the machine for the hardware matrix: OS version and build, CPU, GPU and driver version, each display
    (model, resolution, refresh rate, HDR or EDR), and each audio output device. On Windows this closes V-75.
 3. Install the toolchain from `rust-toolchain.toml` with `rustup`. Fetch the sample listed in
