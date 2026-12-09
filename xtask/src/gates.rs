@@ -2,7 +2,9 @@
 //! ([testing strategy §2](../../docs/testing/strategy.md)).
 
 use crate::exclusions::{self, Exclusion, coverage_regex};
+use crate::ffmpeg::env;
 use crate::system::{System, stdout_of};
+use crate::tools::HostOs;
 use crate::{docs, identity, tokens};
 use anyhow::Context;
 use std::io::Write;
@@ -34,7 +36,15 @@ enum Verdict {
 ///
 /// # Errors
 /// Fails when a tool cannot be started, git fails, or a file cannot be read or written.
-pub fn ci(sys: &mut dyn System, out: &mut dyn Write, base: &str) -> anyhow::Result<bool> {
+pub fn ci(
+    os: HostOs,
+    sys: &mut dyn System,
+    out: &mut dyn Write,
+    base: &str,
+) -> anyhow::Result<bool> {
+    if !prepare(os, sys, out) {
+        return Ok(false);
+    }
     let mut exclusions = Vec::new();
     let gates = [
         ("fmt", Gate::Cargo(strings(&["fmt", "--all", "--check"]))),
@@ -87,10 +97,25 @@ pub fn ci(sys: &mut dyn System, out: &mut dyn Write, base: &str) -> anyhow::Resu
 ///
 /// # Errors
 /// Fails when the exclusion table cannot be loaded or `cargo mutants` cannot be started.
-pub fn mutants_full(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> {
+pub fn mutants_full(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> {
+    if !prepare(os, sys, out) {
+        return Ok(false);
+    }
     let exclusions = exclusions::load(sys)?;
     let verdict = cargo(sys, &mutants_args(None, &exclusions))?;
     Ok(report(out, "mutants", &verdict))
+}
+
+/// Checks the FFmpeg build and gives every child process its environment; says whether the gates may run.
+fn prepare(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> bool {
+    if let Err(reason) = env::ready(sys) {
+        let _ = writeln!(out, "[FAILED] ffmpeg: {reason}");
+        return false;
+    }
+    for (key, value) in env::environment(os, sys) {
+        sys.set_child_env(&key, &value);
+    }
+    true
 }
 
 /// Arguments for `cargo llvm-cov`: 100 % lines and regions of every file not excluded.
@@ -241,6 +266,7 @@ fn strings(args: &[&str]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
+    use crate::ffmpeg::recipe::STAMP;
 
     const TABLE: &str =
         "| Path | Reason | Added |\n|---|---|---|\n| `a.rs` | wiring | 2026-12-03 |\n";
@@ -265,6 +291,7 @@ mod tests {
 
     fn passing_system(diff: &str) -> FakeSystem {
         FakeSystem::default()
+            .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_file(identity::MANIFEST, IDENTITY_MANIFEST)
             .with_file(&format!("{FLATPAK}.yml"), "id: io.example.koma\n")
@@ -286,10 +313,12 @@ mod tests {
     fn ci_runs_gates_in_order() {
         let mut sys = passing_system(RUST_DIFF);
         let mut out = Vec::new();
-        assert!(ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert_eq!(
             sys.commands,
             vec![
+                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
+                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
                 "cargo fmt --all --check",
                 "cargo clippy --workspace --all-targets --locked -- -D warnings",
                 LS_FILES,
@@ -314,7 +343,13 @@ mod tests {
     #[test]
     fn ci_runs_lint_tokens_after_exclusions() {
         let mut out = Vec::new();
-        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        ci(
+            HostOs::Linux,
+            &mut passing_system(RUST_DIFF),
+            &mut out,
+            "HEAD",
+        )
+        .unwrap();
         assert!(output(out).contains("[ok] check-exclusions\n[ok] lint-tokens\n"));
     }
 
@@ -324,28 +359,40 @@ mod tests {
             .with_capture(LS_FILES, "a.rs\nb.slint\n")
             .with_file("b.slint", "w: 4px;");
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with("[FAILED] lint-tokens\n"));
     }
 
     #[test]
     fn lint_tokens_error_is_an_error() {
         let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nunreadable.slint\n");
-        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        let error = ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").unwrap_err();
         assert_eq!(error.to_string(), "cannot read unreadable.slint");
     }
 
     #[test]
     fn ci_runs_check_docs_after_lint_tokens() {
         let mut out = Vec::new();
-        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        ci(
+            HostOs::Linux,
+            &mut passing_system(RUST_DIFF),
+            &mut out,
+            "HEAD",
+        )
+        .unwrap();
         assert!(output(out).contains("[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity"));
     }
 
     #[test]
     fn ci_runs_check_identity_after_check_docs() {
         let mut out = Vec::new();
-        ci(&mut passing_system(RUST_DIFF), &mut out, "HEAD").unwrap();
+        ci(
+            HostOs::Linux,
+            &mut passing_system(RUST_DIFF),
+            &mut out,
+            "HEAD",
+        )
+        .unwrap();
         assert!(output(out).contains("[ok] check-docs\n[ok] check-identity\n[ok] deny"));
     }
 
@@ -354,7 +401,7 @@ mod tests {
         let mut sys = passing_system(RUST_DIFF)
             .with_file(&format!("{FLATPAK}.yml"), "id: io.example.other\n");
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with("[FAILED] check-identity\n"));
         assert!(!sys.commands.contains(&"cargo deny check".to_owned()));
     }
@@ -363,7 +410,7 @@ mod tests {
     fn failing_check_docs_stops_the_gate() {
         let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nx/Cargo.toml\n");
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with("x has no README.md\n[FAILED] check-docs\n"));
     }
 
@@ -375,8 +422,8 @@ mod tests {
             3,
         );
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
-        assert_eq!(sys.commands.len(), 2);
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
+        assert_eq!(sys.commands.len(), 4);
         assert_eq!(output(out), "[ok] fmt (0.0 s)\n[FAILED] clippy\n");
     }
 
@@ -384,15 +431,15 @@ mod tests {
     fn failing_check_stops_the_gate() {
         let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "b.rs\n");
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with("a.rs matches no file\n[FAILED] check-exclusions\n"));
-        assert_eq!(sys.commands.len(), 3);
+        assert_eq!(sys.commands.len(), 5);
     }
 
     #[test]
     fn gate_that_cannot_start_is_an_error() {
         let mut sys = passing_system(RUST_DIFF).with_unstartable("cargo fmt --all --check");
-        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        let error = ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").unwrap_err();
         assert_eq!(error.to_string(), "cannot start `cargo fmt --all --check`");
     }
 
@@ -400,34 +447,34 @@ mod tests {
     fn check_error_stops_the_gate() {
         let mut sys =
             passing_system(RUST_DIFF).with_failed_capture(LS_FILES, "not a git repository");
-        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        let error = ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").unwrap_err();
         assert!(error.to_string().contains("not a git repository"));
     }
 
     #[test]
     fn coverage_that_cannot_start_is_an_error() {
         let mut sys = passing_system(RUST_DIFF).with_unstartable(COVERAGE);
-        assert!(ci(&mut sys, &mut Vec::new(), "HEAD").is_err());
+        assert!(ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").is_err());
     }
 
     #[test]
     fn untracked_listing_failure_is_an_error() {
         let mut sys = passing_system(RUST_DIFF).with_failed_capture(UNTRACKED, "broken index");
-        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        let error = ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").unwrap_err();
         assert!(error.to_string().contains("broken index"));
     }
 
     #[test]
     fn mutants_that_cannot_start_are_an_error() {
         let mut sys = passing_system(RUST_DIFF).with_unstartable(MUTANTS);
-        assert!(ci(&mut sys, &mut Vec::new(), "HEAD").is_err());
+        assert!(ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").is_err());
     }
 
     #[test]
     fn elapsed_time_is_reported_in_seconds() {
         let mut sys = passing_system(RUST_DIFF).with_run("cargo fmt --all --check", true, 90);
         let mut out = Vec::new();
-        ci(&mut sys, &mut out, "HEAD").unwrap();
+        ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap();
         assert!(output(out).starts_with("[ok] fmt (90.0 s)\n"));
     }
 
@@ -462,7 +509,7 @@ mod tests {
     fn mutants_skipped_when_diff_has_no_rust() {
         let mut sys = passing_system("diff --git a/docs/a.md b/docs/a.md\n");
         let mut out = Vec::new();
-        assert!(ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with("[skipped] mutants: no Rust changes\n"));
         assert!(!sys.commands.contains(&MUTANTS.to_owned()));
     }
@@ -472,7 +519,7 @@ mod tests {
         let mut sys =
             passing_system(RUST_DIFF).with_capture(UNTRACKED, "notes.txt\nxtask/src/new.rs\n");
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with(
             "[FAILED] mutants: untracked Rust files: xtask/src/new.rs; stage them (git add) so mutation testing sees them\n"
         ));
@@ -485,14 +532,14 @@ mod tests {
             "git -c core.quotePath=false diff --merge-base origin/main --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/",
             "fatal: bad revision",
         );
-        let error = ci(&mut sys, &mut Vec::new(), "origin/main").unwrap_err();
+        let error = ci(HostOs::Linux, &mut sys, &mut Vec::new(), "origin/main").unwrap_err();
         assert!(error.to_string().contains("origin/main"));
     }
 
     #[test]
     fn unwritable_diff_file_is_an_error() {
         let mut sys = passing_system(RUST_DIFF).with_unwritable(DIFF_PATH);
-        let error = ci(&mut sys, &mut Vec::new(), "HEAD").unwrap_err();
+        let error = ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").unwrap_err();
         assert_eq!(error.to_string(), "cannot write target/xtask/mutants.diff");
     }
 
@@ -500,7 +547,7 @@ mod tests {
     fn missed_mutants_fail_the_gate() {
         let mut sys = passing_system(RUST_DIFF).with_run(MUTANTS, false, 5);
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with("[FAILED] mutants\n"));
     }
 
@@ -508,7 +555,7 @@ mod tests {
     fn mutation_budget_exceeded_fails() {
         let mut sys = passing_system(RUST_DIFF).with_run(MUTANTS, true, 601);
         let mut out = Vec::new();
-        assert!(!ci(&mut sys, &mut out, "HEAD").unwrap());
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
         assert!(output(out).ends_with(
             "[FAILED] mutants: took 601.0 s, over the 600 s budget; split the change\n"
         ));
@@ -523,13 +570,18 @@ mod tests {
     #[test]
     fn mutants_full_has_no_diff_and_no_budget() {
         let mut sys = FakeSystem::default()
+            .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_run("cargo mutants --workspace --exclude a.rs", true, 3 * 3600);
         let mut out = Vec::new();
-        assert!(mutants_full(&mut sys, &mut out).unwrap());
+        assert!(mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
         assert_eq!(
             sys.commands,
-            vec!["cargo mutants --workspace --exclude a.rs"]
+            vec![
+                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
+                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
+                "cargo mutants --workspace --exclude a.rs"
+            ]
         );
         assert_eq!(output(out), "[ok] mutants (10800.0 s)\n");
     }
@@ -537,18 +589,61 @@ mod tests {
     #[test]
     fn mutants_full_that_cannot_start_is_an_error() {
         let mut sys = FakeSystem::default()
+            .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_unstartable("cargo mutants --workspace --exclude a.rs");
-        assert!(mutants_full(&mut sys, &mut Vec::new()).is_err());
+        assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
     }
 
     #[test]
     fn mutants_full_reports_failure() {
         let mut sys = FakeSystem::default()
+            .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_run("cargo mutants --workspace --exclude a.rs", false, 1);
         let mut out = Vec::new();
-        assert!(!mutants_full(&mut sys, &mut out).unwrap());
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
         assert_eq!(output(out), "[FAILED] mutants\n");
+    }
+
+    #[test]
+    fn ci_refuses_a_stale_ffmpeg_build() {
+        let mut sys = passing_system(RUST_DIFF).with_file(STAMP, "stale");
+        let mut out = Vec::new();
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD").unwrap());
+        assert_eq!(
+            output(out),
+            "[FAILED] ffmpeg: not built for the current pins; run cargo xtask ffmpeg build\n"
+        );
+        assert!(sys.commands.is_empty());
+    }
+
+    #[test]
+    fn ci_passes_the_ffmpeg_environment_to_cargo() {
+        let mut sys = passing_system(RUST_DIFF).with_env("LD_LIBRARY_PATH", "/old");
+        ci(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD").unwrap();
+        assert_eq!(
+            sys.commands[..3],
+            [
+                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
+                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib:/old",
+                "cargo fmt --all --check"
+            ]
+        );
+    }
+
+    #[test]
+    fn mutants_full_refuses_a_stale_ffmpeg_build() {
+        let mut sys = FakeSystem::default()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_ffmpeg_build()
+            .with_file(STAMP, "stale");
+        let mut out = Vec::new();
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
+        assert_eq!(
+            output(out),
+            "[FAILED] ffmpeg: not built for the current pins; run cargo xtask ffmpeg build\n"
+        );
+        assert!(sys.commands.is_empty());
     }
 }

@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --locked --quiet --package xtask --"
+
+# Build-time lookup of the FFmpeg that `cargo xtask ffmpeg build` installs. An explicit FFMPEG_DIR in the
+# environment wins. The run-time library path comes from `cargo xtask ffmpeg env`.
+[env]
+FFMPEG_DIR = { value = ".ffmpeg/install", relative = true }

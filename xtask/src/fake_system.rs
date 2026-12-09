@@ -76,6 +76,12 @@ impl FakeSystem {
         self
     }
 
+    /// A system whose FFmpeg build is current: the pin file and a matching stamp exist.
+    pub fn with_ffmpeg_build(self) -> Self {
+        self.with_file(crate::ffmpeg::PINS_PATH, "pins")
+            .with_file(crate::ffmpeg::recipe::STAMP, &crate::ffmpeg::stamp("pins"))
+    }
+
     pub fn with_env(mut self, key: &str, value: &str) -> Self {
         self.env.insert(key.to_owned(), value.to_owned());
         self

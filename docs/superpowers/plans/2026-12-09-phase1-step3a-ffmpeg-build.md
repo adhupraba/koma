@@ -272,20 +272,20 @@ Order inside `build` (any failure stops it with `[FAILED] ffmpeg: <reason>` and 
   - `gates::ci(os: HostOs, sys, out, base)` and `gates::mutants_full(os: HostOs, sys, out)`: `ready` first (failure prints
     `[FAILED] ffmpeg: <reason>` and returns `Ok(false)`), then `set_child_env` for each variable, then the gates as today.
 
-- [ ] **Step 1: Write the failing tests:** `environment_prepends_to_existing_values` (each OS, with and without a
+- [x] **Step 1: Write the failing tests:** `environment_prepends_to_existing_values` (each OS, with and without a
   current value via `FakeSystem::with_env`); `render_quotes_for_posix_and_powershell` (a value holding `'`);
   `ready_needs_a_matching_stamp` (missing, stale, matching); `ci_refuses_a_stale_ffmpeg_build` (no `cargo` command
   runs); `ci_passes_the_ffmpeg_environment_to_cargo` (the `[env]` lines come before `cargo fmt`);
   `mutants_full_refuses_a_stale_ffmpeg_build`; `run_dispatches_ffmpeg_env`. Update the existing `gates` and `lib`
   test helpers so a passing system holds the pin file and a matching stamp.
-- [ ] **Step 2: Run** `cargo test -p xtask` — Expected: FAIL.
-- [ ] **Step 3: Implement** `env.rs` and the gate changes; dispatch `FfmpegEnv` (prints
+- [x] **Step 2: Run** `cargo test -p xtask` — Expected: FAIL.
+- [x] **Step 3: Implement** `env.rs` and the gate changes; dispatch `FfmpegEnv` (prints
   `render(os, &environment(os, sys))`) and pass `HostOs::current()` to `ci` and `mutants_full` in `lib.rs`. In
   `.cargo/config.toml` add `[env]` with `FFMPEG_DIR = { value = ".ffmpeg/install", relative = true }` and a comment (an
   explicit `FFMPEG_DIR` wins; the run-time path comes from `cargo xtask ffmpeg env`).
-- [ ] **Step 4: Run** `cargo test -p xtask` — Expected: PASS. From here on `cargo xtask ci` needs the build: run
+- [x] **Step 4: Run** `cargo test -p xtask` — Expected: PASS. From here on `cargo xtask ci` needs the build: run
   Task 5 Step 1 first, then `cargo xtask ci` — Expected: every gate `[ok]`.
-- [ ] **Step 5: Commit** `build(xtask): give the gates the ffmpeg environment`.
+- [x] **Step 5: Commit** `build(xtask): give the gates the ffmpeg environment`.
 
 ### Task 5: Real build and `koma-ffmpeg`
 
