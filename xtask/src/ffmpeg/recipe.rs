@@ -133,6 +133,46 @@ pub fn dav1d_steps(pins: &Pins, root: &str) -> Vec<Step> {
     ]
 }
 
+/// The versioned dylib dav1d installed (`libdav1d.7.dylib`), not the `libdav1d.dylib` symlink.
+#[must_use]
+pub fn dav1d_dylib_name(lib_listing: &[String]) -> Option<String> {
+    lib_listing
+        .iter()
+        .find(|name| {
+            // `libdav1d.dylib` has no version between the dots, so it does not match.
+            name.strip_prefix("libdav1d.")
+                .and_then(|rest| rest.strip_suffix(".dylib"))
+                .is_some_and(|version| !version.is_empty())
+        })
+        .cloned()
+}
+
+/// The command that gives the installed dylib `name` an `@rpath` install name (macOS only).
+///
+/// Meson's install step rewrites the id of every dylib to its absolute path, which FFmpeg would then record.
+#[must_use]
+pub fn dav1d_install_name_step(root: &str, name: &str) -> Step {
+    step(
+        "install_name_tool",
+        &[
+            "-id".to_owned(),
+            format!("@rpath/{name}"),
+            below(root, &format!("{INSTALL}/lib/{name}")),
+        ],
+    )
+}
+
+/// The commands that drop cargo's cached FFmpeg bindings so the next build regenerates them from the new headers.
+///
+/// A failure is harmless (the package may not be part of the build), so the runner ignores the outcome.
+#[must_use]
+pub fn clean_bindings_steps() -> Vec<Step> {
+    let clean = words(&["clean", "-p", "ffmpeg-sys-next"]);
+    let mut coverage = clean.clone();
+    coverage.extend(words(&["--target-dir", "target/llvm-cov-target"]));
+    vec![step("cargo", &clean), step("cargo", &coverage)]
+}
+
 /// The commands that build and install zlib as a static library (Windows only).
 #[must_use]
 pub fn zlib_steps(pins: &Pins, root: &str) -> Vec<Step> {
@@ -259,7 +299,7 @@ pub fn link_check(os: HostOs, root: &str) -> Option<Step> {
     let lib = |name: &str| below(root, &format!("{INSTALL}/lib/{name}"));
     match os {
         HostOs::Linux => Some(step("readelf", &["-d".to_owned(), lib("libavcodec.so")])),
-        HostOs::MacOs => Some(step("otool", &["-D".to_owned(), lib("libavcodec.dylib")])),
+        HostOs::MacOs => Some(step("otool", &["-L".to_owned(), lib("libavcodec.dylib")])),
         HostOs::Windows => None,
     }
 }
@@ -274,17 +314,32 @@ pub fn link_problem(os: HostOs, output: &str) -> Option<String> {
                 .any(|line| line.contains("RUNPATH") && line.contains("[$ORIGIN]"));
             (!relocatable).then(|| "libavcodec.so has no RUNPATH of $ORIGIN".to_owned())
         }
-        HostOs::MacOs => {
-            let name = output
-                .lines()
-                .map(str::trim)
-                .rfind(|line| !line.is_empty())
-                .unwrap_or("");
-            (!name.starts_with("@rpath/"))
-                .then(|| format!("libavcodec.dylib install name is not @rpath/...: {name}"))
-        }
+        HostOs::MacOs => macos_link_problem(output),
         HostOs::Windows => None,
     }
+}
+
+/// Reads `otool -L`: a header line, the library's own install name, then its dependencies.
+fn macos_link_problem(output: &str) -> Option<String> {
+    let mut names = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .skip(1)
+        .map(|line| line.split(" (").next().unwrap_or(line));
+    let id = names.next().unwrap_or("");
+    if !id.starts_with("@rpath/") {
+        return Some(format!(
+            "libavcodec.dylib install name is not @rpath/...: {id}"
+        ));
+    }
+    names
+        .find(|name| {
+            !(name.starts_with("@rpath/")
+                || name.starts_with("/usr/lib/")
+                || name.starts_with("/System/"))
+        })
+        .map(|name| format!("libavcodec.dylib references {name} by a path that is not @rpath/..."))
 }
 
 /// The programs the build needs on `os` (MSYS2's are checked separately).
@@ -630,6 +685,67 @@ mod tests {
     }
 
     #[test]
+    fn dav1d_dylib_name_is_the_versioned_file_not_the_symlink() {
+        assert_eq!(
+            dav1d_dylib_name(&strings(&[
+                "libdav1d.dylib",
+                "libdav1d.7.dylib",
+                "pkgconfig"
+            ])),
+            Some("libdav1d.7.dylib".to_owned())
+        );
+        assert_eq!(
+            dav1d_dylib_name(&strings(&["libdav1d.7.dylib", "libdav1d.dylib"])),
+            Some("libdav1d.7.dylib".to_owned())
+        );
+        assert_eq!(
+            dav1d_dylib_name(&strings(&["libdav1d.dylib", "libdav1d.a"])),
+            None
+        );
+        assert_eq!(dav1d_dylib_name(&strings(&["libother.7.dylib"])), None);
+        assert_eq!(dav1d_dylib_name(&[]), None);
+    }
+
+    #[test]
+    fn dav1d_install_name_step_sets_an_rpath_id() {
+        assert_eq!(
+            dav1d_install_name_step("/ws", "libdav1d.7.dylib"),
+            Step {
+                program: "install_name_tool".to_owned(),
+                args: strings(&[
+                    "-id",
+                    "@rpath/libdav1d.7.dylib",
+                    "/ws/.ffmpeg/install/lib/libdav1d.7.dylib"
+                ])
+            }
+        );
+    }
+
+    #[test]
+    fn clean_bindings_steps_clean_both_target_folders() {
+        let steps = clean_bindings_steps();
+        assert_eq!(
+            steps,
+            vec![
+                Step {
+                    program: "cargo".to_owned(),
+                    args: strings(&["clean", "-p", "ffmpeg-sys-next"])
+                },
+                Step {
+                    program: "cargo".to_owned(),
+                    args: strings(&[
+                        "clean",
+                        "-p",
+                        "ffmpeg-sys-next",
+                        "--target-dir",
+                        "target/llvm-cov-target"
+                    ])
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn link_check_reads_the_installed_library() {
         assert_eq!(
             link_check(HostOs::Linux, "/ws"),
@@ -642,7 +758,7 @@ mod tests {
             link_check(HostOs::MacOs, "/ws"),
             Some(Step {
                 program: "otool".to_owned(),
-                args: strings(&["-D", "/ws/.ffmpeg/install/lib/libavcodec.dylib"])
+                args: strings(&["-L", "/ws/.ffmpeg/install/lib/libavcodec.dylib"])
             })
         );
         assert_eq!(link_check(HostOs::Windows, r"C:\ws"), None);
@@ -675,6 +791,30 @@ mod tests {
         );
         assert!(link_problem(HostOs::MacOs, "").is_some());
         assert_eq!(link_problem(HostOs::Windows, "anything"), None);
+    }
+
+    #[test]
+    fn link_problem_checks_every_macos_dependency() {
+        let listing = |dependencies: &str| {
+            format!(
+                "/ws/.ffmpeg/install/lib/libavcodec.dylib:\n\t@rpath/libavcodec.62.dylib (compatibility version 62.0.0)\n{dependencies}"
+            )
+        };
+        let good = listing(
+            "\t@rpath/libdav1d.7.dylib (compatibility version 7.0.0)\n\t@rpath/libavutil.60.dylib (compatibility version 60.0.0)\n\t/usr/lib/libz.1.dylib (compatibility version 1.0.0)\n\t/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation (compatibility version 150.0.0)\n",
+        );
+        assert_eq!(link_problem(HostOs::MacOs, &good), None);
+        let bad = listing(
+            "\t/Users/runner/ws/.ffmpeg/install/lib/libdav1d.7.dylib (compatibility version 7.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n",
+        );
+        let problem = link_problem(HostOs::MacOs, &bad).unwrap();
+        assert!(problem.contains("/Users/runner/ws/.ffmpeg/install/lib/libdav1d.7.dylib"));
+        assert!(problem.contains("not @rpath/"));
+        let relative = listing("\tlibdav1d.7.dylib (compatibility version 7.0.0)\n");
+        assert!(link_problem(HostOs::MacOs, &relative).is_some());
+        let system_lookalike =
+            listing("\t/usrlocal/lib/libx.dylib (compatibility version 1.0.0)\n");
+        assert!(link_problem(HostOs::MacOs, &system_lookalike).is_some());
     }
 
     #[test]

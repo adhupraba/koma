@@ -13,7 +13,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 | `check-docs` | In every Markdown file git lists: relative targets of inline links, images and reference definitions name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
 | `check-identity` | The identity in `crates/koma-app/Cargo.toml` (`[package.metadata.packager]`) equals its copies: the Flatpak manifest `id`, desktop file `Name` and `Icon`, metainfo `<id>`, `<name>` and developer `<name>`, `[package.metadata.winresource]` `CompanyName` and `ProductName`, and `authors` (= the publisher); the Flatpak files must exist, named after the identifier ([packaging/flatpak](../packaging/flatpak/README.md)). Validators (`desktop-file-validate`, `appstreamcli`) run in CI, not here |
 | `check-exclusions` | Every row of [coverage-exclusions.md](../docs/testing/coverage-exclusions.md) has a path in backticks, a reason and a date, appears once, and matches a file |
-| `ffmpeg build` | Builds FFmpeg 9.1 (LGPL, with dav1d, and zlib on Windows) from the sources pinned in `xtask/ffmpeg.toml` into `.ffmpeg/install`: checks the tools, downloads and hash-checks the archives, builds, checks `config.h` and the library's run path, then writes a stamp; does nothing when the stamp matches the pin file. `ffmpeg env` prints shell lines (`export` or PowerShell) that set `FFMPEG_DIR` and the run-time library path. `ci` and `mutants-full` refuse (`[FAILED] ffmpeg: ...`) unless the stamp matches the pin file, and give every child process that environment |
+| `ffmpeg build` | Builds FFmpeg 9.1 (LGPL, with dav1d, and zlib on Windows) from the sources pinned in `xtask/ffmpeg.toml` into `.ffmpeg/install`: checks the tools, downloads and hash-checks the archives, builds, checks `config.h` and the library's run path, then writes a stamp; does nothing when the stamp matches the pin file; refuses a workspace path that contains whitespace; on macOS gives libdav1d an `@rpath` install name; after a real build runs `cargo clean -p ffmpeg-sys-next`. `ffmpeg env` prints shell lines (`export` or PowerShell) that set `FFMPEG_DIR` and the run-time library path. `ci` and `mutants-full` refuse (`[FAILED] ffmpeg: ...`) unless the stamp matches the pin file, and give every child process that environment |
 | `package` | Builds and checks the installable packages for this OS |
 | `release-check --tag <tag>` | The tag is `v` plus the workspace version (the error names both) and `HEAD` is an ancestor of `origin/main` (needs a full clone; the release workflow checks out with `fetch-depth: 0`) |
 | `sign-windows <path>` | Signs a file with a PFX certificate and verifies it (called by `cargo-packager` through `signCommand`). Uses `KOMA_SIGNTOOL`, `KOMA_WINDOWS_PFX`, `KOMA_WINDOWS_PFX_PASSWORD`, `KOMA_WINDOWS_TIMESTAMP_URL`; none set (or empty) skips with success, some set fails naming the missing ones. Errors never show the signtool command line, which holds the password. Publicly trusted CA code-signing keys have been hardware-bound since 2023-06-01 (CA/Browser Forum Code Signing Baseline Requirements §6.2.7.4.2, effective 2023-06-01, checked 2026-12-06) and cannot be exported as a PFX; provider-specific branches come later ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)) |
@@ -74,6 +74,17 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   slashes.
 - FFmpeg's MSVC shared build installs its import libraries (`avutil.lib` and the others) into `bin/`, next to the DLLs
   (2026-12-09). The build copies the three it needs to `lib/`, where `ffmpeg-sys-next` looks.
+- FFmpeg's `configure` splits the pkg-config `-I` and `-L` flags at whitespace, and `config.mak` holds the prefix
+  unquoted, so a workspace path with a space cannot build (reproduced 2026-12-09: `dav1d >= 1.0.0 not found using
+  pkg-config`). `ffmpeg build` refuses such a path up front.
+- Meson's install step rewrites the id of every installed dylib to its absolute path (`depfixer.py`, `fix_darwin`,
+  meson 1.10.1, checked 2026-12-10), so libavcodec would record an absolute path for libdav1d. On macOS the build sets
+  `@rpath/libdav1d.<N>.dylib` with `install_name_tool` (on the versioned file, not the `libdav1d.dylib` symlink)
+  before FFmpeg is configured, and the link check (`otool -L`) fails when libavcodec references anything outside
+  `@rpath/`, `/usr/lib/` and `/System/`.
+- `ffmpeg-sys-next` does not rerun its build script when FFmpeg's headers change (`FFMPEG_DIR` stays the same string),
+  so a real build runs `cargo clean -p ffmpeg-sys-next` (also for `target/llvm-cov-target`) and CI keys its cargo
+  cache on `xtask/ffmpeg.toml`.
 - Cold build times on GitHub-hosted runners: Linux x64 4 min 17 s, Windows x64 6 min 56 s, macOS arm64 3 min 46 s.
 
 ## How to test

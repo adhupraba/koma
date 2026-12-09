@@ -20,6 +20,7 @@ pub struct FakeSystem {
     /// Files a command creates when it runs, by command.
     run_writes: BTreeMap<String, (String, String)>,
     windows_root: bool,
+    root: Option<String>,
     uncreatable: BTreeSet<String>,
 }
 
@@ -48,6 +49,12 @@ impl FakeSystem {
     /// Puts the workspace at `C:\ws` instead of `/ws`.
     pub fn with_windows_root(mut self) -> Self {
         self.windows_root = true;
+        self
+    }
+
+    /// Puts the workspace at `root` instead of `/ws`.
+    pub fn with_root(mut self, root: &str) -> Self {
+        self.root = Some(root.to_owned());
         self
     }
 
@@ -226,7 +233,11 @@ impl System for FakeSystem {
     }
 
     fn absolute(&self, path: &str) -> String {
-        let root = if self.windows_root { r"C:\ws" } else { "/ws" };
+        let root = match (&self.root, self.windows_root) {
+            (Some(root), _) => root.as_str(),
+            (None, true) => r"C:\ws",
+            (None, false) => "/ws",
+        };
         crate::system::absolute_path(root, path)
     }
 

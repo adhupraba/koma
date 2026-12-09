@@ -5,9 +5,9 @@
 
 use super::pins::{Archive, PINS_PATH, Pins, parse_pins, stamp};
 use super::recipe::{
-    BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, config_problems, dav1d_steps, ffmpeg_steps,
-    in_dir, link_check, link_problem, msys_path, required_tools, shell, zlib_static_name,
-    zlib_steps,
+    BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, clean_bindings_steps, config_problems,
+    dav1d_dylib_name, dav1d_install_name_step, dav1d_steps, ffmpeg_steps, in_dir, link_check,
+    link_problem, msys_path, required_tools, shell, zlib_static_name, zlib_steps,
 };
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
 use crate::tools::{HostOs, sha256_hex};
@@ -37,6 +37,12 @@ pub fn build(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> anyhow::R
 }
 
 fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
+    let root = sys.absolute("");
+    if root.chars().any(char::is_whitespace) {
+        bail!(
+            "the workspace path {root} contains whitespace; FFmpeg's configure splits pkg-config flags at spaces, so clone Koma to a path without whitespace"
+        );
+    }
     let pins_text = sys
         .read_to_string(PINS_PATH)
         .with_context(|| format!("cannot read {PINS_PATH}"))?;
@@ -45,7 +51,6 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
         return Ok("up to date".to_owned());
     }
     let pins = parse_pins(&pins_text)?;
-    let root = sys.absolute("");
     let msys2_root = sys
         .env_var("KOMA_MSYS2")
         .unwrap_or_else(|| DEFAULT_MSYS2_ROOT.to_owned());
@@ -90,10 +95,17 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
     };
     sys.set_child_env("PKG_CONFIG_PATH", &pkg_config);
     run_steps(sys, &dav1d_steps(&pins, &root))?;
+    if os == HostOs::MacOs {
+        set_dav1d_install_name(sys, &root)?;
+    }
     let jobs = sys.parallelism();
     run_steps(sys, &ffmpeg_steps(os, &pins, &root, jobs, &sh))?;
 
     verify(os, &pins, sys, &root)?;
+    // cargo keeps bindings generated from the old headers; a failure only means the package is not in the build.
+    for step in clean_bindings_steps() {
+        let _ = sys.run(&step.program, &step.args);
+    }
     sys.write(STAMP, &wanted)
         .with_context(|| format!("cannot write {STAMP}"))?;
     let version = pins
@@ -189,6 +201,18 @@ fn run_steps(sys: &mut dyn System, steps: &[Step]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Meson gives dav1d's dylib an absolute install name; FFmpeg would record it, so set an `@rpath` one first.
+fn set_dav1d_install_name(sys: &mut dyn System, root: &str) -> anyhow::Result<()> {
+    let lib = format!("{INSTALL}/lib");
+    let listing = sys
+        .list_dir(&lib)
+        .with_context(|| format!("cannot list {lib}"))?;
+    let Some(name) = dav1d_dylib_name(&listing) else {
+        bail!("dav1d installed no versioned dylib in {lib}");
+    };
+    run_steps(sys, &[dav1d_install_name_step(root, &name)])
+}
+
 /// FFmpeg's configure looks for `z.lib`; zlib installs its static library under another name.
 fn copy_zlib_static_library(sys: &mut dyn System) -> anyhow::Result<()> {
     let lib = format!("{INSTALL}/lib");
@@ -228,7 +252,8 @@ mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
     use crate::ffmpeg::recipe::{
-        Step, dav1d_steps, ffmpeg_steps, link_check, required_tools, shell, zlib_steps,
+        Step, clean_bindings_steps, dav1d_steps, ffmpeg_steps, link_check, required_tools, shell,
+        zlib_steps,
     };
     use crate::tools::sha256_hex;
 
@@ -327,10 +352,13 @@ mod tests {
             }
             HostOs::MacOs => {
                 let check = link_check(os, "/ws").unwrap();
-                sys = sys.with_capture(
-                    &line(&check),
-                    "libavcodec.dylib:\n@rpath/libavcodec.61.dylib\n",
-                );
+                sys = sys
+                    .with_capture(
+                        &line(&check),
+                        "libavcodec.dylib:\n\t@rpath/libavcodec.61.dylib (compatibility version 61.0.0)\n\t@rpath/libdav1d.7.dylib (compatibility version 7.0.0)\n",
+                    )
+                    .with_file(&format!("{INSTALL}/lib/libdav1d.dylib"), "link")
+                    .with_file(&format!("{INSTALL}/lib/libdav1d.7.dylib"), "dylib");
             }
             HostOs::Windows => {
                 sys = sys.with_file(&format!("{INSTALL}/lib/zlibstatic.lib"), "lib");
@@ -535,19 +563,123 @@ mod tests {
         expected.extend(lines(&dav1d_steps(&pins, "/ws")));
         expected.extend(lines(&ffmpeg_steps(HostOs::Linux, &pins, "/ws", 4, &sh)));
         expected.push("readelf -d /ws/.ffmpeg/install/lib/libavcodec.so".to_owned());
+        expected.extend(lines(&clean_bindings_steps()));
         assert_eq!(sys.commands, expected);
         assert_eq!(sys.read_to_string(STAMP).unwrap(), stamp(&pins_text()));
     }
 
     #[test]
-    fn build_checks_the_install_name_on_macos() {
+    fn build_checks_the_install_names_on_macos() {
         let mut sys = complete(HostOs::MacOs);
         let (ok, out) = build_on(HostOs::MacOs, &mut sys);
         assert!(ok, "{out}");
+        let otool = sys.commands.len() - 1 - clean_bindings_steps().len();
         assert_eq!(
-            sys.commands.last().unwrap(),
-            "otool -D /ws/.ffmpeg/install/lib/libavcodec.dylib"
+            sys.commands[otool],
+            "otool -L /ws/.ffmpeg/install/lib/libavcodec.dylib"
         );
+    }
+
+    #[test]
+    fn macos_sets_the_dav1d_install_name_between_dav1d_and_ffmpeg() {
+        let pins = pins();
+        let mut sys = complete(HostOs::MacOs);
+        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        assert!(ok, "{out}");
+        let install = "meson install -C /ws/.ffmpeg/build/dav1d";
+        let rename = "install_name_tool -id @rpath/libdav1d.7.dylib /ws/.ffmpeg/install/lib/libdav1d.7.dylib";
+        let sh = shell(HostOs::MacOs, "");
+        let configure = line(&ffmpeg_steps(HostOs::MacOs, &pins, "/ws", 4, &sh)[0]);
+        let at = |wanted: &str| sys.commands.iter().position(|c| c == wanted).unwrap();
+        assert_eq!(at(rename), at(install) + 1);
+        assert_eq!(at(&configure), at(rename) + 1);
+    }
+
+    #[test]
+    fn only_macos_sets_an_install_name() {
+        for os in [HostOs::Linux, HostOs::Windows] {
+            let mut sys = complete(os);
+            let _ = build_on(os, &mut sys);
+            assert!(
+                !sys.commands
+                    .iter()
+                    .any(|c| c.starts_with("install_name_tool"))
+            );
+        }
+    }
+
+    #[test]
+    fn macos_fails_when_dav1d_installed_no_versioned_dylib() {
+        let mut sys = complete(HostOs::MacOs).with_unreadable(".ffmpeg/install/lib");
+        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        assert!(!ok);
+        assert!(out.starts_with("[FAILED] ffmpeg: cannot list .ffmpeg/install/lib"));
+        let mut sys = with_downloads(tools_ready(HostOs::MacOs, &[]), HostOs::MacOs);
+        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        assert!(!ok);
+        assert_eq!(
+            out,
+            "[FAILED] ffmpeg: dav1d installed no versioned dylib in .ffmpeg/install/lib\n"
+        );
+    }
+
+    #[test]
+    fn macos_rejects_an_absolute_dav1d_reference() {
+        let check = line(&link_check(HostOs::MacOs, "/ws").unwrap());
+        let mut sys = complete(HostOs::MacOs).with_capture(
+            &check,
+            "libavcodec.dylib:\n\t@rpath/libavcodec.61.dylib (compatibility version 61.0.0)\n\t/ws/.ffmpeg/install/lib/libdav1d.7.dylib (compatibility version 7.0.0)\n",
+        );
+        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        assert!(!ok);
+        assert!(out.contains("/ws/.ffmpeg/install/lib/libdav1d.7.dylib"));
+        assert!(sys.read_to_string(STAMP).is_err());
+    }
+
+    #[test]
+    fn a_real_build_cleans_the_cached_bindings_last() {
+        let mut sys = complete(HostOs::Linux);
+        let (ok, _) = build_on(HostOs::Linux, &mut sys);
+        assert!(ok);
+        let n = sys.commands.len();
+        assert_eq!(sys.commands[n - 2], "cargo clean -p ffmpeg-sys-next");
+        assert_eq!(
+            sys.commands[n - 1],
+            "cargo clean -p ffmpeg-sys-next --target-dir target/llvm-cov-target"
+        );
+    }
+
+    #[test]
+    fn a_failing_bindings_clean_does_not_fail_the_build() {
+        let mut sys = complete(HostOs::Linux).with_run("cargo clean -p ffmpeg-sys-next", false, 0);
+        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        assert!(ok, "{out}");
+        assert_eq!(sys.read_to_string(STAMP).unwrap(), stamp(&pins_text()));
+    }
+
+    #[test]
+    fn a_failed_build_does_not_clean_the_bindings() {
+        let bad = format!("{}#define CONFIG_GPL 1\n", config_h(HostOs::Linux));
+        let mut sys =
+            complete(HostOs::Linux).with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &bad);
+        let _ = build_on(HostOs::Linux, &mut sys);
+        assert!(!sys.commands.iter().any(|c| c.starts_with("cargo clean")));
+    }
+
+    #[test]
+    fn a_workspace_path_with_whitespace_is_refused_before_anything_runs() {
+        for root in ["/home/a b/koma", "/home/a\tb/koma", r"C:\Users\A B\koma"] {
+            let mut sys = tools_ready(HostOs::Linux, &[]).with_root(root);
+            let (ok, out) = build_on(HostOs::Linux, &mut sys);
+            assert!(!ok, "{root}");
+            assert_eq!(
+                out,
+                format!(
+                    "[FAILED] ffmpeg: the workspace path {root} contains whitespace; FFmpeg's configure splits pkg-config flags at spaces, so clone Koma to a path without whitespace\n"
+                ),
+            );
+            assert!(sys.commands.is_empty(), "{root}");
+        }
     }
 
     #[test]
@@ -587,6 +719,7 @@ mod tests {
             4,
             &sh,
         )));
+        expected.extend(lines(&clean_bindings_steps()));
         assert_eq!(sys.commands, expected);
         assert_eq!(sys.read_to_string(STAMP).unwrap(), stamp(&pins_text()));
     }
