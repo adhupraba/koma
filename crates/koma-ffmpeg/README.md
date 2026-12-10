@@ -23,3 +23,11 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and `cargo test -p koma-ffmpeg`, or simply
 `cargo xtask ci`. Without the `ffmpeg env` variables the test binary fails to load the libraries (it does not fall
 back to a system FFmpeg of another major version).
+
+The build runs bindgen (through `ffmpeg-sys-next`), which loads libclang, so install it first (sources: the
+[bindgen requirements](https://rust-lang.github.io/rust-bindgen/requirements.html) and the
+[clang-sys README](https://github.com/KyleMayes/clang-sys#environment-variables), checked 2026-12-10):
+- Linux: `sudo apt install libclang-dev`.
+- Windows: LLVM (`winget install LLVM.LLVM`); set `LIBCLANG_PATH` to its `bin` folder if bindgen does not find it.
+- macOS: the Xcode command line tools; clang-sys searches the `xcode-select` toolchain directory. **[Verify]** that
+  they alone suffice (V-84); `brew install llvm` is the documented alternative.

@@ -5,7 +5,7 @@ Where work stands and where to pick up. Read this first; update it in every pull
 Last updated: 2026-12-10
 
 ## Now
-- Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10, except its `koma-ffmpeg` crate (Task 5): pull request #15 added the pin file and the pure recipe, and #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
+- Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10: pull request #15 added the pin file and the pure recipe, #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps, and the `koma-ffmpeg` crate (a run-time version and licence check over `ffmpeg-sys-next`) followed in its own pull request. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
@@ -13,11 +13,9 @@ Last updated: 2026-12-10
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-The `koma-ffmpeg` crate in its own pull request (Task 5 of the
-[step 3a plan](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md): a version and licence check over
-`ffmpeg-sys-next`, on branch `feat/koma-ffmpeg-crate` rebased onto `main`), with the step 3a deferred findings that
-concern it (libclang in CONTRIBUTING and the crate README, the `unsigned_abs` comment). Then step 3b. Phase 1 step 3 ([ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)) also adds the local-file `RandomAccess` as the first module of
-`koma-sources` (spec of step 2). Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 3b: write its plan from the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
+section "Design: 3b" (demuxing and decoding in `koma-ffmpeg`, and the local-file `RandomAccess` as the first module
+of `koma-sources`, spec of step 2; [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
@@ -25,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-None: pull requests #15 and #14 (step 3a without its crate) are merged. The [step 3a plan](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md) stays open for Task 5 (see Next action).
+None: step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b has no plan yet (see Next action).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -37,6 +35,7 @@ Open owner rows of the [verify register](verify-register.md):
 - V-51: Flathub verification if the repository moves to an organisation.
 - V-52: Windows signing provider and Microsoft Artifact Signing eligibility.
 - V-75: record the Windows PC's display in the hardware matrix.
+- V-84: a Mac with only the Xcode command line tools lets bindgen find libclang.
 - Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)):
   deferred by the owner on 2026-12-09 until they have access to the machines again. They come before ADR-0005 is
   accepted, before the Windows and macOS hardware-decode paths are built and before Windows and macOS multichannel
@@ -44,7 +43,6 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Phase 1 step 3a (whole-branch review, 2026-12-10):
-- `koma-ffmpeg` (next pull request): comment or `u32::try_from` for the `unsigned_abs()` on the version constants; name libclang in CONTRIBUTING (Linux `libclang-dev`; Windows LLVM with `LIBCLANG_PATH`; macOS the Xcode command line tools, **[Verify]**) and in the crate README, because `ffmpeg-sys-next` runs bindgen.
 - Add a Windows post-install check that `lib/avcodec.lib` exists (`link_check` is `None` on Windows).
 - A UNC workspace path becomes `\\server\share\...` and `msys_path` cannot convert it; unsupported, could be refused next to the whitespace check.
 - Style and wording: vague "not a small number" pin message; no empty check on `dav1d.options`; `words(&["-S"])` and `step()` against literals; curl hint wording; MSYS2 probes run before `MSYSTEM` is set; `map(String::as_str)` duplication; the separator is inferred from the root; `normalize` drops `..` above the root; dead `Err` channel in `build`; magic command counts in the gates tests; the dev shell is entered on a CI cache hit; `vswhere` without `-products` or `-requires`.
