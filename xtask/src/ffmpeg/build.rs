@@ -103,9 +103,10 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
     run_steps(sys, &ffmpeg_steps(os, &pins, &root, jobs, &sh))?;
 
     verify(os, &pins, sys, &root)?;
-    // cargo keeps bindings generated from the old headers; a failure only means the package is not in the build.
+    // cargo keeps bindings generated from the old headers. The output is captured and dropped: a failure only
+    // means the package is not in the build, and its error message would mislead in the log.
     for step in clean_bindings_steps() {
-        let _ = sys.run(&step.program, &step.args);
+        let _ = sys.capture(&step.program, &step.args);
     }
     sys.write(STAMP, &wanted)
         .with_context(|| format!("cannot write {STAMP}"))?;
@@ -693,7 +694,10 @@ mod tests {
 
     #[test]
     fn a_failing_bindings_clean_does_not_fail_the_build() {
-        let mut sys = complete(HostOs::Linux).with_run("cargo clean -p ffmpeg-sys-next", false, 0);
+        let mut sys = complete(HostOs::Linux).with_failed_capture(
+            "cargo clean -p ffmpeg-sys-next",
+            "error: package ID specification `ffmpeg-sys-next` did not match any packages",
+        );
         let (ok, out) = build_on(HostOs::Linux, &mut sys);
         assert!(ok, "{out}");
         assert_eq!(sys.read_to_string(STAMP).unwrap(), stamp(&pins_text()));
