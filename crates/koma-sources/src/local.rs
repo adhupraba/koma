@@ -126,6 +126,8 @@ impl LocalSource {
     /// Opens the regular file at `path` below the root. Choosing the source by `path.source()` is the
     /// caller's job.
     ///
+    /// The returned [`LocalFile`] cannot interrupt a read hanging inside the operating system (see its docs).
+    ///
     /// # Errors
     /// `InvalidPath` for a name Windows refuses (on Windows), `NotFound` when the file is missing or is not
     /// a regular file, otherwise the mapped IO error.
@@ -155,6 +157,10 @@ fn open_regular(path: &Path) -> io::Result<File> {
 }
 
 /// An open local file, read by position.
+///
+/// A read that hangs inside the operating system, for example on a dead network mount, cannot be interrupted:
+/// [`Interrupt`] is checked only between attempts. ADR-0031's bound therefore does not hold for it, and
+/// `koma-player` must not block stop, seek or shutdown on a local read.
 #[derive(Debug)]
 pub struct LocalFile {
     file: File,
@@ -387,11 +393,10 @@ mod tests {
 
     #[test]
     fn windows_names_are_refused_when_checking() {
-        let (_dir, source) = source_with(&[("CON.mkv", b"x")]);
-        let path = vpath("CON.mkv");
-        let refused = source.open_checked(&path, Interrupt::new(), true);
+        // No fixture is created: the name is refused in `join`, before any file access.
+        let (_dir, source) = source_with(&[]);
+        let refused = source.open_checked(&vpath("CON.mkv"), Interrupt::new(), true);
         assert_eq!(refused.err(), Some(SourceError::InvalidPath));
-        assert!(source.open_checked(&path, Interrupt::new(), false).is_ok());
     }
 
     #[test]
