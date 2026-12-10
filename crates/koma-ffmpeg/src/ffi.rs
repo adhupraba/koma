@@ -11,10 +11,16 @@ use crate::version::Versions;
 #[must_use]
 pub fn compiled_versions() -> Versions {
     Versions {
-        avutil: sys::LIBAVUTIL_VERSION_MAJOR.unsigned_abs(),
-        avcodec: sys::LIBAVCODEC_VERSION_MAJOR.unsigned_abs(),
-        avformat: sys::LIBAVFORMAT_VERSION_MAJOR.unsigned_abs(),
+        avutil: header_major(sys::LIBAVUTIL_VERSION_MAJOR),
+        avcodec: header_major(sys::LIBAVCODEC_VERSION_MAJOR),
+        avformat: header_major(sys::LIBAVFORMAT_VERSION_MAJOR),
     }
+}
+
+/// Converts a `LIB*_VERSION_MAJOR` constant, which bindgen types as `i32`, to `u32`.
+#[allow(clippy::expect_used)] // invariant: FFmpeg's major versions are small positive numbers
+fn header_major(major: i32) -> u32 {
+    u32::try_from(major).expect("invariant: FFmpeg's major version constants are not negative")
 }
 
 /// The major versions of the libraries loaded at run time.
