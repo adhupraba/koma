@@ -595,6 +595,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failing_run_path_check_fails() {
+        let check = line(&run_path_check(HostOs::MacOs, "/ws").unwrap());
+        let mut sys = complete(HostOs::MacOs).with_failed_capture(&check, "no such file");
+        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        assert!(!ok);
+        assert!(
+            out.starts_with(
+                "[FAILED] ffmpeg: `otool -l /ws/.ffmpeg/install/lib/libavcodec.dylib` failed"
+            ),
+            "{out}"
+        );
+        assert!(sys.read_to_string(STAMP).is_err());
+    }
+
+    #[test]
     fn macos_without_a_loader_path_rpath_fails_without_the_stamp() {
         let check = line(&run_path_check(HostOs::MacOs, "/ws").unwrap());
         let mut sys = complete(HostOs::MacOs).with_capture(
