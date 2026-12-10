@@ -12,5 +12,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+koma-core = { path = "../koma-core" }
 ffmpeg-sys-next = { version = "=9.1.1", default-features = false, features = ["avcodec", "avformat"] }
 thiserror = "2.0.21"
+
+[dev-dependencies]
+# The in-memory RandomAccess fake for the tests.
+koma-core = { path = "../koma-core", features = ["fakes"] }

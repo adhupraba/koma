@@ -289,7 +289,7 @@ resolves libdav1d today.
   RandomAccess>, Interrupt)`, fakes `Unsized` (size `None`), `Panicking` (`read_at`, `size` panic), `FailingAfter::new(bytes, limit, error)`
   (at most 4 KiB per read; reads at or past `limit` fail, reads crossing it are cut short).
 
-- [ ] **Tests:** `codes_map_to_errors` (the four codes; `AVERROR(EIO)` → `Ffmpeg { code: -5 }`); `stored_source_errors_win`
+- [x] **Tests:** `codes_map_to_errors` (the four codes; `AVERROR(EIO)` → `Ffmpeg { code: -5 }`); `stored_source_errors_win`
   (`failure(AVERROR_INVALIDDATA, _)`: `Some(TimedOut)` → `Source(TimedOut)`, `Some(Interrupted)` → `Interrupted`, `None` →
   `InvalidData`); `check_passes_non_negative_codes` (0, 5 → `Ok`; −1 → `Err`); `messages_carry_no_user_data` (`Ffmpeg { code:
   AVERROR_EXTERNAL }` → "FFmpeg error -542398533: Generic error in an external library"; `Source(TimedOut)` → "the source
@@ -299,7 +299,7 @@ resolves libdav1d today.
   text → false); `the_log_callback_notices_the_stream_limit` (after `init`: watch, `av_log(null, AV_LOG_ERROR, <the text>,
   256)` → hit; watch, another message → not hit; a message logged on another thread → not hit here);
   `TooManyStreams` in `messages_carry_no_user_data`.
-- [ ] **Implement**; README; progress deferred item "forward FFmpeg's log to `tracing` with redaction (ADR-0028)".
+- [x] **Implement**; README; progress deferred item "forward FFmpeg's log to `tracing` with redaction (ADR-0028)".
   **Commit** `feat(ffmpeg): add init and the error mapping`.
 
 ### Task 7: reading through `RandomAccess` (AVIO)

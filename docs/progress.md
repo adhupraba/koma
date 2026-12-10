@@ -42,6 +42,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 3b, PR 3b-3 (plan, 2026-12-10):
+- Forward FFmpeg's log to `tracing` with redaction (ADR-0028); `koma_ffmpeg::init()` silences it for now and only notices the stream-limit message.
+
 Phase 1 step 3b, PR 3b-1 (whole-branch review, 2026-12-10):
 - Step 4: `koma-player` must not block stop, seek or shutdown on a local open, read or size call; see the [koma-sources README](../crates/koma-sources/README.md).
 

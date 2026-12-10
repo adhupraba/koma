@@ -2,8 +2,11 @@
 
 #[cfg(test)]
 use std::ffi::CStr;
+use std::ffi::c_int;
 
 use ffmpeg_sys_next as sys;
+
+pub(crate) mod log;
 
 use crate::version::Versions;
 
@@ -47,4 +50,16 @@ pub(crate) fn licence() -> String {
     // SAFETY: the function takes no arguments and returns a static NUL-terminated string.
     let text = unsafe { CStr::from_ptr(sys::avcodec_license()) };
     text.to_string_lossy().into_owned()
+}
+
+/// FFmpeg's text for an error code (`av_strerror`), for example "Invalid data found when processing input". It
+/// holds no user data.
+pub(crate) fn error_text(code: c_int) -> String {
+    let mut text = [0_u8; sys::AV_ERROR_MAX_STRING_SIZE];
+    // SAFETY: `text` is writable for the length passed; `av_strerror` writes a NUL-terminated string that fits
+    // (a generic text for an unknown code).
+    unsafe { sys::av_strerror(code, text.as_mut_ptr().cast(), text.len()) };
+    std::ffi::CStr::from_bytes_until_nul(&text)
+        .map(|text| text.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
