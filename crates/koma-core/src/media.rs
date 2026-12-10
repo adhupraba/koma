@@ -162,75 +162,75 @@ pub struct ColourDescription {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ChannelPosition {
-    /// front left.
+    /// Front left speaker.
     FrontLeft,
-    /// front right.
+    /// Front right speaker.
     FrontRight,
-    /// front centre.
+    /// Front centre speaker.
     FrontCentre,
-    /// low frequency.
+    /// Low-frequency effects channel.
     LowFrequency,
-    /// back left.
+    /// Back left speaker.
     BackLeft,
-    /// back right.
+    /// Back right speaker.
     BackRight,
-    /// front left of centre.
+    /// Front speaker between front left and front centre.
     FrontLeftOfCentre,
-    /// front right of centre.
+    /// Front speaker between front right and front centre.
     FrontRightOfCentre,
-    /// back centre.
+    /// Back centre speaker.
     BackCentre,
-    /// side left.
+    /// Side left speaker.
     SideLeft,
-    /// side right.
+    /// Side right speaker.
     SideRight,
-    /// top centre.
+    /// Overhead speaker above the listener.
     TopCentre,
-    /// top front left.
+    /// Raised front left speaker.
     TopFrontLeft,
-    /// top front centre.
+    /// Raised front centre speaker.
     TopFrontCentre,
-    /// top front right.
+    /// Raised front right speaker.
     TopFrontRight,
-    /// top back left.
+    /// Raised back left speaker.
     TopBackLeft,
-    /// top back centre.
+    /// Raised back centre speaker.
     TopBackCentre,
-    /// top back right.
+    /// Raised back right speaker.
     TopBackRight,
-    /// stereo left.
+    /// Left channel of a stereo downmix.
     StereoLeft,
-    /// stereo right.
+    /// Right channel of a stereo downmix.
     StereoRight,
-    /// wide left.
+    /// Wide front left speaker, outside the front left.
     WideLeft,
-    /// wide right.
+    /// Wide front right speaker, outside the front right.
     WideRight,
-    /// surround direct left.
+    /// Left surround speaker that plays direct, unprocessed sound.
     SurroundDirectLeft,
-    /// surround direct right.
+    /// Right surround speaker that plays direct, unprocessed sound.
     SurroundDirectRight,
-    /// low frequency2.
+    /// Second low-frequency effects channel.
     LowFrequency2,
-    /// top side left.
+    /// Raised side left speaker.
     TopSideLeft,
-    /// top side right.
+    /// Raised side right speaker.
     TopSideRight,
-    /// bottom front centre.
+    /// Front centre speaker below ear level.
     BottomFrontCentre,
-    /// bottom front left.
+    /// Front left speaker below ear level.
     BottomFrontLeft,
-    /// bottom front right.
+    /// Front right speaker below ear level.
     BottomFrontRight,
-    /// side surround left.
+    /// Left side surround speaker, 90 degrees to the left.
     SideSurroundLeft,
-    /// side surround right.
+    /// Right side surround speaker, 90 degrees to the right.
     SideSurroundRight,
-    /// top surround left.
+    /// Raised left surround speaker, 110 degrees to the left.
     TopSurroundLeft,
-    /// top surround right.
+    /// Raised right surround speaker, 110 degrees to the right.
     TopSurroundRight,
-    /// unknown.
+    /// A channel whose position is not known.
     Unknown,
 }
 
@@ -238,24 +238,39 @@ pub enum ChannelPosition {
 mod tests {
     use super::*;
 
+    use PixelFormat as F;
+
+    /// Every YUV format: (format, bytes per sample, chroma is halved vertically).
+    const YUV: [(PixelFormat, usize, bool); 9] = [
+        (F::Yuv420p, 1, true),
+        (F::Yuv422p, 1, false),
+        (F::Yuv444p, 1, false),
+        (F::Yuv420p10, 2, true),
+        (F::Yuv422p10, 2, false),
+        (F::Yuv444p10, 2, false),
+        (F::Yuv420p12, 2, true),
+        (F::Yuv422p12, 2, false),
+        (F::Yuv444p12, 2, false),
+    ];
+
     #[test]
     fn bytes_per_sample_follows_bit_depth() {
-        assert_eq!(PixelFormat::Yuv420p.bytes_per_sample(), Some(1));
-        assert_eq!(PixelFormat::Yuv444p.bytes_per_sample(), Some(1));
-        assert_eq!(PixelFormat::Yuv420p10.bytes_per_sample(), Some(2));
-        assert_eq!(PixelFormat::Yuv422p12.bytes_per_sample(), Some(2));
-        assert_eq!(PixelFormat::Other.bytes_per_sample(), None);
+        for (format, bytes, _) in YUV {
+            assert_eq!(format.bytes_per_sample(), Some(bytes), "{format:?}");
+        }
+        assert_eq!(F::Other.bytes_per_sample(), None);
     }
 
     #[test]
     fn plane_rows_follow_the_subsampling() {
-        assert_eq!(PixelFormat::Yuv420p.plane_rows(0, 241), Some(241));
-        assert_eq!(PixelFormat::Yuv420p.plane_rows(1, 241), Some(121));
-        assert_eq!(PixelFormat::Yuv420p10.plane_rows(2, 240), Some(120));
-        assert_eq!(PixelFormat::Yuv422p.plane_rows(1, 241), Some(241));
-        assert_eq!(PixelFormat::Yuv444p12.plane_rows(2, 7), Some(7));
-        assert_eq!(PixelFormat::Yuv420p.plane_rows(3, 240), None);
-        assert_eq!(PixelFormat::Other.plane_rows(0, 240), None);
+        for (format, _, halved) in YUV {
+            let chroma = if halved { 121 } else { 241 };
+            assert_eq!(format.plane_rows(0, 241), Some(241), "{format:?}");
+            assert_eq!(format.plane_rows(1, 241), Some(chroma), "{format:?}");
+            assert_eq!(format.plane_rows(2, 241), Some(chroma), "{format:?}");
+            assert_eq!(format.plane_rows(3, 241), None, "{format:?}");
+        }
+        assert_eq!(F::Other.plane_rows(0, 240), None);
     }
 
     #[test]
