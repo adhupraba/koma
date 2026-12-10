@@ -32,6 +32,28 @@ Spike S4 also used audio files from FFmpeg's test suite (`rsync://fate-suite.ffm
 `dts/`, `eac3/` and `truehd/`), downloaded 2026-12-06 and kept local; their licence is not stated **[Verify]**
 ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)).
 
+## Generated test clips (committed)
+The ten files in `crates/koma-ffmpeg/tests/media/` are synthetic: FFmpeg's `testsrc2` and `sine` sources, plus a
+DSF file written byte by byte by the script. They contain no third-party material and are licensed MIT with the
+repository. The system FFmpeg is used only as a tool to make them; it is never linked or shipped. `generate.sh`
+recreates them (about 551 KB in total) and writes `generated.txt` (the FFmpeg version line and the encoders used).
+
+| File | Content | Size (bytes) | SHA-256 |
+|---|---|---|---|
+| `cover.png` | 64×64 test pattern, the attached picture of the MKV | 2,249 | `537893c5e3619e0c11ff4f13634598c42b2ad27f3469de5b49ebecb41ee9d17c` |
+| `h264-aac.mp4` | 2 s, H.264 320×240 25 fps, BT.709 limited, keyframes every 25 frames; AAC stereo 48 kHz | 66,694 | `81cfa709c806c843848a171e353ed1e199dbbbf6bef44edcafedbb189ea2b3bd` |
+| `h264-aac.ts` | the same streams remuxed to MPEG-TS (non-zero start time) | 80,840 | `6aa3f61c15bbf4fab56617f473ebfed2a98ef88dcccda798abc8a158a95873e6` |
+| `hevc10-features.mkv` | 2 s, HEVC Main 10 with HDR10 tags; AC-3 5.1 and AAC stereo (languages, titles); forced SRT; two chapters; attached PNG | 103,994 | `9a49123b4704b52c0ca31fe7e061c4799b1953d7b8fa306220fbb78e1efd5c5e` |
+| `av1-flac.mkv` | 1 s, AV1 320×240; FLAC stereo (1000 Hz left, 500 Hz right) | 38,430 | `22b74a8d56f191fc2c495a0d051d62b4e835fb8c58d96309c0da99fce5c786ec` |
+| `sine-1000-500-s16le.raw` | the same audio as raw s16le (decoded FLAC must match it exactly) | 192,000 | `9c150cf4a2ab519a8bbeb43bcebd11ad974c96a80099af1576161bf3f4c4c195` |
+| `channels-fr-fl.mov` | 0.1 s PCM stereo, 8 kHz, custom channel order FR+FL | 3,925 | `b140d650b8ca0187ee343e77db09a76d0dfb0409597de40dc3cd834f2b6949d8` |
+| `streams-257.mkv` | 257 subtitle streams (over the 256-stream limit) | 44,699 | `ecddf257e644802bb925f2371048210fce9472fd432406e7d3d140cc09e665ea` |
+| `opus.ogg` | 0.5 s Opus mono 48 kHz | 1,929 | `3a5a4ed16bd5dac7a3cf5bd4f87bbaca51abc73803346ac15937c8132ca5c91b` |
+| `square.dsf` | DSD64 stereo square waves, written by the script itself | 16,476 | `7cb6f89e08e4b99fb9b182c71cb1dd7f2a2fa62922f8f3fb9bf4b29f7b2645b0` |
+
+Encoder output can differ between FFmpeg versions, so the committed files are the reference; regenerate only when a
+test needs a new clip, and update this table in the same commit.
+
 ## Gaps to fill with public samples (owner: "collect public samples")
 HDR10, HLG, Dolby Vision (profiles 5, 7, 8), HDR10+, AV1, VP9, VC-1, MPEG-2, MKV with ASS + embedded
 fonts, PGS, VobSub, DVB subtitles, TrueHD/Atmos, DTS/DTS-HD MA, E-AC-3 (Atmos), FLAC/Opus multichannel,
