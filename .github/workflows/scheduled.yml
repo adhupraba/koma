@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-03)
       - name: Install the pinned toolchain
         run: rustup toolchain install
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-deny@0.19.4
       - name: Check advisories
@@ -54,7 +54,7 @@ jobs:
         with:
           # ffmpeg-sys-next's generated bindings depend on the FFmpeg headers, not on Cargo.lock.
           key: ${{ hashFiles('xtask/ffmpeg.toml') }}
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-mutants@27.1.0
       # Restore and save are split so a built FFmpeg is cached even when a later gate step fails.

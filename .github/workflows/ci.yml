@@ -39,7 +39,7 @@ jobs:
         with:
           # ffmpeg-sys-next's generated bindings depend on the FFmpeg headers, not on Cargo.lock.
           key: ${{ hashFiles('xtask/ffmpeg.toml') }}
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-deny@0.19.4
       # Restore and save are split so a built FFmpeg is cached even when a later gate step fails.
