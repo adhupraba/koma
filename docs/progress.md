@@ -5,7 +5,7 @@ Where work stands and where to pick up. Read this first; update it in every pull
 Last updated: 2026-12-10
 
 ## Now
-- Phase 1 step 3a (the FFmpeg build) is in progress on pull request #14: `cargo xtask ffmpeg build` and `ffmpeg env`, the gate refusing a stale build, and the CI steps. The `koma-ffmpeg` crate moved out of this pull request (its macOS mutation run exceeded the 10-minute budget) and is the next pull request. The whole-branch review fixes (whitespace paths, the macOS dav1d install name, cleaning cached bindings) are in; the cold Windows build under `Enter-VsDevShell` and the macOS `otool -L` check have not run in CI yet.
+- Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10, except its `koma-ffmpeg` crate (Task 5): pull request #15 added the pin file and the pure recipe, and #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
@@ -13,10 +13,10 @@ Last updated: 2026-12-10
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Merge pull request #14 (the FFmpeg build) once its CI is green on all three OSes, in particular the cold Windows
-build and the macOS link check. Then the next pull request is the `koma-ffmpeg` crate (Task 5 of the
+The `koma-ffmpeg` crate in its own pull request (Task 5 of the
 [step 3a plan](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md): a version and licence check over
-`ffmpeg-sys-next`), followed by step 3b. Phase 1 step 3 ([ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)) also adds the local-file `RandomAccess` as the first module of
+`ffmpeg-sys-next`, on branch `feat/koma-ffmpeg-crate` rebased onto `main`), with the step 3a deferred findings that
+concern it (libclang in CONTRIBUTING and the crate README, the `unsigned_abs` comment). Then step 3b. Phase 1 step 3 ([ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)) also adds the local-file `RandomAccess` as the first module of
 `koma-sources` (spec of step 2). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
@@ -25,7 +25,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request #14: the FFmpeg build, [plan for step 3a](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md) Tasks 1 to 4 and Task 6 Steps 1 to 4 are done and the review fixes are applied; Task 6 Step 5 (CI green on all three OSes) is still open. Task 5 (the `koma-ffmpeg` crate with a version check) is the next pull request.
+None: pull requests #15 and #14 (step 3a without its crate) are merged. The [step 3a plan](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md) stays open for Task 5 (see Next action).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

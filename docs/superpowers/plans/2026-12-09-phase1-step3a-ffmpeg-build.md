@@ -389,8 +389,9 @@ fn the_loaded_ffmpeg_is_lgpl() {
   2026-12-09 (threads, zlib and dav1d enabled explicitly under `--disable-autodetect`); the hardware flags stay open
   until step 5. Progress: Now and In flight; roadmap step 3 status "3a done" when merged.
 - [x] **Step 4: Run** `cargo xtask ci` — Expected: every gate `[ok]`. Commit `ci: build ffmpeg in the gate on every os`.
-- [ ] **Step 5: Push the branch, open the pull request, and get `gate` green on Linux, Windows and macOS.** Expect the
+- [x] **Step 5: Push the branch, open the pull request, and get `gate` green on Linux, Windows and macOS.** Expect the
   first cold Windows and macOS builds to need fixes; make each in the recipe or pins with a test (no `revision` bump is
   needed before the first merge; 2026-12-10 note: no longer true, `revision` was raised to 2 on this branch once its CI
   caches existed, see the xtask README's `revision` rule), and record every platform fact learned in the xtask README with its date (AGENTS.md
-  §8). Record each OS's cold build time in the pull request.
+  §8). Record each OS's cold build time in the pull request. (2026-12-10: the macOS mutation run of the whole change took
+  785.9 s against the 600 s budget, so the pin file and recipe merged first as pull request #15 and #14 kept the rest.)

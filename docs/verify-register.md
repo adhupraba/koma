@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-07.
+2026-12-10.
 
 ## Open
 
@@ -82,7 +82,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-45 | LGPL relinking instructions for a signed macOS bundle | [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md) | before the first signed release | Claude | Open |
 | V-46 | Hosted arm64 runners for each OS on public repositories. Labels `ubuntu-24.04-arm` and `windows-11-arm` exist (actions/runner-images README, 2026-12-06); best-effort arm64 packages are built with phase 1 step 11, when FFmpeg is bundled per architecture | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | phase 1 step 11 | Claude | Open |
 | V-47 | Pinning or building Skia from source for releases and offline Flatpak builds | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 packaging | Claude | Open |
-| V-83 | The `otool -l` output format the macOS run-path check reads (`cmd LC_RPATH`, then `path @loader_path (offset N)`), written from memory of Apple's and LLVM's tools and not yet seen in CI | [xtask README](../xtask/README.md#platform-facts-about-the-ffmpeg-build) | the first macOS CI run of pull request #14 | Claude | Open |
 | V-49 | Store channels (the Windows installer is decided: NSIS, owner 2026-12-06) | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md), [ADR-0034](adr/0034-packaging-and-installers.md) | the first public release | Claude | Open |
 | V-51 | Flathub verification if the repository moves to an organisation | [ADR-0023](adr/0023-release-signing-readiness.md) | Flathub submission | Owner | Open |
 | V-52 | Microsoft Artifact Signing eligibility and price; which Windows signing provider to use. Only the PFX path exists in `sign-windows`: since 2023-06-01 publicly trusted code-signing keys live in hardware (CA/Browser Forum Code Signing Baseline Requirements §6.2.7.4.2, effective 2023-06-01, checked 2026-12-06), so a provider adds its own branch to `sign-windows` when chosen | [signing](release/signing.md), [ADR-0034](adr/0034-packaging-and-installers.md), [ADR-0035](adr/0035-windows-signing-provider.md) | at signing time | Owner | Open |
@@ -97,6 +96,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-59 | API access for the phase 4 cloud services | design §5 | phase 4 | Claude | Open |
 | V-60 | Feasibility and terms of AirPlay and Google Cast sending from desktop | design §5 | phase 4 | Claude | Open |
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
+
+## Closed on 2026-12-10
+Closed by the macOS gate of pull request #14.
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-83: the `otool -l` output format the macOS run-path check reads (`cmd LC_RPATH`, then `path @loader_path (offset N)`) | confirmed: `cargo xtask ffmpeg build` on the hosted macOS arm64 runner passed the `otool -L` install-name check and the `otool -l` run-path check on the real libavcodec (run 48539738749, 2026-12-10) | [xtask README](../xtask/README.md#platform-facts-about-the-ffmpeg-build) |
 
 ## Closed on 2026-12-06
 Closed by applying the rulesets on `main` (phase 1 step 1), by the Linux part of spike S1, by the decision after
