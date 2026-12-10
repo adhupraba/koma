@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "crates/koma-app", "crates/koma-core", "crates/koma-ffmpeg"]
+members = ["xtask", "crates/koma-app", "crates/koma-core", "crates/koma-ffmpeg", "crates/koma-sources"]
 # Throwaway spikes stay outside the workspace and the gates (ADR-0022).
 exclude = ["spikes"]
 resolver = "3"

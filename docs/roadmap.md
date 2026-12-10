@@ -39,7 +39,7 @@ Build order (each step is a tested crate before integration):
 2. `koma-core` domain types and traits. **Status (2026-12-07):** the playback-path types are done (media time, source
    paths, the Playable, the `RandomAccess` byte-stream contract; [spec](superpowers/specs/2026-12-07-koma-core-playback-types-design.md), [plan](superpowers/plans/2026-12-07-phase1-step2-koma-core.md)); later steps add
    their own types to `koma-core` test-first.
-3. `koma-ffmpeg` wrapper and the FFmpeg build ([ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)). **Status (2026-12-10):** 3a is done: the
+3. `koma-ffmpeg` wrapper and the FFmpeg build ([ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md), superseding ADR-0032). **Status (2026-12-10):** 3a is done: the
    pinned LGPL FFmpeg build with its gates and CI, and `koma-ffmpeg` with a version check ([spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
    [plan 3a](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md)); 3b (demuxing and decoding, `koma-sources`) is next.
 4. `koma-player` headless (Playable, FSM, clock, scheduler, interrupts and shutdown per [ADR-0031](adr/0031-concurrency-and-lifecycle.md)) with `koma-audio` PCM output.

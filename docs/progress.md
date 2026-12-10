@@ -13,9 +13,9 @@ Last updated: 2026-12-10
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 3b: write its plan from the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
+Phase 1 step 3b: continue its [plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) (PR 3b-1 in flight; next PR 3b-2, which adds `libswresample` to the FFmpeg build per [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md), then PR 3b-3, the AVIO adapter) from the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
 section "Design: 3b" (demuxing and decoding in `koma-ffmpeg`, and the local-file `RandomAccess` as the first module
-of `koma-sources`, spec of step 2; [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)). Until the Windows and macOS parts of S1 and S4 have run
+of `koma-sources`, spec of step 2; ADR-0038, which supersedes ADR-0032). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-None: step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b has no plan yet (see Next action).
+Step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b is planned in nine pull requests; the owner decided on 2026-12-10 to build `libswresample` (DSD decoding; it also restores FFmpeg's Opus decoder, which needs it), to map custom channel layouts and to add a `TooManyStreams` error (spec amended, ADR-0038). PR 3b-1 (`koma-core` picture types, `koma-sources` safe joining and the local file source) is in flight on `feat/step3b-1-core-sources` (pull request #17); its mutants run on the diff: 36 mutants in 12 s on Linux (32 caught, 4 unviable).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -42,6 +42,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 3b, PR 3b-1 (whole-branch review, 2026-12-10):
+- Step 4: `koma-player` must not block stop, seek or shutdown on a local open, read or size call; see the [koma-sources README](../crates/koma-sources/README.md).
+
 Phase 1 step 3a (whole-branch review, 2026-12-10):
 - Add a Windows post-install check that `lib/avcodec.lib` exists (`link_check` is `None` on Windows).
 - A UNC workspace path becomes `\\server\share\...` and `msys_path` cannot convert it; unsupported, could be refused next to the whitespace check.
@@ -52,9 +55,6 @@ Phase 1 step 2, from the [final whole-branch review on PR #11](https://github.co
   only through ADR-0028's `Redacted` wrapper once it exists.
 - The time-base round-trip property draws denominators from 1 000 only; bound the ticks per base to bring back 1/1,
   1/25 and 1/30. Its regression file keeps a seed of the abandoned strategy.
-- Step 3: the Windows local source must join a `VPath` component by component and reject drive prefixes (`C:`),
-  alternate data streams (`a.mkv:s`), device names (`CON`) and components ending in a dot or space; `VPath` accepts
-  them by design.
 - Step 3: check for FFmpeg's `AV_NOPTS_VALUE` before `MediaTime::from_ticks`.
 - Step 10: decide whether `StaleNetworkFileHandle` and `ResourceBusy` map to `SourceError::Unavailable`.
 

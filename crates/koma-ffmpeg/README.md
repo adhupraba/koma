@@ -3,7 +3,7 @@
 Koma's only FFmpeg binding: a thin safe wrapper over `ffmpeg-sys-next` ([ADR-0004](../../docs/adr/0004-own-playback-engine-on-ffmpeg.md), [ADR-0033](../../docs/adr/0033-ffmpeg-raw-bindings.md)).
 
 ## Purpose
-Step 3a links the FFmpeg that `cargo xtask ffmpeg build` installs ([ADR-0032](../../docs/adr/0032-ffmpeg-build-and-shipping.md))
+Step 3a links the FFmpeg that `cargo xtask ffmpeg build` installs ([ADR-0038](../../docs/adr/0038-ffmpeg-build-adds-libswresample.md), superseding ADR-0032)
 and checks at run time that the loaded libraries are the ones Koma was built for. Step 3b adds demuxing and decoding.
 `unsafe` is confined to the `ffi` module ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)).
 

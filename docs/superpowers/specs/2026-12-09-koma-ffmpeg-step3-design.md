@@ -2,7 +2,9 @@
 
 - **Status:** Approved by Claude with the owner's delegation (2026-12-09: "do which is best", on the approaches below)
 - **Roadmap:** [phase 1 step 3](../../roadmap.md#phase-1--core-player-and-library-local--smb)
-- **Related:** [ADR-0002](../../adr/0002-rust-first-ffi-policy.md), [ADR-0004](../../adr/0004-own-playback-engine-on-ffmpeg.md), [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0008](../../adr/0008-testing-and-coverage.md), [ADR-0019](../../adr/0019-workspace-and-crate-boundaries.md), [ADR-0026](../../adr/0026-security-model.md), [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md), [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md), [ADR-0032](../../adr/0032-ffmpeg-build-and-shipping.md), [ADR-0033](../../adr/0033-ffmpeg-raw-bindings.md), [step 2 spec](2026-12-07-koma-core-playback-types-design.md)
+- **Related:** [ADR-0002](../../adr/0002-rust-first-ffi-policy.md), [ADR-0004](../../adr/0004-own-playback-engine-on-ffmpeg.md), [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0008](../../adr/0008-testing-and-coverage.md), [ADR-0019](../../adr/0019-workspace-and-crate-boundaries.md), [ADR-0026](../../adr/0026-security-model.md), [ADR-0030](../../adr/0030-supply-chain-and-release-engineering.md), [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md), [ADR-0032](../../adr/0032-ffmpeg-build-and-shipping.md), [ADR-0033](../../adr/0033-ffmpeg-raw-bindings.md), [step 2 spec](2026-12-07-koma-core-playback-types-design.md), [ADR-0038](../../adr/0038-ffmpeg-build-adds-libswresample.md)
+- **Amended:** 2026-12-10 (owner decisions: libswresample in the build, ADR-0038; custom channel layouts mapped;
+  `TooManyStreams` error)
 
 ## Intent
 Step 4 (`koma-player` headless with `koma-audio` PCM output) needs to open a file, read its streams and decode
@@ -16,7 +18,8 @@ The Windows and macOS parts of spikes S1 and S4 are deferred by the owner (2026-
 ## Goals, non-goals, anti-goals
 - **Goals:**
   - FFmpeg and dav1d built from pinned, checksum-verified sources on Linux, Windows and macOS by one `xtask`
-    command that CI and developers share, cached in CI, with the LGPL-only configuration of ADR-0032.
+    command that CI and developers share, cached in CI, with the LGPL-only configuration of ADR-0032 as superseded
+    by ADR-0038 (amended 2026-12-10, owner decision).
   - `koma-ffmpeg`: demuxing through `RandomAccess` with the stream's `Interrupt`, bounded probe results mapped
     to Koma types, packet reading, keyframe seeking, and software decoding of video and audio into reusable frames,
     with no allocation per packet or frame in Koma's code.
@@ -61,10 +64,14 @@ The owner delegated the choice (2026-12-09, "do which is best").
 - `ffmpeg-sys-next` is pinned to `=9.1.1` (ADR-0033), which supports FFmpeg 9.1.
 - The configure options, common and per OS, and dav1d's meson options.
 
-### Configuration (ADR-0032; flags checked against FFmpeg 9.1's `configure` when written, closing V-43 for this subset)
+### Configuration (ADR-0032 as superseded by ADR-0038; flags checked against FFmpeg 9.1's `configure` when written, closing V-43 for this subset)
 - Shared libraries only (`--enable-shared --disable-static`); no programs, docs, network, protocols, devices,
-  encoders, muxers or filters; libraries built: `avutil`, `avcodec`, `avformat` only (no `avdevice`,
-  `avfilter`, `swscale`, `swresample`). Every decoder, demuxer, parser and bitstream filter stays enabled.
+  encoders, muxers or filters; libraries built: `avutil`, `avcodec`, `avformat` and `swresample` (no
+  `avdevice`, `avfilter`, `swscale`). Every decoder, demuxer, parser and bitstream filter stays enabled.
+  `libswresample` is built because libavcodec needs it: FFmpeg 9.1's DSD, DST and WavPack DSD decoders convert to
+  PCM with it, and its native Opus decoder depends on it (`opus_decoder_deps="swresample"`); Koma's code does not
+  call it. The build check requires `CONFIG_SWRESAMPLE 1` in `config.h` and `CONFIG_OPUS_DECODER 1` in
+  `config_components.h` (amended 2026-12-10, owner decision).
 - `--disable-autodetect`, so a machine's installed libraries never change the build; then explicitly
   `--enable-libdav1d`, `--enable-zlib` (Matroska tracks compressed with zlib, the PNG decoder) and the thread
   library: `--enable-pthreads` on Linux and macOS, `--enable-w32threads` on Windows. In FFmpeg 9.1's `configure` the
@@ -83,7 +90,8 @@ The owner delegated the choice (2026-12-09, "do which is best").
   `$ORIGIN` run paths on Linux, `@rpath` install names with an `@loader_path` run path on macOS, DLLs in one folder
   on Windows. FFmpeg's `configure` evaluates its arguments and its makefiles expand flags twice, so the Linux option
   is passed as `--extra-ldsoflags=-Wl,-rpath,\\\$\$\$\$ORIGIN` (characters as written; a build on 2026-12-09 gave
-  `RUNPATH [$ORIGIN]` on all three libraries, while fewer escapes gave an empty or mangled path).
+  `RUNPATH [$ORIGIN]` on all three libraries, while fewer escapes gave an empty or mangled path; the same flag
+  covers `libswresample`, amended 2026-12-10, owner decision).
 
 ### Command
 - `cargo xtask ffmpeg build` downloads the archives (with `curl`), checks their SHA-256 (the `sha2` crate
@@ -155,7 +163,11 @@ nothing to standard error. Forwarding its messages to `tracing` with redaction i
 ### Demuxer
 - `Demuxer::open(source: Box<dyn RandomAccess>, interrupt: Interrupt) -> Result<Demuxer, FfmpegError>` sets
   `max_streams` to 256 before opening, so FFmpeg itself stops at the ADR-0026 limit, then reads the stream
-  information. More than 1,000 chapters is an error (ADR-0026). `Demuxer` is `Send`, not `Sync`.
+  information. A file with more than 256 streams is `TooManyStreams`: FFmpeg's `avformat_new_stream` refuses the
+  257th stream with an error-level log message ("Number of streams exceeds max_streams parameter"), which a log
+  callback installed by `init()` notices for the opening thread; demuxers then return `AVERROR(ENOMEM)` or drop
+  the stream, and `open` returns `TooManyStreams` either way (amended 2026-12-10, owner decision). More than 1,000
+  chapters is an error (ADR-0026). `Demuxer` is `Send`, not `Sync`.
 - `info() -> &MediaInfo`, built once at open by a pure mapping from plain data that the FFI layer copies out of
   FFmpeg: duration and start time (`AV_NOPTS_VALUE` becomes `None` before `MediaTime::from_ticks`, closing the
   step 2 finding), chapters (start in `MediaTime`, optional title), and per stream: index, kind (video, audio,
@@ -164,8 +176,10 @@ nothing to standard error. Forwarding its messages to `tracing` with redaction i
   and:
   - video: coded width and height, sample aspect ratio, average frame rate, pixel format, colour description
     (matrix, range, primaries, transfer);
-  - audio: sample rate, channel count and channel positions (front left, front right, centre, LFE and so on, with
-    an "unknown" position for unordered layouts).
+  - audio: sample rate, channel count and channel positions (front left, front right, centre, LFE and so on): a
+    native-order layout maps by its channel mask, a custom-order layout maps channel by channel from its channel
+    ids (read as raw integers, like the colour fields), and unordered or ambisonic layouts give "unknown"
+    positions; at most 64 positions are kept (amended 2026-12-10, owner decision).
 - Untrusted strings (titles, language tags) are decoded as lossy UTF-8 and cut at a character boundary: language
   tags at 32 bytes, titles at 1 KiB **[Call]**. Invalid numbers (zero time bases, negative sizes) make the field
   `None` rather than an error, so one bad stream does not make a file unplayable.
@@ -189,7 +203,8 @@ nothing to standard error. Forwarding its messages to `tracing` with redaction i
   - `AudioFrame`: sample format, sample rate, channel count and positions, sample count, plane slices, `pts`.
     A pure `copy_to_f32_interleaved(&self, out: &mut [f32])` converts every sample format FFmpeg's decoders output
     (8-, 16- and 32-bit integer, 32- and 64-bit float, packed or planar) into what `koma-audio` plays, without
-    `libswresample`.
+    calling `libswresample`; DSD arrives already converted to float PCM by FFmpeg's decoders (ADR-0038; amended
+    2026-12-10, owner decision).
 - Where the types live (ADR-0005, ADR-0019): `koma-render` and `koma-audio` must not depend on `koma-ffmpeg`, so
   the value types they will read are added to `koma-core` in this step, test-first: `PixelFormat` (the formats
   `koma-render` will upload, plus `Other`), `ColourDescription` with its matrix, range, primaries and transfer
@@ -211,8 +226,9 @@ nothing to standard error. Forwarding its messages to `tracing` with redaction i
 
 ### Errors
 `FfmpegError` (`thiserror`, non-exhaustive): `Source(SourceError)`, `Interrupted`, `InvalidData`,
-`UnsupportedCodec`, `TooManyChapters`, `VersionMismatch`, `OutOfMemory` and `Ffmpeg { code }` for other
-codes, whose message comes from `av_strerror`. Messages carry no paths, titles or other user data (ADR-0028).
+`UnsupportedCodec`, `TooManyStreams` ("the file has more than 256 streams"; amended 2026-12-10, owner decision),
+`TooManyChapters`, `VersionMismatch`, `OutOfMemory` and `Ffmpeg { code }` for other codes, whose message comes
+from `av_strerror`. Messages carry no paths, titles or other user data (ADR-0028).
 
 ### `koma-sources`: the local source
 - New crate `crates/koma-sources`, `#![forbid(unsafe_code)]`, depending on `koma-core`. Module `local`:
@@ -243,7 +259,10 @@ codes, whose message comes from `av_strerror`. Messages carry no paths, titles o
   seconds long at small sizes, about 1 MiB in total **[Call]**, committed under `crates/koma-ffmpeg/tests/media/`
   with a `.gitignore` exception, and listed in [sample media](../../testing/sample-media.md).
 - Coverage: H.264 8-bit, HEVC Main 10 and AV1 video; AAC, AC-3 and FLAC audio; Matroska with chapters, two
-  audio tracks with language tags and titles, a forced subtitle track and cover art; MP4; MPEG-TS. FLAC lets
+  audio tracks with language tags and titles, a forced subtitle track and cover art; MP4; MPEG-TS.
+  Also a hand-written two-channel DSF file (DSD64, fixed square-wave bit patterns; no FFmpeg command-line tool
+  writes DSD), a 0.1 s PCM QuickTime file with the custom channel order FR+FL, a Matroska file with 257 subtitle
+  streams, and a 0.5 s Opus file (amended 2026-12-10, owner decision). FLAC lets
   audio tests compare decoded samples exactly with the generated sine.
 - The script records the FFmpeg version and encoders it was run with. Encoders are not bit-exact across versions,
   so the committed files are the fixtures; tests assert structure and coarse content (sizes, counts, timestamps,
