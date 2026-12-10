@@ -5,4 +5,4 @@
 
 pub mod local;
 
-pub use local::check_windows_component;
+pub use local::{LocalFile, LocalSource, check_windows_component, read_retrying};

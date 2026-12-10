@@ -2,7 +2,7 @@
 
 Koma's media sources: where media files are read from, behind the `RandomAccess` stream of `koma-core`
 ([ADR-0026, security model](../../docs/adr/0026-security-model.md)). It depends only on `koma-core`. It grows step by step; so far it
-holds the local source's safe path joining.
+holds the local file source and its safe path joining.
 
 ## Public API
 - `check_windows_component(component) -> Result<(), SourceError>` — `Err(InvalidPath)` for a colon, one of
@@ -11,9 +11,19 @@ holds the local source's safe path joining.
   extension, compared case-insensitively. Source: Microsoft "Naming Files, Paths, and Namespaces" (updated
   2025-04-11, checked 2026-12-10).
 
+- `LocalSource::new(root)` and `open(&VPath, Interrupt) -> Result<LocalFile, SourceError>` — a missing file or one that
+  is not a regular file is `NotFound`; on Windows an unsafe name is `InvalidPath`. Choosing the source by
+  `path.source()` is the caller's job.
+- `LocalFile` implements `RandomAccess` with positional reads (`FileExt::read_at` on Unix, `seek_read` on Windows)
+  and reports the current size from the file's metadata.
+- `read_retrying(interrupt, read)` — checks the flag before each attempt, retries the system's `Interrupted`,
+  maps other errors with `SourceError::from`.
+
 ## Invariants
 - Joining a `VPath` appends one component at a time and never leaves the root: `VPath` already excludes `..`,
   `.`, empty components, backslashes and a leading `/`. On Windows each component is also checked.
+- Known limit: a read that hangs inside the operating system (a dead mount) cannot be interrupted, so ADR-0031's
+  bound does not hold for it; `koma-player` must not block stop, seek or shutdown on a local read.
 - Error messages carry no paths or other user data (ADR-0028).
 - No `unsafe`, no panics in non-test code.
 

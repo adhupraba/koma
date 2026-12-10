@@ -13,3 +13,6 @@ workspace = true
 
 [dependencies]
 koma-core = { path = "../koma-core" }
+
+[dev-dependencies]
+tempfile = "3"

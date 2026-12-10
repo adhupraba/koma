@@ -24,7 +24,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-metadata | TMDB, Fanart.tv, MDBList, NFO providers; merge; OpenSubtitles search | no |
 | koma-artwork | fetch/decode/resize/cache, BlurHash, colours | no |
 | koma-net | HTTP, TLS, rate limits, retries, cache, offline mode | no |
-| koma-sources | VFS + protocol clients, RandomAccess | no (a protocol needing FFI requires an ADR) |
+| koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath` ([README](../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
 | koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
 | koma-render | wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
