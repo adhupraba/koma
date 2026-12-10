@@ -218,7 +218,7 @@ jobs:
           pattern: koma-*
           merge-multiple: true
           path: dist
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-cyclonedx@0.5.10
       - name: Create the SBOM and the checksums
