@@ -90,7 +90,7 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   before FFmpeg is configured, and the link check (`otool -L`) fails when libavcodec references anything outside
   `@rpath/`, `/usr/lib/` and `/System/`. A second check reads `otool -l` and fails when libavcodec has no
   `LC_RPATH` of `@loader_path` (the build passes `-Wl,-rpath,@loader_path`); without it the `@rpath/` names would
-  not resolve at run time. The load-command format the check parses is **[Verify]** (V-60) until macOS CI has run it.
+  not resolve at run time. The load-command format the check parses is **[Verify]** (V-83) until macOS CI has run it.
 - `ffmpeg-sys-next` does not rerun its build script when FFmpeg's headers change (`FFMPEG_DIR` stays the same string),
   so a real build runs `cargo clean -p ffmpeg-sys-next` (also for `target/llvm-cov-target`) and CI keys its cargo
   cache on `xtask/ffmpeg.toml`.

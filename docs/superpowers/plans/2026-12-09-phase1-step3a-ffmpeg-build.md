@@ -384,11 +384,13 @@ fn the_loaded_ffmpeg_is_lgpl() {
   macOS arm64 3 min 46 s), `cargo xtask ffmpeg env` for plain `cargo test`, and on Windows the MSYS2 `link.exe` rename
   and `KOMA_MSYS2`. xtask README: the two commands, the `System` additions, the `ffmpeg` module in Public API, and an
   invariant that the gates refuse a stale build. Architecture overview: `koma-ffmpeg` exists (version check only) and
-  how FFmpeg is built. Verify register V-43: the step 3 subset was checked against FFmpeg 9.1's `configure` on
+  how FFmpeg is built. (2026-12-10 note: stale since ruling R14: `koma-ffmpeg` moved to a later pull request, so only
+  how FFmpeg is built applies on this branch.) Verify register V-43: the step 3 subset was checked against FFmpeg 9.1's `configure` on
   2026-12-09 (threads, zlib and dav1d enabled explicitly under `--disable-autodetect`); the hardware flags stay open
   until step 5. Progress: Now and In flight; roadmap step 3 status "3a done" when merged.
 - [x] **Step 4: Run** `cargo xtask ci` — Expected: every gate `[ok]`. Commit `ci: build ffmpeg in the gate on every os`.
 - [ ] **Step 5: Push the branch, open the pull request, and get `gate` green on Linux, Windows and macOS.** Expect the
   first cold Windows and macOS builds to need fixes; make each in the recipe or pins with a test (no `revision` bump is
-  needed before the first merge), and record every platform fact learned in the xtask README with its date (AGENTS.md
+  needed before the first merge; 2026-12-10 note: no longer true, `revision` was raised to 2 on this branch once its CI
+  caches existed, see the xtask README's `revision` rule), and record every platform fact learned in the xtask README with its date (AGENTS.md
   §8). Record each OS's cold build time in the pull request.

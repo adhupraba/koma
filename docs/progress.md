@@ -25,7 +25,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request #14: the FFmpeg build, [plan for step 3a](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md) Tasks 1 to 4 and 6 (done, review fixes applied). Task 5 (the `koma-ffmpeg` crate with a version check) is the next pull request.
+Pull request #14: the FFmpeg build, [plan for step 3a](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md) Tasks 1 to 4 and Task 6 Steps 1 to 4 are done and the review fixes are applied; Task 6 Step 5 (CI green on all three OSes) is still open. Task 5 (the `koma-ffmpeg` crate with a version check) is the next pull request.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -47,7 +47,7 @@ Phase 1 step 3a (whole-branch review, 2026-12-10):
 - `koma-ffmpeg` (next pull request): comment or `u32::try_from` for the `unsigned_abs()` on the version constants; name libclang in CONTRIBUTING (Linux `libclang-dev`; Windows LLVM with `LIBCLANG_PATH`; macOS the Xcode command line tools, **[Verify]**) and in the crate README, because `ffmpeg-sys-next` runs bindgen.
 - Add a Windows post-install check that `lib/avcodec.lib` exists (`link_check` is `None` on Windows).
 - A UNC workspace path becomes `\\server\share\...` and `msys_path` cannot convert it; unsupported, could be refused next to the whitespace check.
-- Style and wording: vague "not a small number" pin message; no empty check on `dav1d.options`; `words(&["-S"])` and `step()` against literals; curl hint wording; MSYS2 probes run before `MSYSTEM` is set; `map(String::as_str)` duplication; `normalize` drops `..` above the root; dead `Err` channel in `build`; magic command counts in the gates tests; the dev shell is entered on a CI cache hit; `vswhere` without `-products` or `-requires`.
+- Style and wording: vague "not a small number" pin message; no empty check on `dav1d.options`; `words(&["-S"])` and `step()` against literals; curl hint wording; MSYS2 probes run before `MSYSTEM` is set; `map(String::as_str)` duplication; the separator is inferred from the root; `normalize` drops `..` above the root; dead `Err` channel in `build`; magic command counts in the gates tests; the dev shell is entered on a CI cache hit; `vswhere` without `-products` or `-requires`.
 
 Phase 1 step 2, from the [final whole-branch review on PR #11](https://github.com/adhupraba/koma/pull/11#issuecomment-7464444586):
 - `Debug` of `VPath`, and of `Segment`, `Chapter`, `Track` and `Playable` through it, prints paths and titles; log them
