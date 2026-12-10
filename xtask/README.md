@@ -60,6 +60,13 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - The coverage regex uses syntax valid both for the `regex` crate and for LLVM's POSIX-style engine, which
   `llvm-cov` applies to `--ignore-filename-regex` (found 2026-12-03: a `(?:` group silently matched nothing).
 
+## The `revision` rule
+Raise `revision` in `xtask/ffmpeg.toml` whenever a change in `xtask/src/ffmpeg/` changes what the build installs. The
+rule holds on pull-request branches as well as on `main`, because their CI caches persist: a cache keyed by the old pin
+hash restores the old install and the changed recipe never runs. (The rule is stated here, not in the pin file, because
+editing that file changes its hash and forces a rebuild.) The pin tests read the revision from the file, so a bump edits
+only `xtask/ffmpeg.toml`.
+
 ## Platform facts about the FFmpeg build
 Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
 - MSYS2's login shell (`bash -l`) runs `/etc/profile`, which resets `PKG_CONFIG_PATH`. The recipe therefore passes it
@@ -81,7 +88,9 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   meson 1.10.1, checked 2026-12-10), so libavcodec would record an absolute path for libdav1d. On macOS the build sets
   `@rpath/libdav1d.<N>.dylib` with `install_name_tool` (on the versioned file, not the `libdav1d.dylib` symlink)
   before FFmpeg is configured, and the link check (`otool -L`) fails when libavcodec references anything outside
-  `@rpath/`, `/usr/lib/` and `/System/`.
+  `@rpath/`, `/usr/lib/` and `/System/`. A second check reads `otool -l` and fails when libavcodec has no
+  `LC_RPATH` of `@loader_path` (the build passes `-Wl,-rpath,@loader_path`); without it the `@rpath/` names would
+  not resolve at run time. The load-command format the check parses is **[Verify]** (V-60) until macOS CI has run it.
 - `ffmpeg-sys-next` does not rerun its build script when FFmpeg's headers change (`FFMPEG_DIR` stays the same string),
   so a real build runs `cargo clean -p ffmpeg-sys-next` (also for `target/llvm-cov-target`) and CI keys its cargo
   cache on `xtask/ffmpeg.toml`.

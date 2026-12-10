@@ -12,7 +12,8 @@ environment) and one orchestrator that runs them through `System`. The gates ref
 and pass its environment to every cargo command. `koma-ffmpeg` starts as a version check over `ffmpeg-sys-next`.
 
 **Tech Stack:** Rust 1.95.0 (edition 2024); `ffmpeg-sys-next` =9.1.1; `thiserror` 2.0.21; FFmpeg 9.1, dav1d 1.5.5, zlib
-1.4; meson, ninja, nasm; MSVC with MSYS2 on Windows; `actions/cache` v6.1.0, `ilammy/msvc-dev-cmd` v1.13.0.
+1.4; meson, ninja, nasm; MSVC with MSYS2 on Windows; `actions/cache` v6.1.0, `ilammy/msvc-dev-cmd` v1.13.0
+(2026-12-10 note: replaced by `Enter-VsDevShell` in the build step only, see ruling R12 in the local ledger and the xtask README's platform facts).
 
 **Spec:** [step 3 design](../specs/2026-12-09-koma-ffmpeg-step3-design.md), sections "Design: 3a"; ADR-0019, ADR-0030,
 ADR-0032, ADR-0033; AGENTS.md §3 and §6.
@@ -40,7 +41,8 @@ ADR-0032, ADR-0033; AGENTS.md §3 and §6.
 2. **A corrupt or truncated archive in `.ffmpeg/downloads`**: it is downloaded again; a second mismatch fails naming the
    file, the expected and the actual hash. Task 3 pins it.
 3. **A workspace path with spaces** (`C:\Users\a b\koma`, `/home/a b/koma`): commands run through `sh -c` or MSYS2
-   `bash` keep it one argument. Task 2 pins it.
+   `bash` keep it one argument (Task 2), but FFmpeg's configure still splits pkg-config flags, so (2026-12-10, review
+   finding I1) `ffmpeg build` refuses such a path up front.
 4. **A machine with a system FFmpeg** (this one has Ubuntu's GPL 8.0.1): tests load the pinned build, never the system
    one. Task 5 pins it (run-time majors equal compiled ones; licence string is LGPL).
 5. **Pins changed while an old build is cached**: `ci` refuses with a clear message instead of linking the old build.
@@ -371,19 +373,21 @@ fn the_loaded_ffmpeg_is_lgpl() {
   with `actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)` (id `ffmpeg-cache`, key
   `ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}`). Only on a miss, install the tools:
   Linux `sudo apt-get update && sudo apt-get install -y nasm meson ninja-build`; macOS `brew install meson ninja pkgconf`;
-  Windows `ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0 (checked 2026-12-09)`, then
+  Windows `ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0 (checked 2026-12-09)` (2026-12-10 note:
+  replaced by `Enter-VsDevShell` in the build step only, ruling R12), then
   `C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils`, the rename of
   `C:\msys64\usr\bin\link.exe`, and `pip install meson ninja`. Then always run `cargo xtask ffmpeg build` (a no-op on a
   hit). Raise `timeout-minutes` to 90 for cold builds.
 - [x] **Step 2: Scheduled mutants job:** the same cache, Linux tools and build step before `cargo xtask mutants-full`.
 - [x] **Step 3: Docs.** CONTRIBUTING "Development setup": the tools per OS, `cargo xtask ffmpeg build` (the first run
-  takes 10 to 30 minutes), `cargo xtask ffmpeg env` for plain `cargo test`, and on Windows the MSYS2 `link.exe` rename
+  takes 10 to 30 minutes; measured cold builds in CI on 2026-12-09: Linux x64 4 min 17 s, Windows x64 6 min 56 s,
+  macOS arm64 3 min 46 s), `cargo xtask ffmpeg env` for plain `cargo test`, and on Windows the MSYS2 `link.exe` rename
   and `KOMA_MSYS2`. xtask README: the two commands, the `System` additions, the `ffmpeg` module in Public API, and an
   invariant that the gates refuse a stale build. Architecture overview: `koma-ffmpeg` exists (version check only) and
   how FFmpeg is built. Verify register V-43: the step 3 subset was checked against FFmpeg 9.1's `configure` on
   2026-12-09 (threads, zlib and dav1d enabled explicitly under `--disable-autodetect`); the hardware flags stay open
   until step 5. Progress: Now and In flight; roadmap step 3 status "3a done" when merged.
-- [ ] **Step 4: Run** `cargo xtask ci` — Expected: every gate `[ok]`. Commit `ci: build ffmpeg in the gate on every os`.
+- [x] **Step 4: Run** `cargo xtask ci` — Expected: every gate `[ok]`. Commit `ci: build ffmpeg in the gate on every os`.
 - [ ] **Step 5: Push the branch, open the pull request, and get `gate` green on Linux, Windows and macOS.** Expect the
   first cold Windows and macOS builds to need fixes; make each in the recipe or pins with a test (no `revision` bump is
   needed before the first merge), and record every platform fact learned in the xtask README with its date (AGENTS.md
