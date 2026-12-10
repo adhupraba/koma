@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b is planned in nine pull requests; the owner decided on 2026-12-10 to build `libswresample` (DSD decoding; it also restores FFmpeg's Opus decoder, which needs it), to map custom channel layouts and to add a `TooManyStreams` error (spec amended, ADR-0038). PR 3b-1 (`koma-core` picture types, `koma-sources` safe joining and the local file source) is in flight on `feat/step3b-1-core-sources`.
+Step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b is planned in nine pull requests; the owner decided on 2026-12-10 to build `libswresample` (DSD decoding; it also restores FFmpeg's Opus decoder, which needs it), to map custom channel layouts and to add a `TooManyStreams` error (spec amended, ADR-0038). PR 3b-1 (`koma-core` picture types, `koma-sources` safe joining and the local file source) is in flight on `feat/step3b-1-core-sources` (pull request #17); its mutants run on the diff: 36 mutants in 12 s on Linux (32 caught, 4 unviable).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
