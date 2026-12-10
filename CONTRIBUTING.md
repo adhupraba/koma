@@ -20,13 +20,19 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   `.github/workflows/ci.yml`).
 - FFmpeg: Koma builds its own LGPL FFmpeg 9.1 and dav1d from pinned sources
   ([ADR-0032](docs/adr/0032-ffmpeg-build-and-shipping.md)), so install the build tools once, then run the build.
-  - Linux: `sudo apt install nasm meson ninja-build zlib1g-dev pkg-config` (plus `curl`, `tar`, `make` and a C compiler).
-  - macOS: the Xcode command line tools (`xcode-select --install`), then `brew install meson ninja pkgconf`.
+  - Linux: `sudo apt install nasm meson ninja-build zlib1g-dev pkg-config libclang-dev` (plus `curl`, `tar`, `make`
+    and a C compiler).
+  - macOS: the Xcode command line tools (`xcode-select --install`; bindgen should find libclang in them, unconfirmed:
+    **[Verify]** V-84; `brew install llvm` is the documented fallback), then `brew install meson ninja pkgconf`.
   - Windows: Visual Studio with the C++ tools and CMake, `pip install meson ninja`, and MSYS2 (default folder
     `C:\msys64`; set `KOMA_MSYS2` to its folder if it is elsewhere) with
     `pacman -S --noconfirm --needed make pkgconf nasm diffutils`. Rename `C:\msys64\usr\bin\link.exe` to
     `link.exe.msys2`, because it hides the MSVC linker. Run the build from a Developer PowerShell for Visual
     Studio, and do not run the gate from Git Bash with an MSVC environment loaded (rustc would pick Git's `link`).
+    `ffmpeg-sys-next` runs bindgen, which needs LLVM's libclang: `winget install LLVM.LLVM`, and set `LIBCLANG_PATH`
+    to its `bin` folder if bindgen does not find it.
+  - libclang is for bindgen, which `ffmpeg-sys-next` runs when `koma-ffmpeg` builds. Sources: the [bindgen requirements](https://rust-lang.github.io/rust-bindgen/requirements.html)
+    and the [clang-sys README](https://github.com/KyleMayes/clang-sys#environment-variables), checked 2026-12-10.
   - Clone Koma to a path without whitespace (not `C:\Users\a b\koma` or `/home/a b/koma`): FFmpeg's `configure`
     splits the pkg-config flags at spaces, so `cargo xtask ffmpeg build` refuses such a path before it downloads anything.
   - `cargo xtask ffmpeg build` downloads the pinned sources, checks their hashes and builds into `.ffmpeg/install`.
