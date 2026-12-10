@@ -719,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn config_problems_name_a_missing_opus_decoder() {
+    fn component_problems_name_a_missing_opus_decoder() {
         for text in ["", "#define CONFIG_OPUS_DECODER 0\n"] {
             let problems = component_problems(text);
             assert_eq!(problems.len(), 1);

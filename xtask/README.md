@@ -41,7 +41,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - The gates refuse a stale FFmpeg build: `ci` and `mutants-full` fail with `[FAILED] ffmpeg: ...` unless
   `.ffmpeg/install/koma-ffmpeg.stamp` holds the SHA-256 of the current `xtask/ffmpeg.toml`, and every child process
   they start gets `FFMPEG_DIR` and the run-time library path from `ffmpeg::env::environment`. The build writes the
-  stamp last, after the `config.h` and run-path checks pass. `.cargo/config.toml` also sets `FFMPEG_DIR` for plain cargo runs.
+  stamp last, after the `config.h`, `config_components.h` (`CONFIG_OPUS_DECODER`) and run-path checks pass. `.cargo/config.toml` also sets `FFMPEG_DIR` for plain cargo runs.
 - On Windows the build runs FFmpeg's `configure` and `make` through the MSYS2 login shell (`KOMA_MSYS2`, default
   `C:\msys64`), and dav1d (meson) and zlib (CMake, static) with the MSVC tools; paths for MSYS2 are converted to
   `/c/...` form.
