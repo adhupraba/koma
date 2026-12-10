@@ -2,6 +2,7 @@
 //! files or the network itself.
 
 use std::ffi::{c_int, c_void};
+use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
 use std::slice;
 
@@ -10,12 +11,10 @@ use koma_core::SourceError;
 
 use crate::FfmpegError;
 use crate::guard::{guarded, non_null};
-use crate::io::IoState;
+use crate::io::{BUFFER_BYTES, IoState};
 use crate::live;
 
-/// The AVIO buffer's size, 64 KiB (a call of the step 3b plan), for `av_malloc`.
-const BUFFER_BYTES: usize = 65_536;
-/// The same size as `avio_alloc_context` takes it.
+/// The AVIO buffer's size ([`BUFFER_BYTES`]) as `avio_alloc_context` takes it.
 const BUFFER_SIZE: c_int = 65_536;
 
 /// An AVIO context that reads through a boxed [`IoState`]. Dropping it frees the context and its buffer, then the
@@ -121,15 +120,19 @@ impl Drop for Buffer {
 /// FFmpeg's read callback.
 unsafe extern "C" fn read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) -> c_int {
     guarded(sys::AVERROR_EXTERNAL, || {
-        // SAFETY: `opaque` is the context's `IoState`, used by nothing else during this call; FFmpeg passes a
-        // buffer writable for `buf_size` bytes.
+        // SAFETY: `opaque` is the context's `IoState`, used by nothing else during this call. FFmpeg passes a
+        // non-null buffer valid for writes of `buf_size` bytes that it may never have written, so it is seen as
+        // `MaybeUninit<u8>`, which any memory is valid for; only initialised bytes are written into it.
         let (state, buf) = unsafe {
             (
                 &mut *opaque.cast::<IoState>(),
-                slice::from_raw_parts_mut(buf, usize::try_from(buf_size).unwrap_or(0)),
+                slice::from_raw_parts_mut(
+                    buf.cast::<MaybeUninit<u8>>(),
+                    usize::try_from(buf_size).unwrap_or(0),
+                ),
             )
         };
-        state.read(buf)
+        state.read_buffered(buf)
     })
 }
 
@@ -169,6 +172,27 @@ mod tests {
     fn avio_size(io: &Io) -> i64 {
         // SAFETY: `io` is live.
         unsafe { sys::avio_size(io.as_ptr()) }
+    }
+
+    #[test]
+    fn buffered_reads_copy_only_what_was_read() {
+        let bytes: Vec<u8> = (0..100_000_u32).map(|i| (i % 251) as u8).collect();
+        let (source, interrupt) = memory(&bytes);
+        let mut state = IoState::new(source, interrupt);
+        let mut out = vec![MaybeUninit::new(7_u8); 70_000];
+        assert_eq!(state.read_buffered(&mut out), 65_536);
+        // SAFETY: every element of `out` was initialised (to 7, then overwritten by the read).
+        let out_bytes: Vec<u8> = out
+            .iter()
+            .map(|byte| unsafe { byte.assume_init() })
+            .collect();
+        assert_eq!(out_bytes[..65_536], bytes[..65_536]);
+        assert!(out_bytes[65_536..].iter().all(|&byte| byte == 7));
+        assert_eq!(state.seek(0, sys::SEEK_END), 100_000);
+        let mut out = [MaybeUninit::new(7_u8); 4];
+        assert_eq!(state.read_buffered(&mut out), sys::AVERROR_EOF);
+        // SAFETY: every element of `out` is initialised (to 7).
+        assert!(out.iter().all(|byte| unsafe { byte.assume_init() } == 7));
     }
 
     #[test]

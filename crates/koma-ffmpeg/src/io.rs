@@ -2,17 +2,23 @@
 //! `ffi::io` stay thin.
 
 use std::ffi::c_int;
+use std::mem::{self, MaybeUninit};
 
 use ffmpeg_sys_next as sys;
 use koma_core::{Interrupt, RandomAccess, SourceError};
 
+/// The AVIO buffer's size, 64 KiB (a call of the step 3b plan), and the most one read callback copies.
+pub(crate) const BUFFER_BYTES: usize = 65_536;
+
 /// A byte source as FFmpeg reads it: the source, its interrupt, the read position and the error the source
-/// last reported, kept for the caller because FFmpeg can turn it into an unrelated code.
+/// last reported, kept for the caller because FFmpeg can turn it into an unrelated code, and a zeroed scratch buffer
+/// that sources read into, because FFmpeg's memory may be uninitialised.
 pub(crate) struct IoState {
     source: Box<dyn RandomAccess>,
     interrupt: Interrupt,
     position: u64,
     error: Option<SourceError>,
+    scratch: Box<[u8]>,
 }
 
 impl IoState {
@@ -24,6 +30,7 @@ impl IoState {
             interrupt,
             position: 0,
             error: None,
+            scratch: vec![0; BUFFER_BYTES].into_boxed_slice(),
         }
     }
 
@@ -53,6 +60,22 @@ impl IoState {
                 sys::AVERROR(sys::EIO)
             }
         }
+    }
+
+    /// [`IoState::read`] into FFmpeg's memory `out`, which may be uninitialised: the source reads into the scratch
+    /// buffer (at most [`BUFFER_BYTES`]) and only the bytes read are copied, so a failed read or the end of the
+    /// stream leaves `out` untouched. FFmpeg relies on that: after `AVERROR_EOF` or an error it keeps using what its
+    /// buffer held, for example to seek back without reading again (`libavformat/aviobuf.c`, `fill_buffer`, FFmpeg 9.1).
+    pub(crate) fn read_buffered(&mut self, out: &mut [MaybeUninit<u8>]) -> c_int {
+        let mut scratch = mem::take(&mut self.scratch);
+        let len = out.len().min(scratch.len());
+        let result = self.read(&mut scratch[..len]);
+        let count = usize::try_from(result).unwrap_or(0);
+        for (to, from) in out.iter_mut().zip(&scratch[..count]) {
+            to.write(*from);
+        }
+        self.scratch = scratch;
+        result
     }
 
     /// FFmpeg's seek callback: `AVSEEK_SIZE` answers the size (`AVERROR(ENOSYS)` if unknown) and keeps the

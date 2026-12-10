@@ -56,7 +56,7 @@ fn notice(level: c_int, fmt: &[u8]) {
 /// FFmpeg's log callback. It runs on the thread that logs.
 unsafe extern "C" fn callback(_avcl: *mut c_void, level: c_int, fmt: *const c_char, _args: VaList) {
     guarded((), || {
-        // SAFETY: FFmpeg passes its format string, a NUL-terminated string literal, or null (checked first).
+        // SAFETY: `fmt` is null (checked first) or a NUL-terminated string valid for the duration of the call.
         let text = (!fmt.is_null()).then(|| unsafe { CStr::from_ptr(fmt) });
         notice(level, text.map_or(b"".as_slice(), CStr::to_bytes));
     });
@@ -77,9 +77,9 @@ mod tests {
 
     /// Logs `fmt` through FFmpeg's `av_log` with one integer argument.
     fn log(level: c_int, fmt: &CStr) {
+        let max_streams: c_int = 256;
         // SAFETY: `fmt` is NUL-terminated and has at most one `%d`, matched by the one `c_int` argument; a null
         // context is allowed.
-        let max_streams: c_int = 256;
         unsafe { sys::av_log(ptr::null_mut(), level, fmt.as_ptr(), max_streams) };
     }
 

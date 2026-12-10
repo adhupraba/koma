@@ -35,7 +35,9 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   position and the error the source last reported. `read` returns the count, `AVERROR_EOF` for `Ok(0)`,
   `AVERROR_EXIT` when the interrupt is triggered or the source returns `Interrupted`, else `AVERROR(EIO)` (both
   errors stored for `take_error`); `seek` answers `AVSEEK_SIZE` with the size (`AVERROR(ENOSYS)` if unknown, position
-  kept) and otherwise moves to `io::new_position` or returns `AVERROR(EINVAL)`. `new_position` ignores
+  kept) and otherwise moves to `io::new_position` or returns `AVERROR(EINVAL)`. `read_buffered`, which the read
+  callback calls, has the source read into a zeroed 64 KiB scratch buffer the state owns (allocated once) and copies
+  only the bytes read into FFmpeg's memory, taken as `MaybeUninit<u8>` because FFmpeg may never have written it. `new_position` ignores
   `AVSEEK_FORCE`, handles `SEEK_SET`, `SEEK_CUR` and `SEEK_END`, and refuses targets below 0 or above `i64::MAX`.
 - `ffi::io::Io`: owns an `AVIOContext` (64 KiB `av_malloc` buffer, read-only, seekable) whose `read` and `seek`
   callbacks are shims around `IoState` under `guard::guarded` (fallback `AVERROR_EXTERNAL`). `as_ptr` gives the
@@ -63,6 +65,10 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - Error messages carry no paths, titles or other user data (ADR-0028).
 - FFmpeg reads only through Koma's `RandomAccess` (the AVIO context); it never opens files or the network itself.
 - The format context drops before the AVIO context, which drops before the boxed `IoState` and its `Interrupt`.
+- The read callback never hands possibly uninitialised FFmpeg memory to safe code as `&mut [u8]`, and leaves FFmpeg's
+  buffer untouched when it returns `AVERROR_EOF` or an error: FFmpeg keeps using what its buffer held, for example to
+  seek back without reading again (`fill_buffer` in `libavformat/aviobuf.c`, FFmpeg 9.1, checked 2026-12-11), so
+  zeroing the buffer before each read would corrupt it.
 - The read callback never returns 0 and never more than FFmpeg's buffer: `Ok(0)` becomes `AVERROR_EOF` and a larger
   count from a misbehaving source is cut to the buffer's length. FFmpeg 9.1's `avio_read` loops forever on its
   direct path (reads larger than the buffer) when the callback returns 0, and trusts the count it gets

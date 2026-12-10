@@ -236,15 +236,15 @@ enabled features plus avutil (its `build.rs` `link_to_libraries`) and Koma leave
 sits in `bin`, which `ffmpeg env` already puts on `PATH`. The linker resolves libavcodec's new `NEEDED` entry the way it
 resolves libdav1d today.
 
-- [ ] **Tests:** `config_problems_name_a_missing_swresample` (`CONFIG_SWRESAMPLE 0` in `config.h` → one problem naming
+- [x] **Tests:** `config_problems_name_a_missing_swresample` (`CONFIG_SWRESAMPLE 0` in `config.h` → one problem naming
   it); `config_problems_name_a_missing_opus_decoder` (`CONFIG_OPUS_DECODER` absent from `config_components.h` → one
   problem); an unreadable `config_components.h` is a build error; the `good(os)` and `config_h(os)` fixtures gain
   `CONFIG_SWRESAMPLE 1`, and a `config_components_h()` fixture holds `CONFIG_OPUS_DECODER 1`.
-- [ ] **Implement:** add `("CONFIG_SWRESAMPLE", "libswresample")` to the `config.h` required list, and check
+- [x] **Implement:** add `("CONFIG_SWRESAMPLE", "libswresample")` to the `config.h` required list, and check
   `("CONFIG_OPUS_DECODER", "the Opus decoder")` in `config_components.h`, which the build reads next to `config.h`
   (FFmpeg writes every component define there; `config.h` has none, checked 2026-12-10, pre-flight R7). Run `cargo xtask ffmpeg build`: `.ffmpeg/install/lib` holds libswresample, `readelf -d libavcodec.so`
   lists it as `NEEDED`, `config_components.h` has `CONFIG_OPUS_DECODER 1`, and `cargo test -p koma-ffmpeg` passes.
-- [ ] **Commit** `build(ffmpeg): add libswresample for dsd and opus`; PR 3b-2 (the gate rebuilds FFmpeg on all three OSes).
+- [x] **Commit** `build(ffmpeg): add libswresample for dsd and opus`; PR 3b-2 (the gate rebuilds FFmpeg on all three OSes).
 
 ## PR 3b-3: clips, errors and the AVIO adapter (`feat/step3b-3-ffmpeg-io`)
 
@@ -252,9 +252,9 @@ resolves libdav1d today.
 **Files:** Create `crates/koma-ffmpeg/tests/media/{generate.sh,generated.txt}` and the ten files. Modify `.gitignore`
 (`!/crates/koma-ffmpeg/tests/media/*` after the media patterns), `docs/testing/sample-media.md`, `CONTRIBUTING.md`.
 
-- [ ] Write and run `generate.sh`; check "Test media" with `ffprobe` (format, streams, chapters, packets); fix this plan
+- [x] Write and run `generate.sh`; check "Test media" with `ffprobe` (format, streams, chapters, packets); fix this plan
   where the files differ. Under 1 MiB in total.
-- [ ] sample-media.md "Generated test clips (committed)": file, content, size, SHA-256; synthetic, MIT with the repository,
+- [x] sample-media.md "Generated test clips (committed)": file, content, size, SHA-256; synthetic, MIT with the repository,
   FFmpeg used only as a tool. CONTRIBUTING: regenerating needs those encoders. **Commit** `test(ffmpeg): add generated test clips`.
 
 ### Task 6: `init`, errors and guards
