@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod docs;
 pub mod exclusions;
+pub mod ffmpeg;
 pub mod gates;
 pub mod identity;
 pub mod package;

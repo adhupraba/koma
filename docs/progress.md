@@ -2,7 +2,7 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 ## Now
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
@@ -12,9 +12,10 @@ Last updated: 2026-12-09
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 3 (`koma-ffmpeg` and the FFmpeg build, [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)) starts with a
-spec: brainstorm, spec in `docs/superpowers/specs/`, plan in `docs/superpowers/plans/`, test-driven implementation,
-`cargo xtask ci`, a short-lived pull request. It also adds the local-file `RandomAccess` as the first module of
+Phase 1 step 3a, the FFmpeg build ([spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
+[plan](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md), [ADR-0032](adr/0032-ffmpeg-build-and-shipping.md)):
+merge the pin file and recipe, then pull request #14 (the build command, the gates and CI), then the `koma-ffmpeg`
+crate (Task 5) in its own pull request, followed by step 3b. Phase 1 step 3 also adds the local-file `RandomAccess` as the first module of
 `koma-sources` (spec of step 2). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
@@ -23,7 +24,10 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-None: no open pull requests, no active plan.
+The [step 3a plan](superpowers/plans/2026-12-09-phase1-step3a-ffmpeg-build.md) is split over pull requests, because the
+macOS mutation run of the whole change exceeded the 600 s budget: this one adds the pin file and the pure recipe
+(`xtask/ffmpeg.toml`, `xtask/src/ffmpeg/{pins,recipe}.rs`); pull request #14 then adds the build command, the gates
+and CI.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
