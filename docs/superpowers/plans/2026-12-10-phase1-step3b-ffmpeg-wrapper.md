@@ -340,11 +340,11 @@ resolves libdav1d today.
 `bounded_text(bytes: &[u8], max: usize) -> String` (lossy UTF-8 of at most `max + 4` bytes, cut at the last character
 boundary ≤ `max`).
 
-- [ ] **Tests:** `media_time_converts_ticks` (90,000 at 1/90000 → 1 s; −21 at 1/1000 → −21 ms; 1,458,667 µs →
+- [x] **Tests:** `media_time_converts_ticks` (90,000 at 1/90000 → 1 s; −21 at 1/1000 → −21 ms; 1,458,667 µs →
   1,458,667,000 ns); `media_time_treats_nopts_as_none` (`AV_NOPTS_VALUE`; no base; `i64::MAX` at 1/1);
   `durations_must_be_positive` (40 at 1/1000 → 40 ms; 0, −5, NOPTS → `None`); `text_is_cut_at_a_character` (`b"eng"`;
   "ä"×20 at 32 → 16 "ä", at 31 → 15; 2,000 `x` at 1024 → 1,024; `b"a\xffb"` → "a\u{FFFD}b"; empty → "").
-- [ ] **Implement** (`expect` naming Task 10). **Commit** `feat(ffmpeg): add time and text conversions`.
+- [x] **Implement** (`expect` naming Task 10). **Commit** `feat(ffmpeg): add time and text conversions`.
 
 ### Task 9: FFmpeg value tables
 **Files:** Create `src/formats.rs`. Modify `src/lib.rs`, README, progress.md.

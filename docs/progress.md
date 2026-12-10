@@ -58,7 +58,6 @@ Phase 1 step 2, from the [final whole-branch review on PR #11](https://github.co
   only through ADR-0028's `Redacted` wrapper once it exists.
 - The time-base round-trip property draws denominators from 1 000 only; bound the ticks per base to bring back 1/1,
   1/25 and 1/30. Its regression file keeps a seed of the abandoned strategy.
-- Step 3: check for FFmpeg's `AV_NOPTS_VALUE` before `MediaTime::from_ticks`.
 - Step 10: decide whether `StaleNetworkFileHandle` and `ResourceBusy` map to `SourceError::Unavailable`.
 
 Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057), the others from the plan's per-task reviews:

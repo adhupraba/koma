@@ -13,6 +13,8 @@ mod live;
 mod log;
 #[cfg(test)]
 mod test_media;
+mod text;
+mod time;
 mod version;
 
 pub use error::FfmpegError;
