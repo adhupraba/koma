@@ -12,14 +12,12 @@ thread_local! {
 }
 
 /// Records that an owner was built.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 7"))]
 pub(crate) fn opened() {
     #[cfg(test)]
     LIVE.with(|live| live.set(live.get() + 1));
 }
 
 /// Records that an owner was dropped.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 7"))]
 pub(crate) fn closed() {
     #[cfg(test)]
     LIVE.with(|live| live.set(live.get() - 1));

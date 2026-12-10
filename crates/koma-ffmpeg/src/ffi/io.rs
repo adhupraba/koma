@@ -1,0 +1,229 @@
+//! FFmpeg's AVIO context over an [`IoState`]: FFmpeg reads and seeks through Koma's `RandomAccess`, never touching
+//! files or the network itself.
+
+use std::ffi::{c_int, c_void};
+use std::ptr::{self, NonNull};
+use std::slice;
+
+use ffmpeg_sys_next as sys;
+use koma_core::SourceError;
+
+use crate::FfmpegError;
+use crate::guard::{guarded, non_null};
+use crate::io::IoState;
+use crate::live;
+
+/// The AVIO buffer's size, 64 KiB (a call of the step 3b plan), for `av_malloc`.
+const BUFFER_BYTES: usize = 65_536;
+/// The same size as `avio_alloc_context` takes it.
+const BUFFER_SIZE: c_int = 65_536;
+
+/// An AVIO context that reads through a boxed [`IoState`]. Dropping it frees the context and its buffer, then the
+/// state (with its source and interrupt). Whatever uses the context (a format context) must drop first.
+pub(crate) struct Io {
+    ctx: NonNull<sys::AVIOContext>,
+    state: NonNull<IoState>,
+}
+
+impl Io {
+    /// A read-only, seekable context over `state` with a 64 KiB buffer.
+    ///
+    /// # Errors
+    /// [`FfmpegError::OutOfMemory`] when an allocation fails.
+    pub(crate) fn new(state: IoState) -> Result<Io, FfmpegError> {
+        // SAFETY: `av_malloc` takes a size and returns memory or null.
+        non_null(unsafe { sys::av_malloc(BUFFER_BYTES) })
+            .map(Buffer::new)
+            .and_then(|mut buffer| {
+                // SAFETY: `buffer` holds `BUFFER_SIZE` bytes from `av_malloc`; the callbacks have the signatures
+                // FFmpeg declares and never unwind; the opaque pointer is set below, before any call can use it.
+                let ctx = unsafe {
+                    sys::avio_alloc_context(
+                        buffer.0.cast(),
+                        BUFFER_SIZE,
+                        0,
+                        ptr::null_mut(),
+                        Some(read),
+                        None,
+                        Some(seek),
+                    )
+                };
+                non_null(ctx).map(|ctx| {
+                    // The context owns the buffer now.
+                    buffer.0 = ptr::null_mut();
+                    let state = NonNull::from(Box::leak(Box::new(state)));
+                    // SAFETY: `ctx` was just allocated and nothing else holds it.
+                    unsafe { (*ctx.as_ptr()).opaque = state.as_ptr().cast() };
+                    live::opened();
+                    Io { ctx, state }
+                })
+            })
+    }
+
+    /// The context, for `avformat_open_input` (as `pb`) and the `avio_*` calls.
+    pub(crate) fn as_ptr(&self) -> *mut sys::AVIOContext {
+        self.ctx.as_ptr()
+    }
+
+    /// The error the source last reported, once.
+    pub(crate) fn take_error(&mut self) -> Option<SourceError> {
+        // SAFETY: `state` came from `Box::leak` and lives until `drop`; FFmpeg uses it only inside calls on this
+        // context, which cannot run while `&mut self` is held on this thread (`Io` is not `Sync`).
+        unsafe { self.state.as_mut() }.take_error()
+    }
+
+    /// Drops the stored error and clears the context's sticky `error` and `eof_reached`, so reads can resume (for
+    /// example after an interrupt was cleared).
+    pub(crate) fn clear_error(&mut self) {
+        self.take_error();
+        // SAFETY: `ctx` is the live context this owner holds; `&mut self` means no FFmpeg call is using it.
+        unsafe {
+            (*self.ctx.as_ptr()).error = 0;
+            (*self.ctx.as_ptr()).eof_reached = 0;
+        }
+    }
+}
+
+impl Drop for Io {
+    fn drop(&mut self) {
+        let mut ctx = self.ctx.as_ptr();
+        // SAFETY: `ctx` is the live context this owner holds and nothing uses it any more; its buffer (possibly
+        // replaced by FFmpeg) is freed and nulled first, then the context; `state` came from `Box::leak` and the
+        // context that pointed to it is gone.
+        unsafe {
+            sys::av_freep(ptr::addr_of_mut!((*ctx).buffer).cast());
+            sys::avio_context_free(&raw mut ctx);
+            drop(Box::from_raw(self.state.as_ptr()));
+        }
+        live::closed();
+    }
+}
+
+/// Memory from `av_malloc`, freed when dropped unless it was handed to an AVIO context.
+struct Buffer(*mut c_void);
+
+impl Buffer {
+    /// Owns `memory`.
+    fn new(memory: NonNull<c_void>) -> Buffer {
+        live::opened();
+        Buffer(memory.as_ptr())
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        // SAFETY: the pointer is `av_malloc` memory this owner holds, or null once the AVIO context owns it (a no-op).
+        unsafe { sys::av_freep(ptr::addr_of_mut!(self.0).cast()) };
+        live::closed();
+    }
+}
+
+/// FFmpeg's read callback.
+unsafe extern "C" fn read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) -> c_int {
+    guarded(sys::AVERROR_EXTERNAL, || {
+        // SAFETY: `opaque` is the context's `IoState`, used by nothing else during this call; FFmpeg passes a
+        // buffer writable for `buf_size` bytes.
+        let (state, buf) = unsafe {
+            (
+                &mut *opaque.cast::<IoState>(),
+                slice::from_raw_parts_mut(buf, usize::try_from(buf_size).unwrap_or(0)),
+            )
+        };
+        state.read(buf)
+    })
+}
+
+/// FFmpeg's seek callback.
+unsafe extern "C" fn seek(opaque: *mut c_void, offset: i64, whence: c_int) -> i64 {
+    guarded(i64::from(sys::AVERROR_EXTERNAL), || {
+        // SAFETY: `opaque` is the context's `IoState`, used by nothing else during this call.
+        let state = unsafe { &mut *opaque.cast::<IoState>() };
+        state.seek(offset, whence)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use koma_core::{Interrupt, RandomAccess};
+
+    use super::*;
+    use crate::test_media::{Panicking, memory};
+
+    fn io(source: Box<dyn RandomAccess>, interrupt: Interrupt) -> Io {
+        Io::new(IoState::new(source, interrupt)).unwrap()
+    }
+
+    /// `avio_read` into `buf`.
+    fn avio_read(io: &Io, buf: &mut [u8]) -> c_int {
+        let size = c_int::try_from(buf.len()).unwrap();
+        // SAFETY: `io` is live and `buf` is writable for `size` bytes.
+        unsafe { sys::avio_read(io.as_ptr(), buf.as_mut_ptr(), size) }
+    }
+
+    /// `avio_seek` and `avio_size`.
+    fn avio_seek(io: &Io, offset: i64, whence: c_int) -> i64 {
+        // SAFETY: `io` is live.
+        unsafe { sys::avio_seek(io.as_ptr(), offset, whence) }
+    }
+
+    fn avio_size(io: &Io) -> i64 {
+        // SAFETY: `io` is live.
+        unsafe { sys::avio_size(io.as_ptr()) }
+    }
+
+    #[test]
+    fn avio_reads_through_the_source() {
+        let bytes: Vec<u8> = (0..100_000_u32).map(|i| (i * 7 % 251) as u8).collect();
+        let (source, interrupt) = memory(&bytes);
+        let mut io = io(source, interrupt);
+        assert_eq!(avio_size(&io), 100_000);
+        // Reads smaller than the buffer go through it; FFmpeg loops on its direct path if a read returns 0.
+        let mut read = vec![0_u8; 100_000];
+        for chunk in read.chunks_mut(10_000) {
+            assert_eq!(avio_read(&io, chunk), 10_000);
+        }
+        assert_eq!(read, bytes);
+        assert_eq!(avio_read(&io, &mut [0_u8; 4]), sys::AVERROR_EOF);
+        assert_eq!(avio_seek(&io, 99_990, sys::SEEK_SET), 99_990);
+        let mut tail = [0_u8; 10];
+        assert_eq!(avio_read(&io, &mut tail), 10);
+        assert_eq!(tail, bytes[99_990..]);
+        assert_eq!(io.take_error(), None);
+    }
+
+    #[test]
+    fn a_panicking_source_does_not_unwind_into_ffmpeg() {
+        let mut io = io(Box::new(Panicking), Interrupt::new());
+        assert!(avio_size(&io) < 0);
+        assert!(avio_read(&io, &mut [0_u8; 16]) < 0);
+        assert_eq!(io.take_error(), None);
+    }
+
+    #[test]
+    fn clearing_the_error_lets_reads_resume() {
+        let (source, interrupt) = memory(&[1, 2, 3]);
+        let mut io = io(source, interrupt.clone());
+        interrupt.trigger();
+        assert_eq!(avio_read(&io, &mut [0_u8; 3]), sys::AVERROR_EXIT);
+        interrupt.clear();
+        assert_eq!(avio_read(&io, &mut [0_u8; 3]), sys::AVERROR_EXIT);
+        io.clear_error();
+        assert_eq!(io.take_error(), None);
+        let mut buf = [0_u8; 3];
+        assert_eq!(avio_read(&io, &mut buf), 3);
+        assert_eq!(buf, [1, 2, 3]);
+        interrupt.trigger();
+        assert_eq!(avio_read(&io, &mut buf), sys::AVERROR_EXIT);
+        assert_eq!(io.take_error(), Some(SourceError::Interrupted));
+    }
+
+    #[test]
+    fn io_is_freed() {
+        let start = live::count();
+        let (source, interrupt) = memory(&[1, 2, 3]);
+        let io = io(source, interrupt);
+        assert_eq!(live::count(), start + 1);
+        drop(io);
+        assert_eq!(live::count(), start);
+    }
+}

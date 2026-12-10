@@ -23,7 +23,6 @@ pub(crate) fn present<T>(ptr: *const T, error: FfmpegError) -> Result<NonNull<T>
 ///
 /// # Errors
 /// [`FfmpegError::OutOfMemory`] when `ptr` is null.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 7"))]
 pub(crate) fn non_null<T>(ptr: *mut T) -> Result<NonNull<T>, FfmpegError> {
     present(ptr, FfmpegError::OutOfMemory)
 }

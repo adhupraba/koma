@@ -317,7 +317,7 @@ resolves libdav1d today.
   opaque, Some(read), None, Some(seek))`); `as_ptr`; `take_error`; `clear_error` (drops the stored error; `error` and `eof_reached` to 0); `Drop`:
   `av_freep(&mut (*ctx).buffer)`, `avio_context_free`, the box. Callbacks `read`, `seek` (fallback `AVERROR_EXTERNAL`).
 
-- [ ] **Tests** (bytes 0..10): `reads_advance_and_end_with_eof` (buffers of 4: 4 `[0, 1, 2, 3]`, 4, 2, `AVERROR_EOF`);
+- [x] **Tests** (bytes 0..10): `reads_advance_and_end_with_eof` (buffers of 4: 4 `[0, 1, 2, 3]`, 4, 2, `AVERROR_EOF`);
   `a_triggered_interrupt_exits` (`AVERROR_EXIT`, stored `Interrupted`); `source_errors_are_kept` (`failing_at(4, TimedOut)`: 4,
   `AVERROR(EIO)`, `take_error()` `Some(TimedOut)` then `None`; with `Interrupted`: `AVERROR_EXIT`); `seek_answers_size_and_moves`
   (`AVSEEK_SIZE` → 10, next read from 0; `SEEK_SET` 6 → 6, reads `[6, 7, 8, 9]`; `SEEK_CUR` −2 → 8; `SEEK_END` −3 → 7;
@@ -326,7 +326,7 @@ resolves libdav1d today.
   `(SEEK_CUR, i64::MIN, 0, None)`, `(SEEK_END, 0, 0, None)`, `(3, 0, 0, None)`; `(SEEK_END, 5, 0, Some(10))` → 15). Through
   `avio_read`/`avio_seek`/`avio_size`: `avio_reads_through_the_source` (100,000 patterned bytes equal, size 100,000);
   `a_panicking_source_does_not_unwind_into_ffmpeg` (`Panicking`: negative results, process alive); `io_is_freed`.
-- [ ] **Implement** (`ffi::io` dead-code `expect` naming Task 11). strategy.md §3–§4: the FFmpeg wrapper test layer, the four
+- [x] **Implement** (`ffi::io` dead-code `expect` naming Task 11). strategy.md §3–§4: the FFmpeg wrapper test layer, the four
   FFI rules. **Commit** `feat(ffmpeg): read through RandomAccess via AVIO`; PR 3b-3.
 
 ## PR 3b-4: time, text and value tables (`feat/step3b-4-ffmpeg-values`)

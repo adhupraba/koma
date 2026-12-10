@@ -73,7 +73,7 @@ pub(crate) fn failure(code: c_int, stored: Option<SourceError>) -> FfmpegError {
 }
 
 /// Passes a non-negative return code through and maps a negative one to an error.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 7"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
 pub(crate) fn check(code: c_int) -> Result<c_int, FfmpegError> {
     if code < 0 {
         Err(from_code(code))

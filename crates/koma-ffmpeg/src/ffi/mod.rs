@@ -6,6 +6,8 @@ use std::ffi::c_int;
 
 use ffmpeg_sys_next as sys;
 
+#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
+pub(crate) mod io;
 pub(crate) mod log;
 
 use crate::version::Versions;

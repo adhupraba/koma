@@ -31,6 +31,18 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   max_streams parameter" at error level (`libavformat/options.c`, FFmpeg 9.1). That message is the only reliable
   sign of the limit: FFmpeg frees the context when `avformat_open_input` fails, and demuxers turn the refused stream
   into `AVERROR(ENOMEM)`, which damaged files also cause, or drop it silently.
+- `io::IoState` (pure): the state behind the AVIO callbacks: a `Box<dyn RandomAccess>`, its `Interrupt`, the read
+  position and the error the source last reported. `read` returns the count, `AVERROR_EOF` for `Ok(0)`,
+  `AVERROR_EXIT` when the interrupt is triggered or the source returns `Interrupted`, else `AVERROR(EIO)` (both
+  errors stored for `take_error`); `seek` answers `AVSEEK_SIZE` with the size (`AVERROR(ENOSYS)` if unknown, position
+  kept) and otherwise moves to `io::new_position` or returns `AVERROR(EINVAL)`. `new_position` ignores
+  `AVSEEK_FORCE`, handles `SEEK_SET`, `SEEK_CUR` and `SEEK_END`, and refuses targets below 0 or above `i64::MAX`.
+- `ffi::io::Io`: owns an `AVIOContext` (64 KiB `av_malloc` buffer, read-only, seekable) whose `read` and `seek`
+  callbacks are shims around `IoState` under `guard::guarded` (fallback `AVERROR_EXTERNAL`). `as_ptr` gives the
+  context to FFmpeg; `take_error` returns the stored source error once; `clear_error` drops it and resets the
+  context's sticky `error` and `eof_reached` so reads can resume. Dropping it frees the buffer (FFmpeg may have
+  replaced it, so `av_freep` on the context's field), the context, then the boxed state with its source and
+  interrupt. Only the tests use it until the demuxer arrives.
 - `live::{opened, closed}`: owners of FFmpeg allocations call them when built and dropped; in tests they keep a
   thread-local count (`live::count`) so each owner's test checks that nothing leaks; elsewhere they do nothing.
 - `test_media` (tests only): the clips of `tests/media/` through `include_bytes!`, `memory(bytes)` (a
@@ -49,6 +61,12 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   code. The log callback's `va_list` parameter has the type the bindings declare for the target: `*mut __va_list_tag`
   on x86-64 Unix, `va_list` elsewhere.
 - Error messages carry no paths, titles or other user data (ADR-0028).
+- FFmpeg reads only through Koma's `RandomAccess` (the AVIO context); it never opens files or the network itself.
+- The format context drops before the AVIO context, which drops before the boxed `IoState` and its `Interrupt`.
+- The read callback never returns 0 and never more than FFmpeg's buffer: `Ok(0)` becomes `AVERROR_EOF` and a larger
+  count from a misbehaving source is cut to the buffer's length. FFmpeg 9.1's `avio_read` loops forever on its
+  direct path (reads larger than the buffer) when the callback returns 0, and trusts the count it gets
+  (`libavformat/aviobuf.c`, `avio_read` and `fill_buffer`, checked 2026-12-10).
 
 ## How to test
 Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and `cargo test -p koma-ffmpeg`, or simply

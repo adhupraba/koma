@@ -8,6 +8,7 @@ mod error;
 #[allow(unsafe_code)]
 mod ffi;
 mod guard;
+mod io;
 mod live;
 mod log;
 #[cfg(test)]
