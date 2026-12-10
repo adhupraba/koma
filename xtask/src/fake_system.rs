@@ -17,6 +17,11 @@ pub struct FakeSystem {
     unwritable: BTreeSet<String>,
     env: BTreeMap<String, String>,
     unreadable: BTreeSet<String>,
+    /// Files a command creates when it runs, by command.
+    run_writes: BTreeMap<String, (String, String)>,
+    windows_root: bool,
+    root: Option<String>,
+    uncreatable: BTreeSet<String>,
 }
 
 impl FakeSystem {
@@ -31,6 +36,31 @@ impl FakeSystem {
 
     pub fn with_unstartable(mut self, command: &str) -> Self {
         self.runs.insert(command.to_owned(), None);
+        self
+    }
+
+    /// Makes the command create `path` with `contents` when it runs, like a download.
+    pub fn with_run_writing(mut self, command: &str, path: &str, contents: &str) -> Self {
+        self.run_writes
+            .insert(command.to_owned(), (path.to_owned(), contents.to_owned()));
+        self
+    }
+
+    /// Puts the workspace at `C:\ws` instead of `/ws`.
+    pub fn with_windows_root(mut self) -> Self {
+        self.windows_root = true;
+        self
+    }
+
+    /// Puts the workspace at `root` instead of `/ws`.
+    pub fn with_root(mut self, root: &str) -> Self {
+        self.root = Some(root.to_owned());
+        self
+    }
+
+    /// Makes only `create_dir_all` fail for `path`.
+    pub fn with_uncreatable(mut self, path: &str) -> Self {
+        self.uncreatable.insert(path.to_owned());
         self
     }
 
@@ -51,6 +81,12 @@ impl FakeSystem {
     pub fn with_unreadable(mut self, path: &str) -> Self {
         self.unreadable.insert(path.to_owned());
         self
+    }
+
+    /// A system whose FFmpeg build is current: the pin file and a matching stamp exist.
+    pub fn with_ffmpeg_build(self) -> Self {
+        self.with_file(crate::ffmpeg::PINS_PATH, "pins")
+            .with_file(crate::ffmpeg::recipe::STAMP, &crate::ffmpeg::stamp("pins"))
     }
 
     pub fn with_env(mut self, key: &str, value: &str) -> Self {
@@ -103,6 +139,9 @@ impl FakeSystem {
 impl System for FakeSystem {
     fn run(&mut self, program: &str, args: &[String]) -> io::Result<RunOutcome> {
         let command = self.record(program, args);
+        if let Some((path, contents)) = self.run_writes.get(&command) {
+            self.files.insert(path.clone(), contents.clone());
+        }
         match self.runs.get(&command) {
             None => Ok(RunOutcome {
                 success: true,
@@ -140,6 +179,12 @@ impl System for FakeSystem {
 
     fn create_dir_all(&mut self, path: &str) -> io::Result<()> {
         self.note(format!("[mkdir] {path}"));
+        if self.uncreatable.contains(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                path.to_owned(),
+            ));
+        }
         self.writable(path)
     }
 
@@ -185,5 +230,22 @@ impl System for FakeSystem {
 
     fn exists(&self, path: &str) -> bool {
         self.files.contains_key(path)
+    }
+
+    fn absolute(&self, path: &str) -> String {
+        let root = match (&self.root, self.windows_root) {
+            (Some(root), _) => root.as_str(),
+            (None, true) => r"C:\ws",
+            (None, false) => "/ws",
+        };
+        crate::system::absolute_path(root, path)
+    }
+
+    fn set_child_env(&mut self, key: &str, value: &str) {
+        self.note(format!("[env] {key}={value}"));
+    }
+
+    fn parallelism(&self) -> usize {
+        4
     }
 }

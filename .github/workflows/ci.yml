@@ -28,7 +28,7 @@ jobs:
           - { os: windows-latest, label: windows }
           - { os: macos-latest, label: macos }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-03)
         with:
@@ -36,9 +36,50 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 (checked 2026-12-03)
+        with:
+          # ffmpeg-sys-next's generated bindings depend on the FFmpeg headers, not on Cargo.lock.
+          key: ${{ hashFiles('xtask/ffmpeg.toml') }}
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12 (checked 2026-12-03)
         with:
           tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-deny@0.19.4
+      # Restore and save are split so a built FFmpeg is cached even when a later gate step fails.
+      - name: Restore the FFmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)
+        with:
+          path: .ffmpeg/install
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
+      - name: Install the FFmpeg build tools (Linux)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm meson ninja-build zlib1g-dev
+      - name: Install the FFmpeg build tools (macOS)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
+        run: brew install meson ninja pkgconf
+      - name: Install the FFmpeg build tools (Windows)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        run: |
+          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make pkgconf nasm diffutils
+          Rename-Item C:\msys64\usr\bin\link.exe link.exe.msys2
+          # Pinned on 2026-12-10 (both versions exist on PyPI, checked with pip index versions).
+          pip install meson==1.10.1 ninja==1.13.2
+      - name: Build FFmpeg
+        if: runner.os != 'Windows'
+        run: cargo xtask ffmpeg build
+      # The MSVC environment is scoped to this step: a job-wide one makes rustc use Git's link.exe in later bash steps.
+      - name: Build FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cargo xtask ffmpeg build
+      - name: Save the FFmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)
+        with:
+          path: .ffmpeg/install
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
       - name: cargo xtask ci
         shell: bash
         env:

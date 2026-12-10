@@ -3,22 +3,26 @@
 //! Excluded from coverage ([coverage exclusions](../../docs/testing/coverage-exclusions.md)): it only passes
 //! parameters to the standard library; every decision lives in [`crate::system`] and the checks.
 
-use crate::system::{Captured, RunOutcome, System};
+use crate::system::{Captured, RunOutcome, System, absolute_path, normalize};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
 /// Runs processes and reads files relative to `root`.
 pub struct RealSystem {
     root: PathBuf,
+    child_env: Vec<(String, String)>,
 }
 
 impl RealSystem {
-    /// A system rooted at the workspace directory.
+    /// A system rooted at the workspace directory (`.` and `..` components removed).
     #[must_use]
-    pub fn new(root: PathBuf) -> Self {
-        Self { root }
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: PathBuf::from(normalize(&root.to_string_lossy())),
+            child_env: Vec::new(),
+        }
     }
 }
 
@@ -27,6 +31,7 @@ impl System for RealSystem {
         let started = Instant::now();
         let status = Command::new(program)
             .args(args)
+            .envs(self.child_env.iter().map(|(key, value)| (key, value)))
             .current_dir(&self.root)
             .status()?;
         Ok(RunOutcome {
@@ -38,6 +43,7 @@ impl System for RealSystem {
     fn capture(&mut self, program: &str, args: &[String]) -> io::Result<Captured> {
         let output = Command::new(program)
             .args(args)
+            .envs(self.child_env.iter().map(|(key, value)| (key, value)))
             .current_dir(&self.root)
             .output()?;
         Ok(Captured {
@@ -89,5 +95,17 @@ impl System for RealSystem {
 
     fn exists(&self, path: &str) -> bool {
         self.root.join(path).exists()
+    }
+
+    fn absolute(&self, path: &str) -> String {
+        absolute_path(&self.root.to_string_lossy(), path)
+    }
+
+    fn set_child_env(&mut self, key: &str, value: &str) {
+        self.child_env.push((key.to_owned(), value.to_owned()));
+    }
+
+    fn parallelism(&self) -> usize {
+        std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
     }
 }

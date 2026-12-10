@@ -87,6 +87,50 @@ pub trait System {
 
     /// Whether a file or folder exists.
     fn exists(&self, path: &str) -> bool;
+
+    /// The workspace root joined with `path` (empty for the root itself), with the platform's separators.
+    fn absolute(&self, path: &str) -> String;
+
+    /// Sets an environment variable for every command started later by `run` and `capture`.
+    fn set_child_env(&mut self, key: &str, value: &str);
+
+    /// How many jobs a build should run in parallel (at least 1).
+    fn parallelism(&self) -> usize;
+}
+
+/// Removes `.` and `..` components from a path without touching the file system; keeps the path's separator
+/// (a backslash when the path holds one) and accepts either separator in the input.
+#[must_use]
+pub fn normalize(path: &str) -> String {
+    let separator = if path.contains('\\') { '\\' } else { '/' };
+    let mut kept: Vec<&str> = Vec::new();
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                kept.pop();
+            }
+            other => kept.push(other),
+        }
+    }
+    let joined = kept.join(&separator.to_string());
+    if path.starts_with(['/', '\\']) {
+        format!("{separator}{joined}")
+    } else {
+        joined
+    }
+}
+
+/// `path` (written with either separator) below `root`, using the separator of `root`; the root itself when `path`
+/// is empty.
+#[must_use]
+pub fn absolute_path(root: &str, path: &str) -> String {
+    if path.is_empty() {
+        return root.to_owned();
+    }
+    let separator = if root.contains('\\') { '\\' } else { '/' };
+    let path = path.replace(['/', '\\'], &separator.to_string());
+    format!("{root}{separator}{path}")
 }
 
 /// Removes a folder; one that does not exist counts as removed.
@@ -177,6 +221,26 @@ mod tests {
         let mut sys = FakeSystem::default().with_unwritable("target/x");
         let error = remove_dir_if_present(&mut sys, "target/x").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn normalize_removes_dot_and_dot_dot() {
+        assert_eq!(normalize("/a/xtask/.."), "/a");
+        assert_eq!(normalize(r"C:\a\xtask\.."), r"C:\a");
+        assert_eq!(normalize("/a/./b"), "/a/b");
+        assert_eq!(normalize("/a/b/../../c"), "/c");
+        assert_eq!(normalize("/a/.."), "/");
+        assert_eq!(normalize("a/b"), "a/b");
+        assert_eq!(normalize("a/../.."), "");
+    }
+
+    #[test]
+    fn absolute_path_joins_with_the_separator_of_the_root() {
+        assert_eq!(absolute_path("/ws", ".ffmpeg/src"), "/ws/.ffmpeg/src");
+        assert_eq!(absolute_path(r"C:\ws", ".ffmpeg/src"), r"C:\ws\.ffmpeg\src");
+        assert_eq!(absolute_path(r"C:\ws", r"a\b"), r"C:\ws\a\b");
+        assert_eq!(absolute_path("/ws", r"a\b"), "/ws/a/b");
+        assert_eq!(absolute_path("/ws", ""), "/ws");
     }
 
     #[test]

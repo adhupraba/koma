@@ -9,7 +9,7 @@ fn main() -> ExitCode {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
     xtask::run(
         &args,
-        &mut xtask::RealSystem::new(root.into()),
+        &mut xtask::RealSystem::new(std::path::Path::new(root)),
         &mut std::io::stdout(),
     )
 }

@@ -34,6 +34,16 @@ koma-core ──► nothing in Koma (no IO)
 | xtask | dev automation and gates | no |
 Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).
 
+## FFmpeg build
+Koma links its own FFmpeg, not the system's ([ADR-0032](../adr/0032-ffmpeg-build-and-shipping.md)).
+`cargo xtask ffmpeg build` builds FFmpeg 9.1 (LGPL only: never `--enable-gpl`, `--enable-version3` or
+`--enable-nonfree`) and dav1d as shared libraries, plus zlib on Windows, from sources pinned by version and SHA-256 in
+`xtask/ffmpeg.toml`. Downloads, sources and build trees live in the git-ignored `.ffmpeg/` folder and the result in
+`.ffmpeg/install`, which holds a stamp (the hash of the pin file) that the gates compare. `cargo xtask ffmpeg env`
+and `.cargo/config.toml` point cargo at the build through `FFMPEG_DIR`. CI caches `.ffmpeg/install` by operating
+system, architecture and pin file hash ([xtask README](../../xtask/README.md)). The `koma-ffmpeg` crate that links it
+is added in step 3a, after the build.
+
 ## Video and UI composition
 One layer in phase 1 ([ADR-0025](../adr/0025-video-and-ui-composition.md)): `koma-render` draws video, subtitles
 and ambient light into a texture that Slint shows as an `Image`, so the output is SDR (HDR content is tone-mapped)
