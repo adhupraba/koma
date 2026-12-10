@@ -71,7 +71,7 @@ pub enum SourceError {
     /// The stream's [`Interrupt`] was triggered.
     #[error("interrupted")]
     Interrupted,
-    /// The path cannot be turned into something the system accepts, for example because it holds a NUL.
+    /// The path cannot be turned into something the system accepts, for example a name Windows reserves.
     #[error("the path cannot be used on this system")]
     InvalidPath,
     /// Any other input or output error.

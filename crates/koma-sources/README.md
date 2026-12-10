@@ -10,9 +10,8 @@ holds the local file source and its safe path joining.
   (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `COM¹ COM² COM³`, `LPT1`-`LPT9`, `LPT¹ LPT² LPT³`) with any
   extension, compared case-insensitively. Source: Microsoft "Naming Files, Paths, and Namespaces" (updated
   2025-04-11, checked 2026-12-10).
-
-- `LocalSource::new(root)` and `open(&VPath, Interrupt) -> Result<LocalFile, SourceError>` — a missing file or one that
-  is not a regular file is `NotFound`; on Windows an unsafe name is `InvalidPath`. Choosing the source by
+- `LocalSource::new(root)` and `open(&VPath, Interrupt) -> Result<LocalFile, SourceError>` — a missing file (also when a
+  folder name in the path is a file) or one that is not a regular file is `NotFound`; on Windows an unsafe name is `InvalidPath`. Choosing the source by
   `path.source()` is the caller's job.
 - `LocalFile` implements `RandomAccess` with positional reads (`FileExt::read_at` on Unix, `seek_read` on Windows)
   and reports the current size from the file's metadata.
@@ -22,8 +21,9 @@ holds the local file source and its safe path joining.
 ## Invariants
 - Joining a `VPath` appends one component at a time and never leaves the root: `VPath` already excludes `..`,
   `.`, empty components, backslashes and a leading `/`. On Windows each component is also checked.
-- Known limit: a read that hangs inside the operating system (a dead mount) cannot be interrupted, so ADR-0031's
-  bound does not hold for it; `koma-player` must not block stop, seek or shutdown on a local read.
+- Known limit: a call (open, read or size) that hangs inside the operating system (a dead mount) cannot be
+  interrupted, so ADR-0031's bound does not hold for it; `koma-player` must not block stop, seek or shutdown on a
+  local open, read or size call.
 - Error messages carry no paths or other user data (ADR-0028).
 - No `unsafe`, no panics in non-test code.
 

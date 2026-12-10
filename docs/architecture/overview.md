@@ -24,7 +24,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-metadata | TMDB, Fanart.tv, MDBList, NFO providers; merge; OpenSubtitles search | no |
 | koma-artwork | fetch/decode/resize/cache, BlurHash, colours | no |
 | koma-net | HTTP, TLS, rate limits, retries, cache, offline mode | no |
-| koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath` ([README](../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
+| koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath`; a call hanging inside the OS cannot be interrupted ([README(../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
 | koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
 | koma-render | wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
@@ -35,7 +35,7 @@ koma-core ──► nothing in Koma (no IO)
 Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).
 
 ## FFmpeg build
-Koma links its own FFmpeg, not the system's ([ADR-0032](../adr/0032-ffmpeg-build-and-shipping.md)).
+Koma links its own FFmpeg, not the system's ([ADR-0038](../adr/0038-ffmpeg-build-adds-libswresample.md), which supersedes [ADR-0032](../adr/0032-ffmpeg-build-and-shipping.md)).
 `cargo xtask ffmpeg build` builds FFmpeg 9.1 (LGPL only: never `--enable-gpl`, `--enable-version3` or
 `--enable-nonfree`) and dav1d as shared libraries, plus zlib on Windows, from sources pinned by version and SHA-256 in
 `xtask/ffmpeg.toml`. Downloads, sources and build trees live in the git-ignored `.ffmpeg/` folder and the result in

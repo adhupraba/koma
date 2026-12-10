@@ -126,7 +126,8 @@ impl LocalSource {
     /// Opens the regular file at `path` below the root. Choosing the source by `path.source()` is the
     /// caller's job.
     ///
-    /// The returned [`LocalFile`] cannot interrupt a read hanging inside the operating system (see its docs).
+    /// Neither this call nor the returned [`LocalFile`] can interrupt a call (open, read or size) that hangs
+    /// inside the operating system (see its docs).
     ///
     /// # Errors
     /// `InvalidPath` for a name Windows refuses (on Windows), `NotFound` when the file is missing or is not
@@ -148,9 +149,14 @@ impl LocalSource {
     }
 }
 
-/// Opens `path` if it is a regular file; anything else is `NotFound`.
+/// Opens `path` if it is a regular file; anything else is `NotFound`, including a path below a file (Unix
+/// reports `NotADirectory` there, Windows `NotFound`).
 fn open_regular(path: &Path) -> io::Result<File> {
-    if !std::fs::metadata(path)?.is_file() {
+    let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotADirectory => io::ErrorKind::NotFound.into(),
+        _ => error,
+    })?;
+    if !metadata.is_file() {
         return Err(io::ErrorKind::NotFound.into());
     }
     File::open(path)
@@ -158,9 +164,9 @@ fn open_regular(path: &Path) -> io::Result<File> {
 
 /// An open local file, read by position.
 ///
-/// A read that hangs inside the operating system, for example on a dead network mount, cannot be interrupted:
-/// [`Interrupt`] is checked only between attempts. ADR-0031's bound therefore does not hold for it, and
-/// `koma-player` must not block stop, seek or shutdown on a local read.
+/// A call (open, read or size) that hangs inside the operating system, for example on a dead network mount,
+/// cannot be interrupted: [`Interrupt`] is checked only between read attempts. ADR-0031's bound therefore does
+/// not hold for it, and `koma-player` must not block stop, seek or shutdown on a local open, read or size call.
 #[derive(Debug)]
 pub struct LocalFile {
     file: File,
@@ -370,6 +376,13 @@ mod tests {
     }
 
     #[test]
+    fn a_path_below_a_file_is_not_found() {
+        let (_dir, source) = source_with(&[("a.bin", &hundred())]);
+        let result = source.open(&vpath("a.bin/x"), Interrupt::new());
+        assert_eq!(result.err(), Some(SourceError::NotFound));
+    }
+
+    #[test]
     fn a_folder_is_not_found() {
         let (dir, source) = source_with(&[]);
         std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
@@ -402,6 +415,7 @@ mod tests {
     #[test]
     fn windows_names_are_refused_only_on_windows() {
         let (_dir, source) = source_with(&[]);
+        // An `if` on a constant would leave a region uncovered on each OS, so the result is indexed.
         let expected =
             [SourceError::NotFound, SourceError::InvalidPath][usize::from(cfg!(windows))];
         let result = source.open(&vpath("CON.mkv"), Interrupt::new());

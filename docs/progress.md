@@ -42,6 +42,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 3b, PR 3b-1 (whole-branch review, 2026-12-10):
+- Step 4: `koma-player` must not block stop, seek or shutdown on a local open, read or size call; see the [koma-sources README](../crates/koma-sources/README.md).
+
 Phase 1 step 3a (whole-branch review, 2026-12-10):
 - Add a Windows post-install check that `lib/avcodec.lib` exists (`link_check` is `None` on Windows).
 - A UNC workspace path becomes `\\server\share\...` and `msys_path` cannot convert it; unsupported, could be refused next to the whitespace check.

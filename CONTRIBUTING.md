@@ -19,7 +19,7 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 - Gate tools: `cargo install --locked cargo-llvm-cov cargo-mutants cargo-deny` (CI pins the versions in
   `.github/workflows/ci.yml`).
 - FFmpeg: Koma builds its own LGPL FFmpeg 9.1 and dav1d from pinned sources
-  ([ADR-0032](docs/adr/0032-ffmpeg-build-and-shipping.md)), so install the build tools once, then run the build.
+  ([ADR-0038](docs/adr/0038-ffmpeg-build-adds-libswresample.md), superseding ADR-0032), so install the build tools once, then run the build.
   - Linux: `sudo apt install nasm meson ninja-build zlib1g-dev pkg-config libclang-dev` (plus `curl`, `tar`, `make`
     and a C compiler).
   - macOS: the Xcode command line tools (`xcode-select --install`; bindgen should find libclang in them, unconfirmed:

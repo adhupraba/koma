@@ -173,16 +173,16 @@ Facts from scratch copies (2026-12-10, about 480 KB); Task 5 re-measures the com
   `ColourMatrix { Unspecified, Identity, Bt709, Bt601, Bt2020Ncl, Bt2020Cl, ICtCp, Other }`, `ColourRange { Unspecified,
   Limited, Full }`, `ColourPrimaries { Unspecified, Bt709, Bt601Pal, Bt601Ntsc, Bt2020, DciP3, DisplayP3, Other }`,
   `ColourTransfer { Unspecified, Bt709, Srgb, Linear, Pq, Hlg, Other }` (`Bt709` also covers the same BT.601/BT.2020 curve).
-- `ChannelPosition`: one variant per FFmpeg `AV_CHAN_*` id 0–17 and 29–44, its name in UpperCamelCase with "Centre"
+- `ChannelPosition`: one variant per FFmpeg `AV_CHAN_*` id 0–17, 29–44 and 61–62, its name in UpperCamelCase with "Centre"
   (`FrontLeft`, `FrontRight`, `FrontCentre`, `LowFrequency`, … `FrontLeftOfCentre`, … `StereoLeft`, … `LowFrequency2`, …
-  `TopSurroundRight`), plus `Unknown`.
+  `TopSurroundRight`, `BinauralLeft` (61), `BinauralRight` (62)), plus `Unknown`.
 - `SourceError::InvalidPath`: "the path cannot be used on this system".
 
-- [ ] **Tests:** `bytes_per_sample_follows_bit_depth` (`Yuv420p` 1, `Yuv444p` 1, `Yuv420p10` 2, `Yuv422p12` 2, `Other` `None`);
+- [x] **Tests:** `bytes_per_sample_follows_bit_depth` (`Yuv420p` 1, `Yuv444p` 1, `Yuv420p10` 2, `Yuv422p12` 2, `Other` `None`);
   `plane_rows_follow_the_subsampling` (`Yuv420p`, 241: plane 0 → 241, plane 1 → 121; `Yuv420p10` plane 2 of 240 → 120;
   `Yuv422p` plane 1 of 241 → 241; `Yuv444p12` plane 2 of 7 → 7; plane 3 and `Other` → `None`); `unspecified_colour_is_the_default`;
   `InvalidPath` in `every_error_has_a_message`.
-- [ ] **Implement**; README. **Commit** `feat(core): add picture, colour and channel types`.
+- [x] **Implement**; README. **Commit** `feat(core): add picture, colour and channel types`.
 
 ### Task 2: `koma-sources` and safe path joining
 **Files:** Create `crates/koma-sources/{Cargo.toml,README.md,src/lib.rs,src/local.rs}`. Modify root `Cargo.toml`, `Cargo.lock`.
@@ -195,12 +195,12 @@ Facts from scratch copies (2026-12-10, about 480 KB); Task 5 re-measures the com
 - `pub(crate) fn join(root: &Path, path: &VPath, windows: bool) -> Result<PathBuf, SourceError>`: appends each `/`-separated
   component, checked when `windows` (callers pass `cfg!(windows)`, so both sides are tested everywhere).
 
-- [ ] **Tests:** `ordinary_windows_names_are_accepted` (`movie.mkv`, `.hidden`, `CONSOLE.mkv`, `COM10.mkv`, `NULL`, `a.b.c`,
+- [x] **Tests:** `ordinary_windows_names_are_accepted` (`movie.mkv`, `.hidden`, `CONSOLE.mkv`, `COM10.mkv`, `NULL`, `a.b.c`,
   `名前.mp4`); `unsafe_windows_names_are_rejected` (`C:`, `a.mkv:s`, `CON`, `con.txt`, `Nul.tar.gz`, `AUX`, `PRN`, `COM1`,
   `lpt9.mkv`, `COM¹`, `lpt³.txt`, `CON .txt`, `a<b`, `a>b`, `a"b`, `a|b`, `a?b`, `a*b`, `"a\u{1}b"`, `"a\u{1f}b"`, `name.`,
   `"name "`); `join_appends_components` (`/media` + `a/b.mkv` = `/media` joined with `a` then `b.mkv`, both flags);
   `join_checks_components_only_for_windows` (`Shows/CON/x.mkv`, `Title: 2/x.mkv`: `Err(InvalidPath)` / `Ok`).
-- [ ] **Implement**; README (AGENTS.md §8). **Commit** `feat(sources): add koma-sources path joining`.
+- [x] **Implement**; README (AGENTS.md §8). **Commit** `feat(sources): add koma-sources path joining`.
 
 ### Task 3: the local file source
 **Files:** Modify `koma-sources/{src/local.rs,Cargo.toml,README.md}`, `docs/architecture/overview.md`, progress.md.
@@ -211,15 +211,15 @@ Result<LocalFile, SourceError>` (not a regular file → `NotFound`; choosing by 
 from current metadata. `read_retrying(interrupt: &Interrupt, read: impl FnMut() -> io::Result<usize>) -> Result<usize,
 SourceError>` (checks the flag before each attempt, retries `ErrorKind::Interrupted`, maps others with `From`).
 
-- [ ] **Tests** (`tempfile`): `read_retrying_retries_a_signal` (`Interrupted` then `Ok(4)` → `Ok(4)`, two calls);
+- [x] **Tests** (`tempfile`): `read_retrying_retries_a_signal` (`Interrupted` then `Ok(4)` → `Ok(4)`, two calls);
   `read_retrying_stops_when_interrupted` (flag set: no call; the closure sets it and fails with `Interrupted`: one call;
   both `Err(Interrupted)`); `read_retrying_maps_errors` (`NotFound`); `reads_a_file_at_any_offset` (bytes 0..100: at 10 →
   `Ok(4)` `[10, 11, 12, 13]`; at 98 → `Ok(2)`; at 100 → `Ok(0)`; size 100); `size_follows_a_growing_file` (append 50 → 150);
   `a_missing_file_is_not_found`; `a_folder_is_not_found`; `an_interrupted_file_stops_reading` (trigger, then clear);
   `windows_names_are_refused_only_on_windows` (`CON.mkv`: `InvalidPath` on Windows, else `NotFound`).
-- [ ] **Implement.** Docs and README: a read hanging inside the OS (dead mount) cannot be interrupted, so ADR-0031's bound
+- [x] **Implement.** Docs and README: a read hanging inside the OS (dead mount) cannot be interrupted, so ADR-0031's bound
   does not hold and `koma-player` must not block stop, seek or shutdown on it. Overview; remove the step 2 Windows finding.
-- [ ] **Commit** `feat(sources): add the local file source`; PR 3b-1.
+- [x] **Commit** `feat(sources): add the local file source`; PR 3b-1.
 
 ## PR 3b-2: FFmpeg build adds libswresample (`feat/step3b-2-ffmpeg-swresample`)
 
@@ -366,8 +366,8 @@ the `index`-th set bit; `AV_CHANNEL_ORDER_CUSTOM`: `custom_id`, the raw `AVChann
   `{U8, false}`, FLTP → `{F32, true}`, S64P → `{S64, true}`; DSD, −1 → `None`; `bytes` 1, 2, 4, 8, 4, 8); `colours_map`
   ((1,1,1,1) → Bt709/Limited/Bt709/Bt709; (9,1,9,16) → Bt2020Ncl/Limited/Bt2020/Pq; (0,2,2,13) → Identity/Full/
   Unspecified/Srgb; (6,0,6,18) → Bt601/Unspecified/Bt601Ntsc/Hlg; (200,7,200,200) → Other/Unspecified/Other/Other);
-  `native_layouts_give_positions` (`0x60F`, 6 → FL FR FC LFE SL SR; `0x3` index 2 → `Unknown`; bit 29 → `StereoLeft`; bit 63
-  → `Unknown`); `custom_layouts_map_each_channel` (CUSTOM, ids `[1, 0]` → FR FL; id 1024 (ambisonic), −1 and 999 →
+  `native_layouts_give_positions` (`0x60F`, 6 → FL FR FC LFE SL SR; `0x3` index 2 → `Unknown`; bit 29 → `StereoLeft`; bit 61 → `BinauralLeft`; bit 62 → `BinauralRight`; bit 63
+  → `Unknown`); `custom_layouts_map_each_channel` (CUSTOM, ids `[1, 0]` → FR FL; ids 61 and 62 → `BinauralLeft`, `BinauralRight`; id 1024 (ambisonic), −1 and 999 →
   `Unknown`; ids shorter than the count → `Unknown` for the rest); `positions_stop_at_64` (count 100 → 64 entries);
   `other_orders_are_unknown` (UNSPEC, AMBISONIC); `flags_are_tested_bit_by_bit` (`(64 | 1024, 64)`
   true, `(64, 128)` false).

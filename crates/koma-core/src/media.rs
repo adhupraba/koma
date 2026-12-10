@@ -158,7 +158,7 @@ pub struct ColourDescription {
     pub transfer: ColourTransfer,
 }
 
-/// Where a channel sits in the room; one variant per FFmpeg native channel position, plus `Unknown`.
+/// Where a channel sits in the room; one variant per FFmpeg native channel position (ids 0–17, 29–44 and 61–62), plus `Unknown`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ChannelPosition {
@@ -230,6 +230,10 @@ pub enum ChannelPosition {
     TopSurroundLeft,
     /// Raised right surround speaker, 110 degrees to the right.
     TopSurroundRight,
+    /// Left ear signal of a binaural (headphone) mix.
+    BinauralLeft,
+    /// Right ear signal of a binaural (headphone) mix.
+    BinauralRight,
     /// A channel whose position is not known.
     Unknown,
 }
