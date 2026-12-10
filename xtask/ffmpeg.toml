@@ -1,0 +1,36 @@
+# The pinned FFmpeg build (spec: docs/superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md).
+# This file defines the build: its SHA-256 is the stamp that tells "cargo xtask ffmpeg" whether an
+# installed build is current. Raise `revision` when a change in xtask/src/ffmpeg/ changes the build output.
+# Each archive hash was checked on 2026-12-09 against the archive's detached signature: FFmpeg's release
+# signing key (FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8), the VideoLAN release signing key
+# (65F7 C6B4 206B D057 A7EB 7378 7180 713B E58D 1ADC) and zlib's maintainer key
+# (5ED4 6A67 21D3 6558 7791 E2AA 783F CD8E 58BC AFBA). The build itself checks only the hash.
+# LGPL only: never add the GPL, version 3 or nonfree switches.
+
+revision = 2
+
+[ffmpeg]
+url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+sha256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+
+[dav1d]
+url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
+sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+options = ["--buildtype=release", "--libdir=lib", "-Ddefault_library=shared", "-Denable_tools=false", "-Denable_tests=false"]
+
+# Windows only: Linux and macOS use the system zlib.
+[zlib]
+url = "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz"
+sha256 = "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
+
+[configure]
+common = [
+  "--enable-shared", "--disable-static", "--disable-programs", "--disable-doc",
+  "--disable-network", "--disable-protocols", "--disable-devices", "--disable-avdevice",
+  "--disable-avfilter", "--disable-swscale", "--disable-swresample", "--disable-encoders",
+  "--disable-muxers", "--disable-filters", "--disable-autodetect", "--enable-libdav1d",
+  "--enable-zlib", "--extra-version=koma",
+]
+linux = ["--enable-pthreads", '--extra-ldsoflags=-Wl,-rpath,\\\$\$\$\$ORIGIN']
+macos = ["--enable-pthreads", "--install-name-dir=@rpath", "--extra-ldsoflags=-Wl,-rpath,@loader_path"]
+windows = ["--toolchain=msvc", "--enable-w32threads"]

@@ -24,6 +24,8 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
 - `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
   `cargo-packager` would download, placed in its cache from SHA-256-pinned downloads ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)).
+- `ffmpeg::{pins, recipe}` — the FFmpeg build's pin file (`xtask/ffmpeg.toml`: parsing, the stamp) and its pure recipe
+  (commands, output checks, tool lists); the `ffmpeg build` command that runs them comes with pull request #14.
 - `package::{run, run_with, OUT_DIR, ENTITLEMENTS}` — builds the packages for the host OS and checks them against the identity and version.
 - `sign::windows` — signs a file with a PFX certificate and verifies it, or skips when no signing variable is set.
 - `release::{check_tag, check}` — the tag matches the workspace version and `HEAD` is on `origin/main`.
