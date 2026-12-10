@@ -6,11 +6,16 @@
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
 pub mod location;
+pub mod media;
 pub mod playable;
 pub mod source;
 pub mod time;
 
 pub use location::{SourceId, VPath, VPathError};
+pub use media::{
+    ChannelPosition, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
+    PixelFormat,
+};
 pub use playable::{Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind};
 pub use source::{Interrupt, RandomAccess, SourceError};
 pub use time::{MediaTime, TimeBase};

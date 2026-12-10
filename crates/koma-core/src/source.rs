@@ -71,6 +71,9 @@ pub enum SourceError {
     /// The stream's [`Interrupt`] was triggered.
     #[error("interrupted")]
     Interrupted,
+    /// The path cannot be turned into something the system accepts, for example because it holds a NUL.
+    #[error("the path cannot be used on this system")]
+    InvalidPath,
     /// Any other input or output error.
     #[error("input or output error: {0}")]
     Io(std::io::ErrorKind),
@@ -145,6 +148,7 @@ mod tests {
             SourceError::Unavailable,
             SourceError::TimedOut,
             SourceError::Interrupted,
+            SourceError::InvalidPath,
             SourceError::Io(K::UnexpectedEof),
         ];
         assert!(all.iter().all(|error| !error.to_string().is_empty()));

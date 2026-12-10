@@ -24,8 +24,14 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   and `size() -> Option<u64>`. Contract: `Ok(0)` only at the end or for an empty `buf`; returns within a bounded time (5 s, ADR-0031) or with
   `SourceError::Interrupted` soon after the stream's `Interrupt` is triggered.
 - `Interrupt` — a flag shared by clones: `new()`, `trigger()`, `clear()`, `is_triggered()`.
-- `SourceError` — `NotFound`, `PermissionDenied`, `Unavailable`, `TimedOut`, `Interrupted`, `Io(ErrorKind)`, with
+- `SourceError` — `NotFound`, `PermissionDenied`, `Unavailable`, `TimedOut`, `Interrupted`, `InvalidPath`, `Io(ErrorKind)`, with
   `From<std::io::Error>` (connection and network kinds map to `Unavailable`).
+- `PixelFormat` — planar YUV layouts (8, 10 and 12 bit; 10/12 bit are little-endian in 16 bits) plus `Other`:
+  `bytes_per_sample()` and `plane_rows(plane, height)` (4:2:0 chroma rounds up; `None` from plane 3 and for `Other`).
+- `ColourDescription { matrix, range, primaries, transfer }` — all `Unspecified` by default — with `ColourMatrix`,
+  `ColourRange`, `ColourPrimaries` and `ColourTransfer`.
+- `ChannelPosition` — one variant per FFmpeg native channel position (ids 0–17 and 29–44, named in UpperCamelCase
+  with "Centre") plus `Unknown`. Names only; the FFmpeg ids live in the wrapper crate.
 - `fakes::MemoryRandomAccess` (feature `fakes`; always built for this crate's tests) — bytes in memory:
   `new(data, interrupt)`, `with_max_read(n)` for short reads, `failing_at(offset, error)`.
 
