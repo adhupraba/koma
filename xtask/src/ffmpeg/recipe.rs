@@ -261,6 +261,22 @@ pub fn ffmpeg_steps(os: HostOs, pins: &Pins, root: &str, jobs: usize, shell: &Sh
     steps
 }
 
+/// What is wrong with the `config_components.h` FFmpeg's configure wrote: one message per problem.
+///
+/// FFmpeg writes every component define (decoders, demuxers) only to this file, never to `config.h`.
+#[must_use]
+pub fn component_problems(config_components_h: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (define, what) in [("CONFIG_OPUS_DECODER", "the Opus decoder")] {
+        if !config_components_h.contains(&format!("#define {define} 1")) {
+            problems.push(format!(
+                "config_components.h lacks {what} ({define} is not 1)"
+            ));
+        }
+    }
+    problems
+}
+
 /// What is wrong with the `config.h` FFmpeg's configure wrote: one message per problem.
 #[must_use]
 pub fn config_problems(os: HostOs, config_h: &str) -> Vec<String> {
@@ -272,6 +288,7 @@ pub fn config_problems(os: HostOs, config_h: &str) -> Vec<String> {
     for (define, what) in [
         ("CONFIG_LIBDAV1D", "dav1d support"),
         ("CONFIG_ZLIB", "zlib support"),
+        ("CONFIG_SWRESAMPLE", "libswresample"),
         (threads, "thread support"),
     ] {
         if !config_h.contains(&format!("#define {define} 1")) {
@@ -658,7 +675,7 @@ mod tests {
             "HAVE_PTHREADS"
         };
         format!(
-            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define {threads} 1\n#define CONFIG_GPL 0\n#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
+            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define CONFIG_SWRESAMPLE 1\n#define {threads} 1\n#define CONFIG_GPL 0\n#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
         )
     }
 
@@ -684,6 +701,31 @@ mod tests {
         let problems = config_problems(HostOs::Linux, &text);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("CONFIG_ZLIB"));
+    }
+
+    #[test]
+    fn config_problems_name_a_missing_swresample() {
+        let text = good(HostOs::Linux)
+            .replace("#define CONFIG_SWRESAMPLE 1", "#define CONFIG_SWRESAMPLE 0");
+        let problems = config_problems(HostOs::Linux, &text);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("CONFIG_SWRESAMPLE"));
+        assert!(problems[0].contains("libswresample"));
+    }
+
+    #[test]
+    fn component_problems_accept_the_opus_decoder() {
+        assert!(component_problems("#define CONFIG_OPUS_DECODER 1\n").is_empty());
+    }
+
+    #[test]
+    fn config_problems_name_a_missing_opus_decoder() {
+        for text in ["", "#define CONFIG_OPUS_DECODER 0\n"] {
+            let problems = component_problems(text);
+            assert_eq!(problems.len(), 1);
+            assert!(problems[0].contains("CONFIG_OPUS_DECODER"));
+            assert!(problems[0].contains("the Opus decoder"));
+        }
     }
 
     #[test]
