@@ -305,16 +305,16 @@ Order inside `build` (any failure stops it with `[FAILED] ffmpeg: <reason>` and 
   - `pub fn check_runtime() -> Result<Versions, FfmpegError>` (the run-time versions when they match).
   - `#[derive(Debug, thiserror::Error)] #[non_exhaustive] pub enum FfmpegError { #[error("FFmpeg's {library} has major version {runtime}, but Koma was built for {compiled}")] VersionMismatch { library: &'static str, compiled: u32, runtime: u32 } }`
 
-- [x] **Step 1: Build FFmpeg for real.** It needs `nasm` and `meson` on this machine; if `cargo xtask ffmpeg build`
+- [ ] **Step 1: Build FFmpeg for real.** It needs `nasm` and `meson` on this machine; if `cargo xtask ffmpeg build`
   names them, ask the owner to run `sudo apt install nasm meson`. Run `cargo xtask ffmpeg build` — Expected:
   `[ok] ffmpeg: built FFmpeg 9.1 into .ffmpeg/install`, and `readelf -d .ffmpeg/install/lib/libavformat.so` shows
   `RUNPATH [$ORIGIN]` and `NEEDED` entries only for libraries in `.ffmpeg/install/lib` and the C runtime (libc, libm,
   libz). Fix `ffmpeg.toml` or the recipe, with tests, if not.
-- [x] **Step 2: Create the crate:** `description = "Koma's only FFmpeg binding: a thin safe wrapper (ADR-0004)"`;
+- [ ] **Step 2: Create the crate:** `description = "Koma's only FFmpeg binding: a thin safe wrapper (ADR-0004)"`;
   workspace fields; `[lints] workspace = true`; `ffmpeg-sys-next = { version = "=9.1.1", default-features = false, features = ["avcodec", "avformat"] }`;
   `thiserror = "2.0.21"`. Add it to the workspace `members`. In `deny.toml` add the licence exception allowing `WTFPL`
   for `ffmpeg-sys-next` only, with a comment citing ADR-0033 (cargo-deny 0.19.4's `[licenses] exceptions` syntax).
-- [x] **Step 3: Write the failing tests:**
+- [ ] **Step 3: Write the failing tests:**
 
 ```rust
 // version.rs
@@ -347,18 +347,18 @@ fn the_loaded_ffmpeg_is_lgpl() {
 }
 ```
 
-- [x] **Step 4: Run** `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-ffmpeg` — Expected: FAIL (items missing).
-- [x] **Step 5: Implement** `version.rs`, `error.rs`, `ffi.rs` (in `lib.rs`: `#[allow(unsafe_code)]` on `mod ffi` with a
+- [ ] **Step 4: Run** `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-ffmpeg` — Expected: FAIL (items missing).
+- [ ] **Step 5: Implement** `version.rs`, `error.rs`, `ffi.rs` (in `lib.rs`: `#[allow(unsafe_code)]` on `mod ffi` with a
   comment: FFmpeg's C API, ADR-0019; `// SAFETY:` on each call: these functions take no arguments and return a number
   or a static NUL-terminated string) and `check_runtime`. README with the four AGENTS.md §8 headings: purpose (the 3a
   scope; 3b adds demuxing and decoding), public API, invariants (run-time majors must match; the build is LGPL), how
   to test (`cargo xtask ffmpeg build`, then `eval "$(cargo xtask ffmpeg env)"` and `cargo test -p koma-ffmpeg`, or
   simply `cargo xtask ci`).
-- [x] **Step 6: Run** the tests again — Expected: PASS. Run `cargo xtask ci` — Expected: every gate `[ok]`, including
+- [ ] **Step 6: Run** the tests again — Expected: PASS. Run `cargo xtask ci` — Expected: every gate `[ok]`, including
   `deny` and `coverage`. Then, in a shell without the `ffmpeg env` variables, run `cargo test -p koma-ffmpeg` and check
   that it fails to load the libraries rather than picking up the system FFmpeg (Review Focus 4); note the result in
   the commit body.
-- [x] **Step 7: Commit** `feat(ffmpeg): add koma-ffmpeg with a version check`.
+- [ ] **Step 7: Commit** `feat(ffmpeg): add koma-ffmpeg with a version check`.
 
 ### Task 6: CI on three OSes and the documentation
 

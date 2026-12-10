@@ -26,10 +26,6 @@ allow = [
     "MPL-2.0",
 ]
 confidence-threshold = 0.8
-# ADR-0033: ffmpeg-sys-next (the one FFmpeg binding, ADR-0004) is licensed WTFPL, which is not on the list above.
-exceptions = [
-    { crate = "ffmpeg-sys-next", allow = ["WTFPL"] },
-]
 unused-allowed-license = "allow"
 
 [licenses.private]
