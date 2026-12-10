@@ -33,7 +33,7 @@ is built. Koma's own code still does not call libswresample.
   `libavutil`, `libavcodec`, `libavformat` and, **new in this ADR, `libswresample`**, which libavcodec needs for
   DSD, DST and Opus decoding. Disabled: programs, docs, network and protocols, devices, encoders, muxers, filters,
   `libavdevice`, `libavfilter` and `libswscale`. The build check fails unless `config.h` has
-  `CONFIG_SWRESAMPLE 1` and `CONFIG_OPUS_DECODER 1`. The exact flag list is checked against the pinned version
+  `CONFIG_SWRESAMPLE 1` and `config_components.h` has `CONFIG_OPUS_DECODER 1`. The exact flag list is checked against the pinned version
   (V-43) and published with each release.
 - **Build.** Unchanged: CI builds FFmpeg and dav1d from the pinned sources for every OS and architecture as shared
   libraries, cached by version and flag hash ([ADR-0030](0030-supply-chain-and-release-engineering.md)). Release builds

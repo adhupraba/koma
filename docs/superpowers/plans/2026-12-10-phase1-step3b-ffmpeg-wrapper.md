@@ -236,11 +236,13 @@ enabled features plus avutil (its `build.rs` `link_to_libraries`) and Koma leave
 sits in `bin`, which `ffmpeg env` already puts on `PATH`. The linker resolves libavcodec's new `NEEDED` entry the way it
 resolves libdav1d today.
 
-- [ ] **Tests:** `config_problems_name_a_missing_swresample` (`CONFIG_SWRESAMPLE 0` → one problem naming it);
-  `config_problems_name_a_missing_opus_decoder` (`CONFIG_OPUS_DECODER` absent → one problem); the `good(os)` and
-  `config_h(os)` fixtures gain both defines.
-- [ ] **Implement:** add `("CONFIG_SWRESAMPLE", "libswresample")` and `("CONFIG_OPUS_DECODER", "the Opus decoder")` to
-  the required list. Run `cargo xtask ffmpeg build`: `.ffmpeg/install/lib` holds libswresample, `readelf -d libavcodec.so`
+- [ ] **Tests:** `config_problems_name_a_missing_swresample` (`CONFIG_SWRESAMPLE 0` in `config.h` → one problem naming
+  it); `config_problems_name_a_missing_opus_decoder` (`CONFIG_OPUS_DECODER` absent from `config_components.h` → one
+  problem); an unreadable `config_components.h` is a build error; the `good(os)` and `config_h(os)` fixtures gain
+  `CONFIG_SWRESAMPLE 1`, and a `config_components_h()` fixture holds `CONFIG_OPUS_DECODER 1`.
+- [ ] **Implement:** add `("CONFIG_SWRESAMPLE", "libswresample")` to the `config.h` required list, and check
+  `("CONFIG_OPUS_DECODER", "the Opus decoder")` in `config_components.h`, which the build reads next to `config.h`
+  (FFmpeg writes every component define there; `config.h` has none, checked 2026-12-10, pre-flight R7). Run `cargo xtask ffmpeg build`: `.ffmpeg/install/lib` holds libswresample, `readelf -d libavcodec.so`
   lists it as `NEEDED`, `config_components.h` has `CONFIG_OPUS_DECODER 1`, and `cargo test -p koma-ffmpeg` passes.
 - [ ] **Commit** `build(ffmpeg): add libswresample for dsd and opus`; PR 3b-2 (the gate rebuilds FFmpeg on all three OSes).
 

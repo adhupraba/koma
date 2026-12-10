@@ -70,8 +70,8 @@ The owner delegated the choice (2026-12-09, "do which is best").
   `avdevice`, `avfilter`, `swscale`). Every decoder, demuxer, parser and bitstream filter stays enabled.
   `libswresample` is built because libavcodec needs it: FFmpeg 9.1's DSD, DST and WavPack DSD decoders convert to
   PCM with it, and its native Opus decoder depends on it (`opus_decoder_deps="swresample"`); Koma's code does not
-  call it. The build check requires `CONFIG_SWRESAMPLE 1` and `CONFIG_OPUS_DECODER 1` (amended 2026-12-10, owner
-  decision).
+  call it. The build check requires `CONFIG_SWRESAMPLE 1` in `config.h` and `CONFIG_OPUS_DECODER 1` in
+  `config_components.h` (amended 2026-12-10, owner decision).
 - `--disable-autodetect`, so a machine's installed libraries never change the build; then explicitly
   `--enable-libdav1d`, `--enable-zlib` (Matroska tracks compressed with zlib, the PNG decoder) and the thread
   library: `--enable-pthreads` on Linux and macOS, `--enable-w32threads` on Windows. In FFmpeg 9.1's `configure` the
