@@ -152,14 +152,21 @@ impl LocalSource {
 /// Opens `path` if it is a regular file; anything else is `NotFound`, including a path below a file (Unix
 /// reports `NotADirectory` there, Windows `NotFound`).
 fn open_regular(path: &Path) -> io::Result<File> {
-    let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
-        io::ErrorKind::NotADirectory => io::ErrorKind::NotFound.into(),
-        _ => error,
-    })?;
+    let metadata = std::fs::metadata(path).map_err(below_a_file_is_missing)?;
     if !metadata.is_file() {
         return Err(io::ErrorKind::NotFound.into());
     }
     File::open(path)
+}
+
+/// Maps `NotADirectory` (a path component is a file) to `NotFound`; any other error is unchanged. A separate
+/// function so that every region runs on every OS.
+fn below_a_file_is_missing(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::NotADirectory {
+        io::ErrorKind::NotFound.into()
+    } else {
+        error
+    }
 }
 
 /// An open local file, read by position.
@@ -380,6 +387,14 @@ mod tests {
         let (_dir, source) = source_with(&[("a.bin", &hundred())]);
         let result = source.open(&vpath("a.bin/x"), Interrupt::new());
         assert_eq!(result.err(), Some(SourceError::NotFound));
+    }
+
+    #[test]
+    fn not_a_directory_becomes_not_found() {
+        let mapped = below_a_file_is_missing(Error::from(ErrorKind::NotADirectory));
+        assert_eq!(mapped.kind(), ErrorKind::NotFound);
+        let other = below_a_file_is_missing(Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(other.kind(), ErrorKind::PermissionDenied);
     }
 
     #[test]
