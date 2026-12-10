@@ -321,6 +321,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "koma-sources"
+version = "0.1.0"
+dependencies = [
+ "koma-core",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
