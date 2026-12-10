@@ -7,7 +7,8 @@ use super::pins::{Archive, PINS_PATH, Pins, parse_pins, stamp};
 use super::recipe::{
     BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, clean_bindings_steps, config_problems,
     dav1d_dylib_name, dav1d_install_name_step, dav1d_steps, ffmpeg_steps, in_dir, link_check,
-    link_problem, msys_path, required_tools, shell, zlib_static_name, zlib_steps,
+    link_problem, msys_path, required_tools, run_path_check, run_path_problem, shell,
+    zlib_static_name, zlib_steps,
 };
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
 use crate::tools::{HostOs, sha256_hex};
@@ -243,6 +244,13 @@ fn verify(os: HostOs, pins: &Pins, sys: &mut dyn System, root: &str) -> anyhow::
             bail!("{problem}");
         }
     }
+    if let Some(check) = run_path_check(os, root) {
+        let args: Vec<&str> = check.args.iter().map(String::as_str).collect();
+        let output = stdout_of(sys, &check.program, &args)?;
+        if let Some(problem) = run_path_problem(os, &output) {
+            bail!("{problem}");
+        }
+    }
     Ok(())
 }
 
@@ -252,8 +260,8 @@ mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
     use crate::ffmpeg::recipe::{
-        Step, clean_bindings_steps, dav1d_steps, ffmpeg_steps, link_check, required_tools, shell,
-        zlib_steps,
+        Step, clean_bindings_steps, dav1d_steps, ffmpeg_steps, link_check, required_tools,
+        run_path_check, shell, zlib_steps,
     };
     use crate::tools::sha256_hex;
 
@@ -352,7 +360,9 @@ mod tests {
             }
             HostOs::MacOs => {
                 let check = link_check(os, "/ws").unwrap();
+                let run_path = run_path_check(os, "/ws").unwrap();
                 sys = sys
+                    .with_capture(&line(&run_path), "Load command 9\n          cmd LC_RPATH\n      cmdsize 32\n         path @loader_path (offset 12)\n")
                     .with_capture(
                         &line(&check),
                         "libavcodec.dylib:\n\t@rpath/libavcodec.61.dylib (compatibility version 61.0.0)\n\t@rpath/libdav1d.7.dylib (compatibility version 7.0.0)\n",
@@ -573,11 +583,28 @@ mod tests {
         let mut sys = complete(HostOs::MacOs);
         let (ok, out) = build_on(HostOs::MacOs, &mut sys);
         assert!(ok, "{out}");
-        let otool = sys.commands.len() - 1 - clean_bindings_steps().len();
+        let otool = sys.commands.len() - 2 - clean_bindings_steps().len();
         assert_eq!(
             sys.commands[otool],
             "otool -L /ws/.ffmpeg/install/lib/libavcodec.dylib"
         );
+        assert_eq!(
+            sys.commands[otool + 1],
+            "otool -l /ws/.ffmpeg/install/lib/libavcodec.dylib"
+        );
+    }
+
+    #[test]
+    fn macos_without_a_loader_path_rpath_fails_without_the_stamp() {
+        let check = line(&run_path_check(HostOs::MacOs, "/ws").unwrap());
+        let mut sys = complete(HostOs::MacOs).with_capture(
+            &check,
+            "Load command 9\n          cmd LC_RPATH\n         path /elsewhere (offset 12)\n",
+        );
+        let (ok, out) = build_on(HostOs::MacOs, &mut sys);
+        assert!(!ok);
+        assert!(out.contains("@loader_path"), "{out}");
+        assert!(sys.read_to_string(STAMP).is_err());
     }
 
     #[test]

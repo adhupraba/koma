@@ -304,6 +304,40 @@ pub fn link_check(os: HostOs, root: &str) -> Option<Step> {
     }
 }
 
+/// The command that lists the load commands of the built libavcodec (macOS only), to check its run path.
+#[must_use]
+pub fn run_path_check(os: HostOs, root: &str) -> Option<Step> {
+    (os == HostOs::MacOs).then(|| {
+        step(
+            "otool",
+            &[
+                "-l".to_owned(),
+                below(root, &format!("{INSTALL}/lib/libavcodec.dylib")),
+            ],
+        )
+    })
+}
+
+/// What is wrong with the output of the `run_path_check` command, if anything.
+///
+/// `otool -l` prints each load command as `cmd LC_RPATH` followed by an indented `path <dir> (offset N)` line.
+#[must_use]
+pub fn run_path_problem(os: HostOs, output: &str) -> Option<String> {
+    if os != HostOs::MacOs {
+        return None;
+    }
+    let mut in_rpath = false;
+    let mut found = false;
+    for line in output.lines().map(str::trim) {
+        if let Some(command) = line.strip_prefix("cmd ") {
+            in_rpath = command == "LC_RPATH";
+        } else if in_rpath && let Some(path) = line.strip_prefix("path ") {
+            found |= path.split(" (").next() == Some("@loader_path");
+        }
+    }
+    (!found).then(|| "libavcodec.dylib has no LC_RPATH of @loader_path".to_owned())
+}
+
 /// What is wrong with the output of the `link_check` command, if anything.
 #[must_use]
 pub fn link_problem(os: HostOs, output: &str) -> Option<String> {
@@ -791,6 +825,53 @@ mod tests {
         );
         assert!(link_problem(HostOs::MacOs, "").is_some());
         assert_eq!(link_problem(HostOs::Windows, "anything"), None);
+    }
+
+    const OTOOL_L_OK: &str = "libavcodec.dylib:
+Load command 0
+      cmd LC_SEGMENT_64
+  cmdsize 72
+Load command 14
+          cmd LC_RPATH
+      cmdsize 32
+         path @loader_path (offset 12)
+Load command 15
+          cmd LC_FUNCTION_STARTS
+      cmdsize 16
+";
+
+    #[test]
+    fn run_path_check_reads_the_load_commands_on_macos_only() {
+        assert_eq!(
+            run_path_check(HostOs::MacOs, "/ws"),
+            Some(Step {
+                program: "otool".to_owned(),
+                args: strings(&["-l", "/ws/.ffmpeg/install/lib/libavcodec.dylib"])
+            })
+        );
+        assert_eq!(run_path_check(HostOs::Linux, "/ws"), None);
+        assert_eq!(run_path_check(HostOs::Windows, r"C:\ws"), None);
+    }
+
+    #[test]
+    fn run_path_problem_requires_a_loader_path_rpath() {
+        assert_eq!(run_path_problem(HostOs::MacOs, OTOOL_L_OK), None);
+        let other = OTOOL_L_OK.replace("@loader_path", "/Users/runner/lib");
+        assert!(
+            run_path_problem(HostOs::MacOs, &other)
+                .unwrap()
+                .contains("@loader_path")
+        );
+        assert!(run_path_problem(HostOs::MacOs, "").is_some());
+        // An install name that merely contains the text is not an LC_RPATH.
+        let lookalike =
+            "Load command 3\n          cmd LC_ID_DYLIB\n         name @loader_path (offset 24)\n";
+        assert!(run_path_problem(HostOs::MacOs, lookalike).is_some());
+        // A path line after a different command does not count.
+        let stray = "Load command 3\n          cmd LC_RPATH\n      cmdsize 32\n         path /x (offset 12)\nLoad command 4\n          cmd LC_ID_DYLIB\n         path @loader_path (offset 12)\n";
+        assert!(run_path_problem(HostOs::MacOs, stray).is_some());
+        assert_eq!(run_path_problem(HostOs::Linux, ""), None);
+        assert_eq!(run_path_problem(HostOs::Windows, ""), None);
     }
 
     #[test]

@@ -155,13 +155,19 @@ mod tests {
 
     const REAL: &str = include_str!("../../ffmpeg.toml");
 
+    /// The pin file's own `revision = N` line, so a bump edits only `xtask/ffmpeg.toml`.
+    fn revision_line() -> String {
+        format!("revision = {}", parse_pins(REAL).unwrap().revision)
+    }
+
     #[test]
     fn the_real_pin_file_parses() {
         let pins = parse_pins(REAL).unwrap();
         assert_eq!(pins.ffmpeg.folder(), "ffmpeg-9.1");
         assert_eq!(pins.dav1d.file_name(), "dav1d-1.5.5.tar.xz");
         assert_eq!(pins.zlib.folder(), "zlib-1.4");
-        assert_eq!(pins.revision, 2);
+        assert!(pins.revision >= 1);
+        assert!(REAL.contains(&revision_line()));
         assert!(pins.configure.contains(&"--disable-autodetect".to_owned()));
         assert!(
             pins.dav1d_options
@@ -226,14 +232,14 @@ mod tests {
                 .to_string()
                 .contains("configure.windows")
         );
-        let text = REAL.replace("revision = 2", "revision = \"1\"");
+        let text = REAL.replace(&revision_line(), "revision = \"1\"");
         assert!(
             parse_pins(&text)
                 .unwrap_err()
                 .to_string()
                 .contains("revision")
         );
-        let text = REAL.replace("revision = 2", "revision = -1");
+        let text = REAL.replace(&revision_line(), "revision = -1");
         assert!(
             parse_pins(&text)
                 .unwrap_err()
@@ -333,7 +339,10 @@ mod tests {
         );
         assert_ne!(
             stamp(REAL),
-            stamp(&REAL.replace("revision = 2", "revision = 3"))
+            stamp(&REAL.replace(
+                &revision_line(),
+                &format!("revision = {}", parse_pins(REAL).unwrap().revision + 1)
+            ))
         );
     }
 }
