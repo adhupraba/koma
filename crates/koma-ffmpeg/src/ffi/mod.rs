@@ -9,6 +9,7 @@ use ffmpeg_sys_next as sys;
 pub(crate) mod demux;
 pub(crate) mod io;
 pub(crate) mod log;
+pub(crate) mod packet;
 
 use crate::version::Versions;
 

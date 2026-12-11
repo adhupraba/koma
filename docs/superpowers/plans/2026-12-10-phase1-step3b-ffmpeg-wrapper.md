@@ -454,7 +454,7 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
   `avformat_seek_file(ctx, -1, i64::MIN, ts, ts, 0)`. Only if the keyframe test fails on a clip, retry on error with
   `(ctx, -1, ts, ts, i64::MAX, 0)`. Targets are file time; accurate seeking is `koma-player`'s.
 
-- [ ] **Tests:** `end_or_error_keeps_source_errors` (EOF, `None` → `Ok(false)`; EOF, `Some(TimedOut)` → `Source(TimedOut)`;
+- [x] **Tests:** `end_or_error_keeps_source_errors` (EOF, `None` → `Ok(false)`; EOF, `Some(TimedOut)` → `Source(TimedOut)`;
   EOF, `Some(Interrupted)` → `Interrupted`; `AVERROR(EIO)`, `None` → `Ffmpeg { code: -5 }`); `seek_micros_rounds_down`
   (1,500,000,999 ns → 1,500,000; −1 ns and −1,000 ns → −1; 0 → 0); `an_mp4_reads_every_packet` (50 video, 95 audio, then
   `Ok(false)` twice; first video keyframe at 0; first audio −1024/48000 s); `matroska_packets_without_dts_or_pts` (cover
@@ -466,7 +466,7 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
   clear, seek 0 → packets); `a_read_error_mid_file_reports_the_source_error` (same with `TimedOut`, MP4 and MKV);
   `a_truncated_file_ends_without_panicking` (half the MKV: opens; `Ok(false)` or an error within 1,000 reads);
   `an_unsized_source_still_demuxes` (TS behind `Unsized`); `packets_are_freed`; `packet_is_send`.
-- [ ] **Implement**; README; overview. Record the `cargo test -p koma-ffmpeg` time. **Commit** 
+- [x] **Implement**; README; overview. Record the `cargo test -p koma-ffmpeg` time. **Commit** 
   `feat(ffmpeg): read packets and seek`; PR 3b-6.
 
 ## PR 3b-7: video decoding (`feat/step3b-7-ffmpeg-video`)

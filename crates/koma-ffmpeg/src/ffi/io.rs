@@ -73,7 +73,6 @@ impl Io {
 
     /// Drops the stored error and clears the context's sticky `error` and `eof_reached`, so reads can resume (for
     /// example after an interrupt was cleared).
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by Task 12"))]
     pub(crate) fn clear_error(&mut self) {
         self.take_error();
         // SAFETY: `ctx` is the live context this owner holds; `&mut self` means no FFmpeg call is using it.

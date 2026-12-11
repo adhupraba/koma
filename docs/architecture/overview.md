@@ -42,7 +42,8 @@ Koma links its own FFmpeg, not the system's ([ADR-0038](../adr/0038-ffmpeg-build
 `.ffmpeg/install`, which holds a stamp (the hash of the pin file) that the gates compare. `cargo xtask ffmpeg env`
 and `.cargo/config.toml` point cargo at the build through `FFMPEG_DIR`. CI caches `.ffmpeg/install` by operating
 system, architecture and pin file hash ([xtask README](../../xtask/README.md)). The `koma-ffmpeg` crate links it;
-in step 3a it only checks the run-time versions, and step 3b adds demuxing and decoding.
+step 3a checks the run-time versions, and step 3b adds a demuxer that reads only through Koma's `RandomAccess`
+(`Demuxer`: what a file holds, packets read into reusable `Packet`s, active streams and keyframe seeking) and decoding.
 
 ## Video and UI composition
 One layer in phase 1 ([ADR-0025](../adr/0025-video-and-ui-composition.md)): `koma-render` draws video, subtitles

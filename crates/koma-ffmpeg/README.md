@@ -4,7 +4,8 @@ Koma's only FFmpeg binding: a thin safe wrapper over `ffmpeg-sys-next` ([ADR-000
 
 ## Purpose
 Step 3a links the FFmpeg that `cargo xtask ffmpeg build` installs ([ADR-0038](../../docs/adr/0038-ffmpeg-build-adds-libswresample.md), superseding ADR-0032)
-and checks at run time that the loaded libraries are the ones Koma was built for. Step 3b adds `init` (FFmpeg's log silenced, error mapping), demuxing and decoding.
+and checks at run time that the loaded libraries are the ones Koma was built for. Step 3b adds `init` (FFmpeg's log silenced, error mapping), demuxing (opening, packets, active streams and keyframe
+seeking) and decoding.
 `unsafe` is confined to the `ffi` module ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)).
 
 ## Public API
@@ -21,6 +22,22 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   if FFmpeg stopped probing early and reported success; `Source` when a read failed, even if FFmpeg read on as if the
   file ended there; `TooManyStreams`, `TooManyChapters`, `InvalidData` for bytes
   FFmpeg does not understand, `OutOfMemory` and `Ffmpeg { code }`.
+- `Demuxer::read_packet(&mut self, packet: &mut Packet) -> Result<bool, FfmpegError>` reads the next packet of an active
+  stream into a caller-owned packet: `Ok(true)`, or `Ok(false)` at the end of the file (again on every later call). It
+  checks the interrupt first (`Interrupted`: FFmpeg would first return packets it has buffered), reports a failed read
+  as `Source` (or `Interrupted`) even when FFmpeg reports the end of the file, and never returns a packet of an
+  inactive stream. After an error, clear the interrupt if it was triggered and seek to read on.
+- `Demuxer::set_active_streams(&[usize])`: FFmpeg discards every stream not listed (`AVDISCARD_ALL`); indices without a
+  stream are ignored. Every stream is active after opening; seek after activating one.
+- `Demuxer::seek(target: MediaTime) -> Result<(), FfmpegError>` moves to the last keyframe at or before `target` (file
+  time, as `MediaInfo::start_time` and the packets), or to the first keyframe when `target` is before it, and clears a
+  failed read and the end of the file, so reading resumes (after an interrupt, once it is cleared). MPEG-TS is the
+  exception: there it lands on the last packet decoded at or before the target, keyframe or not (see Invariants).
+  Errors: `Source` or `Interrupted` when a read made while seeking failed and FFmpeg could not seek; FFmpeg's error
+  otherwise. Accurate seeking (decoding and dropping frames up to the target) is `koma-player`'s.
+- `Packet` (`Send`, not `Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
+  read reuses; `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
+  none; `duration` also when it is not positive), `is_keyframe()` and `data()`.
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
   `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
   file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
@@ -67,7 +84,7 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   context's sticky `error` and `eof_reached` so reads can resume. Dropping it frees the buffer (FFmpeg may have
   replaced it, so `av_freep` on the context's field), the context, then the boxed state with its source and
   interrupt.
-- `ffi::demux`: a `Demuxer` holds a `Context` and the `MediaInfo`. The `Context`'s fields drop in order: the format
+- `ffi::demux`: a `Demuxer` holds a `Context`, the `MediaInfo` and a clone of the `Interrupt`. The `Context`'s fields drop in order: the format
   context (`avformat_close_input`; after a failed `avformat_open_input` FFmpeg has freed it and left null), the `Io`,
   then the boxed `Interrupt` that the format context's interrupt callback reads (a shim under `guard::guarded`,
   fallback 1, stop). Before opening, `configure` sets `pb`, `AVFMT_FLAG_CUSTOM_IO` (FFmpeg never closes Koma's AVIO
@@ -83,6 +100,27 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   read as raw integers, never as the bindings' Rust enums, and so are a custom layout's channel ids
   (`formats::channels_to_read`, at most 64); the native mask is read only for a native order and the custom map only
   for a custom one. `stream_parameters` (for the decoders) lends a stream's `AVCodecParameters` and time base.
+- `ffi::demux`, reading: `read_packet` returns `Interrupted` when the interrupt is triggered, then calls the shim
+  `read_frame` (`av_packet_unref`, then `av_read_frame`, which would overwrite a packet's data without releasing it). A
+  negative code goes to `demux::end_or_error` with `Io::take_error`. A packet whose stream FFmpeg discards
+  (`demux::is_active` on the stream's `discard`, read as a raw integer by `discard_of`) is skipped and the next one
+  read: `avformat_find_stream_info` keeps the packets it reads, of every stream, and `av_read_frame` returns them first
+  whatever the stream's `discard` (see Invariants). Otherwise the packet records its stream's time base from
+  `MediaInfo` (none for a stream FFmpeg adds after opening, whose times are then `None`) and `read_packet` returns
+  `Ok(true)`. `set_active_streams` writes `AVDISCARD_DEFAULT` or `AVDISCARD_ALL`
+  to every stream FFmpeg has. `seek` clears the stored error and the AVIO context's `error` and `eof_reached`
+  (`Io::clear_error`), calls `avformat_seek_file` on stream -1 (microseconds, `demux::seek_micros`) with `min_ts`
+  `i64::MIN` and `max_ts` at the target, and if FFmpeg refuses, again with `min_ts` at the target and `max_ts`
+  `i64::MAX`; a negative code becomes `error::failure` with the stored error. It then clears again, so neither a read
+  the demuxer seeked past nor a failed seek's sticky AVIO error outlives the seek.
+- `demux` (pure): `end_or_error(code, stored)` gives `Ok(false)` for `AVERROR_EOF` when the source stored nothing, else
+  `Err(failure(code, stored))`; `seek_micros(target)` converts to microseconds rounding down (`div_euclid`), so a seek
+  never aims past its target; `is_active(discard)` is false only for `AVDISCARD_ALL`.
+- `ffi::packet::Packet`: owns one `AVPacket` (`av_packet_alloc`, freed by `av_packet_free`) and the time base of its
+  stream, set by `read_packet` because `av_read_frame` leaves `AVPacket.time_base` unset. Its accessors read the fields
+  through a shared reference: times through `time::media_time` and `media_duration`, the keyframe flag through
+  `formats::has_flag`, and `data` is empty for a null pointer or a negative size. `stream_index` falls back to
+  `usize::MAX` (no stream) for a negative index, which FFmpeg never returns.
 - `time::{media_time, media_duration}` turn FFmpeg ticks and a time base into `MediaTime` (`None` for `AV_NOPTS_VALUE`, no
   base or overflow); `text::bounded_text` gives lossy UTF-8 cut at a character boundary.
 - `formats`: value tables keyed by `ffmpeg-sys-next` discriminants. `pixel_format` maps the nine YUV formats (`LE` for
@@ -102,7 +140,8 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   thread-local count (`live::count`) so each owner's test checks that nothing leaks; elsewhere they do nothing.
 - `test_media` (tests only): the clips of `tests/media/` through `include_bytes!`, `memory(bytes)` (a
   `MemoryRandomAccess` and its `Interrupt`), and the fakes `Unsized` (no size), `Panicking` (every call panics)
-  and `FailingAfter` (at most 4 KiB per read; reads at or past a limit fail).
+  and `FailingAfter` (at most 4 KiB per read; reads at or past a limit fail). The demuxer tests add `FailsWhenSet`
+  (reads fail with `TimedOut` while a shared flag is set).
 
 ## Invariants
 - The run-time major versions of libavutil, libavcodec and libavformat equal the compiled ones.
@@ -128,6 +167,28 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - FFmpeg 9.1 adds an audio stream's codec delay (`skip_samples`, from Matroska's `CodecDelay`) to its start time
   (`libavformat/demux.c`, lines 927 to 943, checked 2026-12-11): the MKV clip's AAC stream starts at 0 although its
   first packet is at -21 ms, so the file's start time is 0.
+- `Packet` is `Send` (it owns its `AVPacket`; the bytes it refers to are reference-counted with atomic counts, because
+  `av_read_frame` makes every packet it returns reference-counted, `ff_read_packet` and `parse_packet` in
+  `libavformat/demux.c`, FFmpeg 9.1) and not `Sync`. Reading allocates nothing in Koma's code: a `Packet` is
+  allocated once and each read releases its previous data.
+- `avformat_find_stream_info` keeps the packets it reads, of every stream, unless `AVFMT_FLAG_NOBUFFER` is set, and
+  `av_read_frame` returns them before reading on, whatever their stream's `discard` (`libavformat/demux.c`, lines 2843
+  to 2846 and 1620 to 1623, FFmpeg 9.1, checked 2026-12-11): on the MKV clip with only stream 0 active, FFmpeg returns 53
+  packets, three of them from other streams, so `read_packet` skips those itself.
+- The MKV clip's attached picture is its first packet, without a timestamp; FFmpeg queues it again after every seek while
+  its stream is active (`avformat_queue_attached_pictures`, `libavformat/seek.c`, lines 662 and 696, checked 2026-12-11).
+- `avformat_seek_file` with `max_ts` equal to the target does not retry when the demuxer's seek fails (`seek.c`, line
+  704), and formats that seek through FFmpeg's generic index refuse a target before its first entry
+  (`seek_frame_generic`, `seek.c`, lines 538 to 540, checked 2026-12-11): the DSF clip fails a seek to -1 s with code
+  -1 and loses its first packet, so `seek` retries with `min_ts` at the target, which lands on its first packet.
+- MPEG-TS has no index: FFmpeg seeks by a binary search over decoding times, and `mpegts_get_dts` indexes every packet it
+  reads as a keyframe (`libavformat/mpegts.c`, lines 3816 to 3848, checked 2026-12-11). A seek can therefore land on a
+  packet that is not a keyframe: the TS clip seeked to 2.5 s next gives a video packet decoded at 2.48 s that is not a
+  keyframe. `koma-player` has to handle that when it seeks accurately (step 4).
+- A demuxer can report a seek as done although reads it made failed (the MKV clip, with every read failing), and a
+  failed read leaves the AVIO context's `error` set, after which every read that gets no bytes returns it (`avio_read`,
+  `libavformat/aviobuf.c`, lines 667 to 668, checked 2026-12-11): without clearing after the seek, the MKV clip's end would be reported as the stale
+  `Source(TimedOut)` and the TS clip's reads would fail with `AVERROR(EIO)` after a failed seek.
 - The read callback never hands possibly uninitialised FFmpeg memory to safe code as `&mut [u8]`, and leaves FFmpeg's
   buffer untouched when it returns `AVERROR_EOF` or an error: FFmpeg keeps using what its buffer held, for example to
   seek back without reading again (`fill_buffer` in `libavformat/aviobuf.c`, FFmpeg 9.1, checked 2026-12-11), so

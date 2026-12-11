@@ -3,6 +3,7 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+mod demux;
 mod error;
 mod formats;
 // FFmpeg's C API needs `unsafe`; this is the one module that holds it (ADR-0019).
@@ -22,6 +23,7 @@ mod version;
 
 pub use error::FfmpegError;
 pub use ffi::demux::Demuxer;
+pub use ffi::packet::Packet;
 pub use ffi::{compiled_versions, runtime_versions};
 pub use info::{
     AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind, VideoInfo,

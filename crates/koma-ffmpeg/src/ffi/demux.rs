@@ -5,12 +5,14 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
 
 use ffmpeg_sys_next as sys;
-use koma_core::{Interrupt, RandomAccess, SourceError};
+use koma_core::{Interrupt, MediaTime, RandomAccess, SourceError};
 
 use crate::FfmpegError;
-use crate::error::{check, open_result};
+use crate::demux::{end_or_error, is_active, seek_micros};
+use crate::error::{check, failure, open_result};
 use crate::ffi::io::Io;
 use crate::ffi::log::{stream_limit_hit, watch_stream_limit};
+use crate::ffi::packet::Packet;
 use crate::formats::{RawColour, channels_to_read};
 use crate::guard::{guarded, non_null};
 use crate::info::MediaInfo;
@@ -32,10 +34,13 @@ const CUSTOM: u32 = sys::AVChannelOrder::AV_CHANNEL_ORDER_CUSTOM as u32;
 pub struct Demuxer {
     context: Context,
     info: MediaInfo,
+    /// The interrupt given to [`Demuxer::open`], checked before each read.
+    interrupt: Interrupt,
 }
 
-// SAFETY: a `Demuxer` owns everything its pointers reach: the format context with its streams, the AVIO context
-// with its boxed `IoState` (whose source is `RandomAccess: Send`), and the boxed `Interrupt` (`Send` and `Sync`).
+// SAFETY: a `Demuxer` owns everything its pointers reach: the format context with its streams and buffered packets,
+// the AVIO context with its boxed `IoState` (whose source is `RandomAccess: Send`), and the boxed `Interrupt` (`Send`
+// and `Sync`). Packets it fills hold their own references to the bytes they share with it (see `Packet`).
 // Nothing else holds those pointers (`stream_parameters` lends read-only ones for the length of a borrow), and
 // FFmpeg ties none of them to the thread that made them, so they can move to another thread together. The
 // stream-limit flag is thread-local, but only `open` uses it, before the `Demuxer` exists. `Demuxer` stays
@@ -78,7 +83,11 @@ impl Demuxer {
                     // SAFETY: `open_result` passed, so the context is open.
                     map_probe(&unsafe { probe_data(context.format.0) })
                 })
-                .map(|info| Demuxer { context, info })
+                .map(|info| Demuxer {
+                    context,
+                    info,
+                    interrupt: watched,
+                })
         })
     }
 
@@ -86,6 +95,95 @@ impl Demuxer {
     #[must_use]
     pub fn info(&self) -> &MediaInfo {
         &self.info
+    }
+
+    /// Reads the next packet of an active stream into `packet`, releasing what `packet` held: `Ok(true)` when a
+    /// packet was read, `Ok(false)` at the end of the file (and on every later call until a seek). `packet` holds a
+    /// packet only after `Ok(true)`.
+    ///
+    /// # Errors
+    /// [`FfmpegError::Interrupted`] when the interrupt is triggered (checked before FFmpeg is called, which would
+    /// first return packets it has buffered) or the source reported it; [`FfmpegError::Source`] (the source's own
+    /// error) when a read failed, even if FFmpeg reported the end of the file; [`FfmpegError::InvalidData`] or another
+    /// error for damaged data. To read on after an error, clear the interrupt if it was triggered and
+    /// [`seek`](Demuxer::seek).
+    pub fn read_packet(&mut self, packet: &mut Packet) -> Result<bool, FfmpegError> {
+        let ctx = self.context.format.0;
+        loop {
+            if self.interrupt.is_triggered() {
+                return Err(FfmpegError::Interrupted);
+            }
+            // SAFETY: the context is open and `packet` is a live packet; the `&mut` borrows mean nothing else uses
+            // either.
+            let code = unsafe { read_frame(ctx, packet.as_mut_ptr()) };
+            if code < 0 {
+                return end_or_error(code, self.context.io.take_error());
+            }
+            let index = packet.stream_index();
+            // SAFETY: the context is open, and FFmpeg returned a packet of stream `index`, which is below its stream
+            // count (`handle_new_packet` in `libavformat/demux.c` asserts it).
+            if is_active(unsafe { discard_of(ctx, index) }) {
+                let stream = self.info.streams.get(index);
+                packet.set_time_base(stream.and_then(|stream| stream.time_base));
+                return Ok(true);
+            }
+        }
+    }
+
+    /// Makes FFmpeg read only the streams listed in `streams` (indices into [`MediaInfo::streams`]) and discard
+    /// every other stream's packets; an index without a stream is ignored. Every stream is active after opening.
+    /// [`read_packet`](Demuxer::read_packet) never returns a packet of an inactive stream, not even one FFmpeg read
+    /// before (while opening, FFmpeg reads and keeps packets of every stream). A stream made active gets only packets
+    /// FFmpeg has not read yet, so seek after activating one.
+    pub fn set_active_streams(&mut self, streams: &[usize]) {
+        let ctx = self.context.format.0;
+        // SAFETY: the context is open.
+        let count = unsafe { stream_count(ctx) };
+        for index in 0..count {
+            let discard = if streams.contains(&index) {
+                sys::AVDiscard::AVDISCARD_DEFAULT
+            } else {
+                sys::AVDiscard::AVDISCARD_ALL
+            };
+            // SAFETY: the context is open and `index` is below its stream count; `&mut self` means FFmpeg is not
+            // using the context.
+            unsafe { (**(*ctx).streams.add(index)).discard = discard };
+        }
+    }
+
+    /// Moves to the last keyframe at or before `target`, or to the first keyframe when `target` is before it
+    /// (`avformat_seek_file` with `max_ts` at the target, then, if FFmpeg refuses, `min_ts` at the target). MPEG-TS,
+    /// which has no index, is the exception: there it lands on the last packet decoded at or before `target`,
+    /// keyframe or not. `target` is in the file's time, the time [`MediaInfo::start_time`] and the packets use;
+    /// accurate seeking (decoding and dropping frames up to the target) is the caller's. Seeking clears a failed read
+    /// and the end of the file, so reading resumes after an error or, once the interrupt is cleared, an interrupt.
+    ///
+    /// # Errors
+    /// [`FfmpegError::Source`] or [`FfmpegError::Interrupted`] when FFmpeg could not seek because a read failed;
+    /// another error when FFmpeg cannot seek in the file.
+    pub fn seek(&mut self, target: MediaTime) -> Result<(), FfmpegError> {
+        self.context.io.clear_error();
+        let ts = seek_micros(target);
+        let ctx = self.context.format.0;
+        // SAFETY: the context is open, and `&mut self` means nothing else uses it.
+        let code = unsafe { seek_file(ctx, i64::MIN, ts, ts) };
+        let code = if code < 0 {
+            // Formats that seek through FFmpeg's generic index refuse a target before their first keyframe
+            // (`seek_frame_generic` in `libavformat/seek.c`); the first keyframe after the target is then the one.
+            // SAFETY: as above.
+            unsafe { seek_file(ctx, ts, ts, i64::MAX) }
+        } else {
+            code
+        };
+        let result = if code < 0 {
+            Err(failure(code, self.context.io.take_error()))
+        } else {
+            Ok(())
+        };
+        // Drop what the seek's own reads left behind, so reading starts afresh: a demuxer can seek despite a failed
+        // read (of an index at the end of the file, say), and a failed read leaves the AVIO context's `error` set.
+        self.context.io.clear_error();
+        result
     }
 
     /// The codec parameters and time base of stream `stream`, for a decoder to copy, or `None` when the file has no
@@ -240,6 +338,52 @@ unsafe extern "C" fn interrupted(opaque: *mut c_void) -> c_int {
     })
 }
 
+/// Releases what `packet` holds, then reads the next packet into it (`av_read_frame`, which would overwrite a
+/// packet's data without releasing it); returns FFmpeg's code.
+///
+/// # Safety
+/// `ctx` is an open format context and `packet` a live packet; nothing else uses either.
+unsafe fn read_frame(ctx: *mut sys::AVFormatContext, packet: *mut sys::AVPacket) -> c_int {
+    // SAFETY: the caller's contract.
+    unsafe {
+        sys::av_packet_unref(packet);
+        sys::av_read_frame(ctx, packet)
+    }
+}
+
+/// `avformat_seek_file` over every stream (`-1`, times in microseconds) to the keyframe nearest `ts` within
+/// `min_ts..=max_ts`; returns FFmpeg's code.
+///
+/// # Safety
+/// `ctx` is an open format context that nothing else uses.
+unsafe fn seek_file(ctx: *mut sys::AVFormatContext, min_ts: i64, ts: i64, max_ts: i64) -> c_int {
+    // SAFETY: the caller's contract.
+    unsafe { sys::avformat_seek_file(ctx, -1, min_ts, ts, max_ts, 0) }
+}
+
+/// The `discard` setting of stream `index` of the format context `ctx`, read as a plain integer like the other enum
+/// fields.
+///
+/// # Safety
+/// `ctx` is an open format context and `index` is below its stream count.
+unsafe fn discard_of(ctx: *const sys::AVFormatContext, index: usize) -> c_int {
+    // SAFETY: the caller's contract; every stream pointer below the count is valid.
+    unsafe {
+        ptr::addr_of!((**(*ctx).streams.add(index)).discard)
+            .cast::<c_int>()
+            .read()
+    }
+}
+
+/// The number of streams of the open format context `ctx`.
+///
+/// # Safety
+/// `ctx` is an open format context.
+unsafe fn stream_count(ctx: *const sys::AVFormatContext) -> usize {
+    // SAFETY: the caller's contract.
+    usize::try_from(unsafe { (*ctx).nb_streams }).unwrap_or(0)
+}
+
 /// Copies what FFmpeg read about the file: the container's times, the chapters (at most one past the limit,
 /// [`chapters_to_copy`]) and every stream.
 ///
@@ -250,7 +394,7 @@ unsafe fn probe_data(ctx: *mut sys::AVFormatContext) -> ProbeData {
     // pointers, and only indices below those counts are read.
     unsafe {
         let chapter_count = usize::try_from((*ctx).nb_chapters).unwrap_or(0);
-        let stream_count = usize::try_from((*ctx).nb_streams).unwrap_or(0);
+        let stream_count = stream_count(ctx);
         ProbeData {
             start_time: (*ctx).start_time,
             duration: (*ctx).duration,
@@ -402,6 +546,9 @@ unsafe fn c_bytes(text: *const c_char, max: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use koma_core::fakes::MemoryRandomAccess;
     use koma_core::{
         ChannelPosition as P, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange,
@@ -414,8 +561,8 @@ mod tests {
     };
     use crate::live;
     use crate::test_media::{
-        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, FailingAfter, H264_AAC_MP4, H264_AAC_TS,
-        HEVC10_FEATURES_MKV, OPUS_OGG, SQUARE_DSF, STREAMS_257_MKV, memory,
+        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, COVER_PNG, FailingAfter, H264_AAC_MP4, H264_AAC_TS,
+        HEVC10_FEATURES_MKV, OPUS_OGG, SQUARE_DSF, STREAMS_257_MKV, Unsized, memory,
     };
 
     /// Opens `bytes` after `init()`, which the stream limit needs.
@@ -487,6 +634,86 @@ mod tests {
             channel_count: 2,
             channel_positions: vec![P::FrontLeft, P::FrontRight],
         }
+    }
+
+    /// Reads like `memory` until its flag is set, then fails every read with `TimedOut`.
+    struct FailsWhenSet(MemoryRandomAccess, Arc<AtomicBool>);
+
+    impl RandomAccess for FailsWhenSet {
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+            if self.1.load(Ordering::Relaxed) {
+                Err(SourceError::TimedOut)
+            } else {
+                self.0.read_at(offset, buf)
+            }
+        }
+
+        fn size(&self) -> Option<u64> {
+            self.0.size()
+        }
+    }
+
+    /// Opens `bytes` behind a [`FailsWhenSet`]; returns the demuxer, the source's flag and the interrupt.
+    fn open_failing_when_set(bytes: &[u8]) -> (Demuxer, Arc<AtomicBool>, Interrupt) {
+        crate::init().unwrap();
+        let failing = Arc::new(AtomicBool::new(false));
+        let memory = MemoryRandomAccess::new(bytes.to_vec(), Interrupt::new());
+        let source = FailsWhenSet(memory, Arc::clone(&failing));
+        let interrupt = Interrupt::new();
+        let demuxer = Demuxer::open(Box::new(source), interrupt.clone()).unwrap();
+        (demuxer, failing, interrupt)
+    }
+
+    /// What a test notes of a packet.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Seen {
+        stream: usize,
+        pts: Option<MediaTime>,
+        dts: Option<MediaTime>,
+        duration: Option<MediaTime>,
+        keyframe: bool,
+        size: usize,
+    }
+
+    impl Seen {
+        fn of(packet: &Packet) -> Seen {
+            Seen {
+                stream: packet.stream_index(),
+                pts: packet.pts(),
+                dts: packet.dts(),
+                duration: packet.duration(),
+                keyframe: packet.is_keyframe(),
+                size: packet.data().len(),
+            }
+        }
+    }
+
+    /// Reads at most `limit` packets, stopping at the first result other than `Ok(true)`; returns what each packet
+    /// held and that result (`Ok(true)` when the limit was reached).
+    fn read(demuxer: &mut Demuxer, limit: usize) -> (Vec<Seen>, Result<bool, FfmpegError>) {
+        let mut packet = Packet::new().unwrap();
+        let mut seen = Vec::new();
+        while seen.len() < limit {
+            match demuxer.read_packet(&mut packet) {
+                Ok(true) => seen.push(Seen::of(&packet)),
+                other => return (seen, other),
+            }
+        }
+        (seen, Ok(true))
+    }
+
+    /// The next packet of stream 0 (the video stream of every clip read here).
+    fn next_video(demuxer: &mut Demuxer) -> Seen {
+        let (seen, _) = read(demuxer, 1000);
+        *seen.iter().find(|packet| packet.stream == 0).unwrap()
+    }
+
+    /// The packets of `stream` among `seen`.
+    fn of_stream(seen: &[Seen], stream: usize) -> Vec<Seen> {
+        seen.iter()
+            .filter(|packet| packet.stream == stream)
+            .copied()
+            .collect()
     }
 
     const DEFAULT: Disposition = Disposition {
@@ -780,6 +1007,192 @@ mod tests {
         );
         assert!(demuxer.stream_parameters(0).is_some());
         assert!(demuxer.stream_parameters(2).is_none());
+    }
+
+    #[test]
+    fn an_mp4_reads_every_packet() {
+        let mut demuxer = open(H264_AAC_MP4).unwrap();
+        let (seen, end) = read(&mut demuxer, 1000);
+        assert_eq!(end, Ok(false));
+        assert_eq!(read(&mut demuxer, 1000), (Vec::new(), Ok(false)));
+        let (video, audio) = (of_stream(&seen, 0), of_stream(&seen, 1));
+        assert_eq!((video.len(), audio.len(), seen.len()), (50, 95, 145));
+        assert_eq!(
+            (
+                video[0].pts,
+                video[0].dts,
+                video[0].duration,
+                video[0].keyframe
+            ),
+            (
+                Some(MediaTime::ZERO),
+                Some(millis(-80)),
+                Some(millis(40)),
+                true
+            )
+        );
+        assert_eq!(video.iter().filter(|packet| packet.keyframe).count(), 2);
+        assert!(seen.iter().all(|packet| packet.size > 0));
+        let samples = |count| MediaTime::from_ticks(count, TimeBase::new(1, 48_000).unwrap());
+        assert_eq!(
+            (audio[0].pts, audio[0].dts, audio[0].duration),
+            (samples(-1024), samples(-1024), samples(1024))
+        );
+        assert!(audio.iter().all(|packet| packet.keyframe));
+    }
+
+    #[test]
+    fn matroska_packets_without_dts_or_pts() {
+        let mut demuxer = open(HEVC10_FEATURES_MKV).unwrap();
+        let mut cover = Packet::new().unwrap();
+        assert_eq!(demuxer.read_packet(&mut cover), Ok(true));
+        assert_eq!((cover.stream_index(), cover.pts()), (4, None));
+        assert_eq!(cover.data(), COVER_PNG);
+        let video = next_video(&mut demuxer);
+        // The packet holds its own reference to the bytes it shares with the demuxer.
+        drop(demuxer);
+        assert_eq!(cover.data(), COVER_PNG);
+        assert_eq!(
+            (video.pts, video.dts, video.duration, video.keyframe),
+            (Some(MediaTime::ZERO), None, Some(millis(40)), true)
+        );
+    }
+
+    #[test]
+    fn inactive_streams_are_skipped() {
+        let mut demuxer = open(HEVC10_FEATURES_MKV).unwrap();
+        demuxer.set_active_streams(&[0, 99]);
+        let (seen, end) = read(&mut demuxer, 1000);
+        assert_eq!(end, Ok(false));
+        assert_eq!(seen.len(), 50);
+        assert!(seen.iter().all(|packet| packet.stream == 0));
+    }
+
+    #[test]
+    fn seeking_lands_on_the_keyframe_before() {
+        let mut demuxer = open(H264_AAC_MP4).unwrap();
+        demuxer.seek(millis(1500)).unwrap();
+        let video = next_video(&mut demuxer);
+        assert_eq!((video.pts, video.keyframe), (Some(millis(1000)), true));
+    }
+
+    #[test]
+    fn seeking_before_the_first_keyframe_lands_on_it() {
+        let mut demuxer = open(H264_AAC_TS).unwrap();
+        demuxer.seek(MediaTime::ZERO).unwrap();
+        let video = next_video(&mut demuxer);
+        assert_eq!((video.pts, video.keyframe), (Some(millis(1480)), true));
+        // The DSF clip seeks through FFmpeg's generic index, which refuses a target before its first entry
+        // (`seek_frame_generic` in `libavformat/seek.c`); `seek` then retries forward.
+        for clip in [H264_AAC_MP4, HEVC10_FEATURES_MKV, SQUARE_DSF] {
+            let mut demuxer = open(clip).unwrap();
+            demuxer.seek(millis(-1000)).unwrap();
+            let video = next_video(&mut demuxer);
+            assert_eq!((video.pts, video.keyframe), (Some(MediaTime::ZERO), true));
+        }
+    }
+
+    #[test]
+    fn reading_resumes_after_an_interrupt_and_a_seek() {
+        let mut demuxer =
+            open_failing_after(H264_AAC_MP4, 40_000, SourceError::Interrupted).unwrap();
+        let (_, end) = read(&mut demuxer, 1000);
+        assert_eq!(end, Err(FfmpegError::Interrupted));
+        demuxer.seek(MediaTime::ZERO).unwrap();
+        assert_eq!(read(&mut demuxer, 1).1, Ok(true));
+
+        crate::init().unwrap();
+        let (source, interrupt) = memory(H264_AAC_MP4);
+        let mut demuxer = Demuxer::open(source, interrupt.clone()).unwrap();
+        assert_eq!(read(&mut demuxer, 10), (read_mp4_head(10), Ok(true)));
+        interrupt.trigger();
+        assert_eq!(read(&mut demuxer, 1).1, Err(FfmpegError::Interrupted));
+        interrupt.clear();
+        demuxer.seek(MediaTime::ZERO).unwrap();
+        let (seen, end) = read(&mut demuxer, 1000);
+        assert_eq!((seen.len(), end), (145, Ok(false)));
+    }
+
+    #[test]
+    fn a_failed_read_while_seeking_is_reported() {
+        let (mut demuxer, failing, interrupt) = open_failing_when_set(H264_AAC_TS);
+        // MPEG-TS has no index: FFmpeg seeks by reading timestamps across the file.
+        failing.store(true, Ordering::Relaxed);
+        assert_eq!(
+            demuxer.seek(millis(2500)),
+            Err(FfmpegError::Source(SourceError::TimedOut))
+        );
+        failing.store(false, Ordering::Relaxed);
+        interrupt.trigger();
+        assert_eq!(demuxer.seek(millis(2500)), Err(FfmpegError::Interrupted));
+        interrupt.clear();
+        demuxer.seek(millis(2400)).unwrap();
+        let video = next_video(&mut demuxer);
+        assert_eq!((video.pts, video.keyframe), (Some(millis(2480)), true));
+    }
+
+    #[test]
+    fn a_seek_forgets_the_reads_it_failed() {
+        // The Matroska demuxer reports success for this seek although every read it makes fails; without clearing
+        // what those reads stored, the end of the file would later be reported as `Source(TimedOut)`.
+        let (mut demuxer, failing, _) = open_failing_when_set(HEVC10_FEATURES_MKV);
+        failing.store(true, Ordering::Relaxed);
+        demuxer.seek(MediaTime::ZERO).unwrap();
+        failing.store(false, Ordering::Relaxed);
+        let (seen, end) = read(&mut demuxer, 1000);
+        assert_eq!((seen.len(), end), (211, Ok(false)));
+    }
+
+    #[test]
+    fn mpeg_ts_seeks_to_a_decoding_time_not_a_keyframe() {
+        // MPEG-TS has no index: FFmpeg's binary search lands on the last packet whose decoding time is at or before
+        // the target, keyframe or not (`mpegts_get_dts` in `libavformat/mpegts.c` indexes every packet it reads as a
+        // keyframe). The clip's second keyframe has decoding time 2.4 s and presentation time 2.48 s.
+        let mut demuxer = open(H264_AAC_TS).unwrap();
+        demuxer.seek(millis(2400)).unwrap();
+        let video = next_video(&mut demuxer);
+        assert_eq!(
+            (video.pts, video.dts, video.keyframe),
+            (Some(millis(2480)), Some(millis(2400)), true)
+        );
+        demuxer.seek(millis(2500)).unwrap();
+        let video = next_video(&mut demuxer);
+        assert_eq!((video.dts, video.keyframe), (Some(millis(2480)), false));
+    }
+
+    /// The first `count` packets of the MP4 clip.
+    fn read_mp4_head(count: usize) -> Vec<Seen> {
+        read(&mut open(H264_AAC_MP4).unwrap(), count).0
+    }
+
+    #[test]
+    fn a_read_error_mid_file_reports_the_source_error() {
+        for clip in [H264_AAC_MP4, HEVC10_FEATURES_MKV] {
+            let mut demuxer = open_failing_after(clip, 40_000, SourceError::TimedOut).unwrap();
+            let (_, end) = read(&mut demuxer, 1000);
+            assert_eq!(end, Err(FfmpegError::Source(SourceError::TimedOut)));
+            demuxer.seek(MediaTime::ZERO).unwrap();
+            assert_eq!(read(&mut demuxer, 1).1, Ok(true));
+        }
+    }
+
+    #[test]
+    fn a_truncated_file_ends_without_panicking() {
+        let half = &HEVC10_FEATURES_MKV[..HEVC10_FEATURES_MKV.len() / 2];
+        let mut demuxer = open(half).unwrap();
+        let (seen, end) = read(&mut demuxer, 1000);
+        assert_ne!(end, Ok(true));
+        assert!(!seen.is_empty());
+    }
+
+    #[test]
+    fn an_unsized_source_still_demuxes() {
+        crate::init().unwrap();
+        let source = Unsized::new(H264_AAC_TS);
+        let mut demuxer = Demuxer::open(Box::new(source), Interrupt::new()).unwrap();
+        let (seen, end) = read(&mut demuxer, 1000);
+        assert_eq!((seen.len(), end), (145, Ok(false)));
+        assert_eq!(seen, read(&mut open(H264_AAC_TS).unwrap(), 1000).0);
     }
 
     #[test]
