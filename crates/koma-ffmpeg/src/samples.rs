@@ -34,7 +34,6 @@ pub(crate) fn sample_to_f32(kind: SampleKind, bytes: &[u8]) -> f32 {
 /// Converts the whole samples of `src` (type `kind`) and writes sample `k` to `out[first + k * step]` while that
 /// index is in range; a trailing partial sample is ignored. Returns the number of samples written. A `step` of 0
 /// counts as 1.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 16"))]
 pub(crate) fn write_interleaved(
     kind: SampleKind,
     src: &[u8],
@@ -52,7 +51,6 @@ pub(crate) fn write_interleaved(
 
 /// The bytes of one audio plane (planar) or of the whole buffer (packed) holding `samples` samples per channel
 /// of `channels` channels.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 16"))]
 pub(crate) const fn audio_plane_len(
     format: SampleFormat,
     channels: usize,
@@ -64,6 +62,11 @@ pub(crate) const fn audio_plane_len(
     } else {
         one.saturating_mul(channels)
     }
+}
+
+/// How many planes a frame of `channels` channels in `format` has: one per channel when it is planar, else one.
+pub(crate) const fn audio_planes(format: SampleFormat, channels: usize) -> usize {
+    if format.planar { channels } else { 1 }
 }
 
 #[cfg(test)]
@@ -178,5 +181,7 @@ mod tests {
         };
         assert_eq!(audio_plane_len(packed, 2, 10), 40);
         assert_eq!(audio_plane_len(planar, 6, 10), 40);
+        assert_eq!(audio_planes(packed, 6), 1);
+        assert_eq!(audio_planes(planar, 6), 6);
     }
 }

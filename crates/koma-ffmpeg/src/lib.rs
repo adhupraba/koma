@@ -25,11 +25,12 @@ mod version;
 
 pub use decode::{ReceiveOutcome, SendOutcome};
 pub use error::FfmpegError;
-pub use ffi::decode::VideoDecoder;
+pub use ffi::decode::{AudioDecoder, VideoDecoder};
 pub use ffi::demux::Demuxer;
-pub use ffi::frame::{Plane, VideoFrame};
+pub use ffi::frame::{AudioFrame, Plane, VideoFrame};
 pub use ffi::packet::Packet;
 pub use ffi::{compiled_versions, runtime_versions};
+pub use formats::{SampleFormat, SampleKind};
 pub use info::{
     AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind, VideoInfo,
 };

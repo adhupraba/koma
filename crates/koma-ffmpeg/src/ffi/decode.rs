@@ -11,13 +11,17 @@ use crate::FfmpegError;
 use crate::decode::{ReceiveOutcome, SendOutcome, receive_outcome, send_outcome, thread_count};
 use crate::error::check;
 use crate::ffi::demux::Demuxer;
-use crate::ffi::frame::{Frame, VideoFrame};
+use crate::ffi::frame::{AudioFrame, Frame, VideoFrame};
 use crate::ffi::packet::Packet;
 use crate::guard::{non_null, present};
 use crate::live;
 
 const VIDEO: c_int = sys::AVMediaType::AVMEDIA_TYPE_VIDEO as c_int;
 const AUDIO: c_int = sys::AVMediaType::AVMEDIA_TYPE_AUDIO as c_int;
+
+/// The `thread_count` of an audio decoder: one, FFmpeg's default. Audio decodes quickly on one thread, and frame
+/// threads (FLAC has them) would only delay the first frame.
+const AUDIO_THREADS: c_int = 1;
 
 /// An open software decoder (FFmpeg's codec context), the part every kind of decoder shares. It holds a copy of its
 /// stream's codec parameters, so it does not borrow the demuxer. Dropping it frees the context.
@@ -260,6 +264,75 @@ impl VideoDecoder {
     }
 }
 
+/// A software audio decoder for one stream. It copies the stream's codec parameters when it is opened, so it does not
+/// borrow the [`Demuxer`] and can move to its own thread. It decodes on one thread.
+///
+/// Decoding follows the same send and receive model as [`VideoDecoder`]: send packets with
+/// [`send_packet`](AudioDecoder::send_packet) until it reports [`SendOutcome::Full`], then receive frames with
+/// [`receive_frame`](AudioDecoder::receive_frame) until [`ReceiveOutcome::NeedsInput`], and send the packet that did
+/// not fit again. At the end of the file, [`send_end_of_stream`](AudioDecoder::send_end_of_stream) and receive until
+/// [`ReceiveOutcome::EndOfStream`]; after a seek, [`flush`](AudioDecoder::flush).
+///
+/// An `AudioDecoder` can move to another thread but cannot be shared between threads.
+pub struct AudioDecoder {
+    decoder: Decoder,
+}
+
+impl AudioDecoder {
+    /// Opens a decoder for the audio stream `stream` (an index into [`MediaInfo::streams`](crate::MediaInfo::streams))
+    /// of `demuxer`. DSD decodes to 32-bit float PCM.
+    ///
+    /// # Errors
+    /// [`FfmpegError::Ffmpeg`] with `AVERROR(EINVAL)` when the file has no stream `stream` or it is not an audio
+    /// stream; [`FfmpegError::UnsupportedCodec`] when the build has no decoder for its codec;
+    /// [`FfmpegError::OutOfMemory`] or another error when FFmpeg cannot open the decoder.
+    pub fn open(demuxer: &Demuxer, stream: usize) -> Result<AudioDecoder, FfmpegError> {
+        Decoder::open(demuxer, stream, false, AUDIO_THREADS).map(|decoder| AudioDecoder { decoder })
+    }
+
+    /// The name of FFmpeg's decoder, such as "aac", "flac" or "opus".
+    #[must_use]
+    pub fn decoder_name(&self) -> &str {
+        self.decoder.name()
+    }
+
+    /// Sends a packet of the decoder's stream. [`SendOutcome::Full`] means the decoder did not take it: receive frames
+    /// first, then send it again. An empty packet (one never filled) ends the stream like
+    /// [`send_end_of_stream`](AudioDecoder::send_end_of_stream).
+    ///
+    /// # Errors
+    /// [`FfmpegError::InvalidData`] or another error for data the decoder cannot use; `FfmpegError::Ffmpeg` with
+    /// `AVERROR_EOF` after the end of the stream was sent, until [`flush`](AudioDecoder::flush).
+    pub fn send_packet(&mut self, packet: &Packet) -> Result<SendOutcome, FfmpegError> {
+        send_outcome(self.decoder.send(packet))
+    }
+
+    /// Tells the decoder that no packet follows, so it gives the frames it still holds; receive them until
+    /// [`ReceiveOutcome::EndOfStream`].
+    ///
+    /// # Errors
+    /// `FfmpegError::Ffmpeg` with `AVERROR_EOF` when the end was already sent (until [`flush`](AudioDecoder::flush)).
+    pub fn send_end_of_stream(&mut self) -> Result<(), FfmpegError> {
+        check(self.decoder.send_end()).map(|_| ())
+    }
+
+    /// Receives the next decoded samples into `frame`, releasing the samples it held. `frame` holds samples only
+    /// after [`ReceiveOutcome::Frame`].
+    ///
+    /// # Errors
+    /// [`FfmpegError::InvalidData`] or another error when decoding failed; decoding can go on with the next frame or
+    /// packet.
+    pub fn receive_frame(&mut self, frame: &mut AudioFrame) -> Result<ReceiveOutcome, FfmpegError> {
+        receive_outcome(self.decoder.receive(frame.frame_mut()))
+    }
+
+    /// Drops every packet and frame the decoder holds, so the next frame comes from the next packet sent. Call it after
+    /// each [`Demuxer::seek`] and to decode again after the end of the stream.
+    pub fn flush(&mut self) {
+        self.decoder.flush();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::iter;
@@ -491,6 +564,50 @@ mod tests {
     }
 
     #[test]
+    fn audio_decoders_and_frames_are_freed() {
+        let start = live::count();
+        let mut demuxer = open_demuxer(H264_AAC_MP4, 1);
+        let opened = live::count();
+        let mut decoder = AudioDecoder::open(&demuxer, 1).unwrap();
+        assert_eq!(decoder.decoder_name(), "aac");
+        assert_eq!(live::count(), opened + 1);
+        let mut packet = Packet::new().unwrap();
+        let mut frame = AudioFrame::new().unwrap();
+        assert_eq!(live::count(), opened + 3);
+        let mut frames = 0;
+        while frames < 5 && demuxer.read_packet(&mut packet).unwrap() {
+            assert_eq!(decoder.send_packet(&packet), Ok(SendOutcome::Accepted));
+            while decoder.receive_frame(&mut frame) == Ok(ReceiveOutcome::Frame) {
+                frames += 1;
+            }
+        }
+        assert!(frames >= 5);
+        decoder.send_end_of_stream().unwrap();
+        assert_eq!(
+            iter::repeat_with(|| decoder.receive_frame(&mut frame))
+                .find(|outcome| *outcome != Ok(ReceiveOutcome::Frame)),
+            Some(Ok(ReceiveOutcome::EndOfStream))
+        );
+        assert!(decoder.send_packet(&packet).is_err());
+        decoder.flush();
+        assert_eq!(decoder.send_packet(&packet), Ok(SendOutcome::Accepted));
+        assert_eq!(live::count(), opened + 3);
+        drop((packet, frame));
+        assert_eq!(live::count(), opened + 1);
+        drop(decoder);
+        assert_eq!(live::count(), opened);
+        assert_eq!(
+            AudioDecoder::open(&demuxer, 0).err(),
+            Some(FfmpegError::Ffmpeg {
+                code: sys::AVERROR(sys::EINVAL)
+            })
+        );
+        assert_eq!(live::count(), opened);
+        drop(demuxer);
+        assert_eq!(live::count(), start);
+    }
+
+    #[test]
     fn decoder_and_frame_are_send() {
         /// `check` resolves only while `T` is not `Sync`: if it were, both impls would apply.
         trait NotSync<A> {
@@ -498,8 +615,13 @@ mod tests {
         }
         impl<T: ?Sized> NotSync<()> for T {}
         impl<T: ?Sized + Sync> NotSync<u8> for T {}
+        fn send<T: Send>() {}
         <VideoDecoder as NotSync<_>>::check();
         <VideoFrame as NotSync<_>>::check();
+        <AudioDecoder as NotSync<_>>::check();
+        <AudioFrame as NotSync<_>>::check();
+        send::<AudioDecoder>();
+        send::<AudioFrame>();
         let mut demuxer = open_demuxer(H264_AAC_MP4, 0);
         let mut decoder = VideoDecoder::open(&demuxer, 0, None).unwrap();
         let mut packet = Packet::new().unwrap();

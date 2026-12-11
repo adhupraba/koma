@@ -59,9 +59,9 @@ pub(crate) fn pixel_format(raw: i32) -> PixelFormat {
     lookup(&PIXEL_FORMATS, raw, PixelFormat::Other)
 }
 
-/// The type of one audio sample.
+/// The type of one audio sample, stored in native byte order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SampleKind {
+pub enum SampleKind {
     /// Unsigned 8 bits.
     U8,
     /// Signed 16 bits.
@@ -78,7 +78,8 @@ pub(crate) enum SampleKind {
 
 impl SampleKind {
     /// The size of one sample in bytes.
-    pub(crate) const fn bytes(self) -> usize {
+    #[must_use]
+    pub const fn bytes(self) -> usize {
         match self {
             SampleKind::U8 => 1,
             SampleKind::S16 => 2,
@@ -90,11 +91,12 @@ impl SampleKind {
 
 /// An FFmpeg sample format: the sample type and whether each channel has its own plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SampleFormat {
+pub struct SampleFormat {
     /// The type of one sample.
-    pub(crate) kind: SampleKind,
-    /// `true` when every channel is stored in its own plane.
-    pub(crate) planar: bool,
+    pub kind: SampleKind,
+    /// `true` when every channel is stored in its own plane; `false` when the channels' samples alternate in one
+    /// plane.
+    pub planar: bool,
 }
 
 /// Each PCM format with its sample type and whether it is planar.
@@ -163,7 +165,6 @@ const SAMPLE_FORMATS: [(i32, SampleKind, bool); 12] = [
 
 /// The PCM sample format for FFmpeg's `AVSampleFormat` value `raw`, or `None` for `NONE`, `DSD` and
 /// any unknown value.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 16"))]
 pub(crate) fn sample_format(raw: i32) -> Option<SampleFormat> {
     SAMPLE_FORMATS
         .iter()
@@ -485,7 +486,12 @@ pub(crate) fn channels_to_read(count: i32) -> usize {
 /// The position of the channel at `index` in a layout of channel order `order` (`AVChannelOrder`). A native
 /// layout lists the set bits of `mask` from the lowest; a custom layout gives `custom_id`, the raw
 /// `AVChannelCustom.id` of that channel. Every other order has no positions.
-fn position_at(order: u32, mask: u64, custom_id: Option<i32>, index: usize) -> ChannelPosition {
+pub(crate) fn position_at(
+    order: u32,
+    mask: u64,
+    custom_id: Option<i32>,
+    index: usize,
+) -> ChannelPosition {
     if order == sys::AVChannelOrder::AV_CHANNEL_ORDER_NATIVE as u32 {
         (0..u64::BITS)
             .filter(|bit| mask >> bit & 1 == 1)

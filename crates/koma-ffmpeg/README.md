@@ -55,6 +55,22 @@ seeking) and decoding.
   `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `stride` × `PixelFormat::plane_rows` bytes (10- and
   12-bit samples are little-endian `u16`). `plane` gives `None` for an `Other` picture, a plane the format or the frame
   lacks, a negative stride, and a plane that would end past the frame's buffer (see Invariants).
+- `AudioDecoder` (`Send`, not `Sync`): `AudioDecoder::open(demuxer: &Demuxer, stream: usize)` opens a software decoder
+  for an audio stream on one thread (FFmpeg's default `thread_count`); errors as `VideoDecoder::open`, with
+  `AVERROR(EINVAL)` for a stream that is not audio. `decoder_name()` ("aac", "ac3", "flac", "opus",
+  "dsd_lsbf_planar"), `send_packet`, `send_end_of_stream`, `receive_frame(&mut AudioFrame)` and `flush` work as
+  `VideoDecoder`'s. DSD decodes to 32-bit float PCM inside libavcodec (ADR-0038).
+- `AudioFrame` (`Send`, not `Sync`): `AudioFrame::new()` allocates one `AVFrame` (`OutOfMemory` if that fails), which every
+  `receive_frame` reuses; `sample_format() -> Option<SampleFormat>` (`None` when empty or not PCM), `sample_rate()`,
+  `channel_count()` and `sample_count()` (per channel; all 0 when empty), `channel_position(index) -> ChannelPosition`
+  (from a native mask or a custom layout's ids; `Unknown` for other orders, unknown ids and indices past the last
+  channel), `pts()` and `plane(index) -> Option<&[u8]>`: a planar format's channel `index`, or a packed format's plane 0
+  with the channels alternating, in native byte order; `None` when empty, for a plane the frame lacks and for one that
+  would end past the frame's buffers. `copy_to_f32_interleaved(&mut [f32]) -> usize` writes min(sample count,
+  `out.len()` / channels) whole sample frames as interleaved floats (integers scaled to -1.0..1.0) and returns the
+  floats written; 0 when empty, without channels or when a plane is missing.
+- `SampleFormat { kind: SampleKind, planar: bool }` and `SampleKind` (`U8`, `S16`, `S32`, `S64`, `F32`, `F64`;
+  `bytes()` gives a sample's size).
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
   `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
   file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
@@ -141,25 +157,34 @@ seeking) and decoding.
   `from_code`), `receive_outcome(code)` `avcodec_receive_frame`'s (0 `Frame`, `AVERROR(EAGAIN)` `NeedsInput`, `AVERROR_EOF`
   `EndOfStream`, else `from_code`), and `thread_count(threads)` gives `AVCodecContext.thread_count` (0 for `None`, the
   count capped at `c_int::MAX`).
-- `ffi::decode::Decoder`: the codec context every decoder kind shares. `open(demuxer, stream, video, threads)` takes the
+- `ffi::decode::Decoder`: the codec context every decoder kind shares (`VideoDecoder` passes its `thread_count`,
+  `AudioDecoder` 1). `open(demuxer, stream, video, threads)` takes the
   stream's `AVCodecParameters` and time base from `Demuxer::stream_parameters`, checks the media type (read as a raw
   integer), finds the decoder with `avcodec_find_decoder` (`guard::present`, `UnsupportedCodec`), allocates the context
   (`avcodec_alloc_context3`, owned at once), copies the parameters (`avcodec_parameters_to_context`), sets
   `pkt_timebase` to the stream's time base and `thread_count`, and opens it (`avcodec_open2`, no options, no hardware
   device), all in one `and_then` chain. `send` (`avcodec_send_packet`), `send_end` (a null packet), `receive` (records
   the decoder's time base on the frame, then `avcodec_receive_frame`), `flush` (`avcodec_flush_buffers`) and `name` (the
-  decoder's static name) are thin; `VideoDecoder` maps their codes through `decode`. Dropping it calls
+  decoder's static name) are thin; `VideoDecoder` and `AudioDecoder` map their codes through `decode`. Dropping it calls
   `avcodec_free_context`.
 - `ffi::frame`: `Frame` owns one `AVFrame` (`av_frame_alloc`, freed by `av_frame_free`) and the time base of the decoder
   that last filled it; `pts` reads `best_effort_timestamp` in it through `time::media_time`, `duration` the frame's
   `duration` through `time::media_duration`. `raw_colour` reads the four colour codes as raw integers
   (`ffi::read_u32`, shared with `ffi::demux`), and `raw` lends the `AVFrame` for integer and pointer fields only (its
-  enum fields can hold any value the file gave). `buffers` lists the address and size of each `AVFrame.buf` reference.
+  enum fields can hold any value the file gave). `buffers` lists the address and size of each `AVFrame.buf` reference, then of each `extended_buf` one (an audio frame's
+  planes past the eighth). `channel_position` reads the layout's order (raw), its mask for a native order and, for a
+  custom order, the raw `id` of channel `index` when `index` is below `nb_channels`, and passes them to
+  `formats::position_at`; it allocates nothing and never calls `av_channel_layout_channel_from_index`.
   `VideoFrame` wraps a `Frame` and reads `width`, `height` (`try_from`, 0 for a negative value), the keyframe flag
   (`AV_FRAME_FLAG_KEY`, `formats::has_flag`), the pixel format (`format`, through `formats::pixel_format`) and the
   colour (`formats::colour`). `plane` takes the rows from `PixelFormat::plane_rows`, the stride and length from the pure
   `plane_size` (`None` for a negative `linesize`) and gives the slice only when the pure `fits` finds those bytes inside
   one of the frame's buffers.
+  `AudioFrame` wraps a `Frame` and reads `format` (through `formats::sample_format`), `sample_rate`, `nb_samples` and
+  `ch_layout.nb_channels` (`try_from`, 0 for a negative value). `plane` takes the plane's pointer from
+  `extended_data` (`samples::audio_planes` entries) and its length from `samples::audio_plane_len`, and gives the slice
+  only when `fits` finds it inside one of the frame's buffers. `copy_to_f32_interleaved` limits `out` to whole sample
+  frames and calls `samples::write_interleaved` once per plane (start at the plane's channel, step the plane count).
 - `ffi::packet::Packet`: owns one `AVPacket` (`av_packet_alloc`, freed by `av_packet_free`) and the time base of its
   stream, set by `read_packet` because `av_read_frame` leaves `AVPacket.time_base` unset (`as_ptr` lends it to
   `avcodec_send_packet`). Its accessors read the fields
@@ -168,7 +193,8 @@ seeking) and decoding.
   `usize::MAX` (no stream) for a negative index, which FFmpeg never returns.
 - `samples`: `sample_to_f32` (native-endian sample to float: U8 centred on 128 and scaled by 128, signed integers by 2^(bits-1),
   F64 narrowed), `write_interleaved` (sample `k` to `out[first + k * step]` while in range, whole samples only, returns the
-  count) and `audio_plane_len` (bytes of a plane, or of the packed buffer); pure, for the audio frame.
+  count), `audio_plane_len` (bytes of a plane, or of the packed buffer) and `audio_planes` (the channel count when
+  planar, else 1); pure, for the audio frame.
 - `time::{media_time, media_duration}` turn FFmpeg ticks and a time base into `MediaTime` (`None` for `AV_NOPTS_VALUE`, no
   base or overflow); `text::bounded_text` gives lossy UTF-8 cut at a character boundary.
 - `formats`: value tables keyed by `ffmpeg-sys-next` discriminants. `pixel_format` maps the nine YUV formats (`LE` for
@@ -225,6 +251,13 @@ seeking) and decoding.
   `libavutil/buffer.c`, FFmpeg 9.1) and not `Sync`. Decoding allocates nothing in Koma's code: a `VideoFrame` is
   allocated once, and `avcodec_receive_frame` releases the frame's previous picture first, returning its buffers to
   the decoder's pool (`libavcodec/avcodec.c`, line 711, FFmpeg 9.1, checked 2026-12-12).
+- An `AudioDecoder` and an `AudioFrame` are `Send` and not `Sync`, for the same reasons as their video counterparts. An
+  audio plane's slice stays inside the frame's buffers too: `plane` checks it against `buf` and `extended_buf`.
+- FFmpeg 9.1's decoders drop a stream's leading codec-delay samples and move the frame's time on by as much: the
+  demuxer attaches the delay (Matroska's `CodecDelay`) to the first packet as `skip_samples` side data
+  (`libavformat/demux.c`, lines 1569 to 1580), and `libavcodec/decode.c` (lines 367 to 400) cuts it from the frames
+  (checked 2026-12-12). The MKV clip's AAC stream, whose first packet is at -21 ms, decodes from 0, and its AC3
+  stream's first frame holds 1,280 samples instead of 1,536 (96,512 samples in all, not 63 × 1,536 = 96,768).
 - A plane's slice (`stride` × rows) stays inside the frame's buffers. FFmpeg documents that every `data` pointer points
   inside one of the frame's `buf` references (`libavutil/frame.h`, line 646), and its default buffers hold whole padded rows
   (`libavcodec/get_buffer.c`, lines 93 to 122; `libdav1d.c`, line 81), but cropping can leave less: with a left crop,
@@ -278,8 +311,9 @@ Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and
 from memory. Without the `ffmpeg env` variables the test binary fails to load the libraries (it does not fall
 back to a system FFmpeg of another major version).
 
-Run time (Linux development machine, 2026-12-12, 115 tests): `cargo test -p koma-ffmpeg` takes 0.39 s after a source
-change (the crate is recompiled) and 0.13 s with nothing to rebuild; the tests themselves finish in 0.04 s. The plan's
+Run time (Linux development machine, 2026-12-12, 130 tests): `cargo test -p koma-ffmpeg` takes 0.43 s after a source
+change (the crate is recompiled) and 0.17 s with nothing to rebuild; the tests themselves finish in 0.09 s (the AC3
+test, which checks every interleaved sample of 96,512 × 6, takes most of it). The plan's
 budget is about 2 s.
 
 The build runs bindgen (through `ffmpeg-sys-next`), which loads libclang, so install it first (sources: the
