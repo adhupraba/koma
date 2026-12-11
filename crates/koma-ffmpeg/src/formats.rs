@@ -55,7 +55,6 @@ const PIXEL_FORMATS: [(i32, PixelFormat); 9] = [
 ];
 
 /// The Koma pixel format for FFmpeg's `AVPixelFormat` value `raw`; [`PixelFormat::Other`] for any other.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) fn pixel_format(raw: i32) -> PixelFormat {
     lookup(&PIXEL_FORMATS, raw, PixelFormat::Other)
 }
@@ -313,7 +312,6 @@ const TRANSFERS: [(u32, ColourTransfer); 9] = [
 
 /// Koma's description of `raw`: a code it does not know becomes `Other` (the range, which has no
 /// `Other`, becomes `Unspecified`).
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) fn colour(raw: RawColour) -> ColourDescription {
     ColourDescription {
         matrix: lookup(&MATRICES, raw.matrix, ColourMatrix::Other),
@@ -499,7 +497,6 @@ fn position_at(order: u32, mask: u64, custom_id: Option<i32>, index: usize) -> C
 /// The positions of the first `count` channels (at most [`MAX_CHANNELS`]) of a layout: `order` is its
 /// `AVChannelOrder`, `mask` its native bit mask and `ids` the `id` of each custom channel. A custom channel
 /// beyond `ids` is `Unknown`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) fn channel_positions(
     order: u32,
     count: usize,
@@ -512,7 +509,6 @@ pub(crate) fn channel_positions(
 }
 
 /// Whether `bits` has a bit of `flag` set (an FFmpeg flag word tested against one flag).
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) fn has_flag(bits: i32, flag: i32) -> bool {
     bits & flag != 0
 }

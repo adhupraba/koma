@@ -9,9 +9,11 @@ mod formats;
 #[allow(unsafe_code)]
 mod ffi;
 mod guard;
+mod info;
 mod io;
 mod live;
 mod log;
+mod probe;
 #[cfg(test)]
 mod test_media;
 mod text;
@@ -20,6 +22,9 @@ mod version;
 
 pub use error::FfmpegError;
 pub use ffi::{compiled_versions, runtime_versions};
+pub use info::{
+    AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind, VideoInfo,
+};
 pub use version::{Versions, check_versions};
 
 /// Checks that the FFmpeg libraries loaded at run time have the major versions Koma was built for, and returns

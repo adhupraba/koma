@@ -4,7 +4,6 @@ use ffmpeg_sys_next as sys;
 use koma_core::{MediaTime, TimeBase};
 
 /// The time base of FFmpeg's `AV_TIME_BASE`, microseconds (container durations).
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) const MICROSECONDS: Option<TimeBase> = TimeBase::new(1, 1_000_000);
 
 /// The time of `ticks` in `base`, or `None` for `AV_NOPTS_VALUE`, a missing time base or an overflow.
@@ -14,7 +13,6 @@ pub(crate) fn media_time(ticks: i64, base: Option<TimeBase>) -> Option<MediaTime
 }
 
 /// Like [`media_time`], but also `None` unless `ticks` is positive.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) fn media_duration(ticks: i64, base: Option<TimeBase>) -> Option<MediaTime> {
     Some(ticks)
         .filter(|ticks| *ticks > 0)
