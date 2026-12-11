@@ -27,7 +27,7 @@ sha256 = "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
 common = [
   "--enable-shared", "--disable-static", "--disable-programs", "--disable-doc",
   "--disable-network", "--disable-protocols", "--disable-devices", "--disable-avdevice",
-  "--disable-avfilter", "--disable-swscale", "--disable-swresample", "--disable-encoders",
+  "--disable-avfilter", "--disable-swscale", "--disable-encoders",
   "--disable-muxers", "--disable-filters", "--disable-autodetect", "--enable-libdav1d",
   "--enable-zlib", "--extra-version=koma",
 ]

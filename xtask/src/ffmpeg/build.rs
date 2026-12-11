@@ -5,9 +5,9 @@
 
 use super::pins::{Archive, PINS_PATH, Pins, parse_pins, stamp};
 use super::recipe::{
-    BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, clean_bindings_steps, config_problems,
-    dav1d_dylib_name, dav1d_install_name_step, dav1d_steps, ffmpeg_steps, in_dir, link_check,
-    link_problem, msys_path, required_tools, run_path_check, run_path_problem, shell,
+    BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, clean_bindings_steps, component_problems,
+    config_problems, dav1d_dylib_name, dav1d_install_name_step, dav1d_steps, ffmpeg_steps, in_dir,
+    link_check, link_problem, msys_path, required_tools, run_path_check, run_path_problem, shell,
     zlib_static_name, zlib_steps,
 };
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
@@ -234,7 +234,12 @@ fn verify(os: HostOs, pins: &Pins, sys: &mut dyn System, root: &str) -> anyhow::
     let config = sys
         .read_to_string(&config_path)
         .with_context(|| format!("cannot read {config_path}"))?;
-    let problems = config_problems(os, &config);
+    let mut problems = config_problems(os, &config);
+    let components_path = format!("{SRC}/{}/config_components.h", pins.ffmpeg.folder());
+    let components = sys
+        .read_to_string(&components_path)
+        .with_context(|| format!("cannot read {components_path}"))?;
+    problems.extend(component_problems(&components));
     if !problems.is_empty() {
         bail!("{}", problems.join("; "));
     }
@@ -300,8 +305,12 @@ mod tests {
             "HAVE_PTHREADS"
         };
         format!(
-            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define {threads} 1\n#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
+            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define CONFIG_SWRESAMPLE 1\n#define {threads} 1\n#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
         )
+    }
+
+    fn config_components_h() -> &'static str {
+        "#define CONFIG_OPUS_DECODER 1\n"
     }
 
     fn in_shell(program: &str) -> Step {
@@ -353,7 +362,11 @@ mod tests {
     /// Everything a successful build needs, with the downloads in place.
     fn complete(os: HostOs) -> FakeSystem {
         let mut sys = with_downloads(tools_ready(os, &[]), os)
-            .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &config_h(os));
+            .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &config_h(os))
+            .with_file(
+                &format!("{SRC}/ffmpeg-9.1/config_components.h"),
+                config_components_h(),
+            );
         match os {
             HostOs::Linux => {
                 let check = link_check(os, "/ws").unwrap();
@@ -904,6 +917,31 @@ mod tests {
             out,
             "[FAILED] ffmpeg: cannot read .ffmpeg/src/ffmpeg-9.1/config.h: .ffmpeg/src/ffmpeg-9.1/config.h\n"
         );
+    }
+
+    #[test]
+    fn a_missing_config_components_h_fails() {
+        let mut sys = with_downloads(tools_ready(HostOs::Linux, &[]), HostOs::Linux).with_file(
+            &format!("{SRC}/ffmpeg-9.1/config.h"),
+            &config_h(HostOs::Linux),
+        );
+        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        assert!(!ok);
+        assert_eq!(
+            out,
+            "[FAILED] ffmpeg: cannot read .ffmpeg/src/ffmpeg-9.1/config_components.h: .ffmpeg/src/ffmpeg-9.1/config_components.h\n"
+        );
+    }
+
+    #[test]
+    fn a_missing_opus_decoder_fails() {
+        let mut sys = complete(HostOs::Linux).with_file(
+            &format!("{SRC}/ffmpeg-9.1/config_components.h"),
+            "#define CONFIG_OPUS_DECODER 0\n",
+        );
+        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        assert!(!ok);
+        assert!(out.contains("the Opus decoder (CONFIG_OPUS_DECODER is not 1)"));
     }
 
     #[test]
