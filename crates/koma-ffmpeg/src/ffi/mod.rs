@@ -6,7 +6,9 @@ use std::ffi::c_int;
 
 use ffmpeg_sys_next as sys;
 
+pub(crate) mod decode;
 pub(crate) mod demux;
+pub(crate) mod frame;
 pub(crate) mod io;
 pub(crate) mod log;
 pub(crate) mod packet;

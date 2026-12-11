@@ -38,6 +38,18 @@ seeking) and decoding.
 - `Packet` (`Send`, not `Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
   read reuses; `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
   none; `duration` also when it is not positive), `is_keyframe()` and `data()`.
+- `VideoDecoder` (`Send`, not `Sync`): `VideoDecoder::open(demuxer: &Demuxer, stream: usize, threads: Option<NonZeroU32>)`
+  opens a software decoder for a video stream (`None`: FFmpeg picks the thread count from the processors; AV1 decodes
+  through `libdav1d`; no hardware device). It copies the stream's codec parameters and time base, so it does not borrow
+  the demuxer. Errors: `Ffmpeg { code: AVERROR(EINVAL) }` for an index without a stream or a stream that is not video,
+  `UnsupportedCodec` when the build has no decoder, else FFmpeg's error. `decoder_name()` ("h264", "hevc",
+  "libdav1d"); `send_packet(&Packet) -> Result<SendOutcome, _>` (`Accepted`, or `Full`: not taken, receive frames first
+  and send it again; an empty packet ends the stream); `send_end_of_stream()`; `receive_frame(&mut VideoFrame) ->
+  Result<ReceiveOutcome, _>` (`Frame`, `NeedsInput`, `EndOfStream`; an error, such as `InvalidData`, leaves decoding
+  able to go on); `flush()` after each seek, and to decode again after the end of the stream.
+- `VideoFrame` (`Send`, not `Sync`): `VideoFrame::new()` allocates one `AVFrame` (`OutOfMemory` if that fails), which every
+  `receive_frame` reuses; `width()`, `height()` (0 when empty), `pts()` (FFmpeg's best-effort timestamp in the file's
+  time, `None` when it has none) and `is_keyframe()`.
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
   `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
   file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
@@ -120,8 +132,26 @@ seeking) and decoding.
   true only for a refused seek (negative code) with no stored error: after a failed read (MPEG-TS seeks by reading
   the file), a forward retry could succeed once the source recovered, land after the target and lose the source's
   error, and a source that keeps failing would be waited on twice.
+- `decode` (pure): `send_outcome(code)` maps `avcodec_send_packet`'s code (0 `Accepted`, `AVERROR(EAGAIN)` `Full`, else
+  `from_code`), `receive_outcome(code)` `avcodec_receive_frame`'s (0 `Frame`, `AVERROR(EAGAIN)` `NeedsInput`, `AVERROR_EOF`
+  `EndOfStream`, else `from_code`), and `thread_count(threads)` gives `AVCodecContext.thread_count` (0 for `None`, the
+  count capped at `c_int::MAX`).
+- `ffi::decode::Decoder`: the codec context every decoder kind shares. `open(demuxer, stream, video, threads)` takes the
+  stream's `AVCodecParameters` and time base from `Demuxer::stream_parameters`, checks the media type (read as a raw
+  integer), finds the decoder with `avcodec_find_decoder` (`guard::present`, `UnsupportedCodec`), allocates the context
+  (`avcodec_alloc_context3`, owned at once), copies the parameters (`avcodec_parameters_to_context`), sets
+  `pkt_timebase` to the stream's time base and `thread_count`, and opens it (`avcodec_open2`, no options, no hardware
+  device), all in one `and_then` chain. `send` (`avcodec_send_packet`), `send_end` (a null packet), `receive` (records
+  the decoder's time base on the frame, then `avcodec_receive_frame`), `flush` (`avcodec_flush_buffers`) and `name` (the
+  decoder's static name) are thin; `VideoDecoder` maps their codes through `decode`. Dropping it calls
+  `avcodec_free_context`.
+- `ffi::frame`: `Frame` owns one `AVFrame` (`av_frame_alloc`, freed by `av_frame_free`) and the time base of the decoder
+  that last filled it; `pts` reads `best_effort_timestamp` in it through `time::media_time`. `VideoFrame` wraps a
+  `Frame` and reads `width`, `height` (`try_from`, 0 for a negative value) and the keyframe flag
+  (`AV_FRAME_FLAG_KEY`, `formats::has_flag`).
 - `ffi::packet::Packet`: owns one `AVPacket` (`av_packet_alloc`, freed by `av_packet_free`) and the time base of its
-  stream, set by `read_packet` because `av_read_frame` leaves `AVPacket.time_base` unset. Its accessors read the fields
+  stream, set by `read_packet` because `av_read_frame` leaves `AVPacket.time_base` unset (`as_ptr` lends it to
+  `avcodec_send_packet`). Its accessors read the fields
   through a shared reference: times through `time::media_time` and `media_duration`, the keyframe flag through
   `formats::has_flag`, and `data` is empty for a null pointer or a negative size. `stream_index` falls back to
   `usize::MAX` (no stream) for a negative index, which FFmpeg never returns.
@@ -175,6 +205,20 @@ seeking) and decoding.
   `av_read_frame` makes every packet it returns reference-counted, `ff_read_packet` and `parse_packet` in
   `libavformat/demux.c`, FFmpeg 9.1) and not `Sync`. Reading allocates nothing in Koma's code: a `Packet` is
   allocated once and each read releases its previous data.
+- A `VideoDecoder` is `Send` (it owns its codec context, the copied parameters, the buffer pools and the worker threads
+  FFmpeg starts and joins itself) and not `Sync`. A `VideoFrame` is `Send` (its buffers are reference-counted with
+  atomic counts, and a decoder's pool takes them back under its own mutex, `pool_release_buffer` in
+  `libavutil/buffer.c`, FFmpeg 9.1) and not `Sync`. Decoding allocates nothing in Koma's code: a `VideoFrame` is
+  allocated once, and `avcodec_receive_frame` releases the frame's previous picture first, returning its buffers to
+  the decoder's pool (`libavcodec/avcodec.c`, line 711, FFmpeg 9.1, checked 2026-12-12).
+- A decoder never creates a hardware device (step 5 adds hardware decoding). `avcodec_find_decoder` returns the first
+  decoder registered for the codec, and `libavcodec/allcodecs.c` lists `libdav1d` (line 785) before the native AV1
+  decoder (line 859, "hwaccel hooks only, so prefer external decoders"; FFmpeg 9.1, checked 2026-12-12), so AV1 decodes
+  through `libdav1d`.
+- `avcodec_send_packet` treats a packet without data or side data as the end of the stream (`libavcodec/decode.c`,
+  lines 753 to 760, FFmpeg 9.1, checked 2026-12-12), so sending a `Packet` that was never filled starts draining.
+- The H.264 decoder conceals damage without reporting it: the MP4 clip with 64 bytes at 60 % of the file set to 0xFF
+  (inside the video packet at 1.08 s) still decodes all 50 frames without an error.
 - `avformat_find_stream_info` keeps the packets it reads, of every stream, unless `AVFMT_FLAG_NOBUFFER` is set, and
   `av_read_frame` returns them before reading on, whatever their stream's `discard` (`libavformat/demux.c`, lines 2843
   to 2846 and 1620 to 1623, FFmpeg 9.1, checked 2026-12-11): on the MKV clip with only stream 0 active, FFmpeg returns 53
@@ -209,8 +253,8 @@ Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and
 from memory. Without the `ffmpeg env` variables the test binary fails to load the libraries (it does not fall
 back to a system FFmpeg of another major version).
 
-Run time (Linux development machine, 2026-12-11, 95 tests): `cargo test -p koma-ffmpeg` takes 0.43 s after a source
-change (the crate is recompiled) and 0.09 s with nothing to rebuild; the tests themselves finish in 0.02 s. The plan's
+Run time (Linux development machine, 2026-12-12, 109 tests): `cargo test -p koma-ffmpeg` takes 0.48 s after a source
+change (the crate is recompiled) and 0.11 s with nothing to rebuild; the tests themselves finish in 0.03 s. The plan's
 budget is about 2 s.
 
 The build runs bindgen (through `ffmpeg-sys-next`), which loads libclang, so install it first (sources: the

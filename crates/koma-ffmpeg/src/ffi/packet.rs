@@ -92,6 +92,11 @@ impl Packet {
             .unwrap_or_default()
     }
 
+    /// The packet, for `avcodec_send_packet`.
+    pub(crate) fn as_ptr(&self) -> *const sys::AVPacket {
+        self.packet.as_ptr()
+    }
+
     /// The packet, for `av_read_frame`.
     pub(crate) fn as_mut_ptr(&mut self) -> *mut sys::AVPacket {
         self.packet.as_ptr()

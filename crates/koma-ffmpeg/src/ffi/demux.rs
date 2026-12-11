@@ -191,7 +191,6 @@ impl Demuxer {
 
     /// The codec parameters and time base of stream `stream`, for a decoder to copy, or `None` when the file has no
     /// such stream. The pointer is valid while `self` is borrowed.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by Task 13"))]
     pub(crate) fn stream_parameters(
         &self,
         stream: usize,
