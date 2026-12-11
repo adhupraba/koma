@@ -398,7 +398,7 @@ at most 64).
 `MAX_CHAPTERS = 1000`; `pub fn map_probe(data: &ProbeData) -> Result<MediaInfo, FfmpegError>` (`TooManyChapters` when
 `chapter_count > MAX_CHAPTERS`; chapters with an unconvertible start dropped; empty strings `None`; index = position).
 
-- [ ] **Tests** (`sample()` mirrors the MKV's streams 0–1 and chapters): `a_full_probe_maps_every_field` (start −21 ms,
+- [x] **Tests** (`sample()` mirrors the MKV's streams 0–1 and chapters): `a_full_probe_maps_every_field` (start −21 ms,
   duration 2.021 s; video 320×240, SAR 1/1, 25/1, `Yuv420p10` raw 62, Bt2020Ncl/Limited/Bt2020/Pq, "hevc", 1/1000,
   default; audio 48,000 Hz, FL FR FC LFE SL SR, "eng", "Main"; chapters (0, "Opening"), (1 s, "Ending"));
   `missing_timestamps_become_none` (NOPTS starts and durations, time base (0, 0): `None`, still `Ok`);
@@ -407,7 +407,7 @@ at most 64).
   `media_types_map_to_kinds` (SUBTITLE; DATA, ATTACHMENT, UNKNOWN → `Other`); `long_titles_and_tags_are_cut` (2,000 `x` →
   1,024; "ä"×20 language → 16; empty → `None`); `more_than_1000_chapters_is_an_error` (1001 → `Err`, 1000 → `Ok`);
   `a_chapter_with_a_bad_time_base_is_dropped`; `custom_layouts_use_their_ids` (CUSTOM, count 2, ids `[1, 0]` → FR FL).
-- [ ] **Implement**; drop Tasks 8–9's `expect`s; `probe` gets one naming Task 11. **Commit** 
+- [x] **Implement**; drop Tasks 8–9's `expect`s; `probe` gets one naming Task 11. **Commit** 
   `feat(ffmpeg): map probe results to MediaInfo`; PR 3b-5.
 
 ## PR 3b-6: the demuxer (`feat/step3b-6-ffmpeg-demux`)

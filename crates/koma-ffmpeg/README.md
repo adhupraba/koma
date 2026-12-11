@@ -14,6 +14,10 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - `check_runtime()` — the run-time versions when they match the compiled ones.
 - `init()` — `check_runtime()`, then sets FFmpeg's log level to quiet and installs Koma's log callback; returns the
   versions. Idempotent.
+- `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
+  `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
+  file says about itself. Every time is a `MediaTime`; anything missing or invalid is `None`. Nothing builds one yet
+  (the demuxer, Task 11, will).
 - `FfmpegError` (non-exhaustive; `Clone`, `Copy`, `PartialEq`, `Eq`): `VersionMismatch`, `Source(SourceError)` (the
   byte source's own error), `Interrupted`, `InvalidData`, `UnsupportedCodec`, `TooManyStreams` (over 256, ADR-0026),
   `TooManyChapters` (over 1,000), `OutOfMemory`, and `Ffmpeg { code }` for any other code, whose message adds
@@ -54,6 +58,11 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   four colour codes (`RawColour`) to a `ColourDescription`, unknown codes to `Other`; `channel_positions` reads at most
   64 positions from a native layout (the set bits of the mask) or a custom one (the raw `AVChannelCustom.id`s);
   other orders give `Unknown`; `has_flag` tests a flag word.
+- `probe::map_probe(&ProbeData) -> Result<MediaInfo, FfmpegError>` (pure): maps the plain numbers the FFI layer copies out
+  of FFmpeg. Container times are microseconds, stream and chapter times use their own time base; a duration must be
+  positive. More than 1,000 chapters (`chapter_count`) is `TooManyChapters`; a chapter with an unusable start is
+  dropped; a stream's `index` is its position; empty tags become `None`; language tags are cut at 32 bytes and titles
+  at 1 KiB; non-positive sizes, rates and ratios become `None`; a negative channel count becomes 0.
 - `live::{opened, closed}`: owners of FFmpeg allocations call them when built and dropped; in tests they keep a
   thread-local count (`live::count`) so each owner's test checks that nothing leaks; elsewhere they do nothing.
 - `test_media` (tests only): the clips of `tests/media/` through `include_bytes!`, `memory(bytes)` (a

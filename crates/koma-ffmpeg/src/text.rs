@@ -1,16 +1,13 @@
 //! Bounded text taken from file metadata.
 
 /// The longest language tag kept, in bytes.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) const LANGUAGE_MAX: usize = 32;
 
 /// The longest title kept, in bytes.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) const TITLE_MAX: usize = 1024;
 
 /// Lossy UTF-8 text of `bytes`, at most `max` bytes long and cut at a character boundary. Only the first
 /// `max + 4` bytes are read, so a huge value costs no more than a small one.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 10"))]
 pub(crate) fn bounded_text(bytes: &[u8], max: usize) -> String {
     let head = &bytes[..bytes.len().min(max.saturating_add(4))];
     let mut text = String::from_utf8_lossy(head).into_owned();
