@@ -79,6 +79,9 @@ seeking) and decoding.
   byte source's own error), `Interrupted`, `InvalidData`, `UnsupportedCodec`, `TooManyStreams` (over 256, ADR-0026),
   `TooManyChapters` (over 1,000), `OutOfMemory`, and `Ffmpeg { code }` for any other code, whose message adds
   FFmpeg's `av_strerror` text.
+- Feature `fuzz` (for the fuzz targets in [`fuzz/`](../../fuzz/README.md) only, not Koma's API): the module
+  `koma_ffmpeg::fuzz` re-exports `map_probe`, `ProbeData`, `ChapterData`, `StreamData` and `RawColour` (see Internals).
+  Those items are `pub` inside private modules, so without the feature nothing outside the crate reaches them.
 
 ## Internals
 - `error::{from_code, failure, check}` map FFmpeg return codes: `AVERROR_EXIT` → `Interrupted`, `AVERROR_INVALIDDATA`
@@ -323,3 +326,10 @@ The build runs bindgen (through `ffmpeg-sys-next`), which loads libclang, so ins
 - Windows: LLVM (`winget install LLVM.LLVM`); set `LIBCLANG_PATH` to its `bin` folder if bindgen does not find it.
 - macOS: the Xcode command line tools; clang-sys searches the `xcode-select` toolchain directory. **[Verify]** that
   they alone suffice (V-84); `brew install llvm` is the documented alternative.
+
+### How to fuzz
+The fuzz targets live in [`fuzz/`](../../fuzz/README.md), a workspace of its own outside the gates: `demux` opens
+arbitrary bytes and decodes the first frames of each stream, `probe_mapping` feeds arbitrary probe data to
+`map_probe`. With the dated nightly and cargo-fuzz installed ([CONTRIBUTING](../../CONTRIBUTING.md#development-setup)), run
+`eval "$(cargo xtask ffmpeg env)"` and `cargo +nightly-2026-12-10 fuzz run demux -- -max_total_time=60` from the
+repository root. A crash becomes a regression test here, reading the crashing input from memory.

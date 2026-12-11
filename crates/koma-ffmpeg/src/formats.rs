@@ -175,15 +175,15 @@ pub(crate) fn sample_format(raw: i32) -> Option<SampleFormat> {
 /// A stream's colour codes as FFmpeg reports them (`AVColorSpace`, `AVColorRange`, `AVColorPrimaries` and
 /// `AVColorTransferCharacteristic`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RawColour {
+pub struct RawColour {
     /// `AVColorSpace`: the YUV to RGB matrix.
-    pub(crate) matrix: u32,
+    pub matrix: u32,
     /// `AVColorRange`.
-    pub(crate) range: u32,
+    pub range: u32,
     /// `AVColorPrimaries`.
-    pub(crate) primaries: u32,
+    pub primaries: u32,
     /// `AVColorTransferCharacteristic`.
-    pub(crate) transfer: u32,
+    pub transfer: u32,
 }
 
 const MATRICES: [(u32, ColourMatrix); 8] = [

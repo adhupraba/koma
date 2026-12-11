@@ -26,71 +26,71 @@ const SUBTITLE: i32 = sys::AVMediaType::AVMEDIA_TYPE_SUBTITLE as i32;
 
 /// What the demuxer read about the container, as plain numbers.
 #[derive(Debug, Clone)]
-pub(crate) struct ProbeData {
+pub struct ProbeData {
     /// `AVFormatContext::start_time`, in microseconds.
-    pub(crate) start_time: i64,
+    pub start_time: i64,
     /// `AVFormatContext::duration`, in microseconds.
-    pub(crate) duration: i64,
+    pub duration: i64,
     /// `AVFormatContext::nb_chapters`.
-    pub(crate) chapter_count: usize,
+    pub chapter_count: usize,
     /// The chapters read.
-    pub(crate) chapters: Vec<ChapterData>,
+    pub chapters: Vec<ChapterData>,
     /// The streams read.
-    pub(crate) streams: Vec<StreamData>,
+    pub streams: Vec<StreamData>,
 }
 
 /// One chapter as FFmpeg stores it.
 #[derive(Debug, Clone)]
-pub(crate) struct ChapterData {
+pub struct ChapterData {
     /// The chapter's time base as (numerator, denominator).
-    pub(crate) time_base: (i32, i32),
+    pub time_base: (i32, i32),
     /// The start in `time_base` ticks.
-    pub(crate) start: i64,
+    pub start: i64,
     /// The raw bytes of the `title` tag.
-    pub(crate) title: Option<Vec<u8>>,
+    pub title: Option<Vec<u8>>,
 }
 
 /// One stream as FFmpeg stores it.
 #[derive(Debug, Clone)]
-pub(crate) struct StreamData {
+pub struct StreamData {
     /// `AVMediaType`.
-    pub(crate) media_type: i32,
+    pub media_type: i32,
     /// The codec's name.
-    pub(crate) codec: String,
+    pub codec: String,
     /// The stream's time base as (numerator, denominator).
-    pub(crate) time_base: (i32, i32),
+    pub time_base: (i32, i32),
     /// The first timestamp in `time_base` ticks.
-    pub(crate) start_time: i64,
+    pub start_time: i64,
     /// The duration in `time_base` ticks.
-    pub(crate) duration: i64,
+    pub duration: i64,
     /// The `AV_DISPOSITION_*` bits.
-    pub(crate) disposition: i32,
+    pub disposition: i32,
     /// The raw bytes of the `language` tag.
-    pub(crate) language: Option<Vec<u8>>,
+    pub language: Option<Vec<u8>>,
     /// The raw bytes of the `title` tag.
-    pub(crate) title: Option<Vec<u8>>,
+    pub title: Option<Vec<u8>>,
     /// Coded width.
-    pub(crate) width: i32,
+    pub width: i32,
     /// Coded height.
-    pub(crate) height: i32,
+    pub height: i32,
     /// The sample aspect ratio as (numerator, denominator).
-    pub(crate) sample_aspect_ratio: (i32, i32),
+    pub sample_aspect_ratio: (i32, i32),
     /// The average frame rate as (numerator, denominator).
-    pub(crate) frame_rate: (i32, i32),
+    pub frame_rate: (i32, i32),
     /// The codec parameters' `format`: an `AVPixelFormat` for video.
-    pub(crate) format: i32,
+    pub format: i32,
     /// The colour codes.
-    pub(crate) colour: RawColour,
+    pub colour: RawColour,
     /// Audio sample rate.
-    pub(crate) sample_rate: i32,
+    pub sample_rate: i32,
     /// `AVChannelOrder` of the layout.
-    pub(crate) channel_order: u32,
+    pub channel_order: u32,
     /// The layout's channel count.
-    pub(crate) channel_count: i32,
+    pub channel_count: i32,
     /// The layout's native channel mask.
-    pub(crate) channel_mask: u64,
+    pub channel_mask: u64,
     /// The raw `id` of each custom channel, at most 64.
-    pub(crate) channel_ids: Vec<i32>,
+    pub channel_ids: Vec<i32>,
 }
 
 /// A positive number, or `None`.
@@ -175,8 +175,8 @@ fn map_stream(index: usize, data: &StreamData) -> StreamInfo {
 /// Maps probe data to [`MediaInfo`]. Invalid numbers become `None`; a stream's index is its position.
 ///
 /// # Errors
-/// [`FfmpegError::TooManyChapters`] when the file has more than [`MAX_CHAPTERS`] chapters.
-pub(crate) fn map_probe(data: &ProbeData) -> Result<MediaInfo, FfmpegError> {
+/// [`FfmpegError::TooManyChapters`] when the file has more than `MAX_CHAPTERS` (1,000) chapters.
+pub fn map_probe(data: &ProbeData) -> Result<MediaInfo, FfmpegError> {
     if data.chapter_count.max(data.chapters.len()) > MAX_CHAPTERS {
         return Err(FfmpegError::TooManyChapters);
     }
