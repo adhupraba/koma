@@ -3,8 +3,9 @@
 Fuzz targets for `koma-ffmpeg` ([ADR-0026](../docs/adr/0026-security-model.md)), built with `cargo-fuzz` on a dated
 nightly toolchain. `fuzz/` is a workspace of its own, excluded from the gated one (root `Cargo.toml`), so the
 gates of `cargo xtask ci` (clippy, coverage, mutants, `cargo deny`) do not see it; its `Cargo.lock` is committed.
-`libfuzzer-sys` 0.4.13 is licensed `(MIT OR Apache-2.0) AND NCSA` (its `Cargo.toml`, checked 2026-12-12): NCSA covers
-the bundled libFuzzer and is permissive, but it is not on `deny.toml`'s list; the fuzz binaries are never shipped.
+`libfuzzer-sys` 0.4.13 is licensed `(MIT OR Apache-2.0) AND NCSA`; NCSA, for the vendored libFuzzer, is admitted for this
+crate only by [ADR-0039](../docs/adr/0039-ncsa-for-the-fuzz-crate.md) (the fuzz binaries are never shipped). Check the
+licences with `cargo deny --manifest-path fuzz/Cargo.toml check licenses`.
 
 ## Targets
 - `demux`: the input's bytes go into a `MemoryRandomAccess` (`koma-core`'s `fakes` feature) and through
