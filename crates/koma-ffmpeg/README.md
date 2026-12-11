@@ -110,12 +110,16 @@ seeking) and decoding.
   `Ok(true)`. `set_active_streams` writes `AVDISCARD_DEFAULT` or `AVDISCARD_ALL`
   to every stream FFmpeg has. `seek` clears the stored error and the AVIO context's `error` and `eof_reached`
   (`Io::clear_error`), calls `avformat_seek_file` on stream -1 (microseconds, `demux::seek_micros`) with `min_ts`
-  `i64::MIN` and `max_ts` at the target, and if FFmpeg refuses, again with `min_ts` at the target and `max_ts`
-  `i64::MAX`; a negative code becomes `error::failure` with the stored error. It then clears again, so neither a read
+  `i64::MIN` and `max_ts` at the target, then takes the stored error. If FFmpeg refused and no read failed
+  (`demux::retries_forward`), it tries again with `min_ts` at the target and `max_ts` `i64::MAX`; a negative code
+  becomes `error::failure` with the error either attempt stored. It then clears again, so neither a read
   the demuxer seeked past nor a failed seek's sticky AVIO error outlives the seek.
 - `demux` (pure): `end_or_error(code, stored)` gives `Ok(false)` for `AVERROR_EOF` when the source stored nothing, else
   `Err(failure(code, stored))`; `seek_micros(target)` converts to microseconds rounding down (`div_euclid`), so a seek
-  never aims past its target; `is_active(discard)` is false only for `AVDISCARD_ALL`.
+  never aims past its target; `is_active(discard)` is false only for `AVDISCARD_ALL`; `retries_forward(code, stored)` is
+  true only for a refused seek (negative code) with no stored error: after a failed read (MPEG-TS seeks by reading
+  the file), a forward retry could succeed once the source recovered, land after the target and lose the source's
+  error, and a source that keeps failing would be waited on twice.
 - `ffi::packet::Packet`: owns one `AVPacket` (`av_packet_alloc`, freed by `av_packet_free`) and the time base of its
   stream, set by `read_packet` because `av_read_frame` leaves `AVPacket.time_base` unset. Its accessors read the fields
   through a shared reference: times through `time::media_time` and `media_duration`, the keyframe flag through
@@ -140,8 +144,8 @@ seeking) and decoding.
   thread-local count (`live::count`) so each owner's test checks that nothing leaks; elsewhere they do nothing.
 - `test_media` (tests only): the clips of `tests/media/` through `include_bytes!`, `memory(bytes)` (a
   `MemoryRandomAccess` and its `Interrupt`), and the fakes `Unsized` (no size), `Panicking` (every call panics)
-  and `FailingAfter` (at most 4 KiB per read; reads at or past a limit fail). The demuxer tests add `FailsWhenSet`
-  (reads fail with `TimedOut` while a shared flag is set).
+  and `FailingAfter` (at most 4 KiB per read; reads at or past a limit fail). The demuxer tests add `FailingReads`
+  (while a shared count is above zero, each read fails with `TimedOut` and lowers it).
 
 ## Invariants
 - The run-time major versions of libavutil, libavcodec and libavformat equal the compiled ones.
@@ -180,7 +184,8 @@ seeking) and decoding.
 - `avformat_seek_file` with `max_ts` equal to the target does not retry when the demuxer's seek fails (`seek.c`, line
   704), and formats that seek through FFmpeg's generic index refuse a target before its first entry
   (`seek_frame_generic`, `seek.c`, lines 538 to 540, checked 2026-12-11): the DSF clip fails a seek to -1 s with code
-  -1 and loses its first packet, so `seek` retries with `min_ts` at the target, which lands on its first packet.
+  -1 and loses its first packet, so `seek` retries with `min_ts` at the target when no read failed, which lands
+  on its first packet.
 - MPEG-TS has no index: FFmpeg seeks by a binary search over decoding times, and `mpegts_get_dts` indexes every packet it
   reads as a keyframe (`libavformat/mpegts.c`, lines 3816 to 3848, checked 2026-12-11). A seek can therefore land on a
   packet that is not a keyframe: the TS clip seeked to 2.5 s next gives a video packet decoded at 2.48 s that is not a
@@ -203,6 +208,10 @@ Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and
 `cargo xtask ci`. The tests read the generated clips of `tests/media/` ([sample media](../../docs/testing/sample-media.md))
 from memory. Without the `ffmpeg env` variables the test binary fails to load the libraries (it does not fall
 back to a system FFmpeg of another major version).
+
+Run time (Linux development machine, 2026-12-11, 95 tests): `cargo test -p koma-ffmpeg` takes 0.43 s after a source
+change (the crate is recompiled) and 0.09 s with nothing to rebuild; the tests themselves finish in 0.02 s. The plan's
+budget is about 2 s.
 
 The build runs bindgen (through `ffmpeg-sys-next`), which loads libclang, so install it first (sources: the
 [bindgen requirements](https://rust-lang.github.io/rust-bindgen/requirements.html) and the

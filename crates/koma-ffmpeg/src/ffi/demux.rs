@@ -8,7 +8,7 @@ use ffmpeg_sys_next as sys;
 use koma_core::{Interrupt, MediaTime, RandomAccess, SourceError};
 
 use crate::FfmpegError;
-use crate::demux::{end_or_error, is_active, seek_micros};
+use crate::demux::{end_or_error, is_active, retries_forward, seek_micros};
 use crate::error::{check, failure, open_result};
 use crate::ffi::io::Io;
 use crate::ffi::log::{stream_limit_hit, watch_stream_limit};
@@ -152,7 +152,8 @@ impl Demuxer {
     }
 
     /// Moves to the last keyframe at or before `target`, or to the first keyframe when `target` is before it
-    /// (`avformat_seek_file` with `max_ts` at the target, then, if FFmpeg refuses, `min_ts` at the target). MPEG-TS,
+    /// (`avformat_seek_file` with `max_ts` at the target, then, if FFmpeg refuses although no read failed, `min_ts` at
+    /// the target). MPEG-TS,
     /// which has no index, is the exception: there it lands on the last packet decoded at or before `target`,
     /// keyframe or not. `target` is in the file's time, the time [`MediaInfo::start_time`] and the packets use;
     /// accurate seeking (decoding and dropping frames up to the target) is the caller's. Seeking clears a failed read
@@ -166,17 +167,19 @@ impl Demuxer {
         let ts = seek_micros(target);
         let ctx = self.context.format.0;
         // SAFETY: the context is open, and `&mut self` means nothing else uses it.
-        let code = unsafe { seek_file(ctx, i64::MIN, ts, ts) };
-        let code = if code < 0 {
+        let first = unsafe { seek_file(ctx, i64::MIN, ts, ts) };
+        let stored = self.context.io.take_error();
+        let code = if retries_forward(first, stored) {
             // Formats that seek through FFmpeg's generic index refuse a target before their first keyframe
             // (`seek_frame_generic` in `libavformat/seek.c`); the first keyframe after the target is then the one.
             // SAFETY: as above.
             unsafe { seek_file(ctx, ts, ts, i64::MAX) }
         } else {
-            code
+            first
         };
         let result = if code < 0 {
-            Err(failure(code, self.context.io.take_error()))
+            // A read made by the retry can have failed too.
+            Err(failure(code, stored.or(self.context.io.take_error())))
         } else {
             Ok(())
         };
@@ -547,7 +550,7 @@ unsafe fn c_bytes(text: *const c_char, max: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use koma_core::fakes::MemoryRandomAccess;
     use koma_core::{
@@ -636,15 +639,20 @@ mod tests {
         }
     }
 
-    /// Reads like `memory` until its flag is set, then fails every read with `TimedOut`.
-    struct FailsWhenSet(MemoryRandomAccess, Arc<AtomicBool>);
+    /// Reads like `memory`, except that while its count is above zero each read fails with `TimedOut` and lowers the
+    /// count: `usize::MAX` fails every read, `n` the next `n` reads.
+    struct FailingReads(MemoryRandomAccess, Arc<AtomicUsize>);
 
-    impl RandomAccess for FailsWhenSet {
+    impl RandomAccess for FailingReads {
         fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
-            if self.1.load(Ordering::Relaxed) {
-                Err(SourceError::TimedOut)
-            } else {
-                self.0.read_at(offset, buf)
+            let failing = self
+                .1
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                    count.checked_sub(1)
+                });
+            match failing {
+                Ok(_) => Err(SourceError::TimedOut),
+                Err(_) => self.0.read_at(offset, buf),
             }
         }
 
@@ -653,15 +661,16 @@ mod tests {
         }
     }
 
-    /// Opens `bytes` behind a [`FailsWhenSet`]; returns the demuxer, the source's flag and the interrupt.
-    fn open_failing_when_set(bytes: &[u8]) -> (Demuxer, Arc<AtomicBool>, Interrupt) {
+    /// Opens `bytes` behind a [`FailingReads`] with no failures yet; returns the demuxer, the source's count and the
+    /// interrupt.
+    fn open_with_failing_reads(bytes: &[u8]) -> (Demuxer, Arc<AtomicUsize>, Interrupt) {
         crate::init().unwrap();
-        let failing = Arc::new(AtomicBool::new(false));
+        let failures = Arc::new(AtomicUsize::new(0));
         let memory = MemoryRandomAccess::new(bytes.to_vec(), Interrupt::new());
-        let source = FailsWhenSet(memory, Arc::clone(&failing));
+        let source = FailingReads(memory, Arc::clone(&failures));
         let interrupt = Interrupt::new();
         let demuxer = Demuxer::open(Box::new(source), interrupt.clone()).unwrap();
-        (demuxer, failing, interrupt)
+        (demuxer, failures, interrupt)
     }
 
     /// What a test notes of a packet.
@@ -1115,14 +1124,14 @@ mod tests {
 
     #[test]
     fn a_failed_read_while_seeking_is_reported() {
-        let (mut demuxer, failing, interrupt) = open_failing_when_set(H264_AAC_TS);
+        let (mut demuxer, failures, interrupt) = open_with_failing_reads(H264_AAC_TS);
         // MPEG-TS has no index: FFmpeg seeks by reading timestamps across the file.
-        failing.store(true, Ordering::Relaxed);
+        failures.store(usize::MAX, Ordering::Relaxed);
         assert_eq!(
             demuxer.seek(millis(2500)),
             Err(FfmpegError::Source(SourceError::TimedOut))
         );
-        failing.store(false, Ordering::Relaxed);
+        failures.store(0, Ordering::Relaxed);
         interrupt.trigger();
         assert_eq!(demuxer.seek(millis(2500)), Err(FfmpegError::Interrupted));
         interrupt.clear();
@@ -1132,13 +1141,28 @@ mod tests {
     }
 
     #[test]
+    fn a_seek_is_not_retried_after_a_failed_read() {
+        // One failed read makes FFmpeg's backward search over the MPEG-TS clip fail. A forward retry would then
+        // succeed once the source recovered, land after the target and lose the source's error.
+        let (mut demuxer, failures, _) = open_with_failing_reads(H264_AAC_TS);
+        failures.store(1, Ordering::Relaxed);
+        assert_eq!(
+            demuxer.seek(millis(2500)),
+            Err(FfmpegError::Source(SourceError::TimedOut))
+        );
+        demuxer.seek(millis(2400)).unwrap();
+        let video = next_video(&mut demuxer);
+        assert_eq!((video.dts, video.keyframe), (Some(millis(2400)), true));
+    }
+
+    #[test]
     fn a_seek_forgets_the_reads_it_failed() {
         // The Matroska demuxer reports success for this seek although every read it makes fails; without clearing
         // what those reads stored, the end of the file would later be reported as `Source(TimedOut)`.
-        let (mut demuxer, failing, _) = open_failing_when_set(HEVC10_FEATURES_MKV);
-        failing.store(true, Ordering::Relaxed);
+        let (mut demuxer, failures, _) = open_with_failing_reads(HEVC10_FEATURES_MKV);
+        failures.store(usize::MAX, Ordering::Relaxed);
         demuxer.seek(MediaTime::ZERO).unwrap();
-        failing.store(false, Ordering::Relaxed);
+        failures.store(0, Ordering::Relaxed);
         let (seen, end) = read(&mut demuxer, 1000);
         assert_eq!((seen.len(), end), (211, Ok(false)));
     }

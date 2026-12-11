@@ -31,6 +31,14 @@ pub(crate) fn is_active(discard: c_int) -> bool {
     discard != sys::AVDiscard::AVDISCARD_ALL as c_int
 }
 
+/// Whether a seek FFmpeg refused with `code` is tried again forward (`min_ts` at the target): only when no read failed
+/// (`stored` is `None`). Formats that seek through FFmpeg's generic index refuse a target before their first entry;
+/// after a failed read, a retry could succeed once the source recovered, land after the target and lose the source's
+/// error, and a source that keeps failing would make the seek wait for it twice.
+pub(crate) fn retries_forward(code: c_int, stored: Option<SourceError>) -> bool {
+    code < 0 && stored.is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +65,17 @@ mod tests {
         assert!(is_active(sys::AVDiscard::AVDISCARD_DEFAULT as c_int));
         assert!(is_active(sys::AVDiscard::AVDISCARD_NONKEY as c_int));
         assert!(!is_active(sys::AVDiscard::AVDISCARD_ALL as c_int));
+    }
+
+    #[test]
+    fn a_seek_is_retried_only_when_no_read_failed() {
+        assert!(retries_forward(-1, None));
+        assert!(!retries_forward(0, None));
+        assert!(!retries_forward(-1, Some(SourceError::TimedOut)));
+        assert!(!retries_forward(
+            sys::AVERROR_EXIT,
+            Some(SourceError::Interrupted)
+        ));
     }
 
     #[test]
