@@ -31,6 +31,13 @@ pub(crate) fn is_active(discard: c_int) -> bool {
     discard != sys::AVDiscard::AVDISCARD_ALL as c_int
 }
 
+/// Whether `Demuxer::read_packet` returns a packet of stream `index` whose `AVStream.discard` is `discard`, when
+/// `MediaInfo` lists `known` streams: only for an active stream ([`is_active`]) that `MediaInfo` lists. A stream
+/// FFmpeg adds after opening (a new MPEG-TS PID, say) has an index of `known` or more and is never set inactive.
+pub(crate) fn is_returned(index: usize, known: usize, discard: c_int) -> bool {
+    index < known && is_active(discard)
+}
+
 /// Whether a seek FFmpeg refused with `code` is tried again forward (`min_ts` at the target): only when no read failed
 /// (`stored` is `None`). Formats that seek through FFmpeg's generic index refuse a target before their first entry;
 /// after a failed read, a retry could succeed once the source recovered, land after the target and lose the source's
@@ -65,6 +72,19 @@ mod tests {
         assert!(is_active(sys::AVDiscard::AVDISCARD_DEFAULT as c_int));
         assert!(is_active(sys::AVDiscard::AVDISCARD_NONKEY as c_int));
         assert!(!is_active(sys::AVDiscard::AVDISCARD_ALL as c_int));
+    }
+
+    #[test]
+    fn only_packets_of_active_known_streams_are_returned() {
+        let active = sys::AVDiscard::AVDISCARD_DEFAULT as c_int;
+        let inactive = sys::AVDiscard::AVDISCARD_ALL as c_int;
+        assert!(is_returned(0, 2, active));
+        assert!(is_returned(1, 2, active));
+        assert!(!is_returned(1, 2, inactive));
+        // A stream FFmpeg added after opening has an index past the streams `MediaInfo` lists.
+        assert!(!is_returned(2, 2, active));
+        assert!(!is_returned(3, 2, active));
+        assert!(!is_returned(0, 0, active));
     }
 
     #[test]

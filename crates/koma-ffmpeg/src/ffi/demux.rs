@@ -8,7 +8,7 @@ use ffmpeg_sys_next as sys;
 use koma_core::{Interrupt, MediaTime, RandomAccess, SourceError};
 
 use crate::FfmpegError;
-use crate::demux::{end_or_error, is_active, retries_forward, seek_micros};
+use crate::demux::{end_or_error, is_returned, retries_forward, seek_micros};
 use crate::error::{check, failure, open_result};
 use crate::ffi::io::Io;
 use crate::ffi::log::{stream_limit_hit, watch_stream_limit};
@@ -100,7 +100,8 @@ impl Demuxer {
 
     /// Reads the next packet of an active stream into `packet`, releasing what `packet` held: `Ok(true)` when a
     /// packet was read, `Ok(false)` at the end of the file (and on every later call until a seek). `packet` holds a
-    /// packet only after `Ok(true)`.
+    /// packet only after `Ok(true)`, and its stream index is always one of [`MediaInfo::streams`]: packets of streams
+    /// FFmpeg adds after opening (a new MPEG-TS PID, say) are skipped like those of inactive streams.
     ///
     /// # Errors
     /// [`FfmpegError::Interrupted`] when the interrupt is triggered (checked before FFmpeg is called, which would
@@ -125,7 +126,8 @@ impl Demuxer {
             let index = packet.stream_index();
             // SAFETY: the context is open, and FFmpeg returned a packet of stream `index`, which is below its stream
             // count (`handle_new_packet` in `libavformat/demux.c` asserts it).
-            if is_active(unsafe { discard_of(ctx, index) }) {
+            let discard = unsafe { discard_of(ctx, index) };
+            if is_returned(index, self.info.streams.len(), discard) {
                 let stream = self.info.streams.get(index);
                 packet.set_time_base(stream.and_then(|stream| stream.time_base));
                 return Ok(true);

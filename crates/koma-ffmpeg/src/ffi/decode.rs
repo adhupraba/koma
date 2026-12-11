@@ -521,7 +521,7 @@ mod tests {
         let at = damaged.len() * 60 / 100;
         damaged[at..at + 64].fill(0xFF);
         let (_, out) = decode_all(&damaged, 0);
-        assert!(out.frames.len() >= 20);
+        assert_eq!(out.frames.len(), 50);
     }
 
     #[test]

@@ -341,8 +341,10 @@ impl AudioFrame {
             })
     }
 
-    /// The presentation time FFmpeg estimates (its best-effort timestamp), or `None` when it has none. FFmpeg drops a
-    /// stream's leading codec-delay samples, so the first frame starts where the stream does, not before.
+    /// The presentation time FFmpeg estimates (its best-effort timestamp), or `None` when it has none. When the
+    /// container records the stream's codec delay (Matroska's `CodecDelay`, Ogg Opus's pre-skip, an MP4 edit list),
+    /// FFmpeg drops those leading samples and the first frame starts where the stream does; otherwise (AAC in
+    /// MPEG-TS, for one) the first frames keep the priming samples and start before it.
     #[must_use]
     pub fn pts(&self) -> Option<MediaTime> {
         self.frame.pts()
@@ -352,21 +354,25 @@ impl AudioFrame {
     /// of every channel) as both the frame and `out` hold, that is the sample count or `out.len()` / the channel count,
     /// whichever is smaller. Integer samples are scaled to -1.0..1.0. Returns the number of floats written (sample frames
     /// × channels): 0 for an empty frame, a frame without channels or a plane [`plane`](AudioFrame::plane) does not
-    /// give. The rest of `out` is left alone.
+    /// give. Every plane is checked before anything is written, so `out` is left alone when 0 is returned, and so is
+    /// the rest of `out` otherwise.
     pub fn copy_to_f32_interleaved(&self, out: &mut [f32]) -> usize {
         let channels = self.channel_count();
         self.sample_format()
             .zip(out.len().checked_div(channels))
-            .and_then(|(format, frames)| {
+            .filter(|&(format, _)| {
+                (0..audio_planes(format, channels)).all(|index| self.plane(index).is_some())
+            })
+            .map_or(0, |(format, frames)| {
                 let out = &mut out[..frames.min(self.sample_count()) * channels];
                 let planes = audio_planes(format, channels);
-                (0..planes).try_fold(0, |written, index| {
-                    self.plane(index).map(|plane| {
-                        written + write_interleaved(format.kind, plane, index, planes, out)
+                (0..planes)
+                    .filter_map(|index| {
+                        self.plane(index)
+                            .map(|plane| write_interleaved(format.kind, plane, index, planes, out))
                     })
-                })
+                    .sum()
             })
-            .unwrap_or(0)
     }
 
     /// The frame, for the decoder to fill.
@@ -874,6 +880,36 @@ mod tests {
         assert_eq!(frame.copy_to_f32_interleaved(&mut out), 640);
         assert!(out[..640].iter().all(|value| value.to_bits() == 0));
         assert_eq!(out[640].to_bits(), 1.0_f32.to_bits());
+    }
+
+    #[test]
+    fn a_missing_plane_leaves_the_output_alone() {
+        let mut frame = AudioFrame::new().unwrap();
+        let raw = frame.frame_mut().as_mut_ptr();
+        // SAFETY: `raw` is the empty frame `frame` owns, which nothing else uses; `av_frame_get_buffer` allocates one
+        // plane per channel (both pointed to by `data`, which `extended_data` points to for so few planes) and
+        // `av_samples_set_silence` writes zeros into them. Clearing `data[1]` leaves the buffers, which `buf` owns
+        // and frees, untouched.
+        unsafe {
+            (*raw).format = sys::AVSampleFormat::AV_SAMPLE_FMT_FLTP as c_int;
+            (*raw).nb_samples = 4;
+            sys::av_channel_layout_default(&raw mut (*raw).ch_layout, 2);
+            assert_eq!(sys::av_frame_get_buffer(raw, 0), 0);
+            sys::av_samples_set_silence(
+                (*raw).extended_data,
+                0,
+                4,
+                2,
+                sys::AVSampleFormat::AV_SAMPLE_FMT_FLTP,
+            );
+            assert_eq!((*raw).extended_data, (&raw mut (*raw).data).cast());
+            (*raw).data[1] = ptr::null_mut();
+        }
+        assert!(frame.plane(0).is_some());
+        assert!(frame.plane(1).is_none());
+        let mut out = [1.0_f32; 8];
+        assert_eq!(frame.copy_to_f32_interleaved(&mut out), 0);
+        assert!(out.iter().all(|value| value.to_bits() == 1.0_f32.to_bits()));
     }
 
     #[test]

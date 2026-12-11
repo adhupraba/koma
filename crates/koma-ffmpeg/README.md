@@ -26,7 +26,8 @@ seeking) and decoding.
   stream into a caller-owned packet: `Ok(true)`, or `Ok(false)` at the end of the file (again on every later call). It
   checks the interrupt first (`Interrupted`: FFmpeg would first return packets it has buffered), reports a failed read
   as `Source` (or `Interrupted`) even when FFmpeg reports the end of the file, and never returns a packet of an
-  inactive stream. After an error, clear the interrupt if it was triggered and seek to read on.
+  inactive stream or of a stream FFmpeg adds after opening (a new MPEG-TS PID), so a packet's stream index is always
+  one of `info().streams`. After an error, clear the interrupt if it was triggered and seek to read on.
 - `Demuxer::set_active_streams(&[usize])`: FFmpeg discards every stream not listed (`AVDISCARD_ALL`); indices without a
   stream are ignored. Every stream is active after opening; seek after activating one.
 - `Demuxer::seek(target: MediaTime) -> Result<(), FfmpegError>` moves to the last keyframe at or before `target` (file
@@ -68,7 +69,8 @@ seeking) and decoding.
   with the channels alternating, in native byte order; `None` when empty, for a plane the frame lacks and for one that
   would end past the frame's buffers. `copy_to_f32_interleaved(&mut [f32]) -> usize` writes min(sample count,
   `out.len()` / channels) whole sample frames as interleaved floats (integers scaled to -1.0..1.0) and returns the
-  floats written; 0 when empty, without channels or when a plane is missing.
+  floats written; 0 when empty, without channels or when a plane is missing (every plane is checked before anything is
+  written, so `out` is then left alone).
 - `SampleFormat { kind: SampleKind, planar: bool }` and `SampleKind` (`U8`, `S16`, `S32`, `S64`, `F32`, `F64`;
   `bytes()` gives a sample's size).
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
@@ -117,9 +119,13 @@ seeking) and decoding.
 - `ffi::io::Io`: owns an `AVIOContext` (64 KiB buffer from `av_mallocz`, read-only, seekable) whose `read` and `seek`
   callbacks are shims around `IoState` under `guard::guarded` (fallback `AVERROR_EXTERNAL`). `as_ptr` gives the
   context to FFmpeg; `take_error` returns the stored source error once; `clear_error` drops it and resets the
-  context's sticky `error` and `eof_reached` so reads can resume. The buffer starts zeroed, so FFmpeg never sees stale
-  heap bytes: on 2026-12-12 a mutant read callback that reported bytes without writing them made FFmpeg demux earlier
-  clips' bytes left in a reused buffer for over 100 s, while zeros fail to probe at once. Dropping it frees the buffer
+  context's sticky `error` and `eof_reached` so reads can resume. The buffer starts zeroed, so a broken read that
+  reports bytes it did not write exposes zeros through it, never earlier heap contents: on 2026-12-12 a mutant read
+  callback that did so made FFmpeg demux earlier clips' bytes left in a reused buffer for over 100 s, while zeros fail
+  to probe at once. This is a defence, not a guarantee: probing replaces the buffer with FFmpeg's probe buffer, which
+  is not zeroed (`av_probe_input_buffer2` grows it with `av_reallocp`, `libavformat/format.c`, line 309, and
+  `ffio_rewind_with_probe_data` swaps it in, `libavformat/aviobuf.c`, lines 1119 to 1159, FFmpeg 9.1, checked
+  2026-12-12). Dropping it frees the buffer
   (FFmpeg may have replaced it, so `av_freep` on the context's field), the context, then the boxed state with its
   source and interrupt.
 - `ffi::demux`: a `Demuxer` holds a `Context`, the `MediaInfo` and a clone of the `Interrupt`. The `Context`'s fields drop in order: the format
@@ -143,9 +149,9 @@ seeking) and decoding.
   negative code goes to `demux::end_or_error` with `Io::take_error`. A packet whose stream FFmpeg discards
   (`demux::is_active` on the stream's `discard`, read as a raw integer by `discard_of`) is skipped and the next one
   read: `avformat_find_stream_info` keeps the packets it reads, of every stream, and `av_read_frame` returns them first
-  whatever the stream's `discard` (see Invariants). Otherwise the packet records its stream's time base from
-  `MediaInfo` (none for a stream FFmpeg adds after opening, whose times are then `None`) and `read_packet` returns
-  `Ok(true)`. `set_active_streams` writes `AVDISCARD_DEFAULT` or `AVDISCARD_ALL`
+  whatever the stream's `discard` (see Invariants). So is a packet of a stream FFmpeg adds after opening (its index is
+  past `MediaInfo`'s streams, and `set_active_streams` may never have seen it): `demux::is_returned` decides both.
+  Otherwise the packet records its stream's time base from `MediaInfo` and `read_packet` returns `Ok(true)`. `set_active_streams` writes `AVDISCARD_DEFAULT` or `AVDISCARD_ALL`
   to every stream FFmpeg has. `seek` clears the stored error and the AVIO context's `error` and `eof_reached`
   (`Io::clear_error`), calls `avformat_seek_file` on stream -1 (microseconds, `demux::seek_micros`) with `min_ts`
   `i64::MIN` and `max_ts` at the target, then takes the stored error. If FFmpeg refused and no read failed
@@ -154,7 +160,8 @@ seeking) and decoding.
   the demuxer seeked past nor a failed seek's sticky AVIO error outlives the seek.
 - `demux` (pure): `end_or_error(code, stored)` gives `Ok(false)` for `AVERROR_EOF` when the source stored nothing, else
   `Err(failure(code, stored))`; `seek_micros(target)` converts to microseconds rounding down (`div_euclid`), so a seek
-  never aims past its target; `is_active(discard)` is false only for `AVDISCARD_ALL`; `retries_forward(code, stored)` is
+  never aims past its target; `is_active(discard)` is false only for `AVDISCARD_ALL`; `is_returned(index, known,
+  discard)` is true only for an index below `known` (the streams `MediaInfo` lists) of an active stream; `retries_forward(code, stored)` is
   true only for a refused seek (negative code) with no stored error: after a failed read (MPEG-TS seeks by reading
   the file), a forward retry could succeed once the source recovered, land after the target and lose the source's
   error, and a source that keeps failing would be waited on twice.
@@ -188,8 +195,9 @@ seeking) and decoding.
   `AudioFrame` wraps a `Frame` and reads `format` (through `formats::sample_format`), `sample_rate`, `nb_samples` and
   `ch_layout.nb_channels` (`try_from`, 0 for a negative value). `plane` takes the plane's pointer from
   `extended_data` (`samples::audio_planes` entries) and its length from `samples::audio_plane_len`, and gives the slice
-  only when `fits` finds it inside one of the frame's buffers. `copy_to_f32_interleaved` limits `out` to whole sample
-  frames and calls `samples::write_interleaved` once per plane (start at the plane's channel, step the plane count).
+  only when `fits` finds it inside one of the frame's buffers. `copy_to_f32_interleaved` checks that `plane` gives
+  every plane, limits `out` to whole sample frames and calls `samples::write_interleaved` once per plane (start at the
+  plane's channel, step the plane count).
 - `ffi::packet::Packet`: owns one `AVPacket` (`av_packet_alloc`, freed by `av_packet_free`) and the time base of its
   stream, set by `read_packet` because `av_read_frame` leaves `AVPacket.time_base` unset (`as_ptr` lends it to
   `avcodec_send_packet`). Its accessors read the fields
@@ -263,7 +271,9 @@ seeking) and decoding.
 - FFmpeg 9.1's decoders drop a stream's leading codec-delay samples and move the frame's time on by as much: the
   demuxer attaches the delay (Matroska's `CodecDelay`) to the first packet as `skip_samples` side data
   (`libavformat/demux.c`, lines 1569 to 1580), and `libavcodec/decode.c` (lines 367 to 400) cuts it from the frames
-  (checked 2026-12-12). The MKV clip's AAC stream, whose first packet is at -21 ms, decodes from 0, and its AC3
+  (checked 2026-12-12). They do so only when the container records the delay (Matroska's `CodecDelay`, Ogg Opus's
+  pre-skip, an MP4 edit list); `libavformat/mpegts.c` sets no `skip_samples`, so AAC in MPEG-TS keeps its priming
+  samples. The MKV clip's AAC stream, whose first packet is at -21 ms, decodes from 0, and its AC3
   stream's first frame holds 1,280 samples instead of 1,536 (96,512 samples in all, not 63 × 1,536 = 96,768).
 - A plane's slice (`stride` × rows) stays inside the frame's buffers. FFmpeg documents that every `data` pointer points
   inside one of the frame's `buf` references (`libavutil/frame.h`, line 646), and its default buffers hold whole padded rows
@@ -273,6 +283,14 @@ seeking) and decoding.
   `STRIDE_ALIGN` − 1 bytes of padding (`av_frame_apply_cropping`, `libavutil/frame.c`, lines 763 to 830; FFmpeg 9.1,
   checked 2026-12-12). `plane` therefore checks the slice against the frame's buffers and gives `None` when it does
   not fit.
+- Known gap: the padding of a `libdav1d` picture may be uninitialised. The native decoders' buffer pools zero their
+  memory (`av_buffer_allocz`, `libavcodec/get_buffer.c`, lines 122 to 125 and 145 to 148), but `libdav1d`'s pool
+  passes no allocator (`av_buffer_pool_init(..., NULL)`, `libavcodec/libdav1d.c`, line 92), so it gets
+  `av_buffer_alloc`, plain `av_malloc` (`libavutil/buffer.c`, lines 83 and 296; FFmpeg 9.1, checked 2026-12-12). The
+  bytes between a row's visible width and the stride (the pool aligns the width to 128) are then uninitialised unless
+  dav1d writes them, and `plane`'s `&[u8]` over whole rows would be undefined behaviour. **[Verify]** whether dav1d
+  writes its row padding (V-85); step 4 or 5 decides between giving only the visible bytes of each row and zeroing the
+  pool. The `plane` API is unchanged until then.
 - The clips' pictures show `testsrc2`'s yellow, blue and cyan bars at fixed places in every frame (BT.601
   limited-range values 210/16/146, 41/240/110 and 170/166/16; four times that in 10 bits): the H.264 and AV1 pictures
   match within ±6, the HEVC Main 10 pictures within ±24.

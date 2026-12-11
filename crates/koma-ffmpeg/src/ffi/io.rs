@@ -30,8 +30,9 @@ impl Io {
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when an allocation fails.
     pub(crate) fn new(state: IoState) -> Result<Io, FfmpegError> {
-        // The buffer starts zeroed so FFmpeg never sees stale heap bytes: a read that reported bytes it did not write
-        // would show zeros, which fail to probe at once, instead of earlier media FFmpeg could demux for a long time.
+        // The buffer starts zeroed, so a broken read that reports bytes it did not write exposes zeros, which fail to
+        // probe at once, instead of earlier heap contents through this buffer. A defence, not a guarantee: probing swaps
+        // in FFmpeg's own probe buffer, which is not zeroed (`ffio_rewind_with_probe_data`, `libavformat/aviobuf.c`).
         // SAFETY: `av_mallocz` takes a size and returns zeroed memory or null.
         non_null(unsafe { sys::av_mallocz(BUFFER_BYTES) })
             .map(Buffer::new)
