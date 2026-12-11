@@ -556,7 +556,7 @@ usize` (frames = min(samples, `out.len()` / channels); returns frames × channel
 (`exclude = ["spikes", "fuzz"]`), `.gitignore` (`/fuzz/{target,corpus,artifacts}/`), `koma-ffmpeg` manifest, `lib.rs` and README,
 `.github/workflows/scheduled.yml`, `CONTRIBUTING.md`, strategy.md, `docs/roadmap.md`, progress.md.
 
-- [ ] Feature `fuzz` re-exports `map_probe`, `ProbeData`, `ChapterData`, `StreamData`, `RawColour` (no new dependency). `RawColour` must become `pub` first (Task 9 keeps `pub(crate)`, the crate's convention).
+- [ ] Feature `fuzz` re-exports `map_probe`, `ProbeData`, `ChapterData`, `StreamData`, `RawColour` (no new dependency). `RawColour`, `map_probe`, `ProbeData`, `ChapterData` and `StreamData` (and their fields) are `pub(crate)` today (the crate's convention) and must become `pub` under `fuzz` first.
 - [ ] `fuzz/` (own workspace; `libfuzzer-sys = "0.4.13"`; `koma-ffmpeg` with `fuzz`, `koma-core` with `fakes`): `demux` — bytes
   in `MemoryRandomAccess`, `Demuxer::open`, ≤ 10,000 packets, a decoder per video and audio stream fed to 8 frames;
   `probe_mapping` — `ProbeData` from `arbitrary::Unstructured` (≤ 64 streams, ≤ 2,000 chapters), then `map_probe`. Each

@@ -87,17 +87,17 @@ pub(crate) struct StreamData {
     pub(crate) channel_ids: Vec<i32>,
 }
 
-/// A positive fraction, or `None`.
-fn rational((num, den): (i32, i32)) -> Option<Rational> {
-    Some(Rational {
-        num: u32::try_from(num).ok().filter(|n| *n > 0)?,
-        den: u32::try_from(den).ok().filter(|d| *d > 0)?,
-    })
-}
-
 /// A positive number, or `None`.
 fn positive(value: i32) -> Option<u32> {
     u32::try_from(value).ok().filter(|v| *v > 0)
+}
+
+/// A positive fraction, or `None`.
+fn rational((num, den): (i32, i32)) -> Option<Rational> {
+    Some(Rational {
+        num: positive(num)?,
+        den: positive(den)?,
+    })
 }
 
 /// Bounded text, `None` when absent or empty.
@@ -172,7 +172,7 @@ fn map_stream(index: usize, data: &StreamData) -> StreamInfo {
 /// [`FfmpegError::TooManyChapters`] when the file has more than [`MAX_CHAPTERS`] chapters.
 #[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
 pub(crate) fn map_probe(data: &ProbeData) -> Result<MediaInfo, FfmpegError> {
-    if data.chapter_count > MAX_CHAPTERS {
+    if data.chapter_count.max(data.chapters.len()) > MAX_CHAPTERS {
         return Err(FfmpegError::TooManyChapters);
     }
     Ok(MediaInfo {
@@ -346,24 +346,30 @@ mod tests {
                 },
             })
         );
-        let second = &info.streams[1];
-        assert_eq!(second.index, 1);
-        assert_eq!(second.language.as_deref(), Some("eng"));
-        assert_eq!(second.title.as_deref(), Some("Main"));
         assert_eq!(
-            second.kind,
-            StreamKind::Audio(AudioInfo {
-                sample_rate: Some(48_000),
-                channel_count: 6,
-                channel_positions: vec![
-                    P::FrontLeft,
-                    P::FrontRight,
-                    P::FrontCentre,
-                    P::LowFrequency,
-                    P::SideLeft,
-                    P::SideRight,
-                ],
-            })
+            info.streams[1],
+            StreamInfo {
+                index: 1,
+                kind: StreamKind::Audio(AudioInfo {
+                    sample_rate: Some(48_000),
+                    channel_count: 6,
+                    channel_positions: vec![
+                        P::FrontLeft,
+                        P::FrontRight,
+                        P::FrontCentre,
+                        P::LowFrequency,
+                        P::SideLeft,
+                        P::SideRight,
+                    ],
+                }),
+                codec: "aac".into(),
+                time_base: TimeBase::new(1, 1000),
+                start_time: Some(MediaTime::ZERO),
+                duration: MediaTime::from_millis(2000),
+                language: Some("eng".into()),
+                title: Some("Main".into()),
+                disposition: Disposition::default(),
+            }
         );
     }
 
@@ -512,6 +518,9 @@ mod tests {
         assert_eq!(map_probe(&probe), Err(FfmpegError::TooManyChapters));
         probe.chapter_count = 1000;
         assert!(map_probe(&probe).is_ok());
+        probe.chapter_count = 0;
+        probe.chapters = vec![chapter(0, "c"); 1001];
+        assert_eq!(map_probe(&probe), Err(FfmpegError::TooManyChapters));
     }
 
     #[test]

@@ -112,7 +112,8 @@ pub struct VideoInfo {
 pub struct AudioInfo {
     /// The sample rate in hertz, when positive.
     pub sample_rate: Option<u32>,
-    /// The number of channels; 0 when the file gives none.
+    /// The number of channels the file declares; 0 when it gives none. `channel_positions` keeps at most 64 entries
+    /// (`MAX_CHANNELS`), so it can be shorter than this count.
     pub channel_count: usize,
     /// The position of each channel (at most 64).
     pub channel_positions: Vec<ChannelPosition>,

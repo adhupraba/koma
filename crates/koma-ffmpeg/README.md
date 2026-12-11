@@ -16,8 +16,9 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   versions. Idempotent.
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
   `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
-  file says about itself. Every time is a `MediaTime`; anything missing or invalid is `None`. Nothing builds one yet
-  (the demuxer, Task 11, will).
+  file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
+  channel count is 0 and an unknown pixel format is `Other` (see Internals). Nothing builds one yet (the demuxer,
+  Task 11, will).
 - `FfmpegError` (non-exhaustive; `Clone`, `Copy`, `PartialEq`, `Eq`): `VersionMismatch`, `Source(SourceError)` (the
   byte source's own error), `Interrupted`, `InvalidData`, `UnsupportedCodec`, `TooManyStreams` (over 256, ADR-0026),
   `TooManyChapters` (over 1,000), `OutOfMemory`, and `Ffmpeg { code }` for any other code, whose message adds
