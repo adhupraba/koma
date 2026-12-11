@@ -236,15 +236,15 @@ enabled features plus avutil (its `build.rs` `link_to_libraries`) and Koma leave
 sits in `bin`, which `ffmpeg env` already puts on `PATH`. The linker resolves libavcodec's new `NEEDED` entry the way it
 resolves libdav1d today.
 
-- [ ] **Tests:** `config_problems_name_a_missing_swresample` (`CONFIG_SWRESAMPLE 0` in `config.h` → one problem naming
+- [x] **Tests:** `config_problems_name_a_missing_swresample` (`CONFIG_SWRESAMPLE 0` in `config.h` → one problem naming
   it); `config_problems_name_a_missing_opus_decoder` (`CONFIG_OPUS_DECODER` absent from `config_components.h` → one
   problem); an unreadable `config_components.h` is a build error; the `good(os)` and `config_h(os)` fixtures gain
   `CONFIG_SWRESAMPLE 1`, and a `config_components_h()` fixture holds `CONFIG_OPUS_DECODER 1`.
-- [ ] **Implement:** add `("CONFIG_SWRESAMPLE", "libswresample")` to the `config.h` required list, and check
+- [x] **Implement:** add `("CONFIG_SWRESAMPLE", "libswresample")` to the `config.h` required list, and check
   `("CONFIG_OPUS_DECODER", "the Opus decoder")` in `config_components.h`, which the build reads next to `config.h`
   (FFmpeg writes every component define there; `config.h` has none, checked 2026-12-10, pre-flight R7). Run `cargo xtask ffmpeg build`: `.ffmpeg/install/lib` holds libswresample, `readelf -d libavcodec.so`
   lists it as `NEEDED`, `config_components.h` has `CONFIG_OPUS_DECODER 1`, and `cargo test -p koma-ffmpeg` passes.
-- [ ] **Commit** `build(ffmpeg): add libswresample for dsd and opus`; PR 3b-2 (the gate rebuilds FFmpeg on all three OSes).
+- [x] **Commit** `build(ffmpeg): add libswresample for dsd and opus`; PR 3b-2 (the gate rebuilds FFmpeg on all three OSes).
 
 ## PR 3b-3: clips, errors and the AVIO adapter (`feat/step3b-3-ffmpeg-io`)
 
@@ -252,9 +252,9 @@ resolves libdav1d today.
 **Files:** Create `crates/koma-ffmpeg/tests/media/{generate.sh,generated.txt}` and the ten files. Modify `.gitignore`
 (`!/crates/koma-ffmpeg/tests/media/*` after the media patterns), `docs/testing/sample-media.md`, `CONTRIBUTING.md`.
 
-- [ ] Write and run `generate.sh`; check "Test media" with `ffprobe` (format, streams, chapters, packets); fix this plan
+- [x] Write and run `generate.sh`; check "Test media" with `ffprobe` (format, streams, chapters, packets); fix this plan
   where the files differ. Under 1 MiB in total.
-- [ ] sample-media.md "Generated test clips (committed)": file, content, size, SHA-256; synthetic, MIT with the repository,
+- [x] sample-media.md "Generated test clips (committed)": file, content, size, SHA-256; synthetic, MIT with the repository,
   FFmpeg used only as a tool. CONTRIBUTING: regenerating needs those encoders. **Commit** `test(ffmpeg): add generated test clips`.
 
 ### Task 6: `init`, errors and guards
@@ -289,7 +289,7 @@ resolves libdav1d today.
   RandomAccess>, Interrupt)`, fakes `Unsized` (size `None`), `Panicking` (`read_at`, `size` panic), `FailingAfter::new(bytes, limit, error)`
   (at most 4 KiB per read; reads at or past `limit` fail, reads crossing it are cut short).
 
-- [ ] **Tests:** `codes_map_to_errors` (the four codes; `AVERROR(EIO)` → `Ffmpeg { code: -5 }`); `stored_source_errors_win`
+- [x] **Tests:** `codes_map_to_errors` (the four codes; `AVERROR(EIO)` → `Ffmpeg { code: -5 }`); `stored_source_errors_win`
   (`failure(AVERROR_INVALIDDATA, _)`: `Some(TimedOut)` → `Source(TimedOut)`, `Some(Interrupted)` → `Interrupted`, `None` →
   `InvalidData`); `check_passes_non_negative_codes` (0, 5 → `Ok`; −1 → `Err`); `messages_carry_no_user_data` (`Ffmpeg { code:
   AVERROR_EXTERNAL }` → "FFmpeg error -542398533: Generic error in an external library"; `Source(TimedOut)` → "the source
@@ -299,7 +299,7 @@ resolves libdav1d today.
   text → false); `the_log_callback_notices_the_stream_limit` (after `init`: watch, `av_log(null, AV_LOG_ERROR, <the text>,
   256)` → hit; watch, another message → not hit; a message logged on another thread → not hit here);
   `TooManyStreams` in `messages_carry_no_user_data`.
-- [ ] **Implement**; README; progress deferred item "forward FFmpeg's log to `tracing` with redaction (ADR-0028)".
+- [x] **Implement**; README; progress deferred item "forward FFmpeg's log to `tracing` with redaction (ADR-0028)".
   **Commit** `feat(ffmpeg): add init and the error mapping`.
 
 ### Task 7: reading through `RandomAccess` (AVIO)
@@ -317,7 +317,7 @@ resolves libdav1d today.
   opaque, Some(read), None, Some(seek))`); `as_ptr`; `take_error`; `clear_error` (drops the stored error; `error` and `eof_reached` to 0); `Drop`:
   `av_freep(&mut (*ctx).buffer)`, `avio_context_free`, the box. Callbacks `read`, `seek` (fallback `AVERROR_EXTERNAL`).
 
-- [ ] **Tests** (bytes 0..10): `reads_advance_and_end_with_eof` (buffers of 4: 4 `[0, 1, 2, 3]`, 4, 2, `AVERROR_EOF`);
+- [x] **Tests** (bytes 0..10): `reads_advance_and_end_with_eof` (buffers of 4: 4 `[0, 1, 2, 3]`, 4, 2, `AVERROR_EOF`);
   `a_triggered_interrupt_exits` (`AVERROR_EXIT`, stored `Interrupted`); `source_errors_are_kept` (`failing_at(4, TimedOut)`: 4,
   `AVERROR(EIO)`, `take_error()` `Some(TimedOut)` then `None`; with `Interrupted`: `AVERROR_EXIT`); `seek_answers_size_and_moves`
   (`AVSEEK_SIZE` → 10, next read from 0; `SEEK_SET` 6 → 6, reads `[6, 7, 8, 9]`; `SEEK_CUR` −2 → 8; `SEEK_END` −3 → 7;
@@ -326,7 +326,7 @@ resolves libdav1d today.
   `(SEEK_CUR, i64::MIN, 0, None)`, `(SEEK_END, 0, 0, None)`, `(3, 0, 0, None)`; `(SEEK_END, 5, 0, Some(10))` → 15). Through
   `avio_read`/`avio_seek`/`avio_size`: `avio_reads_through_the_source` (100,000 patterned bytes equal, size 100,000);
   `a_panicking_source_does_not_unwind_into_ffmpeg` (`Panicking`: negative results, process alive); `io_is_freed`.
-- [ ] **Implement** (`ffi::io` dead-code `expect` naming Task 11). strategy.md §3–§4: the FFmpeg wrapper test layer, the four
+- [x] **Implement** (`ffi::io` dead-code `expect` naming Task 11). strategy.md §3–§4: the FFmpeg wrapper test layer, the four
   FFI rules. **Commit** `feat(ffmpeg): read through RandomAccess via AVIO`; PR 3b-3.
 
 ## PR 3b-4: time, text and value tables (`feat/step3b-4-ffmpeg-values`)

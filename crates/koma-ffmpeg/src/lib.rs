@@ -1,5 +1,5 @@
 //! Koma's only FFmpeg binding: a thin safe wrapper (ADR-0004). Step 3a offers the version check; step 3b adds
-//! demuxing and decoding.
+//! [`init`], demuxing and decoding.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -7,6 +7,12 @@ mod error;
 // FFmpeg's C API needs `unsafe`; this is the one module that holds it (ADR-0019).
 #[allow(unsafe_code)]
 mod ffi;
+mod guard;
+mod io;
+mod live;
+mod log;
+#[cfg(test)]
+mod test_media;
 mod version;
 
 pub use error::FfmpegError;
@@ -23,6 +29,18 @@ pub fn check_runtime() -> Result<Versions, FfmpegError> {
     check_versions(compiled_versions(), runtime).map(|()| runtime)
 }
 
+/// Prepares FFmpeg for Koma: checks the run-time versions ([`check_runtime`]), sets FFmpeg's log level to quiet and
+/// installs Koma's log callback, which drops every message but notices the stream-limit one. Call it once at
+/// start-up, before opening media: a demuxer reports [`FfmpegError::TooManyStreams`] only once the callback is
+/// installed. Calling it again is harmless.
+///
+/// # Errors
+/// [`FfmpegError::VersionMismatch`] names the first library whose major version differs; FFmpeg is then left
+/// unchanged.
+pub fn init() -> Result<Versions, FfmpegError> {
+    check_runtime().inspect(|_| ffi::log::install())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,6 +48,13 @@ mod tests {
     #[test]
     fn the_loaded_ffmpeg_is_the_one_koma_was_built_for() {
         assert_eq!(check_runtime().unwrap(), compiled_versions());
+    }
+
+    #[test]
+    fn init_checks_versions_and_silences_ffmpeg() {
+        assert_eq!(init(), Ok(compiled_versions()));
+        assert_eq!(init(), Ok(compiled_versions()));
+        assert_eq!(ffi::log::level(), ffmpeg_sys_next::AV_LOG_QUIET);
     }
 
     #[test]

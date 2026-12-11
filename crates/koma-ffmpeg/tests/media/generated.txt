@@ -1,0 +1,10 @@
+ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers
+aac
+ac3
+flac
+libaom-av1
+libopus
+libx264
+libx265
+png
+srt

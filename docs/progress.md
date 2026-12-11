@@ -2,7 +2,7 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## Now
 - Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10: pull request #15 added the pin file and the pure recipe, #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps, and the `koma-ffmpeg` crate (a run-time version and licence check over `ffmpeg-sys-next`) followed in its own pull request. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
@@ -13,7 +13,7 @@ Last updated: 2026-12-10
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 3b: continue its [plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) (PR 3b-1 merged as #17; PR 3b-2 in flight, which adds `libswresample` to the FFmpeg build per [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md); next PR 3b-3, the AVIO adapter) from the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
+Phase 1 step 3b: continue its [plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) (PR 3b-1 merged as #17; PR 3b-2 merged as #20, which adds `libswresample` to the FFmpeg build per [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md); PR 3b-3 in flight, which adds the test clips, `init`, the error mapping and the AVIO adapter; next PR 3b-4, time, text and value tables) from the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
 section "Design: 3b" (demuxing and decoding in `koma-ffmpeg`, and the local-file `RandomAccess` as the first module
 of `koma-sources`, spec of step 2; ADR-0038, which supersedes ADR-0032). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b is planned in nine pull requests; the owner decided on 2026-12-10 to build `libswresample` (DSD decoding; it also restores FFmpeg's Opus decoder, which needs it), to map custom channel layouts and to add a `TooManyStreams` error (spec amended, ADR-0038). PR 3b-1 (`koma-core` picture types, `koma-sources` safe joining and the local file source) is merged as pull request #17 (mutants on its diff: 36 in 12 s on Linux, 32 caught, 4 unviable). PR 3b-2 (`xtask` builds `libswresample` and checks `CONFIG_SWRESAMPLE` and `CONFIG_OPUS_DECODER`) is in flight on `feat/step3b-2-swresample`; its mutants run: 8 mutants in 9 s on Linux, all caught.
+Step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b is planned in nine pull requests; the owner decided on 2026-12-10 to build `libswresample` (DSD decoding; it also restores FFmpeg's Opus decoder, which needs it), to map custom channel layouts and to add a `TooManyStreams` error (spec amended, ADR-0038). PR 3b-1 (`koma-core` picture types, `koma-sources` safe joining and the local file source) is merged as pull request #17 (mutants on its diff: 36 in 12 s on Linux, 32 caught, 4 unviable). PR 3b-2 (`xtask` builds `libswresample` and checks `CONFIG_SWRESAMPLE` and `CONFIG_OPUS_DECODER`) is merged as pull request #20 (mutants on its diff: 8 in 9 s on Linux, all caught). PR 3b-3 (Tasks 5 to 7: the generated test clips, `koma_ffmpeg::init` with the error mapping and the log callback, and FFmpeg reading through `RandomAccess` via AVIO) is in flight on `feat/step3b-3-ffmpeg-io` (pull request #21); its mutants run on the diff: 54 mutants in 18 s on Linux (40 caught, 14 unviable), a little over the plan's 50; macOS was measured at a 232 s baseline and about 0.7 s per mutant, so about 270 s, within the 600 s budget.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -42,6 +42,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 3b, PR 3b-3 (plan, 2026-12-10):
+- Forward FFmpeg's log to `tracing` with redaction (ADR-0028); `koma_ffmpeg::init()` silences it for now and only notices the stream-limit message.
+
 Phase 1 step 3b, PR 3b-1 (whole-branch review, 2026-12-10):
 - Step 4: `koma-player` must not block stop, seek or shutdown on a local open, read or size call; see the [koma-sources README](../crates/koma-sources/README.md).
 

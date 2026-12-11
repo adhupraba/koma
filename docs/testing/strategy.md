@@ -46,6 +46,7 @@ files first; a diff without Rust files skips it; a run over 10 minutes fails, me
 | Property | `proptest` for parsers (filename, subtitles, IEC 61937 framing, segment-time mapping) | yes | every commit |
 | Snapshot | `insta` for parser outputs and generated data; golden files for IEC 61937 bursts, compared byte for byte with committed fixtures made by FFmpeg's `spdif` muxer ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md)) | yes | every commit |
 | Pseudo-localisation | UI tests in a lengthened, accented test locale ([i18n](../i18n.md)) | yes | every commit |
+| FFmpeg wrapper | `koma-ffmpeg` unit tests against the pinned FFmpeg build (`cargo xtask ffmpeg build`), reading the generated clips of `crates/koma-ffmpeg/tests/media/` ([sample media](sample-media.md)) from memory through fake `RandomAccess` sources; the FFI rules of §4 apply | yes | every commit |
 | Fuzz | `cargo-fuzz` target per parser of untrusted input ([ADR-0026](../adr/0026-security-model.md)) | no | scheduled (nightly toolchain) |
 | Golden image | wgpu shaders rendered on a software adapter, compared with tolerance | no (integration) | every commit in CI |
 | Integration | real FFmpeg + [sample media](sample-media.md); real SQLite files, including migrations from a fixture of every released schema; wiremock HTTP | no | every commit in CI; gates releases |
@@ -68,6 +69,22 @@ whose only logic is parameter passing; GPU surface creation. **Not** allowed: an
 loops deciding behaviour, parsing, state, timing, error mapping — move that logic out and test it.
 `.slint` files are not measured by llvm-cov, so they hold no decision logic beyond binding view-model properties.
 Exclusions are per file on stable Rust, so every humble object lives in its own file.
+
+`koma-ffmpeg` excludes nothing: its FFI code is covered by tests against the real FFmpeg build, under four rules
+(checked 2026-12-10 with Rust 1.95.0, cargo-llvm-cov 0.8.7 and cargo-mutants 27.1.0):
+1. `ffmpeg-sys-next` generates Rust enums, and a C value outside their variants read as one is undefined behaviour.
+   Colour fields of `AVCodecParameters` and `AVFrame` (file data; Matroska does not range-check them) are read raw,
+   as `ptr::addr_of!(..).cast::<u32>().read()`; `av_channel_layout_channel_from_index` is never called (it returns
+   `AV_CHAN_AMBISONIC_BASE + n`).
+2. A `?` or `if` whose error side no test takes leaves an uncovered region; an `and_then`/`map` chain does not.
+   Calls tests cannot make fail (allocations, parameter copies) go through `guard::non_null`/`guard::present` in
+   combinator chains; every other `?` has a test for its error side.
+3. cargo-mutants skips `unsafe fn` but mutates `Drop::drop`. Callbacks are `unsafe extern "C" fn` shims holding only
+   `guard::guarded(fallback, || state.method(..))`, with the logic in pure, tested code. Owners of FFmpeg allocations
+   call `live::opened()`/`live::closed()` (a test-only thread-local count) when built and dropped, and a test per
+   owner checks that the count returns to its start.
+4. Every FFmpeg allocation is wrapped in its owner at once, so error paths need no cleanup. The format context drops
+   before the AVIO context, which drops before the boxed `IoState` and `Interrupt`.
 
 ## 5. Test data and determinism
 - **Sample media:** public samples are not committed; a script downloads them with SHA-256 checksums and CI caches

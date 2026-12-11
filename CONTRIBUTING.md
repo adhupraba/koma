@@ -40,6 +40,9 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
     later runs do nothing until `xtask/ffmpeg.toml` changes. `cargo xtask ci` refuses to run without a current build.
   - For a plain `cargo test` or `cargo build` of a crate that links FFmpeg, set the environment first:
     `eval "$(cargo xtask ffmpeg env)"` (POSIX shells; on Windows the command prints PowerShell lines).
+- Regenerating the committed test clips of `koma-ffmpeg` (`sh crates/koma-ffmpeg/tests/media/generate.sh`, rarely needed)
+  takes a system `ffmpeg` with the encoders libx264, libx265, libaom-av1, libopus, aac, ac3, flac, srt and png; it is
+  used only as a tool ([sample media](docs/testing/sample-media.md#generated-test-clips-committed)).
 - API keys for local builds: copy `.env.example` to `.env` and fill in your own keys; never commit them
   ([ADR-0009](docs/adr/0009-api-keys.md)). Without keys, only the online features are disabled.
 - Before every commit: `git add` new files, then `cargo xtask ci` (format, lint, tests, coverage, mutation testing
