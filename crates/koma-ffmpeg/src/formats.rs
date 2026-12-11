@@ -713,6 +713,18 @@ mod tests {
                 P::SideRight
             ]
         );
+        for (bit, position) in [
+            (15, P::TopBackLeft),
+            (35, P::LowFrequency2),
+            (41, P::SideSurroundLeft),
+            (44, P::TopSurroundRight),
+        ] {
+            assert_eq!(
+                position_at(NATIVE, 1 << bit, None, 0),
+                position,
+                "bit {bit}"
+            );
+        }
         assert_eq!(position_at(NATIVE, 0x3, None, 2), P::Unknown);
         assert_eq!(position_at(NATIVE, 1 << 29, None, 0), P::StereoLeft);
         assert_eq!(position_at(NATIVE, 1 << 61, None, 0), P::BinauralLeft);

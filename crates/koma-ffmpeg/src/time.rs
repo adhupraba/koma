@@ -1,6 +1,6 @@
 //! Conversions from FFmpeg timestamps to Koma's [`MediaTime`].
 
-use ffmpeg_sys_next::AV_NOPTS_VALUE;
+use ffmpeg_sys_next as sys;
 use koma_core::{MediaTime, TimeBase};
 
 /// The time base of FFmpeg's `AV_TIME_BASE`, microseconds (container durations).
@@ -9,7 +9,7 @@ pub(crate) const MICROSECONDS: Option<TimeBase> = TimeBase::new(1, 1_000_000);
 
 /// The time of `ticks` in `base`, or `None` for `AV_NOPTS_VALUE`, a missing time base or an overflow.
 pub(crate) fn media_time(ticks: i64, base: Option<TimeBase>) -> Option<MediaTime> {
-    base.filter(|_| ticks != AV_NOPTS_VALUE)
+    base.filter(|_| ticks != sys::AV_NOPTS_VALUE)
         .and_then(|base| MediaTime::from_ticks(ticks, base))
 }
 
@@ -44,7 +44,7 @@ mod tests {
 
     #[test]
     fn media_time_treats_nopts_as_none() {
-        assert_eq!(media_time(AV_NOPTS_VALUE, base(1, 1000)), None);
+        assert_eq!(media_time(sys::AV_NOPTS_VALUE, base(1, 1000)), None);
         assert_eq!(media_time(5, None), None);
         assert_eq!(media_time(i64::MAX, base(1, 1)), None);
     }
@@ -57,6 +57,6 @@ mod tests {
         );
         assert_eq!(media_duration(0, base(1, 1000)), None);
         assert_eq!(media_duration(-5, base(1, 1000)), None);
-        assert_eq!(media_duration(AV_NOPTS_VALUE, base(1, 1000)), None);
+        assert_eq!(media_duration(sys::AV_NOPTS_VALUE, base(1, 1000)), None);
     }
 }

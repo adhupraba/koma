@@ -31,7 +31,7 @@ mod tests {
             "ä".repeat(16)
         );
         assert_eq!(bounded_text(umlauts.as_bytes(), 31), "ä".repeat(15));
-        assert_eq!(bounded_text(&[b'x'; 2000], TITLE_MAX).len(), 1024);
+        assert_eq!(bounded_text(&[b'x'; 2000], TITLE_MAX), "x".repeat(1024));
         assert_eq!(bounded_text(b"a\xffb", LANGUAGE_MAX), "a\u{FFFD}b");
         assert_eq!(bounded_text(b"", LANGUAGE_MAX), "");
     }
