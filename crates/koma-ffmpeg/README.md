@@ -166,6 +166,9 @@ seeking) and decoding.
   through a shared reference: times through `time::media_time` and `media_duration`, the keyframe flag through
   `formats::has_flag`, and `data` is empty for a null pointer or a negative size. `stream_index` falls back to
   `usize::MAX` (no stream) for a negative index, which FFmpeg never returns.
+- `samples`: `sample_to_f32` (native-endian sample to float: U8 centred on 128 and scaled by 128, signed integers by 2^(bits-1),
+  F64 narrowed), `write_interleaved` (sample `k` to `out[first + k * step]` while in range, whole samples only, returns the
+  count) and `audio_plane_len` (bytes of a plane, or of the packed buffer); pure, for the audio frame.
 - `time::{media_time, media_duration}` turn FFmpeg ticks and a time base into `MediaTime` (`None` for `AV_NOPTS_VALUE`, no
   base or overflow); `text::bounded_text` gives lossy UTF-8 cut at a character boundary.
 - `formats`: value tables keyed by `ffmpeg-sys-next` discriminants. `pixel_format` maps the nine YUV formats (`LE` for

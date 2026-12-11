@@ -16,6 +16,7 @@ mod io;
 mod live;
 mod log;
 mod probe;
+mod samples;
 #[cfg(test)]
 mod test_media;
 mod text;

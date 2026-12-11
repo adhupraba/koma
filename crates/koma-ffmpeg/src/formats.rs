@@ -78,7 +78,6 @@ pub(crate) enum SampleKind {
 
 impl SampleKind {
     /// The size of one sample in bytes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by Task 16"))]
     pub(crate) const fn bytes(self) -> usize {
         match self {
             SampleKind::U8 => 1,
