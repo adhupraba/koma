@@ -45,6 +45,15 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   context's sticky `error` and `eof_reached` so reads can resume. Dropping it frees the buffer (FFmpeg may have
   replaced it, so `av_freep` on the context's field), the context, then the boxed state with its source and
   interrupt. Only the tests use it until the demuxer arrives.
+- `time::{media_time, media_duration}` turn FFmpeg ticks and a time base into `MediaTime` (`None` for `AV_NOPTS_VALUE`, no
+  base or overflow); `text::bounded_text` gives lossy UTF-8 cut at a character boundary.
+- `formats`: value tables keyed by `ffmpeg-sys-next` discriminants. `pixel_format` maps the nine YUV formats (`LE` for
+  10 and 12 bits) and everything else to `Other`; `sample_format` maps the 12 PCM sample formats to
+  `SampleFormat { kind, planar }` and `NONE`, `DSD` and unknown values to `None` (FFmpeg's decoders deliver DSD as float
+  PCM, ADR-0038; `AV_SAMPLE_FMT_DSD` appears only if raw DSD is requested, which Koma does not do); `colour` maps the
+  four colour codes (`RawColour`) to a `ColourDescription`, unknown codes to `Other`; `channel_positions` reads at most
+  64 positions from a native layout (the set bits of the mask) or a custom one (the raw `AVChannelCustom.id`s);
+  other orders give `Unknown`; `has_flag` tests a flag word.
 - `live::{opened, closed}`: owners of FFmpeg allocations call them when built and dropped; in tests they keep a
   thread-local count (`live::count`) so each owner's test checks that nothing leaks; elsewhere they do nothing.
 - `test_media` (tests only): the clips of `tests/media/` through `include_bytes!`, `memory(bytes)` (a

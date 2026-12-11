@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 
 mod error;
+mod formats;
 // FFmpeg's C API needs `unsafe`; this is the one module that holds it (ADR-0019).
 #[allow(unsafe_code)]
 mod ffi;

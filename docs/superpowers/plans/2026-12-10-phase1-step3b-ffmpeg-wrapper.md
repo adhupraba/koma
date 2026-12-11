@@ -364,7 +364,7 @@ the `index`-th set bit; `AV_CHANNEL_ORDER_CUSTOM`: `custom_id`, the raw `AVChann
 `channel_position`; unspecified and ambisonic orders `Unknown`); `MAX_CHANNELS = 64`;
 `channel_positions(order, count, mask, ids: &[i32]) -> Vec<ChannelPosition>` (at most `MAX_CHANNELS` entries); `has_flag(bits: i32, flag: i32) -> bool`.
 
-- [ ] **Tests:** `pixel_formats_map` (YUV420P, YUV420P10LE, YUV444P12LE; RGB24 and −1 → `Other`); `sample_formats_map` (U8 →
+- [x] **Tests:** `pixel_formats_map` (YUV420P, YUV420P10LE, YUV444P12LE; RGB24 and −1 → `Other`); `sample_formats_map` (U8 →
   `{U8, false}`, FLTP → `{F32, true}`, S64P → `{S64, true}`; DSD, −1 → `None`; `bytes` 1, 2, 4, 8, 4, 8); `colours_map`
   ((1,1,1,1) → Bt709/Limited/Bt709/Bt709; (9,1,9,16) → Bt2020Ncl/Limited/Bt2020/Pq; (0,2,2,13) → Identity/Full/
   Unspecified/Srgb; (6,0,6,18) → Bt601/Unspecified/Bt601Ntsc/Hlg; (200,7,200,200) → Other/Unspecified/Other/Other);
@@ -373,7 +373,7 @@ the `index`-th set bit; `AV_CHANNEL_ORDER_CUSTOM`: `custom_id`, the raw `AVChann
   `Unknown`; ids shorter than the count → `Unknown` for the rest); `positions_stop_at_64` (count 100 → 64 entries);
   `other_orders_are_unknown` (UNSPEC, AMBISONIC); `flags_are_tested_bit_by_bit` (`(64 | 1024, 64)`
   true, `(64, 128)` false).
-- [ ] **Implement** (`expect` naming Task 10). README: maps; DSD arrives as float PCM from FFmpeg's decoders (ADR-0038);
+- [x] **Implement** (`expect` naming Task 10). README: maps; DSD arrives as float PCM from FFmpeg's decoders (ADR-0038);
   `AV_SAMPLE_FMT_DSD` appears only if raw DSD is requested, which Koma does not do. **Commit** `feat(ffmpeg): map ffmpeg formats to koma types`; PR 3b-4.
 
 ## PR 3b-5: the probe mapping (`feat/step3b-5-ffmpeg-probe`)
