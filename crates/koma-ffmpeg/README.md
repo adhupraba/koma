@@ -114,12 +114,14 @@ seeking) and decoding.
   result is a `NonZero<c_int>`, so a read callback that returns 0 cannot be written. `read` itself is kept for the
   tests. `new_position` ignores
   `AVSEEK_FORCE`, handles `SEEK_SET`, `SEEK_CUR` and `SEEK_END`, and refuses targets below 0 or above `i64::MAX`.
-- `ffi::io::Io`: owns an `AVIOContext` (64 KiB `av_malloc` buffer, read-only, seekable) whose `read` and `seek`
+- `ffi::io::Io`: owns an `AVIOContext` (64 KiB buffer from `av_mallocz`, read-only, seekable) whose `read` and `seek`
   callbacks are shims around `IoState` under `guard::guarded` (fallback `AVERROR_EXTERNAL`). `as_ptr` gives the
   context to FFmpeg; `take_error` returns the stored source error once; `clear_error` drops it and resets the
-  context's sticky `error` and `eof_reached` so reads can resume. Dropping it frees the buffer (FFmpeg may have
-  replaced it, so `av_freep` on the context's field), the context, then the boxed state with its source and
-  interrupt.
+  context's sticky `error` and `eof_reached` so reads can resume. The buffer starts zeroed, so FFmpeg never sees stale
+  heap bytes: on 2026-12-12 a mutant read callback that reported bytes without writing them made FFmpeg demux earlier
+  clips' bytes left in a reused buffer for over 100 s, while zeros fail to probe at once. Dropping it frees the buffer
+  (FFmpeg may have replaced it, so `av_freep` on the context's field), the context, then the boxed state with its
+  source and interrupt.
 - `ffi::demux`: a `Demuxer` holds a `Context`, the `MediaInfo` and a clone of the `Interrupt`. The `Context`'s fields drop in order: the format
   context (`avformat_close_input`; after a failed `avformat_open_input` FFmpeg has freed it and left null), the `Io`,
   then the boxed `Interrupt` that the format context's interrupt callback reads (a shim under `guard::guarded`,
@@ -218,7 +220,9 @@ seeking) and decoding.
 - `test_media` (tests only): the clips of `tests/media/` through `include_bytes!`, `memory(bytes)` (a
   `MemoryRandomAccess` and its `Interrupt`), and the fakes `Unsized` (no size), `Panicking` (every call panics)
   and `FailingAfter` (at most 4 KiB per read; reads at or past a limit fail). The demuxer tests add `FailingReads`
-  (while a shared count is above zero, each read fails with `TimedOut` and lowers it).
+  (while a shared count is above zero, each read fails with `TimedOut` and lowers it). `MAX_PACKETS` (1,000, above
+  the 211 packets of the largest clip) caps every test loop that reads a file to its end, so a demuxer that never
+  reports the end fails the test instead of hanging it.
 
 ## Invariants
 - The run-time major versions of libavutil, libavcodec and libavformat equal the compiled ones.

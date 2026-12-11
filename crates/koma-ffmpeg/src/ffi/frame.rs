@@ -409,7 +409,7 @@ mod tests {
 
     use super::*;
     use crate::test_media::{
-        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, H264_AAC_MP4, HEVC10_FEATURES_MKV, OPUS_OGG,
+        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, H264_AAC_MP4, HEVC10_FEATURES_MKV, MAX_PACKETS, OPUS_OGG,
         SINE_1000_500_S16LE_RAW, SQUARE_DSF, memory,
     };
     use crate::{
@@ -435,7 +435,7 @@ mod tests {
     }
 
     /// Decodes every picture of the video stream `stream` of `clip`, calling `check` on each; returns how many there
-    /// were.
+    /// were. Fails after [`MAX_PACKETS`] packets without the end.
     fn each_picture(clip: &[u8], stream: usize, mut check: impl FnMut(&VideoFrame)) -> usize {
         crate::init().unwrap();
         let (source, interrupt) = memory(clip);
@@ -454,7 +454,13 @@ mod tests {
                 outcome => break outcome,
             }
         };
+        let mut packets = 0;
         while demuxer.read_packet(&mut packet).unwrap() {
+            packets += 1;
+            assert!(
+                packets <= MAX_PACKETS,
+                "no end within {MAX_PACKETS} packets"
+            );
             assert_eq!(decoder.send_packet(&packet), Ok(SendOutcome::Accepted));
             assert_eq!(receive(&mut decoder), ReceiveOutcome::NeedsInput);
         }
@@ -642,7 +648,7 @@ mod tests {
     }
 
     /// Decodes every frame of the audio stream `stream` of `clip`, calling `check` on each; returns the decoder's
-    /// name and how many frames there were.
+    /// name and how many frames there were. Fails after [`MAX_PACKETS`] packets without the end.
     fn each_sound(
         clip: &[u8],
         stream: usize,
@@ -665,7 +671,13 @@ mod tests {
                 outcome => break outcome,
             }
         };
+        let mut packets = 0;
         while demuxer.read_packet(&mut packet).unwrap() {
+            packets += 1;
+            assert!(
+                packets <= MAX_PACKETS,
+                "no end within {MAX_PACKETS} packets"
+            );
             assert_eq!(decoder.send_packet(&packet), Ok(SendOutcome::Accepted));
             assert_eq!(receive(&mut decoder), ReceiveOutcome::NeedsInput);
         }

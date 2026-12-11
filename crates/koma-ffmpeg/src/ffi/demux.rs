@@ -117,7 +117,9 @@ impl Demuxer {
             // SAFETY: the context is open and `packet` is a live packet; the `&mut` borrows mean nothing else uses
             // either.
             let code = unsafe { read_frame(ctx, packet.as_mut_ptr()) };
-            if code < 0 {
+            // `av_read_frame` returns 0 for a packet and a negative error otherwise (`libavformat/avformat.h`, FFmpeg
+            // 9.1); anything but 0 ends the loop, so a misread code can never make it spin on blank packets.
+            if code != 0 {
                 return end_or_error(code, self.context.io.take_error());
             }
             let index = packet.stream_index();

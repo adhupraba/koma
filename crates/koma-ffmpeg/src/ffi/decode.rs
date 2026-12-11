@@ -340,7 +340,7 @@ mod tests {
     use koma_core::MediaTime;
 
     use super::*;
-    use crate::test_media::{AV1_FLAC_MKV, H264_AAC_MP4, HEVC10_FEATURES_MKV, memory};
+    use crate::test_media::{AV1_FLAC_MKV, H264_AAC_MP4, HEVC10_FEATURES_MKV, MAX_PACKETS, memory};
 
     /// Opens `bytes` after `init()` with only stream `stream` active.
     fn open_demuxer(bytes: &[u8], stream: usize) -> Demuxer {
@@ -405,12 +405,18 @@ mod tests {
 
     /// Reads and decodes until at least `limit` frames were received or the file ended; frames are received only when
     /// the decoder is full (so `Full` is met) and at the end. A packet the decoder refuses counts as an error and is
-    /// dropped; a read error ends the file.
+    /// dropped; a read error ends the file. Fails after [`MAX_PACKETS`] packets without the end.
     fn decode(demuxer: &mut Demuxer, decoder: &mut VideoDecoder, limit: usize) -> Decoded {
         let mut packet = Packet::new().unwrap();
         let mut frame = VideoFrame::new().unwrap();
         let mut out = Decoded::default();
+        let mut packets = 0;
         while out.frames.len() < limit {
+            packets += 1;
+            assert!(
+                packets <= MAX_PACKETS,
+                "no end within {MAX_PACKETS} packets"
+            );
             if !demuxer.read_packet(&mut packet).unwrap_or(false) {
                 decoder.send_end_of_stream().unwrap();
                 assert_eq!(

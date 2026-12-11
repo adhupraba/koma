@@ -25,16 +25,18 @@ pub(crate) struct Io {
 }
 
 impl Io {
-    /// A read-only, seekable context over `state` with a 64 KiB buffer.
+    /// A read-only, seekable context over `state` with a zeroed 64 KiB buffer.
     ///
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when an allocation fails.
     pub(crate) fn new(state: IoState) -> Result<Io, FfmpegError> {
-        // SAFETY: `av_malloc` takes a size and returns memory or null.
-        non_null(unsafe { sys::av_malloc(BUFFER_BYTES) })
+        // The buffer starts zeroed so FFmpeg never sees stale heap bytes: a read that reported bytes it did not write
+        // would show zeros, which fail to probe at once, instead of earlier media FFmpeg could demux for a long time.
+        // SAFETY: `av_mallocz` takes a size and returns zeroed memory or null.
+        non_null(unsafe { sys::av_mallocz(BUFFER_BYTES) })
             .map(Buffer::new)
             .and_then(|mut buffer| {
-                // SAFETY: `buffer` holds `BUFFER_SIZE` bytes from `av_malloc`; the callbacks have the signatures
+                // SAFETY: `buffer` holds `BUFFER_SIZE` bytes from `av_mallocz`; the callbacks have the signatures
                 // FFmpeg declares and never unwind; the opaque pointer is set below, before any call can use it.
                 let ctx = unsafe {
                     sys::avio_alloc_context(
@@ -98,7 +100,7 @@ impl Drop for Io {
     }
 }
 
-/// Memory from `av_malloc`, freed when dropped unless it was handed to an AVIO context.
+/// Memory from `av_mallocz`, freed when dropped unless it was handed to an AVIO context.
 struct Buffer(*mut c_void);
 
 impl Buffer {
@@ -111,7 +113,7 @@ impl Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
-        // SAFETY: the pointer is `av_malloc` memory this owner holds, or null once the AVIO context owns it (a no-op).
+        // SAFETY: the pointer is `av_mallocz` memory this owner holds, or null once the AVIO context owns it (a no-op).
         unsafe { sys::av_freep(ptr::addr_of_mut!(self.0).cast()) };
         live::closed();
     }
@@ -272,6 +274,24 @@ mod tests {
         interrupt.trigger();
         assert_eq!(avio_read(&io, &mut buf), sys::AVERROR_EXIT);
         assert_eq!(io.take_error(), Some(SourceError::Interrupted));
+    }
+
+    #[test]
+    fn the_buffer_starts_zeroed() {
+        // SAFETY: `av_malloc` returns memory for `BUFFER_BYTES` bytes or null; it is filled and freed once, leaving a
+        // dirty block of the buffer's size for the allocator to hand out again.
+        unsafe {
+            let dirty = sys::av_malloc(BUFFER_BYTES).cast::<u8>();
+            assert!(!dirty.is_null());
+            ptr::write_bytes(dirty, 0xAA, BUFFER_BYTES);
+            sys::av_free(dirty.cast());
+        }
+        let (source, interrupt) = memory(&[]);
+        let io = io(source, interrupt);
+        // SAFETY: `io` is live and nothing has read through it, so its buffer is the one `Io::new` allocated:
+        // `BUFFER_BYTES` bytes, all initialised.
+        let buffer = unsafe { slice::from_raw_parts((*io.as_ptr()).buffer, BUFFER_BYTES) };
+        assert!(buffer.iter().all(|&byte| byte == 0));
     }
 
     #[test]

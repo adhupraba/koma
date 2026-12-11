@@ -25,6 +25,10 @@ pub(crate) const SQUARE_DSF: &[u8] = include_bytes!("../tests/media/square.dsf")
 /// 257 subtitle streams, over the 256-stream limit.
 pub(crate) const STREAMS_257_MKV: &[u8] = include_bytes!("../tests/media/streams-257.mkv");
 
+/// More packets than a test reads from any clip (the largest, `hevc10-features.mkv`, holds 211), so a test that reads
+/// to the end of a file stops there and fails, instead of hanging, when the demuxer never reports the end.
+pub(crate) const MAX_PACKETS: usize = 1000;
+
 /// The largest read [`FailingAfter`] serves.
 const FAILING_AFTER_MAX_READ: usize = 4096;
 
