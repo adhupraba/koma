@@ -13,7 +13,7 @@ Last updated: 2026-12-11
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 3b: continue its [plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) (PR 3b-1 merged as #17; PR 3b-2 merged as #20, which adds `libswresample` to the FFmpeg build per [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md); PR 3b-3 in flight, which adds the test clips, `init`, the error mapping and the AVIO adapter; next PR 3b-4, time, text and value tables) from the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
+Phase 1 step 3b: continue its [plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) (PR 3b-1 merged as #17; PR 3b-2 merged as #20, which adds `libswresample` to the FFmpeg build per [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md); PR 3b-3 merged as #21, which adds the test clips, `init`, the error mapping and the AVIO adapter; PR 3b-4 in flight, Tasks 8 and 9: the time and text conversions and the value tables in `formats.rs`; next PR 3b-5, the probe mapping) from the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md),
 section "Design: 3b" (demuxing and decoding in `koma-ffmpeg`, and the local-file `RandomAccess` as the first module
 of `koma-sources`, spec of step 2; ADR-0038, which supersedes ADR-0032). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b is planned in nine pull requests; the owner decided on 2026-12-10 to build `libswresample` (DSD decoding; it also restores FFmpeg's Opus decoder, which needs it), to map custom channel layouts and to add a `TooManyStreams` error (spec amended, ADR-0038). PR 3b-1 (`koma-core` picture types, `koma-sources` safe joining and the local file source) is merged as pull request #17 (mutants on its diff: 36 in 12 s on Linux, 32 caught, 4 unviable). PR 3b-2 (`xtask` builds `libswresample` and checks `CONFIG_SWRESAMPLE` and `CONFIG_OPUS_DECODER`) is merged as pull request #20 (mutants on its diff: 8 in 9 s on Linux, all caught). PR 3b-3 (Tasks 5 to 7: the generated test clips, `koma_ffmpeg::init` with the error mapping and the log callback, and FFmpeg reading through `RandomAccess` via AVIO) is in flight on `feat/step3b-3-ffmpeg-io` (pull request #21); its mutants run on the diff: 54 mutants in 18 s on Linux (40 caught, 14 unviable), a little over the plan's 50; macOS was measured at a 232 s baseline and about 0.7 s per mutant, so about 270 s, within the 600 s budget.
+Step 3a is merged (pull requests #15, #14 and the `koma-ffmpeg` crate). Step 3b is planned in nine pull requests; the owner decided on 2026-12-10 to build `libswresample` (DSD decoding; it also restores FFmpeg's Opus decoder, which needs it), to map custom channel layouts and to add a `TooManyStreams` error (spec amended, ADR-0038). PR 3b-1 (`koma-core` picture types, `koma-sources` safe joining and the local file source) is merged as pull request #17 (mutants on its diff: 36 in 12 s on Linux, 32 caught, 4 unviable). PR 3b-2 (`xtask` builds `libswresample` and checks `CONFIG_SWRESAMPLE` and `CONFIG_OPUS_DECODER`) is merged as pull request #20 (mutants on its diff: 8 in 9 s on Linux, all caught). PR 3b-3 (Tasks 5 to 7: the generated test clips, `koma_ffmpeg::init` with the error mapping and the log callback, and FFmpeg reading through `RandomAccess` via AVIO) is merged as pull request #21 (mutants on its diff: 54 in 18 s on Linux, 40 caught, 14 unviable). PR 3b-4 (Tasks 8 and 9: media time and text conversions, and the FFmpeg value tables for pixel formats, sample formats, colours and channel positions) is in flight on `feat/step3b-4-ffmpeg-values`; its mutants run on the diff: 34 mutants in 16 s on Linux (28 caught, 6 unviable).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -58,7 +58,6 @@ Phase 1 step 2, from the [final whole-branch review on PR #11](https://github.co
   only through ADR-0028's `Redacted` wrapper once it exists.
 - The time-base round-trip property draws denominators from 1 000 only; bound the ticks per base to bring back 1/1,
   1/25 and 1/30. Its regression file keeps a seed of the abandoned strategy.
-- Step 3: check for FFmpeg's `AV_NOPTS_VALUE` before `MediaTime::from_ticks`.
 - Step 10: decide whether `StaleNetworkFileHandle` and `ResourceBusy` map to `SourceError::Unavailable`.
 
 Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057), the others from the plan's per-task reviews:

@@ -340,17 +340,17 @@ resolves libdav1d today.
 `bounded_text(bytes: &[u8], max: usize) -> String` (lossy UTF-8 of at most `max + 4` bytes, cut at the last character
 boundary ≤ `max`).
 
-- [ ] **Tests:** `media_time_converts_ticks` (90,000 at 1/90000 → 1 s; −21 at 1/1000 → −21 ms; 1,458,667 µs →
+- [x] **Tests:** `media_time_converts_ticks` (90,000 at 1/90000 → 1 s; −21 at 1/1000 → −21 ms; 1,458,667 µs →
   1,458,667,000 ns); `media_time_treats_nopts_as_none` (`AV_NOPTS_VALUE`; no base; `i64::MAX` at 1/1);
   `durations_must_be_positive` (40 at 1/1000 → 40 ms; 0, −5, NOPTS → `None`); `text_is_cut_at_a_character` (`b"eng"`;
   "ä"×20 at 32 → 16 "ä", at 31 → 15; 2,000 `x` at 1024 → 1,024; `b"a\xffb"` → "a\u{FFFD}b"; empty → "").
-- [ ] **Implement** (`expect` naming Task 10). **Commit** `feat(ffmpeg): add time and text conversions`.
+- [x] **Implement** (`expect` naming Task 10). **Commit** `feat(ffmpeg): add time and text conversions`.
 
 ### Task 9: FFmpeg value tables
 **Files:** Create `src/formats.rs`. Modify `src/lib.rs`, README, progress.md.
 
 **Produces** (keys are `sys` discriminants, e.g. `AVPixelFormat::AV_PIX_FMT_YUV420P10LE as i32`, never bare numbers):
-`lookup<K: PartialEq, T: Copy>(table: &[(K, T)], key: K, fallback: T) -> T`; `pixel_format(raw: i32) -> PixelFormat` (nine
+`lookup<K: PartialEq + Copy, T: Copy>(table: &[(K, T)], key: K, fallback: T) -> T`; `pixel_format(raw: i32) -> PixelFormat` (nine
 YUV formats, `LE` for 10/12-bit); `pub enum SampleKind { U8, S16, S32, S64, F32, F64 }` with `const fn bytes(self) -> usize`;
 `pub struct SampleFormat { pub kind: SampleKind, pub planar: bool }`; `sample_format(raw: i32) -> Option<SampleFormat>` (12
 PCM formats; `None` for `NONE`, `DSD`, unknown); `pub struct RawColour { pub matrix, pub range, pub primaries, pub transfer: u32 }`;
@@ -364,7 +364,7 @@ the `index`-th set bit; `AV_CHANNEL_ORDER_CUSTOM`: `custom_id`, the raw `AVChann
 `channel_position`; unspecified and ambisonic orders `Unknown`); `MAX_CHANNELS = 64`;
 `channel_positions(order, count, mask, ids: &[i32]) -> Vec<ChannelPosition>` (at most `MAX_CHANNELS` entries); `has_flag(bits: i32, flag: i32) -> bool`.
 
-- [ ] **Tests:** `pixel_formats_map` (YUV420P, YUV420P10LE, YUV444P12LE; RGB24 and −1 → `Other`); `sample_formats_map` (U8 →
+- [x] **Tests:** `pixel_formats_map` (YUV420P, YUV420P10LE, YUV444P12LE; RGB24 and −1 → `Other`); `sample_formats_map` (U8 →
   `{U8, false}`, FLTP → `{F32, true}`, S64P → `{S64, true}`; DSD, −1 → `None`; `bytes` 1, 2, 4, 8, 4, 8); `colours_map`
   ((1,1,1,1) → Bt709/Limited/Bt709/Bt709; (9,1,9,16) → Bt2020Ncl/Limited/Bt2020/Pq; (0,2,2,13) → Identity/Full/
   Unspecified/Srgb; (6,0,6,18) → Bt601/Unspecified/Bt601Ntsc/Hlg; (200,7,200,200) → Other/Unspecified/Other/Other);
@@ -373,7 +373,7 @@ the `index`-th set bit; `AV_CHANNEL_ORDER_CUSTOM`: `custom_id`, the raw `AVChann
   `Unknown`; ids shorter than the count → `Unknown` for the rest); `positions_stop_at_64` (count 100 → 64 entries);
   `other_orders_are_unknown` (UNSPEC, AMBISONIC); `flags_are_tested_bit_by_bit` (`(64 | 1024, 64)`
   true, `(64, 128)` false).
-- [ ] **Implement** (`expect` naming Task 10). README: maps; DSD arrives as float PCM from FFmpeg's decoders (ADR-0038);
+- [x] **Implement** (`expect` naming Task 10). README: maps; DSD arrives as float PCM from FFmpeg's decoders (ADR-0038);
   `AV_SAMPLE_FMT_DSD` appears only if raw DSD is requested, which Koma does not do. **Commit** `feat(ffmpeg): map ffmpeg formats to koma types`; PR 3b-4.
 
 ## PR 3b-5: the probe mapping (`feat/step3b-5-ffmpeg-probe`)
@@ -528,7 +528,7 @@ SampleFormat, channels: usize, samples: usize) -> usize`.
   −1000, 2000, −2000 → / 32768); `planes_are_interleaved` (S16 `[a0, a1]`, `[b0, b1]`, first 0/1, step 2 → `[a0, b0, a1, b1]`;
   F64 too); `writes_stop_at_the_end` (4 samples into 3 → 3; 5 bytes of S16 → 2); `plane_lengths` (S16 packed 2 ch 10 → 40;
   F32 planar 6 ch 10 → 40).
-- [ ] **Implement** (`expect` naming Task 16). **Commit** `feat(ffmpeg): convert audio samples to f32`.
+- [ ] **Implement** (`expect` naming Task 16). Drop the `expect` on `SampleKind::bytes` (Task 9 names Task 16 in it): its first caller is here. **Commit** `feat(ffmpeg): convert audio samples to f32`.
 
 ### Task 16: `AudioDecoder` and `AudioFrame`
 **Files:** Modify `src/ffi/{decode.rs,frame.rs}`, `src/lib.rs`, README, ADR-0005, glossary, progress.md.
@@ -547,7 +547,7 @@ usize` (frames = min(samples, `out.len()` / channels); returns frames × channel
   in total, all finite, mean square above 0.1 per channel; exact values are not asserted, FFmpeg 9.1 converts with
   libswresample); `opus_decodes_natively` (decoder name "opus", F32 planar, 48,000 Hz, finite, non-silent);
   `custom_layout_frames_keep_positions` (MOV: S16 packed, FR FL); `audio_decoders_and_frames_are_freed`.
-- [ ] **Implement**; drop Task 15's `expect`. **Commit** `feat(ffmpeg): add the audio decoder`; PR 3b-8.
+- [ ] **Implement**; drop Task 15's `expect`. Make `SampleFormat` and `SampleKind` `pub` and re-export them (`AudioFrame::sample_format` returns them), and make `position_at` `pub(crate)`. **Commit** `feat(ffmpeg): add the audio decoder`; PR 3b-8.
 
 ## PR 3b-9: fuzzing and closing docs (`feat/step3b-9-fuzz`)
 
@@ -556,7 +556,7 @@ usize` (frames = min(samples, `out.len()` / channels); returns frames × channel
 (`exclude = ["spikes", "fuzz"]`), `.gitignore` (`/fuzz/{target,corpus,artifacts}/`), `koma-ffmpeg` manifest, `lib.rs` and README,
 `.github/workflows/scheduled.yml`, `CONTRIBUTING.md`, strategy.md, `docs/roadmap.md`, progress.md.
 
-- [ ] Feature `fuzz` re-exports `map_probe`, `ProbeData`, `ChapterData`, `StreamData`, `RawColour` (no new dependency).
+- [ ] Feature `fuzz` re-exports `map_probe`, `ProbeData`, `ChapterData`, `StreamData`, `RawColour` (no new dependency). `RawColour` must become `pub` first (Task 9 keeps `pub(crate)`, the crate's convention).
 - [ ] `fuzz/` (own workspace; `libfuzzer-sys = "0.4.13"`; `koma-ffmpeg` with `fuzz`, `koma-core` with `fakes`): `demux` — bytes
   in `MemoryRandomAccess`, `Demuxer::open`, ≤ 10,000 packets, a decoder per video and audio stream fed to 8 frames;
   `probe_mapping` — `ProbeData` from `arbitrary::Unstructured` (≤ 64 streams, ≤ 2,000 chapters), then `map_probe`. Each
