@@ -13,7 +13,7 @@
 | Single-layer composition | The frame drawn as a Slint `Image` inside the UI (SDR output); Koma's composition in phase 1, and the fallback on X11 and in safe mode once HDR output exists |
 | Fake glass | Phase-2 option: glass over HDR video drawn from a blurred 48 × 24 copy of the current frame, where the UI cannot blur the video |
 | Video presenter | Phase-2 option: the code (preferably a dedicated thread) that paces and presents a surface of Koma's own |
-| DecodedFrame / GpuFrame | The frame hand-off types: `koma-ffmpeg`'s pooled decoder frame and `koma-render`'s plain descriptor of it ([ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md)) |
+| VideoFrame, AudioFrame / GpuFrame | The frame hand-off types: `koma-ffmpeg`'s decoded software frames (`VideoFrame` holds a picture, `AudioFrame` samples; each owns one reusable FFmpeg frame whose buffers return to the decoder's pool) and `koma-render`'s plain descriptor of a hardware frame; the hardware frame type of `koma-ffmpeg` is named in step 5 ([ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md)) |
 | Source | A configured location (local folder, SMB share, cloud drive…) exposed through the VFS |
 | Media server | Plex/Emby/Jellyfin: a library provider with its own metadata and watch state ([ADR-0021](adr/0021-media-server-libraries.md)) |
 | Origin | Whether a library item comes from a scanned file or a media server |

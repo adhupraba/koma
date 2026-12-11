@@ -49,7 +49,12 @@ seeking) and decoding.
   able to go on); `flush()` after each seek, and to decode again after the end of the stream.
 - `VideoFrame` (`Send`, not `Sync`): `VideoFrame::new()` allocates one `AVFrame` (`OutOfMemory` if that fails), which every
   `receive_frame` reuses; `width()`, `height()` (0 when empty), `pts()` (FFmpeg's best-effort timestamp in the file's
-  time, `None` when it has none) and `is_keyframe()`.
+  time, `None` when it has none), `duration()` (`None` when unknown), `is_keyframe()`, `pixel_format()` (`Other` for a
+  format Koma does not upload, such as cover art's RGB24, and for an empty frame), `raw_pixel_format()` (FFmpeg's
+  `AVPixelFormat` value, for diagnostics), `colour()` (a `ColourDescription`) and `plane(index) -> Option<Plane>`.
+  `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `stride` × `PixelFormat::plane_rows` bytes (10- and
+  12-bit samples are little-endian `u16`). `plane` gives `None` for an `Other` picture, a plane the format or the frame
+  lacks, a negative stride, and a plane that would end past the frame's buffer (see Invariants).
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
   `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
   file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
@@ -146,9 +151,15 @@ seeking) and decoding.
   decoder's static name) are thin; `VideoDecoder` maps their codes through `decode`. Dropping it calls
   `avcodec_free_context`.
 - `ffi::frame`: `Frame` owns one `AVFrame` (`av_frame_alloc`, freed by `av_frame_free`) and the time base of the decoder
-  that last filled it; `pts` reads `best_effort_timestamp` in it through `time::media_time`. `VideoFrame` wraps a
-  `Frame` and reads `width`, `height` (`try_from`, 0 for a negative value) and the keyframe flag
-  (`AV_FRAME_FLAG_KEY`, `formats::has_flag`).
+  that last filled it; `pts` reads `best_effort_timestamp` in it through `time::media_time`, `duration` the frame's
+  `duration` through `time::media_duration`. `raw_colour` reads the four colour codes as raw integers
+  (`ffi::read_u32`, shared with `ffi::demux`), and `raw` lends the `AVFrame` for integer and pointer fields only (its
+  enum fields can hold any value the file gave). `buffers` lists the address and size of each `AVFrame.buf` reference.
+  `VideoFrame` wraps a `Frame` and reads `width`, `height` (`try_from`, 0 for a negative value), the keyframe flag
+  (`AV_FRAME_FLAG_KEY`, `formats::has_flag`), the pixel format (`format`, through `formats::pixel_format`) and the
+  colour (`formats::colour`). `plane` takes the rows from `PixelFormat::plane_rows`, the stride and length from the pure
+  `plane_size` (`None` for a negative `linesize`) and gives the slice only when the pure `fits` finds those bytes inside
+  one of the frame's buffers.
 - `ffi::packet::Packet`: owns one `AVPacket` (`av_packet_alloc`, freed by `av_packet_free`) and the time base of its
   stream, set by `read_packet` because `av_read_frame` leaves `AVPacket.time_base` unset (`as_ptr` lends it to
   `avcodec_send_packet`). Its accessors read the fields
@@ -211,6 +222,17 @@ seeking) and decoding.
   `libavutil/buffer.c`, FFmpeg 9.1) and not `Sync`. Decoding allocates nothing in Koma's code: a `VideoFrame` is
   allocated once, and `avcodec_receive_frame` releases the frame's previous picture first, returning its buffers to
   the decoder's pool (`libavcodec/avcodec.c`, line 711, FFmpeg 9.1, checked 2026-12-12).
+- A plane's slice (`stride` × rows) stays inside the frame's buffers. FFmpeg documents that every `data` pointer points
+  inside one of the frame's `buf` references (`libavutil/frame.h`, line 646), and its default buffers hold whole padded rows
+  (`libavcodec/get_buffer.c`, lines 93 to 122; `libdav1d.c`, line 81), but cropping can leave less: with a left crop,
+  no bottom crop and a coded height already aligned (HEVC gets no extra rows, `avcodec_align_dimensions2` in
+  `libavcodec/utils.c`), the last row would end up to the crop's width past the buffer, which has only 16 +
+  `STRIDE_ALIGN` − 1 bytes of padding (`av_frame_apply_cropping`, `libavutil/frame.c`, lines 763 to 830; FFmpeg 9.1,
+  checked 2026-12-12). `plane` therefore checks the slice against the frame's buffers and gives `None` when it does
+  not fit.
+- The clips' pictures show `testsrc2`'s yellow, blue and cyan bars at fixed places in every frame (BT.601
+  limited-range values 210/16/146, 41/240/110 and 170/166/16; four times that in 10 bits): the H.264 and AV1 pictures
+  match within ±6, the HEVC Main 10 pictures within ±24.
 - A decoder never creates a hardware device (step 5 adds hardware decoding). `avcodec_find_decoder` returns the first
   decoder registered for the codec, and `libavcodec/allcodecs.c` lists `libdav1d` (line 785) before the native AV1
   decoder (line 859, "hwaccel hooks only, so prefer external decoders"; FFmpeg 9.1, checked 2026-12-12), so AV1 decodes
@@ -253,8 +275,8 @@ Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and
 from memory. Without the `ffmpeg env` variables the test binary fails to load the libraries (it does not fall
 back to a system FFmpeg of another major version).
 
-Run time (Linux development machine, 2026-12-12, 109 tests): `cargo test -p koma-ffmpeg` takes 0.48 s after a source
-change (the crate is recompiled) and 0.11 s with nothing to rebuild; the tests themselves finish in 0.03 s. The plan's
+Run time (Linux development machine, 2026-12-12, 115 tests): `cargo test -p koma-ffmpeg` takes 0.39 s after a source
+change (the crate is recompiled) and 0.13 s with nothing to rebuild; the tests themselves finish in 0.04 s. The plan's
 budget is about 2 s.
 
 The build runs bindgen (through `ffmpeg-sys-next`), which loads libclang, so install it first (sources: the

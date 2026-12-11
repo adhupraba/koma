@@ -13,6 +13,7 @@ use crate::error::{check, failure, open_result};
 use crate::ffi::io::Io;
 use crate::ffi::log::{stream_limit_hit, watch_stream_limit};
 use crate::ffi::packet::Packet;
+use crate::ffi::read_u32;
 use crate::formats::{RawColour, channels_to_read};
 use crate::guard::{guarded, non_null};
 use crate::info::MediaInfo;
@@ -477,15 +478,6 @@ unsafe fn stream_data(ctx: *mut sys::AVFormatContext, stream: *mut sys::AVStream
             },
         }
     }
-}
-
-/// A C enum field as the plain 32-bit number it holds.
-///
-/// # Safety
-/// `field` points to a readable 32-bit C enum.
-unsafe fn read_u32<T>(field: *const T) -> u32 {
-    // SAFETY: the caller's contract; any 32 bits are a valid `u32`.
-    unsafe { field.cast::<u32>().read() }
 }
 
 /// The raw `id` of each of the first channels (at most `MAX_CHANNELS`, [`channels_to_read`]) of a custom layout's
