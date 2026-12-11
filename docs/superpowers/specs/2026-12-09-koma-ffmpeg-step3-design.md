@@ -168,6 +168,14 @@ nothing to standard error. Forwarding its messages to `tracing` with redaction i
   callback installed by `init()` notices for the opening thread; demuxers then return `AVERROR(ENOMEM)` or drop
   the stream, and `open` returns `TooManyStreams` either way (amended 2026-12-10, owner decision). More than 1,000
   chapters is an error (ADR-0026). `Demuxer` is `Send`, not `Sync`.
+  - Note, 2026-12-11: FFmpeg 9.1's Matroska demuxer enforces the stream cap itself, while it reads the track entries,
+    and logs its own error-level message ("Number of tracks exceeds max_streams"); it drops the extra tracks and
+    opens the file. Koma's log callback counts that message as `TooManyStreams` too, so a Matroska file with more
+    than 256 tracks fails to open like any other.
+  - Note, 2026-12-11: FFmpeg 9.1 adds an audio stream's codec delay to its start time and trims it at decoding (the
+    demuxer marks it as `skip_samples` on the first packet). The Matroska test clip therefore starts at 0, not
+    −21 ms, its first decoded audio frame is at 0, and its AC-3 stream decodes to 96,512 samples per channel. Spec
+    behaviour is unchanged; only the measured values differ.
 - `info() -> &MediaInfo`, built once at open by a pure mapping from plain data that the FFI layer copies out of
   FFmpeg: duration and start time (`AV_NOPTS_VALUE` becomes `None` before `MediaTime::from_ticks`, closing the
   step 2 finding), chapters (start in `MediaTime`, optional title), and per stream: index, kind (video, audio,
@@ -188,6 +196,9 @@ nothing to standard error. Forwarding its messages to `tracing` with redaction i
 - `seek(&mut self, target: MediaTime) -> Result<(), FfmpegError>` moves to the last keyframe at or before the
   target (`avformat_seek_file` with `max_ts = target`); accurate seeking by decoding and dropping frames is
   `koma-player`'s job (step 4).
+  - Note, 2026-12-11: under FFmpeg 9.1 a seek on MPEG-TS can land on a packet that is not a keyframe, because the
+    TS demuxer indexes every packet it reads as a keyframe (`mpegts_get_dts`). A test pins this and the crate README
+    documents it. After a seek on MPEG-TS, `koma-player` (step 4) must drop frames until a keyframe.
 - Probing uses FFmpeg's default probe size and analysis duration; both are bounded and interruptible.
 
 ### Packets and frames (no allocation per frame, ADR-0005)

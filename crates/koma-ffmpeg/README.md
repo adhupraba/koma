@@ -318,7 +318,7 @@ Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and
 from memory. Without the `ffmpeg env` variables the test binary fails to load the libraries (it does not fall
 back to a system FFmpeg of another major version).
 
-Run time (Linux development machine, 2026-12-12, 130 tests): `cargo test -p koma-ffmpeg` takes 0.43 s after a source
+Run time (Linux development machine, 2026-12-12, 131 tests): `cargo test -p koma-ffmpeg` takes 0.43 s after a source
 change (the crate is recompiled) and 0.17 s with nothing to rebuild; the tests themselves finish in 0.09 s (the AC3
 test, which checks every interleaved sample of 96,512 × 6, takes most of it). The plan's
 budget is about 2 s.

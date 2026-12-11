@@ -10,6 +10,7 @@ koma-app (composition root: constructs adapters, creates the wgpu device, wires 
   └─► every adapter crate
 Adapters ──► koma-core (traits) ; helpers as listed:
   koma-player ──► koma-ffmpeg, koma-render, koma-audio, koma-subs
+  koma-ffmpeg ──► koma-core
   koma-metadata, koma-artwork ──► koma-net
   koma-library ──► (DB, metadata, sources only through koma-core traits)
 koma-core ──► nothing in Koma (no IO)
@@ -59,8 +60,8 @@ shutdown order and panic policy: [ADR-0031](../adr/0031-concurrency-and-lifecycl
 
 ## Main flows
 - **Play:** UI command → core resolves item → title resolver builds Playable → player opens segments via
-  `koma-sources` RandomAccess → FFmpeg demux/decode (HW) → `DecodedFrame`s in the GPU frame queue → before each UI
-  frame the frame scheduler picks a frame for the predicted display time → `koma-render` imports it (`GpuFrame`,
+  `koma-sources` RandomAccess → FFmpeg demux/decode (HW) → decoded frames (`VideoFrame`, `AudioFrame`; the hardware
+  type comes in step 5) in the GPU frame queue → before each UI frame the frame scheduler picks a frame for the predicted display time → `koma-render` imports it (`GpuFrame`,
   [ADR-0005](../adr/0005-zero-copy-hw-decode-into-wgpu.md)) and draws video, subtitles and ambient light into the
   video texture → Slint draws it with the interface and presents.
 - **Scan:** source change → parser → probe → matcher (TMDB) → artwork/ratings jobs → DB → UI snapshot. An offline
