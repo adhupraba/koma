@@ -5,7 +5,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
 
 use ffmpeg_sys_next as sys;
-use koma_core::{Interrupt, RandomAccess};
+use koma_core::{Interrupt, RandomAccess, SourceError};
 
 use crate::FfmpegError;
 use crate::error::{check, open_result};
@@ -52,8 +52,9 @@ impl Demuxer {
     /// than 256 streams, which is then [`FfmpegError::TooManyStreams`].
     ///
     /// # Errors
-    /// [`FfmpegError::Source`] (the source's own error) or [`FfmpegError::Interrupted`] when a read failed or was
-    /// interrupted, even if FFmpeg read on as if the file ended there; [`FfmpegError::TooManyStreams`] for more than
+    /// [`FfmpegError::Interrupted`] when `interrupt` was triggered while opening, even if FFmpeg stopped probing early
+    /// and reported success; [`FfmpegError::Source`] (the source's own error) when a read failed, even if FFmpeg read
+    /// on as if the file ended there; [`FfmpegError::TooManyStreams`] for more than
     /// 256 streams; [`FfmpegError::TooManyChapters`] for more than 1,000 chapters; [`FfmpegError::InvalidData`]
     /// when the bytes are not media FFmpeg understands; [`FfmpegError::OutOfMemory`] or another error for FFmpeg's
     /// own failures.
@@ -61,11 +62,18 @@ impl Demuxer {
         source: Box<dyn RandomAccess>,
         interrupt: Interrupt,
     ) -> Result<Demuxer, FfmpegError> {
+        let watched = interrupt.clone();
         Context::new(source, interrupt).and_then(|mut context| {
             watch_stream_limit();
             // SAFETY: `Context::new` set the context up, and this is its only opening.
             let code = unsafe { context.format.open() };
-            open_result(code, stream_limit_hit(), context.io.take_error())
+            // The interrupt callback can stop the probing between two reads; FFmpeg then reports success with what
+            // it found, and no read stored the interrupt (`avformat_find_stream_info`, `libavformat/demux.c`).
+            let stored = context
+                .io
+                .take_error()
+                .or_else(|| watched.is_triggered().then_some(SourceError::Interrupted));
+            open_result(code, stream_limit_hit(), stored)
                 .and_then(|()| {
                     // SAFETY: `open_result` passed, so the context is open.
                     map_probe(&unsafe { probe_data(context.format.0) })
@@ -692,6 +700,33 @@ mod tests {
             open_failing_after(H264_AAC_MP4, 5000, SourceError::Interrupted).err(),
             Some(FfmpegError::Interrupted)
         );
+    }
+
+    #[test]
+    fn an_interrupt_only_ffmpeg_sees_is_reported() {
+        /// Reads like `memory` and triggers the shared interrupt in each successful read, still returning the
+        /// bytes. FFmpeg probes the MP4 clip from its first read (64 KiB) alone, so no later read stores the
+        /// interrupt: only FFmpeg's interrupt callback sees it, and FFmpeg's probing then reports success.
+        struct InterruptsOnRead(MemoryRandomAccess, Interrupt);
+        impl RandomAccess for InterruptsOnRead {
+            fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+                self.0.read_at(offset, buf).inspect(|_| self.1.trigger())
+            }
+            fn size(&self) -> Option<u64> {
+                self.0.size()
+            }
+        }
+        crate::init().unwrap();
+        let interrupt = Interrupt::new();
+        let source = InterruptsOnRead(
+            MemoryRandomAccess::new(H264_AAC_MP4.to_vec(), Interrupt::new()),
+            interrupt.clone(),
+        );
+        assert_eq!(
+            Demuxer::open(Box::new(source), interrupt.clone()).err(),
+            Some(FfmpegError::Interrupted)
+        );
+        assert!(interrupt.is_triggered());
     }
 
     #[test]

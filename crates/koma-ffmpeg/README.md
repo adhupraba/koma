@@ -17,8 +17,9 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - `Demuxer` (`Send`, not `Sync`): `Demuxer::open(source: Box<dyn RandomAccess>, interrupt: Interrupt)` opens a file
   through Koma's byte source and reads its stream information within FFmpeg's default probe limits (5,000,000 bytes,
   FFmpeg's own analysis duration); `info()` returns the `MediaInfo` read then. Call `init()` first: only its log
-  callback notices more than 256 streams. Errors: `Source` or `Interrupted` when a read failed or was interrupted,
-  even if FFmpeg read on as if the file ended there; `TooManyStreams`, `TooManyChapters`, `InvalidData` for bytes
+  callback notices more than 256 streams. Errors: `Interrupted` when the interrupt was triggered while opening, even
+  if FFmpeg stopped probing early and reported success; `Source` when a read failed, even if FFmpeg read on as if the
+  file ended there; `TooManyStreams`, `TooManyChapters`, `InvalidData` for bytes
   FFmpeg does not understand, `OutOfMemory` and `Ffmpeg { code }`.
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
   `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
@@ -72,7 +73,9 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   fallback 1, stop). Before opening, `configure` sets `pb`, `AVFMT_FLAG_CUSTOM_IO` (FFmpeg never closes Koma's AVIO
   context), `max_streams` 256 and the interrupt callback; the probe limits keep FFmpeg's defaults. `open` clears the
   stream-limit flag, runs `avformat_open_input`, then `avformat_find_stream_info` if that succeeded, and passes the
-  last code, the flag and `Io::take_error` to `open_result`. It then copies `ProbeData` out of the context:
+  last code, the flag and `Io::take_error` to `open_result`; when the source stored nothing but the interrupt is
+  triggered, it passes `Interrupted`, because the interrupt callback can stop the probing between two reads and
+  FFmpeg then reports success with what it found. It then copies `ProbeData` out of the context:
   `probe::chapters_to_copy` chapters (at most 1,001, so `map_probe` sees too many without copying a huge list) with
   `chapter_count` from `nb_chapters`; every stream; tags with `av_dict_get` (first match, case-insensitive), at most
   `text::TAG_BYTES` (1,028) bytes each; codec names from `avcodec_get_name`; the sample aspect ratio from
@@ -119,8 +122,9 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - `Demuxer` is `Send` (it owns everything its pointers reach, and FFmpeg ties none of it to a thread) and not `Sync`:
   FFmpeg's contexts are not safe for concurrent use, and `Io::take_error` relies on no other thread calling into the
   AVIO context.
-- Opening never succeeds after a source failure or an interrupt that reached a read: `avformat_find_stream_info`
-  hides both, so the stored error decides.
+- Opening never succeeds after a source failure or once the interrupt is triggered: `avformat_find_stream_info`
+  hides both (an interrupt seen only by the interrupt callback leaves no stored error), so the stored error decides,
+  else the interrupt's state.
 - FFmpeg 9.1 adds an audio stream's codec delay (`skip_samples`, from Matroska's `CodecDelay`) to its start time
   (`libavformat/demux.c`, lines 927 to 943, checked 2026-12-11): the MKV clip's AAC stream starts at 0 although its
   first packet is at -21 ms, so the file's start time is 0.
