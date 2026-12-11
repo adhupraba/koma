@@ -63,7 +63,6 @@ pub(crate) fn from_code(code: c_int) -> FfmpegError {
 
 /// Maps a failed call to an error, preferring the error the byte source stored: demuxers can turn a source
 /// failure into an unrelated code, such as end of file or invalid data.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
 pub(crate) fn failure(code: c_int, stored: Option<SourceError>) -> FfmpegError {
     match stored {
         Some(SourceError::Interrupted) => FfmpegError::Interrupted,
@@ -72,8 +71,26 @@ pub(crate) fn failure(code: c_int, stored: Option<SourceError>) -> FfmpegError {
     }
 }
 
+/// What opening a file gives, from FFmpeg's last return code, whether FFmpeg refused a stream over the limit and
+/// the error the byte source stored: [`FfmpegError::TooManyStreams`] whenever a stream was refused (demuxers turn
+/// the refusal into an unrelated code or drop the stream), else [`failure`] when the code is negative or the source
+/// stored an error (FFmpeg's probing reads past a failed read as if the file ended there and can still succeed),
+/// else `Ok`.
+pub(crate) fn open_result(
+    code: c_int,
+    stream_limit_hit: bool,
+    stored: Option<SourceError>,
+) -> Result<(), FfmpegError> {
+    if stream_limit_hit {
+        Err(FfmpegError::TooManyStreams)
+    } else if code < 0 || stored.is_some() {
+        Err(failure(code, stored))
+    } else {
+        Ok(())
+    }
+}
+
 /// Passes a non-negative return code through and maps a negative one to an error.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
 pub(crate) fn check(code: c_int) -> Result<c_int, FfmpegError> {
     if code < 0 {
         Err(from_code(code))
@@ -120,6 +137,39 @@ mod tests {
         assert_eq!(
             failure(sys::AVERROR_INVALIDDATA, None),
             FfmpegError::InvalidData
+        );
+    }
+
+    #[test]
+    fn opening_prefers_the_stream_limit_then_the_source() {
+        use SourceError::TimedOut;
+        const INVALID: c_int = sys::AVERROR_INVALIDDATA;
+        assert_eq!(open_result(0, false, None), Ok(()));
+        assert_eq!(open_result(3, false, None), Ok(()));
+        assert_eq!(
+            open_result(INVALID, false, None),
+            Err(FfmpegError::InvalidData)
+        );
+        assert_eq!(
+            open_result(INVALID, false, Some(TimedOut)),
+            Err(FfmpegError::Source(TimedOut))
+        );
+        // FFmpeg's probing reads past a failed read as if the file ended there.
+        assert_eq!(
+            open_result(0, false, Some(TimedOut)),
+            Err(FfmpegError::Source(TimedOut))
+        );
+        assert_eq!(
+            open_result(0, false, Some(SourceError::Interrupted)),
+            Err(FfmpegError::Interrupted)
+        );
+        assert_eq!(
+            open_result(sys::AVERROR(sys::ENOMEM), true, None),
+            Err(FfmpegError::TooManyStreams)
+        );
+        assert_eq!(
+            open_result(0, true, Some(TimedOut)),
+            Err(FfmpegError::TooManyStreams)
         );
     }
 

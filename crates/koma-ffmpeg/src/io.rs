@@ -2,7 +2,8 @@
 //! `ffi::io` stay thin.
 
 use std::ffi::c_int;
-use std::mem::{self, MaybeUninit};
+use std::mem::MaybeUninit;
+use std::num::NonZero;
 
 use ffmpeg_sys_next as sys;
 use koma_core::{Interrupt, RandomAccess, SourceError};
@@ -10,35 +11,33 @@ use koma_core::{Interrupt, RandomAccess, SourceError};
 /// The AVIO buffer's size, 64 KiB (a call of the step 3b plan), and the most one read callback copies.
 pub(crate) const BUFFER_BYTES: usize = 65_536;
 
-/// A byte source as FFmpeg reads it: the source, its interrupt, the read position and the error the source
-/// last reported, kept for the caller because FFmpeg can turn it into an unrelated code, and a zeroed scratch buffer
-/// that sources read into, because FFmpeg's memory may be uninitialised.
+/// `AVERROR_EOF`, what [`IoState::read_buffered`] returns at the end of the stream.
+const END_OF_STREAM: NonZero<c_int> =
+    NonZero::new(sys::AVERROR_EOF).expect("invariant: AVERROR_EOF is a negative constant");
+
+/// A byte source as FFmpeg reads it: the source with its interrupt, read position and last error ([`Reader`]), and
+/// a zeroed scratch buffer that sources read into, because FFmpeg's memory may be uninitialised. The two are
+/// separate fields so a read can borrow both: a source that panics mid-read leaves the buffer in place.
 pub(crate) struct IoState {
+    reader: Reader,
+    scratch: Box<[u8]>,
+}
+
+/// The source, its interrupt, the read position and the error the source last reported, kept for the caller
+/// because FFmpeg can turn it into an unrelated code.
+struct Reader {
     source: Box<dyn RandomAccess>,
     interrupt: Interrupt,
     position: u64,
     error: Option<SourceError>,
-    scratch: Box<[u8]>,
 }
 
-impl IoState {
-    /// The state of a source read from its start; `interrupt` stops its reads.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
-    pub(crate) fn new(source: Box<dyn RandomAccess>, interrupt: Interrupt) -> IoState {
-        IoState {
-            source,
-            interrupt,
-            position: 0,
-            error: None,
-            scratch: vec![0; BUFFER_BYTES].into_boxed_slice(),
-        }
-    }
-
-    /// FFmpeg's read callback: reads at the position into `buf` and returns the count, `AVERROR_EOF` at the end,
-    /// `AVERROR_EXIT` when interrupted or `AVERROR(EIO)` when the source fails (both stored). A source that claims
-    /// more bytes than `buf` holds is cut to `buf`'s length, so FFmpeg never reads past its buffer. `buf` holds at
-    /// most `c_int::MAX` bytes (FFmpeg passes its size as a `c_int`).
-    pub(crate) fn read(&mut self, buf: &mut [u8]) -> c_int {
+impl Reader {
+    /// Reads at the position into `buf` and returns the count, `AVERROR_EOF` at the end, `AVERROR_EXIT` when
+    /// interrupted or `AVERROR(EIO)` when the source fails (both stored). A source that claims more bytes than
+    /// `buf` holds is cut to `buf`'s length, so FFmpeg never reads past its buffer. `buf` holds at most `c_int::MAX`
+    /// bytes (FFmpeg passes its size as a `c_int`).
+    fn read(&mut self, buf: &mut [u8]) -> c_int {
         let result = if self.interrupt.is_triggered() {
             Err(SourceError::Interrupted)
         } else {
@@ -61,36 +60,60 @@ impl IoState {
             }
         }
     }
+}
 
-    /// [`IoState::read`] into FFmpeg's memory `out`, which may be uninitialised: the source reads into the scratch
+impl IoState {
+    /// The state of a source read from its start; `interrupt` stops its reads.
+    pub(crate) fn new(source: Box<dyn RandomAccess>, interrupt: Interrupt) -> IoState {
+        IoState {
+            reader: Reader {
+                source,
+                interrupt,
+                position: 0,
+                error: None,
+            },
+            scratch: vec![0; BUFFER_BYTES].into_boxed_slice(),
+        }
+    }
+
+    /// [`Reader::read`] into initialised memory, for the tests; FFmpeg's read callback goes through
+    /// [`IoState::read_buffered`].
+    #[cfg(test)]
+    pub(crate) fn read(&mut self, buf: &mut [u8]) -> c_int {
+        self.reader.read(buf)
+    }
+
+    /// FFmpeg's read callback: [`Reader::read`] into FFmpeg's memory `out`, which may be uninitialised: the source reads into the scratch
     /// buffer (at most [`BUFFER_BYTES`]) and only the bytes read are copied, so a failed read or the end of the
     /// stream leaves `out` untouched. FFmpeg relies on that: after `AVERROR_EOF` or an error it keeps using what its
     /// buffer held, for example to seek back without reading again (`libavformat/aviobuf.c`, `fill_buffer`, FFmpeg 9.1).
-    pub(crate) fn read_buffered(&mut self, out: &mut [MaybeUninit<u8>]) -> c_int {
-        let mut scratch = mem::take(&mut self.scratch);
-        let len = out.len().min(scratch.len());
-        let result = self.read(&mut scratch[..len]);
+    /// The result is never 0 (`AVERROR_EOF` stands for the end), because FFmpeg's `avio_read` loops forever on a
+    /// read callback that returns 0.
+    pub(crate) fn read_buffered(&mut self, out: &mut [MaybeUninit<u8>]) -> NonZero<c_int> {
+        let len = out.len().min(self.scratch.len());
+        let scratch = &mut self.scratch[..len];
+        let result = self.reader.read(scratch);
         let count = usize::try_from(result).unwrap_or(0);
         for (to, from) in out.iter_mut().zip(&scratch[..count]) {
             to.write(*from);
         }
-        self.scratch = scratch;
-        result
+        // `read` gives `AVERROR_EOF` for `Ok(0)`, so the fallback is never taken.
+        NonZero::new(result).unwrap_or(END_OF_STREAM)
     }
 
     /// FFmpeg's seek callback: `AVSEEK_SIZE` answers the size (`AVERROR(ENOSYS)` if unknown) and keeps the
     /// position; any other `whence` moves to [`new_position`] and returns it, or returns `AVERROR(EINVAL)`.
     pub(crate) fn seek(&mut self, offset: i64, whence: c_int) -> i64 {
-        let size = self.source.size();
+        let size = self.reader.source.size();
         if whence == sys::AVSEEK_SIZE {
             return size
                 .and_then(|size| i64::try_from(size).ok())
                 .unwrap_or(i64::from(sys::AVERROR(sys::ENOSYS)));
         }
-        new_position(whence, offset, self.position, size).map_or(
+        new_position(whence, offset, self.reader.position, size).map_or(
             i64::from(sys::AVERROR(sys::EINVAL)),
             |position| {
-                self.position = position;
+                self.reader.position = position;
                 position.cast_signed()
             },
         )
@@ -98,7 +121,7 @@ impl IoState {
 
     /// The error the source last reported, once.
     pub(crate) fn take_error(&mut self) -> Option<SourceError> {
-        self.error.take()
+        self.reader.error.take()
     }
 }
 

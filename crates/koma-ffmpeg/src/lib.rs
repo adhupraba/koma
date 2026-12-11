@@ -21,6 +21,7 @@ mod time;
 mod version;
 
 pub use error::FfmpegError;
+pub use ffi::demux::Demuxer;
 pub use ffi::{compiled_versions, runtime_versions};
 pub use info::{
     AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind, VideoInfo,

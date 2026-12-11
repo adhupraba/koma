@@ -73,6 +73,7 @@ impl Io {
 
     /// Drops the stored error and clears the context's sticky `error` and `eof_reached`, so reads can resume (for
     /// example after an interrupt was cleared).
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by Task 12"))]
     pub(crate) fn clear_error(&mut self) {
         self.take_error();
         // SAFETY: `ctx` is the live context this owner holds; `&mut self` means no FFmpeg call is using it.
@@ -132,7 +133,7 @@ unsafe extern "C" fn read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) ->
                 ),
             )
         };
-        state.read_buffered(buf)
+        state.read_buffered(buf).get()
     })
 }
 
@@ -147,6 +148,7 @@ unsafe extern "C" fn seek(opaque: *mut c_void, offset: i64, whence: c_int) -> i6
 
 #[cfg(test)]
 mod tests {
+    use koma_core::fakes::MemoryRandomAccess;
     use koma_core::{Interrupt, RandomAccess};
 
     use super::*;
@@ -180,7 +182,7 @@ mod tests {
         let (source, interrupt) = memory(&bytes);
         let mut state = IoState::new(source, interrupt);
         let mut out = vec![MaybeUninit::new(7_u8); 70_000];
-        assert_eq!(state.read_buffered(&mut out), 65_536);
+        assert_eq!(state.read_buffered(&mut out).get(), 65_536);
         // SAFETY: every element of `out` was initialised (to 7, then overwritten by the read).
         let out_bytes: Vec<u8> = out
             .iter()
@@ -190,9 +192,41 @@ mod tests {
         assert!(out_bytes[65_536..].iter().all(|&byte| byte == 7));
         assert_eq!(state.seek(0, sys::SEEK_END), 100_000);
         let mut out = [MaybeUninit::new(7_u8); 4];
-        assert_eq!(state.read_buffered(&mut out), sys::AVERROR_EOF);
+        assert_eq!(state.read_buffered(&mut out).get(), sys::AVERROR_EOF);
         // SAFETY: every element of `out` is initialised (to 7).
         assert!(out.iter().all(|byte| unsafe { byte.assume_init() } == 7));
+    }
+
+    #[test]
+    fn reads_resume_after_a_source_panics() {
+        /// Panics on its first read, then reads like `memory`.
+        struct PanicsOnce(MemoryRandomAccess, bool);
+        impl RandomAccess for PanicsOnce {
+            fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+                if !self.1 {
+                    self.1 = true;
+                    panic!("PanicsOnce::read_at");
+                }
+                self.0.read_at(offset, buf)
+            }
+            fn size(&self) -> Option<u64> {
+                self.0.size()
+            }
+        }
+        let source = PanicsOnce(
+            MemoryRandomAccess::new(vec![1, 2, 3, 4, 5], Interrupt::new()),
+            false,
+        );
+        let mut state = IoState::new(Box::new(source), Interrupt::new());
+        let mut out = [MaybeUninit::new(0_u8); 4];
+        // The read callback runs the state under `guarded`, which catches the panic.
+        assert_eq!(guarded(-1, || state.read_buffered(&mut out).get()), -1);
+        assert_eq!(state.read_buffered(&mut out).get(), 4);
+        // SAFETY: every element of `out` is initialised (to 0, then overwritten by the read).
+        let bytes = out.map(|byte| unsafe { byte.assume_init() });
+        assert_eq!(bytes, [1, 2, 3, 4]);
+        assert_eq!(state.take_error(), None);
+        assert_eq!(state.seek(0, sys::AVSEEK_SIZE), 5);
     }
 
     #[test]

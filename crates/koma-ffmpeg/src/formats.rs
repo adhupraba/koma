@@ -477,6 +477,12 @@ fn channel_position(id: i32) -> ChannelPosition {
 /// The most channels read from a layout.
 pub(crate) const MAX_CHANNELS: usize = 64;
 
+/// How many channels to read from a layout that declares `count` (FFmpeg's `nb_channels`): at most
+/// [`MAX_CHANNELS`], none for a negative count.
+pub(crate) fn channels_to_read(count: i32) -> usize {
+    usize::try_from(count).unwrap_or(0).min(MAX_CHANNELS)
+}
+
 /// The position of the channel at `index` in a layout of channel order `order` (`AVChannelOrder`). A native
 /// layout lists the set bits of `mask` from the lowest; a custom layout gives `custom_id`, the raw
 /// `AVChannelCustom.id` of that channel. Every other order has no positions.
@@ -776,6 +782,15 @@ mod tests {
         assert_eq!(channel_positions(CUSTOM, 64, 0, &[0; 100]).len(), 64);
         assert_eq!(channel_positions(CUSTOM, 63, 0, &[0; 100]).len(), 63);
         assert!(channel_positions(CUSTOM, 0, 0, &[0]).is_empty());
+    }
+
+    #[test]
+    fn at_most_64_channel_ids_are_read() {
+        assert_eq!(channels_to_read(2), 2);
+        assert_eq!(channels_to_read(64), 64);
+        assert_eq!(channels_to_read(65), 64);
+        assert_eq!(channels_to_read(0), 0);
+        assert_eq!(channels_to_read(-1), 0);
     }
 
     #[test]

@@ -1,0 +1,790 @@
+//! A demuxer: FFmpeg's format context reading a file through Koma's `RandomAccess` (the AVIO context of
+//! `ffi::io`), and what the file says about itself.
+
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ptr::{self, NonNull};
+
+use ffmpeg_sys_next as sys;
+use koma_core::{Interrupt, RandomAccess};
+
+use crate::FfmpegError;
+use crate::error::{check, open_result};
+use crate::ffi::io::Io;
+use crate::ffi::log::{stream_limit_hit, watch_stream_limit};
+use crate::formats::{RawColour, channels_to_read};
+use crate::guard::{guarded, non_null};
+use crate::info::MediaInfo;
+use crate::io::IoState;
+use crate::live;
+use crate::probe::{ChapterData, ProbeData, StreamData, chapters_to_copy, map_probe};
+use crate::text::TAG_BYTES;
+
+/// The most streams FFmpeg creates for one file (ADR-0026); it refuses the next one.
+const MAX_STREAMS: c_int = 256;
+
+const NATIVE: u32 = sys::AVChannelOrder::AV_CHANNEL_ORDER_NATIVE as u32;
+const CUSTOM: u32 = sys::AVChannelOrder::AV_CHANNEL_ORDER_CUSTOM as u32;
+
+/// An open media file. FFmpeg reads it only through the [`RandomAccess`] given to [`Demuxer::open`], never
+/// touching files or the network itself. What the file says about itself is read once, when it is opened.
+///
+/// A `Demuxer` can move to another thread (the demux thread) but cannot be shared between threads.
+pub struct Demuxer {
+    context: Context,
+    info: MediaInfo,
+}
+
+// SAFETY: a `Demuxer` owns everything its pointers reach: the format context with its streams, the AVIO context
+// with its boxed `IoState` (whose source is `RandomAccess: Send`), and the boxed `Interrupt` (`Send` and `Sync`).
+// Nothing else holds those pointers (`stream_parameters` lends read-only ones for the length of a borrow), and
+// FFmpeg ties none of them to the thread that made them, so they can move to another thread together. The
+// stream-limit flag is thread-local, but only `open` uses it, before the `Demuxer` exists. `Demuxer` stays
+// `!Sync` (its raw pointers make it so, and nothing implements `Sync`): FFmpeg's contexts are not safe for
+// concurrent use, and `Io::take_error` relies on no other thread calling into the AVIO context.
+unsafe impl Send for Demuxer {}
+
+impl Demuxer {
+    /// Opens the file `source` holds and reads its stream information, within FFmpeg's default probe limits
+    /// (5,000,000 bytes, and FFmpeg's own analysis duration). `interrupt` stops the source's reads and FFmpeg's
+    /// probing.
+    ///
+    /// [`crate::init`] must have been called first: only the log callback it installs notices that a file has more
+    /// than 256 streams, which is then [`FfmpegError::TooManyStreams`].
+    ///
+    /// # Errors
+    /// [`FfmpegError::Source`] (the source's own error) or [`FfmpegError::Interrupted`] when a read failed or was
+    /// interrupted, even if FFmpeg read on as if the file ended there; [`FfmpegError::TooManyStreams`] for more than
+    /// 256 streams; [`FfmpegError::TooManyChapters`] for more than 1,000 chapters; [`FfmpegError::InvalidData`]
+    /// when the bytes are not media FFmpeg understands; [`FfmpegError::OutOfMemory`] or another error for FFmpeg's
+    /// own failures.
+    pub fn open(
+        source: Box<dyn RandomAccess>,
+        interrupt: Interrupt,
+    ) -> Result<Demuxer, FfmpegError> {
+        Context::new(source, interrupt).and_then(|mut context| {
+            watch_stream_limit();
+            // SAFETY: `Context::new` set the context up, and this is its only opening.
+            let code = unsafe { context.format.open() };
+            open_result(code, stream_limit_hit(), context.io.take_error())
+                .and_then(|()| {
+                    // SAFETY: `open_result` passed, so the context is open.
+                    map_probe(&unsafe { probe_data(context.format.0) })
+                })
+                .map(|info| Demuxer { context, info })
+        })
+    }
+
+    /// What the file says about itself, read when it was opened.
+    #[must_use]
+    pub fn info(&self) -> &MediaInfo {
+        &self.info
+    }
+
+    /// The codec parameters and time base of stream `stream`, for a decoder to copy, or `None` when the file has no
+    /// such stream. The pointer is valid while `self` is borrowed.
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by Task 13"))]
+    pub(crate) fn stream_parameters(
+        &self,
+        stream: usize,
+    ) -> Option<(*const sys::AVCodecParameters, sys::AVRational)> {
+        self.info.streams.get(stream).map(|_| {
+            // SAFETY: the context is open and has at least as many streams as `info` lists (FFmpeg only adds
+            // streams), so `stream` is in bounds; every stream has codec parameters.
+            unsafe {
+                let stream = *(*self.context.format.0).streams.add(stream);
+                ((*stream).codecpar.cast_const(), (*stream).time_base)
+            }
+        })
+    }
+}
+
+/// The FFmpeg state of one file. The fields drop in order: the format context first, then the AVIO context it
+/// reads through (with the source), then the interrupt its callback reads.
+struct Context {
+    format: Format,
+    io: Io,
+    /// Kept alive for the format context's interrupt callback.
+    _interrupt: BoxedInterrupt,
+}
+
+impl Context {
+    /// A format context set up to read `source`, not opened yet.
+    ///
+    /// # Errors
+    /// [`FfmpegError::OutOfMemory`] when an allocation fails.
+    fn new(source: Box<dyn RandomAccess>, interrupt: Interrupt) -> Result<Context, FfmpegError> {
+        let boxed = BoxedInterrupt::new(interrupt.clone());
+        Io::new(IoState::new(source, interrupt)).and_then(|io| {
+            Format::new().map(|format| {
+                // SAFETY: `format` was just allocated, is not open and nothing else uses it; `io` and `boxed` move
+                // into the same `Context` and drop after `format`, so both pointers outlive the format context.
+                unsafe { configure(format.0, io.as_ptr(), boxed.as_opaque()) };
+                Context {
+                    format,
+                    io,
+                    _interrupt: boxed,
+                }
+            })
+        })
+    }
+}
+
+/// A format context, allocated by [`Format::new`] and opened by [`Format::open`]. Dropping it closes and frees it;
+/// when opening fails FFmpeg frees it itself and leaves null, which closing ignores.
+struct Format(*mut sys::AVFormatContext);
+
+impl Format {
+    /// A format context with FFmpeg's defaults.
+    ///
+    /// # Errors
+    /// [`FfmpegError::OutOfMemory`] when the allocation fails.
+    fn new() -> Result<Format, FfmpegError> {
+        // SAFETY: the function takes no arguments and returns a context with FFmpeg's defaults, or null.
+        non_null(unsafe { sys::avformat_alloc_context() }).map(|ctx| {
+            live::opened();
+            Format(ctx.as_ptr())
+        })
+    }
+
+    /// Opens the file (`avformat_open_input`), then reads its stream information (`avformat_find_stream_info`);
+    /// returns FFmpeg's last code, negative on failure.
+    ///
+    /// # Safety
+    /// The context was set up by [`configure`] and is not open yet. (Without an AVIO context FFmpeg would open the
+    /// empty URL itself.)
+    unsafe fn open(&mut self) -> c_int {
+        // SAFETY: the caller's contract; on failure FFmpeg frees the context and writes null to `self.0`. No URL,
+        // format or options are given: the AVIO context is the input.
+        let code = unsafe {
+            sys::avformat_open_input(&raw mut self.0, ptr::null(), ptr::null(), ptr::null_mut())
+        };
+        check(code).map_or(code, |_| {
+            // SAFETY: the context is open; no per-stream options are given.
+            unsafe { sys::avformat_find_stream_info(self.0, ptr::null_mut()) }
+        })
+    }
+}
+
+impl Drop for Format {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is the context this owner allocated, open or not, or null after a failed open, which
+        // `avformat_close_input` ignores. `AVFMT_FLAG_CUSTOM_IO` is set, so FFmpeg leaves the AVIO context alone.
+        unsafe { sys::avformat_close_input(&raw mut self.0) };
+        live::closed();
+    }
+}
+
+/// The [`Interrupt`] that FFmpeg's interrupt callback reads, boxed so its address stays fixed while the format
+/// context holds it.
+struct BoxedInterrupt(NonNull<Interrupt>);
+
+impl BoxedInterrupt {
+    /// Boxes `interrupt`.
+    fn new(interrupt: Interrupt) -> BoxedInterrupt {
+        live::opened();
+        BoxedInterrupt(NonNull::from(Box::leak(Box::new(interrupt))))
+    }
+
+    /// The pointer FFmpeg passes to [`interrupted`].
+    fn as_opaque(&self) -> *mut c_void {
+        self.0.as_ptr().cast()
+    }
+}
+
+impl Drop for BoxedInterrupt {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from `Box::leak` in `new`, and the format context that used it is gone.
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
+        live::closed();
+    }
+}
+
+/// Points the format context `ctx` at the AVIO context `pb`, which FFmpeg must leave open
+/// (`AVFMT_FLAG_CUSTOM_IO`), limits it to [`MAX_STREAMS`] and installs [`interrupted`] with `interrupt`.
+///
+/// # Safety
+/// `ctx` is an allocated context that is not open and that nothing else uses; `pb` and `interrupt` (a boxed
+/// [`Interrupt`]) stay valid until `ctx` is freed.
+unsafe fn configure(
+    ctx: *mut sys::AVFormatContext,
+    pb: *mut sys::AVIOContext,
+    interrupt: *mut c_void,
+) {
+    // SAFETY: the caller's contract makes `ctx` valid for writes.
+    unsafe {
+        (*ctx).pb = pb;
+        (*ctx).flags |= sys::AVFMT_FLAG_CUSTOM_IO;
+        (*ctx).max_streams = MAX_STREAMS;
+        (*ctx).interrupt_callback = sys::AVIOInterruptCB {
+            callback: Some(interrupted),
+            opaque: interrupt,
+        };
+    }
+}
+
+/// FFmpeg's interrupt callback: non-zero (stop) when the stream's interrupt is triggered.
+unsafe extern "C" fn interrupted(opaque: *mut c_void) -> c_int {
+    guarded(1, || {
+        // SAFETY: `opaque` is the context's boxed `Interrupt` (`configure`), alive while the context is; it is
+        // only read.
+        let interrupt = unsafe { &*opaque.cast::<Interrupt>() };
+        c_int::from(interrupt.is_triggered())
+    })
+}
+
+/// Copies what FFmpeg read about the file: the container's times, the chapters (at most one past the limit,
+/// [`chapters_to_copy`]) and every stream.
+///
+/// # Safety
+/// `ctx` is an open format context.
+unsafe fn probe_data(ctx: *mut sys::AVFormatContext) -> ProbeData {
+    // SAFETY: the caller's contract; an open context holds `nb_chapters` chapter pointers and `nb_streams` stream
+    // pointers, and only indices below those counts are read.
+    unsafe {
+        let chapter_count = usize::try_from((*ctx).nb_chapters).unwrap_or(0);
+        let stream_count = usize::try_from((*ctx).nb_streams).unwrap_or(0);
+        ProbeData {
+            start_time: (*ctx).start_time,
+            duration: (*ctx).duration,
+            chapter_count,
+            chapters: (0..chapters_to_copy(chapter_count))
+                .map(|index| chapter_data(*(*ctx).chapters.add(index)))
+                .collect(),
+            streams: (0..stream_count)
+                .map(|index| stream_data(ctx, *(*ctx).streams.add(index)))
+                .collect(),
+        }
+    }
+}
+
+/// Copies one chapter.
+///
+/// # Safety
+/// `chapter` is a chapter of an open format context.
+unsafe fn chapter_data(chapter: *const sys::AVChapter) -> ChapterData {
+    // SAFETY: the caller's contract.
+    unsafe {
+        ChapterData {
+            time_base: pair((*chapter).time_base),
+            start: (*chapter).start,
+            title: tag((*chapter).metadata, c"title"),
+        }
+    }
+}
+
+/// Copies one stream: its numbers, tags and codec parameters. The media type, the colour codes and the channel
+/// order are read as plain integers: a value outside the bindings' Rust enums would be undefined behaviour, and
+/// Matroska passes colour codes from the file through unchecked. The codec id is read as the enum: FFmpeg sets it
+/// from its own tables, never from the file's bytes.
+///
+/// # Safety
+/// `stream` is a stream of the open format context `ctx`.
+unsafe fn stream_data(ctx: *mut sys::AVFormatContext, stream: *mut sys::AVStream) -> StreamData {
+    // SAFETY: the caller's contract; every stream has codec parameters (`avformat_new_stream` allocates them), and
+    // `av_guess_sample_aspect_ratio` accepts a null frame.
+    unsafe {
+        let par = (*stream).codecpar;
+        let layout = ptr::addr_of!((*par).ch_layout);
+        let order = read_u32(ptr::addr_of!((*layout).order));
+        let channel_count = (*layout).nb_channels;
+        StreamData {
+            media_type: ptr::addr_of!((*par).codec_type).cast::<i32>().read(),
+            codec: codec_name((*par).codec_id),
+            time_base: pair((*stream).time_base),
+            start_time: (*stream).start_time,
+            duration: (*stream).duration,
+            disposition: (*stream).disposition,
+            language: tag((*stream).metadata, c"language"),
+            title: tag((*stream).metadata, c"title"),
+            width: (*par).width,
+            height: (*par).height,
+            sample_aspect_ratio: pair(sys::av_guess_sample_aspect_ratio(
+                ctx,
+                stream,
+                ptr::null_mut(),
+            )),
+            frame_rate: pair((*stream).avg_frame_rate),
+            format: (*par).format,
+            colour: RawColour {
+                matrix: read_u32(ptr::addr_of!((*par).color_space)),
+                range: read_u32(ptr::addr_of!((*par).color_range)),
+                primaries: read_u32(ptr::addr_of!((*par).color_primaries)),
+                transfer: read_u32(ptr::addr_of!((*par).color_trc)),
+            },
+            sample_rate: (*par).sample_rate,
+            channel_order: order,
+            channel_count,
+            // The union holds the mask for a native order and the map for a custom one.
+            channel_mask: if order == NATIVE { (*layout).u.mask } else { 0 },
+            channel_ids: if order == CUSTOM {
+                custom_ids((*layout).u.map, channel_count)
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
+/// A C enum field as the plain 32-bit number it holds.
+///
+/// # Safety
+/// `field` points to a readable 32-bit C enum.
+unsafe fn read_u32<T>(field: *const T) -> u32 {
+    // SAFETY: the caller's contract; any 32 bits are a valid `u32`.
+    unsafe { field.cast::<u32>().read() }
+}
+
+/// The raw `id` of each of the first channels (at most `MAX_CHANNELS`, [`channels_to_read`]) of a custom layout's
+/// `map`; the ids are read as integers because the file can give any value.
+///
+/// # Safety
+/// `map` is null or holds `count` entries.
+unsafe fn custom_ids(map: *const sys::AVChannelCustom, count: c_int) -> Vec<i32> {
+    NonNull::new(map.cast_mut()).map_or_else(Vec::new, |map| {
+        (0..channels_to_read(count))
+            // SAFETY: the caller's contract; `channels_to_read` stays below `count`.
+            .map(|index| unsafe {
+                ptr::addr_of!((*map.as_ptr().add(index)).id)
+                    .cast::<i32>()
+                    .read()
+            })
+            .collect()
+    })
+}
+
+/// A rational as (numerator, denominator).
+fn pair(value: sys::AVRational) -> (i32, i32) {
+    (value.num, value.den)
+}
+
+/// FFmpeg's name of codec `id`, such as "h264".
+fn codec_name(id: sys::AVCodecID) -> String {
+    // SAFETY: `avcodec_get_name` returns a static NUL-terminated string, never null (`libavcodec/codec_id.h`,
+    // FFmpeg 9.1).
+    unsafe { CStr::from_ptr(sys::avcodec_get_name(id)) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The bytes of the first `key` entry of `dict` (FFmpeg compares keys case-insensitively), at most [`TAG_BYTES`].
+///
+/// # Safety
+/// `dict` is null or a dictionary of an open format context.
+unsafe fn tag(dict: *const sys::AVDictionary, key: &CStr) -> Option<Vec<u8>> {
+    // SAFETY: `av_dict_get` accepts a null dictionary and returns null or an entry of `dict`.
+    let entry = unsafe { sys::av_dict_get(dict, key.as_ptr(), ptr::null(), 0) };
+    NonNull::new(entry).map(|entry| {
+        // SAFETY: an entry's value is a NUL-terminated string the dictionary owns.
+        unsafe { c_bytes((*entry.as_ptr()).value, TAG_BYTES) }
+    })
+}
+
+/// The bytes of the NUL-terminated string `text`, at most `max` of them: reading stops at the NUL or after `max`
+/// bytes, so a huge value costs no more than a short one.
+///
+/// # Safety
+/// `text` points to a NUL-terminated string.
+unsafe fn c_bytes(text: *const c_char, max: usize) -> Vec<u8> {
+    (0..max)
+        // SAFETY: the caller's contract; reading stops at the NUL, so no byte past the string is read.
+        .map(|index| unsafe { text.add(index).cast::<u8>().read() })
+        .take_while(|byte| *byte != 0)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use koma_core::fakes::MemoryRandomAccess;
+    use koma_core::{
+        ChannelPosition as P, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange,
+        ColourTransfer, MediaTime, PixelFormat, SourceError, TimeBase,
+    };
+
+    use super::*;
+    use crate::info::{
+        AudioInfo, ChapterInfo, Disposition, Rational, StreamInfo, StreamKind, VideoInfo,
+    };
+    use crate::live;
+    use crate::test_media::{
+        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, FailingAfter, H264_AAC_MP4, H264_AAC_TS,
+        HEVC10_FEATURES_MKV, OPUS_OGG, SQUARE_DSF, STREAMS_257_MKV, memory,
+    };
+
+    /// Opens `bytes` after `init()`, which the stream limit needs.
+    fn open(bytes: &[u8]) -> Result<Demuxer, FfmpegError> {
+        crate::init().unwrap();
+        let (source, interrupt) = memory(bytes);
+        Demuxer::open(source, interrupt)
+    }
+
+    /// Opens `bytes` behind a source whose reads fail with `error` from `limit` on, wherever they start.
+    fn open_failing_after(
+        bytes: &[u8],
+        limit: u64,
+        error: SourceError,
+    ) -> Result<Demuxer, FfmpegError> {
+        crate::init().unwrap();
+        let source = FailingAfter::new(bytes, limit, error);
+        Demuxer::open(Box::new(source), Interrupt::new())
+    }
+
+    /// Opens `bytes` behind a source whose reads fail with `error` at `offset`.
+    fn open_failing_at(
+        bytes: &[u8],
+        offset: u64,
+        error: SourceError,
+    ) -> Result<Demuxer, FfmpegError> {
+        crate::init().unwrap();
+        let interrupt = Interrupt::new();
+        let source =
+            MemoryRandomAccess::new(bytes.to_vec(), interrupt.clone()).failing_at(offset, error);
+        Demuxer::open(Box::new(source), interrupt)
+    }
+
+    /// The stream's video description, if it is a video stream.
+    fn as_video(stream: &StreamInfo) -> Option<&VideoInfo> {
+        match &stream.kind {
+            StreamKind::Video(video) => Some(video),
+            _ => None,
+        }
+    }
+
+    /// The stream's audio description, if it is an audio stream.
+    fn as_audio(stream: &StreamInfo) -> Option<&AudioInfo> {
+        match &stream.kind {
+            StreamKind::Audio(audio) => Some(audio),
+            _ => None,
+        }
+    }
+
+    fn video(stream: &StreamInfo) -> &VideoInfo {
+        as_video(stream).unwrap()
+    }
+
+    fn audio(stream: &StreamInfo) -> &AudioInfo {
+        as_audio(stream).unwrap()
+    }
+
+    fn millis(millis: i64) -> MediaTime {
+        MediaTime::from_millis(millis).unwrap()
+    }
+
+    fn rational(num: u32, den: u32) -> Rational {
+        Rational { num, den }
+    }
+
+    fn stereo(sample_rate: u32) -> AudioInfo {
+        AudioInfo {
+            sample_rate: Some(sample_rate),
+            channel_count: 2,
+            channel_positions: vec![P::FrontLeft, P::FrontRight],
+        }
+    }
+
+    const DEFAULT: Disposition = Disposition {
+        default: true,
+        forced: false,
+        hearing_impaired: false,
+        visual_impaired: false,
+        attached_pic: false,
+    };
+
+    #[test]
+    fn an_mp4_is_described() {
+        let demuxer = open(H264_AAC_MP4).unwrap();
+        let info = demuxer.info();
+        assert_eq!(info.start_time, Some(MediaTime::ZERO));
+        assert_eq!(info.duration, Some(millis(2000)));
+        assert!(info.chapters.is_empty());
+        assert_eq!(info.streams.len(), 2);
+        let video_stream = &info.streams[0];
+        assert_eq!(
+            (video_stream.index, video_stream.codec.as_str()),
+            (0, "h264")
+        );
+        assert_eq!(video_stream.language.as_deref(), Some("und"));
+        assert_eq!(video_stream.disposition, DEFAULT);
+        assert_eq!(
+            video(video_stream),
+            &VideoInfo {
+                width: Some(320),
+                height: Some(240),
+                sample_aspect_ratio: Some(rational(1, 1)),
+                frame_rate: Some(rational(25, 1)),
+                pixel_format: PixelFormat::Yuv420p,
+                raw_pixel_format: sys::AVPixelFormat::AV_PIX_FMT_YUV420P as i32,
+                colour: ColourDescription {
+                    matrix: ColourMatrix::Bt709,
+                    range: ColourRange::Limited,
+                    primaries: ColourPrimaries::Bt709,
+                    transfer: ColourTransfer::Bt709,
+                },
+            }
+        );
+        let audio_stream = &info.streams[1];
+        assert_eq!(
+            (audio_stream.index, audio_stream.codec.as_str()),
+            (1, "aac")
+        );
+        assert_eq!(audio_stream.disposition, DEFAULT);
+        assert_eq!(audio(audio_stream), &stereo(48_000));
+        assert_eq!(audio_stream.time_base, TimeBase::new(1, 48_000));
+    }
+
+    #[test]
+    fn a_matroska_file_is_described() {
+        let demuxer = open(HEVC10_FEATURES_MKV).unwrap();
+        let info = demuxer.info();
+        // The first AAC packet is at -21 ms, but FFmpeg 9.1 adds the stream's codec delay (1,024 samples of
+        // priming, Matroska's CodecDelay) to an audio stream's start (`libavformat/demux.c`, lines 927 to 943).
+        assert_eq!(info.start_time, Some(MediaTime::ZERO));
+        assert_eq!(info.duration, Some(millis(2021)));
+        assert_eq!(
+            info.chapters,
+            vec![
+                ChapterInfo {
+                    start: MediaTime::ZERO,
+                    title: Some("Opening".into()),
+                },
+                ChapterInfo {
+                    start: millis(1000),
+                    title: Some("Ending".into()),
+                },
+            ]
+        );
+        let tags: Vec<_> = info
+            .streams
+            .iter()
+            .map(|stream| {
+                (
+                    stream.codec.as_str(),
+                    stream.language.as_deref(),
+                    stream.title.as_deref(),
+                    stream.disposition,
+                )
+            })
+            .collect();
+        let forced = Disposition {
+            forced: true,
+            ..Disposition::default()
+        };
+        let cover = Disposition {
+            attached_pic: true,
+            ..Disposition::default()
+        };
+        assert_eq!(
+            tags,
+            [
+                ("hevc", None, None, DEFAULT),
+                ("ac3", Some("eng"), Some("Main"), DEFAULT),
+                (
+                    "aac",
+                    Some("jpn"),
+                    Some("Commentary"),
+                    Disposition::default()
+                ),
+                ("subrip", Some("eng"), Some("Signs"), forced),
+                ("png", None, None, cover),
+            ]
+        );
+        assert_eq!(as_audio(&info.streams[0]), None);
+        assert_eq!(as_video(&info.streams[1]), None);
+        let hevc = video(&info.streams[0]);
+        assert_eq!(info.streams[0].duration, None);
+        assert_eq!(hevc.pixel_format, PixelFormat::Yuv420p10);
+        assert_eq!(
+            hevc.colour,
+            ColourDescription {
+                matrix: ColourMatrix::Bt2020Ncl,
+                range: ColourRange::Limited,
+                primaries: ColourPrimaries::Bt2020,
+                transfer: ColourTransfer::Pq,
+            }
+        );
+        assert_eq!(
+            audio(&info.streams[1]).channel_positions,
+            [
+                P::FrontLeft,
+                P::FrontRight,
+                P::FrontCentre,
+                P::LowFrequency,
+                P::SideLeft,
+                P::SideRight
+            ]
+        );
+        assert_eq!(audio(&info.streams[2]), &stereo(48_000));
+        assert_eq!(info.streams[3].kind, StreamKind::Subtitle);
+        let png = video(&info.streams[4]);
+        assert_eq!(
+            (png.width, png.height, png.raw_pixel_format),
+            (
+                Some(64),
+                Some(64),
+                sys::AVPixelFormat::AV_PIX_FMT_RGB24 as i32
+            )
+        );
+        assert_eq!(png.pixel_format, PixelFormat::Other);
+    }
+
+    #[test]
+    fn an_mpeg_ts_file_starts_late() {
+        let demuxer = open(H264_AAC_TS).unwrap();
+        let start = demuxer.info().start_time.unwrap();
+        assert!(start > millis(1400) && start < millis(1500), "{start:?}");
+        let codecs: Vec<_> = demuxer
+            .info()
+            .streams
+            .iter()
+            .map(|stream| stream.codec.as_str())
+            .collect();
+        assert_eq!(codecs, ["h264", "aac"]);
+    }
+
+    #[test]
+    fn av1_and_flac_are_found() {
+        let demuxer = open(AV1_FLAC_MKV).unwrap();
+        let streams = &demuxer.info().streams;
+        assert_eq!(
+            (streams[0].codec.as_str(), streams[1].codec.as_str()),
+            ("av1", "flac")
+        );
+        let av1 = video(&streams[0]);
+        assert_eq!((av1.width, av1.height), (Some(320), Some(240)));
+        assert_eq!(av1.pixel_format, PixelFormat::Yuv420p);
+        assert_eq!(audio(&streams[1]), &stereo(48_000));
+    }
+
+    #[test]
+    fn garbage_is_invalid_data() {
+        assert_eq!(open(&[0_u8; 4096]).err(), Some(FfmpegError::InvalidData));
+    }
+
+    #[test]
+    fn a_failing_source_reports_its_error() {
+        for clip in [H264_AAC_MP4, HEVC10_FEATURES_MKV] {
+            assert_eq!(
+                open_failing_at(clip, 1000, SourceError::TimedOut).err(),
+                Some(FfmpegError::Source(SourceError::TimedOut))
+            );
+        }
+        // Here `avformat_open_input` succeeds and `avformat_find_stream_info` reads past the failure as if the
+        // file ended there, returning success.
+        assert_eq!(
+            open_failing_after(H264_AAC_MP4, 5000, SourceError::TimedOut).err(),
+            Some(FfmpegError::Source(SourceError::TimedOut))
+        );
+    }
+
+    #[test]
+    fn interrupt_during_probe_returns_interrupted() {
+        crate::init().unwrap();
+        let (source, interrupt) = memory(H264_AAC_MP4);
+        interrupt.trigger();
+        assert_eq!(
+            Demuxer::open(source, interrupt).err(),
+            Some(FfmpegError::Interrupted)
+        );
+        assert_eq!(
+            open_failing_at(H264_AAC_MP4, 1000, SourceError::Interrupted).err(),
+            Some(FfmpegError::Interrupted)
+        );
+        assert_eq!(
+            open_failing_after(H264_AAC_MP4, 5000, SourceError::Interrupted).err(),
+            Some(FfmpegError::Interrupted)
+        );
+    }
+
+    #[test]
+    fn more_than_256_streams_is_an_error() {
+        // `open` calls `init()` first: the stream limit is noticed by the log callback it installs.
+        assert_eq!(
+            open(STREAMS_257_MKV).err(),
+            Some(FfmpegError::TooManyStreams)
+        );
+        assert!(open(H264_AAC_MP4).is_ok());
+    }
+
+    #[test]
+    fn a_custom_channel_order_is_kept() {
+        let demuxer = open(CHANNELS_FR_FL_MOV).unwrap();
+        assert_eq!(
+            audio(&demuxer.info().streams[0]),
+            &AudioInfo {
+                sample_rate: Some(8000),
+                channel_count: 2,
+                channel_positions: vec![P::FrontRight, P::FrontLeft],
+            }
+        );
+    }
+
+    #[test]
+    fn dsd_and_opus_are_found() {
+        let dsd = open(SQUARE_DSF).unwrap();
+        let stream = &dsd.info().streams[0];
+        assert_eq!(stream.codec, "dsd_lsbf_planar");
+        assert_eq!(audio(stream), &stereo(352_800));
+        let opus = open(OPUS_OGG).unwrap();
+        let stream = &opus.info().streams[0];
+        assert_eq!(stream.codec, "opus");
+        assert_eq!(
+            (audio(stream).sample_rate, audio(stream).channel_count),
+            (Some(48_000), 1)
+        );
+    }
+
+    #[test]
+    fn stream_parameters_point_into_each_stream() {
+        let demuxer = open(H264_AAC_MP4).unwrap();
+        let (parameters, time_base) = demuxer.stream_parameters(1).unwrap();
+        // SAFETY: `parameters` points into stream 1 of the demuxer, which is alive.
+        let sample_rate = unsafe { (*parameters).sample_rate };
+        assert_eq!(sample_rate, 48_000);
+        assert_eq!(
+            TimeBase::new(time_base.num, time_base.den),
+            demuxer.info().streams[1].time_base
+        );
+        assert!(demuxer.stream_parameters(0).is_some());
+        assert!(demuxer.stream_parameters(2).is_none());
+    }
+
+    #[test]
+    fn c_bytes_stop_at_the_nul_or_the_limit() {
+        // SAFETY: the literals are NUL-terminated.
+        unsafe {
+            assert_eq!(c_bytes(c"title".as_ptr(), 3), b"tit");
+            assert_eq!(c_bytes(c"title".as_ptr(), 100), b"title");
+            assert_eq!(c_bytes(c"".as_ptr(), 100), b"");
+        }
+    }
+
+    #[test]
+    fn a_demuxer_is_freed() {
+        let start = live::count();
+        let demuxer = open(H264_AAC_MP4).unwrap();
+        assert!(live::count() > start);
+        drop(demuxer);
+        assert_eq!(live::count(), start);
+        assert!(open(&[0_u8; 4096]).is_err());
+        assert_eq!(live::count(), start);
+        assert!(open(STREAMS_257_MKV).is_err());
+        assert_eq!(live::count(), start);
+        assert!(open_failing_after(H264_AAC_MP4, 5000, SourceError::TimedOut).is_err());
+        assert_eq!(live::count(), start);
+    }
+
+    #[test]
+    fn demuxer_is_send() {
+        /// `check` resolves only while `Demuxer` is not `Sync`: if it were, both impls would apply.
+        trait NotSync<A> {
+            fn check() {}
+        }
+        impl<T: ?Sized> NotSync<()> for T {}
+        impl<T: ?Sized + Sync> NotSync<u8> for T {}
+        <Demuxer as NotSync<_>>::check();
+        let demuxer = open(H264_AAC_MP4).unwrap();
+        let streams = std::thread::spawn(move || demuxer.info().streams.len())
+            .join()
+            .unwrap();
+        assert_eq!(streams, 2);
+    }
+}

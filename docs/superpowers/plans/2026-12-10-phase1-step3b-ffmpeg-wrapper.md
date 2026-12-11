@@ -428,7 +428,7 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
 `failure(code, io.take_error())`. `Drop`: `avformat_close_input`, then `Io`. FFmpeg's probe defaults stay (probesize
 5,000,000 bytes, `max_analyze_duration` 0).
 
-- [ ] **Tests:** `an_mp4_is_described` (h264 320×240 25/1 `Yuv420p` BT.709 Limited default "und"; aac 48,000 Hz FL FR; 2 s,
+- [x] **Tests:** `an_mp4_is_described` (h264 320×240 25/1 `Yuv420p` BT.709 Limited default "und"; aac 48,000 Hz FL FR; 2 s,
   start 0); `a_matroska_file_is_described` (five streams' tags, dispositions, chapters; video duration `None`; cover `Video`,
   `attached_pic`, raw RGB24; start −21 ms); `an_mpeg_ts_file_starts_late` (1.4 s < start < 1.5 s); `av1_and_flac_are_found`;
   `garbage_is_invalid_data` (4,096 zeros); `a_failing_source_reports_its_error` (`failing_at(1000, TimedOut)` →
@@ -436,7 +436,7 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
   `more_than_256_streams_is_an_error` (`streams-257.mkv` → `TooManyStreams`; the next open of the MP4 on the same thread
   succeeds); `a_custom_channel_order_is_kept` (MOV → FR FL); `dsd_and_opus_are_found` (DSF: "dsd_lsbf_planar", 352,800 Hz,
   FL FR; Opus: "opus", 48,000 Hz, 1 channel); `a_demuxer_is_freed` (after success and failure); `demuxer_is_send`.
-- [ ] **Implement**; drop the `ffi::io` and `probe` `expect`s. **Commit** `feat(ffmpeg): open a demuxer over RandomAccess`.
+- [x] **Implement**; drop the `ffi::io` and `probe` `expect`s. **Commit** `feat(ffmpeg): open a demuxer over RandomAccess`.
 
 ### Task 12: packets, active streams and seeking
 **Files:** Create `src/ffi/packet.rs`, `src/demux.rs` (pure). Modify `src/ffi/demux.rs`, README, overview, progress.md.

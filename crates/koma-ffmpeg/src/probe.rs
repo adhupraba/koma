@@ -14,6 +14,12 @@ use crate::time::{MICROSECONDS, media_duration, media_time};
 /// The most chapters a file may have (ADR-0026).
 pub(crate) const MAX_CHAPTERS: usize = 1000;
 
+/// How many of a file's `count` chapters the FFI layer copies: at most one past [`MAX_CHAPTERS`], enough for
+/// [`map_probe`] to see that there are too many without copying every chapter of a huge list.
+pub(crate) fn chapters_to_copy(count: usize) -> usize {
+    count.min(MAX_CHAPTERS + 1)
+}
+
 const VIDEO: i32 = sys::AVMediaType::AVMEDIA_TYPE_VIDEO as i32;
 const AUDIO: i32 = sys::AVMediaType::AVMEDIA_TYPE_AUDIO as i32;
 const SUBTITLE: i32 = sys::AVMediaType::AVMEDIA_TYPE_SUBTITLE as i32;
@@ -170,7 +176,6 @@ fn map_stream(index: usize, data: &StreamData) -> StreamInfo {
 ///
 /// # Errors
 /// [`FfmpegError::TooManyChapters`] when the file has more than [`MAX_CHAPTERS`] chapters.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
 pub(crate) fn map_probe(data: &ProbeData) -> Result<MediaInfo, FfmpegError> {
     if data.chapter_count.max(data.chapters.len()) > MAX_CHAPTERS {
         return Err(FfmpegError::TooManyChapters);
@@ -521,6 +526,14 @@ mod tests {
         probe.chapter_count = 0;
         probe.chapters = vec![chapter(0, "c"); 1001];
         assert_eq!(map_probe(&probe), Err(FfmpegError::TooManyChapters));
+    }
+
+    #[test]
+    fn one_chapter_past_the_limit_is_copied() {
+        assert_eq!(chapters_to_copy(0), 0);
+        assert_eq!(chapters_to_copy(2), 2);
+        assert_eq!(chapters_to_copy(1001), 1001);
+        assert_eq!(chapters_to_copy(usize::MAX), 1001);
     }
 
     #[test]

@@ -14,11 +14,16 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - `check_runtime()` — the run-time versions when they match the compiled ones.
 - `init()` — `check_runtime()`, then sets FFmpeg's log level to quiet and installs Koma's log callback; returns the
   versions. Idempotent.
+- `Demuxer` (`Send`, not `Sync`): `Demuxer::open(source: Box<dyn RandomAccess>, interrupt: Interrupt)` opens a file
+  through Koma's byte source and reads its stream information within FFmpeg's default probe limits (5,000,000 bytes,
+  FFmpeg's own analysis duration); `info()` returns the `MediaInfo` read then. Call `init()` first: only its log
+  callback notices more than 256 streams. Errors: `Source` or `Interrupted` when a read failed or was interrupted,
+  even if FFmpeg read on as if the file ended there; `TooManyStreams`, `TooManyChapters`, `InvalidData` for bytes
+  FFmpeg does not understand, `OutOfMemory` and `Ffmpeg { code }`.
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
   `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
   file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
-  channel count is 0 and an unknown pixel format is `Other` (see Internals). Nothing builds one yet (the demuxer,
-  Task 11, will).
+  channel count is 0 and an unknown pixel format is `Other` (see Internals). `Demuxer::info` returns one.
 - `FfmpegError` (non-exhaustive; `Clone`, `Copy`, `PartialEq`, `Eq`): `VersionMismatch`, `Source(SourceError)` (the
   byte source's own error), `Interrupted`, `InvalidData`, `UnsupportedCodec`, `TooManyStreams` (over 256, ADR-0026),
   `TooManyChapters` (over 1,000), `OutOfMemory`, and `Ffmpeg { code }` for any other code, whose message adds
@@ -28,28 +33,53 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - `error::{from_code, failure, check}` map FFmpeg return codes: `AVERROR_EXIT` → `Interrupted`, `AVERROR_INVALIDDATA`
   → `InvalidData`, `AVERROR_DECODER_NOT_FOUND` → `UnsupportedCodec`, `AVERROR(ENOMEM)` → `OutOfMemory`, else
   `Ffmpeg { code }`. `failure` prefers the error the byte source stored (a stored `Interrupted` → `Interrupted`, any
-  other → `Source`), because demuxers can turn a source failure into end of file or invalid data.
+  other → `Source`), because demuxers can turn a source failure into end of file or invalid data. `open_result`
+  decides what opening gives: `TooManyStreams` whenever the stream limit was hit, whatever FFmpeg returned; else
+  `failure` when the code is negative or the source stored an error, even after success, because
+  `avformat_find_stream_info` treats a failed read, and an interrupt once some stream has codec parameters, as the
+  end of the file and returns success (`libavformat/demux.c`, lines 2742 to 2746, 2833 to 2841 and 3131 to 3158,
+  FFmpeg 9.1, checked 2026-12-11); else `Ok`.
 - `guard::guarded(fallback, body)` runs `body` under `catch_unwind` and returns `fallback` on a panic;
   `guard::present` and `guard::non_null` turn a null pointer into an error (`non_null`: `OutOfMemory`).
 - `log::is_stream_limit(level, fmt)` (pure) and `ffi::log`: a thread-local flag, `watch_stream_limit()` clears it,
   `stream_limit_hit()` reads it, set by the log callback when `avformat_new_stream` logs "Number of streams exceeds
-  max_streams parameter" at error level (`libavformat/options.c`, FFmpeg 9.1). That message is the only reliable
-  sign of the limit: FFmpeg frees the context when `avformat_open_input` fails, and demuxers turn the refused stream
-  into `AVERROR(ENOMEM)`, which damaged files also cause, or drop it silently.
-- `io::IoState` (pure): the state behind the AVIO callbacks: a `Box<dyn RandomAccess>`, its `Interrupt`, the read
-  position and the error the source last reported. `read` returns the count, `AVERROR_EOF` for `Ok(0)`,
+  max_streams parameter" at error level (`libavformat/options.c`, FFmpeg 9.1), or when the Matroska demuxer logs
+  "Number of tracks exceeds max_streams": it checks the limit itself while reading the track entries, drops the
+  rest and opens the file with 256 streams (`libavformat/matroskadec.c`, lines 1342 to 1347, FFmpeg 9.1, checked
+  2026-12-11). These messages are the only reliable sign of the limit: FFmpeg frees the context when
+  `avformat_open_input` fails, and demuxers turn the refused stream into `AVERROR(ENOMEM)`, which damaged files also
+  cause, or drop it silently.
+- `io::IoState` (pure): the state behind the AVIO callbacks: a reader (a `Box<dyn RandomAccess>`, its `Interrupt`,
+  the read position and the error the source last reported) and a scratch buffer, kept in separate fields so a read
+  borrows both and a source that panics mid-read leaves the buffer in place. `read` returns the count, `AVERROR_EOF` for `Ok(0)`,
   `AVERROR_EXIT` when the interrupt is triggered or the source returns `Interrupted`, else `AVERROR(EIO)` (both
   errors stored for `take_error`); `seek` answers `AVSEEK_SIZE` with the size (`AVERROR(ENOSYS)` if unknown, position
   kept) and otherwise moves to `io::new_position` or returns `AVERROR(EINVAL)`. `read_buffered`, which the read
   callback calls, has the source read into a zeroed 64 KiB scratch buffer the state owns (allocated once) and copies
-  only the bytes read into FFmpeg's memory, taken as `MaybeUninit<u8>` because FFmpeg may never have written it. `new_position` ignores
+  only the bytes read into FFmpeg's memory, taken as `MaybeUninit<u8>` because FFmpeg may never have written it; its
+  result is a `NonZero<c_int>`, so a read callback that returns 0 cannot be written. `read` itself is kept for the
+  tests. `new_position` ignores
   `AVSEEK_FORCE`, handles `SEEK_SET`, `SEEK_CUR` and `SEEK_END`, and refuses targets below 0 or above `i64::MAX`.
 - `ffi::io::Io`: owns an `AVIOContext` (64 KiB `av_malloc` buffer, read-only, seekable) whose `read` and `seek`
   callbacks are shims around `IoState` under `guard::guarded` (fallback `AVERROR_EXTERNAL`). `as_ptr` gives the
   context to FFmpeg; `take_error` returns the stored source error once; `clear_error` drops it and resets the
   context's sticky `error` and `eof_reached` so reads can resume. Dropping it frees the buffer (FFmpeg may have
   replaced it, so `av_freep` on the context's field), the context, then the boxed state with its source and
-  interrupt. Only the tests use it until the demuxer arrives.
+  interrupt.
+- `ffi::demux`: a `Demuxer` holds a `Context` and the `MediaInfo`. The `Context`'s fields drop in order: the format
+  context (`avformat_close_input`; after a failed `avformat_open_input` FFmpeg has freed it and left null), the `Io`,
+  then the boxed `Interrupt` that the format context's interrupt callback reads (a shim under `guard::guarded`,
+  fallback 1, stop). Before opening, `configure` sets `pb`, `AVFMT_FLAG_CUSTOM_IO` (FFmpeg never closes Koma's AVIO
+  context), `max_streams` 256 and the interrupt callback; the probe limits keep FFmpeg's defaults. `open` clears the
+  stream-limit flag, runs `avformat_open_input`, then `avformat_find_stream_info` if that succeeded, and passes the
+  last code, the flag and `Io::take_error` to `open_result`. It then copies `ProbeData` out of the context:
+  `probe::chapters_to_copy` chapters (at most 1,001, so `map_probe` sees too many without copying a huge list) with
+  `chapter_count` from `nb_chapters`; every stream; tags with `av_dict_get` (first match, case-insensitive), at most
+  `text::TAG_BYTES` (1,028) bytes each; codec names from `avcodec_get_name`; the sample aspect ratio from
+  `av_guess_sample_aspect_ratio` (the stream's, else the codec's). The media type, colour codes and channel order are
+  read as raw integers, never as the bindings' Rust enums, and so are a custom layout's channel ids
+  (`formats::channels_to_read`, at most 64); the native mask is read only for a native order and the custom map only
+  for a custom one. `stream_parameters` (for the decoders) lends a stream's `AVCodecParameters` and time base.
 - `time::{media_time, media_duration}` turn FFmpeg ticks and a time base into `MediaTime` (`None` for `AV_NOPTS_VALUE`, no
   base or overflow); `text::bounded_text` gives lossy UTF-8 cut at a character boundary.
 - `formats`: value tables keyed by `ffmpeg-sys-next` discriminants. `pixel_format` maps the nine YUV formats (`LE` for
@@ -64,7 +94,8 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   positive. More than 1,000 chapters (`chapter_count`) is `TooManyChapters`; a chapter with an unusable start is
   dropped; a stream's `index` is its position; empty tags become `None`; language tags are cut at 32 bytes and titles
   at 1 KiB; non-positive sizes, rates and ratios become `None`; a negative channel count becomes 0.
-- `live::{opened, closed}`: owners of FFmpeg allocations call them when built and dropped; in tests they keep a
+- `live::{opened, closed}`: owners of FFmpeg allocations (and of the boxed `Interrupt` FFmpeg points to) call them
+  when built and dropped; in tests they keep a
   thread-local count (`live::count`) so each owner's test checks that nothing leaks; elsewhere they do nothing.
 - `test_media` (tests only): the clips of `tests/media/` through `include_bytes!`, `memory(bytes)` (a
   `MemoryRandomAccess` and its `Interrupt`), and the fakes `Unsized` (no size), `Panicking` (every call panics)
@@ -74,8 +105,8 @@ and checks at run time that the loaded libraries are the ones Koma was built for
 - The run-time major versions of libavutil, libavcodec and libavformat equal the compiled ones.
 - The build is LGPL only: the tests assert the licence string of the loaded libavcodec.
 - Every `unsafe` call has a `// SAFETY:` comment.
-- `init()` must run before media is opened: a demuxer can report `TooManyStreams` only once the log callback is
-  installed. The callback runs on the thread that logs (for the stream limit, the opening thread), drops every
+- `init()` must run before media is opened (`Demuxer::open` documents it and does not call it): a demuxer can report
+  `TooManyStreams` only once the log callback is installed. The callback runs on the thread that logs (for the stream limit, the opening thread), drops every
   message (FFmpeg's log is not forwarded yet) and runs its body under `guard::guarded`, so no panic unwinds into C
   (ADR-0031). FFmpeg 9.1 keeps the log level and callback in atomics, so repeating `init()` is harmless.
 - Every `extern "C"` callback is an `unsafe extern "C" fn` shim holding only `guard::guarded(fallback, ..)` around safe
@@ -83,7 +114,16 @@ and checks at run time that the loaded libraries are the ones Koma was built for
   on x86-64 Unix, `va_list` elsewhere.
 - Error messages carry no paths, titles or other user data (ADR-0028).
 - FFmpeg reads only through Koma's `RandomAccess` (the AVIO context); it never opens files or the network itself.
-- The format context drops before the AVIO context, which drops before the boxed `IoState` and its `Interrupt`.
+- The format context drops before the AVIO context, which drops before the boxed `IoState` and its `Interrupt`;
+  the boxed `Interrupt` the interrupt callback reads drops last.
+- `Demuxer` is `Send` (it owns everything its pointers reach, and FFmpeg ties none of it to a thread) and not `Sync`:
+  FFmpeg's contexts are not safe for concurrent use, and `Io::take_error` relies on no other thread calling into the
+  AVIO context.
+- Opening never succeeds after a source failure or an interrupt that reached a read: `avformat_find_stream_info`
+  hides both, so the stored error decides.
+- FFmpeg 9.1 adds an audio stream's codec delay (`skip_samples`, from Matroska's `CodecDelay`) to its start time
+  (`libavformat/demux.c`, lines 927 to 943, checked 2026-12-11): the MKV clip's AAC stream starts at 0 although its
+  first packet is at -21 ms, so the file's start time is 0.
 - The read callback never hands possibly uninitialised FFmpeg memory to safe code as `&mut [u8]`, and leaves FFmpeg's
   buffer untouched when it returns `AVERROR_EOF` or an error: FFmpeg keeps using what its buffer held, for example to
   seek back without reading again (`fill_buffer` in `libavformat/aviobuf.c`, FFmpeg 9.1, checked 2026-12-11), so
