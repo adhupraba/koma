@@ -28,15 +28,36 @@ pub(crate) const STREAMS_257_MKV: &[u8] = include_bytes!("../tests/media/streams
 /// More packets than a test reads from any clip (the largest, `hevc10-features.mkv`, holds 211), so a test that reads
 /// to the end of a file stops there and fails, instead of hanging, when the demuxer never reports the end.
 pub(crate) const MAX_PACKETS: usize = 1000;
+/// More frames than any clip decodes to, so a test that receives frames until the decoder gives something else stops
+/// there and fails, instead of hanging, when the decoder never does.
+pub(crate) const MAX_FRAMES: usize = 1000;
+
+/// More reads than a test makes of any clip, so a reader that never gets to the end (its position stuck, say) meets an
+/// error and the test fails instead of hanging.
+const MAX_READS: usize = 1000;
 
 /// The largest read [`FailingAfter`] serves.
 const FAILING_AFTER_MAX_READ: usize = 4096;
 
-/// A source over a copy of `bytes` and the interrupt that stops it.
+/// A source over a copy of `bytes` and the interrupt that stops it. Reads after the first [`MAX_READS`] fail.
 pub(crate) fn memory(bytes: &[u8]) -> (Box<dyn RandomAccess>, Interrupt) {
     let interrupt = Interrupt::new();
     let source = MemoryRandomAccess::new(bytes.to_vec(), interrupt.clone());
-    (Box::new(source), interrupt)
+    (Box::new(Bounded(source, MAX_READS)), interrupt)
+}
+
+/// A source that serves the given number of reads and fails every later one with `TimedOut`.
+struct Bounded(MemoryRandomAccess, usize);
+
+impl RandomAccess for Bounded {
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+        self.1 = self.1.checked_sub(1).ok_or(SourceError::TimedOut)?;
+        self.0.read_at(offset, buf)
+    }
+
+    fn size(&self) -> Option<u64> {
+        self.0.size()
+    }
 }
 
 /// A source that reads like [`memory`] but does not know its size.
@@ -130,6 +151,16 @@ mod tests {
         assert_eq!(source.size(), Some(66_694));
         interrupt.trigger();
         assert_eq!(source.read_at(0, &mut head), Err(SourceError::Interrupted));
+    }
+
+    #[test]
+    fn memory_serves_a_bounded_number_of_reads() {
+        let (mut source, _) = memory(b"abc");
+        let mut buf = [0_u8; 3];
+        for _ in 0..MAX_READS {
+            assert_eq!(source.read_at(0, &mut buf), Ok(3));
+        }
+        assert_eq!(source.read_at(0, &mut buf), Err(SourceError::TimedOut));
     }
 
     #[test]

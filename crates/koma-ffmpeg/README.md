@@ -233,7 +233,10 @@ seeking) and decoding.
   and `FailingAfter` (at most 4 KiB per read; reads at or past a limit fail). The demuxer tests add `FailingReads`
   (while a shared count is above zero, each read fails with `TimedOut` and lowers it). `MAX_PACKETS` (1,000, above
   the 211 packets of the largest clip) caps every test loop that reads a file to its end, so a demuxer that never
-  reports the end fails the test instead of hanging it.
+  reports the end fails the test instead of hanging it. `MAX_FRAMES` (1,000) caps the loops that receive frames in the
+  same way, and `memory` fails every read after the first 1,000, for a reader whose position never advances. A loop
+  that ends only when an `i32` overflows is not capped: one took 16 s on the development machine, inside the 20 s
+  timeout of cargo-mutants, and timed out on the Linux and macOS runners (2026-12-11).
 
 ## Invariants
 - The run-time major versions of libavutil, libavcodec and libavformat equal the compiled ones.
