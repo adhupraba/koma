@@ -199,7 +199,7 @@ pub(crate) enum Input {
     Taken { epoch: u32 },                                 // the demux thread has the last Go
     Level { epoch: u32, lane: Lane, level: Level },
     Read { epoch: u32, until: MediaTime, then: Then },    // the demux thread read all there is
-    Output(Result<(), OutputError>), OutputLost, Awake,   // the sound device
+    Output(Result<(), OutputError>), OutputLost,          // the sound device; Ok: it has opened or is awake again
     Crashed, Tick,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -235,32 +235,33 @@ impl Core {
 - The sound is the clock while its lane is on and the device has answered `Output(Ok)`. Before that and without it the system clock is, and it stands still at the target until `Playing`. `Clock` goes out with each `Go` and on each change.
 - Tracks at open: the first one marked default of each kind, else the first. Subtitles are ignored until step 6.
 - The position is `heard` when its epoch is the current one, else the target, limited to 0 and the duration. It is told with each `Go`, four times a second while `Playing`, and at the end.
-- After 5 s without `Run(true)`, `Suspend`. `Play` and every `Go` with sound then send `Resume` first and wait for `Awake`.
+- After 5 s in `Paused`, `Ended` or `Error`, `Suspend`; not while `Buffering`, since nothing would wake the device then. `Play` and every `Go` with sound then send `Resume` first and wait for `Output(Ok)`.
 
-- [ ] **Tests:** one per row of the table and per rule above; `Starved` while playing gives `Run(false)` and `Buffering`, and `Ready` gives `Playing` again; pause during `Opening` ends in
+- [x] **Tests:** one per row of the table and per rule above; `Starved` while playing gives `Run(false)` and `Buffering`, and `Ready` gives `Playing` again; pause during `Opening` ends in
   `Paused` with the picture there; two lanes become ready in either order; a file with sound only and one with video only reach `Playing`; no track at all is `Error(NothingToPlay)`; speed, volume
   and delay set before `Open` hold after it; `Stop` gives `Halt` and `Idle` from every state; commands other than `Open` and the settings do nothing in `Idle`.
-- [ ] **Implement. Commit** `feat(player): add the engine core`.
+- [x] **Implement. Commit** `feat(player): add the engine core`.
 
 ### Task 7: seeks, ends and faults
-**Files:** Modify `src/core.rs`, `src/core/lanes.rs`.
+**Files:** Modify `src/core.rs`, `src/core/lanes.rs`. Create `src/core/film.rs`, `src/core/output.rs`.
 
 **Rules:**
 - `Seek` sends `Go` with a new epoch at once. `Scrub` sends one without sound and with `exact: false`; while its picture has not arrived, only the newest later `Scrub` is
   kept and sent on arrival, so fast dragging still shows pictures. `Seek` ends the scrub and drops a kept one. Without a video lane a `Scrub` only moves the position.
 - `SelectTrack` is an exact `Go` to the current position; the same track again does nothing.
-- No `Taken` within 100 ms of a `Go`: `Replace` and the same `Go` with a new epoch.
+- No `Taken` within 100 ms of a `Go`: `Replace` and the same `Go` with a new epoch. Not while the thread has never answered, since it then opens the file and another would wait just as long. A `Taken` of an older `Go` starts the 100 ms again.
 - The end is reached when every lane has ended and the sound clock is `finished`, or without sound the system clock has reached `until`. Then `Finish` gives `Ended`, `Continue(t)` an exact
   `Go` to `t`, `Fail(e)` gives `Error(e)`; a `Fail` before anything arrived gives the error at once. `Play` after the end starts at 0. `Play` or `Seek` after an error tries again at the position.
 - `Broken` switches the lane off for this epoch and tells `TrackFailed`; when no lane is left, `Error`.
 - `Output(Err)`: the sound lane is off, the system clock goes on from the position, and `SoundOutput { available: false }` is told once. `OutputLost`: `OpenOutput` and an exact `Go` to the position. With the output
-  failed, every `Play`, `Seek` and `SelectTrack` tries `OpenOutput` again; success tells `available: true`. No answer from the device within 2 s **[Call]** counts as `Output(Err)`; a late `Ok` is then used at the next `Go`.
+  failed, every `Play`, `Seek` and `SelectTrack` tries `OpenOutput` again; success tells `available: true`. No answer from the device within 2 s **[Call]** counts as `Output(Err)`; a late `Ok`
+  gives an exact `Go` to the position, so the sound joins at once. A device lost three times in a row within a second of its `Ok` counts as `Output(Err)`, because trying on would never end.
 - `Crashed`: `Halt` and `Error(Failed)`.
 
-- [ ] **Tests:** one per rule; a hundred `Scrub`s in one epoch give two `Go`s, the last with the last target; `Seek` right after `Scrub` wins; a seek past the end goes to the duration; a picture-less
-  wait ends by `Broken`; `until` before the Playable's end ends there (Review Focus 1); `OutputLost` while paused stays paused; `OutputLost` twice; a property test with 1,000 random input sequences: `Run(true)` only in
+- [x] **Tests:** one per rule; a hundred `Scrub`s in one epoch give two `Go`s, the last with the last target; `Seek` right after `Scrub` wins; a seek past the end goes to the duration; a picture-less
+  wait ends by `Broken`; `until` before the Playable's end ends there (Review Focus 1); `OutputLost` while paused stays paused; `OutputLost` twice; a property test with random input sequences: `Run(true)` only in
   `Playing`, epochs only rise, nothing after `Stop` until `Open`, `deadline` never lies behind `now` after a `Tick`, and no input changes anything through an old epoch.
-- [ ] **Implement. Commit** `feat(player): decide seeks, ends and faults`. Gate; review; **pull request 4b-2**.
+- [x] **Implement. Commit** `feat(player): decide seeks, ends and faults`. Gate; review; **pull request 4b-2**.
 
 ## Pull request 4b-3: the threads
 

@@ -19,3 +19,4 @@ koma-ffmpeg = { path = "../koma-ffmpeg" }
 [dev-dependencies]
 # The in-memory RandomAccess fake for the tests.
 koma-core = { path = "../koma-core", features = ["fakes"] }
+proptest = "1.12.0"
