@@ -157,7 +157,7 @@ impl<D> PacketQueue<D> {
 }
 
 fn cost(packet: &Packet) -> usize {
-    packet.data().len() + OVERHEAD
+    packet.size().saturating_add(OVERHEAD)
 }
 
 #[cfg(test)]
@@ -186,15 +186,15 @@ mod tests {
         }))
     }
 
-    /// Reads the next packet of the file and pushes it; returns its data.
-    fn feed(queue: &PacketQueue<&'static str>, file: &mut Demuxer, time: i64) -> Vec<u8> {
+    /// Reads the next packet of the file and pushes it; returns its data and its size in memory.
+    fn feed(queue: &PacketQueue<&'static str>, file: &mut Demuxer, time: i64) -> (Vec<u8>, usize) {
         let mut packet = Packet::new().unwrap();
         assert!(file.read_packet(&mut packet).unwrap());
-        let data = packet.data().to_vec();
+        let (data, size) = (packet.data().to_vec(), packet.size());
         assert!(!data.is_empty());
         queue.push(&mut packet, ms(time)).unwrap();
         assert!(packet.data().is_empty());
-        data
+        (data, size)
     }
 
     #[test]
@@ -203,7 +203,7 @@ mod tests {
         queue.push_item(part("first"));
         let packets = [feed(&queue, &mut file, 0), feed(&queue, &mut file, 20)];
         queue.push_item(part("second"));
-        let last = feed(&queue, &mut file, 40);
+        let (last, _) = feed(&queue, &mut file, 40);
         queue.push_item(Item::Quiet { until: ms(60) });
         queue.push_item(Item::End { until: ms(80) });
 
@@ -219,8 +219,8 @@ mod tests {
             None => b"nothing".to_vec(),
         };
         assert_eq!(next(), b"first");
-        assert_eq!(next(), packets[0]);
-        assert_eq!(next(), packets[1]);
+        assert_eq!(next(), packets[0].0);
+        assert_eq!(next(), packets[1].0);
         assert_eq!(next(), b"second");
         assert_eq!(next(), last);
         assert_eq!(next(), b"quiet 60");
@@ -234,7 +234,7 @@ mod tests {
         let expect = |packets: &[usize], millis| {
             let load = Load {
                 packets: packets.len(),
-                bytes: packets.iter().map(|data| data + 512).sum(),
+                bytes: packets.iter().map(|size| size + 512).sum(),
                 length: Duration::from_millis(millis),
             };
             assert_eq!(queue.load(), load);
@@ -245,7 +245,7 @@ mod tests {
         let mut sizes = Vec::new();
         // The last time steps back, as at a fault in the file.
         for (time, length) in [(1_000, 0), (1_040, 40), (1_100, 100), (500, 0)] {
-            sizes.push(feed(&queue, &mut file, time).len());
+            sizes.push(feed(&queue, &mut file, time).1);
             expect(&sizes, length);
         }
         let mut packet = Packet::new().unwrap();
@@ -253,7 +253,7 @@ mod tests {
         expect(&sizes, 0);
         queue.pop(&mut packet);
         expect(&sizes[1..], 0);
-        sizes.push(feed(&queue, &mut file, 1_240).len());
+        sizes.push(feed(&queue, &mut file, 1_240).1);
         expect(&sizes[1..], 200);
         while queue.pop(&mut packet).is_some() {}
         expect(&[], 0);

@@ -8,7 +8,7 @@ use koma_audio::Position;
 use koma_core::MediaTime;
 use koma_ffmpeg::{FfmpegError, VideoFrame};
 
-use crate::worker::{Wake, lock};
+use crate::worker::{Wake, lock, try_lock};
 
 /// How many pictures wait at most.
 pub(crate) const ROOM: usize = 6;
@@ -24,6 +24,8 @@ pub(crate) struct Shown {
     pub(crate) media: MediaTime,
     /// Whether the last [`FrameQueue::take`] brought it.
     pub(crate) fresh: bool,
+    /// Whether the last [`FrameQueue::take`] found the queue in use. There may be a newer picture, so ask again soon, also while paused.
+    pub(crate) busy: bool,
 }
 
 /// Pictures of one epoch, in the order of their times. The video thread fills it, and the thread that shows them never waits for it. The
@@ -54,7 +56,8 @@ impl FrameQueue {
         lock(&self.state).producer = producer;
     }
 
-    /// Drops what waits and begins `epoch`.
+    /// Drops what waits and begins `epoch`. Only the video thread calls it: a picture says nothing about its epoch, so one pushed afterwards
+    /// counts as of this one.
     pub(crate) fn restart(&self, epoch: u32) {
         let mut state = lock(&self.state);
         let next = State {
@@ -96,10 +99,10 @@ impl FrameQueue {
         if heard.epoch != state.epoch {
             return None;
         }
-        let due = |picture: &&(VideoFrame, MediaTime)| picture.1 <= heard.media;
-        let over = state.waiting.iter().skip(1).take_while(due).count();
-        state.skip(over);
-        state.waiting.get(1).map(|picture| picture.1)
+        let due = |picture: &(VideoFrame, MediaTime)| picture.1 <= heard.media;
+        let last_due = state.waiting.iter().rposition(due);
+        state.skip(last_due.unwrap_or(0));
+        state.waiting.iter().skip(1).map(|picture| picture.1).min()
     }
 
     /// How many pictures wait.
@@ -111,7 +114,9 @@ impl FrameQueue {
     /// thread holds the lock, the picture stays.
     pub(crate) fn take(&self, shown: &mut Shown, clock: Option<Position>) -> u64 {
         shown.fresh = false;
-        let Ok(mut state) = self.state.try_lock() else {
+        let state = try_lock(&self.state);
+        shown.busy = state.is_none();
+        let Some(mut state) = state else {
             return 0;
         };
         let epoch = shown.frame.as_ref().map(|_| shown.epoch);
@@ -141,20 +146,19 @@ impl State {
 }
 
 /// How many of the pictures `waiting` to take; the last of them is the one to show. They belong to `epoch`, and the picture on the screen to
-/// the epoch `shown`. The first picture of an epoch shows at once, and the next ones wait until the clock has reached that epoch.
+/// the epoch `shown`. The first picture of an epoch shows at once, and the next ones wait until the clock has reached that epoch. A picture with
+/// a wrong time, far ahead, holds up none of those behind it.
 fn choose(
     epoch: u32,
-    waiting: impl ExactSizeIterator<Item = MediaTime>,
+    mut waiting: impl ExactSizeIterator<Item = MediaTime> + DoubleEndedIterator,
     shown: Option<u32>,
     clock: Option<Position>,
 ) -> usize {
     let first = usize::from(shown != Some(epoch)).min(waiting.len());
-    let due = clock
+    let last_due = clock
         .filter(|clock| clock.epoch == epoch)
-        .map_or(0, |clock| {
-            waiting.take_while(|media| *media <= clock.media).count()
-        });
-    due.max(first)
+        .and_then(|clock| waiting.rposition(|media| media <= clock.media));
+    last_due.map_or(first, |last| last + 1)
 }
 
 #[cfg(test)]
@@ -279,9 +283,12 @@ mod tests {
         push(&queue, &[0, 40]);
         assert_eq!(take(&queue, &mut shown, Some(at(0, 0))), (0, true, 0));
         let held = lock(&queue.state);
+        assert!(!shown.busy);
         assert_eq!(take(&queue, &mut shown, Some(at(0, 40))), (0, false, 0));
+        assert!(shown.busy);
         drop(held);
         assert_eq!(take(&queue, &mut shown, Some(at(0, 40))), (40, true, 0));
+        assert!(!shown.busy);
     }
 
     #[test]
@@ -322,6 +329,25 @@ mod tests {
         assert!(was_woken());
         take(&queue, &mut shown, Some(at(1, 39)));
         assert!(was_left_alone());
+    }
+
+    #[test]
+    fn a_wrong_time_holds_up_no_picture() {
+        let hour = 3_600_000;
+        // One and two pictures stamped an hour ahead, as in a damaged recording.
+        for times in [&[0, hour, 40, 80][..], &[0, hour, hour, 40, 80]] {
+            let (queue, mut shown) = (FrameQueue::new(), Shown::default());
+            push(&queue, times);
+            assert_eq!(take(&queue, &mut shown, Some(at(0, 0))), (0, true, 0));
+            let wrong = times.len() as u64 - 3;
+            assert_eq!(take(&queue, &mut shown, Some(at(0, 40))), (40, true, wrong));
+
+            let queue = FrameQueue::new();
+            push(&queue, times);
+            assert_eq!(queue.trim(at(0, 0)), Some(ms(40)));
+            assert_eq!(queue.trim(at(0, 40)), Some(ms(80)));
+            assert_eq!(queue.len(), 2);
+        }
     }
 
     #[test]

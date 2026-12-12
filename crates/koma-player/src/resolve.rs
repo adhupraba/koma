@@ -22,8 +22,13 @@ pub fn playable(parts: &[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>
             first(info),
             plus(first(info), length(info).unwrap_or(UNKNOWN_LENGTH)),
         );
-        for chapter in &info.chapters {
-            // Pictures often start a little after zero, and the first chapter starts at zero.
+        // Files may list them in any order and twice.
+        let mut listed: Vec<_> = info.chapters.iter().collect();
+        listed.sort_by_key(|chapter| chapter.start);
+        listed.dedup_by_key(|chapter| chapter.start);
+        // Pictures often start a little after zero, and the first chapter starts at zero. Of several before the start, the last one is playing there.
+        let begun = listed.partition_point(|chapter| chapter.start <= start);
+        for chapter in listed.into_iter().skip(begun.saturating_sub(1)) {
             let at = chapter.start.max(start);
             if at < end {
                 chapters.push(Chapter {
@@ -39,9 +44,6 @@ pub fn playable(parts: &[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>
             end,
         });
     }
-    // Files may list them in any order and twice.
-    chapters.sort_by_key(|chapter| chapter.start);
-    chapters.dedup_by_key(|chapter| chapter.start);
     Playable::new(segments, chapters, tracks(parts))
 }
 
@@ -338,6 +340,12 @@ mod tests {
     fn a_chapter_before_the_first_picture_starts_with_it() {
         let info = with_chapters(1_000, 5_000, &[0, 2_000]);
         assert_eq!(chapters(&one(info)), [(0, "0"), (1_000, "2000")]);
+    }
+
+    #[test]
+    fn of_the_chapters_before_the_start_the_last_one_counts() {
+        let info = with_chapters(600_000, 900_000, &[300_000, 590_000, 0, 900_000]);
+        assert_eq!(chapters(&one(info)), [(0, "590000"), (300_000, "900000")]);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use koma_audio::{ClockReader, Position};
 use koma_core::{MediaTime, Speed};
 
-use crate::worker::lock;
+use crate::worker::{lock, try_lock};
 
 /// The clock without sound. Instants are nanoseconds of the player's clock.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,7 +106,7 @@ impl LocalClock {
 
     /// The position at the instant `at`; `None` before the sound has started.
     pub(crate) fn position(&mut self, at: i64) -> Option<Position> {
-        if let Ok(current) = self.shared.current.try_lock()
+        if let Some(current) = try_lock(&self.shared.current)
             && current.0 != self.number
         {
             (self.number, self.clock) = current.clone();
