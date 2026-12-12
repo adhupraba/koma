@@ -190,7 +190,8 @@ mod tests {
 
     #[test]
     fn a_reader_gives_up_on_a_writer_that_stopped_half_way() {
-        let published = Published::new([1]);
+        // Coverage counts each `N` on its own, so this is the one of `Run`: the race below only retries by chance.
+        let published = Published::new([1; 4]);
         published.version.store(1, Ordering::Relaxed);
         assert_eq!(published.load(), None);
     }
