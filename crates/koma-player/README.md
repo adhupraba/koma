@@ -14,10 +14,13 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `PacketQueue` carries packets, the decoder of each part and the end of the data from the demux thread to one decoder thread. `FrameQueue` carries at most
   6 pictures of one epoch to the thread that shows them. Both swap packets and frames with spare ones, so nothing is allocated once enough are in use.
 - `frames::choose` picks the picture: the last one that is due, and the first one of an epoch at once, also while paused.
+- `SharedClock` holds the clock that counts: the sound's (`koma-audio`'s `ClockReader`), or a `SystemClock` without sound. Each thread reads its own copy, a
+  `LocalClock`, which looks for a newer one by trying the lock.
 - `Wake` lets one thread wake another that has parked.
 
 ## Invariants
-- The thread that shows pictures never waits: `FrameQueue::take` only tries the lock, and the picture stays when the video thread holds it. Locks guard
+- The thread that shows pictures never waits: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock stays when
+  another thread holds it. Locks guard
   moves of a few pointers.
 - With a hidden window nobody takes pictures. The video thread then drops those that are over with `FrameQueue::trim`, so the sound goes on.
 - A spare packet holds no data, so a queue's memory is what its `Load` says. Frames may hold their last picture, at most 9 in all; a seek lets go of them.

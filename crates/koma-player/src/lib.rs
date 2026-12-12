@@ -4,6 +4,8 @@
 
 // The threads, which join these to the outside, follow in the next changes.
 #[cfg_attr(not(test), expect(dead_code))]
+mod clock;
+#[cfg_attr(not(test), expect(dead_code))]
 mod frames;
 #[cfg_attr(not(test), expect(dead_code))]
 mod packets;

@@ -179,9 +179,9 @@ pub(crate) struct LocalClock;       // new(Arc<SharedClock>), position(&mut self
 ```
 `LocalClock` looks for a new version with `try_lock` and otherwise uses its own copy, so the UI thread never waits.
 
-- [ ] **Tests:** stands still until `run`; 1 s later at 1.5× it is 1.5 s further; a change of speed and a pause keep the position; a second `run(true)` changes nothing; an instant before
+- [x] **Tests:** stands still until `run`; 1 s later at 1.5× it is 1.5 s further; a change of speed and a pause keep the position; a second `run(true)` changes nothing; an instant before
   the start gives the start; `i64::MAX` does not overflow; a `LocalClock` follows `set`, and gives the old clock while the lock is held.
-- [ ] **Implement.** README, progress, glossary (lane, part). Gate; review; **pull request 4b-1**.
+- [x] **Implement.** README, progress, glossary (part; lane comes with Task 6). Gate; review; **pull request 4b-1**.
 
 ## Pull request 4b-2: the core
 
