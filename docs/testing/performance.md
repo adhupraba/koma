@@ -36,3 +36,21 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 - **CPU-only benchmarks** (parser, scheduler, database queries) run in a scheduled CI job against the stored
   baseline; a regression of more than 15 % **[Call]** fails that job, not the commit gate, because shared runners
   are noisy. GitHub-hosted runners have no GPU, so GPU budgets are measured only on the hardware matrix.
+
+## Results
+### Engine without a window, software decoding (2026-12-13)
+`cargo run --release -p koma-player --example play` on the Linux development laptop (AMD Ryzen 7 7840HS, mains power), with a virtual sound device.
+The film is a public 4K HEVC 10-bit sample of 30 s at 120 Mb/s, without sound, whose keyframes lie 7 to 8 s apart. The times end when the picture is
+ready for the display, not when it is presented.
+
+| What | 4K sample | Budget | H.264 320×240 clip with AAC |
+|---|---|---|---|
+| Open to the first picture | 285 to 320 ms | 500 ms | 9 to 10 ms |
+| Keyframe seek (a drag), median and longest of 10 | 250 to 279 ms, 363 ms | **150 ms: missed** | not measured |
+| Exact seek, median and longest of 10 | 1.4 to 1.6 s, 2.9 s | **500 ms: missed** | 3 to 4 ms, 4 ms |
+| Waits for data at 0.25×, 1× and 2× | none | none | none |
+| Pictures skipped in the 4K runs | 0 to 4 in 102 to 734 | none | 0 |
+
+An exact seek decodes every picture since the keyframe, here up to 250, and software decodes about 90 of them in a second. FFmpeg's own command-line tool
+was no faster on the same stretch, so the limit is the decoder and not the engine. Measure both seeks again with hardware decoding (phase 1 step 5).
+Battery power has not been measured yet.

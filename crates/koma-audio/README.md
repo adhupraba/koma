@@ -49,7 +49,8 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - `Tempo` joins blocks of 15 ms where the waveforms match, within ±12 ms of the place the speed asks for. `position` gives that place, so it
   moves steadily. Going back to normal speed continues the waveform and moves the position by at most one block and the search range.
 - The callback never waits, locks or allocates. A panic in it becomes silence for good, and `Controls::has_failed` reports it.
-- Every start, stop, cut and change of volume fades over 5 ms.
+- Every start, stop, cut and change of volume fades over 5 ms. A volume set while nothing is heard counts from the first frame on, without a fade;
+  otherwise a muted film would begin with a moment of sound.
 - Shared numbers that belong together go through `Published`, atomics behind a version. Only one thread may store into each.
 - The clock counts device frames, which never go back. It only steps back where a marker says so, and after a flush it shows the new
   place at once, while the device still gives out the last of the old sound.
@@ -73,3 +74,5 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 `cargo test -p koma-audio`. No sound device is needed; `cpal_output.rs` is the one file without tests
 ([coverage exclusions](../../docs/testing/coverage-exclusions.md)). The tempo tests run at 8 kHz to stay short,
 because the mutation gate repeats them for every mutant ([testing strategy](../../docs/testing/strategy.md)).
+
+The feature `fakes` gives other crates `Renderer::fail`, with which their tests make a sound device fail. Only dev-dependencies turn it on.

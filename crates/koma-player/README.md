@@ -76,6 +76,11 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   the same time the first listed counts.
 - No time a file claims can overflow: sums stop at the last `MediaTime`, and `Playable::new` refuses what is then too long or empty.
 
+## Trying it by hand
+`cargo run --release -p koma-player --example play -- <file> [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...` plays a file without a window on
+the system's sound device and prints the states, how long opening, seeking and dragging took, and how often playback waited. Results:
+[performance](../../docs/testing/performance.md#results).
+
 ## Testing
 `cargo test -p koma-player`, with the library path from `cargo xtask ffmpeg env`. The clips are those of `koma-ffmpeg`
 ([sample media](../../docs/testing/sample-media.md)). The tests of `player` run all workers on one thread with a time of their own, so they say the same on a

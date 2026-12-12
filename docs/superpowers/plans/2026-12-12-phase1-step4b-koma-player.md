@@ -375,6 +375,7 @@ pub struct Picture<'a> { pub frame: Option<&'a VideoFrame>, pub fresh: bool, pub
 **Produces:** `cargo run --release -p koma-player --example play -- <file> [--speed N] [--seek SECONDS]...` plays a file without a window, asks for a picture every 1/60 s, and prints states, the time from each seek to its first picture, skipped pictures,
 underruns and the largest distance between the picture's time and the clock. It prints no path.
 
-- [ ] By hand on a virtual output: the 4K 120 Mb/s sample and the clips at 0.25×, 1× and 2×, ten seeks each, on battery and on mains. Record the figures with date and machine in the README.
+- [x] By hand on a virtual output: the 4K 120 Mb/s sample and the clips at 0.25×, 1× and 2×, ten seeks each, on mains. Figures in `docs/testing/performance.md` (2026-12-13).
+- [ ] The same on battery, with the owner.
 - [ ] By hand with the owner's consent on real speakers: speech and music at 0.25× to 2× (V-87), and the tone example.
 - [ ] Gate; review; **pull request 4b-5**. Step 4 is done in `docs/roadmap.md`.
