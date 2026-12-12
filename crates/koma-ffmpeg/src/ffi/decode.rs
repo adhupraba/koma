@@ -340,7 +340,9 @@ mod tests {
     use koma_core::MediaTime;
 
     use super::*;
-    use crate::test_media::{AV1_FLAC_MKV, H264_AAC_MP4, HEVC10_FEATURES_MKV, MAX_PACKETS, memory};
+    use crate::test_media::{
+        AV1_FLAC_MKV, H264_AAC_MP4, HEVC10_FEATURES_MKV, MAX_FRAMES, MAX_PACKETS, memory,
+    };
 
     /// Opens `bytes` after `init()` with only stream `stream` active.
     fn open_demuxer(bytes: &[u8], stream: usize) -> Demuxer {
@@ -382,8 +384,8 @@ mod tests {
         errors: usize,
     }
 
-    /// Receives frames until the decoder gives something else (at most 1,000, so a decoder that never stops fails
-    /// the test instead of hanging it); an error counts and ends the round like `NeedsInput`.
+    /// Receives frames until the decoder gives something else (at most [`MAX_FRAMES`]); an error counts and ends the
+    /// round like `NeedsInput`.
     fn receive(
         decoder: &mut VideoDecoder,
         frame: &mut VideoFrame,
@@ -398,7 +400,7 @@ mod tests {
             }
             outcome
         })
-        .take(1000)
+        .take(MAX_FRAMES)
         .find(|outcome| *outcome != ReceiveOutcome::Frame)
         .unwrap()
     }
@@ -583,14 +585,16 @@ mod tests {
         let mut frames = 0;
         while frames < 5 && demuxer.read_packet(&mut packet).unwrap() {
             assert_eq!(decoder.send_packet(&packet), Ok(SendOutcome::Accepted));
-            while decoder.receive_frame(&mut frame) == Ok(ReceiveOutcome::Frame) {
-                frames += 1;
-            }
+            frames += iter::repeat_with(|| decoder.receive_frame(&mut frame))
+                .take(MAX_FRAMES)
+                .take_while(|outcome| *outcome == Ok(ReceiveOutcome::Frame))
+                .count();
         }
         assert!(frames >= 5);
         decoder.send_end_of_stream().unwrap();
         assert_eq!(
             iter::repeat_with(|| decoder.receive_frame(&mut frame))
+                .take(MAX_FRAMES)
                 .find(|outcome| *outcome != Ok(ReceiveOutcome::Frame)),
             Some(Ok(ReceiveOutcome::EndOfStream))
         );
