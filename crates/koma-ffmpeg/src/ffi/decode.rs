@@ -407,7 +407,8 @@ mod tests {
 
     /// Reads and decodes until at least `limit` frames were received or the file ended; frames are received only when
     /// the decoder is full (so `Full` is met) and at the end. A packet the decoder refuses counts as an error and is
-    /// dropped; a read error ends the file. Fails after [`MAX_PACKETS`] packets without the end.
+    /// dropped; a read error ends the file. Fails after [`MAX_PACKETS`] packets without the end, or when the decoder stays
+    /// full for [`MAX_FRAMES`] tries.
     fn decode(demuxer: &mut Demuxer, decoder: &mut VideoDecoder, limit: usize) -> Decoded {
         let mut packet = Packet::new().unwrap();
         let mut frame = VideoFrame::new().unwrap();
@@ -427,7 +428,10 @@ mod tests {
                 );
                 break;
             }
+            let mut tries = 0;
             loop {
+                tries += 1;
+                assert!(tries <= MAX_FRAMES, "packet refused {MAX_FRAMES} times");
                 let result = decoder.send_packet(&packet);
                 out.errors += usize::from(result.is_err());
                 if result.unwrap_or(SendOutcome::Accepted) == SendOutcome::Accepted {
