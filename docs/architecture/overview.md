@@ -26,7 +26,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-artwork | fetch/decode/resize/cache, BlurHash, colours | no |
 | koma-net | HTTP, TLS, rate limits, retries, cache, offline mode | no |
 | koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath`; a call hanging inside the OS cannot be interrupted ([README](../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
-| koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts | no |
+| koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts; in work since step 4b: the Playable of a film's files ([README](../../crates/koma-player/README.md)) | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
 | koma-render | wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
 | koma-audio | output, DSP, passthrough; since step 4a: channel layouts, mixing, resampling, speed at unchanged pitch, limiter, audio clock, sound device on Linux ([README](../../crates/koma-audio/README.md)) | **yes** (passthrough module) |

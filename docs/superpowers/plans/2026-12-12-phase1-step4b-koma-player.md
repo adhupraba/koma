@@ -114,11 +114,11 @@ pub trait Stream: Send { fn play(&self) -> Result<(), OutputError>; fn suspend(&
 **Produces:** `pub fn playable(parts: &[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>`; `pub(crate) fn runs_to_end(info: &MediaInfo, end: MediaTime) -> bool`,
 true when `end` is at or after the end the file claims, or the file claims none.
 
-- [ ] **Tests:** a segment runs from the container's start time (negative counts as 0) for its duration; without one, for the longest stream's duration; without any, for 24 h
+- [x] **Tests:** a segment runs from the container's start time (negative counts as 0) for its duration; without one, for the longest stream's duration; without any, for 24 h
   **[Call]** (the demux thread ends at the real end); attached pictures and `Other` streams give no track; ids count from 0 in stream order; in later parts the
-  n-th track of a kind matches the n-th of the first part, else `None`; chapters move into Playable time, and those outside or not increasing are left
+  n-th track of a kind matches the n-th of the first part, else `None`; chapters move into Playable time, sorted; one before the start moves to it, and those past the end or at the same time as another are left
   out; no parts is `NoSegments`; the MP4, TS and MKV clips give the expected tracks; `runs_to_end` at, before and after the claimed end.
-- [ ] **Implement. Commit** `feat(player): build a playable from files`.
+- [x] **Implement. Commit** `feat(player): build a playable from files`.
 
 ### Task 4: the queues
 **Files:** Create `src/packets.rs`, `src/frames.rs`, `src/worker.rs` (only `Wake`).

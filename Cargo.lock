@@ -658,6 +658,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "koma-player"
+version = "0.1.0"
+dependencies = [
+ "koma-core",
+ "koma-ffmpeg",
+]
+
+[[package]]
 name = "koma-sources"
 version = "0.1.0"
 dependencies = [
