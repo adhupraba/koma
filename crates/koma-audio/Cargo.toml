@@ -1,0 +1,17 @@
+[package]
+name = "koma-audio"
+description = "Koma's sound output: mixing, resampling, speed, volume and the audio device"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+koma-core = { path = "../koma-core" }
+rubato = "5.1.1"
+thiserror = "2.0.21"

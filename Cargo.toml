@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "crates/koma-app", "crates/koma-core", "crates/koma-ffmpeg", "crates/koma-sources"]
+members = ["xtask", "crates/koma-app", "crates/koma-audio", "crates/koma-core", "crates/koma-ffmpeg", "crates/koma-sources"]
 # Throwaway spikes stay outside the workspace and the gates (ADR-0022); the fuzz targets build on a nightly
 # toolchain in a workspace of their own (docs/testing/strategy.md).
 exclude = ["spikes", "fuzz"]
@@ -31,3 +31,13 @@ print_stderr = "deny"
 # (Cargo 1.95.0, checked 2026-12-12); with a fixed value they share one build.
 [profile.dev.build-override]
 debug = false
+
+# The sound processing runs sample by sample, which is slow without optimisation, and the gate repeats its tests for every
+# mutant. Optimised code also gets link-time optimisation within its crate unless that is off, and then a small change
+# often rebuilds the whole crate. For 104 mutants, builds and tests took 132 s and 13 s with it, and 37 s and 16 s without
+# (Linux, 2026-12-12). Overflow checks stay on.
+[profile.dev]
+lto = "off"
+
+[profile.dev.package.koma-audio]
+opt-level = 1

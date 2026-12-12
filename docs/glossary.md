@@ -20,6 +20,8 @@
 | RandomAccess | Koma's blocking, seekable byte-stream trait that FFmpeg reads through (`koma-core`) |
 | Interrupt | The flag that stops a stream's blocking reads on stop, seek and close; FFmpeg's interrupt callback reads it too ([ADR-0031](adr/0031-concurrency-and-lifecycle.md)) |
 | MediaTime | Koma's time on a media timeline, in nanoseconds; converted from container time bases with FFmpeg's rounding (`koma-core`) |
+| Speed | The playback speed in thousandths of normal, 250 to 2,000; the pitch does not change (`koma-audio`) |
+| WSOLA | Waveform-similarity overlap-add: changes the speed of sound by joining blocks where their waveforms match, so the pitch stays ([ADR-0040](adr/0040-pcm-audio-pipeline.md)) |
 | VPath | A file inside a source: the source's id and a `/`-separated relative path that cannot climb out of it by `..` or `\`; each source joins the components safely for its own system (`koma-core`) |
 | Row (shelf) | Horizontal list on Home and detail pages (Continue watching, Recently added…) |
 | Marquee | Koma's visual design: a cinema house at showtime ([ADR-0024](adr/0024-marquee-visual-design.md)) |

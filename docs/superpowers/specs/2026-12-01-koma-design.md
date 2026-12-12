@@ -291,7 +291,7 @@ Summary of [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md) and the hand-
 Source RandomAccess ─► Demux thread (libavformat via custom AVIOContext)
    ├─► video packet queue (bounded by bytes + duration)
    │      └─► Video decode thread (HW first, SW fallback) ─► GPU frame queue (3–8 frames)
-   ├─► audio packet queue ─► Audio decode ─► resample/downmix/boost/delay ─► SPSC ring ─► output callback
+   ├─► audio packet queue ─► Audio decode ─► downmix/resample/speed ─► SPSC ring ─► output callback (volume/boost/limiter, ADR-0040)
    └─► subtitle packet queue ─► Subtitle decode ─► timed cue store
 UI thread, before each frame while playing: frame scheduler picks frame by master clock
    ─► koma-render draws video + subs + ambient light into the video texture

@@ -29,7 +29,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
 | koma-render | wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
-| koma-audio | output, DSP, passthrough | **yes** (passthrough module) |
+| koma-audio | output, DSP, passthrough; since step 4a: channel layouts, mixing, resampling, speed at unchanged pitch ([README](../../crates/koma-audio/README.md)) | **yes** (passthrough module) |
 | koma-subs | parsers, renderer, libass bridge, sidecar matching | **yes** (libass module) |
 | koma-platform | OS integrations: credentials, media keys, window chrome, reduced-motion preference (video-layer surfaces if phase 2 adopts them) | **yes** |
 | xtask | dev automation and gates | no |

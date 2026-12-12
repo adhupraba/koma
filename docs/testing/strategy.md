@@ -39,7 +39,7 @@ files first; a diff without Rust files skips it; a run over 10 minutes fails, me
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 
-Three settings keep the mutation gate inside its budget on the slower runners (measured 2026-12-12):
+Four settings keep the mutation gate inside its budget on the slower runners (measured 2026-12-12):
 - `CARGO_INCREMENTAL=1` in `ci.yml` and `scheduled.yml`: `rust-cache` turns incremental builds off, which made the
   gate take 53 s instead of 29 s for 52 mutants of `koma-ffmpeg` (Linux, three cores).
 - `CARGO_TARGET_DIR` in `ci.yml`: cargo-mutants builds in a temporary copy of the tree; with the checkout's `target/`
@@ -50,6 +50,9 @@ Three settings keep the mutation gate inside its budget on the slower runners (m
   test after the mutation gate.
 - `[profile.dev.build-override] debug = false` in the root `Cargo.toml`: `--workspace` and `--package` builds share
   one build of bindgen and the FFmpeg bindings.
+- `opt-level = 1` for `koma-audio` with `lto = "off"` in the dev profile, also in the root `Cargo.toml`: its sample loops are slow
+  unoptimised, and with link-time optimisation a small change rebuilds the whole crate. For 236 mutants the macOS gate
+  took 774 s before, 802 s with the first setting alone, and 424 s with both. Overflow checks and debug assertions stay on.
 
 ## 3. Test layers
 | Layer | Where | Counts toward unit coverage | When |
