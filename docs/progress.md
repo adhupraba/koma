@@ -16,7 +16,7 @@ Last updated: 2026-12-13
 - CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 600 s budget, so a pull request may hold about twice as many mutants.
 
 ## Next action
-Phase 1 step 4b: [plan 4b](superpowers/plans/2026-12-12-phase1-step4b-koma-player.md) (`koma-player`, approved by the owner on 2026-12-12), from the fixes for damaged files that the review of pull request #31 asked for. Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 4b: [plan 4b](superpowers/plans/2026-12-12-phase1-step4b-koma-player.md) (`koma-player`, approved by the owner on 2026-12-12), from Task 10: the sound thread. Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
