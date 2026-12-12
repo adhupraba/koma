@@ -22,8 +22,8 @@ and "Changes made with plan 4b"; ADR-0012, 0031, 0040.
 - Locks guard only moves of a few pointers. No lock is held while decoding, reading, or calling out.
 - 100 % lines and regions, no missed and no timed-out mutants; no sleeps and no sound device in tests. Tests bound every loop and every
   wait (`recv_timeout`, 5 s).
-- Commits per AGENTS.md §6. Three pull requests because of the macOS mutation budget (about 150 to 200 mutants each): 4b-1 is Tasks 1 to 5, 4b-2
-  is Tasks 6 and 7, 4b-3 is Tasks 8 to 12. Each ends with `cargo xtask ci --base origin/main`, a whole-branch review and its record on the pull request.
+- Commits per AGENTS.md §6. Four pull requests because of the macOS mutation budget (about 150 to 200 mutants each): 4b-1 is Tasks 1 to 5, 4b-2
+  is Tasks 6 and 7, 4b-3 is Tasks 8 and 9, and 4b-4 is Tasks 10 to 12 (split on 2026-12-13, because Task 8 alone has 154 mutants). Each ends with `cargo xtask ci --base origin/main`, a whole-branch review and its record on the pull request.
 
 ## Review Focus
 1. **The length in the file is wrong.** A cut-off download ends where its data ends, not after hours of silence; a file that runs longer than
@@ -266,7 +266,7 @@ impl Core {
   `Playing`, epochs only rise, nothing after `Stop` until `Open`, `deadline` never lies behind `now` after a `Tick`, and no input changes anything through an old epoch.
 - [x] **Implement. Commit** `feat(player): decide seeks, ends and faults`. Gate; review; **pull request 4b-2**.
 
-## Pull request 4b-3: the threads
+## Pull requests 4b-3 and 4b-4: the threads
 
 ### Task 8: workers and the demux thread
 **Files:** Modify `src/worker.rs`. Create `src/demux.rs`.
@@ -375,4 +375,4 @@ underruns and the largest distance between the picture's time and the clock. It 
 
 - [ ] By hand on a virtual output: the 4K 120 Mb/s sample and the clips at 0.25×, 1× and 2×, ten seeks each, on battery and on mains. Record the figures with date and machine in the README.
 - [ ] By hand with the owner's consent on real speakers: speech and music at 0.25× to 2× (V-87), and the tone example.
-- [ ] Gate; review; **pull request 4b-3**. Step 4 is done in `docs/roadmap.md`.
+- [ ] Gate; review; **pull request 4b-4**. Step 4 is done in `docs/roadmap.md`.
