@@ -13,5 +13,10 @@ workspace = true
 
 [dependencies]
 koma-core = { path = "../koma-core" }
+rtrb = "0.4.1"
 rubato = "5.1.1"
 thiserror = "2.0.21"
+
+[dev-dependencies]
+allocation-counter = "0.8.1"
+proptest = "1.12.0"

@@ -3,8 +3,8 @@
 Koma's sound output: it takes decoded samples and prepares them for the device
 ([ADR-0014](../../docs/adr/0014-audio-output-and-passthrough.md), [ADR-0037](../../docs/adr/0037-linux-audio-output-and-iec61937-packer.md),
 [ADR-0040](../../docs/adr/0040-pcm-audio-pipeline.md)). It depends only on `koma-core`. It grows with the
-[step 4a plan](../../docs/superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md); so far it holds the processing on the audio decode
-thread. The ring, the volume, the clock and the device follow.
+[step 4a plan](../../docs/superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md); so far it holds the processing on the audio
+decode thread and the audio callback. The clock, the writer that joins the two, and the device follow.
 
 ## Public API
 All samples are interleaved `f32`; a frame is one sample per channel, and every buffer holds whole frames. Each stage
@@ -20,6 +20,9 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
   in `resample::RATES` (1 kHz to 3 MHz).
 - `Tempo::new(rate, channels)`, `set_speed(Speed)`, `push`, `finish`, `reset`, `position()` — changes the speed at unchanged
   pitch. `Speed::new(thousandths)` takes 250 to 2,000.
+- `Renderer::render(out, heard_at)` (audio callback): fades, volume, limiter. `heard_at` is the instant at which `out` leaves the device.
+- `Controls` (any thread): `set_paused`, `set_gain` (0.0 to 4.0), `set_delay`, `underruns`, `has_failed`.
+- `Limiter::new(rate, channels)`, `process`, `delay` — keeps peaks at or below 1.0, looking 5 ms ahead.
 
 ## Invariants
 - A source whose layout and rate equal the device's, played at normal speed, leaves every stage bit for bit unchanged.
@@ -38,6 +41,9 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
   2026-12-12). `chunk_frames` therefore picks an even block.
 - `Tempo` joins blocks of 15 ms where the waveforms match, within ±12 ms of the place the speed asks for. `position` gives that place, so it
   moves steadily. Going back to normal speed continues the waveform and moves the position by at most one block and the search range.
+- The callback never waits, locks or allocates. A panic in it becomes silence for good, and `Controls::has_failed` reports it.
+- Every start, stop, flush and change of volume fades over 5 ms.
+- Shared numbers that belong together go through `Published`, atomics behind a version. Only one thread may store into each.
 - Error messages carry no user data (ADR-0028). No `unsafe`, no panics in non-test code.
 
 ## How to test

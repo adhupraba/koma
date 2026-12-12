@@ -4,12 +4,21 @@
 
 mod error;
 pub mod layout;
+mod limiter;
 mod mix;
 mod num;
+// The writer and the clock, which join these two to the outside, follow in the next change.
+#[cfg_attr(not(test), expect(dead_code))]
+mod render;
 pub mod resample;
+#[cfg_attr(not(test), expect(dead_code))]
+mod shared;
 mod tempo;
 
 pub use error::AudioError;
+pub use limiter::Limiter;
 pub use mix::Mixer;
+pub use render::Renderer;
 pub use resample::Resampler;
+pub use shared::Controls;
 pub use tempo::{Speed, Tempo};

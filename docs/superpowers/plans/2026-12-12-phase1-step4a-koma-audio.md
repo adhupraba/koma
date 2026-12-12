@@ -80,7 +80,7 @@ usize)`; `set_speed`, `push`, `finish`, `reset` as above; `position() -> u64`, t
 **Produces:** `Limiter::new(rate: u32, channels: usize)`; `process(&mut self, samples: &mut [f32])` in place, delayed by `delay() -> usize` frames.
 Look-ahead 5 ms, release 100 ms. Gains are integers (`1.0` = 2^24), so running sums never drift.
 
-- [ ] **Tests:** quiet sound passes bit-exact after the delay; no output above 1.0 (property test, gains up to 4); the gain is down before
+- [x] **Tests:** quiet sound passes bit-exact after the delay; no output above 1.0 (property test, gains up to 4); the gain is down before
   the peak; it returns to exactly 1.0; all channels share one gain; samples that are not finite or very large give finite output. **Commit** `feat(audio): add a look-ahead limiter`.
 
 ### Task 6: the renderer
@@ -89,7 +89,7 @@ Look-ahead 5 ms, release 100 ms. Gains are integers (`1.0` = 2^24), so running s
 **Produces:** `Controls` (clone: `set_paused`, `set_gain(f32)`, `underruns()`, `has_failed()`, `set_delay(MediaTime)`); `Renderer::render(&mut self, out: &mut [f32],
 heard_at: i64)`, where `heard_at` is the instant, in nanoseconds of the player's clock, at which `out` starts to sound.
 
-- [ ] **Tests:** samples come out in order; pause fades in 5 ms, takes nothing afterwards and resumes at the next sample; flush discards exactly the
+- [x] **Tests:** samples come out in order; pause fades in 5 ms, takes nothing afterwards and resumes at the next sample; flush discards exactly the
   frames written before it, also while paused; a panic gives silence and sets `has_failed()`; an empty ring gives silence, one underrun and a faded edge; none after the end; gain changes ramp; rendering does not allocate
   (counting allocator in an integration test). **Commit** `feat(audio): render the ring to the device`.
 
@@ -102,7 +102,7 @@ Option<Position>` with `Position { epoch, media }`; `is_finished(at)`. The run, 
 - [ ] **Tests:** the position follows frames, speed and markers; it stands still while paused and stops at the last frame written; it follows a display time
   beyond the output delay; of two markers at one frame the later counts; small changes of
   `heard_at` are smoothed, changes above 20 ms taken at once; delay shifts it; no position before the first marker; pausing and resuming never moves it
-  back; a paused flush reports the new epoch; a marker still needed is never replaced; a reader racing a writer never sees a torn value. **Commit** `feat(audio): tell which media time is heard`.
+  back; a paused flush reports the new epoch; a reader racing a writer never sees a torn value. **Commit** `feat(audio): tell which media time is heard`.
 
 ### Task 8: the writer
 **Files:** Create `src/writer.rs`.
@@ -112,7 +112,8 @@ Option<Position>` with `Position { epoch, media }`; `is_finished(at)`. The run, 
 
 - [ ] **Tests:** end to end without a device: the heard sample's media time matches the clock within one frame at 1× and within 30 ms at other speeds, also after a
   flush, a gap in the timestamps and a speed change; each rule of the design for timestamps that
-  disagree, including one wrong timestamp and a lasting jump back; a late start and an
+  disagree, including one wrong timestamp (also on the first block), a lasting jump back
+  that leaves the clock alone, a long gap that lets no sound through early, timestamps that stand still or are right again after a wrong spell, a jump at the very end, and a full marker table that stops nothing; a late start and an
   early end are silent; 65 channels keep their frames whole. **Commit** `feat(audio): write decoded samples to the ring`.
 
 ### Task 9: the device

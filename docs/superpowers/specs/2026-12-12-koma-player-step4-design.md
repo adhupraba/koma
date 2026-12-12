@@ -86,8 +86,11 @@ f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ─�
 - Timestamps jitter, so a reader smooths the instant within a run: changes below 20 ms slowly, larger ones and a new run at once.
 - Markers map device frames to Playable time: `Marker { epoch, frame, media, speed }` after each flush, speed change and correction
   below. Of two markers at the same frame the later one
-  counts, and a flush writes its marker before it publishes its frame count. They sit in a table of 64 slots **[Call]** with a sequence counter each. The writer replaces a marker only once a later one is being
-  heard, and otherwise waits as for ring space. Any number of readers can look, and a reader that stops looking blocks nobody.
+  counts, and a flush writes its marker before it publishes its frame count. They sit in a table of 256 slots **[Call]** with a sequence counter each. The writer replaces an old marker once a later one is being
+  heard. While none is, a new marker takes the place of the newest one, so a paused or empty output never stops a speed change or a seek. That takes more
+  than about 200 speed changes a second, or as many during one pause, and until the new marker is reached the clock can then be off by a few hundred
+  milliseconds. The last flush also has a slot of its own, so its epoch is never lost. A device delay of more than a second, far above
+  what Koma asks for, would break these rules **[Call]**. Any number of readers can look, and a reader that stops looking blocks nobody.
 - Two readers: the frame scheduler, and the engine, which reports the position four times a second **[Call]**, also while the window is minimised.
 - A position carries its marker's **epoch**, so a position from before a seek is never mistaken for one after it.
 - **Audio delay** shifts the clock, not the samples, so it acts at once and needs no refill. It is one value for all readers, added after the
@@ -100,10 +103,20 @@ f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ─�
 The audio decode thread compares each block's timestamp with the time it has written up to (every limit is a **[Call]**):
 - **up to 5 ms apart:** nothing happens, because containers round timestamps;
 - **up to 20 ms:** the sound plays on, and a marker moves the clock, so the picture follows the sound. This absorbs drift without a break;
-- **up to 2 s later:** it writes silence up to the timestamp. This also covers a track that starts after the picture, whatever the length;
-- **up to 2 s earlier:** it drops what overlaps;
-- **further apart:** the sound plays on until the timestamps of the next 200 ms agree with the jump, so one wrong timestamp does nothing. Then a later
-  time becomes silence, and an earlier one only moves the clock with a marker.
+- **up to 2 s later:** it writes silence up to the timestamp;
+- **up to 2 s earlier:** it drops what overlaps, also when that spans several blocks, but never more than 2 s in all: timestamps that then
+  still lie behind are wrong, and the sound plays on;
+- **further apart, and for a late first block after an open or a flush:** it holds the sound back until the timestamps of the next 200 ms agree,
+  so one wrong timestamp does nothing. Decoding runs ahead of playback, so the wait is not heard. When they agree, a later time becomes silence of any length,
+  which also covers a track that starts after the picture. An earlier time is a fault of the audio track alone: the clock runs on, and
+  the writer shifts this track's later timestamps by the jump. When they do not agree, the sound plays on.
+  Agreeing means advancing by the sound held, so timestamps that stand still prove nothing;
+- **right again:** when a track's own timestamps fit within 2 s and the shifted ones do not, the shift ends;
+- **at the end of the sound, or when the source's format changes:** nothing can prove a jump any more. At the end it still counts if the
+  sound would start by the segment's end; otherwise the sound plays on. When the format changes, held sound plays on too, but at the start of a track it
+  is dropped, because it may belong seconds later.
+
+A drift marker is skipped while half of the marker table is in use, so restless timestamps leave room for changes of speed.
 
 Silence and cuts begin and end with a 5 ms ramp.
 
