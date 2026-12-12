@@ -21,7 +21,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   stamped far ahead; they are skipped, and hold up none of those behind them.
 - `SharedClock` holds the clock that counts: the sound's (`koma-audio`'s `ClockReader`), or a `SystemClock` without sound. Each thread reads its own copy, a
   `LocalClock`, which looks for a newer one by trying the lock.
-- `Wake` lets one thread wake another that has parked.
+- `worker::spawn` runs a `Worker` on a thread of its own: it takes its commands, does a step, and parks when there is nothing to do. `Wake` lets one thread
+  wake another that has parked.
+- `DemuxWorker` fills the packet queues. It opens the file of the place asked for, finds the keyframe, hands each lane its decoder as a `Part`, and reads until
+  a queue is full. The next file follows in the same queues.
 
 ## Invariants
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the
@@ -32,6 +35,11 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - A demux thread that does not notice a new `Go` within 100 ms is replaced, as a blocked read cannot be ended. One that has never answered is not: it opens the
   file, which can take seconds, and another would wait just as long.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
+- A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is
+  lost, and none hits the work that follows.
+- MPEG-TS has no index, and FFmpeg counts each of its packets as a keyframe: a seek lands on the last packet before the place. `File::keyframe_before` then
+  looks for a real keyframe from 2, 5 and 10 s before it. Its times can also jump in the middle; `Times::close` takes a step of more than 10 s out.
+- A queue that is full waits only while the other one has something. Otherwise it grows to 128 MiB, and then playback goes on without the empty lane.
 - The thread that shows pictures never waits: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock stays when
   another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
   pointers, and one that a panic poisoned still opens.

@@ -38,7 +38,7 @@ enum State {
 pub(super) struct Lanes {
     video: State,
     audio: State,
-    /// The first picture is there.
+    /// The first picture is there, or none comes for long.
     picture: bool,
 }
 
@@ -64,7 +64,11 @@ impl Lanes {
         }
         match level {
             Level::Arrived => self.picture = true,
-            Level::Ready => *state = State::Ready,
+            Level::Ready => {
+                *state = State::Ready;
+                // Without a picture before it, the demux thread has read far ahead and found none. Playback does not wait for one then.
+                self.picture |= lane == Lane::Video;
+            }
             Level::Starved => *state = State::Waiting,
             Level::Ended => *state = State::Ended,
             Level::Broken(_) => *state = State::Off,

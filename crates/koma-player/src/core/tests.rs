@@ -1765,3 +1765,14 @@ fn sound_that_nobody_reads_ends_at_the_claimed_length() {
     rig.later(10);
     assert_eq!(rig.state(), Ended);
 }
+
+#[test]
+fn playback_begins_without_a_picture_when_none_comes() {
+    // The demux thread has read far ahead and found none.
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    rig.answer(Ok(()));
+    rig.level(Lane::Audio, Level::Ready);
+    assert_eq!(rig.state(), Opening);
+    rig.level(Lane::Video, Level::Ready);
+    assert_eq!(rig.state(), Playing);
+}

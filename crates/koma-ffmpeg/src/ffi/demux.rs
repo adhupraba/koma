@@ -14,7 +14,7 @@ use crate::ffi::io::Io;
 use crate::ffi::log::{stream_limit_hit, watch_stream_limit};
 use crate::ffi::packet::Packet;
 use crate::ffi::read_u32;
-use crate::formats::{RawColour, channels_to_read};
+use crate::formats::{RawColour, channels_to_read, has_flag};
 use crate::guard::{guarded, non_null};
 use crate::info::MediaInfo;
 use crate::io::IoState;
@@ -96,6 +96,17 @@ impl Demuxer {
     #[must_use]
     pub fn info(&self) -> &MediaInfo {
         &self.info
+    }
+
+    /// Whether the format allows its times to jump in the middle of a file, as MPEG-TS does where a broadcast switches
+    /// its source. In other formats a large step between two packets is a real gap.
+    #[must_use]
+    pub fn times_can_jump(&self) -> bool {
+        // SAFETY: the context is open, so it has an input format, which FFmpeg defines statically and never changes.
+        has_flag(
+            unsafe { (*(*self.context.format.0).iformat).flags },
+            sys::AVFMT_TS_DISCONT,
+        )
     }
 
     /// Reads the next packet of an active stream into `packet`, releasing what `packet` held: `Ok(true)` when a
@@ -569,6 +580,14 @@ mod tests {
         crate::init().unwrap();
         let (source, interrupt) = memory(bytes);
         Demuxer::open(source, interrupt)
+    }
+
+    #[test]
+    fn times_can_jump_in_mpeg_ts_only() {
+        assert!(open(H264_AAC_TS).unwrap().times_can_jump());
+        for clip in [H264_AAC_MP4, HEVC10_FEATURES_MKV] {
+            assert!(!open(clip).unwrap().times_can_jump());
+        }
     }
 
     /// Opens `bytes` behind a source whose reads fail with `error` from `limit` on, wherever they start.
