@@ -49,9 +49,7 @@ Phase 1 step 4 (design, 2026-12-12):
 Phase 1 step 3b, PR 3b-6 (whole-branch review, 2026-12-12):
 - Step 4: after a seek on MPEG-TS, `koma-player` must drop frames until a keyframe. FFmpeg 9.1 indexes every TS packet as a keyframe, so `Demuxer::seek` can land on a non-keyframe (pinned by a test, see the [koma-ffmpeg README](../crates/koma-ffmpeg/README.md)).
 - Step 4: a failed seek leaves the read position undefined; `koma-player` must seek again before reading.
-- Step 4: `VideoFrame::plane` gives `None` for a valid HEVC picture with a left crop window, where stride × rows ends past the buffer (R37); fix: length = stride × (rows − 1) + the visible bytes of a row.
 - Step 4 or 5: `libdav1d` row padding may be uninitialised under `plane`'s `&[u8]` (V-85, see the [koma-ffmpeg README](../crates/koma-ffmpeg/README.md#invariants)).
-- A source that panics while FFmpeg probes gives a successful open, and in `read_packet` a silent end of file; fix: `Reader::read` stores a "panicked" error before calling the source and restores the previous one after.
 - CI: the gate never builds `--features fuzz` or `fuzz/`; `fuzz/Cargo.lock` is covered by neither Dependabot nor the `cargo deny` advisories; the FFmpeg restore, build and save steps are copied three times (a composite action later).
 - Tests: no end-to-end test of FFmpeg's generic stream-limit message (`streams-257.mkv` reaches the Matroska one); `send_packet` after `send_end_of_stream` is untested; the test helper `decode()` turns a read error into the end of the file; the zero padding of short input in `samples.rs` is unpinned; no end-to-end test decodes a negative pts.
 

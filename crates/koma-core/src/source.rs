@@ -74,6 +74,9 @@ pub enum SourceError {
     /// The path cannot be turned into something the system accepts, for example a name Windows reserves.
     #[error("the path cannot be used on this system")]
     InvalidPath,
+    /// The source's own code failed.
+    #[error("the source crashed")]
+    Panicked,
     /// Any other input or output error.
     #[error("input or output error: {0}")]
     Io(std::io::ErrorKind),
@@ -149,6 +152,7 @@ mod tests {
             SourceError::TimedOut,
             SourceError::Interrupted,
             SourceError::InvalidPath,
+            SourceError::Panicked,
             SourceError::Io(K::UnexpectedEof),
         ];
         assert!(all.iter().all(|error| !error.to_string().is_empty()));

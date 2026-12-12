@@ -560,7 +560,8 @@ mod tests {
     use crate::live;
     use crate::test_media::{
         AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, COVER_PNG, FailingAfter, H264_AAC_MP4, H264_AAC_TS,
-        HEVC10_FEATURES_MKV, OPUS_OGG, SQUARE_DSF, STREAMS_257_MKV, Unsized, memory,
+        HEVC10_FEATURES_MKV, OPUS_OGG, PanickingAfter, SQUARE_DSF, STREAMS_257_MKV, Unsized,
+        memory,
     };
 
     /// Opens `bytes` after `init()`, which the stream limit needs.
@@ -1182,6 +1183,21 @@ mod tests {
     /// The first `count` packets of the MP4 clip.
     fn read_mp4_head(count: usize) -> Vec<Seen> {
         read(&mut open(H264_AAC_MP4).unwrap(), count).0
+    }
+
+    #[test]
+    fn a_source_that_panics_fails_and_does_not_end_the_file() {
+        crate::init().unwrap();
+        let panicked = FfmpegError::Source(SourceError::Panicked);
+        let open = |clip, limit| {
+            let source = PanickingAfter::new(clip, limit);
+            Demuxer::open(Box::new(source), Interrupt::new())
+        };
+        assert_eq!(open(H264_AAC_MP4, 4_096).err(), Some(panicked));
+        // FFmpeg probes a transport stream to its end and takes a failed read for it.
+        assert_eq!(open(H264_AAC_TS, 70_000).err(), Some(panicked));
+        let mut demuxer = open(H264_AAC_MP4, 40_000).unwrap();
+        assert_eq!(read(&mut demuxer, 1000).1, Err(panicked));
     }
 
     #[test]

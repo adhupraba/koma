@@ -41,7 +41,12 @@ impl Reader {
         let result = if self.interrupt.is_triggered() {
             Err(SourceError::Interrupted)
         } else {
-            self.source.read_at(self.position, buf)
+            // A panic unwinds to the read callback, which can only return a code; the error stored here tells it apart
+            // from the end of the file.
+            let before = self.error.replace(SourceError::Panicked);
+            let result = self.source.read_at(self.position, buf);
+            self.error = before;
+            result
         };
         match result {
             Ok(0) => sys::AVERROR_EOF,
@@ -190,6 +195,17 @@ mod tests {
         assert_eq!(state.read(&mut buf), 4);
         assert_eq!(state.read(&mut buf), sys::AVERROR_EXIT);
         assert_eq!(state.take_error(), Some(SourceError::Interrupted));
+    }
+
+    #[test]
+    fn a_good_read_keeps_the_error_before_it() {
+        let mut state = failing_at(SourceError::TimedOut);
+        let mut buf = [0_u8; 4];
+        assert_eq!(state.read(&mut buf), 4);
+        assert_eq!(state.read(&mut buf), sys::AVERROR(sys::EIO));
+        assert_eq!(state.seek(0, sys::SEEK_SET), 0);
+        assert_eq!(state.read(&mut buf), 4);
+        assert_eq!(state.take_error(), Some(SourceError::TimedOut));
     }
 
     #[test]

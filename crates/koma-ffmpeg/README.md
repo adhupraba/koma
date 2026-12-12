@@ -53,7 +53,7 @@ seeking) and decoding.
   time, `None` when it has none), `duration()` (`None` when unknown), `is_keyframe()`, `pixel_format()` (`Other` for a
   format Koma does not upload, such as cover art's RGB24, and for an empty frame), `raw_pixel_format()` (FFmpeg's
   `AVPixelFormat` value, for diagnostics), `colour()` (a `ColourDescription`) and `plane(index) -> Option<Plane>`.
-  `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `stride` × `PixelFormat::plane_rows` bytes (10- and
+  `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `PixelFormat::plane_rows` rows, the last one without padding (10- and
   12-bit samples are little-endian `u16`). `plane` gives `None` for an `Other` picture, a plane the format or the frame
   lacks, a negative stride, and a plane that would end past the frame's buffer (see Invariants).
 - `AudioDecoder` (`Send`, not `Sync`): `AudioDecoder::open(demuxer: &Demuxer, stream: usize)` opens a software decoder
@@ -282,9 +282,9 @@ seeking) and decoding.
   pre-skip, an MP4 edit list); `libavformat/mpegts.c` sets no `skip_samples`, so AAC in MPEG-TS keeps its priming
   samples. The MKV clip's AAC stream, whose first packet is at -21 ms, decodes from 0, and its AC3
   stream's first frame holds 1,280 samples instead of 1,536 (96,512 samples in all, not 63 × 1,536 = 96,768).
-- A plane's slice (`stride` × rows) stays inside the frame's buffers. FFmpeg documents that every `data` pointer points
+- A plane's slice (`stride` × (rows − 1) + a row's visible bytes) stays inside the frame's buffers. FFmpeg documents that every `data` pointer points
   inside one of the frame's `buf` references (`libavutil/frame.h`, line 646), and its default buffers hold whole padded rows
-  (`libavcodec/get_buffer.c`, lines 93 to 122; `libdav1d.c`, line 81), but cropping can leave less: with a left crop,
+  (`libavcodec/get_buffer.c`, lines 93 to 122; `libdav1d.c`, line 81), but cropping can leave less, so the slice ends with the last visible byte: with a left crop,
   no bottom crop and a coded height already aligned (HEVC gets no extra rows, `avcodec_align_dimensions2` in
   `libavcodec/utils.c`), the last row would end up to the crop's width past the buffer, which has only 16 +
   `STRIDE_ALIGN` − 1 bytes of padding (`av_frame_apply_cropping`, `libavutil/frame.c`, lines 763 to 830; FFmpeg 9.1,

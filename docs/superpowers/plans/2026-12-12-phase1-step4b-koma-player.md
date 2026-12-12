@@ -90,7 +90,7 @@ pub fn gain(volume: u8, boost: u16) -> f32;   // volume / 100 × (1 + boost / 10
 **Produces:**
 - `PixelFormat::plane_row_bytes(self, plane: usize, width: u32) -> Option<usize>` (4:2:0 and 4:2:2 chroma rounds up).
 - `VideoFrame::plane`: `data` is stride × (rows − 1) + the visible bytes of a row.
-- `SourceError::Panicked` ("the source failed", in `koma-core`): `Reader::read` stores it before it calls the source and puts the former error back after.
+- `SourceError::Panicked` ("the source crashed", in `koma-core`): `Reader::read` stores it before it calls the source and puts the former error back after.
 - `Writer::buffered(&self) -> Duration`: how long the sound that is made and not yet taken plays.
 - In `koma-audio`, implemented by `CpalBackend`, which connects anew in each `device` call, because an old connection can be dead:
 ```rust
@@ -102,11 +102,11 @@ pub trait Backend: Send {
 pub trait Stream: Send { fn play(&self) -> Result<(), OutputError>; fn suspend(&self) -> Result<(), OutputError>; }
 ```
   (`cpal` 0.18.2 asserts that its streams are `Send` on every host; read 2026-12-12.)
-- [ ] **Tests:** `Yuv420p.plane_row_bytes(1, 321) == Some(161)`, `Yuv422p10.plane_row_bytes(1, 320) == Some(320)`, `Other` and plane 3 give `None`; a
+- [x] **Tests:** `Yuv420p.plane_row_bytes(1, 321) == Some(161)`, `Yuv422p10.plane_row_bytes(1, 320) == Some(320)`, `Other` and plane 3 give `None`; a
   frame whose buffer ends right after the last visible byte gives a plane, and one byte less gives `None`; a source that panics while
   probing makes `open` fail and one that panics in `read_packet` gives `Source(Panicked)`, not the end of the file; an error stored earlier survives a good read;
   `buffered` is 0 after `pipe`, 100 ms after 100 ms written at 1×, 50 ms after those at 2×, and shrinks as `Renderer::render` takes frames.
-- [ ] Remove the two repaired findings from `docs/progress.md`. **Commit** `fix(ffmpeg): show cropped frames and source panics`, then `feat(audio): add the backend trait`.
+- [x] Remove the two repaired findings from `docs/progress.md`. **Commit** `fix(ffmpeg): show cropped frames and source panics`, then `feat(audio): add the backend trait`.
 
 ### Task 3: the crate and the Playable of a file
 **Files:** Create `crates/koma-player/{Cargo.toml,README.md,src/lib.rs,src/resolve.rs,src/test_media.rs}`. Modify the workspace manifest.
