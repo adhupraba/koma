@@ -31,3 +31,8 @@ print_stderr = "deny"
 # (Cargo 1.95.0, checked 2026-12-12); with a fixed value they share one build.
 [profile.dev.build-override]
 debug = false
+
+# The sound processing runs sample by sample, which is slow without optimisation, and the gate repeats its tests for every
+# mutant: 1.6 s each without this and 0.5 s with it, on three cores (2026-12-12). Overflow checks stay on.
+[profile.dev.package.koma-audio]
+opt-level = 1
