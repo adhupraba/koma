@@ -29,7 +29,9 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - The size of the pieces pushed never changes the result.
 - Samples come from files, so any float may arrive: what is not finite becomes silence, and the rest is cut at ±64 (36 dB above full scale).
   Without this `rubato` 5.1.1 panics at about 1e37 (2026-12-12).
-- A rate that only converts in blocks longer than a quarter of a second (44,101 Hz) is rounded to 10 Hz. A block gives at least 256 device
+- A rate that only converts in blocks longer than a quarter of a second or 65,536 frames (44,101 Hz) is rounded to 10 Hz, above
+  327,680 Hz to 100 Hz. The length then changes by the same share: at most 0.5 % at 1 kHz, and 0.02 % from 22 kHz. The limit assumes a
+  device rate that is a multiple of 100 Hz. A block gives at least 256 device
   frames; with fewer the filter cuts the treble of DSD rates.
 - The resampler adds no delay: its output starts with the source's first frame and has the source's length, rounded to the nearest frame.
 - `rubato` 5.1.1's `output_delay` is half a source frame too long when its block size is odd (44.1 to 48 kHz with 1,029 frames; measured

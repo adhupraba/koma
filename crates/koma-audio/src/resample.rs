@@ -143,15 +143,19 @@ impl Resampler {
     }
 }
 
+/// The longest block of source frames. At 3 MHz and eight channels it converts within a few milliseconds.
+const LONGEST_BLOCK: u32 = 65_536;
+
 /// The source rate to compute with. Two rates with a small common divisor only convert in long blocks, which take time to
-/// fill and memory. When a block would last more than a quarter of a second, the source rate is rounded to 10 Hz: 44,101 Hz
-/// plays as 44,100 Hz. The writer's timestamps correct the tiny drift.
+/// fill and memory. When a block would last more than a quarter of a second or pass [`LONGEST_BLOCK`], the source rate is rounded
+/// to 10 Hz, or to 100 Hz where 10 Hz could still need longer blocks: 44,101 Hz plays as 44,100 Hz. The writer's timestamps
+/// correct the tiny drift.
 fn workable_rate(from: u32, to: u32) -> u32 {
-    if block_frames(from, to) <= from / 4 {
-        from
-    } else {
-        (from + 5) / 10 * 10
+    if block_frames(from, to) <= LONGEST_BLOCK.min(from / 4) {
+        return from;
     }
+    let step = if from <= 5 * LONGEST_BLOCK { 10 } else { 100 };
+    (from + step / 2) / step * step
 }
 
 /// The smallest even number of source frames that converts to whole device frames. The filter's centre lies on a frame
@@ -260,7 +264,9 @@ mod tests {
             (44_056, 48_000, 44_056), // a block of exactly a quarter of a second
             (44_101, 48_000, 44_100),
             (22_055, 48_000, 22_060),
-            (2_999_999, 48_000, 3_000_000),
+            (327_679, 48_000, 327_680),
+            (327_681, 48_000, 327_700),
+            (2_999_992, 48_000, 3_000_000), // a block of 749,998 frames is shorter than a quarter of a second
             (1_001, 192_000, 1_000),
         ] {
             assert_eq!(workable_rate(from, to), rate, "{from} to {to}");
