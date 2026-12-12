@@ -10,7 +10,17 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
   file continues the n-th of the first, or that part lacks the track.
 
+## Internals
+- `PacketQueue` carries packets, the decoder of each part and the end of the data from the demux thread to one decoder thread. `FrameQueue` carries at most
+  6 pictures of one epoch to the thread that shows them. Both swap packets and frames with spare ones, so nothing is allocated once enough are in use.
+- `frames::choose` picks the picture: the last one that is due, and the first one of an epoch at once, also while paused.
+- `Wake` lets one thread wake another that has parked.
+
 ## Invariants
+- The thread that shows pictures never waits: `FrameQueue::take` only tries the lock, and the picture stays when the video thread holds it. Locks guard
+  moves of a few pointers.
+- With a hidden window nobody takes pictures. The video thread then drops those that are over with `FrameQueue::trim`, so the sound goes on.
+- A spare packet holds no data, so a queue's memory is what its `Load` says. Frames may hold their last picture, at most 9 in all; a seek lets go of them.
 - The length a file claims can be wrong, so it only fills the timeline: the last file plays to the end of its data.
 - Chapters are sorted and moved into Playable time. One that starts before the file's first picture starts with it, because many files begin a little after
   zero while their first chapter starts at zero. One at or after the end is left out, and of two at the same time the first listed counts.

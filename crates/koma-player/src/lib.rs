@@ -2,8 +2,15 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+// The threads, which join these to the outside, follow in the next changes.
+#[cfg_attr(not(test), expect(dead_code))]
+mod frames;
+#[cfg_attr(not(test), expect(dead_code))]
+mod packets;
 mod resolve;
 #[cfg(test)]
 mod test_media;
+#[cfg_attr(not(test), expect(dead_code))]
+mod worker;
 
 pub use resolve::playable;

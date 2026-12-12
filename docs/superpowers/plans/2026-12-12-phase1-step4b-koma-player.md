@@ -133,7 +133,7 @@ pub(crate) enum Item<D> { Part(Box<Part<D>>), Packet, Quiet { until: MediaTime }
 pub(crate) struct Load { pub packets: usize, pub bytes: usize, pub length: Duration }
 impl<D> PacketQueue<D> {            // shared in an Arc; a Mutex<VecDeque> with spare packets
     pub fn new(producer: Wake, consumer: Wake) -> Self;
-    pub fn push(&self, packet: &mut Packet, time: Option<MediaTime>) -> Result<(), FfmpegError>;  // swaps it for a spare one
+    pub fn push(&self, packet: &mut Packet, time: MediaTime) -> Result<(), FfmpegError>;  // swaps it for a spare one
     pub fn push_item(&self, item: Item<D>);
     pub fn pop(&self, packet: &mut Packet) -> Option<Item<D>>;   // Item::Packet: its data is now in `packet`
     pub fn load(&self) -> Load;
@@ -148,18 +148,18 @@ impl FrameQueue {                   // shared in an Arc; a Mutex with the queue 
     pub fn len(&self) -> usize;
     pub fn take(&self, shown: &mut Shown, clock: Option<Position>) -> u64;   // consumer; the number skipped
 }
-pub(crate) struct Shown { pub frame: Option<VideoFrame>, pub epoch: u32, pub fresh: bool }
-pub(crate) fn choose(waiting: &[(u32, MediaTime)], shown: Option<u32>, clock: Option<Position>) -> usize;  // how many to take; the last is shown
+pub(crate) struct Shown { pub frame: Option<VideoFrame>, pub epoch: u32, pub media: MediaTime, pub fresh: bool }
+fn choose(epoch: u32, waiting: impl ExactSizeIterator<Item = MediaTime>, shown: Option<u32>, clock: Option<Position>) -> usize;  // how many to take; the last is shown
 ```
 A packet counts its data plus 512 bytes **[Call]**, so a file of tiny packets is bounded too. `length` is the last pushed time minus the first waiting one.
 
-- [ ] **Tests, packets:** order is kept across parts, packets and the end; data survives the swap; after 10 rounds of push and pop no new packet is made (count the
+- [x] **Tests, packets:** order is kept across parts, packets and the end; data survives the swap; after 10 rounds of push and pop no new packet is made (count the
   spares); bytes and length after each step; times that step back give length 0; the consumer is woken by a push and the producer by a pop.
-- [ ] **Tests, `choose`** (epoch, time in ms): the last due picture is taken and the ones before skipped; none due keeps the current one; a picture due exactly now is
+- [x] **Tests, `choose`** (epoch, time in ms): the last due picture is taken and the ones before skipped; none due keeps the current one; a picture due exactly now is
   taken; the first picture of a new epoch is taken at once with the clock at `None`, in the old epoch, or before it; the second one waits until the clock reports the new epoch.
-- [ ] **Tests, frames:** a seventh push returns `false` and leaves the frame with the caller; `take` with the lock held elsewhere changes nothing and returns at once;
+- [x] **Tests, frames:** a seventh push returns `false` and leaves the frame with the caller; `take` with the lock held elsewhere changes nothing and returns at once;
   after `restart` the picture shown stays until the next push; the replaced picture is used again; with nobody taking, `trim` makes room as the clock moves and never drops the picture that is due (Review Focus 2).
-- [ ] **Implement. Commit** `feat(player): add the packet and frame queues`.
+- [x] **Implement. Commit** `feat(player): add the packet and frame queues`.
 
 ### Task 5: the clocks
 **Files:** Create `src/clock.rs`.

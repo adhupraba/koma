@@ -1,0 +1,73 @@
+//! What the playback threads share: waking each other, and locks that a panic elsewhere does not spoil.
+
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::{self, Thread};
+
+/// Wakes a worker thread that has nothing to do. The thread registers itself before it looks for work, so a wake-up that comes
+/// earlier loses nothing.
+#[derive(Clone, Default)]
+pub(crate) struct Wake(Arc<OnceLock<Thread>>);
+
+impl Wake {
+    /// Makes the calling thread the one to wake.
+    pub(crate) fn register(&self) {
+        // A worker registers once, at its start.
+        let _ = self.0.set(thread::current());
+    }
+
+    /// Wakes the thread, or lets its next park return at once.
+    pub(crate) fn notify(&self) {
+        if let Some(thread) = self.0.get() {
+            thread.unpark();
+        }
+    }
+}
+
+/// Locks `mutex`. Koma's locks guard plain moves, so what they hold is whole also after a panic.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Whether something has woken this thread since its last park.
+    pub(crate) fn was_woken() -> bool {
+        let wait = Duration::from_secs(1);
+        let start = Instant::now();
+        thread::park_timeout(wait);
+        start.elapsed() < wait
+    }
+
+    /// A [`Wake`] for the calling thread.
+    pub(crate) fn wakes_me() -> Wake {
+        let wake = Wake::default();
+        wake.register();
+        wake
+    }
+
+    #[test]
+    fn a_wake_reaches_the_registered_thread() {
+        // Nobody to wake yet.
+        Wake::default().notify();
+        let wake = wakes_me();
+        wake.clone().notify();
+        assert!(was_woken());
+        assert!(!was_woken());
+    }
+
+    #[test]
+    fn a_lock_survives_a_panic() {
+        let mutex = Mutex::new(7);
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _held = mutex.lock().unwrap();
+            panic!("a panic with the lock held");
+        }));
+        assert!(panicked.is_err() && mutex.is_poisoned());
+        assert_eq!(*lock(&mutex), 7);
+    }
+}

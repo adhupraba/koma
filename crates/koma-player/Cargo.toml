@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+koma-audio = { path = "../koma-audio" }
 koma-core = { path = "../koma-core" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
 
