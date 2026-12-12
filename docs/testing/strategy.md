@@ -21,7 +21,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 | Lint | `cargo clippy --all-targets -- -D warnings` | clean (workspace lint config) |
 | Unit tests | run by the coverage gate (`cargo llvm-cov`); doc tests by `cargo test --workspace --doc` | all pass |
 | Coverage | `cargo llvm-cov` | 100% lines and regions of the code compiled on each OS, excluding only listed files |
-| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**); full run scheduled | 0 missed mutants (timeouts investigated) |
+| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**); full run scheduled | 0 missed and 0 timed-out mutants |
 | Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
 | Tokens | `cargo xtask lint-tokens` | no colour/length/duration literals outside `ui/theme/` |
 | Licenses/advisories | `cargo deny check` | pass ([ADR-0010](../adr/0010-licensing-policy.md)) |
@@ -43,9 +43,11 @@ Three settings keep the mutation gate inside its budget on the slower runners (m
 - `CARGO_INCREMENTAL=1` in `ci.yml` and `scheduled.yml`: `rust-cache` turns incremental builds off, which made the
   gate take 53 s instead of 29 s for 52 mutants of `koma-ffmpeg` (Linux, three cores).
 - `CARGO_TARGET_DIR` in `ci.yml`: cargo-mutants builds in a temporary copy of the tree; with the checkout's `target/`
-  it reuses the dependencies the earlier gates compiled. On macOS its own cold build took 55 to 340 s, against 7 to
-  21 s for the same crates in `target/`. Never set this on a development machine: the last mutant's build stays in the
-  folder, and a later `cargo` command could take it for the real one.
+  it reuses the dependencies the earlier gates compiled. On macOS the baseline build took 55 to 340 s without
+  this, and 82 s with it (2 s on Linux, 1 s on Windows), although the earlier gates compiled the same crates in 7 to
+  21 s; what else slows it there is unknown **[Verify]** (V-86). The last mutant's build stays in the folder, and a
+  later `cargo` command can take it for the real one. So never set this on a development machine, and run no build or
+  test after the mutation gate.
 - `[profile.dev.build-override] debug = false` in the root `Cargo.toml`: `--workspace` and `--package` builds share
   one build of bindgen and the FFmpeg bindings.
 

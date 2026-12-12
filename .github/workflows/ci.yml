@@ -86,7 +86,8 @@ jobs:
           # Pull requests: mutants test the diff from the base branch. Pushes to main: the last commit.
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
           # cargo-mutants builds in a temporary copy of the tree. Sharing this target folder spares it compiling every
-          # dependency again (up to 340 s on macOS). Only for a throwaway checkout: the last mutant's build stays in it.
+          # dependency again. Only for a throwaway checkout: the last mutant's build stays in the folder and a later
+          # cargo command can take it for the real one, so no cargo build or test may follow this step.
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           # rust-cache turns incremental builds off, but the mutation gate rebuilds one crate hundreds of times.
           CARGO_INCREMENTAL: "1"

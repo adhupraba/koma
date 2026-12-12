@@ -70,6 +70,7 @@ pub fn ci(
             "doc tests",
             Gate::Cargo(strings(&["test", "--workspace", "--doc", "--locked"])),
         ),
+        // Stays last: in CI it leaves the last mutant's build in the shared target folder (docs/testing/strategy.md).
         ("mutants", Gate::Mutants),
     ];
     for (name, gate) in gates {
