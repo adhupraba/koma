@@ -22,6 +22,8 @@ pub(super) struct Film {
     pub(super) scrub: Option<Scrub>,
     /// What the demux thread has said about the end.
     pub(super) read: Option<(MediaTime, Then)>,
+    /// The demux thread reads the sound, also when nobody hears it.
+    pub(super) reads_sound: bool,
     /// Tracks whose failure the viewer knows.
     failed: Vec<TrackId>,
 }
@@ -66,6 +68,7 @@ impl Film {
             lanes: Lanes::new(false, false),
             scrub: None,
             read: None,
+            reads_sound: false,
             failed: Vec::new(),
         }
     }
@@ -95,14 +98,35 @@ impl Film {
         true
     }
 
-    /// Takes in what a decoder thread reports at `position`.
-    pub(super) fn level(
-        &mut self,
-        position: MediaTime,
-        lane: Lane,
-        level: Level,
-        out: &mut Vec<Action>,
-    ) {
+    /// Whether there is a video track, not known to be broken.
+    pub(super) fn has_picture(&self) -> bool {
+        self.video.is_some_and(|id| !self.failed.contains(&id))
+    }
+
+    /// Whether there is a sound track, not known to be broken.
+    pub(super) fn has_sound(&self) -> bool {
+        self.audio.is_some_and(|id| !self.failed.contains(&id))
+    }
+
+    /// `time` inside the film, for the viewer.
+    pub(super) fn limit(&self, time: MediaTime) -> MediaTime {
+        time.clamp(MediaTime::ZERO, self.playable.duration())
+    }
+
+    /// Tells the viewer the position.
+    pub(super) fn tell(&self, position: MediaTime) -> Action {
+        Action::Tell(PlayerEvent::Position(self.limit(position)))
+    }
+
+    /// Where the data ends, and what follows. While nothing is heard or seen the claimed length counts too: the sound thread can hang, and then
+    /// its full queue stops the demux thread before the end.
+    pub(super) fn end(&self) -> Option<(MediaTime, Then)> {
+        let claimed = || (self.playable.duration(), Then::Finish);
+        self.read.or_else(|| self.lanes.are_off().then(claimed))
+    }
+
+    /// Takes in what a decoder thread reports.
+    pub(super) fn level(&mut self, lane: Lane, level: Level, out: &mut Vec<Action>) {
         if !self.lanes.set(lane, level) {
             return;
         }
@@ -113,15 +137,9 @@ impl Film {
         match (level, track) {
             (Level::Arrived, _) => out.push(Action::Tell(PlayerEvent::Picture)),
             (Level::Ready, Some(track)) => self.failed.retain(|failed| *failed != track),
-            (Level::Broken(error), Some(id)) => {
-                if !self.failed.contains(&id) {
-                    self.failed.push(id);
-                    out.push(Action::Tell(PlayerEvent::TrackFailed { id, error }));
-                }
-                // While the viewer drags, the sound is off in any case.
-                if self.lanes.are_off() && self.scrub.is_none() {
-                    self.fail(position, error);
-                }
+            (Level::Broken(error), Some(id)) if !self.failed.contains(&id) => {
+                self.failed.push(id);
+                out.push(Action::Tell(PlayerEvent::TrackFailed { id, error }));
             }
             _ => {}
         }

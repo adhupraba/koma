@@ -30,12 +30,17 @@ pub(super) enum Output {
 
 impl Output {
     /// Makes sure that the device is awake, or on its way there.
-    pub(super) fn wake(&mut self, at: i64, out: &mut Vec<Action>) {
+    /// `device` is the number of the last request.
+    pub(super) fn wake(&mut self, at: i64, device: &mut u32, out: &mut Vec<Action>) {
         let until = at.saturating_add(PATIENCE);
+        let mut open = || {
+            *device += 1;
+            Action::OpenOutput(*device)
+        };
         let (next, action) = match self {
-            Output::Closed => (Output::Opening { until }, Action::OpenOutput),
+            Output::Closed => (Output::Opening { until }, open()),
             Output::Suspended => (Output::Resuming { until }, Action::Resume),
-            Output::Failed { asked: false } => (Output::Failed { asked: true }, Action::OpenOutput),
+            Output::Failed { asked: false } => (Output::Failed { asked: true }, open()),
             Output::Opening { .. }
             | Output::Awake
             | Output::Resuming { .. }
@@ -43,6 +48,14 @@ impl Output {
         };
         *self = next;
         out.push(action);
+    }
+
+    /// Whether an answer is due.
+    pub(super) fn is_asked(self) -> bool {
+        matches!(
+            self,
+            Output::Opening { .. } | Output::Resuming { .. } | Output::Failed { asked: true }
+        )
     }
 
     /// Whether the device has a clock.

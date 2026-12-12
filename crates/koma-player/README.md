@@ -13,7 +13,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 ## Internals
 - `core::Core` takes every decision: an input and the time go in, actions come out. It knows no thread, device or clock, so its tests move the time themselves.
   The public state is never set. It follows from a few facts after each input (an error, what has arrived, whether the user paused, whether both lanes are
-  ready), so no order of inputs can leave it wrong. `film::Film` holds what is open, `lanes::Lanes` whether sound and picture are ready, and
+  ready), so no two of these can contradict the state. `film::Film` holds what is open, `lanes::Lanes` whether sound and picture are ready, and
   `output::Output` the sound device.
 - `PacketQueue` carries packets, the decoder of each part and the end of the data from the demux thread to one decoder thread. `FrameQueue` carries at most
   6 pictures of one epoch to the thread that shows them. Both swap packets and frames with spare ones, so nothing is allocated once enough are in use.
@@ -26,8 +26,11 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 ## Invariants
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the
   sound joins at the same position when it answers. A device that fails three times in a row within a second of opening is left alone until then.
+- Each request for the device has a number, and answers to an older one count for nothing. Otherwise a late answer could pass a closed device off as open, and
+  nothing would ever open it again.
+- The position can lie beyond the duration, because the length a file claims can be wrong. Only what the viewer asks for and is told is limited to it.
 - A demux thread that does not notice a new `Go` within 100 ms is replaced, as a blocked read cannot be ended. One that has never answered is not: it opens the
-  file, and another would wait just as long.
+  file, which can take seconds, and another would wait just as long.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
 - The thread that shows pictures never waits: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock stays when
   another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few

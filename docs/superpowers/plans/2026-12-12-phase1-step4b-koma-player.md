@@ -43,7 +43,7 @@ and "Changes made with plan 4b"; ADR-0012, 0031, 0040.
 | `packets.rs` | the packet queue between the demux thread and a decoder |
 | `frames.rs` | the picture queue and the choice of the picture (frame scheduler) |
 | `clock.rs` | the system clock, and the clock all threads share |
-| `core.rs`, `core/lanes.rs` | the state machine; readiness of sound and picture |
+| `core.rs`, `core/film.rs`, `core/lanes.rs`, `core/output.rs` | the state machine; what is open; readiness of sound and picture; the sound device |
 | `worker.rs` | mailbox, wake-up, thread loop, panic catch |
 | `demux.rs`, `video.rs`, `audio.rs` | the three workers |
 | `engine.rs`, `player.rs` | the engine thread; the public handle |
@@ -199,14 +199,15 @@ pub(crate) enum Input {
     Taken { epoch: u32 },                                 // the demux thread has the last Go
     Level { epoch: u32, lane: Lane, level: Level },
     Read { epoch: u32, until: MediaTime, then: Then },    // the demux thread read all there is
-    Output(Result<(), OutputError>), OutputLost,          // the sound device; Ok: it has opened or is awake again
+    Output { device: u32, result: Result<(), OutputError> },   // Ok: it has opened or is awake again; `device` is the request's number
+    OutputLost { device: u32 },
     Crashed, Tick,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Go { pub epoch: u32, pub to: MediaTime, pub exact: bool, pub video: Option<TrackId>, pub audio: Option<TrackId> }
 pub(crate) enum Action {
     Replace(Arc<Playable>),        // a new demux thread; the old one ends by itself
-    Go(Go), Halt, OpenOutput, Suspend, Resume, Run(bool),
+    Go(Go), Halt, OpenOutput(u32), Suspend, Resume, Run(bool),
     Speed(Speed), Gain(f32), Delay(MediaTime),
     Clock(Option<SystemClock>),    // None: the sound is the clock
     Tell(PlayerEvent),
@@ -257,6 +258,8 @@ impl Core {
   failed, every `Play`, `Seek` and `SelectTrack` tries `OpenOutput` again; success tells `available: true`. No answer from the device within 2 s **[Call]** counts as `Output(Err)`; a late `Ok`
   gives an exact `Go` to the position, so the sound joins at once. A device lost three times in a row within a second of its `Ok` counts as `Output(Err)`, because trying on would never end.
 - `Crashed`: `Halt` and `Error(Failed)`.
+- Found by the review of 4b-2: an answer of an older device request does nothing, and a device lost before its answer counts as lost. The core's own `Go`s and the clock are not limited to the duration, so a film
+  that is longer than it claims goes on there. With a broken picture and no device the sound is still read, to find the end. Holding a seek key sends `Scrub`s and then a `Seek`, like dragging.
 
 - [x] **Tests:** one per rule; a hundred `Scrub`s in one epoch give two `Go`s, the last with the last target; `Seek` right after `Scrub` wins; a seek past the end goes to the duration; a picture-less
   wait ends by `Broken`; `until` before the Playable's end ends there (Review Focus 1); `OutputLost` while paused stays paused; `OutputLost` twice; a property test with random input sequences: `Run(true)` only in
@@ -283,7 +286,8 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
 - The mailbox is a mutex. `send` adds the command **and triggers the interrupt under the lock**; the thread takes all commands **and clears it under the same lock**. So no trigger is lost and none hits
   the wrong work. Dropping the handle closes the mailbox the same way.
 - The thread takes commands before every step, and parks for at most the time the step gave.
-- **A `Go`:** tells `Taken`; opens the segment's file unless it is open; seeks to the target, or 100 ms before it without video (decoders need a run-up) **[Call]**, or not at all at
+- `Taken` is told at once, but by a new thread only when its file is open, so that a slow disk does not get one thread after the other. A `Go` can lie beyond the duration (`Playable::locate` limits it).
+- **A `Go`:** opens the segment's file unless it is open; seeks to the target, or 100 ms before it without video (decoders need a run-up) **[Call]**, or not at all at
   the start of a file just opened; opens the decoders and pushes each lane's `Part`.
 - **No keyframe at the target** (MPEG-TS): packets are held back until the first video packet. If that is not a keyframe, an exact `Go` looks for a keyframe at or before the target from 0, 2, 5 and
   10 s earlier **[Call]**, seeks there again and skips video up to it; if there is none, it decodes from the target. A scrub skips video to the next keyframe.
@@ -291,7 +295,8 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
   the empty lane: sound gets `Quiet` up to the time read so far, and video is told as `Ready`.
 - **The end of a segment:** the next file's decoder follows as a `Part` in the same queue. The last segment plays to the real end of the data when `runs_to_end`. When a part ends more than 2 s early, or the next part lacks a track
   that plays, the lanes end and `Read` says `Continue(start of the next part)`.
-- A read error ends the lanes at what was read and says `Fail`. The file is then closed, so the next `Go` opens and seeks it anew. A decoder that does not open is `Broken` for its lane. `Interrupted` is never an error: a newer command is waiting.
+- The times of all streams can jump together in the middle of an MPEG-TS recording. The jump is closed here (design, "Sound that does not cover the picture"): a step of more than 10 s **[Call]** against the stream's own last packet moves all later times.
+- A read error, also one while opening or seeking, ends the lanes at what was read and says `Fail`. The file is then closed, so the next `Go` opens and seeks it anew. A decoder that does not open is `Broken` for its lane. `Interrupted` is never an error: a newer command is waiting.
 
 - [ ] **Tests, worker:** commands come before steps and in order; a panic reaches `gone(true)`; dropping the handle ends a parked thread; 100,000 sends from another thread: each is taken with the flag
   clear, and a trigger after the last take is still set.
@@ -323,10 +328,10 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
 ### Task 10: the sound thread
 **Files:** Create `src/audio.rs`.
 
-**Produces:** `AudioWorker::new(backend: Box<dyn Backend>, origin: Instant, tell)`; `enum AudioCommand { Open, Close, Attach { epoch: u32, queue: Arc<PacketQueue<AudioDecoder>>, from: MediaTime }, Detach, Speed(Speed), Suspend, Resume }`;
+**Produces:** `AudioWorker::new(backend: Box<dyn Backend>, origin: Instant, tell)`; `enum AudioCommand { Open(u32), Close, Attach { epoch: u32, queue: Arc<PacketQueue<AudioDecoder>>, from: MediaTime }, Detach, Speed(Speed), Suspend, Resume }`;
 it tells the engine's `Message` (Task 11; define the enum here). `FakeBackend` in `test_media.rs`: the test calls `play(Duration)` to run the callback, `lose()`, and sets what `device` and `open` answer.
 
-- `Open`: device, plan, `pipe`, paused `Controls`, stream, `play`, then `Message::Sound`. `ended` tells `OutputLost`. `Resume` tells `Awake` when `play` has returned.
+- `Open`: device, plan, `pipe`, paused `Controls`, stream, `play`, then `Message::Sound`. `ended` tells `OutputLost` with the number from `Open`. `Resume` tells `Output(Ok)` when `play` has returned.
 - `Attach` flushes the writer to `from` and cuts what lies before it, inside a block too.
 - `Quiet` writes empty blocks stamped 1 s apart up to its time, because the writer fills gaps of up to 2 s at once.
 - `set_source` only when the rate, the channel count or the positions change, and only after `drain` returned `true`. An unsupported rate is `Broken`.
@@ -349,7 +354,8 @@ impl Player {
 }
 pub struct Picture<'a> { pub frame: Option<&'a VideoFrame>, pub fresh: bool, pub busy: bool, pub skipped: u64 }   // skipped since the open
 ```
-- `Engine` is a `Worker` too, with `enum Message { Input(Input), Sound(ClockReader, Controls) }`: `Sound` keeps the two and becomes `Output(Ok)`. Messages arrive in its mailbox, and `step` sends `Tick` at `deadline` and waits until the next one. It performs each `Action` and decides nothing.
+- `Engine` is a `Worker` too, with `enum Message { Input(Input), Sound { device: u32, reader: ClockReader, controls: Controls } }`: `Sound` keeps the two and becomes `Output(Ok)`. Messages arrive in its mailbox, and `step` sends `Tick` at `deadline` and waits until the next one. It performs each `Action` and decides nothing.
+  All waiting messages come before a `Tick`, so that no answer is overtaken by its own deadline. `Crashed` from a demux thread that was replaced does nothing.
 - After `Stop`, and when another film opens, the last picture goes; after a seek it stays until the next one. `PlayerEvent::Picture` asks for one draw, so `Picture` also says when the queue was in use
   (`Shown::busy`) and the caller has to ask again.
 - `Go` makes new packet queues and sends them to the demux and decoder threads, so nothing of an old epoch is left in them. `Replace` drops the demux handle and starts a new thread without waiting for the old one.

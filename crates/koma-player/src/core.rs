@@ -62,7 +62,7 @@ pub(crate) enum Then {
 pub(crate) enum Input {
     /// What the viewer wants.
     Command(Command),
-    /// The demux thread has the last [`Go`].
+    /// The demux thread has the last [`Go`]. A new thread says so once it has opened the file, because that can take long.
     Taken { epoch: u32 },
     /// The demux thread has read all there is.
     Read {
@@ -77,10 +77,13 @@ pub(crate) enum Input {
         lane: Lane,
         level: Level,
     },
-    /// The device has opened or is awake again, or cannot be opened.
-    Output(Result<(), OutputError>),
-    /// The device is gone.
-    OutputLost,
+    /// The device of this request has opened or is awake again, or cannot be opened.
+    Output {
+        device: u32,
+        result: Result<(), OutputError>,
+    },
+    /// The device of this request is gone.
+    OutputLost { device: u32 },
     /// A thread crashed.
     Crashed,
     /// The [`Core::deadline`] has come.
@@ -107,7 +110,8 @@ pub(crate) enum Action {
     Go(Go),
     /// End everything that plays and close the device.
     Halt,
-    OpenOutput,
+    /// Open the default device. The number tells its answers from those of an older request.
+    OpenOutput(u32),
     Suspend,
     Resume,
     /// Let the sound run, or hold it.
@@ -120,7 +124,7 @@ pub(crate) enum Action {
     Tell(PlayerEvent),
 }
 
-/// The state machine. The public state is never set: it follows from facts, so no order of inputs can leave it wrong.
+/// The state machine. The public state is never set: it follows from a few facts.
 pub(crate) struct Core {
     speed: Speed,
     volume: u8,
@@ -129,6 +133,8 @@ pub(crate) struct Core {
     epoch: u32,
     film: Option<Film>,
     output: Output,
+    /// The number of the last request for a device.
+    device: u32,
     /// The system clock while it counts.
     clock: Option<SystemClock>,
     running: bool,
@@ -162,6 +168,7 @@ impl Core {
             epoch: 0,
             film: None,
             output: Output::Closed,
+            device: 0,
             clock: None,
             running: false,
             told: PlayerState::Idle,
@@ -254,6 +261,7 @@ impl Core {
         }
         let mut film = Film::new(playable, paused);
         out.push(film.tracks());
+        let at = film.limit(at);
         self.begin(now, &mut film, at, true, out);
         film
     }
@@ -278,13 +286,22 @@ impl Core {
             }
             Input::Level { epoch, lane, level } => {
                 if epoch == self.epoch {
-                    let position = self.position(now, film);
-                    film.level(position, lane, level, out);
+                    self.level(now, film, lane, level, out);
                 }
             }
-            Input::Output(Ok(())) => self.answered(now, film, out),
-            Input::Output(Err(_)) => self.lose_sound(film, false, out),
-            Input::OutputLost => self.lost(now, film, out),
+            Input::Output { device, result } => {
+                if device == self.device && self.output.is_asked() {
+                    match result {
+                        Ok(()) => self.answered(now, film, out),
+                        Err(_) => self.lose_sound(film, false, out),
+                    }
+                }
+            }
+            Input::OutputLost { device } => {
+                if device == self.device {
+                    self.lost(now, film, out);
+                }
+            }
             Input::Crashed => {
                 film.fail(self.position(now, film), PlaybackError::Failed);
                 self.halt(out);
@@ -302,15 +319,15 @@ impl Core {
                 } else if film.phase == Phase::Ended {
                     self.go(now, film, MediaTime::ZERO, out);
                 } else if film.audio.is_some() {
-                    self.output.wake(now.at, out);
+                    self.output.wake(now.at, &mut self.device, out);
                 }
             }
             Command::Pause => film.paused = true,
             Command::Seek(to) => {
                 film.scrub = None;
-                self.begin(now, film, to, false, out);
+                self.begin(now, film, film.limit(to), false, out);
             }
-            Command::Scrub(to) => self.scrub(now, film, to, out),
+            Command::Scrub(to) => self.scrub(now, film, film.limit(to), out),
             Command::SelectTrack { kind, id } => {
                 let position = self.position(now, film);
                 if film.select(kind, id) {
@@ -336,6 +353,7 @@ impl Core {
     ) {
         if film.video.or(film.audio).is_none() {
             film.fail(to, PlaybackError::NothingToPlay);
+            self.halt(out);
             return;
         }
         if film.error.take().is_some() || new {
@@ -377,17 +395,19 @@ impl Core {
         self.run(now, false, out);
         let exact = film.scrub.is_none();
         if exact && film.audio.is_some() {
-            self.output.wake(now.at, out);
+            self.output.wake(now.at, &mut self.device, out);
         }
         let silent = !exact || self.output.has_failed();
         // Without a picture the sound is still read, to find the end.
-        let audio = film.audio.filter(|_| !silent || film.video.is_none());
+        let audio = film
+            .audio
+            .filter(|_| !silent || exact && !film.has_picture());
+        film.reads_sound = audio.is_some();
         film.restart(Lanes::new(
             film.video.is_some(),
             film.audio.is_some() && !silent,
         ));
         self.epoch += 1;
-        let to = to.clamp(MediaTime::ZERO, film.playable.duration());
         out.push(Action::Go(Go {
             epoch: self.epoch,
             to,
@@ -405,11 +425,35 @@ impl Core {
 
     /// The position is `to` until something runs.
     fn stand_at(&mut self, film: &mut Film, to: MediaTime, out: &mut Vec<Action>) {
-        film.target = to.clamp(MediaTime::ZERO, film.playable.duration());
+        film.target = to;
         let silent = !self.sound_counts(film);
         self.clock = silent.then(|| SystemClock::new(self.epoch, film.target, self.speed));
         out.push(Action::Clock(self.clock));
-        out.push(Action::Tell(PlayerEvent::Position(film.target)));
+        out.push(film.tell(to));
+    }
+
+    fn level(
+        &mut self,
+        now: &Now,
+        film: &mut Film,
+        lane: Lane,
+        level: Level,
+        out: &mut Vec<Action>,
+    ) {
+        film.level(lane, level, out);
+        // While the viewer drags, the sound is off in any case.
+        if let Level::Broken(error) = level
+            && film.lanes.are_off()
+            && film.scrub.is_none()
+        {
+            let position = self.position(now, film);
+            if !film.has_sound() {
+                film.fail(position, error);
+            } else if !film.reads_sound {
+                // Only the device is missing, and the sound leads to the end.
+                self.go(now, film, position, out);
+            }
+        }
     }
 
     fn taken(&mut self, now: &Now, epoch: u32) {
@@ -417,10 +461,9 @@ impl Core {
             // The thread before.
             return;
         }
-        self.new_since = None;
         // With an older `Go` in hand it is alive, and gets the time again for the newest.
-        let pending = self.taken_by.filter(|_| epoch != self.epoch);
-        self.taken_by = pending.map(|_| now.at.saturating_add(ANSWER));
+        let waits = self.new_since.take().is_some() || self.taken_by.is_some();
+        self.taken_by = (waits && epoch != self.epoch).then(|| now.at.saturating_add(ANSWER));
     }
 
     /// The device has opened or woken up.
@@ -432,7 +475,7 @@ impl Core {
         // It may be a new one, with a clock of its own.
         out.extend([self.gain(), Action::Delay(self.delay)]);
         self.tell_available(true, out);
-        if back && film.is_live() {
+        if back && film.is_live() && film.audio.is_some() {
             self.go(now, film, position, out);
         } else if self.sound_counts(film) {
             self.clock = None;
@@ -449,10 +492,11 @@ impl Core {
 
     /// The device is gone: usually the system already has another one.
     fn lost(&mut self, now: &Now, film: &mut Film, out: &mut Vec<Action>) {
-        if !self.output.has_answered() {
+        let worked = self.output.has_answered();
+        if !worked && !self.output.is_asked() {
             return;
         }
-        let steady = now.at.saturating_sub(self.answered_at) >= STEADY;
+        let steady = worked && now.at.saturating_sub(self.answered_at) >= STEADY;
         self.failures = if steady { 0 } else { self.failures + 1 };
         if self.failures >= TRIES {
             self.failures = 0;
@@ -506,9 +550,7 @@ impl Core {
         self.run(now, state == PlayerState::Playing, out);
         if stops || self.running && now.at >= self.report_at {
             self.report_at = now.at.saturating_add(REPORT);
-            out.push(Action::Tell(PlayerEvent::Position(
-                self.position(now, film),
-            )));
+            out.push(film.tell(self.position(now, film)));
         }
         self.tell(state, out);
         self.rest(now, state, out);
@@ -527,7 +569,7 @@ impl Core {
 
     /// Does what follows the end of the data once it has been heard and seen.
     fn finish(&mut self, now: &Now, film: &mut Film, out: &mut Vec<Action>) {
-        let Some((until, then)) = film.read.filter(|_| film.is_live()) else {
+        let Some((until, then)) = film.end().filter(|_| film.is_live()) else {
             return;
         };
         let heard = self.running && film.lanes.have_ended() && self.has_heard(now, until);
@@ -553,7 +595,7 @@ impl Core {
     /// When to look again whether the end is heard.
     fn end_at(&self, now: &Now, film: &Film) -> Option<i64> {
         let (until, _) = film
-            .read
+            .end()
             .filter(|_| self.running && film.lanes.have_ended())?;
         let left = until
             .as_nanos()
@@ -608,14 +650,16 @@ impl Core {
         film.lanes.has_sound() && self.output.has_answered()
     }
 
-    /// The Playable time that is heard and seen. Until the clock has reached the epoch, it is where the epoch began.
+    /// The Playable time that is heard and seen. Until the clock has reached the epoch, it is where the epoch began. It can lie beyond the duration,
+    /// because the length a file claims can be wrong.
     fn position(&self, now: &Now, film: &Film) -> MediaTime {
         let clock = self.clock.map(|clock| clock.position(now.at)).or(now.heard);
         let clock = clock
             .filter(|clock| clock.epoch == self.epoch)
             .filter(|_| film.error.is_none() && film.scrub.is_none());
-        let position = clock.map_or(film.target, |clock| clock.media);
-        position.clamp(MediaTime::ZERO, film.playable.duration())
+        clock
+            .map_or(film.target, |clock| clock.media)
+            .max(MediaTime::ZERO)
     }
 
     fn gain(&self) -> Action {

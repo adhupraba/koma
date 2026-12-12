@@ -1,3 +1,5 @@
+use std::mem;
+
 use koma_core::{Segment, SourceId, Track, TrackKind, VPath};
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -65,7 +67,7 @@ impl Rig {
     /// A film with sound and picture that plays at 10 s.
     fn playing() -> Self {
         let mut rig = Self::open(&[VIDEO, AUDIO]);
-        rig.send(Input::Output(Ok(())));
+        rig.answer(Ok(()));
         rig.fill();
         rig.hear(10_000);
         assert_eq!(rig.state(), Playing);
@@ -92,6 +94,18 @@ impl Rig {
 
     fn command(&mut self, command: Command) -> Vec<Action> {
         self.send(Input::Command(command))
+    }
+
+    /// The answer to the last request for the device.
+    fn answer(&mut self, result: Result<(), OutputError>) -> Vec<Action> {
+        let device = self.core.device;
+        self.send(Input::Output { device, result })
+    }
+
+    /// The device asked for last is gone.
+    fn lose(&mut self) -> Vec<Action> {
+        let device = self.core.device;
+        self.send(Input::OutputLost { device })
     }
 
     fn level(&mut self, lane: Lane, level: Level) -> Vec<Action> {
@@ -145,7 +159,7 @@ fn opening_starts_the_threads_and_the_device() {
             Action::Tell(PlayerEvent::Tracks { video, audio }),
             Action::Replace(Arc::new(playable)),
             Action::Speed(Speed::NORMAL),
-            Action::OpenOutput,
+            Action::OpenOutput(1),
             Action::Go(Go {
                 epoch: 1,
                 to: ms(10_000),
@@ -194,7 +208,7 @@ fn the_default_track_of_each_kind_plays() {
 #[test]
 fn playback_starts_when_both_lanes_are_ready() {
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     let out = rig.level(Lane::Video, Level::Arrived);
     assert_eq!(out, [Action::Tell(PlayerEvent::Picture), state(Buffering)]);
     assert_eq!(rig.level(Lane::Video, Level::Ready), []);
@@ -203,7 +217,7 @@ fn playback_starts_when_both_lanes_are_ready() {
 
     // The sound first.
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.level(Lane::Audio, Level::Ready), []);
     rig.level(Lane::Video, Level::Arrived);
     assert_eq!(rig.state(), Buffering);
@@ -214,14 +228,14 @@ fn playback_starts_when_both_lanes_are_ready() {
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
     rig.fill();
     assert_eq!(rig.state(), Buffering);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.state(), Playing);
 }
 
 #[test]
 fn a_lane_that_ended_counts_as_ready() {
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     rig.level(Lane::Audio, Level::Ended);
     assert_eq!(rig.state(), Opening);
     // No picture comes any more.
@@ -232,7 +246,7 @@ fn a_lane_that_ended_counts_as_ready() {
 #[test]
 fn sound_alone_and_picture_alone_play() {
     let mut rig = Rig::open(&[AUDIO]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.state(), Opening);
     rig.level(Lane::Audio, Level::Ready);
     assert_eq!(rig.state(), Playing);
@@ -261,6 +275,8 @@ fn a_film_without_tracks_is_an_error() {
         out,
         [
             Action::Tell(PlayerEvent::Tracks { video, audio }),
+            // A film before it ends too.
+            Action::Halt,
             state(nothing)
         ]
     );
@@ -354,7 +370,7 @@ fn a_second_film_takes_the_place_of_the_first() {
         ]
     );
     // The device is open, so its clock counts at once.
-    assert!(!out.contains(&Action::OpenOutput));
+    assert!(!out.iter().any(opens));
     assert!(out.contains(&Action::Clock(None)));
     assert_eq!(rig.state(), Opening);
 }
@@ -391,7 +407,7 @@ fn stopping_ends_everything_from_every_state() {
         assert_eq!(out.contains(&Action::Run(false)), before == Playing);
         // The threads may still report.
         rig.fill();
-        assert_eq!(rig.send(Input::Output(Ok(()))), []);
+        assert_eq!(rig.answer(Ok(())), []);
         assert_eq!(rig.later(10_000), []);
         assert_eq!(rig.core.deadline(), None);
         assert_eq!(rig.state(), Idle);
@@ -446,7 +462,7 @@ fn settings_reach_the_threads_and_outlive_the_film() {
         });
         assert!(out.contains(&Action::Speed(speed)));
         // A device that has just opened knows nothing yet.
-        let out = rig.send(Input::Output(Ok(())));
+        let out = rig.answer(Ok(()));
         assert_eq!(
             out,
             [
@@ -505,7 +521,7 @@ fn the_system_clock_counts_without_sound() {
 fn the_sound_is_the_clock_once_the_device_has_answered() {
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
     assert_eq!(rig.core.clock, Some(clock(1, 10_000)));
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.core.clock, None);
     // With the sound in use, a change of speed is the sound thread's alone.
     let out = rig.command(Command::SetSpeed(Speed::NORMAL));
@@ -518,7 +534,7 @@ fn the_sound_is_the_clock_once_the_device_has_answered() {
         at: ms(0),
         paused: false,
     });
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.core.clock, Some(clock(2, 0)));
 }
 
@@ -568,7 +584,7 @@ fn a_paused_device_is_suspended_after_five_seconds() {
     let out = rig.command(Command::Play);
     assert_eq!(out, [Action::Resume, state(Buffering)]);
     assert_eq!(rig.command(Command::Play), []);
-    let out = rig.send(Input::Output(Ok(())));
+    let out = rig.answer(Ok(()));
     assert_eq!(out.last(), Some(&state(Playing)));
 
     // The five seconds count anew for each pause.
@@ -604,7 +620,7 @@ fn playing_a_film_without_sound_wakes_no_device() {
 fn a_broken_lane_leaves_the_other() {
     let broken = Level::Broken(PlaybackError::UnsupportedCodec);
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     rig.level(Lane::Video, broken);
     assert_eq!(rig.state(), Opening);
     rig.level(Lane::Audio, Level::Ready);
@@ -623,6 +639,10 @@ fn goes(out: &[Action]) -> Vec<(MediaTime, bool)> {
     out.iter().filter_map(go).collect()
 }
 
+fn opens(action: &Action) -> bool {
+    matches!(action, Action::OpenOutput(_))
+}
+
 fn failed(error: PlaybackError) -> PlayerState {
     PlayerState::Error(error)
 }
@@ -632,7 +652,7 @@ fn sound(available: bool) -> Action {
 }
 
 const DAMAGED: PlaybackError = PlaybackError::InvalidData;
-const OUTPUT_FAILED: Input = Input::Output(Err(OutputError::NoDevice));
+const NO_DEVICE: Result<(), OutputError> = Err(OutputError::NoDevice);
 
 impl Rig {
     /// The demux thread has read everything.
@@ -711,7 +731,7 @@ fn a_seek_while_paused_wakes_the_device_and_stays_paused() {
     let out = rig.command(Command::Seek(ms(50_000)));
     assert_eq!(out[0], Action::Resume);
     assert_eq!(goes(&out), [(ms(50_000), true)]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     rig.taken();
     rig.fill();
     assert_eq!(rig.state(), Paused);
@@ -776,7 +796,7 @@ fn a_seek_ends_the_scrub_and_forgets_the_waiting_place() {
 #[test]
 fn scrubbing_without_a_picture_moves_the_position() {
     let mut rig = Rig::open(&[AUDIO]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     rig.level(Lane::Audio, Level::Ready);
     rig.hear(10_000);
     let out = rig.command(Command::Scrub(ms(20_000)));
@@ -795,12 +815,12 @@ fn scrubbing_without_a_picture_moves_the_position() {
     // Nothing has arrived yet, and nothing is fetched for the new place either.
     let mut rig = Rig::open(&[AUDIO]);
     rig.command(Command::Scrub(ms(20_000)));
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.level(Lane::Audio, Level::Ready), [state(Seeking)]);
 
     // While dragging, the sound clock still stands at the old place.
     let mut rig = Rig::open(&[AUDIO]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     rig.level(Lane::Audio, Level::Ready);
     rig.hear(10_000);
     rig.command(Command::Scrub(ms(20_000)));
@@ -813,7 +833,7 @@ fn scrubbing_without_a_picture_moves_the_position() {
 fn scrubbing_leaves_the_end() {
     for tracks in [&[VIDEO][..], &[AUDIO]] {
         let mut rig = Rig::open(tracks);
-        rig.send(OUTPUT_FAILED);
+        rig.answer(NO_DEVICE);
         rig.fill();
         rig.end(10_000, Then::Finish);
         rig.later(10);
@@ -826,7 +846,7 @@ fn scrubbing_leaves_the_end() {
 #[test]
 fn another_track_goes_on_at_the_same_position() {
     let mut rig = Rig::open(&[VIDEO, AUDIO, AUDIO, (TrackKind::Subtitle, false)]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     rig.fill();
     rig.hear(12_000);
     let select = |kind, id: Option<u32>| Command::SelectTrack {
@@ -1076,7 +1096,7 @@ fn an_error_stays_until_the_viewer_tries_again() {
     // The device never answers.
     let out = rig.later(2_000);
     assert_eq!(out, [sound(false)]);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.state(), error);
     assert_eq!(rig.core.epoch, 1);
     rig.later(5_000);
@@ -1152,7 +1172,7 @@ fn without_a_device_the_film_goes_on_silently() {
     rig.level(Lane::Video, Level::Arrived);
     rig.level(Lane::Video, Level::Ready);
     assert_eq!(rig.state(), Buffering);
-    let out = rig.send(OUTPUT_FAILED);
+    let out = rig.answer(NO_DEVICE);
     assert_eq!(out[0], sound(false));
     assert_eq!(rig.state(), Playing);
     // The sound thread drops its packets; its reports do not matter.
@@ -1162,9 +1182,9 @@ fn without_a_device_the_film_goes_on_silently() {
     // Each seek, play and track change tries again, and the picture does not wait for it.
     for command in [Command::Seek(ms(20_000)), Command::Play] {
         let out = rig.command(command);
-        assert!(out.contains(&Action::OpenOutput));
+        assert!(out.iter().any(opens));
         assert_eq!(rig.command(Command::Play), []);
-        assert_eq!(rig.send(OUTPUT_FAILED), []);
+        assert_eq!(rig.answer(NO_DEVICE), []);
     }
     let out = rig.command(Command::Seek(ms(30_000)));
     let silent = |action: &Action| matches!(action, Action::Go(go) if go.audio.is_none());
@@ -1175,7 +1195,7 @@ fn without_a_device_the_film_goes_on_silently() {
 
     // The device is back: the sound joins at the same position.
     rig.at += SECOND;
-    let out = rig.send(Input::Output(Ok(())));
+    let out = rig.answer(Ok(()));
     assert!(out.contains(&sound(true)));
     assert_eq!(goes(&out), [(ms(31_000), true)]);
     assert!(out.contains(&Action::Clock(None)));
@@ -1184,7 +1204,7 @@ fn without_a_device_the_film_goes_on_silently() {
 #[test]
 fn sound_alone_goes_on_without_a_device() {
     let mut rig = Rig::open(&[AUDIO]);
-    rig.send(OUTPUT_FAILED);
+    rig.answer(NO_DEVICE);
     assert_eq!(rig.state(), Playing);
     let out = rig.command(Command::Seek(ms(99_000)));
     let heard = |action: &Action| matches!(action, Action::Go(go) if go.audio.is_some());
@@ -1217,18 +1237,11 @@ fn a_device_that_does_not_answer_is_left_out() {
     let silent = |action: &Action| matches!(action, Action::Go(go) if go.audio.is_none());
     assert!(out.iter().any(silent), "{out:?}");
     // It has been asked already.
-    assert!(
-        !rig.command(Command::Seek(ms(5)))
-            .contains(&Action::OpenOutput)
-    );
+    assert!(!rig.command(Command::Seek(ms(5))).iter().any(opens));
     // A late answer brings the sound back.
-    let out = rig.send(Input::Output(Ok(())));
+    let out = rig.answer(Ok(()));
     assert!(out.contains(&sound(true)));
     assert_eq!(goes(&out), [(ms(5), true)]);
-    assert_eq!(
-        rig.send(Input::Output(Ok(()))).last(),
-        Some(&Action::Clock(None))
-    );
 
     // Waking up has the same limit.
     rig.taken();
@@ -1254,22 +1267,23 @@ fn a_lost_device_is_opened_again_at_the_same_position() {
     let mut rig = Rig::playing();
     rig.later(1_000);
     rig.hear(12_000);
-    let out = rig.send(Input::OutputLost);
-    assert_eq!(out[..2], [Action::Run(false), Action::OpenOutput]);
+    let out = rig.lose();
+    assert_eq!(out[..2], [Action::Run(false), Action::OpenOutput(2)]);
     assert_eq!(goes(&out), [(ms(12_000), true)]);
     rig.taken();
     // Lost twice over, the second message says nothing new.
-    assert_eq!(rig.send(Input::OutputLost), []);
+    let device = rig.core.device - 1;
+    assert_eq!(rig.send(Input::OutputLost { device }), []);
     rig.fill();
     assert_eq!(rig.state(), Buffering);
-    rig.send(Input::Output(Ok(())));
+    rig.answer(Ok(()));
     assert_eq!(rig.state(), Playing);
 
     // While paused it stays paused.
     rig.command(Command::Pause);
     rig.later(1_000);
-    rig.send(Input::OutputLost);
-    rig.send(Input::Output(Ok(())));
+    rig.lose();
+    rig.answer(Ok(()));
     rig.fill();
     assert_eq!(rig.state(), Paused);
 }
@@ -1284,7 +1298,7 @@ fn a_device_that_is_not_needed_is_only_closed() {
     });
     rig.later(1_000);
     let epoch = rig.core.epoch;
-    rig.send(Input::OutputLost);
+    rig.lose();
     assert_eq!((rig.core.output, rig.core.epoch), (Output::Closed, epoch));
 
     // The film is over.
@@ -1293,9 +1307,9 @@ fn a_device_that_is_not_needed_is_only_closed() {
     rig.finished = true;
     rig.later(1_000);
     assert_eq!(rig.state(), Ended);
-    rig.send(Input::OutputLost);
+    rig.lose();
     assert_eq!((rig.core.output, rig.state()), (Output::Closed, Ended));
-    assert!(rig.command(Command::Play).contains(&Action::OpenOutput));
+    assert!(rig.command(Command::Play).iter().any(opens));
 }
 
 #[test]
@@ -1303,49 +1317,49 @@ fn a_device_that_keeps_failing_is_given_up() {
     let mut rig = Rig::playing();
     for _ in 0..2 {
         rig.later(999);
-        assert!(rig.send(Input::OutputLost).contains(&Action::OpenOutput));
-        rig.send(Input::Output(Ok(())));
+        assert!(rig.lose().iter().any(opens));
+        rig.answer(Ok(()));
         rig.fill();
         assert_eq!(rig.state(), Playing);
     }
     // One that has worked for a second starts the count again.
     rig.later(1_000);
-    rig.send(Input::OutputLost);
+    rig.lose();
     for _ in 0..2 {
-        rig.send(Input::Output(Ok(())));
-        assert!(rig.send(Input::OutputLost).contains(&Action::OpenOutput));
+        rig.answer(Ok(()));
+        assert!(rig.lose().iter().any(opens));
     }
-    rig.send(Input::Output(Ok(())));
-    let out = rig.send(Input::OutputLost);
+    rig.answer(Ok(()));
+    let out = rig.lose();
     assert_eq!(out[0], sound(false));
-    assert!(!out.contains(&Action::OpenOutput));
+    assert!(!out.iter().any(opens));
     // The viewer can try again, as often as before.
     rig.command(Command::Play);
-    rig.send(Input::Output(Ok(())));
-    assert!(rig.send(Input::OutputLost).contains(&Action::OpenOutput));
+    rig.answer(Ok(()));
+    assert!(rig.lose().iter().any(opens));
 }
 
 #[test]
 fn a_new_film_waits_for_the_sound_again() {
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
-    rig.send(OUTPUT_FAILED);
+    rig.answer(NO_DEVICE);
     let open = || Command::Open {
         playable: film(&[VIDEO, AUDIO]),
         at: ms(0),
         paused: false,
     };
-    assert!(rig.command(open()).contains(&Action::OpenOutput));
+    assert!(rig.command(open()).iter().any(opens));
     assert!(matches!(rig.core.output, Output::Opening { .. }));
     // The viewer learns that the sound is back, and what fails again is no news.
-    assert_eq!(rig.send(OUTPUT_FAILED), []);
+    assert_eq!(rig.answer(NO_DEVICE), []);
     rig.command(open());
-    assert!(rig.send(Input::Output(Ok(()))).contains(&sound(true)));
+    assert!(rig.answer(Ok(())).contains(&sound(true)));
     rig.command(Command::Stop);
     rig.command(open());
     // But not for a device that still has not answered.
     rig.later(2_000);
     let out = rig.command(open());
-    assert!(!out.contains(&Action::OpenOutput));
+    assert!(!out.iter().any(opens));
     rig.level(Lane::Video, Level::Arrived);
     rig.level(Lane::Video, Level::Ready);
     assert_eq!(rig.state(), Playing);
@@ -1369,7 +1383,7 @@ fn a_crash_ends_everything_and_playing_tries_again() {
     assert_eq!(rig.core.deadline(), None);
     let out = rig.command(Command::Play);
     assert!(matches!(out[0], Action::Replace(_)), "{out:?}");
-    assert!(out.contains(&Action::OpenOutput));
+    assert!(out.iter().any(opens));
     assert_eq!(goes(&out), [(ms(12_000), true)]);
 
     let mut rig = Rig::new();
@@ -1483,6 +1497,40 @@ impl Rig {
     }
 }
 
+impl Rig {
+    /// From here on every thread does its work, and the viewer lets the film play.
+    fn play_to_the_end(&mut self) {
+        let mut out = self.answer(Ok(()));
+        out.extend(self.command(Command::Seek(ms(50_000))));
+        out.extend(self.command(Command::Play));
+        for _ in 0..20 {
+            for action in mem::take(&mut out) {
+                match action {
+                    Action::OpenOutput(_) | Action::Resume => out.extend(self.answer(Ok(()))),
+                    Action::Go(go) if go.epoch == self.core.epoch => {
+                        let media = go.to;
+                        self.heard = Some(Position {
+                            epoch: go.epoch,
+                            media,
+                        });
+                        self.finished = true;
+                        out.extend(self.report(go.epoch, Report::Taken));
+                        let lanes = [(go.video, Lane::Video), (go.audio, Lane::Audio)];
+                        for (_, lane) in lanes.iter().filter(|(track, _)| track.is_some()) {
+                            for level in [Level::Arrived, Level::Ready, Level::Ended] {
+                                out.extend(self.report(go.epoch, Report::Level(*lane, level)));
+                            }
+                        }
+                        out.extend(self.report(go.epoch, Report::Read(media, Then::Finish)));
+                    }
+                    _ => {}
+                }
+            }
+            out.extend(self.pass(250));
+        }
+    }
+}
+
 /// What the actions so far add up to.
 #[derive(Default)]
 struct Seen {
@@ -1550,9 +1598,9 @@ proptest! {
                     out
                 }
                 Event::Output(works) => {
-                    rig.send(Input::Output(works.then_some(()).ok_or(OutputError::NoDevice)))
+                    rig.answer(works.then_some(()).ok_or(OutputError::NoDevice))
                 }
-                Event::OutputLost => rig.send(Input::OutputLost),
+                Event::OutputLost => rig.lose(),
                 Event::Crashed => rig.send(Input::Crashed),
                 Event::Heard(media, finished) => {
                     rig.heard = Some(Position { epoch: rig.core.epoch, media });
@@ -1564,5 +1612,156 @@ proptest! {
             prop_assert!(!idle || opens || out.is_empty(), "{out:?}");
             seen.take(&out);
         }
+        rig.play_to_the_end();
+        let state = rig.state();
+        prop_assert!(matches!(state, Idle | Ended | PlayerState::Error(_)), "{state:?}");
     }
+}
+
+#[test]
+fn a_late_answer_of_an_older_device_counts_for_nothing() {
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    let older = rig.core.device;
+    rig.command(Command::Stop);
+    rig.command(Command::Open {
+        playable: film(&[VIDEO]),
+        at: ms(0),
+        paused: false,
+    });
+    for device in [older, older + 1] {
+        let result = Ok(());
+        assert_eq!(rig.send(Input::Output { device, result }), []);
+        assert_eq!(rig.send(Input::OutputLost { device }), []);
+    }
+    let out = rig.command(Command::Open {
+        playable: film(&[AUDIO]),
+        at: ms(0),
+        paused: false,
+    });
+    assert!(out.iter().any(opens), "{out:?}");
+    let (device, result) = (older, NO_DEVICE);
+    assert_eq!(rig.send(Input::Output { device, result }), []);
+    rig.answer(Ok(()));
+    rig.level(Lane::Audio, Level::Ready);
+    assert_eq!(rig.state(), Playing);
+    // Nobody has asked again.
+    assert_eq!(rig.answer(Ok(())), []);
+}
+
+#[test]
+fn a_device_that_goes_before_it_has_answered_is_lost_too() {
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    let first = rig.core.device;
+    let out = rig.lose();
+    assert!(out.contains(&Action::OpenOutput(first + 1)), "{out:?}");
+    assert_eq!(goes(&out), [(ms(10_000), true)]);
+    // The answer was on its way.
+    let (device, result) = (first, Ok(()));
+    assert_eq!(rig.send(Input::Output { device, result }), []);
+    rig.lose();
+    assert_eq!(rig.lose()[0], sound(false));
+    // One that answered too late, and is gone before its answer comes.
+    rig.command(Command::Play);
+    assert_eq!(rig.lose(), []);
+    assert!(rig.command(Command::Play).iter().any(opens));
+}
+
+#[test]
+fn playback_goes_on_past_the_length_the_file_claims() {
+    // The claim is 100 s, and the sound has come to 140 s.
+    let late = || {
+        let mut rig = Rig::playing();
+        rig.later(1_000);
+        rig.hear(140_000);
+        rig
+    };
+    let mut rig = late();
+    let out = rig.level(Lane::Audio, Level::Broken(DAMAGED));
+    let mut system = clock(1, 140_000);
+    system.run(rig.at, true);
+    assert_eq!(out[1], Action::Clock(Some(system)));
+    // The viewer sees the claim.
+    assert_eq!(rig.later(250), [position(100_000)]);
+
+    let mut rig = late();
+    let out = rig.lose();
+    assert_eq!(goes(&out), [(ms(140_000), true)]);
+    assert!(out.contains(&position(100_000)));
+
+    let mut rig = late();
+    rig.send(Input::Crashed);
+    assert_eq!(goes(&rig.command(Command::Play)), [(ms(140_000), true)]);
+}
+
+#[test]
+fn a_place_that_waits_behind_a_first_answer_has_its_own_time() {
+    let mut rig = Rig::open(&[VIDEO]);
+    rig.command(Command::Seek(ms(20_000)));
+    rig.send(Input::Taken { epoch: 1 });
+    // The thread has opened the file and can hang now.
+    assert_eq!(rig.core.deadline(), Some(rig.at + 100 * MS));
+    assert!(matches!(rig.later(100)[0], Action::Replace(_)));
+}
+
+#[test]
+fn a_broken_picture_without_a_device_goes_on_silently() {
+    let broken = Level::Broken(DAMAGED);
+    let reads_sound = |out: &[Action]| {
+        let sound = |action: &Action| matches!(action, Action::Go(go) if go.audio.is_some());
+        out.iter().any(sound)
+    };
+    // The sound was read when the device failed.
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    rig.answer(NO_DEVICE);
+    assert_eq!(goes(&rig.level(Lane::Video, broken)), []);
+    assert_eq!(rig.state(), Playing);
+    // It is still read after a seek, although nobody hears it.
+    assert!(reads_sound(&rig.command(Command::Seek(ms(20_000)))));
+    rig.level(Lane::Video, broken);
+    assert_eq!(rig.state(), Playing);
+
+    // It was not read, because the picture was enough.
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    rig.answer(NO_DEVICE);
+    rig.command(Command::Seek(ms(20_000)));
+    let out = rig.level(Lane::Video, broken);
+    assert_eq!(goes(&out), [(ms(20_000), true)]);
+    assert!(reads_sound(&out));
+    assert_eq!(goes(&rig.level(Lane::Video, broken)), []);
+    assert_eq!(rig.state(), Playing);
+
+    // Sound that cannot be played either is no help.
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    rig.level(Lane::Audio, broken);
+    rig.answer(NO_DEVICE);
+    rig.level(Lane::Video, broken);
+    assert_eq!(rig.state(), failed(DAMAGED));
+}
+
+#[test]
+fn a_device_that_comes_back_for_nothing_changes_nothing() {
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    rig.later(2_000);
+    rig.command(Command::SelectTrack {
+        kind: TrackKind::Audio,
+        id: None,
+    });
+    let out = rig.answer(Ok(()));
+    assert_eq!(goes(&out), []);
+    assert!(out.contains(&sound(true)));
+}
+
+#[test]
+fn sound_that_nobody_reads_ends_at_the_claimed_length() {
+    let mut rig = Rig::open(&[AUDIO]);
+    rig.taken();
+    // The sound thread hangs, so its queue fills up and the demux thread never gets to the end.
+    rig.later(2_000);
+    rig.taken();
+    assert_eq!(rig.state(), Playing);
+    rig.later(89_999);
+    assert_eq!(rig.state(), Playing);
+    assert_eq!(rig.core.deadline(), Some(rig.at + 10 * MS));
+    rig.later(10);
+    assert_eq!(rig.state(), Ended);
 }
