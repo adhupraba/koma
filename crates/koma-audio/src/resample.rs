@@ -192,8 +192,17 @@ mod tests {
             .collect()
     }
 
+    fn resampler(from: u32, to: u32, channels: usize) -> Resampler {
+        // No filter is larger than DSD needs. Checked first, because a huge one takes the tests many seconds.
+        let rate = workable_rate(from, to);
+        assert!(RATES.contains(&rate), "{from} to {to}: {rate} Hz");
+        let chunk = chunk_frames(rate, to);
+        assert!(chunk < 20_000, "{from} to {to}: {chunk} frames");
+        Resampler::new(from, to, channels).unwrap()
+    }
+
     fn convert(from: u32, to: u32, input: &[f32], piece: usize) -> Vec<f32> {
-        let mut resampler = Resampler::new(from, to, 2).unwrap();
+        let mut resampler = resampler(from, to, 2);
         let mut out = Vec::new();
         for part in input.chunks(piece * 2) {
             resampler.push(part, &mut out);
@@ -205,7 +214,7 @@ mod tests {
     #[test]
     fn equal_rates_copy_the_samples() {
         let input = sine(1_000.0, 48_000, 500);
-        let mut resampler = Resampler::new(48_000, 48_000, 2).unwrap();
+        let mut resampler = resampler(48_000, 48_000, 2);
         let mut out = vec![7.0];
         resampler.push(&input, &mut out);
         assert_eq!(out[1..], input);
@@ -257,7 +266,7 @@ mod tests {
             assert_eq!(workable_rate(from, to), rate, "{from} to {to}");
         }
         // Sound comes out after less than half a second, and the length follows the rounded rate.
-        let mut resampler = Resampler::new(44_101, 48_000, 1).unwrap();
+        let mut resampler = resampler(44_101, 48_000, 1);
         let mut out = Vec::new();
         resampler.push(&vec![0.25; 20_000], &mut out);
         assert!(out.len() > 10_000);
@@ -315,7 +324,7 @@ mod tests {
 
     #[test]
     fn sound_comes_out_while_it_goes_in() {
-        let mut resampler = Resampler::new(44_100, 48_000, 2).unwrap();
+        let mut resampler = resampler(44_100, 48_000, 2);
         let mut out = Vec::new();
         resampler.push(&sine(440.0, 44_100, 4_410), &mut out);
         // 100 ms went in; at most one chunk and the filter's delay may still be inside.
@@ -327,7 +336,7 @@ mod tests {
     fn reset_and_finish_start_anew() {
         let input = sine(440.0, 44_100, 3_000);
         let fresh = convert(44_100, 48_000, &input, 3_000);
-        let mut resampler = Resampler::new(44_100, 48_000, 2).unwrap();
+        let mut resampler = resampler(44_100, 48_000, 2);
         let mut out = Vec::new();
         resampler.push(&sine(900.0, 44_100, 2_500), &mut out);
         resampler.reset();
@@ -351,6 +360,8 @@ mod tests {
             let error = Resampler::new(from, to, channels).err();
             assert_eq!(error, Some(AudioError::UnsupportedRate { from, to }));
         }
-        assert!(Resampler::new(1_000, 3_000_000, 1).is_ok());
+        for rate in [1_000, 3_000_000] {
+            assert!(Resampler::new(rate, rate, 1).is_ok());
+        }
     }
 }
