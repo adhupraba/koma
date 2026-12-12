@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering, f
 
 use koma_core::MediaTime;
 
+use crate::clock::Markers;
 use crate::num::tame;
 
 /// The loudest boost: +300 %.
@@ -100,6 +101,8 @@ pub struct Shared {
     pub gain: AtomicU32,
     /// The audio delay in nanoseconds.
     pub delay: AtomicI64,
+    /// The frames written to the ring so far.
+    pub written: AtomicU64,
     /// Every frame before this one is to be discarded.
     pub flushed: AtomicU64,
     /// No more frames follow the ones in the ring.
@@ -107,6 +110,7 @@ pub struct Shared {
     pub underruns: AtomicU64,
     pub failed: AtomicBool,
     pub run: Published<4>,
+    pub markers: Markers,
 }
 
 impl Default for Shared {
@@ -115,11 +119,13 @@ impl Default for Shared {
             paused: AtomicBool::new(false),
             gain: AtomicU32::new(1.0_f32.to_bits()),
             delay: AtomicI64::new(0),
+            written: AtomicU64::new(0),
             flushed: AtomicU64::new(0),
             ended: AtomicBool::new(false),
             underruns: AtomicU64::new(0),
             failed: AtomicBool::new(false),
             run: Published::new(Run::default().to_words()),
+            markers: Markers::default(),
         }
     }
 }

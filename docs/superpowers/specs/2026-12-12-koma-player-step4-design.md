@@ -89,7 +89,8 @@ f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ─�
   counts, and a flush writes its marker before it publishes its frame count. They sit in a table of 256 slots **[Call]** with a sequence counter each. The writer replaces an old marker once a later one is being
   heard. While none is, a new marker takes the place of the newest one, so a paused or empty output never stops a speed change or a seek. That takes more
   than about 200 speed changes a second, or as many during one pause, and until the new marker is reached the clock can then be off by a few hundred
-  milliseconds. The last flush also has a slot of its own, so its epoch is never lost. A device delay of more than a second, far above
+  milliseconds. The last flush also has a slot of its own, so its epoch is never lost; with a full
+  table a position can carry an older epoch for a callback or two, until the callback has handled the flush, and readers ignore it. A device delay of more than a second, far above
   what Koma asks for, would break these rules **[Call]**. Any number of readers can look, and a reader that stops looking blocks nobody.
 - Two readers: the frame scheduler, and the engine, which reports the position four times a second **[Call]**, also while the window is minimised.
 - A position carries its marker's **epoch**, so a position from before a seek is never mistaken for one after it.

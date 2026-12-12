@@ -32,6 +32,18 @@ pub fn tame(value: f32) -> f32 {
     }
 }
 
+/// How long `frames` frames last at `rate` hertz, in nanoseconds.
+pub fn nanos(frames: u64, rate: u32) -> i64 {
+    let nanos = u128::from(frames) * 1_000_000_000 / u128::from(rate);
+    i64::try_from(nanos).unwrap_or(i64::MAX)
+}
+
+/// How many whole frames at `rate` hertz fit into `nanos` nanoseconds; none into a negative time.
+pub fn frames(nanos: i64, rate: u32) -> u64 {
+    let frames = u128::try_from(nanos).unwrap_or(0) * u128::from(rate) / 1_000_000_000;
+    u64::try_from(frames).unwrap_or(u64::MAX)
+}
+
 /// `part` of `whole`, as a gain.
 #[allow(
     clippy::cast_precision_loss,
@@ -54,6 +66,16 @@ pub fn gain_for(peak: f32, unity: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_and_time_convert() {
+        assert_eq!(nanos(3, 8_000), 375_000);
+        assert_eq!(nanos(u64::MAX, 1), i64::MAX);
+        assert_eq!(frames(375_000, 8_000), 3);
+        assert_eq!(frames(374_999, 8_000), 2);
+        assert_eq!(frames(-1, 8_000), 0);
+        assert_eq!(frames(i64::MAX, u32::MAX), u64::MAX);
+    }
 
     #[test]
     fn wild_samples_are_tamed() {

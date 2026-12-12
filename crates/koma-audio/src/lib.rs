@@ -2,12 +2,14 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+// The writer, which joins these three, follows in the next change.
+#[cfg_attr(not(test), expect(dead_code))]
+mod clock;
 mod error;
 pub mod layout;
 mod limiter;
 mod mix;
 mod num;
-// The writer and the clock, which join these two to the outside, follow in the next change.
 #[cfg_attr(not(test), expect(dead_code))]
 mod render;
 pub mod resample;
@@ -15,6 +17,7 @@ pub mod resample;
 mod shared;
 mod tempo;
 
+pub use clock::{ClockReader, Position};
 pub use error::AudioError;
 pub use limiter::Limiter;
 pub use mix::Mixer;

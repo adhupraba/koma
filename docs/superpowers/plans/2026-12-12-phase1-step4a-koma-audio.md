@@ -99,7 +99,7 @@ heard_at: i64)`, where `heard_at` is the instant, in nanoseconds of the player's
 **Produces:** `Marker { epoch: u32, frame: u64, media: MediaTime, speed: Speed }`; `ClockReader` (one for each reader): `position(&mut self, at: i64) ->
 Option<Position>` with `Position { epoch, media }`; `is_finished(at)`. The run, the marker table and their rules are in the design.
 
-- [ ] **Tests:** the position follows frames, speed and markers; it stands still while paused and stops at the last frame written; it follows a display time
+- [x] **Tests:** the position follows frames, speed and markers; it stands still while paused and stops at the last frame written; it follows a display time
   beyond the output delay; of two markers at one frame the later counts; small changes of
   `heard_at` are smoothed, changes above 20 ms taken at once; delay shifts it; no position before the first marker; pausing and resuming never moves it
   back; a paused flush reports the new epoch; a reader racing a writer never sees a torn value. **Commit** `feat(audio): tell which media time is heard`.
