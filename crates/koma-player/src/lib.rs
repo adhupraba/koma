@@ -9,6 +9,8 @@ mod clock;
 mod core;
 mod decode;
 #[cfg_attr(not(test), expect(dead_code))]
+mod demux;
+#[cfg_attr(not(test), expect(dead_code))]
 mod frames;
 #[cfg_attr(not(test), expect(dead_code))]
 mod packets;

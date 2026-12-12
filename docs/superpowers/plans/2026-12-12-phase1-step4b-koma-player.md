@@ -300,11 +300,11 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
 
 - [x] **Tests, worker:** commands come before steps and in order; a panic reaches `gone(true)`; dropping the handle ends a parked thread; 100,000 sends from another thread: each is taken with the flag
   clear, and a trigger after the last take is still set.
-- [ ] **Tests, demux** (calling `step` directly): the MP4 clip gives each lane a `Part`, its packets in order and `End`; a seek to 1.5 s starts at the keyframe at 1 s; the TS clip seeked exactly to its 1.5 s decodes to a picture
+- [x] **Tests, demux** (calling `step` directly): the MP4 clip gives each lane a `Part`, its packets in order and `End`; a seek to 1.5 s starts at the keyframe at 1 s; the TS clip seeked exactly to its 1.5 s decodes to a picture
   at the target; two parts give two `Part`s and rising times; a file cut in the middle says `Finish` with `until` at its last data, and as a first part `Continue`; a `Playable` whose
   end is 1 s too early still gives every packet (Review Focus 1); a full lane waits and goes on after a pop; a full lane beside an empty one goes on to 128 MiB and then gives `Quiet` or `Ready` (test with tiny limits passed in); an
   unsupported codec is `Broken` for one lane only (Review Focus 5); a missing file says `Fail(Source(NotFound))`; a blocking source returns to the mailbox when interrupted.
-- [ ] **Implement. Commit** `feat(player): demux on a thread of its own`.
+- [x] **Implement. Commit** `feat(player): demux on a thread of its own`.
 
 ### Task 9: the video thread
 **Files:** Create `src/video.rs`.
