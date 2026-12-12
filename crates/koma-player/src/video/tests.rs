@@ -9,7 +9,7 @@ use super::*;
 use crate::clock::{Clock, SharedClock, SystemClock};
 use crate::frames::Shown;
 use crate::packets::{Item, Part};
-use crate::test_media::{H264_AAC_MP4, HEVC10_FEATURES_MKV, demuxer};
+use crate::test_media::{H264_AAC_MP4, HEVC10_FEATURES_MKV, damaged, demuxer};
 use crate::worker::Wake;
 
 fn ms(millis: i64) -> MediaTime {
@@ -148,27 +148,6 @@ fn fill(queue: &Queue, clip: &[u8], shift: i64, end: Option<i64>, numbers: Range
 
 fn end(queue: &Queue) {
     queue.push_item(Item::End { until: ms(0) });
-}
-
-/// The MP4 clip with the data of these pictures destroyed.
-fn damaged(pictures: Range<usize>) -> Vec<u8> {
-    let mut clip = H264_AAC_MP4.to_vec();
-    let mut file = demuxer(H264_AAC_MP4);
-    file.set_active_streams(&[0]);
-    let mut packet = Packet::new().unwrap();
-    let mut number = 0;
-    while file.read_packet(&mut packet).unwrap() {
-        if pictures.contains(&number) {
-            let data = packet.data();
-            let at = clip
-                .windows(data.len())
-                .position(|window| window == data)
-                .unwrap();
-            clip[at..at + data.len()].fill(0xff);
-        }
-        number += 1;
-    }
-    clip
 }
 
 /// The times of `count` pictures of 40 ms from `first` on.
@@ -426,7 +405,13 @@ fn it_says_when_it_runs_dry() {
 fn damaged_packets_are_skipped() {
     let mut bench = Bench::new();
     bench.attach(1, None);
-    fill(&bench.queue, &damaged(3..20), 0, None, 0..99);
+    fill(
+        &bench.queue,
+        &damaged(H264_AAC_MP4, 0, 3..20),
+        0,
+        None,
+        0..99,
+    );
     end(&bench.queue);
     let times = bench.watch();
     assert!(times.len() > 25 && times.is_sorted(), "{times:?}");
@@ -450,7 +435,7 @@ fn a_track_that_does_not_decode_is_broken() {
     let mut bench = Bench::new();
     bench.attach(1, None);
     // One part that claims to last 40 s.
-    let mut file = demuxer(&damaged(0..50));
+    let mut file = demuxer(&damaged(H264_AAC_MP4, 0, 0..50));
     file.set_active_streams(&[0]);
     let decoder = VideoDecoder::open(&file, 0, None).unwrap();
     bench.queue.push_item(Item::Part(Box::new(Part {

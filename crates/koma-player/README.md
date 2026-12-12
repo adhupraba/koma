@@ -30,6 +30,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   broken, and its queue closes.
 - `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
   place. A full queue makes it wait until the next picture is due.
+- `AudioWorker` owns the sound device: it opens it paused, and cuts the sound to its part and to the place of a seek, inside a block too. Silence that the file
+  says is there goes out 1 s at a time, so the sound clock runs on. Without a device it closes the packet queue, so the demux thread never waits for it.
 
 ## Invariants
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the

@@ -340,9 +340,9 @@ it tells the engine's `Message` (Task 11; define the enum here). `FakeBackend` i
 - `Ready` from 100 ms in the writer or at the end; `Starved` at 0 before the end. A full ring waits 50 ms **[Call]**, an empty packet queue 10 ms while sound runs out, a suspended device 1 s.
 - Without an output the packets are dropped, so the demux thread is never held up.
 
-- [ ] **Tests:** the FLAC clip comes out of the fake device bit-exact at 48 kHz stereo; an exact start at 0.5 s gives the 24,001st frame first; the second part follows without a gap; `End` gives silence up to `until` and then
+- [x] **Tests:** the FLAC clip comes out of the fake device bit-exact at 48 kHz stereo; an exact start at 0.5 s gives the 24,001st frame first; the second part follows without a gap; `End` gives silence up to `until` and then
   `is_finished`; `Quiet` of 60 s keeps the clock moving for 60 s, and sound that comes back after it is at its place; a change from 5.1 to stereo in the middle keeps the length; `Open` that fails drops packets; a lost device is told once; `Speed` reaches the clock; damaged packets leave silence of their length.
-- [ ] **Implement. Commit** `feat(player): decode sound on its own thread`.
+- [x] **Implement. Commit** `feat(player): decode sound on its own thread`.
 
 ### Task 11: the engine and the player
 **Files:** Create `src/engine.rs`, `src/player.rs`.
