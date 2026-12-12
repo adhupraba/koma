@@ -36,7 +36,18 @@ measures them only on nightly. cargo-mutants copies only files git does not igno
 `spikes/` and its build output stay out of its scratch tree. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
 CI passes the pull request's base branch) to the working tree: untracked `.rs` files fail the gate, so stage new
 files first; a diff without Rust files skips it; a run over 10 minutes fails, meaning the change should be split.
-`cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule.
+`cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
+the gate like a missed one, so tests bound every loop that a mutant could make endless.
+
+Three settings keep the mutation gate inside its budget on the slower runners (measured 2026-12-12):
+- `CARGO_INCREMENTAL=1` in `ci.yml` and `scheduled.yml`: `rust-cache` turns incremental builds off, which made the
+  gate take 53 s instead of 29 s for 52 mutants of `koma-ffmpeg` (Linux, three cores).
+- `CARGO_TARGET_DIR` in `ci.yml`: cargo-mutants builds in a temporary copy of the tree; with the checkout's `target/`
+  it reuses the dependencies the earlier gates compiled. On macOS its own cold build took 55 to 340 s, against 7 to
+  21 s for the same crates in `target/`. Never set this on a development machine: the last mutant's build stays in the
+  folder, and a later `cargo` command could take it for the real one.
+- `[profile.dev.build-override] debug = false` in the root `Cargo.toml`: `--workspace` and `--package` builds share
+  one build of bindgen and the FFmpeg bindings.
 
 ## 3. Test layers
 | Layer | Where | Counts toward unit coverage | When |
