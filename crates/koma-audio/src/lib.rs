@@ -19,7 +19,8 @@ mod writer;
 pub use koma_core::Speed;
 
 pub use clock::{ClockReader, Position};
-pub use cpal_output::{CpalOutput, OutputStream};
+pub use cpal_output::CpalBackend;
+pub use device::{Backend, Stream};
 pub use error::{AudioError, OutputError};
 pub use limiter::Limiter;
 pub use mix::Mixer;

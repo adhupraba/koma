@@ -10,7 +10,7 @@ use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
 use koma_audio::device::plan;
-use koma_audio::{CpalOutput, Speed, pipe};
+use koma_audio::{Backend, CpalBackend, Speed, pipe};
 use koma_core::{ChannelPosition, MediaTime};
 
 /// Not the usual device rate, so the resampler works too.
@@ -28,8 +28,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_or(Ok(1_000), |arg| arg.parse())?;
     let speed = Speed::new(speed).ok_or("the speed must be 250 to 2000")?;
 
-    let output = CpalOutput::new()?;
-    let device = output.device()?;
+    let mut backend = CpalBackend::default();
+    let device = backend.device()?;
     let plan = plan(device);
     let speakers: Vec<ChannelPosition> = (plan.format.layout.iter().copied())
         .filter(|speaker| *speaker != ChannelPosition::Unknown)
@@ -47,7 +47,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let origin = Instant::now();
     let now = || i64::try_from(origin.elapsed().as_nanos()).unwrap_or(i64::MAX);
-    let stream = output.open(&plan, renderer, origin, |error| println!("ended: {error}"))?;
+    let ended = Box::new(|error| println!("ended: {error}"));
+    let stream = backend.open(&plan, renderer, origin, ended)?;
     stream.play()?;
     controls.set_paused(false);
 

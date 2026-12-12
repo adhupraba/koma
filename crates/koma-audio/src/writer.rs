@@ -8,6 +8,7 @@ use std::iter::repeat;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use koma_core::{ChannelPosition, MediaTime};
 use rtrb::{Producer, RingBuffer};
@@ -326,6 +327,16 @@ impl Writer {
             }
         }
         false
+    }
+
+    /// How long the sound that is made but not yet taken by the callback plays. Sound dropped by a flush does not count.
+    #[must_use]
+    pub fn buffered(&self) -> Duration {
+        let channels = self.ring_channels();
+        let in_ring = (self.ring.buffer().capacity() - self.ring.slots()) / channels;
+        let since_flush = self.written - self.shared.flushed.load(Ordering::Relaxed);
+        let frames = since_flush.min(in_ring as u64) + (self.ready.len() / channels) as u64;
+        Duration::from_nanos(nanos(frames, self.format.rate).unsigned_abs())
     }
 
     /// Puts a block where its timestamp says.
@@ -693,6 +704,58 @@ mod tests {
         let epochs = rig.heard.iter().filter_map(|(_, position)| *position);
         assert!(epochs.map(|(epoch, _)| epoch).all(|epoch| epoch == 3));
         assert_eq!(rig.controls.underruns(), 0);
+    }
+
+    #[test]
+    fn the_writer_knows_how_much_sound_is_left() {
+        let mut rig = rig();
+        assert_eq!(rig.writer.buffered(), Duration::ZERO);
+        rig.writer.flush(1, time(0));
+        rig.writer.write(&sound(0, 800), Some(time(0)));
+        assert_eq!(rig.writer.buffered(), Duration::from_millis(100));
+        // More than the ring holds counts too.
+        rig.writer.write(&sound(800, 1_600), Some(time(800)));
+        assert_eq!(rig.writer.buffered(), Duration::from_millis(300));
+        rig.tick();
+        rig.tick();
+        assert_eq!(rig.writer.buffered(), Duration::from_millis(280));
+        // After a flush the ring still holds the old sound, which nobody will hear.
+        rig.writer.flush(2, time(0));
+        assert_eq!(rig.writer.buffered(), Duration::ZERO);
+        rig.writer.write(&sound(0, 80), Some(time(0)));
+        assert_eq!(rig.writer.buffered(), Duration::from_millis(10));
+        rig.tick();
+        rig.tick();
+        assert_eq!(rig.writer.buffered(), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_sound_left_is_counted_in_frames() {
+        let (mut writer, mut renderer, _, _) = pipe(&DeviceFormat {
+            rate: RATE,
+            layout: vec![FrontLeft, FrontRight],
+        });
+        writer
+            .set_source(RATE, 2, &[FrontLeft, FrontRight])
+            .unwrap();
+        writer.flush(1, time(0));
+        writer.write(&[0.5; 2 * 800], Some(time(0)));
+        assert_eq!(writer.buffered(), Duration::from_millis(100));
+        writer.write(&[0.5; 2 * 1_600], Some(time(800)));
+        assert_eq!(writer.buffered(), Duration::from_millis(300));
+        // The callback takes 80 frames, 10 ms.
+        renderer.render(&mut [0.0; 2 * 80], 0);
+        assert_eq!(writer.buffered(), Duration::from_millis(290));
+    }
+
+    #[test]
+    fn faster_sound_lasts_shorter() {
+        let mut rig = rig();
+        rig.writer.flush(1, time(0));
+        rig.writer.set_speed(Speed::new(2_000).unwrap());
+        rig.writer.write(&sound(0, 8_000), Some(time(0)));
+        let left = rig.writer.buffered().as_millis();
+        assert!((440..=500).contains(&left), "{left} ms");
     }
 
     #[test]

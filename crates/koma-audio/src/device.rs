@@ -1,11 +1,11 @@
 //! What Koma asks of the output device, and what its answers mean (ADR-0037).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::ErrorKind;
 
 use crate::layout::{HostKind, output_layout};
-use crate::{DeviceFormat, OutputError};
+use crate::{DeviceFormat, OutputError, Renderer};
 
 /// An output device as its sound system describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,51 @@ pub struct StreamPlan {
     pub format: DeviceFormat,
     /// Frames for each callback, or the sound system's own choice.
     pub buffer: Option<u32>,
+}
+
+/// Hears why a stream stopped by itself.
+pub type Ended = Box<dyn FnOnce(OutputError) + Send>;
+
+/// A sound system: [`CpalBackend`](crate::CpalBackend), or a fake in tests. Its calls can wait for the sound server, so keep them off
+/// the UI thread.
+pub trait Backend: Send {
+    /// Connects to the sound system anew and describes its default device.
+    ///
+    /// # Errors
+    /// When no sound system answers or it has no device.
+    fn device(&mut self) -> Result<DeviceInfo, OutputError>;
+
+    /// Opens a stream on the device described last. It starts with [`Stream::play`]. `origin` is zero on the player's clock.
+    ///
+    /// Pause the [`Controls`](crate::Controls) before, and resume them once `play` has returned: the sound server asks for
+    /// sound ahead of the start, and the audio clock would run before anything is heard.
+    ///
+    /// `ended` is told once when the stream stops by itself. Then describe the device and open again.
+    ///
+    /// # Errors
+    /// When the device does not take the stream.
+    fn open(
+        &mut self,
+        plan: &StreamPlan,
+        renderer: Renderer,
+        origin: Instant,
+        ended: Ended,
+    ) -> Result<Box<dyn Stream>, OutputError>;
+}
+
+/// An open stream. Dropping it closes it.
+pub trait Stream: Send {
+    /// Starts or resumes the device.
+    ///
+    /// # Errors
+    /// When the device refuses.
+    fn play(&self) -> Result<(), OutputError>;
+
+    /// Suspends the device. Pause with [`Controls::set_paused`](crate::Controls::set_paused) first: that one fades.
+    ///
+    /// # Errors
+    /// When the device refuses.
+    fn suspend(&self) -> Result<(), OutputError>;
 }
 
 /// The stream that suits `device`.
