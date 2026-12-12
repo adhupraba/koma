@@ -110,14 +110,17 @@ seeking) and decoding.
   borrows both and a source that panics mid-read leaves the buffer in place. `read` returns the count, `AVERROR_EOF` for `Ok(0)`,
   `AVERROR_EXIT` when the interrupt is triggered or the source returns `Interrupted`, else `AVERROR(EIO)` (both
   errors stored for `take_error`); `seek` answers `AVSEEK_SIZE` with the size (`AVERROR(ENOSYS)` if unknown, position
-  kept) and otherwise moves to `io::new_position` or returns `AVERROR(EINVAL)`. `read_buffered`, which the read
-  callback calls, has the source read into a zeroed 64 KiB scratch buffer the state owns (allocated once) and copies
-  only the bytes read into FFmpeg's memory, taken as `MaybeUninit<u8>` because FFmpeg may never have written it; its
-  result is a `NonZero<c_int>`, so a read callback that returns 0 cannot be written. `read` itself is kept for the
-  tests. `new_position` ignores
+  kept) and otherwise moves to `io::new_position` or returns `AVERROR(EINVAL)`. `fill`, which the read callback
+  calls, has the source read into a zeroed 64 KiB scratch buffer the state owns (allocated once); the callback copies
+  the bytes read from there. `read` itself is kept for the tests. `new_position` ignores
   `AVSEEK_FORCE`, handles `SEEK_SET`, `SEEK_CUR` and `SEEK_END`, and refuses targets below 0 or above `i64::MAX`.
 - `ffi::io::Io`: owns an `AVIOContext` (64 KiB buffer from `av_mallocz`, read-only, seekable) whose `read` and `seek`
-  callbacks are shims around `IoState` under `guard::guarded` (fallback `AVERROR_EXTERNAL`). `as_ptr` gives the
+  callbacks are shims around `IoState` under `guard::guarded` (fallback `AVERROR_EXTERNAL`). `read` copies what
+  `IoState::fill` read into FFmpeg's memory, taken as `MaybeUninit<u8>` because FFmpeg may never have written it, and
+  returns the count it copied by, as a `NonZero<c_int>` so it can never return 0. The copy and the count stay together
+  on purpose: FFmpeg trusts the count, and a mutant that reported one byte without writing any made it demux whatever
+  its probe buffer held before. On the macOS runner that was an earlier clip, and the tests ran until the timeout
+  (2026-12-11; reproduced on Linux with a `malloc` that hands out memory filled with a clip). `as_ptr` gives the
   context to FFmpeg; `take_error` returns the stored source error once; `clear_error` drops it and resets the
   context's sticky `error` and `eof_reached` so reads can resume. The buffer starts zeroed, so a broken read that
   reports bytes it did not write exposes zeros through it, never earlier heap contents: on 2026-12-12 a mutant read

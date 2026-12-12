@@ -80,7 +80,8 @@ Exclusions are per file on stable Rust, so every humble object lives in its own 
    Calls tests cannot make fail (allocations, parameter copies) go through `guard::non_null`/`guard::present` in
    combinator chains; every other `?` has a test for its error side.
 3. cargo-mutants skips `unsafe fn` but mutates `Drop::drop`. Callbacks are `unsafe extern "C" fn` shims holding only
-   `guard::guarded(fallback, || state.method(..))`, with the logic in pure, tested code. Owners of FFmpeg allocations
+   `guard::guarded(fallback, || state.method(..))`, with the logic in pure, tested code. The AVIO read callback also
+   copies the bytes read, so the count FFmpeg trusts always matches what was written. Owners of FFmpeg allocations
    call `live::opened()`/`live::closed()` (a test-only thread-local count) when built and dropped, and a test per
    owner checks that the count returns to its start.
 4. Every FFmpeg allocation is wrapped in its owner at once, so error paths need no cleanup. The format context drops
