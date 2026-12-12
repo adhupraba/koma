@@ -1,6 +1,6 @@
 //! A packet: one `AVPacket`, allocated once and refilled by `Demuxer::read_packet`.
 
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::slice;
 
 use ffmpeg_sys_next as sys;
@@ -100,6 +100,19 @@ impl Packet {
         self.time_base = None;
     }
 
+    /// The bytes the packet keeps in memory: its data and its side data, which a file can make much larger than the data.
+    #[must_use]
+    pub fn size(&self) -> usize {
+        let packet = self.raw();
+        let count = usize::try_from(packet.side_data_elems).unwrap_or(0);
+        let side = (0..count).map(|index| {
+            // SAFETY: `side_data` holds `side_data_elems` entries until the packet is released, which needs `&mut self`. Only the size is
+            // read, not the type, which is a C value in a Rust enum.
+            unsafe { ptr::addr_of!((*packet.side_data.add(index)).size).read() }
+        });
+        side.fold(self.data().len(), usize::saturating_add)
+    }
+
     /// The packet, for `avcodec_send_packet`.
     pub(crate) fn as_ptr(&self) -> *const sys::AVPacket {
         self.packet.as_ptr()
@@ -151,6 +164,29 @@ mod tests {
         assert_eq!((packet.pts(), packet.time_base), (None, None));
         demuxer.read_packet(&mut packet).unwrap();
         assert!(!packet.data().is_empty());
+    }
+
+    #[test]
+    fn side_data_counts_in_the_size() {
+        let mut packet = Packet::new().unwrap();
+        assert_eq!(packet.size(), 0);
+        // SAFETY: the packet is live and nothing else uses it; each call allocates a buffer that the packet owns, or gives null.
+        unsafe {
+            assert_eq!(sys::av_new_packet(packet.as_mut_ptr(), 100), 0);
+            for (kind, size) in [
+                (sys::AVPacketSideDataType::AV_PKT_DATA_NEW_EXTRADATA, 5_000),
+                (
+                    sys::AVPacketSideDataType::AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL,
+                    70_000,
+                ),
+            ] {
+                let data = sys::av_packet_new_side_data(packet.as_mut_ptr(), kind, size);
+                assert!(!data.is_null());
+            }
+        }
+        assert_eq!((packet.data().len(), packet.size()), (100, 75_100));
+        packet.clear();
+        assert_eq!(packet.size(), 0);
     }
 
     #[test]

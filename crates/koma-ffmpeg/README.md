@@ -38,7 +38,7 @@ seeking) and decoding.
   otherwise. Accurate seeking (decoding and dropping frames up to the target) is `koma-player`'s.
 - `Packet` (`Send`, not `Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
   read reuses; `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
-  none; `duration` also when it is not positive), `is_keyframe()` and `data()`. `clear()` releases the data early, so a packet
+  none; `duration` also when it is not positive), `is_keyframe()`, `data()` and `size()` (data and side data, for memory limits). `clear()` releases the data early, so a packet
   kept for later takes no memory beyond itself.
 - `VideoDecoder` (`Send`, not `Sync`): `VideoDecoder::open(demuxer: &Demuxer, stream: usize, threads: Option<NonZeroU32>)`
   opens a software decoder for a video stream (`None`: FFmpeg picks the thread count from the processors; AV1 decodes

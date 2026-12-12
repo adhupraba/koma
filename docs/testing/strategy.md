@@ -86,7 +86,7 @@ loops deciding behaviour, parsing, state, timing, error mapping — move that lo
 `.slint` files are not measured by llvm-cov, so they hold no decision logic beyond binding view-model properties.
 Exclusions are per file on stable Rust, so every humble object lives in its own file.
 
-`koma-ffmpeg` excludes nothing: its FFI code is covered by tests against the real FFmpeg build, under four rules
+`koma-ffmpeg` excludes only its build script: its FFI code is covered by tests against the real FFmpeg build, under four rules
 (checked 2026-12-10 with Rust 1.95.0, cargo-llvm-cov 0.8.7 and cargo-mutants 27.1.0):
 1. `ffmpeg-sys-next` generates Rust enums, and a C value outside their variants read as one is undefined behaviour.
    Colour fields of `AVCodecParameters` and `AVFrame` (file data; Matroska does not range-check them) are read raw,
