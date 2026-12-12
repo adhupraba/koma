@@ -1,0 +1,149 @@
+# Phase 1 step 4: `koma-audio` and `koma-player` — design
+
+- **Status:** Approach and outline approved by the owner (2026-12-12: engine core with thin threads, normal pitch at
+  every speed); details marked **[Call]** are Claude's
+- **Roadmap:** [phase 1 step 4](../../roadmap.md#phase-1--core-player-and-library-local--smb)
+- **Related:** [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0012](../../adr/0012-segment-based-playable-model.md),
+  [ADR-0014](../../adr/0014-audio-output-and-passthrough.md), [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md),
+  [ADR-0037](../../adr/0037-linux-audio-output-and-iec61937-packer.md), [ADR-0040](../../adr/0040-pcm-audio-pipeline.md),
+  [design doc §7](2026-12-01-koma-design.md#7-playback-engine)
+
+## Intent
+After step 4 Koma plays a local file without a window: its sound comes out of the speakers, and for any display time
+the player names the video frame to show. Play, pause, seek, scrub, speed, volume, delay, track change and stop
+work and stay responsive on a source that stalls. Step 5 (`koma-render`) only has to draw the named frame.
+
+## Goals, non-goals, anti-goals
+- **Goals:** `koma-audio` (PCM pipeline and output) and `koma-player` (engine core, threads, clock, frame scheduler),
+  both under the normal gates; stop and seek complete within 100 ms on a source that blocks (ADR-0031 **[Call]**);
+  a developer example that plays a file and prints measured timing.
+- **Non-goals:** drawing, hardware decode and `GpuFrame` (step 5); subtitles (step 6); thumbnails; saving the resume
+  position (steps 8 and 11; the player only reports its position); choosing a device in the interface; passthrough (phase 3); night mode
+  (the UI spec lists it in the audio settings without a definition; recorded in
+  [progress.md](../../progress.md)); multichannel output on Windows and macOS until their S4 parts run.
+- **Anti-goals:** media data passing through the engine core; the audio callback or the frame scheduler waiting for
+  another thread; a lock or an allocation in Koma's audio callback; allocation per packet, frame or audio buffer once
+  playback is running; tests that depend on sleeps or on a sound device.
+
+## Approaches
+1. **One pure engine core with thin threads (chosen by the owner, 2026-12-12).** All decisions are made in
+   `Engine::handle(event) -> actions`, a state machine without threads, clocks or IO. The threads demux, decode and
+   output, and report events. Costs one thread hop per control event.
+2. **Each thread owns its state and messages the others.** Saves that hop, but the order of a seek, a pause and a
+   track change depends on thread timing, which is hard to test and to reproduce.
+3. **Tokio tasks.** FFmpeg's reads block, so threads are needed anyway (ADR-0031 rejected async demuxing).
+
+The heavy work and the data paths are the same in 1 and 2, so the choice does not decide playback performance. The
+developer example measures seek time and late frames.
+
+## `koma-audio`
+It depends on `koma-core`, `cpal`, `rubato` and `rtrb` ([ADR-0040](../../adr/0040-pcm-audio-pipeline.md)), and contains no
+`unsafe` until passthrough.
+
+```
+audio decode thread                                          │ output callback (real time)
+f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ──┼─► gain ramp ─► limiter ─► device
+                                    └────────► marker ring ──┼─► clock reader (frame scheduler)
+```
+
+### Processing on the decode thread
+- **Mix.** A matrix from the source's `ChannelPosition`s to the output's. A position the output has is copied. Centre
+  goes to front left and right at −3 dB, side and rear channels to each other or to the front at −3 dB, following
+  ITU-R BS.775's stereo downmix; LFE is dropped when the output has none. Mono plays on both front speakers at
+  −3 dB. The matrix is not normalised: the limiter catches peaks, and dialogue keeps its level **[Call]**. Unknown positions are
+  read by channel count (1, 2, 6 and 8 as mono, stereo, 5.1 and 7.1; any other count uses its first two channels).
+- **Resample** from the stream's rate to the device's with `rubato`'s FFT resampler; skipped when they are equal. Its
+  start-up delay is removed, so time stays exact.
+- **Tempo** from 0.25× to 2× at unchanged pitch: Koma's own WSOLA (waveform-similarity overlap-add) with a 15 ms hop
+  and a ±12 ms search on a mono mix. At 1× samples pass through untouched.
+
+### Ring and callback
+- The ring holds 200 ms **[Call]** of device frames. The callback takes what is there and outputs silence for the rest, counting
+  an underrun only while playing and before the end of the stream.
+- **Volume and boost** (off, +50 % to +300 %) are applied in the callback, so they act at once. Gain changes, pause, resume and flush ramp over
+  5 ms, so they never click. A limiter with 5 ms of look-ahead and 100 ms of release keeps peaks at or below 1.0 **[Call]**.
+- **Pause** stops taking samples after the ramp; the engine suspends the device stream after 5 s of pause **[Call]**.
+- **Flush** (seek, track change): the writer publishes the count of frames written so far; the callback fades out and
+  discards up to that count. The callback never waits for the writer.
+
+### Clock
+- Each callback knows the number of frames taken and when the next one will be heard (now, plus `cpal`'s playback
+  minus callback timestamp, plus the limiter's delay). It stores one atomic number: the instant at which frame 0 would have been heard.
+  The position at any instant follows from it, so a reader never sees a torn pair, and an underrun or a pause
+  moves the number by itself. The position never runs ahead of the frames taken.
+- Markers map device frames to Playable time: `Marker { frame, media, tempo }` after each flush, tempo change and gap in
+  the timestamps. They travel in a second lock-free ring to the clock's only reader, on the presenting thread.
+- **Audio delay** shifts the clock, not the samples, so it acts at once and needs no refill.
+- Without an audio track, or after the output failed, the same interface runs on the system clock.
+
+### Output
+- Trait `Backend` (the `cpal` adapter and a test fake) gives the default device's rate and channel count and opens a stream that
+  calls a renderer. The adapter is one file without decisions, listed in the coverage exclusions.
+- **Linux:** ADR-0037: PulseAudio host, 480 frames at 48 kHz (10 ms at other rates), channel positions from the
+  host's table; else the ALSA host with ALSA's order.
+- **Windows and macOS:** `cpal`'s default host and the device's own rate and channel count; Koma writes front left and right to the first two
+  channels and silence to the others.
+- `DeviceChanged` needs no action. A lost device is reopened on the default device at the same position; if none
+  opens, playback goes on with the system clock and the engine reports it.
+
+## `koma-player`
+It depends on `koma-core`, `koma-ffmpeg` and `koma-audio`. `#![forbid(unsafe_code)]`.
+
+### Threads
+
+| Thread | Work |
+|---|---|
+| engine | receives commands and events, runs the core, performs its actions |
+| demux | opens the segments, reads packets into the bounded queues, seeks |
+| video decode | packets to `VideoFrame`s; drops frames before an accurate seek's target |
+| audio decode | packets to samples, the processing above, writes the ring |
+| audio callback | `cpal`'s thread |
+| caller (UI) | sends commands; asks the frame scheduler for a frame |
+
+Packets and frames come from fixed pools and travel through bounded queues directly between the threads that use
+them. The packet queues are bounded by bytes and duration (16 MiB or 10 s per stream **[Call]**); the frame queue holds 6 frames
+**[Call]**, in the 3 to 8 of the design doc.
+
+### Engine core
+- States: Idle, Opening, Buffering, Playing, Paused, Seeking, Ended, Error (design doc §7.1).
+- Every open, seek and track change raises an **epoch**. Packets, frames and events carry it, and anything from an
+  older epoch is dropped where it arrives. A newer seek replaces one in progress.
+- **Seek:** scrubbing seeks to the keyframe and shows it; release seeks accurately: decode from the keyframe and
+  drop what lies before the target. After an MPEG-TS seek, video is dropped until a keyframe. After a failed seek the
+  core seeks again before it reads.
+- **Stall and stop:** the engine triggers the stream's `Interrupt`. The demux thread clears it only after it took the
+  newest command, then looks for a newer one, so a trigger is never lost. A thread that does not answer within
+  100 ms (a call hung inside the operating system) is abandoned with everything it owns, and a new one is started.
+- **Buffering:** playback starts with 2 video frames and 100 ms of audio **[Call]**; an empty queue before the end
+  of the file returns to Buffering.
+- **Segments:** at the end of one segment the demux thread opens the next; timestamps map to Playable time, so the
+  clock and the queues do not stop.
+- **Panics** on a playback thread are caught at its entry and become an Error event (ADR-0031).
+
+### Frame scheduler
+Pure: given the queued frames' times, the clock and the time at which the next picture is displayed, it returns "show this one" or "keep the current
+one", and the number of frames to drop. It takes the last frame whose time is at or before the display time. It runs on
+the presenting thread and touches only lock-free queues.
+
+### Public interface (names final in the plan)
+`Player::new(opener, backend)`, `command(Command)` (open, play, pause, seek, scrub, speed, volume, boost, delay, select
+track, stop), `events()` (state, position, tracks, errors) and `frame_at(display_time)`. `opener` turns a `VPath` and an
+`Interrupt` into a `RandomAccess`. `Command`, `PlayerState` and `PlayerEvent` live in `koma-core`, as step 2 planned.
+
+## Fixes in `koma-ffmpeg` (deferred by step 3)
+- `VideoFrame::plane` for an HEVC picture with a left crop: length = stride × (rows − 1) + the visible bytes of a row.
+- A source that panics during a read must surface as an error, not as the end of the file.
+
+## Testing
+- Core, scheduler, mix, tempo, limiter, ring, clock and markers: unit and property tests on plain values; time is a parameter.
+- Audio quality: pitch within 0.1 % and length within one hop at every speed; unity paths bit-exact.
+- Threads: fake sources (one that blocks until interrupted, one that never returns), the fake backend and the clips of step 3.
+- By hand on the owner's machine: the developer example (sound, speeds, A/V timing), V-80 to V-82.
+
+## Delivery
+Two pull requests, each with its own plan: 4a `koma-audio`
+([plan](../plans/2026-12-12-phase1-step4a-koma-audio.md)), then 4b `koma-player`. They are split further only if the macOS mutation
+budget needs it.
+
+## Left to the builder
+Module layout, exact signatures, the event and action lists of the core, and test clip choices.
