@@ -70,7 +70,7 @@ usize)`; `set_speed`, `push`, `finish`, `reset` as above; `position() -> u64`, t
   right within one hop; pieces of any size give the same output; normal to fast and back is seamless (no step larger than the sine's
   own); channels stay in step; `position` follows the input; silence stays silent; the search picks the best match on a known signal.
 - [x] **Implement. Commit** `feat(audio): change speed at unchanged pitch`.
-- [ ] README, progress, glossary, architecture; gate; review; pull request 4a-1.
+- [x] README, progress, glossary, architecture; gate; review; pull request 4a-1.
 
 ## Pull request 4a-2: output
 
@@ -86,7 +86,7 @@ Look-ahead 5 ms, release 100 ms. Gains are integers (`1.0` = 2^24), so running s
 ### Task 6: the renderer
 **Files:** Create `src/render.rs`, `src/shared.rs`.
 
-**Produces:** `Controls` (clone: `set_paused`, `set_gain(f32)`, `underruns()`, `has_failed()`); `Renderer::render(&mut self, out: &mut [f32],
+**Produces:** `Controls` (clone: `set_paused`, `set_gain(f32)`, `underruns()`, `has_failed()`, `set_delay(MediaTime)`); `Renderer::render(&mut self, out: &mut [f32],
 heard_at: i64)`, where `heard_at` is the instant, in nanoseconds of the player's clock, at which `out` starts to sound.
 
 - [ ] **Tests:** samples come out in order; pause fades in 5 ms, takes nothing afterwards and resumes at the next sample; flush discards exactly the
@@ -97,9 +97,10 @@ heard_at: i64)`, where `heard_at` is the instant, in nanoseconds of the player's
 **Files:** Create `src/clock.rs`.
 
 **Produces:** `Marker { epoch: u32, frame: u64, media: MediaTime, speed: Speed }`; `ClockReader` (one for each reader): `position(&mut self, at: i64) ->
-Option<Position>` with `Position { epoch, media }`; `set_delay(MediaTime)`; `is_finished(at)`. The run, the marker table and their rules are in the design.
+Option<Position>` with `Position { epoch, media }`; `is_finished(at)`. The run, the marker table and their rules are in the design.
 
-- [ ] **Tests:** the position follows frames, speed and markers; it stands still while paused and stops at the last frame written; small changes of
+- [ ] **Tests:** the position follows frames, speed and markers; it stands still while paused and stops at the last frame written; it follows a display time
+  beyond the output delay; of two markers at one frame the later counts; small changes of
   `heard_at` are smoothed, changes above 20 ms taken at once; delay shifts it; no position before the first marker; pausing and resuming never moves it
   back; a paused flush reports the new epoch; a marker still needed is never replaced; a reader racing a writer never sees a torn value. **Commit** `feat(audio): tell which media time is heard`.
 
@@ -110,7 +111,8 @@ Option<Position>` with `Position { epoch, media }`; `set_delay(MediaTime)`; `is_
 `finish(until: Option<MediaTime>)`; `pipe(format: &DeviceFormat) -> (Writer, Renderer, ClockReader, Controls)`.
 
 - [ ] **Tests:** end to end without a device: the heard sample's media time matches the clock within one frame at 1× and within 30 ms at other speeds, also after a
-  flush, a gap in the timestamps and a speed change; gaps above 20 ms become silence, overlaps are dropped, jitter below is ignored and drift is corrected; a late start and an
+  flush, a gap in the timestamps and a speed change; each rule of the design for timestamps that
+  disagree, including one wrong timestamp and a lasting jump back; a late start and an
   early end are silent; 65 channels keep their frames whole. **Commit** `feat(audio): write decoded samples to the ring`.
 
 ### Task 9: the device

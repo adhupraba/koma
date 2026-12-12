@@ -56,7 +56,7 @@ f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ─�
   that are not finite become silence, and samples beyond ±64 are cut, because a file can hold any float.
 - **Resample** from the stream's rate to the device's with `rubato`'s FFT resampler; skipped when they are equal. Its
   start-up delay is removed, so time stays exact. Rates from 1 kHz to 3 MHz are accepted; a rate that only converts in blocks longer than
-  a quarter of a second is rounded to 10 Hz **[Call]**, so a file's rate cannot cost much memory or time.
+  a quarter of a second or 65,536 frames is rounded to 10 or 100 Hz **[Call]**, so a file's rate cannot cost much memory or time.
 - **Tempo** from 0.25× to 2× at unchanged pitch: Koma's own WSOLA (waveform-similarity overlap-add) with a 15 ms hop
   and a ±12 ms search on a mono mix. At 1× samples pass through untouched.
 
@@ -75,28 +75,37 @@ f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ─�
   treats the output as failed.
 
 ### Clock
-- After taking or discarding frames, the callback publishes three numbers together: the first frame of the current **run**, the frames
-  taken so far, and the instant at which the last of them has been heard (from `cpal`'s playback minus callback timestamp and
-  the limiter's delay). A run starts after a pause, an underrun and a flush. A callback that takes nothing publishes nothing.
-- The position at any instant is the frames taken minus the time left until that instant, kept between the run's first frame and the frames
-  taken. So it stands still in a pause or an underrun, never runs ahead, and never steps back when playback resumes.
+- After taking or discarding frames, the callback publishes together: the first frame of the current **run**, the frames
+  taken so far, the instant at which the last of them has been heard (from `cpal`'s playback minus callback timestamp and
+  the limiter's delay), and whether the run goes on. A run starts after a pause, an underrun and a flush. A callback that takes
+  nothing publishes only the end of the run, once.
+- The position at any instant is the frames taken minus the time left until that instant, and never before the run's first frame. While the
+  run goes on it may pass the frames taken, up to the frames written, because the scheduler asks for a display time that can lie beyond the output's delay.
+  After the run's end it stops at the frames taken. Within an epoch a reader never lets it step back, except where a marker below moves the clock. So it stands still in a pause or an underrun.
 - The numbers are atomics behind a sequence counter. Only a reader ever retries, a few times at most; then it uses the numbers it read before.
 - Timestamps jitter, so a reader smooths the instant within a run: changes below 20 ms slowly, larger ones and a new run at once.
 - Markers map device frames to Playable time: `Marker { epoch, frame, media, speed }` after each flush, speed change and correction
-  below. They sit in a table of 64 slots **[Call]** with a sequence counter each. The writer replaces a marker only once a later one is being
+  below. Of two markers at the same frame the later one
+  counts, and a flush writes its marker before it publishes its frame count. They sit in a table of 64 slots **[Call]** with a sequence counter each. The writer replaces a marker only once a later one is being
   heard, and otherwise waits as for ring space. Any number of readers can look, and a reader that stops looking blocks nobody.
 - Two readers: the frame scheduler, and the engine, which reports the position four times a second **[Call]**, also while the window is minimised.
 - A position carries its marker's **epoch**, so a position from before a seek is never mistaken for one after it.
-- **Audio delay** shifts the clock, not the samples, so it acts at once and needs no refill.
-- Without an audio track, or after the output failed, the same interface runs on the system clock.
+- **Audio delay** shifts the clock, not the samples, so it acts at once and needs no refill. It is one value for all readers, added after the
+  limits above.
+- Without an audio track, or after the output failed, the same interface runs on the system clock. After a failure the engine also switches the
+  audio track off: its packets are dropped and nothing waits for the ring. A device that comes back counts as a track change.
 - **Finished** means that the position has reached the last frame written, so the limiter's and the device's delay have played out.
 
 ### Sound that does not cover the picture
-The audio decode thread compares each block's timestamp with the time it has written up to:
-- up to 20 ms apart **[Call]**: nothing happens, because containers round timestamps. The comparison is always with the running
-  total, so a drift is corrected once it passes 20 ms;
-- later: it writes silence up to the timestamp. This also covers a track that starts after the picture;
-- earlier: it drops what overlaps.
+The audio decode thread compares each block's timestamp with the time it has written up to (every limit is a **[Call]**):
+- **up to 5 ms apart:** nothing happens, because containers round timestamps;
+- **up to 20 ms:** the sound plays on, and a marker moves the clock, so the picture follows the sound. This absorbs drift without a break;
+- **up to 2 s later:** it writes silence up to the timestamp. This also covers a track that starts after the picture, whatever the length;
+- **up to 2 s earlier:** it drops what overlaps;
+- **further apart:** the sound plays on until the timestamps of the next 200 ms agree with the jump, so one wrong timestamp does nothing. Then a later
+  time becomes silence, and an earlier one only moves the clock with a marker.
+
+Silence and cuts begin and end with a 5 ms ramp.
 
 When the audio track ends before the segment, it writes silence up to the segment's end. A jump that all streams share is closed
 where the demux thread maps timestamps to Playable time, and never becomes silence.
