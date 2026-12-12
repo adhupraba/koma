@@ -8,13 +8,13 @@ use ffmpeg_sys_next as sys;
 use koma_core::{Interrupt, MediaTime, RandomAccess, SourceError};
 
 use crate::FfmpegError;
-use crate::demux::{end_or_error, is_returned, retries_forward, seek_micros};
+use crate::demux::{TRIES, asks_again, end_or_error, is_returned, retries_forward, seek_micros};
 use crate::error::{check, failure, open_result};
 use crate::ffi::io::Io;
 use crate::ffi::log::{stream_limit_hit, watch_stream_limit};
 use crate::ffi::packet::Packet;
 use crate::ffi::read_u32;
-use crate::formats::{RawColour, channels_to_read};
+use crate::formats::{RawColour, channels_to_read, has_flag};
 use crate::guard::{guarded, non_null};
 use crate::info::MediaInfo;
 use crate::io::IoState;
@@ -98,6 +98,17 @@ impl Demuxer {
         &self.info
     }
 
+    /// Whether the format allows its times to jump in the middle of a file, as MPEG-TS does where a broadcast switches
+    /// its source. In other formats a large step between two packets is a real gap.
+    #[must_use]
+    pub fn times_can_jump(&self) -> bool {
+        // SAFETY: the context is open, so it has an input format, which FFmpeg defines statically and never changes.
+        has_flag(
+            unsafe { (*(*self.context.format.0).iformat).flags },
+            sys::AVFMT_TS_DISCONT,
+        )
+    }
+
     /// Reads the next packet of an active stream into `packet`, releasing what `packet` held: `Ok(true)` when a
     /// packet was read, `Ok(false)` at the end of the file (and on every later call until a seek). `packet` holds a
     /// packet only after `Ok(true)`, and its stream index is always one of [`MediaInfo::streams`]: packets of streams
@@ -117,7 +128,14 @@ impl Demuxer {
             }
             // SAFETY: the context is open and `packet` is a live packet; the `&mut` borrows mean nothing else uses
             // either.
-            let code = unsafe { read_frame(ctx, packet.as_mut_ptr()) };
+            let mut read = || unsafe { read_frame(ctx, packet.as_mut_ptr()) };
+            let mut code = read();
+            for _ in 1..TRIES {
+                if !asks_again(code) {
+                    break;
+                }
+                code = read();
+            }
             // `av_read_frame` returns 0 for a packet and a negative error otherwise (`libavformat/avformat.h`, FFmpeg
             // 9.1); anything but 0 ends the loop, so a misread code can never make it spin on blank packets.
             if code != 0 {
@@ -569,6 +587,14 @@ mod tests {
         crate::init().unwrap();
         let (source, interrupt) = memory(bytes);
         Demuxer::open(source, interrupt)
+    }
+
+    #[test]
+    fn times_can_jump_in_mpeg_ts_only() {
+        assert!(open(H264_AAC_TS).unwrap().times_can_jump());
+        for clip in [H264_AAC_MP4, HEVC10_FEATURES_MKV] {
+            assert!(!open(clip).unwrap().times_can_jump());
+        }
     }
 
     /// Opens `bytes` behind a source whose reads fail with `error` from `limit` on, wherever they start.
@@ -1209,6 +1235,17 @@ mod tests {
             demuxer.seek(MediaTime::ZERO).unwrap();
             assert_eq!(read(&mut demuxer, 1).1, Ok(true));
         }
+    }
+
+    #[test]
+    fn reading_goes_on_behind_a_hole() {
+        // FFmpeg looks for the next MPEG-TS packet in 64 KiB at a time.
+        let (before, behind) = H264_AAC_TS.split_at(188 * 200);
+        let clip = [before, &vec![0; 300_000], behind].concat();
+        let (seen, end) = read(&mut open(&clip).unwrap(), 1000);
+        assert_eq!(end, Ok(false));
+        // At most a picture and a block of sound at its edges are lost, of 145 packets.
+        assert!((130..=145).contains(&seen.len()));
     }
 
     #[test]
