@@ -38,7 +38,8 @@ seeking) and decoding.
   otherwise. Accurate seeking (decoding and dropping frames up to the target) is `koma-player`'s.
 - `Packet` (`Send`, not `Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
   read reuses; `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
-  none; `duration` also when it is not positive), `is_keyframe()` and `data()`.
+  none; `duration` also when it is not positive), `is_keyframe()` and `data()`. `clear()` releases the data early, so a packet
+  kept for later takes no memory beyond itself.
 - `VideoDecoder` (`Send`, not `Sync`): `VideoDecoder::open(demuxer: &Demuxer, stream: usize, threads: Option<NonZeroU32>)`
   opens a software decoder for a video stream (`None`: FFmpeg picks the thread count from the processors; AV1 decodes
   through `libdav1d`; no hardware device). It copies the stream's codec parameters and time base, so it does not borrow
@@ -86,6 +87,9 @@ seeking) and decoding.
   Those items are `pub` inside private modules, so without the feature nothing outside the crate reaches them.
 
 ## Internals
+- `build.rs` links `FFMPEG_DIR/lib` into Cargo's target directory and adds it as a library folder, because Cargo passes folders there before all
+  others. Without it, a program that also uses `alsa-sys`, which adds the system's library folder, linked the system's `libavutil` where FFmpeg's
+  development files are installed, and `check_runtime` refused to start (Ubuntu, Cargo 1.95.0, 2026-12-12).
 - `error::{from_code, failure, check}` map FFmpeg return codes: `AVERROR_EXIT` → `Interrupted`, `AVERROR_INVALIDDATA`
   → `InvalidData`, `AVERROR_DECODER_NOT_FOUND` → `UnsupportedCodec`, `AVERROR(ENOMEM)` → `OutOfMemory`, else
   `Ffmpeg { code }`. `failure` prefers the error the byte source stored (a stored `Interrupted` → `Interrupted`, any

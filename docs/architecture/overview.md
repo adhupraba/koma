@@ -41,7 +41,7 @@ Koma links its own FFmpeg, not the system's ([ADR-0038](../adr/0038-ffmpeg-build
 `--enable-nonfree`) and dav1d as shared libraries, plus zlib on Windows, from sources pinned by version and SHA-256 in
 `xtask/ffmpeg.toml`. Downloads, sources and build trees live in the git-ignored `.ffmpeg/` folder and the result in
 `.ffmpeg/install`, which holds a stamp (the hash of the pin file) that the gates compare. `cargo xtask ffmpeg env`
-and `.cargo/config.toml` point cargo at the build through `FFMPEG_DIR`. CI caches `.ffmpeg/install` by operating
+and `.cargo/config.toml` point cargo at the build through `FFMPEG_DIR`, and `koma-ffmpeg`'s build script puts it before the system's libraries. CI caches `.ffmpeg/install` by operating
 system, architecture and pin file hash ([xtask README](../../xtask/README.md)). The `koma-ffmpeg` crate links it;
 step 3a checks the run-time versions, and step 3b adds a demuxer that reads only through Koma's `RandomAccess`
 (`Demuxer`: what a file holds, packets read into reusable `Packet`s, active streams and keyframe seeking) and decoding.

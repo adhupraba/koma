@@ -92,6 +92,14 @@ impl Packet {
             .unwrap_or_default()
     }
 
+    /// Releases what the packet holds, so a packet kept for later reads takes no memory beyond itself.
+    pub fn clear(&mut self) {
+        // SAFETY: the packet is live and `&mut self` makes this its only use; `av_packet_unref` releases its data and leaves it
+        // blank.
+        unsafe { sys::av_packet_unref(self.as_mut_ptr()) };
+        self.time_base = None;
+    }
+
     /// The packet, for `avcodec_send_packet`.
     pub(crate) fn as_ptr(&self) -> *const sys::AVPacket {
         self.packet.as_ptr()
@@ -128,6 +136,22 @@ impl Drop for Packet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Demuxer;
+    use crate::test_media::{H264_AAC_MP4, memory};
+
+    #[test]
+    fn a_cleared_packet_is_empty_and_can_be_filled_again() {
+        let (source, interrupt) = memory(H264_AAC_MP4);
+        let mut demuxer = Demuxer::open(source, interrupt).unwrap();
+        let mut packet = Packet::new().unwrap();
+        demuxer.read_packet(&mut packet).unwrap();
+        assert!(!packet.data().is_empty() && packet.is_keyframe());
+        packet.clear();
+        assert!(packet.data().is_empty() && !packet.is_keyframe());
+        assert_eq!((packet.pts(), packet.time_base), (None, None));
+        demuxer.read_packet(&mut packet).unwrap();
+        assert!(!packet.data().is_empty());
+    }
 
     #[test]
     fn an_empty_packet_holds_nothing() {
