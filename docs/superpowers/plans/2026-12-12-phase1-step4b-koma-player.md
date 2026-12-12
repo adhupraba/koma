@@ -22,8 +22,8 @@ and "Changes made with plan 4b"; ADR-0012, 0031, 0040.
 - Locks guard only moves of a few pointers. No lock is held while decoding, reading, or calling out.
 - 100 % lines and regions, no missed and no timed-out mutants; no sleeps and no sound device in tests. Tests bound every loop and every
   wait (`recv_timeout`, 5 s).
-- Commits per AGENTS.md §6. Three pull requests because of the macOS mutation budget (about 150 to 200 mutants each): 4b-1 is Tasks 1 to 5, 4b-2
-  is Tasks 6 and 7, 4b-3 is Tasks 8 to 12. Each ends with `cargo xtask ci --base origin/main`, a whole-branch review and its record on the pull request.
+- Commits per AGENTS.md §6. Seven pull requests because of the mutation budget of 600 s, which macOS and Windows reach at about 2.5 times the local time: 4b-1 is Tasks 1 to 5, 4b-2
+  is Tasks 6 and 7, 4b-3 is the worker and Task 9, 4b-4 is the rest of Task 8, 4b-5 is what the review of both added for damaged files, 4b-6 is Task 10, and 4b-7 is Tasks 11 and 12 (split on 2026-12-13, when Tasks 8 and 9 together took 915 s on Windows). Each ends with `cargo xtask ci --base origin/main`, a whole-branch review and its record on the pull request.
 
 ## Review Focus
 1. **The length in the file is wrong.** A cut-off download ends where its data ends, not after hours of silence; a file that runs longer than
@@ -266,7 +266,7 @@ impl Core {
   `Playing`, epochs only rise, nothing after `Stop` until `Open`, `deadline` never lies behind `now` after a `Tick`, and no input changes anything through an old epoch.
 - [x] **Implement. Commit** `feat(player): decide seeks, ends and faults`. Gate; review; **pull request 4b-2**.
 
-## Pull request 4b-3: the threads
+## Pull requests 4b-3 to 4b-7: the threads
 
 ### Task 8: workers and the demux thread
 **Files:** Modify `src/worker.rs`. Create `src/demux.rs`.
@@ -298,7 +298,7 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
 - The times of all streams can jump together in the middle of an MPEG-TS recording. The jump is closed here (design, "Sound that does not cover the picture"): a step of more than 10 s **[Call]** against the stream's own last packet moves all later times.
 - A read error, also one while opening or seeking, ends the lanes at what was read and says `Fail`. The file is then closed, so the next `Go` opens and seeks it anew. A decoder that does not open is `Broken` for its lane. `Interrupted` is never an error: a newer command is waiting.
 
-- [ ] **Tests, worker:** commands come before steps and in order; a panic reaches `gone(true)`; dropping the handle ends a parked thread; 100,000 sends from another thread: each is taken with the flag
+- [x] **Tests, worker:** commands come before steps and in order; a panic reaches `gone(true)`; dropping the handle ends a parked thread; 100,000 sends from another thread: each is taken with the flag
   clear, and a trigger after the last take is still set.
 - [ ] **Tests, demux** (calling `step` directly): the MP4 clip gives each lane a `Part`, its packets in order and `End`; a seek to 1.5 s starts at the keyframe at 1 s; the TS clip seeked exactly to its 1.5 s decodes to a picture
   at the target; two parts give two `Part`s and rising times; a file cut in the middle says `Finish` with `until` at its last data, and as a first part `Continue`; a `Playable` whose
@@ -318,12 +318,12 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
 - With the queue full it trims by the clock, and waits until the next picture is due, at most 1 s. With no packets it waits for the producer.
 - Wrong times, as in damaged recordings: the queue shows the last due picture, so a few pictures stamped far ahead hold up nothing. When the queue is full of them, the picture in hand is due and none
   of those waiting is; they then go, and it takes their place.
-- `Arrived` after the first picture, `Ready` after two or at the end, `Starved` when pictures and packets have run out before the end, `Ended` at the end, `Broken` after 50 failed packets in a row **[Call]**.
+- `Arrived` after the first picture, `Ready` after two or at the end, `Starved` when pictures and packets have run out before the end, `Ended` at the end, `Broken` after 50 failed packets in a row that span at least 30 s **[Call]** (the span was added after the review, 2026-12-13: 50 packets alone are 1 to 2 s).
 
-- [ ] **Tests:** the MP4 clip gives 50 pictures with rising times; an exact start at 1.5 s first gives the picture at 1.48 s; at the clip's last picture, at 0 and between two pictures likewise; a start without target begins at the
+- [x] **Tests:** the MP4 clip gives 50 pictures with rising times; an exact start at 1.5 s first gives the picture at 1.48 s; at the clip's last picture, at 0 and between two pictures likewise; a start without target begins at the
   keyframe; a change of parts loses no picture; `Attach` while full takes effect without a `take`; with a running clock and nobody taking, all 50 pictures pass through and the last one waits (Review Focus 2); each level is told once and in
   order; damaged packets are skipped and 50 in a row are `Broken`.
-- [ ] **Implement. Commit** `feat(player): decode video on its own thread`.
+- [x] **Implement. Commit** `feat(player): decode video on its own thread`.
 
 ### Task 10: the sound thread
 **Files:** Create `src/audio.rs`.
@@ -375,4 +375,4 @@ underruns and the largest distance between the picture's time and the clock. It 
 
 - [ ] By hand on a virtual output: the 4K 120 Mb/s sample and the clips at 0.25×, 1× and 2×, ten seeks each, on battery and on mains. Record the figures with date and machine in the README.
 - [ ] By hand with the owner's consent on real speakers: speech and music at 0.25× to 2× (V-87), and the tone example.
-- [ ] Gate; review; **pull request 4b-3**. Step 4 is done in `docs/roadmap.md`.
+- [ ] Gate; review; **pull request 4b-7**. Step 4 is done in `docs/roadmap.md`.

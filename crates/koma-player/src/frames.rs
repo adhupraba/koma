@@ -105,6 +105,13 @@ impl FrameQueue {
         state.waiting.iter().skip(1).map(|picture| picture.1).min()
     }
 
+    /// Drops all pictures that wait, because a due one comes and their times are wrong.
+    pub(crate) fn clear(&self) {
+        let mut state = lock(&self.state);
+        let count = state.waiting.len();
+        state.skip(count);
+    }
+
     /// How many pictures wait.
     pub(crate) fn len(&self) -> usize {
         lock(&self.state).waiting.len()
@@ -138,7 +145,7 @@ impl FrameQueue {
 }
 
 impl State {
-    /// Drops the first `count` pictures, of which there are more, and keeps their frames.
+    /// Drops the first `count` pictures, of which there are as many, and keeps their frames.
     fn skip(&mut self, count: usize) {
         let frames = self.waiting.drain(..count).map(|(frame, _)| frame);
         self.spare.extend(frames);
@@ -348,6 +355,19 @@ mod tests {
             assert_eq!(queue.trim(at(0, 40)), Some(ms(80)));
             assert_eq!(queue.len(), 2);
         }
+    }
+
+    #[test]
+    fn clearing_drops_everything_but_the_epoch() {
+        let queue = FrameQueue::new();
+        queue.restart(1);
+        push(&queue, &[40, 80]);
+        queue.clear();
+        assert_eq!((queue.len(), lock(&queue.state).spare.len()), (0, 2));
+        push(&queue, &[120]);
+        let mut shown = Shown::default();
+        assert_eq!(take(&queue, &mut shown, Some(at(1, 120))), (120, true, 0));
+        assert_eq!(shown.epoch, 1);
     }
 
     #[test]

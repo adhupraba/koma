@@ -58,7 +58,7 @@ pub(crate) enum Then {
 }
 
 /// What happened.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Input {
     /// What the viewer wants.
     Command(Command),

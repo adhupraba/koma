@@ -2,12 +2,12 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 ## Now
 - Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10: pull request #15 added the pin file and the pure recipe, #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps, and the `koma-ffmpeg` crate (a run-time version and licence check over `ffmpeg-sys-next`) followed in its own pull request. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
 - Phase 1 step 3 (`koma-ffmpeg` and the local file source) is done since 2026-12-12 (pull request #24): `koma-ffmpeg` opens a demuxer over `RandomAccess`, reads packets, seeks, decodes video and audio in software into reusable frames and converts samples to `f32`, with fuzz targets run by a weekly job; `koma-sources` reads local files. See the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md), the [3b plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) and the [crate README](../crates/koma-ffmpeg/README.md).
-- Phase 1 step 4 has started (2026-12-12): the [step 4 design](superpowers/specs/2026-12-12-koma-player-step4-design.md) (one pure engine core with thin threads, chosen by the owner) and [ADR-0040](adr/0040-pcm-audio-pipeline.md) (the audio pipeline, with unchanged pitch at every speed). Step 4a, `koma-audio`, is merged (pull requests #25 to #28): everything from decoded samples to the sound device, with the audio clock. The tone example has played on virtual outputs and, on 2026-12-12, on a laptop's speakers without an underrun, its clock at most 1.7 ms off. Step 4b, `koma-player`, is in progress: the player's commands and events, the Playable of a film's files, the queues between the threads, the clocks and the engine core, which takes every decision, exist; the threads follow.
+- Phase 1 step 4 has started (2026-12-12): the [step 4 design](superpowers/specs/2026-12-12-koma-player-step4-design.md) (one pure engine core with thin threads, chosen by the owner) and [ADR-0040](adr/0040-pcm-audio-pipeline.md) (the audio pipeline, with unchanged pitch at every speed). Step 4a, `koma-audio`, is merged (pull requests #25 to #28): everything from decoded samples to the sound device, with the audio clock. The tone example has played on virtual outputs and, on 2026-12-12, on a laptop's speakers without an underrun, its clock at most 1.7 ms off. Step 4b, `koma-player`, is in progress: the player's commands and events, the Playable of a film's files, the queues between the threads, the clocks, the engine core, which takes every decision, and the thread that decodes the picture exist; the demux thread, the sound thread and the engine follow.
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4b-2 (branch `feat/step4b-core`): Tasks 6 and 7 of plan 4b. Pull request 4b-1 (#29) is merged.
+Pull request 4b-3 (branch `feat/step4b-video`): the worker and Task 9 of plan 4b. Pull requests 4b-1 (#29) and 4b-2 (#30) are merged. The rest of plan 4b exists on local branches and follows in parts that fit the mutation budget.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -43,6 +43,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 4b (video thread, 2026-12-13):
+- A picture that starts exactly where a part starts and claims to last 2 ms or less is dropped (`Playing::sort` in `video.rs`); read in the review of pull request #31, not seen in a file.
+
 Phase 1 step 4 (design, 2026-12-12):
 - Night mode: the UI spec lists it in the audio settings and nothing defines it. Define it before the settings are built (step 11).
 

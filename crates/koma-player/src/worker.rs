@@ -1,7 +1,148 @@
-//! What the playback threads share: waking each other, and locks that a panic elsewhere does not spoil.
+//! What the playback threads share: their loop and mailbox, waking each other, and locks that a panic elsewhere does not spoil.
 
+use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::thread::{self, Thread};
+use std::time::Duration;
+
+use koma_core::Interrupt;
+
+/// What a worker does after a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// The next step at once.
+    Busy,
+    /// Nothing until a wake-up, a command or this time has passed.
+    Wait(Duration),
+}
+
+/// The work of one thread, in steps. The thread takes its commands between them.
+pub(crate) trait Worker {
+    /// What others can ask for.
+    type Command: Send + 'static;
+
+    /// Takes a command. The next step follows when there is no other one.
+    fn command(&mut self, command: Self::Command);
+
+    /// Does a little work, or says how long there is none.
+    fn step(&mut self) -> Step;
+}
+
+/// The way to a thread made by [`spawn`]. Dropping it ends the thread as soon as its step returns, and waits for nothing.
+pub(crate) struct Handle<C> {
+    mailbox: Arc<Mailbox<C>>,
+    wake: Wake,
+}
+
+/// Commands for a thread, and the [`Interrupt`] that stops its reads. Both change under one lock: the thread takes all commands when it clears the
+/// interrupt, so a trigger is never lost and never hits the work that follows.
+struct Mailbox<C> {
+    inbox: Mutex<Inbox<C>>,
+    interrupt: Interrupt,
+}
+
+struct Inbox<C> {
+    commands: Vec<C>,
+    closed: bool,
+}
+
+/// Starts a thread for the worker that `build` makes there, with the [`Wake`] for it. `interrupt` is the one its reads look at. `gone` is called at the
+/// thread's end and gets whether it panicked.
+///
+/// # Errors
+/// When the system cannot start a thread.
+pub(crate) fn spawn<W: Worker>(
+    name: &str,
+    interrupt: Interrupt,
+    build: impl FnOnce(Wake) -> W + Send + 'static,
+    gone: impl FnOnce(bool) + Send + 'static,
+) -> io::Result<Handle<W::Command>> {
+    let handle = Handle {
+        mailbox: Arc::new(Mailbox::new(interrupt)),
+        wake: Wake::default(),
+    };
+    let (mailbox, wake) = (handle.mailbox.clone(), handle.wake());
+    let work = move || {
+        wake.register();
+        // After a panic nothing of the worker is used again.
+        let ended = panic::catch_unwind(AssertUnwindSafe(|| run(&mut build(wake), &mailbox)));
+        gone(ended.is_err());
+    };
+    thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(work)
+        .map(|_| handle)
+}
+
+fn run<W: Worker>(worker: &mut W, mailbox: &Mailbox<W::Command>) {
+    let mut commands = Vec::new();
+    while mailbox.take(&mut commands) {
+        for command in commands.drain(..) {
+            worker.command(command);
+        }
+        if let Step::Wait(time) = worker.step() {
+            // A command that has come meanwhile has also woken the thread, so this returns at once.
+            thread::park_timeout(time);
+        }
+    }
+}
+
+impl<C> Handle<C> {
+    /// Asks for `command`, and stops a read that is under way.
+    pub(crate) fn send(&self, command: C) {
+        self.mailbox.send(command);
+        self.wake.notify();
+    }
+
+    /// Wakes the thread.
+    pub(crate) fn wake(&self) -> Wake {
+        self.wake.clone()
+    }
+}
+
+impl<C> Drop for Handle<C> {
+    fn drop(&mut self) {
+        self.mailbox.close();
+        self.wake.notify();
+    }
+}
+
+impl<C> Mailbox<C> {
+    fn new(interrupt: Interrupt) -> Self {
+        let inbox = Inbox {
+            commands: Vec::new(),
+            closed: false,
+        };
+        Self {
+            inbox: Mutex::new(inbox),
+            interrupt,
+        }
+    }
+
+    fn send(&self, command: C) {
+        let mut inbox = lock(&self.inbox);
+        inbox.commands.push(command);
+        self.interrupt.trigger();
+    }
+
+    fn close(&self) {
+        let mut inbox = lock(&self.inbox);
+        inbox.closed = true;
+        self.interrupt.trigger();
+    }
+
+    /// Adds all commands to `commands`, and lets reads run again. `false` when the thread should end.
+    fn take(&self, commands: &mut Vec<C>) -> bool {
+        let mut inbox = lock(&self.inbox);
+        if inbox.closed {
+            return false;
+        }
+        commands.append(&mut inbox.commands);
+        self.interrupt.clear();
+        true
+    }
+}
 
 /// Wakes a worker thread that has nothing to do. The thread registers itself before it looks for work, so a wake-up that comes
 /// earlier loses nothing.
@@ -39,8 +180,9 @@ pub(crate) fn try_lock<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::time::{Duration, Instant};
+    use std::panic::catch_unwind;
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Instant;
 
     use super::*;
 
@@ -92,5 +234,160 @@ pub(crate) mod tests {
         assert_eq!(try_lock(&mutex).map(|held| *held), Some(7));
         let _held = lock(&mutex);
         assert!(try_lock(&mutex).is_none());
+    }
+
+    const LONG: Duration = Duration::from_secs(5);
+
+    /// How long a thread without work sleeps here. Only a wake-up ends it in time for a test.
+    const REST: Duration = Duration::from_hours(1);
+
+    /// What a [`Probe`] reports.
+    #[derive(Debug, PartialEq)]
+    enum Report {
+        Command(u32),
+        Step,
+    }
+
+    /// Reports what it is asked for. 7 makes it panic in its next step.
+    struct Probe {
+        reports: Sender<Report>,
+        panics: bool,
+    }
+
+    impl Worker for Probe {
+        type Command = u32;
+
+        fn command(&mut self, command: u32) {
+            let _ = self.reports.send(Report::Command(command));
+            self.panics = command == 7;
+        }
+
+        fn step(&mut self) -> Step {
+            assert!(!self.panics, "asked to");
+            let _ = self.reports.send(Report::Step);
+            Step::Wait(REST)
+        }
+    }
+
+    fn probe() -> (Handle<u32>, Receiver<Report>, Receiver<bool>) {
+        let (reports, received) = mpsc::channel();
+        let (ended, end) = mpsc::channel();
+        let build = move |_| Probe {
+            reports,
+            panics: false,
+        };
+        let gone = move |panicked| ended.send(panicked).unwrap();
+        let handle = spawn("probe", Interrupt::new(), build, gone).unwrap();
+        (handle, received, end)
+    }
+
+    #[test]
+    fn commands_come_before_steps_and_in_order() {
+        let (handle, received, _end) = probe();
+        let next = || received.recv_timeout(LONG).unwrap();
+        assert_eq!(next(), Report::Step);
+        for command in 1..4 {
+            handle.send(command);
+            assert_eq!(next(), Report::Command(command));
+            assert_eq!(next(), Report::Step);
+        }
+        handle.wake().notify();
+        assert_eq!(next(), Report::Step);
+    }
+
+    #[test]
+    fn commands_sent_together_are_taken_together() {
+        let mailbox = Mailbox::new(Interrupt::new());
+        let mut taken = Vec::new();
+        assert!(mailbox.take(&mut taken) && taken.is_empty());
+        for command in 1..4 {
+            mailbox.send(command);
+        }
+        assert!(mailbox.take(&mut taken));
+        assert_eq!(taken, [1, 2, 3]);
+        assert!(mailbox.take(&mut taken));
+        assert_eq!(taken, [1, 2, 3]);
+        mailbox.send(4);
+        mailbox.close();
+        assert!(!mailbox.take(&mut taken));
+    }
+
+    #[test]
+    fn a_worker_that_is_busy_goes_on_at_once() {
+        struct Counter {
+            count: u32,
+            goal: u32,
+            steps: Sender<u32>,
+        }
+        impl Worker for Counter {
+            type Command = u32;
+            fn command(&mut self, goal: u32) {
+                self.goal = goal;
+            }
+            fn step(&mut self) -> Step {
+                if self.count == self.goal {
+                    return Step::Wait(REST);
+                }
+                self.count += 1;
+                let _ = self.steps.send(self.count);
+                Step::Busy
+            }
+        }
+        let (steps, received) = mpsc::channel();
+        let build = move |_| Counter {
+            count: 0,
+            goal: 0,
+            steps,
+        };
+        let handle = spawn("counter", Interrupt::new(), build, |_| {}).unwrap();
+        handle.send(100);
+        for step in 1..=100 {
+            assert_eq!(received.recv_timeout(LONG), Ok(step));
+        }
+    }
+
+    #[test]
+    fn the_thread_says_how_it_ended() {
+        let (handle, _received, end) = probe();
+        drop(handle);
+        assert_eq!(end.recv_timeout(LONG), Ok(false));
+        let (handle, _received, end) = probe();
+        handle.send(7);
+        assert_eq!(end.recv_timeout(LONG), Ok(true));
+    }
+
+    #[test]
+    fn an_interrupt_belongs_to_a_command_that_waits() {
+        let interrupt = Interrupt::new();
+        let mailbox = Mailbox::new(interrupt.clone());
+        let count = 100_000_u32;
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                for command in 0..count {
+                    mailbox.send(command);
+                }
+                mailbox.close();
+            });
+            let mut taken = Vec::new();
+            let mut seen = 0;
+            let mut open = true;
+            let start = Instant::now();
+            while open {
+                assert!(start.elapsed() < LONG);
+                open = mailbox.take(&mut taken);
+                for command in taken.drain(..) {
+                    assert_eq!(command, seen);
+                    seen += 1;
+                }
+                // Set again only with a command or the end, which the next take brings.
+                if interrupt.is_triggered() {
+                    open = mailbox.take(&mut taken);
+                    assert!(!open || !taken.is_empty());
+                }
+            }
+            // The last commands can wait in a closed mailbox, where nobody needs them.
+            assert!(seen <= count);
+        });
+        assert!(interrupt.is_triggered());
     }
 }
