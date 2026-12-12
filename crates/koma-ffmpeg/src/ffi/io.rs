@@ -3,6 +3,7 @@
 
 use std::ffi::{c_int, c_void};
 use std::mem::MaybeUninit;
+use std::num::NonZero;
 use std::ptr::{self, NonNull};
 use std::slice;
 
@@ -11,7 +12,7 @@ use koma_core::SourceError;
 
 use crate::FfmpegError;
 use crate::guard::{guarded, non_null};
-use crate::io::{BUFFER_BYTES, IoState};
+use crate::io::{BUFFER_BYTES, END_OF_STREAM, IoState};
 use crate::live;
 
 /// The AVIO buffer's size ([`BUFFER_BYTES`]) as `avio_alloc_context` takes it.
@@ -120,7 +121,14 @@ impl Drop for Buffer {
     }
 }
 
-/// FFmpeg's read callback.
+/// FFmpeg's read callback: the state reads into its scratch buffer ([`IoState::fill`]) and the bytes read are copied
+/// into FFmpeg's memory, so a failed read or the end of the stream leaves that memory untouched. FFmpeg relies on that:
+/// after `AVERROR_EOF` or an error it keeps using what its buffer held, for example to seek back without reading again
+/// (`libavformat/aviobuf.c`, `fill_buffer`, FFmpeg 9.1).
+///
+/// The copy and the returned count use one value here, not a count another function reports, because FFmpeg trusts it:
+/// for bytes reported but not written it would demux whatever its memory held before. The result is never 0
+/// (`AVERROR_EOF` stands for the end), because `avio_read` loops forever on a read callback that returns 0.
 unsafe extern "C" fn read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) -> c_int {
     guarded(sys::AVERROR_EXTERNAL, || {
         // SAFETY: `opaque` is the context's `IoState`, used by nothing else during this call. FFmpeg passes a
@@ -135,7 +143,13 @@ unsafe extern "C" fn read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) ->
                 ),
             )
         };
-        state.read_buffered(buf).get()
+        let code = state.fill(buf.len());
+        let count = usize::try_from(code).unwrap_or(0);
+        for (to, from) in buf.iter_mut().zip(&state.scratch[..count]) {
+            to.write(*from);
+        }
+        // `fill` gives `AVERROR_EOF` at the end, never 0, so the fallback is never taken.
+        NonZero::new(code).unwrap_or(END_OF_STREAM).get()
     })
 }
 
@@ -167,6 +181,14 @@ mod tests {
         unsafe { sys::avio_read(io.as_ptr(), buf.as_mut_ptr(), size) }
     }
 
+    /// FFmpeg's read callback on `state` into `out`.
+    fn call_read(state: &mut IoState, out: &mut [u8]) -> c_int {
+        let size = c_int::try_from(out.len()).unwrap();
+        // SAFETY: `state` is a live `IoState` that nothing else uses during the call, and `out` is writable for `size`
+        // bytes.
+        unsafe { read(ptr::from_mut(state).cast(), out.as_mut_ptr(), size) }
+    }
+
     /// `avio_seek` and `avio_size`.
     fn avio_seek(io: &Io, offset: i64, whence: c_int) -> i64 {
         // SAFETY: `io` is live.
@@ -183,20 +205,14 @@ mod tests {
         let bytes: Vec<u8> = (0..100_000_u32).map(|i| (i % 251) as u8).collect();
         let (source, interrupt) = memory(&bytes);
         let mut state = IoState::new(source, interrupt);
-        let mut out = vec![MaybeUninit::new(7_u8); 70_000];
-        assert_eq!(state.read_buffered(&mut out).get(), 65_536);
-        // SAFETY: every element of `out` was initialised (to 7, then overwritten by the read).
-        let out_bytes: Vec<u8> = out
-            .iter()
-            .map(|byte| unsafe { byte.assume_init() })
-            .collect();
-        assert_eq!(out_bytes[..65_536], bytes[..65_536]);
-        assert!(out_bytes[65_536..].iter().all(|&byte| byte == 7));
+        let mut out = vec![7_u8; 70_000];
+        assert_eq!(call_read(&mut state, &mut out), 65_536);
+        assert_eq!(out[..65_536], bytes[..65_536]);
+        assert!(out[65_536..].iter().all(|&byte| byte == 7));
         assert_eq!(state.seek(0, sys::SEEK_END), 100_000);
-        let mut out = [MaybeUninit::new(7_u8); 4];
-        assert_eq!(state.read_buffered(&mut out).get(), sys::AVERROR_EOF);
-        // SAFETY: every element of `out` is initialised (to 7).
-        assert!(out.iter().all(|byte| unsafe { byte.assume_init() } == 7));
+        let mut out = [7_u8; 4];
+        assert_eq!(call_read(&mut state, &mut out), sys::AVERROR_EOF);
+        assert_eq!(out, [7; 4]);
     }
 
     #[test]
@@ -220,13 +236,11 @@ mod tests {
             false,
         );
         let mut state = IoState::new(Box::new(source), Interrupt::new());
-        let mut out = [MaybeUninit::new(0_u8); 4];
+        let mut out = [0_u8; 4];
         // The read callback runs the state under `guarded`, which catches the panic.
-        assert_eq!(guarded(-1, || state.read_buffered(&mut out).get()), -1);
-        assert_eq!(state.read_buffered(&mut out).get(), 4);
-        // SAFETY: every element of `out` is initialised (to 0, then overwritten by the read).
-        let bytes = out.map(|byte| unsafe { byte.assume_init() });
-        assert_eq!(bytes, [1, 2, 3, 4]);
+        assert_eq!(call_read(&mut state, &mut out), sys::AVERROR_EXTERNAL);
+        assert_eq!(call_read(&mut state, &mut out), 4);
+        assert_eq!(out, [1, 2, 3, 4]);
         assert_eq!(state.take_error(), None);
         assert_eq!(state.seek(0, sys::AVSEEK_SIZE), 5);
     }
