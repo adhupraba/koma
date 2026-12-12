@@ -46,7 +46,8 @@ pub enum Command {
     Stop,
     /// Goes to exactly this time, and ends scrubbing.
     Seek(MediaTime),
-    /// Shows a picture near this time without sound, while the viewer drags. A [`Command::Seek`] has to follow.
+    /// Shows a picture near this time without sound, while the viewer drags or holds a seek key down. A [`Command::Seek`] has to follow when they let
+    /// go. One seek after the other would show no picture until the last, because each ends the one before.
     Scrub(MediaTime),
     /// Changes the speed; the pitch stays.
     SetSpeed(Speed),

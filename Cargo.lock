@@ -664,6 +664,7 @@ dependencies = [
  "koma-audio",
  "koma-core",
  "koma-ffmpeg",
+ "proptest",
 ]
 
 [[package]]

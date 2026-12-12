@@ -21,6 +21,7 @@
 | Interrupt | The flag that stops a stream's blocking reads on stop, seek and close; FFmpeg's interrupt callback reads it too ([ADR-0031](adr/0031-concurrency-and-lifecycle.md)) |
 | MediaTime | Koma's time on a media timeline, in nanoseconds; converted from container time bases with FFmpeg's rounding (`koma-core`) |
 | Speed | The playback speed in thousandths of normal, 250 to 2,000; the pitch does not change (`koma-core`) |
+| Lane | One of the two ways from the demux thread to the viewer, for the picture or for the sound; playback runs when every lane in use is ready (`koma-player`) |
 | Epoch | The number a seek or track change raises; pictures, sound and clock readings carry it, so nothing from before a seek is taken for new (`koma-audio`, `koma-player`) |
 | Part | What a decoder gets of one segment: its decoder, how far its times move, and where it ends (`koma-player`) |
 | Run | The stretch of sound between two silences at the audio output; inside a run the audio clock moves evenly (`koma-audio`) |

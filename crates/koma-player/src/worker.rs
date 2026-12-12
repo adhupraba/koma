@@ -45,10 +45,10 @@ pub(crate) mod tests {
     use super::*;
 
     /// Whether something has woken this thread since its last park, or does within `wait`. A busy machine can only make a wake-up look
-    /// late, so a test that expects one gives it long.
+    /// late, so a test that expects one gives it long. Windows ends a wait up to a clock tick (16 ms) early, so the park takes longer than that.
     fn woken_within(wait: Duration) -> bool {
         let start = Instant::now();
-        thread::park_timeout(wait);
+        thread::park_timeout(wait + Duration::from_millis(30));
         start.elapsed() < wait
     }
 
