@@ -14,3 +14,4 @@ matches no file. Globs are relative to the workspace root: `*` matches within on
 | `crates/koma-app/src/main.rs` | Entry-point wiring: collects the arguments and calls `koma_app::main_with` with the embedded manifest and stdout; no branching. | 2026-12-06 |
 | `crates/koma-app/build.rs` | Build-time wiring: hands the Windows icon to `winresource`; Windows and other hosts are selected by `cfg` attributes, with no `if`; runs outside the test binaries. | 2026-12-06 |
 | `xtask/src/real_system.rs` | Process and file calls whose only logic is parameter passing; every decision lives in `system.rs` and the checks. | 2026-12-03 |
+| `crates/koma-audio/src/cpal_output.rs` | Sound device calls that need real hardware: passes values between `cpal` and `device.rs`, which holds the decisions. What stays here is the attempt to reach the sound server before ALSA, and `cfg` attributes that select Linux or the other hosts. | 2026-12-12 |

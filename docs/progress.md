@@ -15,7 +15,7 @@ Last updated: 2026-12-12
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 4, in this order: [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md) (`koma-audio`; what is left of it is listed under In flight), then a plan for 4b (`koma-player`). Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 4, in this order: [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md) (`koma-audio`; its last pull request is listed under In flight), then a plan for 4b (`koma-player`). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4a-3 on `feat/step4-clock`: Task 7 of [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md), the audio clock. Pull request 4a-4 on `feat/step4-sound` follows and ends step 4a: Tasks 8 and 9, the writer and the sound device. Pull requests #25 and #26 brought Tasks 1 to 6.
+Pull request 4a-4 on `feat/step4-sound`: Tasks 8 and 9 of [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md), the writer and the sound device; it ends step 4a. Pull requests #25, #26 and #27 brought Tasks 1 to 7.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -36,6 +36,7 @@ Open owner rows of the [verify register](verify-register.md):
 - V-52: Windows signing provider and Microsoft Artifact Signing eligibility.
 - V-75: record the Windows PC's display in the hardware matrix.
 - V-84: a Mac with only the Xcode command line tools lets bindgen find libclang.
+- Allow the tone example (`cargo run -p koma-audio --example tone`) on real speakers: so far it has only played on virtual outputs.
 - Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)):
   deferred by the owner on 2026-12-09 until they have access to the machines again. They come before ADR-0005 is
   accepted, before the Windows and macOS hardware-decode paths are built and before Windows and macOS multichannel
@@ -71,6 +72,10 @@ Phase 1 step 2, from the [final whole-branch review on PR #11](https://github.co
 - The time-base round-trip property draws denominators from 1 000 only; bound the ticks per base to bring back 1/1,
   1/25 and 1/30. Its regression file keeps a seed of the abandoned strategy.
 - Step 10: decide whether `StaleNetworkFileHandle` and `ResourceBusy` map to `SourceError::Unavailable`.
+
+Step 4a (`koma-audio`):
+- When `koma-app` links `koma-audio`: the `.deb` depends on `libasound2t64`, the Flatpak gets `--socket=pulseaudio` (ADR-0037), and V-76.
+- ALSA without a sound server, and the channel order on real 5.1 and 7.1 devices, have not been tried.
 
 Plan 1b: labelled items (M2 to M14) come from the [final whole-branch review on PR #7](https://github.com/adhupraba/koma/pull/7#issuecomment-7459479057), the others from the plan's per-task reviews:
 - SBOM covers the host target only (`--target all`, M2).
