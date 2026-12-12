@@ -17,15 +17,20 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - `Mixer::new(input, output)` and `mix(input, out)` — every source channel goes to its own speaker, or to the nearest
   ones the device has. A sample that is not a finite number becomes silence.
 - `Resampler::new(from, to, channels) -> Result<_, AudioError>`, `push`, `finish`, `reset` — converts the sample rate; rates
-  from 1 to `resample::MAX_RATE` (3 MHz).
+  in `resample::RATES` (1 kHz to 3 MHz).
 - `Tempo::new(rate, channels)`, `set_speed(Speed)`, `push`, `finish`, `reset`, `position()` — changes the speed at unchanged
   pitch. `Speed::new(thousandths)` takes 250 to 2,000.
 
 ## Invariants
 - A source whose layout and rate equal the device's, played at normal speed, leaves every stage bit for bit unchanged.
-- The mix is not normalised: the centre, the surrounds and folded channels join at −3 dB (ITU-R BS.775), low frequencies are dropped
+- The mix is not normalised: the centre and the surrounds join the front at −3 dB (ITU-R BS.775), a side or rear pair moves to the other pair
+  at full level or, when the source has both, joins it at −3 dB, low frequencies are dropped
   without a subwoofer, and the sum can pass 1.0 until the limiter.
 - The size of the pieces pushed never changes the result.
+- Samples come from files, so any float may arrive: what is not finite becomes silence, and the rest is cut at ±64 (36 dB above full scale).
+  Without this `rubato` 5.1.1 panics at about 1e37 (2026-12-12).
+- A rate that only converts in blocks longer than a quarter of a second (44,101 Hz) is rounded to 10 Hz. A block gives at least 256 device
+  frames; with fewer the filter cuts the treble of DSD rates.
 - The resampler adds no delay: its output starts with the source's first frame and has the source's length, rounded to the nearest frame.
 - `rubato` 5.1.1's `output_delay` is half a source frame too long when its block size is odd (44.1 to 48 kHz with 1,029 frames; measured
   2026-12-12). `chunk_frames` therefore picks an even block.

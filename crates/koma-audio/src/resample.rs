@@ -4,13 +4,16 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler as _};
 
 use crate::AudioError;
+use crate::num::tame;
 
-/// The highest sample rate Koma converts. The rates come from the file, and the filter's size can grow with them
-/// (ADR-0026); DSD512 decodes to 2,822,400 Hz.
-pub const MAX_RATE: u32 = 3_000_000;
+/// The sample rates Koma converts. The rate comes from the file, and the cost of a conversion depends on it (ADR-0026).
+/// DSD512 decodes to 2,822,400 Hz.
+pub const RATES: std::ops::RangeInclusive<u32> = 1_000..=3_000_000;
 
-/// The least number of source frames converted at a time.
-const CHUNK: u32 = 1_024;
+/// The least number of source frames, and of device frames, converted at a time. Fewer source frames cost more time;
+/// fewer device frames make the filter too short and cut the treble.
+const LEAST_IN: u32 = 1_024;
+const LEAST_OUT: u32 = 256;
 
 /// A streaming sample rate converter over interleaved frames. Equal rates pass the samples through unchanged. The
 /// output has no start-up delay: its first frame is the source's first.
@@ -35,15 +38,15 @@ impl Resampler {
     /// A converter from the rate `from` to the rate `to`, both in hertz.
     ///
     /// # Errors
-    /// [`AudioError::UnsupportedRate`] when a rate is 0 or above [`MAX_RATE`], or without channels.
+    /// [`AudioError::UnsupportedRate`] when a rate is outside [`RATES`], or without channels.
     pub fn new(from: u32, to: u32, channels: usize) -> Result<Self, AudioError> {
         let unsupported = AudioError::UnsupportedRate { from, to };
-        let known = 1..=MAX_RATE;
-        if !known.contains(&from) || !known.contains(&to) || channels == 0 {
+        if !RATES.contains(&from) || !RATES.contains(&to) || channels == 0 {
             return Err(unsupported);
         }
+        let rate = workable_rate(from, to);
         let resampler = Self {
-            from: u64::from(from),
+            from: u64::from(rate),
             to: u64::from(to),
             channels,
             filter: None,
@@ -56,8 +59,8 @@ impl Resampler {
         if from == to {
             return Ok(resampler);
         }
-        let chunk = chunk_frames(from, to) as usize;
-        let (from, to) = (from as usize, to as usize);
+        let chunk = chunk_frames(rate, to) as usize;
+        let (from, to) = (rate as usize, to as usize);
         Fft::new(from, to, chunk, channels, FixedSync::Both)
             .ok()
             .map(|filter| Self {
@@ -76,7 +79,7 @@ impl Resampler {
             return;
         };
         let size = filter.input_frames_next() * self.channels;
-        self.waiting.extend_from_slice(input);
+        self.waiting.extend(input.iter().copied().map(tame));
         self.taken += (input.len() / self.channels) as u64;
         let waiting = std::mem::take(&mut self.waiting);
         let chunks = waiting.chunks_exact(size);
@@ -92,7 +95,7 @@ impl Resampler {
     pub fn finish(&mut self, out: &mut Vec<f32>) {
         if let Some(filter) = &self.filter {
             let size = filter.input_frames_next() * self.channels;
-            // Rounded to the nearest frame. A u32 rate times the frames of 24 hours at 3 MHz still fits.
+            // Rounded to the nearest frame. The frames of 24 hours at 3 MHz times a rate still fit.
             let total = (self.taken * self.to + self.from / 2) / self.from;
             let mut last = std::mem::take(&mut self.waiting);
             // Less than a chunk waits, and the filter holds half a chunk back, so two chunks bring everything out.
@@ -140,13 +143,31 @@ impl Resampler {
     }
 }
 
-/// The number of source frames to convert at a time: an even multiple of the smallest block that converts to whole
-/// frames. The filter's centre lies on a frame only for an even block; with an odd one `rubato` 5.1.1's
-/// `output_delay` is half a source frame too long (measured 2026-12-12 at 44.1 to 48 kHz).
-fn chunk_frames(from: u32, to: u32) -> u32 {
+/// The source rate to compute with. Two rates with a small common divisor only convert in long blocks, which take time to
+/// fill and memory. When a block would last more than a quarter of a second, the source rate is rounded to 10 Hz: 44,101 Hz
+/// plays as 44,100 Hz. The writer's timestamps correct the tiny drift.
+fn workable_rate(from: u32, to: u32) -> u32 {
+    if block_frames(from, to) <= from / 4 {
+        from
+    } else {
+        (from + 5) / 10 * 10
+    }
+}
+
+/// The smallest even number of source frames that converts to whole device frames. The filter's centre lies on a frame
+/// only for an even block; with an odd one `rubato` 5.1.1's `output_delay` is half a source frame too long (measured
+/// 2026-12-12 at 44.1 to 48 kHz).
+fn block_frames(from: u32, to: u32) -> u32 {
     // The divisor divides `from`, so nothing is rounded here.
-    let block = 2 * from.div_ceil(common_divisor(from, to));
-    CHUNK.div_ceil(block) * block
+    2 * from.div_ceil(common_divisor(from, to))
+}
+
+/// The number of source frames to convert at a time: whole blocks, and no fewer frames than the filter needs.
+fn chunk_frames(from: u32, to: u32) -> u32 {
+    let blocks = LEAST_IN
+        .div_ceil(block_frames(from, to))
+        .max(LEAST_OUT.div_ceil(block_frames(to, from)));
+    blocks * block_frames(from, to)
 }
 
 /// The greatest number that divides both.
@@ -216,11 +237,56 @@ mod tests {
     }
 
     #[test]
-    fn chunks_are_even_multiples_of_the_smallest_block() {
+    fn chunks_hold_whole_even_blocks_and_enough_frames() {
         assert_eq!(chunk_frames(44_100, 48_000), 1_176); // 4 × 2 × 147
         assert_eq!(chunk_frames(48_000, 44_100), 1_280); // 4 × 2 × 160
         assert_eq!(chunk_frames(96_000, 48_000), 1_024); // 256 × 2 × 2
-        assert_eq!(chunk_frames(44_101, 48_000), 88_202);
+        assert_eq!(chunk_frames(2_822_400, 48_000), 15_288); // 26 × 2 × 294, which give 260
+    }
+
+    #[test]
+    fn rates_with_long_blocks_are_rounded() {
+        for (from, to, rate) in [
+            (44_100, 48_000, 44_100),
+            (44_056, 48_000, 44_056), // a block of exactly a quarter of a second
+            (44_101, 48_000, 44_100),
+            (22_055, 48_000, 22_060),
+            (2_999_999, 48_000, 3_000_000),
+            (1_001, 192_000, 1_000),
+        ] {
+            assert_eq!(workable_rate(from, to), rate, "{from} to {to}");
+        }
+        // Sound comes out after less than half a second, and the length follows the rounded rate.
+        let mut resampler = Resampler::new(44_101, 48_000, 1).unwrap();
+        let mut out = Vec::new();
+        resampler.push(&vec![0.25; 20_000], &mut out);
+        assert!(out.len() > 10_000);
+        resampler.finish(&mut out);
+        assert_eq!(out.len(), 21_769);
+    }
+
+    #[test]
+    fn high_rates_keep_the_treble() {
+        for from in [352_800, 705_600, 2_822_400] {
+            let out = convert(
+                from,
+                48_000,
+                &sine(20_000.0, from, from as usize / 10),
+                9_000,
+            );
+            let middle = &out[1_200..3_600];
+            let power: f32 = middle.iter().map(|x| x * x).sum::<f32>() / 2_400.0;
+            // A sine of amplitude 0.5 has a power of 0.125; 1 % less is 0.04 dB.
+            assert!((power - 0.125).abs() < 0.00125, "{from}: {power}");
+        }
+    }
+
+    #[test]
+    fn wild_samples_do_not_break_the_filter() {
+        for wild in [1e37, f32::MAX, f32::NAN, f32::NEG_INFINITY] {
+            let out = convert(44_100, 48_000, &vec![wild; 6_000], 3_000);
+            assert!(out.iter().all(|x| x.is_finite()), "{wild}");
+        }
     }
 
     #[test]
@@ -276,15 +342,15 @@ mod tests {
     #[test]
     fn impossible_rates_are_refused() {
         for (from, to, channels) in [
-            (0, 48_000, 2),
-            (48_000, 0, 2),
-            (MAX_RATE + 1, 48_000, 2),
-            (48_000, MAX_RATE + 1, 2),
+            (999, 48_000, 2),
+            (48_000, 999, 2),
+            (3_000_001, 48_000, 2),
+            (48_000, 3_000_001, 2),
             (48_000, 48_000, 0),
         ] {
             let error = Resampler::new(from, to, channels).err();
             assert_eq!(error, Some(AudioError::UnsupportedRate { from, to }));
         }
-        assert!(Resampler::new(MAX_RATE, 48_000, 1).is_ok());
+        assert!(Resampler::new(1_000, 3_000_000, 1).is_ok());
     }
 }

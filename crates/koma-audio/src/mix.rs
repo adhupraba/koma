@@ -13,6 +13,7 @@ use koma_core::ChannelPosition::{
 };
 
 use crate::layout::input_layout;
+use crate::num::tame;
 
 /// Half the power: −3 dB, ITU-R BS.775's factor for the centre and the surrounds in a stereo downmix.
 const HALF_POWER: f32 = FRAC_1_SQRT_2;
@@ -29,7 +30,8 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// A mixer from a source's channels to the device's. Source positions that cannot be used as they are become the
+    /// A mixer from a source's channels to the device's. `input` holds one position for each channel of the frames, with
+    /// `Unknown` where the source names none. Source positions that cannot be used as they are become the
     /// usual ones for the channel count ([`input_layout`]).
     #[must_use]
     pub fn new(input: &[ChannelPosition], output: &[ChannelPosition]) -> Self {
@@ -50,18 +52,12 @@ impl Mixer {
         }
     }
 
-    /// Appends the mix of `input`'s whole frames to `out`. A sample that is not a finite number counts as silence.
+    /// Appends the mix of `input`'s whole frames to `out`. A sample that is not a finite number counts as silence, and one
+    /// beyond any real level is cut (36 dB above full scale).
     pub fn mix(&self, input: &[f32], out: &mut Vec<f32>) {
         for frame in input.chunks_exact(self.inputs.max(1)) {
             for row in &self.rows {
-                let sum = row.iter().zip(frame).map(|(gain, sample)| {
-                    if sample.is_finite() {
-                        gain * sample
-                    } else {
-                        0.0
-                    }
-                });
-                out.push(sum.sum());
+                out.push(row.iter().zip(frame).map(|(gain, x)| gain * tame(*x)).sum());
             }
         }
     }
@@ -354,11 +350,11 @@ mod tests {
     }
 
     #[test]
-    fn samples_that_are_not_numbers_become_silence() {
+    fn wild_samples_stay_finite() {
         let mut out = Vec::new();
         let mixer = Mixer::new(&STEREO, &STEREO);
-        mixer.mix(&[f32::NAN, 0.5, f32::INFINITY, f32::NEG_INFINITY], &mut out);
-        assert_eq!(out, [0.0, 0.5, 0.0, 0.0]);
+        mixer.mix(&[f32::NAN, 0.5, f32::INFINITY, f32::MAX], &mut out);
+        assert_eq!(out, [0.0, 0.5, 0.0, 64.0]);
     }
 
     #[test]

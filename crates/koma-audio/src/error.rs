@@ -4,7 +4,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AudioError {
-    /// A sample rate is zero or above [`MAX_RATE`](crate::resample::MAX_RATE).
+    /// A sample rate is outside [`RATES`](crate::resample::RATES).
     #[error("cannot convert {from} Hz to {to} Hz")]
     UnsupportedRate {
         /// The source's rate.

@@ -89,7 +89,8 @@ impl Tempo {
         self.speed = speed;
     }
 
-    /// The source frame that the next output frame plays, counted from the start or the last reset.
+    /// The source frame that the speed asks the next output frame to play, counted from the start or the last reset. The
+    /// sound itself can be up to one block and the search range away.
     #[must_use]
     pub fn position(&self) -> u64 {
         self.origin + (self.wanted / 1_000) as u64
