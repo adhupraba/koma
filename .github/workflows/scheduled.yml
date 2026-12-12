@@ -76,6 +76,9 @@ jobs:
           path: .ffmpeg/install
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
       - name: Full mutation run
+        env:
+          # rust-cache turns incremental builds off, but this run rebuilds the crates hundreds of times.
+          CARGO_INCREMENTAL: "1"
         run: cargo xtask mutants-full
 
   # Fuzzes koma-ffmpeg (ADR-0026) on a dated nightly toolchain; not a required check. A crash fails the run and

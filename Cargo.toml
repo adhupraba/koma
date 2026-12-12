@@ -25,3 +25,9 @@ unimplemented = "deny"
 dbg_macro = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
+
+# Build scripts and the crates they use never carry debug information. Left unset, Cargo keeps it for the ones the
+# program also uses, so `--package koma-ffmpeg` and `--workspace` each compiled their own bindgen and FFmpeg bindings
+# (Cargo 1.95.0, checked 2026-12-12); with a fixed value they share one build.
+[profile.dev.build-override]
+debug = false
