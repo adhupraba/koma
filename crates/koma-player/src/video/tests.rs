@@ -1,0 +1,479 @@
+use std::ops::Range;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::mpsc;
+
+use koma_core::Speed;
+use koma_ffmpeg::Packet;
+
+use super::*;
+use crate::clock::{Clock, SharedClock, SystemClock};
+use crate::frames::Shown;
+use crate::packets::{Item, Part};
+use crate::test_media::{H264_AAC_MP4, HEVC10_FEATURES_MKV, demuxer};
+use crate::worker::Wake;
+
+fn ms(millis: i64) -> MediaTime {
+    MediaTime::from_millis(millis).unwrap()
+}
+
+type Queue = Arc<PacketQueue<VideoDecoder>>;
+
+/// A video worker without its thread. Its clock runs from 0 in epoch 1 when it is told to.
+struct Bench {
+    worker: VideoWorker,
+    frames: Arc<FrameQueue>,
+    clock: Arc<SharedClock>,
+    at: Arc<AtomicI64>,
+    told: mpsc::Receiver<Input>,
+    queue: Queue,
+    shown: Shown,
+    epoch: u32,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let frames = Arc::new(FrameQueue::new());
+        let stands = Clock::System(SystemClock::new(1, ms(-1), Speed::NORMAL));
+        let clock = Arc::new(SharedClock::new(stands));
+        let at = Arc::new(AtomicI64::new(0));
+        let now: TimeSource = {
+            let at = at.clone();
+            Arc::new(move || at.load(Ordering::Relaxed))
+        };
+        let (tell, told) = mpsc::channel();
+        let tell = move |input| tell.send(input).unwrap();
+        let local = LocalClock::new(clock.clone());
+        Self {
+            worker: VideoWorker::new(frames.clone(), local, now, tell),
+            frames,
+            clock,
+            at,
+            told,
+            queue: queue(),
+            shown: Shown::default(),
+            epoch: 0,
+        }
+    }
+
+    /// Begins an epoch with an empty queue.
+    fn attach(&mut self, epoch: u32, from: Option<i64>) {
+        (self.queue, self.epoch) = (queue(), epoch);
+        self.worker.command(VideoCommand::Attach {
+            epoch,
+            queue: self.queue.clone(),
+            from: from.map(ms),
+        });
+    }
+
+    /// Works until it waits; returns for how long.
+    fn run(&mut self) -> Duration {
+        for _ in 0..10_000 {
+            if let Step::Wait(time) = self.worker.step() {
+                return time;
+            }
+        }
+        panic!("the worker never waits");
+    }
+
+    /// Lets the clock run from `media`.
+    fn start(&self, media: i64) {
+        let mut clock = SystemClock::new(1, ms(media), Speed::NORMAL);
+        clock.run(self.at.load(Ordering::Relaxed), true);
+        self.clock.set(Clock::System(clock));
+    }
+
+    fn later(&self, millis: i64) {
+        self.at.fetch_add(millis * 1_000_000, Ordering::Relaxed);
+    }
+
+    /// Takes every picture when its time has come, and returns their times.
+    fn watch(&mut self) -> Vec<i64> {
+        let mut times = Vec::new();
+        let mut heard = self.shown.media.as_millis();
+        for _ in 0..1_000 {
+            self.run();
+            let clock = Position {
+                epoch: self.epoch,
+                media: ms(heard),
+            };
+            self.frames.take(&mut self.shown, Some(clock));
+            if self.shown.fresh {
+                heard = self.shown.media.as_millis();
+                times.push(heard);
+            } else if self.frames.len() == 0 {
+                return times;
+            }
+            heard += 40;
+        }
+        panic!("the pictures never end");
+    }
+
+    fn told(&self) -> Vec<Level> {
+        let level = |input| match input {
+            Input::Level {
+                lane: Lane::Video,
+                level,
+                epoch: 1,
+            } => level,
+            other => panic!("{other:?}"),
+        };
+        self.told.try_iter().map(level).collect()
+    }
+}
+
+fn queue() -> Queue {
+    Arc::new(PacketQueue::new(Wake::default(), Wake::default()))
+}
+
+/// Queues the decoder of `clip`'s picture, and the packets with these numbers.
+fn fill(queue: &Queue, clip: &[u8], shift: i64, end: Option<i64>, numbers: Range<usize>) {
+    let mut file = demuxer(clip);
+    file.set_active_streams(&[0]);
+    let part = Part {
+        decoder: VideoDecoder::open(&file, 0, None).unwrap(),
+        shift: ms(shift).as_nanos(),
+        start: ms(shift),
+        end: end.map(ms),
+    };
+    queue.push_item(Item::Part(Box::new(part)));
+    let mut packet = Packet::new().unwrap();
+    let mut number = 0;
+    while file.read_packet(&mut packet).unwrap() {
+        if numbers.contains(&number) {
+            queue.push(&mut packet, ms(0)).unwrap();
+        }
+        number += 1;
+    }
+}
+
+fn end(queue: &Queue) {
+    queue.push_item(Item::End { until: ms(0) });
+}
+
+/// The MP4 clip with the data of these pictures destroyed.
+fn damaged(pictures: Range<usize>) -> Vec<u8> {
+    let mut clip = H264_AAC_MP4.to_vec();
+    let mut file = demuxer(H264_AAC_MP4);
+    file.set_active_streams(&[0]);
+    let mut packet = Packet::new().unwrap();
+    let mut number = 0;
+    while file.read_packet(&mut packet).unwrap() {
+        if pictures.contains(&number) {
+            let data = packet.data();
+            let at = clip
+                .windows(data.len())
+                .position(|window| window == data)
+                .unwrap();
+            clip[at..at + data.len()].fill(0xff);
+        }
+        number += 1;
+    }
+    clip
+}
+
+/// The times of `count` pictures of 40 ms from `first` on.
+fn every_40(first: i64, count: i64) -> Vec<i64> {
+    (0..count).map(|n| first + n * 40).collect()
+}
+
+#[test]
+fn every_picture_comes_in_order() {
+    for clip in [H264_AAC_MP4, HEVC10_FEATURES_MKV] {
+        let mut bench = Bench::new();
+        assert_eq!(bench.run(), REST);
+        bench.attach(1, None);
+        fill(&bench.queue, clip, 0, None, 0..99);
+        end(&bench.queue);
+        bench.run();
+        assert_eq!(bench.frames.len(), ROOM);
+        assert_eq!(bench.told(), [Level::Arrived, Level::Ready]);
+        assert_eq!(bench.watch(), every_40(0, 50));
+        assert_eq!(bench.told(), [Level::Ended]);
+        assert_eq!(bench.run(), REST);
+        assert_eq!(bench.told(), []);
+    }
+}
+
+#[test]
+fn playback_begins_with_the_picture_of_the_place() {
+    for (from, first) in [
+        (1_500, 1_480),
+        (0, 0),
+        (40, 40),
+        (79, 40),
+        (1_960, 1_960),
+        (5_000, 1_960),
+    ] {
+        let mut bench = Bench::new();
+        bench.attach(1, Some(from));
+        fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+        end(&bench.queue);
+        let count = (2_000 - first) / 40;
+        assert_eq!(bench.watch(), every_40(first, count), "{from}");
+        let ready = [Level::Arrived, Level::Ready, Level::Ended];
+        let alone = [Level::Arrived, Level::Ended];
+        let expected = if count > 1 { &ready[..] } else { &alone[..] };
+        assert_eq!(bench.told(), expected, "{from}");
+    }
+    // The picture before the place stays until the next one, where one between them is lost.
+    let mut bench = Bench::new();
+    bench.attach(1, Some(1_000));
+    fill(&bench.queue, H264_AAC_MP4, 0, Some(900), 0..25);
+    fill(&bench.queue, H264_AAC_MP4, 1_100, None, 0..3);
+    end(&bench.queue);
+    assert_eq!(bench.watch()[..2], [880, 1_100]);
+}
+
+#[test]
+fn parts_lose_no_picture() {
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    // The last pictures come out of the first decoder only when nothing follows there.
+    fill(&bench.queue, H264_AAC_MP4, 0, Some(2_000), 0..99);
+    fill(&bench.queue, HEVC10_FEATURES_MKV, 2_000, None, 0..99);
+    end(&bench.queue);
+    assert_eq!(bench.watch(), every_40(0, 100));
+}
+
+#[test]
+fn pictures_outside_the_part_are_dropped() {
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    let mut file = demuxer(H264_AAC_MP4);
+    file.set_active_streams(&[0]);
+    let part = Part {
+        decoder: VideoDecoder::open(&file, 0, None).unwrap(),
+        shift: 0,
+        // A picture that reaches into the part belongs to it: where a part starts, is rounded.
+        start: MediaTime::from_nanos(ms(400).as_nanos() + 1_000),
+        end: Some(ms(800)),
+    };
+    bench.queue.push_item(Item::Part(Box::new(part)));
+    let mut packet = Packet::new().unwrap();
+    while file.read_packet(&mut packet).unwrap() {
+        bench.queue.push(&mut packet, ms(0)).unwrap();
+    }
+    end(&bench.queue);
+    assert_eq!(bench.watch(), every_40(400, 10));
+}
+
+#[test]
+fn a_new_epoch_begins_at_once() {
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    bench.run();
+    assert_eq!(bench.frames.len(), ROOM);
+    bench.told();
+    // Nobody has taken a picture.
+    bench.attach(2, Some(1_000));
+    assert_eq!(bench.frames.len(), 0);
+    assert_eq!(bench.run(), REST);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    assert_eq!(bench.watch()[0], 1_000);
+    assert_eq!(bench.shown.epoch, 2);
+
+    bench.worker.command(VideoCommand::Detach);
+    assert_eq!((bench.frames.len(), bench.run()), (0, REST));
+}
+
+#[test]
+fn a_hidden_window_holds_nothing_up() {
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    end(&bench.queue);
+    bench.run();
+    assert_eq!(bench.frames.len(), ROOM);
+    bench.start(0);
+    let mut waits = Vec::new();
+    while !bench.told().contains(&Level::Ended) {
+        let wait = bench.run();
+        // The next pictures take the room at once.
+        assert!(bench.frames.len() == ROOM || waits.len() > 40);
+        waits.push(wait);
+        bench.later(i64::try_from(wait.as_millis()).unwrap());
+        assert!(waits.len() < 60, "{waits:?}");
+    }
+    // It wakes once for each picture that is over.
+    assert_eq!(waits[0], Duration::from_millis(40));
+    assert!((40..=50).contains(&waits.len()), "{waits:?}");
+    // Late by far it catches up.
+    bench.later(10_000);
+    assert_eq!(bench.run(), REST);
+    bench.frames.trim(Position {
+        epoch: 1,
+        media: ms(9_000),
+    });
+    assert_eq!(bench.frames.len(), 1);
+}
+
+#[test]
+fn a_clock_that_stands_is_looked_at_now_and_then() {
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    bench
+        .clock
+        .set(Clock::System(SystemClock::new(1, ms(10), Speed::NORMAL)));
+    assert_eq!(bench.run(), Duration::from_millis(30));
+    bench.later(30);
+    assert_eq!(bench.run(), LOOK);
+    // Of another epoch it says nothing.
+    bench
+        .clock
+        .set(Clock::System(SystemClock::new(2, ms(90), Speed::NORMAL)));
+    assert_eq!(bench.run(), LOOK);
+    assert_eq!(bench.frames.len(), ROOM);
+}
+
+#[test]
+fn wrong_times_hold_nothing_up() {
+    // Six pictures stamped far ahead fill the queue.
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 90_000, None, 0..7);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    bench.start(0);
+    bench.run();
+    let mut shown = Shown::default();
+    bench.frames.take(
+        &mut shown,
+        Some(Position {
+            epoch: 1,
+            media: ms(0),
+        }),
+    );
+    assert_eq!(shown.media, ms(90_000));
+    for at in [40, 80, 120] {
+        bench.later(40);
+        bench.run();
+        bench.frames.take(
+            &mut shown,
+            Some(Position {
+                epoch: 1,
+                media: ms(at),
+            }),
+        );
+        assert_eq!(shown.media, ms(at));
+    }
+}
+
+#[test]
+fn it_says_when_it_runs_dry() {
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..0);
+    assert_eq!(bench.run(), REST);
+    // Nothing has been ready yet, so nothing can be missed.
+    bench.start(0);
+    bench.later(5_000);
+    assert_eq!(bench.run(), REST);
+    assert_eq!(bench.told(), []);
+
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    let mut file = demuxer(HEVC10_FEATURES_MKV);
+    file.set_active_streams(&[0]);
+    let decoder = VideoDecoder::open(&file, 0, std::num::NonZeroU32::new(1)).unwrap();
+    let part = Part {
+        decoder,
+        shift: 0,
+        start: ms(0),
+        end: None,
+    };
+    bench.queue.push_item(Item::Part(Box::new(part)));
+    let mut packet = Packet::new().unwrap();
+    let mut feed = |queue: &Queue, count| {
+        for _ in 0..count {
+            file.read_packet(&mut packet).unwrap();
+            queue.push(&mut packet, ms(0)).unwrap();
+        }
+    };
+    feed(&bench.queue, 12);
+    bench.start(0);
+    bench.watch();
+    assert_eq!(bench.told(), [Level::Arrived, Level::Ready]);
+    // The last picture is still on.
+    let end = bench.worker.playing.as_ref().unwrap().end;
+    bench.later(end.as_millis() - 10);
+    assert_eq!(bench.run(), Duration::from_millis(10));
+    assert_eq!(bench.told(), []);
+    bench.later(10);
+    assert_eq!(bench.run(), REST);
+    assert_eq!(bench.told(), [Level::Starved]);
+    assert_eq!(bench.run(), REST);
+    assert_eq!(bench.told(), []);
+    // Two more pictures are enough again.
+    feed(&bench.queue, 12);
+    bench.watch();
+    assert_eq!(bench.told(), [Level::Ready]);
+
+    // Two are also enough to run dry. The next part makes the decoder give them.
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..2);
+    fill(&bench.queue, H264_AAC_MP4, 900, None, 0..0);
+    bench.start(0);
+    bench.run();
+    assert_eq!(bench.told(), [Level::Arrived, Level::Ready]);
+    bench.later(900);
+    assert_eq!(bench.run(), REST);
+    assert_eq!(bench.told(), [Level::Starved]);
+}
+
+#[test]
+fn damaged_packets_are_skipped() {
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, &damaged(3..20), 0, None, 0..99);
+    end(&bench.queue);
+    let times = bench.watch();
+    assert!(times.len() > 25 && times.is_sorted(), "{times:?}");
+    assert_eq!(times.last(), Some(&1_960));
+    assert_eq!(bench.told(), [Level::Arrived, Level::Ready, Level::Ended]);
+    // Empty packets say nothing, not even that the stream ends.
+    let mut bench = Bench::new();
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..0);
+    bench
+        .queue
+        .push(&mut Packet::new().unwrap(), ms(0))
+        .unwrap();
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    end(&bench.queue);
+    assert_eq!(bench.watch().len(), 50);
+}
+
+#[test]
+fn fifty_failures_in_a_row_are_the_end() {
+    let broken = damaged(0..50);
+    // Each part ends, so that the decoder tells of every failure.
+    let play = |bench: &mut Bench, good: Range<usize>| {
+        bench.attach(1, None);
+        fill(&bench.queue, &broken, 0, None, 0..49);
+        fill(&bench.queue, H264_AAC_MP4, 0, None, good);
+        fill(&bench.queue, &broken, 40, None, 0..1);
+        end(&bench.queue);
+        assert_eq!(bench.run(), REST);
+        bench.told()
+    };
+    let mut bench = Bench::new();
+    let told = play(&mut bench, 0..0);
+    assert_eq!(told, [Level::Broken(PlaybackError::InvalidData)]);
+    // The demux thread need not wait for this queue any longer.
+    assert_eq!(bench.queue.load(), None);
+    // A good picture ends the row.
+    let told = play(&mut Bench::new(), 0..1);
+    assert_eq!(told, [Level::Arrived, Level::Ended]);
+}
+
+#[test]
+fn a_track_without_data_ends_at_once() {
+    let mut bench = Bench::new();
+    bench.attach(1, Some(500));
+    bench.queue.push_item(Item::Quiet { until: ms(700) });
+    end(&bench.queue);
+    assert_eq!(bench.run(), REST);
+    assert_eq!(bench.told(), [Level::Ended]);
+}

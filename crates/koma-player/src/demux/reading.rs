@@ -307,7 +307,7 @@ impl<D> Side<D> {
 
     /// How much waits, unless nothing more comes.
     fn load(&self) -> Option<Load> {
-        (!self.over).then(|| self.queue.load())
+        self.queue.load().filter(|_| !self.over)
     }
 
     /// Puts a packet into the queue, unless it lies behind the part.
@@ -450,7 +450,7 @@ mod tests {
         let mut times = times(false);
         let mut packet = Packet::new().unwrap();
         side.take(&mut packet, &mut times);
-        assert_eq!(queue.load().packets, 1);
+        assert_eq!(queue.load().unwrap().packets, 1);
         assert_eq!((side.last, side.next, side.over), (last, None, false));
         assert_eq!((times.next, times.until), (None, MediaTime::ZERO));
     }

@@ -25,6 +25,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   wake another that has parked.
 - `DemuxWorker` fills the packet queues. It opens the file of the place asked for, finds the keyframe, hands each lane its decoder as a `Part`, and reads until
   a queue is full. The next file follows in the same queues.
+- `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
+  the next part begins. Damaged packets are skipped; 50 failures without a frame between them make the track count as broken, and its queue closes.
+- `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
+  place. A full queue makes it wait until the next picture is due.
 
 ## Invariants
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the

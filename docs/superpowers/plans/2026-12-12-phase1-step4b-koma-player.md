@@ -320,10 +320,10 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
   of those waiting is; they then go, and it takes their place.
 - `Arrived` after the first picture, `Ready` after two or at the end, `Starved` when pictures and packets have run out before the end, `Ended` at the end, `Broken` after 50 failed packets in a row **[Call]**.
 
-- [ ] **Tests:** the MP4 clip gives 50 pictures with rising times; an exact start at 1.5 s first gives the picture at 1.48 s; at the clip's last picture, at 0 and between two pictures likewise; a start without target begins at the
+- [x] **Tests:** the MP4 clip gives 50 pictures with rising times; an exact start at 1.5 s first gives the picture at 1.48 s; at the clip's last picture, at 0 and between two pictures likewise; a start without target begins at the
   keyframe; a change of parts loses no picture; `Attach` while full takes effect without a `take`; with a running clock and nobody taking, all 50 pictures pass through and the last one waits (Review Focus 2); each level is told once and in
   order; damaged packets are skipped and 50 in a row are `Broken`.
-- [ ] **Implement. Commit** `feat(player): decode video on its own thread`.
+- [x] **Implement. Commit** `feat(player): decode video on its own thread`.
 
 ### Task 10: the sound thread
 **Files:** Create `src/audio.rs`.

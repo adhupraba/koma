@@ -850,7 +850,7 @@ fn a_command_in_the_middle_keeps_the_file() {
     bench.go(1_500, true, VIDEO, AUDIO);
     bench.run();
     assert_eq!(bench.told(), [first, bench.taken()]);
-    assert_eq!(skipped.load().packets, 0);
+    assert_eq!(skipped.load().unwrap().packets, 0);
     assert_eq!(times(&bench.take().0)[0], 1_000);
     assert_eq!(bench.opened(), 1);
 }
@@ -875,7 +875,7 @@ fn reading_waits_while_there_is_enough() {
         bench.go(0, true, VIDEO, AUDIO);
         bench.run();
         let is_full = |load: Load| load.bytes >= limits.bytes || load.length >= limits.length;
-        let loads = [bench.video.load(), bench.audio.load()];
+        let loads = [bench.video.load().unwrap(), bench.audio.load().unwrap()];
         assert_eq!(
             loads.iter().filter(|load| is_full(**load)).count(),
             1,
@@ -924,7 +924,7 @@ fn playback_goes_on_without_a_track_that_gives_nothing() {
     let mut most = 0;
     for _ in 0..200 {
         bench.run();
-        most = most.max(bench.video.load().bytes);
+        most = most.max(bench.video.load().unwrap().bytes);
         let more = bench.take();
         video.extend(more.0);
         audio.extend(more.1);
@@ -950,7 +950,7 @@ fn playback_goes_on_without_a_track_that_gives_nothing() {
         bench.go(0, true, VIDEO, AUDIO);
         let mut fills = (0..200).map(|_| {
             bench.run();
-            let bytes = bench.video.load().bytes;
+            let bytes = bench.video.load().unwrap().bytes;
             bench.take();
             bytes
         });

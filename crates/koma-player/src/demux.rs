@@ -278,7 +278,8 @@ fn source_error(error: SourceError) -> FfmpegError {
     }
 }
 
-fn playback_error(error: FfmpegError) -> PlaybackError {
+/// What the viewer gets to know of an error.
+pub(crate) fn playback_error(error: FfmpegError) -> PlaybackError {
     match error {
         FfmpegError::Source(error) => PlaybackError::Source(error),
         FfmpegError::InvalidData => PlaybackError::InvalidData,
