@@ -446,26 +446,34 @@ fn damaged_packets_are_skipped() {
 }
 
 #[test]
-fn fifty_failures_in_a_row_are_the_end() {
-    let broken = damaged(0..50);
-    // Each part ends, so that the decoder tells of every failure.
-    let play = |bench: &mut Bench, good: Range<usize>| {
-        bench.attach(1, None);
-        fill(&bench.queue, &broken, 0, None, 0..49);
-        fill(&bench.queue, H264_AAC_MP4, 0, None, good);
-        fill(&bench.queue, &broken, 40, None, 0..1);
-        end(&bench.queue);
-        assert_eq!(bench.run(), REST);
-        bench.told()
-    };
+fn a_track_that_does_not_decode_is_broken() {
     let mut bench = Bench::new();
-    let told = play(&mut bench, 0..0);
-    assert_eq!(told, [Level::Broken(PlaybackError::InvalidData)]);
+    bench.attach(1, None);
+    // One part that claims to last 40 s.
+    let mut file = demuxer(&damaged(0..50));
+    file.set_active_streams(&[0]);
+    let decoder = VideoDecoder::open(&file, 0, None).unwrap();
+    bench.queue.push_item(Item::Part(Box::new(Part {
+        decoder,
+        shift: 0,
+        start: ms(0),
+        end: None,
+    })));
+    let mut packet = Packet::new().unwrap();
+    for n in 0..100 {
+        if n % 50 == 0 {
+            file.seek(ms(0)).unwrap();
+        }
+        assert!(file.read_packet(&mut packet).unwrap());
+        let now = packet.dts().unwrap().as_nanos();
+        packet.shift(MediaTime::from_nanos(n * 400_000_000 - now));
+        bench.queue.push(&mut packet, ms(0)).unwrap();
+    }
+    assert_eq!(bench.run(), REST);
+    let error = PlaybackError::InvalidData;
+    assert_eq!(bench.told(), [Level::Broken(error)]);
     // The demux thread need not wait for this queue any longer.
     assert_eq!(bench.queue.load(), None);
-    // A good picture ends the row.
-    let told = play(&mut Bench::new(), 0..1);
-    assert_eq!(told, [Level::Arrived, Level::Ended]);
 }
 
 #[test]

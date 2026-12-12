@@ -11,7 +11,7 @@ use super::*;
 use crate::core::Lane;
 use crate::packets::Load;
 use crate::resolve::playable;
-use crate::test_media::{H264_AAC_MP4, H264_AAC_TS, HEVC10_FEATURES_MKV, info, path, ts};
+use crate::test_media::{H264_AAC_MP4, H264_AAC_TS, HEVC10_FEATURES_MKV, demuxer, info, path, ts};
 use crate::worker::{Wake, spawn};
 
 const VIDEO: Option<TrackId> = Some(TrackId(0));
@@ -153,6 +153,16 @@ impl Bench {
     fn new(clips: &[&[u8]]) -> Self {
         let clips: Vec<_> = clips.iter().map(|clip| clip.to_vec()).collect();
         Self::with(film(&clips), clips, Limits::NORMAL, free())
+    }
+
+    /// Reads its clips to the end, however long they are.
+    fn long(clip: Vec<u8>) -> Self {
+        let limits = Limits {
+            bytes: 1 << 30,
+            length: Duration::from_hours(1),
+            most: 1 << 30,
+        };
+        Self::with(film(slice::from_ref(&clip)), vec![clip], limits, free())
     }
 
     fn with(film: Playable, clips: Vec<Vec<u8>>, limits: Limits, hook: Hook) -> Self {
@@ -318,7 +328,7 @@ fn back_at_the_start_everything_comes_again() {
 #[test]
 fn a_seek_without_an_index_finds_the_keyframe_too() {
     let mut bench = Bench::new(&[H264_AAC_TS]);
-    for (to, from) in [(1_500, 1_000), (900, 0), (1_030, 1_000), (990, 0)] {
+    for (to, from) in [(1_500, 1_000), (900, 0), (945, 0), (1_030, 1_000), (990, 0)] {
         bench.go(to, true, VIDEO, AUDIO);
         bench.run();
         let mut packet = Packet::new().unwrap();
@@ -404,10 +414,16 @@ fn nobody_looks_far_ahead_for_a_picture() {
             "{video:?}"
         );
     }
-    // The picture that is still on comes, and all sound from there.
+    // The picture that is still on comes, and all sound from there. The place lies in the jump, so what follows it belongs there.
     let mut bench = Bench::new(&[&no_picture]);
-    let whole = bench.play(0);
-    assert_eq!(bench.play(1_500), whole);
+    let (pictures, sound) = bench.play(0);
+    let (video, audio) = bench.play(1_500);
+    assert_eq!(times(&video), times(&pictures));
+    let (sound, audio) = (times(&sound), times(&audio));
+    let same = sound.iter().zip(&audio).take_while(|(a, b)| a == b).count();
+    assert!((800..1_100).contains(&sound[same - 1]), "{audio:?}");
+    assert!((1_480..1_520).contains(&audio[same]), "{audio:?}");
+    assert_eq!(audio.len(), sound.len());
 }
 
 #[test]
@@ -616,6 +632,23 @@ fn a_track_the_part_lacks_is_filled_in() {
         "{first}"
     );
     assert_eq!(last, until.as_millis());
+
+    // Where reading waits earlier, it sends the silence there is.
+    let limits = Limits {
+        bytes: 10_000,
+        ..Limits::NORMAL
+    };
+    let film = with_streams(&whole, 1, &[Some(1), None]);
+    let mut bench = Bench::with(film, clips.clone(), limits, hook.clone());
+    bench.go(start.as_millis(), true, VIDEO, AUDIO);
+    bench.run();
+    // It is sent once.
+    bench.run();
+    let (video, audio) = bench.take();
+    let (pictures, quiet) = (times(&video), audio.last());
+    assert!(pictures.len() < 20, "{video:?}");
+    let latest = pictures.iter().max().unwrap() + 40;
+    assert_eq!((audio.len(), quiet), (1, Some(&Quiet(latest))));
 
     // Without a picture the one before stays.
     let film = with_streams(&whole, 0, &[Some(0), None]);
@@ -968,13 +1001,26 @@ fn playback_goes_on_without_a_track_that_gives_nothing() {
         bench.take();
     }
     let told = bench.told();
-    let ready = Input::Level {
+    let absent = || Input::Level {
         epoch: 1,
         lane: Lane::Video,
-        level: Level::Ready,
+        level: Level::Absent,
     };
-    assert_eq!(told[..2], [bench.taken(), ready]);
+    assert_eq!(told[..2], [bench.taken(), absent()]);
     assert_eq!(told.len(), 3);
+
+    // It can stop again after it has come back.
+    let clip = ts::without(H264_AAC_TS, ts::VIDEO, 50_000..);
+    let clip = ts::without(&clip, ts::VIDEO, 10_000..40_000);
+    let mut bench = Bench::with(film(slice::from_ref(&clip)), vec![clip], limits, free());
+    bench.go(0, true, VIDEO, AUDIO);
+    for _ in 0..200 {
+        bench.run();
+        bench.take();
+    }
+    let told = bench.told();
+    assert_eq!(told[..3], [bench.taken(), absent(), absent()]);
+    assert_eq!(told.len(), 4);
 }
 
 #[test]
@@ -1018,14 +1064,22 @@ fn a_film_longer_than_it_claims_is_read_where_it_is_asked() {
 fn a_blocked_read_ends_when_a_command_comes() {
     let clips = vec![H264_AAC_MP4.to_vec()];
     let playable = Arc::new(film(&clips));
-    let blocks = Arc::new(Mutex::new(true));
+    let (blocked, is_blocked) = mpsc::channel();
     let hook: Hook = {
-        let blocks = blocks.clone();
+        // Only the first read blocks, as on a source that hangs: nothing but the interrupt ends it.
+        let blocked = Mutex::new(Some(blocked));
         Arc::new(move |interrupt, _| {
-            while *blocks.lock().unwrap() && !interrupt.is_triggered() {
-                std::thread::yield_now();
+            let Some(blocked) = blocked.lock().unwrap().take() else {
+                return Ok(());
+            };
+            blocked.send(()).unwrap();
+            for _ in 0..5_000 {
+                if interrupt.is_triggered() {
+                    return Err(SourceError::Interrupted);
+                }
+                std::thread::sleep(Duration::from_millis(1));
             }
-            Ok(())
+            panic!("no interrupt came");
         })
     };
     let opener = opener(clips, Arc::default(), hook);
@@ -1051,7 +1105,7 @@ fn a_blocked_read_ends_when_a_command_comes() {
         audio: queue(),
     };
     handle.send(feed(1));
-    *blocks.lock().unwrap() = false;
+    is_blocked.recv_timeout(Duration::from_secs(5)).unwrap();
     handle.send(feed(2));
     let next = || told.recv_timeout(Duration::from_secs(5)).ok();
     let last = iter::from_fn(next).find(|input| matches!(input, Input::Read { .. }));
@@ -1066,6 +1120,92 @@ fn a_blocked_read_ends_when_a_command_comes() {
         ),
         "{last:?}"
     );
+}
+
+/// `count` copies of the MPEG-TS clip, one after the other; from number `jump` on the times are `by` seconds later.
+fn recording(count: u64, jump: u64, by: u64) -> Vec<u8> {
+    let at = |n| n * 2 + if n < jump { 0 } else { by };
+    (0..count)
+        .flat_map(|n| ts::shifted(H264_AAC_TS, at(n), at(n)))
+        .collect()
+}
+
+#[test]
+fn a_hole_in_a_recording_is_skipped() {
+    let mut clip = recording(8, 8, 0);
+    clip[200_000..450_000].fill(0);
+    let mut bench = Bench::long(clip);
+    let (video, _) = bench.play(0);
+    assert_eq!(read_until(&bench.told()).1, Then::Finish);
+    assert!((15_900..16_100).contains(&end(&video)), "{}", end(&video));
+    // Its places can be reached, before and behind the hole.
+    for to in (0..16).map(|n| n * 1_000 + 500) {
+        let (video, _) = bench.play(to);
+        assert_eq!(read_until(&bench.told()).1, Then::Finish, "{to}");
+        assert!(times(&video)[0] <= to.max(11_500), "{to}: {video:?}");
+    }
+}
+
+#[test]
+fn a_place_inside_a_jump_plays_what_follows_the_jump() {
+    for (count, jump) in [(2, 1), (10, 5), (10, 1), (10, 9)] {
+        let mut bench = Bench::long(recording(count, jump, 1_000));
+        let rest = i64::try_from(count - jump).unwrap() * 2_000;
+        for to in [100_000, 300_000, 700_000, 980_000] {
+            let (video, audio) = bench.play(to);
+            let is_new = |got: &&Got| matches!(got, Data { at, .. } if *at >= to);
+            let news = video.iter().filter(is_new).count();
+            assert_eq!(news, usize::try_from(rest / 40).unwrap(), "{jump} {to}");
+            for lane in [&video, &audio] {
+                let first = times(lane).into_iter().find(|at| *at >= to).unwrap();
+                assert!(first < to + 100, "{jump} {to}: {first}");
+                let late = end(lane) - to - rest;
+                assert!((-100..100).contains(&late), "{jump} {to}: {late}");
+            }
+        }
+    }
+}
+
+/// The MP4 clip without the index of its pictures. FFmpeg reads its sound, and refuses every seek.
+fn without_index() -> Vec<u8> {
+    let mut clip = H264_AAC_MP4.to_vec();
+    let at = clip.windows(4).position(|name| name == b"stsz").unwrap();
+    clip[at + 4..at + 16].fill(0);
+    assert!((0..4).all(|n| demuxer(&clip).seek(ms(n * 500)).is_err()));
+    clip
+}
+
+#[test]
+fn a_file_that_cannot_seek_is_read_from_its_start() {
+    let clip = without_index();
+    let mut bench = Bench::new(&[&clip]);
+    let (_, whole) = bench.play(0);
+    assert_eq!(times(&whole).len(), 95);
+    for to in [1_500, 0, 3_000] {
+        bench.go(to, true, VIDEO, AUDIO);
+        bench.run();
+        let (_, audio) = bench.take();
+        assert_eq!(times(&audio), times(&whole), "{to}");
+        assert_eq!(read_until(&bench.told()).1, Then::Finish, "{to}");
+    }
+    // While the viewer drags, the picture before stays.
+    bench.go(1_500, false, VIDEO, AUDIO);
+    bench.run();
+    let (video, _) = bench.take();
+    assert!(
+        matches!(video[..], [Got::Part { .. }, End(1_500)]),
+        "{video:?}"
+    );
+    assert_eq!(bench.told(), [bench.taken()]);
+    // The file is opened anew for that, and can be gone meanwhile.
+    let opener = bench.worker.opener.clone();
+    bench.worker.opener = Arc::new(|_, _| Err(SourceError::NotFound));
+    bench.play(1_500);
+    let gone = playback_error(FfmpegError::Source(SourceError::NotFound));
+    assert_eq!(read_until(&bench.told()), (ms(1_500), Then::Fail(gone)));
+    bench.worker.opener = opener;
+    bench.play(1_500);
+    assert_eq!(read_until(&bench.told()).1, Then::Finish);
 }
 
 #[test]

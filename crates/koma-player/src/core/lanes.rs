@@ -16,6 +16,8 @@ pub(crate) enum Level {
     Arrived,
     /// There is enough to play.
     Ready,
+    /// The file has no pictures for long, so playback does not wait for one.
+    Absent,
     /// Nothing is left, and more should come.
     Starved,
     /// Everything is decoded.
@@ -30,6 +32,8 @@ enum State {
     Off,
     Waiting,
     Ready,
+    /// The file has nothing for this lane for long, and playback goes on without it.
+    Absent,
     Ended,
 }
 
@@ -64,11 +68,13 @@ impl Lanes {
         }
         match level {
             Level::Arrived => self.picture = true,
-            Level::Ready => {
-                *state = State::Ready;
-                // Without a picture before it, the demux thread has read far ahead and found none. Playback does not wait for one then.
-                self.picture |= lane == Lane::Video;
+            Level::Ready => *state = State::Ready,
+            Level::Absent => {
+                *state = State::Absent;
+                self.picture = true;
             }
+            // That was to be expected.
+            Level::Starved if *state == State::Absent => {}
             Level::Starved => *state = State::Waiting,
             Level::Ended => *state = State::Ended,
             Level::Broken(_) => *state = State::Off,

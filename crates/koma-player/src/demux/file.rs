@@ -60,10 +60,8 @@ impl File {
         streams: Streams,
         exact: bool,
     ) -> Result<VecDeque<Packet>, FfmpegError> {
-        let audio = streams.audio.filter(|_| exact);
-        let active: Vec<_> = streams.video.into_iter().chain(audio).collect();
-        self.demuxer.set_active_streams(&active);
-        let is_beginning = target <= self.info().start_time.unwrap_or_default();
+        self.activate(streams, exact);
+        let is_beginning = self.is_beginning(target);
         if !(mem::take(&mut self.untouched) && is_beginning) {
             let back = match streams.video {
                 // Well before everything, because a seek to the first time itself can miss the first packets.
@@ -78,6 +76,36 @@ impl File {
             Some(video) if !is_beginning => self.keyframe_before(video, target),
             _ => Ok(VecDeque::new()),
         }
+    }
+
+    /// Goes to `target` like [`place`](Self::place), in a file just opened, by reading up to it. That takes longer, but works where FFmpeg cannot
+    /// seek. Unless `exact` there is no picture.
+    pub(super) fn read_to(
+        &mut self,
+        target: MediaTime,
+        streams: Streams,
+        exact: bool,
+    ) -> Result<VecDeque<Packet>, FfmpegError> {
+        self.untouched = false;
+        self.activate(streams, exact);
+        match streams.video {
+            Some(video) if exact && !self.is_beginning(target) => {
+                self.since_keyframe(video, target).map(|(_, held)| held)
+            }
+            _ => Ok(VecDeque::new()),
+        }
+    }
+
+    /// Reads only the streams that play, and no sound while the viewer drags.
+    fn activate(&mut self, streams: Streams, exact: bool) {
+        let audio = streams.audio.filter(|_| exact);
+        let active: Vec<_> = streams.video.into_iter().chain(audio).collect();
+        self.demuxer.set_active_streams(&active);
+    }
+
+    /// Whether `target` is the beginning of the file.
+    fn is_beginning(&self, target: MediaTime) -> bool {
+        target <= self.info().start_time.unwrap_or_default()
     }
 
     /// The first keyframe from here on.
@@ -108,13 +136,13 @@ impl File {
     ) -> Result<VecDeque<Packet>, FfmpegError> {
         let mut held = VecDeque::new();
         let picture = self.next_picture(video, target, &mut held)?;
-        if picture.is_some_and(Packet::is_keyframe) {
+        if picture.is_some_and(|picture| picture.is_keyframe() && picture.pts() <= Some(target)) {
             self.hold(&mut held);
             return Ok(held);
         }
         for back in BACK {
             self.demuxer.seek(before(target, back))?;
-            if let Some(held) = self.since_keyframe(video, target)? {
+            if let (true, held) = self.since_keyframe(video, target)? {
                 return Ok(held);
             }
         }
@@ -122,13 +150,15 @@ impl File {
         self.demuxer.seek(target).map(|()| VecDeque::new())
     }
 
-    /// The packets from here to `target`, without the pictures before the last keyframe. `None` when there is no keyframe.
+    /// The packets from here to `target`, without the pictures before the last keyframe and the sound long before `target`, and whether there is a
+    /// keyframe. Without one there are no pictures.
     fn since_keyframe(
         &mut self,
         video: usize,
         target: MediaTime,
-    ) -> Result<Option<VecDeque<Packet>>, FfmpegError> {
+    ) -> Result<(bool, VecDeque<Packet>), FfmpegError> {
         let mut held = VecDeque::new();
+        let early = before(target, AHEAD);
         let (mut is_first, mut found) = (true, false);
         while let Some(picture) = self.next_picture(video, target, &mut held)? {
             // With no picture before it, the first one is what the target shows.
@@ -136,7 +166,7 @@ impl File {
             // What is decoded later is shown later too.
             let is_past = time(picture) >= Some(target);
             if fits && picture.is_keyframe() {
-                held.retain(|packet| packet.stream_index() != video);
+                held.retain(|packet| packet.stream_index() != video && time(packet) >= Some(early));
                 found = true;
             }
             if found {
@@ -146,7 +176,7 @@ impl File {
                 break;
             }
         }
-        Ok(Some(held).filter(|_| found))
+        Ok((found, held))
     }
 
     /// Reads up to the next packet of `video`, which stays in `packet`; those of the sound go to `held`. `None` at the end of the file, and when the
@@ -193,8 +223,45 @@ fn before(time: MediaTime, by: i64) -> MediaTime {
 
 #[cfg(test)]
 mod tests {
+    use koma_core::fakes::MemoryRandomAccess;
+
     use super::*;
-    use crate::test_media::{H264_AAC_TS, demuxer};
+    use crate::test_media::{H264_AAC_TS, demuxer, ts};
+
+    #[test]
+    fn reading_up_to_a_place_keeps_ten_seconds_of_sound() {
+        let clip: Vec<_> = (0..8)
+            .flat_map(|n| ts::shifted(H264_AAC_TS, n * 2, n * 2))
+            .collect();
+        let held = |target, exact| {
+            let interrupt = Interrupt::new();
+            let source = MemoryRandomAccess::new(clip.clone(), interrupt.clone());
+            let mut file = File::open(0, Box::new(source), interrupt).unwrap();
+            let streams = Streams {
+                video: Some(0),
+                audio: Some(1),
+            };
+            file.read_to(target, streams, exact).unwrap()
+        };
+        let times = |held: &VecDeque<Packet>, stream| {
+            let of = |packet: &&Packet| packet.stream_index() == stream;
+            held.iter().filter(of).filter_map(time).collect::<Vec<_>>()
+        };
+        let far = MediaTime::from_millis(15_500).unwrap();
+        let sound = times(&held(far, true), 1);
+        // From the packet on that begins exactly 10 s before the place.
+        let first = sound[5];
+        let exact = held(before(first, -AHEAD), true);
+        assert_eq!(times(&exact, 1)[0], first);
+        // Pictures come from the last keyframe on.
+        let pictures = exact.iter().filter(|packet| packet.stream_index() == 0);
+        let keys: Vec<_> = pictures.map(Packet::is_keyframe).collect();
+        assert!(keys[0] && keys.len() < 30, "{keys:?}");
+        assert_eq!(keys.iter().filter(|key| **key).count(), 1);
+        // Nothing is read for a picture while the viewer drags, nor at the beginning, where the file already is.
+        assert!(held(far, false).is_empty());
+        assert!(held(MediaTime::ZERO, true).is_empty());
+    }
 
     #[test]
     fn far_is_ten_seconds_behind_the_place() {

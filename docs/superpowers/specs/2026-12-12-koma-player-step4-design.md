@@ -199,6 +199,9 @@ Writing the [plan](../plans/2026-12-12-phase1-step4b-koma-player.md) settled the
 - **Scrubbing:** a new place waits until the last one has shown its picture, and only the newest waits. Otherwise fast dragging would never show one.
 - **Going on without sound:** when the demux thread has read 128 MiB without finding sound, it sends silence up to the time it has read. The sound stays the clock, and sound that comes later is at its place.
 - **The real end counts:** the last segment plays until the file's data end, also when the file claims a shorter or longer duration. A part that ends more than 2 s early goes on with the next part.
+- **Damaged files** (review of pull request 4b-3, 2026-12-13): a track counts as broken only after 50 failures without a frame that span at least 30 s of the file **[Call]**, because nothing brings it
+  back before the next seek. Where FFmpeg cannot seek, the file is read up to the place. When the demux thread finds no picture for long it says so with a level of its own, `Absent`, and the sound goes on
+  although the pictures have run out.
 - **A sound device that does not answer within 2 s** counts as failed. After a failure, each play, seek and track change tries again.
 
 ## Testing

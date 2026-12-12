@@ -182,7 +182,17 @@ impl DemuxWorker {
         }
         let mut file = opened?;
         let streams = self.streams(go, at.segment);
-        match file.place(MediaTime::from_nanos(target), streams, go.exact) {
+        let target = MediaTime::from_nanos(target);
+        let mut held = file.place(target, streams, go.exact);
+        if !matches!(
+            held,
+            Ok(_) | Err(FfmpegError::Source(_) | FfmpegError::Interrupted)
+        ) {
+            // Some damaged files can be read, but FFmpeg cannot seek in them.
+            file = self.open(at.segment)?;
+            held = file.read_to(target, streams, go.exact);
+        }
+        match held {
             Ok(held) => Ok((file, streams, held)),
             Err(error) => {
                 // After anything but an interrupt the next command opens the file anew.

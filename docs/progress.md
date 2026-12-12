@@ -45,6 +45,7 @@ Open owner rows of the [verify register](verify-register.md):
 ## Deferred findings
 Phase 1 step 4b (demux thread, 2026-12-13):
 - After a seek back to 0 in MPEG-TS, FFmpeg starts at the first picture, so the sound before it is not heard again. It takes a recording that begins in the middle of a group of pictures, and at most the length of that group is lost; opening the file anew would fix it.
+- A picture that starts exactly where a part starts and claims to last 2 ms or less is dropped (`Playing::sort` in `video.rs`); read in the review of pull request 4b-3, not seen in a file.
 
 Phase 1 step 4 (design, 2026-12-12):
 - Night mode: the UI spec lists it in the audio settings and nothing defines it. Define it before the settings are built (step 11).

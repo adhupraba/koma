@@ -26,7 +26,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `DemuxWorker` fills the packet queues. It opens the file of the place asked for, finds the keyframe, hands each lane its decoder as a `Part`, and reads until
   a queue is full. The next file follows in the same queues.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
-  the next part begins. Damaged packets are skipped; 50 failures without a frame between them make the track count as broken, and its queue closes.
+  the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
+  broken, and its queue closes.
 - `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
   place. A full queue makes it wait until the next picture is due.
 
@@ -42,8 +43,14 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is
   lost, and none hits the work that follows.
 - MPEG-TS has no index, and FFmpeg counts each of its packets as a keyframe: a seek lands on the last packet before the place. `File::keyframe_before` then
-  looks for a real keyframe from 2, 5 and 10 s before it. Its times can also jump in the middle; `Times::close` takes a step of more than 10 s out.
-- A queue that is full waits only while the other one has something. Otherwise it grows to 128 MiB, and then playback goes on without the empty lane.
+  looks for a real keyframe from 2, 5 and 10 s before it. Its times can also jump in the middle; `Times::close` takes a step of more than 10 s out. The
+  length FFmpeg gives includes the jump, so a place asked for can lie inside it; what follows the jump then plays from that place.
+- FFmpeg refuses every seek in some damaged files that it can still read, an MP4 without the index of its pictures for one. `File::read_to` then opens the
+  file anew and reads up to the place, and keeps only the last keyframe and 10 s of sound.
+- One wrong time changes neither where the data ends nor whether a part is over: the end goes back when the times do, and two packets in a row have to be far
+  past the end of a part.
+- A queue that is full waits only while the other one has something. Otherwise it grows to 128 MiB, and then playback goes on without the empty lane: silence
+  for the sound, and `Level::Absent` for the picture, after which running dry does not stop playback until there are pictures again.
 - The thread that shows pictures never waits: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock stays when
   another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
   pointers, and one that a panic poisoned still opens.

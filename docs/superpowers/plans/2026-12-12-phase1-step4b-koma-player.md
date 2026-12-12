@@ -318,7 +318,7 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
 - With the queue full it trims by the clock, and waits until the next picture is due, at most 1 s. With no packets it waits for the producer.
 - Wrong times, as in damaged recordings: the queue shows the last due picture, so a few pictures stamped far ahead hold up nothing. When the queue is full of them, the picture in hand is due and none
   of those waiting is; they then go, and it takes their place.
-- `Arrived` after the first picture, `Ready` after two or at the end, `Starved` when pictures and packets have run out before the end, `Ended` at the end, `Broken` after 50 failed packets in a row **[Call]**.
+- `Arrived` after the first picture, `Ready` after two or at the end, `Starved` when pictures and packets have run out before the end, `Ended` at the end, `Broken` after 50 failed packets in a row that span at least 30 s **[Call]** (the span was added after the review, 2026-12-13: 50 packets alone are 1 to 2 s).
 
 - [x] **Tests:** the MP4 clip gives 50 pictures with rising times; an exact start at 1.5 s first gives the picture at 1.48 s; at the clip's last picture, at 0 and between two pictures likewise; a start without target begins at the
   keyframe; a change of parts loses no picture; `Attach` while full takes effect without a `take`; with a running clock and nobody taking, all 50 pictures pass through and the last one waits (Review Focus 2); each level is told once and in

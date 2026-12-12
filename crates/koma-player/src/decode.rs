@@ -15,8 +15,9 @@ use koma_ffmpeg::{
 use crate::demux::playback_error;
 use crate::packets::{Item, PacketQueue, Part};
 
-/// After so many failures without a frame between them, the track counts as broken.
+/// After so many failures without a frame between them, and after so long a stretch of the file, the track counts as broken.
 const FAILURES: u32 = 50;
+const STRETCH: i64 = 30_000_000_000;
 
 /// A decoder of `koma-ffmpeg`.
 pub(crate) trait Decoder {
@@ -107,6 +108,8 @@ pub(crate) struct Decoding<D: Decoder> {
     then: Then<D>,
     /// How many failures there were since the last frame.
     failures: u32,
+    /// The time of the first of them in the file.
+    since: Option<MediaTime>,
 }
 
 enum Then<D> {
@@ -124,6 +127,7 @@ impl<D: Decoder> Decoding<D> {
             part: None,
             then: Then::End(MediaTime::ZERO),
             failures: 0,
+            since: None,
         })
     }
 
@@ -134,7 +138,7 @@ impl<D: Decoder> Decoding<D> {
         };
         match part.decoder.receive_frame(frame) {
             Ok(ReceiveOutcome::Frame) => {
-                self.failures = 0;
+                (self.failures, self.since) = (0, None);
                 Decoded::Frame(Place {
                     shift: part.shift,
                     start: part.start,
@@ -188,6 +192,7 @@ impl<D: Decoder> Decoding<D> {
         match mem::replace(&mut self.then, Then::End(MediaTime::ZERO)) {
             Then::Part(part) => {
                 self.part = Some(part);
+                (self.failures, self.since) = (0, None);
                 Decoded::Nothing
             }
             Then::End(until) => {
@@ -199,7 +204,13 @@ impl<D: Decoder> Decoding<D> {
 
     fn fail(&mut self, error: FfmpegError) -> Decoded {
         self.failures += 1;
-        if self.failures < FAILURES {
+        let at = self.packet.dts().or(self.packet.pts());
+        self.since = self.since.or(at);
+        let stretch = at.zip(self.since).map_or(0, |(at, since)| {
+            at.as_nanos().saturating_sub(since.as_nanos())
+        });
+        // A decoder that fails while it gives its last frames is ended by FFmpeg itself (`nb_draining_errors` in `libavcodec/decode.c`).
+        if self.failures < FAILURES || stretch < STRETCH {
             return Decoded::Nothing;
         }
         self.close();

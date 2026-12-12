@@ -57,6 +57,8 @@ struct Side<D> {
     next: Option<i64>,
     /// The last time known, in the Playable.
     last: MediaTime,
+    /// The end of the data read, in the Playable.
+    until: MediaTime,
     /// The stream has reached the end of the part.
     over: bool,
 }
@@ -70,8 +72,8 @@ struct Times {
     closed: i64,
     /// The end of the last packet of any stream, in the file's times with jumps closed.
     next: Option<i64>,
-    /// The end of the data read, in the Playable.
-    until: MediaTime,
+    /// The place asked for, in the file's times.
+    place: i64,
     /// A stream is far past the end of the part.
     far: bool,
 }
@@ -106,7 +108,7 @@ impl Reading {
             can_jump: demuxer.times_can_jump(),
             closed: 0,
             next: None,
-            until: go.to,
+            place: go.to.as_nanos().saturating_sub(span.shift),
             far: false,
         };
         let reading = Self {
@@ -124,7 +126,13 @@ impl Reading {
 
     /// The end of the data read, in the Playable.
     pub(super) fn until(&self) -> MediaTime {
-        self.times.until
+        let video = self.video.as_ref().map(|side| side.until);
+        let audio = self.audio.as_ref().map(|side| side.until);
+        // Where nothing is left, the place itself.
+        video
+            .max(audio)
+            .max(Some(self.feed.go.to))
+            .unwrap_or_default()
     }
 
     /// Whether the part has all tracks that play.
@@ -150,11 +158,12 @@ impl Reading {
 
     /// Hands the decoders over.
     pub(super) fn begin(&mut self) {
+        let until = self.until();
         if let Some(side) = &mut self.video {
             side.begin();
             if side.stream.is_none() {
                 // The picture before stays, and the sound goes on.
-                side.end(self.times.until);
+                side.end(until);
             }
         }
         if let Some(side) = &mut self.audio {
@@ -193,16 +202,20 @@ impl Reading {
         let stream = Some(packet.stream_index());
         if let Some(side) = self.video.as_mut().filter(|side| side.stream == stream) {
             side.take(packet, &mut self.times);
+            self.blind = false;
         } else if let Some(side) = self.audio.as_mut().filter(|side| side.stream == stream) {
             side.take(packet, &mut self.times);
         }
-        if self
-            .audio
+        if self.has_no_sound() {
+            self.send_quiet(QUIET);
+        }
+    }
+
+    /// Whether the part lacks the sound track that plays.
+    fn has_no_sound(&self) -> bool {
+        self.audio
             .as_ref()
             .is_some_and(|side| side.stream.is_none())
-        {
-            self.send_quiet();
-        }
     }
 
     /// Whether the queues have enough. While one is empty the other may grow, up to a limit. After that playback goes on without the empty one.
@@ -220,25 +233,29 @@ impl Reading {
             return false;
         }
         if no_audio {
-            self.send_quiet();
+            self.send_quiet(QUIET);
+        }
+        if self.has_no_sound() {
+            // However little it is: playback waits for it, and reading for playback.
+            self.send_quiet(1);
         }
         if no_video && !self.blind {
             self.blind = true;
             tell(Input::Level {
                 epoch: self.feed.go.epoch,
                 lane: Lane::Video,
-                level: Level::Ready,
+                level: Level::Absent,
             });
         }
         true
     }
 
-    /// Fills the time read so far with silence, where there was no sound.
-    fn send_quiet(&mut self) {
-        let (until, quiet) = (self.times.until, self.quiet);
+    /// Fills the time read so far with silence, where there was no sound for at least so many nanoseconds.
+    fn send_quiet(&mut self, least: i64) {
+        let (until, quiet) = (self.until(), self.quiet);
         let is_due = |side: &&Side<AudioDecoder>| {
             let from = quiet.max(side.last);
-            until.as_nanos().saturating_sub(from.as_nanos()) >= QUIET
+            until.as_nanos().saturating_sub(from.as_nanos()) >= least
         };
         if let Some(side) = self.audio.as_ref().filter(is_due) {
             self.quiet = until;
@@ -251,14 +268,14 @@ impl Reading {
         self.end();
         tell(Input::Read {
             epoch: self.feed.go.epoch,
-            until: self.times.until,
+            until: self.until(),
             then,
         });
         self.file
     }
 
     fn end(&self) {
-        let until = self.times.until;
+        let until = self.until();
         if let Some(side) = self.video.as_ref().filter(|side| side.stream.is_some()) {
             side.end(until);
         }
@@ -290,6 +307,7 @@ impl<D> Side<D> {
             }),
             next: None,
             last: to,
+            until: to,
             over: stream.is_none(),
         })
     }
@@ -319,18 +337,33 @@ impl<D> Side<D> {
             times.next = self.next;
             let at = times.playable(at);
             if let Some(end) = times.span.end.filter(|end| at >= *end) {
+                // A single time can be wrong.
+                let is_far = at.as_nanos().saturating_sub(end.as_nanos()) >= FAR;
+                times.far |= self.over && is_far;
                 self.over = true;
-                times.far |= at.as_nanos().saturating_sub(end.as_nanos()) >= FAR;
                 return;
             }
+            self.over = false;
             self.last = at;
         }
         packet.shift(MediaTime::from_nanos(times.closed));
         if let Some(shown) = packet.pts().or(packet.dts()) {
-            times.reach(shown.as_nanos().saturating_add(length));
+            let (from, to) = (times.playable(shown.as_nanos()), shown.as_nanos());
+            self.reach(
+                from,
+                times.playable(to.saturating_add(length)),
+                times.span.end,
+            );
         }
         // Without memory for another packet this one is lost, like a damaged one.
         let _ = self.queue.push(packet, self.last);
+    }
+
+    /// The data goes on from `from` to `to`, and nothing goes past `end`. Where the times come back from far ahead, those ahead were wrong.
+    fn reach(&mut self, from: MediaTime, to: MediaTime, end: Option<MediaTime>) {
+        let to = end.map_or(to, |end| end.min(to));
+        let is_back = self.until.as_nanos().saturating_sub(from.as_nanos()) > JUMP;
+        self.until = if is_back { to } else { self.until.max(to) };
     }
 }
 
@@ -339,35 +372,37 @@ impl Times {
     ///
     /// Around a jump, packets from before and after it can alternate between the streams. Each then finds the correction anew, which its own
     /// stream makes exact. A stream that comes back after a pause is not near the others' times, and does not count.
+    ///
+    /// The place asked for can lie inside a jump, because the length that FFmpeg gives includes it. What follows the jump belongs there then.
     fn close(&mut self, at: MediaTime, own: Option<i64>) -> i64 {
         let at = at.as_nanos();
         let far = |a: i64, b: i64| a.saturating_sub(b).saturating_abs() > JUMP;
         let time = at.saturating_add(self.closed);
-        match self.next {
-            Some(next) if self.can_jump && far(time, next) => {
-                let expected = own.filter(|own| !far(*own, next)).unwrap_or(next);
-                self.closed = expected.saturating_sub(at);
-                expected
-            }
-            _ => time,
+        // Reading begins before the place, so a first packet far behind it comes after a jump.
+        let next = self.next.unwrap_or(self.place.min(time));
+        if !self.can_jump || !far(time, next) {
+            return time;
         }
+        let skips = next <= self.place && self.place < time;
+        let expected = if skips {
+            self.place
+        } else {
+            own.filter(|own| !far(*own, next)).unwrap_or(next)
+        };
+        self.closed = expected.saturating_sub(at);
+        expected
     }
 
     /// The Playable time of a time in the file.
     fn playable(&self, at: i64) -> MediaTime {
         MediaTime::from_nanos(at.saturating_add(self.span.shift))
     }
-
-    /// The data goes up to `at` in the file.
-    fn reach(&mut self, at: i64) {
-        let at = self.playable(at);
-        self.until = self.until.max(self.span.end.map_or(at, |end| end.min(at)));
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_media::{H264_AAC_MP4, demuxer};
 
     const SECOND: i64 = 1_000_000_000;
 
@@ -382,7 +417,7 @@ mod tests {
             can_jump,
             closed: 0,
             next: None,
-            until: MediaTime::ZERO,
+            place: i64::MAX,
             far: false,
         }
     }
@@ -423,6 +458,36 @@ mod tests {
     }
 
     #[test]
+    fn what_follows_a_jump_over_the_place_belongs_there() {
+        let around = |place: i64, packets: &[(i64, i64)]| {
+            let mut times = times(true);
+            times.place = place * SECOND;
+            let mut own = None;
+            for (at, expected) in packets {
+                let time = times.close(MediaTime::from_nanos(at * SECOND), own);
+                assert_eq!(time, expected * SECOND, "{place}: {at}");
+                own = Some(time + SECOND);
+                times.next = own;
+            }
+        };
+        // Reading begins before the jump, or right behind it.
+        around(
+            300,
+            &[(98, 98), (99, 99), (500, 300), (501, 301), (502, 302)],
+        );
+        around(300, &[(500, 300), (501, 301)]);
+        around(100, &[(99, 99), (500, 100), (501, 101)]);
+        // The place is not in the jump.
+        around(99, &[(99, 99), (500, 100), (501, 101)]);
+        around(500, &[(99, 99), (500, 100), (501, 101)]);
+        around(300, &[(99, 99), (20, 100), (500, 300)]);
+        // Up to 10 s are no jump, and neither is a keyframe long before the place.
+        around(300, &[(310, 310), (311, 311)]);
+        around(300, &[(311, 300), (312, 301)]);
+        around(300, &[(200, 200), (201, 201)]);
+    }
+
+    #[test]
     fn a_stream_that_comes_back_after_a_pause_is_no_jump() {
         let mut packets = vec![(0, 0, 0), (1, 0, 0)];
         packets.extend((1..30).map(|at| (0, at, at)));
@@ -434,24 +499,93 @@ mod tests {
         closes(true, &packets);
     }
 
-    #[test]
-    fn a_packet_without_a_time_follows_the_one_before() {
+    /// The way of a sound stream that has come to 3 s.
+    fn side() -> Side<AudioDecoder> {
         let wake = crate::worker::Wake::default;
-        let queue = Arc::new(PacketQueue::<AudioDecoder>::new(wake(), wake()));
-        let last = MediaTime::from_nanos(3 * SECOND);
-        let mut side = Side {
-            queue: queue.clone(),
+        Side {
+            queue: Arc::new(PacketQueue::new(wake(), wake())),
             stream: Some(0),
             part: None,
             next: None,
-            last,
+            last: MediaTime::from_nanos(3 * SECOND),
+            until: MediaTime::ZERO,
             over: false,
-        };
+        }
+    }
+
+    /// The sound packets of the MP4 clip, which lasts 2 s, with some of them moved by an hour.
+    fn damaged(moved: std::ops::Range<usize>) -> Vec<Packet> {
+        let mut file = demuxer(H264_AAC_MP4);
+        file.set_active_streams(&[1]);
+        let mut packets = Vec::new();
+        loop {
+            let mut packet = Packet::new().unwrap();
+            if !file.read_packet(&mut packet).unwrap() {
+                return packets;
+            }
+            if moved.contains(&packets.len()) {
+                packet.shift(MediaTime::from_nanos(3_600 * SECOND));
+            }
+            packets.push(packet);
+        }
+    }
+
+    #[test]
+    fn a_wrong_time_does_not_move_the_end() {
+        for moved in [0..0, 20..21, 20..30, 0..1] {
+            let (mut side, mut times) = (side(), times(false));
+            for mut packet in damaged(moved.clone()) {
+                side.take(&mut packet, &mut times);
+            }
+            let until = side.until.as_millis();
+            assert!((2_000..2_050).contains(&until), "{moved:?}: {until}");
+        }
+    }
+
+    #[test]
+    fn the_end_goes_back_only_from_far_ahead() {
+        let at = MediaTime::from_nanos;
+        let mut side = side();
+        for (from, to, end, until) in [
+            (0, 1, None, 1),
+            // Pictures do not come in order.
+            (30, 31, None, 31),
+            (21, 22, None, 31),
+            (20, 21, None, 21),
+            // Nothing goes past the end of the part.
+            (22, 25, Some(24), 24),
+            (5, 6, Some(4), 4),
+        ] {
+            side.reach(
+                at(from * SECOND),
+                at(to * SECOND),
+                end.map(|end| at(end * SECOND)),
+            );
+            assert_eq!(side.until, at(until * SECOND), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_time_does_not_end_a_part() {
+        for (moved, is_over) in [(20..21, false), (20..30, true), (0..0, false)] {
+            let (mut side, mut times) = (side(), times(false));
+            times.span.end = Some(MediaTime::from_nanos(60 * SECOND));
+            for mut packet in damaged(moved.clone()) {
+                side.take(&mut packet, &mut times);
+            }
+            assert_eq!((times.far, side.over), (is_over, false), "{moved:?}");
+        }
+    }
+
+    #[test]
+    fn a_packet_without_a_time_follows_the_one_before() {
+        let (mut side, last) = (side(), MediaTime::from_nanos(3 * SECOND));
+        let queue = side.queue.clone();
         let mut times = times(false);
         let mut packet = Packet::new().unwrap();
         side.take(&mut packet, &mut times);
         assert_eq!(queue.load().unwrap().packets, 1);
         assert_eq!((side.last, side.next, side.over), (last, None, false));
-        assert_eq!((times.next, times.until), (None, MediaTime::ZERO));
+        assert_eq!((times.next, side.until), (None, MediaTime::ZERO));
     }
 }
