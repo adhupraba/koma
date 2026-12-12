@@ -35,12 +35,22 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// Whether something has woken this thread since its last park.
-    pub(crate) fn was_woken() -> bool {
-        let wait = Duration::from_secs(1);
+    /// Whether something has woken this thread since its last park, or does within `wait`. A busy machine can only make a wake-up look
+    /// late, so a test that expects one gives it long.
+    fn woken_within(wait: Duration) -> bool {
         let start = Instant::now();
         thread::park_timeout(wait);
         start.elapsed() < wait
+    }
+
+    /// Whether something has woken this thread since its last park.
+    pub(crate) fn was_woken() -> bool {
+        woken_within(Duration::from_secs(1))
+    }
+
+    /// Whether nothing has woken this thread since its last park.
+    pub(crate) fn was_left_alone() -> bool {
+        !woken_within(Duration::from_millis(10))
     }
 
     /// A [`Wake`] for the calling thread.
@@ -57,7 +67,7 @@ pub(crate) mod tests {
         let wake = wakes_me();
         wake.clone().notify();
         assert!(was_woken());
-        assert!(!was_woken());
+        assert!(was_left_alone());
     }
 
     #[test]

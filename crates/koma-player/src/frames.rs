@@ -163,7 +163,7 @@ mod tests {
 
     use super::*;
     use crate::test_media::{H264_AAC_MP4, demuxer};
-    use crate::worker::tests::{wakes_me, was_woken};
+    use crate::worker::tests::{wakes_me, was_left_alone, was_woken};
 
     fn ms(millis: i64) -> MediaTime {
         MediaTime::from_millis(millis).unwrap()
@@ -321,7 +321,7 @@ mod tests {
         take(&queue, &mut shown, Some(at(1, 0)));
         assert!(was_woken());
         take(&queue, &mut shown, Some(at(1, 39)));
-        assert!(!was_woken());
+        assert!(was_left_alone());
     }
 
     #[test]
