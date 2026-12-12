@@ -18,14 +18,15 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - `Resampler::new(from, to, channels) -> Result<_, AudioError>`, `push`, `finish`, `reset` — converts the sample rate; rates
   in `resample::RATES` (1 kHz to 3 MHz).
 - `Tempo::new(rate, channels)`, `set_speed(Speed)`, `push`, `finish`, `reset`, `position()` — changes the speed at unchanged
-  pitch. `Speed::new(thousandths)` takes 250 to 2,000.
+  pitch. `Speed` comes from `koma-core`.
 - `pipe(&DeviceFormat) -> (Writer, Renderer, ClockReader, Controls)` — the parts of one output, joined by a ring of 200 ms:
   - `Writer` (audio decode thread): `set_source(rate, channels, positions)`, `set_speed`, `flush(epoch, media)`, `write(samples, media)`,
-    `finish(until)`, and `drain() -> bool`, which moves samples into the ring. Call `write`, `set_source` and `finish` only when `drain` returned `true`.
+    `finish(until)`, `buffered() -> Duration` (how long the sound that is not taken yet plays), and `drain() -> bool`, which moves samples into the ring. Call `write`, `set_source` and `finish` only when `drain` returned `true`.
   - `Renderer::render(out, heard_at)` (audio callback): fades, volume, limiter. `heard_at` is the instant at which `out` leaves the device.
   - `ClockReader` (clone one for each thread): `position(at) -> Option<Position { epoch, media }>`, `is_finished(at)`.
   - `Controls` (any thread): `set_paused`, `set_gain` (0.0 to 4.0), `set_delay`, `underruns`, `has_failed`.
-- `CpalOutput::new()`, `device() -> DeviceInfo`, `open(&StreamPlan, Renderer, origin, ended) -> OutputStream` — the system's default device.
+- `Backend` (trait; `CpalBackend`, and fakes in tests): `device() -> DeviceInfo` connects anew and describes the system's default device,
+  `open(&StreamPlan, Renderer, origin, ended) -> Box<dyn Stream>` opens a stream on it, and `Stream` has `play` and `suspend`.
   `device::plan(DeviceInfo) -> StreamPlan` gives the stream to open, and its `format` is what `pipe` takes. `origin` is zero on the player's clock;
   `ended` hears once why a stream stopped by itself. These calls can wait for the sound server, so keep them off the UI thread.
 - `Limiter::new(rate, channels)`, `process`, `delay` — keeps peaks at or below 1.0, looking 5 ms ahead.
@@ -58,8 +59,8 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 ## The device
 - Linux: the sound server through `cpal`'s `PulseAudio` host with 10 ms buffers, or ALSA when no server answers (not yet tried on a system without one).
   Building needs `libasound2-dev`.
-- A changed default device moves the stream by itself. When `ended` is called, make a new `CpalOutput` and open again: after a restart of the
-  sound server the old one finds no device (measured 2026-12-12).
+- A changed default device moves the stream by itself. When `ended` is called, ask for the `device` and open again: after a restart of the
+  sound server the old connection finds no device (measured 2026-12-12).
 - Pause the `Controls` before `open`, and resume them when `play` has returned. The sound server asks for sound before the start, and the clock
   then ran 143 ms ahead within 150 ms (measured 2026-12-12).
 - Checked on Linux 2026-12-12 with `examples/tone.rs` on PipeWire null sinks (mono, stereo, 5.1 in two channel orders, 7.1): each speaker

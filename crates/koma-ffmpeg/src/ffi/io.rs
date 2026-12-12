@@ -241,7 +241,8 @@ mod tests {
         assert_eq!(call_read(&mut state, &mut out), sys::AVERROR_EXTERNAL);
         assert_eq!(call_read(&mut state, &mut out), 4);
         assert_eq!(out, [1, 2, 3, 4]);
-        assert_eq!(state.take_error(), None);
+        // The good read keeps the error, or the demuxer could take the panic for the end of the file.
+        assert_eq!(state.take_error(), Some(SourceError::Panicked));
         assert_eq!(state.seek(0, sys::AVSEEK_SIZE), 5);
     }
 
@@ -270,7 +271,7 @@ mod tests {
         let mut io = io(Box::new(Panicking), Interrupt::new());
         assert!(avio_size(&io) < 0);
         assert!(avio_read(&io, &mut [0_u8; 16]) < 0);
-        assert_eq!(io.take_error(), None);
+        assert_eq!(io.take_error(), Some(SourceError::Panicked));
     }
 
     #[test]

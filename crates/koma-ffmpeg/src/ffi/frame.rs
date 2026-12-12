@@ -216,17 +216,19 @@ impl VideoFrame {
         self.frame.raw().format
     }
 
-    /// Plane `index` of the picture (0 luma, 1 and 2 chroma): `stride × rows` bytes, where `rows` is
-    /// [`PixelFormat::plane_rows`] of the height. `None` for a [`PixelFormat::Other`] picture, a plane the format
+    /// Plane `index` of the picture (0 luma, 1 and 2 chroma): [`PixelFormat::plane_rows`] of the height rows, one
+    /// stride apart, up to the last visible byte of the last row. `None` for a [`PixelFormat::Other`] picture, a plane the format
     /// does not have or the frame does not hold, a negative stride (a picture stored bottom up), and a plane whose last
     /// row would end past the frame's buffer.
     #[must_use]
     pub fn plane(&self, index: usize) -> Option<Plane<'_>> {
         let raw = self.frame.raw();
-        self.pixel_format()
+        let format = self.pixel_format();
+        format
             .plane_rows(index, self.height())
+            .zip(format.plane_row_bytes(index, self.width()))
             .zip(raw.linesize.get(index).copied())
-            .and_then(|(rows, stride)| plane_size(stride, rows))
+            .and_then(|((rows, row), stride)| plane_size(stride, rows, row))
             .zip(raw.data.get(index).copied().and_then(NonNull::new))
             .filter(|&((_, len), data)| {
                 self.frame
@@ -381,23 +383,27 @@ impl AudioFrame {
     }
 }
 
-/// One plane of a picture: `data` holds the plane's rows, each `stride` bytes long, of which the picture uses the
-/// first (the plane's width in samples × bytes per sample); the rest is padding.
+/// One plane of a picture. Its rows start `stride` bytes apart, and the picture uses the first
+/// [`PixelFormat::plane_row_bytes`] of each; the rest is padding. The last row has none, because cropping can leave the
+/// buffer without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plane<'a> {
-    /// The plane's bytes: `stride` × the number of rows.
+    /// The plane's bytes: `stride` × (rows − 1) + the visible bytes of a row.
     pub data: &'a [u8],
     /// The distance in bytes from the start of one row to the start of the next.
     pub stride: usize,
 }
 
-/// The stride and length in bytes of a plane of `rows` rows that FFmpeg gives with `linesize` `stride`; `None` for a
-/// negative stride (bottom-up storage) or a size that does not fit in memory.
-fn plane_size(stride: c_int, rows: u32) -> Option<(usize, usize)> {
-    usize::try_from(stride)
-        .ok()
-        .zip(usize::try_from(rows).ok())
-        .and_then(|(stride, rows)| stride.checked_mul(rows).map(|len| (stride, len)))
+/// The stride and length in bytes of a plane of `rows` rows with `row` visible bytes each, which FFmpeg gives with
+/// `linesize` `stride`; `None` for a negative stride (bottom-up storage) and without rows.
+fn plane_size(stride: c_int, rows: u32, row: usize) -> Option<(usize, usize)> {
+    let stride = usize::try_from(stride).ok()?;
+    let before_last = rows.checked_sub(1)? as usize;
+    // A length that does not fit in memory fits in no buffer either.
+    Some((
+        stride,
+        stride.saturating_mul(before_last).saturating_add(row),
+    ))
 }
 
 /// Whether `len` bytes from address `start` lie inside the buffer of `size` bytes at address `buffer`.
@@ -547,9 +553,9 @@ mod tests {
             );
             let luma = frame.plane(0).unwrap();
             assert!(luma.stride >= 320);
-            assert_eq!(luma.data.len(), luma.stride * 240);
+            assert_eq!(luma.data.len(), luma.stride * 239 + 320);
             let chroma = frame.plane(1).unwrap();
-            assert_eq!(chroma.data.len(), chroma.stride * 120);
+            assert_eq!(chroma.data.len(), chroma.stride * 119 + 160);
             assert!(frame.plane(2).is_some());
             assert!(frame.plane(3).is_none());
             assert_eq!(
@@ -579,7 +585,7 @@ mod tests {
             );
             let luma = frame.plane(0).unwrap();
             assert!(luma.stride >= 640);
-            assert_eq!(luma.data.len(), luma.stride * 240);
+            assert_eq!(luma.data.len(), luma.stride * 239 + 640);
             assert!(region_error(frame, 2, 4) <= 24);
             assert_eq!(
                 frame.colour(),
@@ -917,9 +923,36 @@ mod tests {
 
     #[test]
     fn plane_sizes_need_a_positive_stride() {
-        assert_eq!(plane_size(352, 240), Some((352, 84_480)));
-        assert_eq!(plane_size(0, 240), Some((0, 0)));
-        assert_eq!(plane_size(-352, 240), None);
+        assert_eq!(plane_size(352, 240, 320), Some((352, 84_448)));
+        assert_eq!(plane_size(352, 1, 320), Some((352, 320)));
+        assert_eq!(plane_size(352, 0, 320), None);
+        assert_eq!(plane_size(-352, 240, 320), None);
+    }
+
+    /// A picture of 64 × 4 in a luma buffer cut to `bytes` bytes, whose first pixel is `left` bytes into each row of 96.
+    fn cropped(bytes: usize, left: usize) -> VideoFrame {
+        let mut frame = VideoFrame::new().unwrap();
+        let raw = frame.frame_mut().as_mut_ptr();
+        // SAFETY: `raw` is the empty frame `frame` owns, which nothing else uses; `av_buffer_allocz` gives it a buffer of
+        // its own, and `left` lies inside that buffer.
+        unsafe {
+            (*raw).format = sys::AVPixelFormat::AV_PIX_FMT_YUV420P as c_int;
+            (*raw).width = 64;
+            (*raw).height = 4;
+            (*raw).linesize[0] = 96;
+            (*raw).buf[0] = sys::av_buffer_allocz(bytes);
+            assert!(!(*raw).buf[0].is_null());
+            (*raw).data[0] = (*(*raw).buf[0]).data.add(left);
+        }
+        frame
+    }
+
+    #[test]
+    fn a_cropped_plane_ends_with_its_last_visible_byte() {
+        let frame = cropped(32 + 3 * 96 + 64, 32);
+        let plane = frame.plane(0).unwrap();
+        assert_eq!((plane.stride, plane.data.len()), (96, 3 * 96 + 64));
+        assert!(cropped(32 + 3 * 96 + 63, 32).plane(0).is_none());
     }
 
     #[test]

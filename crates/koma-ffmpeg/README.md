@@ -38,7 +38,8 @@ seeking) and decoding.
   otherwise. Accurate seeking (decoding and dropping frames up to the target) is `koma-player`'s.
 - `Packet` (`Send`, not `Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
   read reuses; `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
-  none; `duration` also when it is not positive), `is_keyframe()` and `data()`.
+  none; `duration` also when it is not positive), `is_keyframe()`, `data()` and `size()` (data and side data, for memory limits). `clear()` releases the data early, so a packet
+  kept for later takes no memory beyond itself.
 - `VideoDecoder` (`Send`, not `Sync`): `VideoDecoder::open(demuxer: &Demuxer, stream: usize, threads: Option<NonZeroU32>)`
   opens a software decoder for a video stream (`None`: FFmpeg picks the thread count from the processors; AV1 decodes
   through `libdav1d`; no hardware device). It copies the stream's codec parameters and time base, so it does not borrow
@@ -53,7 +54,7 @@ seeking) and decoding.
   time, `None` when it has none), `duration()` (`None` when unknown), `is_keyframe()`, `pixel_format()` (`Other` for a
   format Koma does not upload, such as cover art's RGB24, and for an empty frame), `raw_pixel_format()` (FFmpeg's
   `AVPixelFormat` value, for diagnostics), `colour()` (a `ColourDescription`) and `plane(index) -> Option<Plane>`.
-  `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `stride` × `PixelFormat::plane_rows` bytes (10- and
+  `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `PixelFormat::plane_rows` rows, the last one without padding (10- and
   12-bit samples are little-endian `u16`). `plane` gives `None` for an `Other` picture, a plane the format or the frame
   lacks, a negative stride, and a plane that would end past the frame's buffer (see Invariants).
 - `AudioDecoder` (`Send`, not `Sync`): `AudioDecoder::open(demuxer: &Demuxer, stream: usize)` opens a software decoder
@@ -86,6 +87,9 @@ seeking) and decoding.
   Those items are `pub` inside private modules, so without the feature nothing outside the crate reaches them.
 
 ## Internals
+- `build.rs` links `FFMPEG_DIR/lib` into Cargo's target directory and adds it as a library folder, because Cargo passes folders there before all
+  others. Without it, a program that also uses `alsa-sys`, which adds the system's library folder, linked the system's `libavutil` where FFmpeg's
+  development files are installed, and `check_runtime` refused to start (Ubuntu, Cargo 1.95.0, 2026-12-12).
 - `error::{from_code, failure, check}` map FFmpeg return codes: `AVERROR_EXIT` → `Interrupted`, `AVERROR_INVALIDDATA`
   → `InvalidData`, `AVERROR_DECODER_NOT_FOUND` → `UnsupportedCodec`, `AVERROR(ENOMEM)` → `OutOfMemory`, else
   `Ffmpeg { code }`. `failure` prefers the error the byte source stored (a stored `Interrupted` → `Interrupted`, any
@@ -282,9 +286,9 @@ seeking) and decoding.
   pre-skip, an MP4 edit list); `libavformat/mpegts.c` sets no `skip_samples`, so AAC in MPEG-TS keeps its priming
   samples. The MKV clip's AAC stream, whose first packet is at -21 ms, decodes from 0, and its AC3
   stream's first frame holds 1,280 samples instead of 1,536 (96,512 samples in all, not 63 × 1,536 = 96,768).
-- A plane's slice (`stride` × rows) stays inside the frame's buffers. FFmpeg documents that every `data` pointer points
+- A plane's slice (`stride` × (rows − 1) + a row's visible bytes) stays inside the frame's buffers. FFmpeg documents that every `data` pointer points
   inside one of the frame's `buf` references (`libavutil/frame.h`, line 646), and its default buffers hold whole padded rows
-  (`libavcodec/get_buffer.c`, lines 93 to 122; `libdav1d.c`, line 81), but cropping can leave less: with a left crop,
+  (`libavcodec/get_buffer.c`, lines 93 to 122; `libdav1d.c`, line 81), but cropping can leave less, so the slice ends with the last visible byte: with a left crop,
   no bottom crop and a coded height already aligned (HEVC gets no extra rows, `avcodec_align_dimensions2` in
   `libavcodec/utils.c`), the last row would end up to the crop's width past the buffer, which has only 16 +
   `STRIDE_ALIGN` − 1 bytes of padding (`av_frame_apply_cropping`, `libavutil/frame.c`, lines 763 to 830; FFmpeg 9.1,

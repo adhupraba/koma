@@ -45,7 +45,7 @@ Build order (each step is a tested crate before integration):
    local files, and `koma-ffmpeg` demuxes, seeks and decodes video and audio through Koma's byte sources, with fuzz
    targets run weekly ([plan 3b](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md)). **Step 3 is done.**
 4. `koma-player` headless (Playable, FSM, clock, scheduler, interrupts and shutdown per [ADR-0031](adr/0031-concurrency-and-lifecycle.md)) with `koma-audio` PCM output ([ADR-0040](adr/0040-pcm-audio-pipeline.md)).
-   **Status (2026-12-12):** [designed](superpowers/specs/2026-12-12-koma-player-step4-design.md); 4a (`koma-audio`, [plan](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md)) is under way.
+   **Status (2026-12-12):** [designed](superpowers/specs/2026-12-12-koma-player-step4-design.md); 4a (`koma-audio`, [plan](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md)) is done, 4b (`koma-player`, [plan](superpowers/plans/2026-12-12-phase1-step4b-koma-player.md)) is in progress.
 5. `koma-render` (SDR output, HDR10/HLG tone mapping to SDR, HW interop, single-layer composition and the rules for later HDR output per [ADR-0025](adr/0025-video-and-ui-composition.md)).
 6. `koma-subs` (embedded, sidecar, ASS).
 7. `koma-ui` shell + theme tokens + focus engine + motion + in-window overlays; window chrome.

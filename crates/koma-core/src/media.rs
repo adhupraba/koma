@@ -43,6 +43,25 @@ impl PixelFormat {
         }
     }
 
+    /// The bytes of one row that hold samples of `plane` (0 luma, 1 and 2 chroma) in a picture `width` samples wide, or `None`
+    /// for a plane the format does not have and for [`PixelFormat::Other`].
+    #[must_use]
+    pub const fn plane_row_bytes(self, plane: usize, width: u32) -> Option<usize> {
+        let whole = matches!(
+            self,
+            PixelFormat::Yuv444p | PixelFormat::Yuv444p10 | PixelFormat::Yuv444p12
+        );
+        let samples = match plane {
+            1 | 2 if !whole => width.div_ceil(2),
+            0..=2 => width,
+            _ => return None,
+        };
+        match self.bytes_per_sample() {
+            Some(bytes) => Some(samples as usize * bytes),
+            None => None,
+        }
+    }
+
     /// The number of rows in `plane` (0 luma, 1 and 2 chroma) of a picture `height` rows high, or `None` for
     /// a plane the format does not have and for [`PixelFormat::Other`].
     #[must_use]
@@ -275,6 +294,25 @@ mod tests {
             assert_eq!(format.plane_rows(3, 241), None, "{format:?}");
         }
         assert_eq!(F::Other.plane_rows(0, 240), None);
+    }
+
+    #[test]
+    fn rows_hold_the_samples_of_their_plane() {
+        for (format, bytes, _) in YUV {
+            let whole = matches!(format, F::Yuv444p | F::Yuv444p10 | F::Yuv444p12);
+            let chroma = if whole { 321 } else { 161 };
+            assert_eq!(
+                format.plane_row_bytes(0, 321),
+                Some(321 * bytes),
+                "{format:?}"
+            );
+            for plane in [1, 2] {
+                let row = format.plane_row_bytes(plane, 321);
+                assert_eq!(row, Some(chroma * bytes), "{format:?}");
+            }
+            assert_eq!(format.plane_row_bytes(3, 321), None, "{format:?}");
+        }
+        assert_eq!(F::Other.plane_row_bytes(0, 320), None);
     }
 
     #[test]

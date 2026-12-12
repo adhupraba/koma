@@ -1,0 +1,36 @@
+# koma-player
+
+Koma's playback engine ([ADR-0012](../../docs/adr/0012-segment-based-playable-model.md), [ADR-0031](../../docs/adr/0031-concurrency-and-lifecycle.md),
+[step 4 design](../../docs/superpowers/specs/2026-12-12-koma-player-step4-design.md)): it opens, plays, pauses and seeks, and names the picture to
+show. It is being built in phase 1 step 4b; the engine itself follows.
+
+## Public API
+- `playable(&[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>` — one film from its files, played one after another. Each file plays whole: from its
+  start time (a negative one counts as 0) for the length it claims, else for its longest stream, else for a day. Video, sound and subtitles
+  give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
+  file continues the n-th of the first, or that part lacks the track.
+
+## Internals
+- `PacketQueue` carries packets, the decoder of each part and the end of the data from the demux thread to one decoder thread. `FrameQueue` carries at most
+  6 pictures of one epoch to the thread that shows them. Both swap packets and frames with spare ones, so nothing is allocated once enough are in use.
+- `frames::choose` picks the picture: the last one that is due, and the first one of an epoch at once, also while paused. Damaged recordings hold pictures
+  stamped far ahead; they are skipped, and hold up none of those behind them.
+- `SharedClock` holds the clock that counts: the sound's (`koma-audio`'s `ClockReader`), or a `SystemClock` without sound. Each thread reads its own copy, a
+  `LocalClock`, which looks for a newer one by trying the lock.
+- `Wake` lets one thread wake another that has parked.
+
+## Invariants
+- The thread that shows pictures never waits: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock stays when
+  another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
+  pointers, and one that a panic poisoned still opens.
+- With a hidden window nobody takes pictures. The video thread then drops those that are over with `FrameQueue::trim`, so the sound goes on.
+- A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture, at most 9 in all; a seek lets go of them.
+- The length a file claims can be wrong, so it only fills the timeline: the last file plays to the end of its data.
+- Chapters are sorted and moved into Playable time. One that starts before the file's first picture starts with it, because many files begin a little after
+  zero while their first chapter starts at zero; of several, the last one counts, which is playing there. One at or after the end is left out, and of two at
+  the same time the first listed counts.
+- No time a file claims can overflow: sums stop at the last `MediaTime`, and `Playable::new` refuses what is then too long or empty.
+
+## Testing
+`cargo test -p koma-player`, with the library path from `cargo xtask ffmpeg env`. The clips are those of `koma-ffmpeg`
+([sample media](../../docs/testing/sample-media.md)).

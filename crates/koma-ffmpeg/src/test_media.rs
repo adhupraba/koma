@@ -93,6 +93,28 @@ impl RandomAccess for Panicking {
     }
 }
 
+/// A source that serves at most 4 KiB per read, like [`FailingAfter`], and panics in every read that starts at or past its limit.
+pub(crate) struct PanickingAfter(FailingAfter);
+
+impl PanickingAfter {
+    /// A source over a copy of `bytes` that panics from `limit` on.
+    pub(crate) fn new(bytes: &[u8], limit: u64) -> PanickingAfter {
+        PanickingAfter(FailingAfter::new(bytes, limit, SourceError::Panicked))
+    }
+}
+
+impl RandomAccess for PanickingAfter {
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+        let result = self.0.read_at(offset, buf);
+        assert_ne!(result, Err(SourceError::Panicked), "past the limit");
+        result
+    }
+
+    fn size(&self) -> Option<u64> {
+        self.0.size()
+    }
+}
+
 /// A source that serves at most 4 KiB per read and fails every read at or past `limit`; a read that would cross
 /// `limit` stops just before it. Unlike `MemoryRandomAccess::failing_at`, a seek cannot skip the failure.
 pub(crate) struct FailingAfter {

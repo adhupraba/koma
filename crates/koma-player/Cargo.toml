@@ -1,0 +1,21 @@
+[package]
+name = "koma-player"
+description = "Koma's playback engine: opens, plays, pauses and seeks, and names the picture to show"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+koma-audio = { path = "../koma-audio" }
+koma-core = { path = "../koma-core" }
+koma-ffmpeg = { path = "../koma-ffmpeg" }
+
+[dev-dependencies]
+# The in-memory RandomAccess fake for the tests.
+koma-core = { path = "../koma-core", features = ["fakes"] }

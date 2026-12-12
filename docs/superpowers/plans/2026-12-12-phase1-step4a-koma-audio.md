@@ -126,5 +126,5 @@ the engine needs it.
 - [x] ALSA development files in CI (ADR-0037, V-76). The `.deb` dependency and the Flatpak's `--socket=pulseaudio` wait until `koma-app` links
   `koma-audio`; before that the installed program has no use for them.
 - [x] By hand: the tone example on virtual sinks (mono, 2.0, 5.1, 7.1) as in S4. **Commit** `feat(audio): play through cpal`.
-- [ ] By hand: the tone example on real speakers (waits for the owner).
+- [x] By hand: the tone example on real speakers (2026-12-12, laptop speakers: no underruns, the clock at most 1.7 ms off).
 - [x] README, progress, verify register; gate; review; pull request 4a-4.

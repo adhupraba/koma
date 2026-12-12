@@ -6,68 +6,49 @@ use std::time::Instant;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, Host, StreamConfig};
 
-use crate::device::{DeviceInfo, StreamPlan, first_end, heard_at, open_error};
+use crate::device::{
+    Backend, DeviceInfo, Ended, Stream, StreamPlan, first_end, heard_at, open_error,
+};
 use crate::layout::HostKind;
 use crate::{OutputError, Renderer};
 
-/// The system's sound output. Its calls can wait for the sound server, so keep them off the UI thread.
-pub struct CpalOutput {
-    kind: HostKind,
-    host: Host,
+/// The system's sound output: on Linux the sound server, or ALSA without one.
+#[derive(Default)]
+pub struct CpalBackend {
+    /// Made anew for each device, because a restart of the sound server leaves the old one without any.
+    host: Option<Host>,
 }
 
-impl CpalOutput {
-    /// Connects to the sound system: on Linux the sound server, or ALSA without one.
-    ///
-    /// # Errors
-    /// When no sound system answers.
-    pub fn new() -> Result<Self, OutputError> {
+impl Backend for CpalBackend {
+    fn device(&mut self) -> Result<DeviceInfo, OutputError> {
         let (kind, host) = connect()?;
-        Ok(Self { kind, host })
-    }
-
-    /// Describes the default device.
-    ///
-    /// # Errors
-    /// When there is no device, or it does not answer.
-    pub fn device(&self) -> Result<DeviceInfo, OutputError> {
-        let device = self.host.default_output_device();
+        let device = self.host.insert(host).default_output_device();
         let config = device
             .ok_or(OutputError::NoDevice)?
             .default_output_config()
             .map_err(|error| open_error(error.kind()))?;
         Ok(DeviceInfo {
-            host: self.kind,
+            host: kind,
             rate: config.sample_rate(),
             channels: config.channels(),
         })
     }
 
-    /// Opens a stream on the default device, to be started with [`OutputStream::play`]. `origin` is zero on the player's clock.
-    ///
-    /// Pause the [`Controls`](crate::Controls) before, and resume them once `play` has returned: the sound server asks for
-    /// sound ahead of the start, and the audio clock would run before anything is heard.
-    ///
-    /// `ended` is told once when the stream stops by itself. Then make a new `CpalOutput` and open again: the old one may
-    /// belong to a sound server that is gone.
-    ///
-    /// # Errors
-    /// When the device does not take the stream.
-    pub fn open(
-        &self,
+    fn open(
+        &mut self,
         plan: &StreamPlan,
         mut renderer: Renderer,
         origin: Instant,
-        ended: impl FnOnce(OutputError) + Send + 'static,
-    ) -> Result<OutputStream, OutputError> {
+        ended: Ended,
+    ) -> Result<Box<dyn Stream>, OutputError> {
         let config = StreamConfig {
             channels: u16::try_from(plan.format.layout.len()).unwrap_or(u16::MAX),
             sample_rate: plan.format.rate,
             buffer_size: plan.buffer.map_or(BufferSize::Default, BufferSize::Fixed),
         };
         let mut ended = first_end(ended);
-        self.host
-            .default_output_device()
+        let device = self.host.as_ref().and_then(Host::default_output_device);
+        let stream = device
             .ok_or(OutputError::NoDevice)?
             .build_output_stream(
                 config,
@@ -79,29 +60,18 @@ impl CpalOutput {
                 move |error| ended(error.kind()),
                 None,
             )
-            .map(OutputStream)
-            .map_err(|error| open_error(error.kind()))
+            .map_err(|error| open_error(error.kind()))?;
+        Ok(Box::new(stream))
     }
 }
 
-/// An open stream. Dropping it closes it.
-pub struct OutputStream(cpal::Stream);
-
-impl OutputStream {
-    /// Starts or resumes the device.
-    ///
-    /// # Errors
-    /// When the device refuses.
-    pub fn play(&self) -> Result<(), OutputError> {
-        self.0.play().map_err(|error| open_error(error.kind()))
+impl Stream for cpal::Stream {
+    fn play(&self) -> Result<(), OutputError> {
+        StreamTrait::play(self).map_err(|error| open_error(error.kind()))
     }
 
-    /// Suspends the device. Pause with [`Controls::set_paused`](crate::Controls::set_paused) first: that one fades.
-    ///
-    /// # Errors
-    /// When the device refuses.
-    pub fn suspend(&self) -> Result<(), OutputError> {
-        self.0.pause().map_err(|error| open_error(error.kind()))
+    fn suspend(&self) -> Result<(), OutputError> {
+        self.pause().map_err(|error| open_error(error.kind()))
     }
 }
 
