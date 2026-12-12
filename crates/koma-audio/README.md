@@ -4,7 +4,7 @@ Koma's sound output: it takes decoded samples and prepares them for the device
 ([ADR-0014](../../docs/adr/0014-audio-output-and-passthrough.md), [ADR-0037](../../docs/adr/0037-linux-audio-output-and-iec61937-packer.md),
 [ADR-0040](../../docs/adr/0040-pcm-audio-pipeline.md)). It depends only on `koma-core`. It grows with the
 [step 4a plan](../../docs/superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md); so far it holds the processing on the audio
-decode thread and the audio callback. The clock, the writer that joins the two, and the device follow.
+decode thread, the audio callback and the audio clock. The writer that joins them and the device follow.
 
 ## Public API
 All samples are interleaved `f32`; a frame is one sample per channel, and every buffer holds whole frames. Each stage
@@ -21,6 +21,7 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - `Tempo::new(rate, channels)`, `set_speed(Speed)`, `push`, `finish`, `reset`, `position()` — changes the speed at unchanged
   pitch. `Speed::new(thousandths)` takes 250 to 2,000.
 - `Renderer::render(out, heard_at)` (audio callback): fades, volume, limiter. `heard_at` is the instant at which `out` leaves the device.
+- `ClockReader` (clone one for each thread): `position(at) -> Option<Position { epoch, media }>`, `is_finished(at)`.
 - `Controls` (any thread): `set_paused`, `set_gain` (0.0 to 4.0), `set_delay`, `underruns`, `has_failed`.
 - `Limiter::new(rate, channels)`, `process`, `delay` — keeps peaks at or below 1.0, looking 5 ms ahead.
 
@@ -44,6 +45,8 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - The callback never waits, locks or allocates. A panic in it becomes silence for good, and `Controls::has_failed` reports it.
 - Every start, stop, flush and change of volume fades over 5 ms.
 - Shared numbers that belong together go through `Published`, atomics behind a version. Only one thread may store into each.
+- The clock counts device frames, which never go back. It only steps back where a marker says so, and after a flush it shows the new
+  place at once, while the device still gives out the last of the old sound.
 - Error messages carry no user data (ADR-0028). No `unsafe`, no panics in non-test code.
 
 ## How to test

@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4a-2 on `feat/step4-render`: Tasks 5 and 6 of [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md), the limiter and the renderer. Pull request 4a-3 on `feat/step4-output` follows: Tasks 7 to 9, the clock, the writer and the sound device. Tasks 1 to 4 (pull request #25) are done.
+Pull request 4a-3 on `feat/step4-clock`: Task 7 of [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md), the audio clock. Pull request 4a-4 on `feat/step4-sound` follows and ends step 4a: Tasks 8 and 9, the writer and the sound device. Pull requests #25 and #26 brought Tasks 1 to 6.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
