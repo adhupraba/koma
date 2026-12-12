@@ -185,10 +185,21 @@ track, stop), `events()` (state, position, tracks, errors) and `frame_at(display
 `Interrupt` into a `RandomAccess`. `Command`, `PlayerState` and `PlayerEvent` live in `koma-core`, as step 2 planned.
 
 ## Fixes in earlier crates
-- `Interrupt::clear` in `koma-core` must be `swap(false, AcqRel)`. With today's `store` a thread can look for commands before its clear is
-  visible and lose a trigger (the review of 2026-12-12 lost 6,121 of 3,000,000).
 - `VideoFrame::plane` for an HEVC picture with a left crop: length = stride × (rows − 1) + the visible bytes of a row.
 - A source that panics during a read must surface as an error, not as the end of the file.
+
+## Changes made with plan 4b
+Writing the [plan](../plans/2026-12-12-phase1-step4b-koma-player.md) settled these points (2026-12-12). Where they differ from the text above, they count.
+- **Command and interrupt together:** a worker's mailbox is a mutex. The sender adds the command and triggers the `Interrupt` under the lock, and the thread takes the commands and clears it under the same
+  lock. Sending first and triggering second could interrupt the new work instead of the old. `Interrupt::clear` can then stay a plain store.
+- **New queues for each epoch:** every open, seek and track change gives the decoders new packet queues, so a packet needs no epoch. Pictures and clock positions still carry it.
+- **Picture queue:** a short mutex instead of a lock-free ring. The presenting thread only uses `try_lock` and otherwise keeps the current picture, so it still never waits. In return the video thread can
+  drop pictures that are over when nobody asks for any, because the window is minimised. With a ring the video queue would fill, the demux thread would stop, and the sound with it.
+- **A third clock reader,** the video thread, for the same reason.
+- **Scrubbing:** a new place waits until the last one has shown its picture, and only the newest waits. Otherwise fast dragging would never show one.
+- **Going on without sound:** when the demux thread has read 128 MiB without finding sound, it sends silence up to the time it has read. The sound stays the clock, and sound that comes later is at its place.
+- **The real end counts:** the last segment plays until the file's data end, also when the file claims a shorter or longer duration. A part that ends more than 2 s early goes on with the next part.
+- **A sound device that does not answer within 2 s** counts as failed. After a failure, each play, seek and track change tries again.
 
 ## Testing
 - Core, scheduler, mix, tempo, limiter, ring, clock and markers: unit and property tests on plain values; time is a parameter.
@@ -198,7 +209,8 @@ track, stop), `events()` (state, position, tracks, errors) and `frame_at(display
 
 ## Delivery
 Two pull requests, each with its own plan: 4a `koma-audio`
-([plan](../plans/2026-12-12-phase1-step4a-koma-audio.md)), then 4b `koma-player`. They are split further only if the macOS mutation
+([plan](../plans/2026-12-12-phase1-step4a-koma-audio.md)), then 4b `koma-player`
+([plan](../plans/2026-12-12-phase1-step4b-koma-player.md)). They are split further only if the macOS mutation
 budget needs it.
 
 ## Left to the builder

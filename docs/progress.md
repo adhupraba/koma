@@ -7,7 +7,7 @@ Last updated: 2026-12-12
 ## Now
 - Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10: pull request #15 added the pin file and the pure recipe, #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps, and the `koma-ffmpeg` crate (a run-time version and licence check over `ffmpeg-sys-next`) followed in its own pull request. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
 - Phase 1 step 3 (`koma-ffmpeg` and the local file source) is done since 2026-12-12 (pull request #24): `koma-ffmpeg` opens a demuxer over `RandomAccess`, reads packets, seeks, decodes video and audio in software into reusable frames and converts samples to `f32`, with fuzz targets run by a weekly job; `koma-sources` reads local files. See the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md), the [3b plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) and the [crate README](../crates/koma-ffmpeg/README.md).
-- Phase 1 step 4 has started (2026-12-12): the [step 4 design](superpowers/specs/2026-12-12-koma-player-step4-design.md) (one pure engine core with thin threads, chosen by the owner) and [ADR-0040](adr/0040-pcm-audio-pipeline.md) (the audio pipeline, with unchanged pitch at every speed).
+- Phase 1 step 4 has started (2026-12-12): the [step 4 design](superpowers/specs/2026-12-12-koma-player-step4-design.md) (one pure engine core with thin threads, chosen by the owner) and [ADR-0040](adr/0040-pcm-audio-pipeline.md) (the audio pipeline, with unchanged pitch at every speed). Step 4a, `koma-audio`, is merged (pull requests #25 to #28): everything from decoded samples to the sound device, with the audio clock. It has only played on virtual outputs so far.
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
@@ -15,7 +15,7 @@ Last updated: 2026-12-12
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 4, in this order: [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md) (`koma-audio`; its last pull request is listed under In flight), then a plan for 4b (`koma-player`). Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 4b: [plan 4b](superpowers/plans/2026-12-12-phase1-step4b-koma-player.md) (`koma-player`), from Task 1. The owner has yet to read the plan. Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4a-4 on `feat/step4-sound`: Tasks 8 and 9 of [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md), the writer and the sound device; it ends step 4a. Pull requests #25, #26 and #27 brought Tasks 1 to 7.
+No pull request. The branch `feat/step4b-player` holds plan 4b and becomes pull request 4b-1 (Tasks 1 to 5).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
