@@ -94,6 +94,8 @@ tables read by one generic `lookup` (rows are not mutated).
 | 3b-8 | 15–16 | sample conversion, `AudioDecoder`, `AudioFrame` | ~47 (≈ 470 s) |
 | 3b-9 | 17 | fuzzing, scheduled job, closing docs | 0 |
 
+**Amended 2026-12-11 (owner instruction):** CI takes 30 to 40 minutes and macOS runners are scarce, so large batches are pushed instead of many small pull requests. Tasks 11–17 (rows 3b-6 to 3b-9) go up as ONE pull request from `feat/step3b-6-ffmpeg-demux`, pushed once after a whole-branch review. The rows above keep the per-task estimates; the mutation count of that pull request is measured on its whole diff and compared with the macOS budget before the push. PRs 3b-1 to 3b-5 (Tasks 1–10) are merged as #17, #20, #21, #22 and #23.
+
 Value tables and probe mapping are split (together over 50); the build change is its own small xtask pull request,
 early, so every FFmpeg-backed test runs on the final four-library build; ADR-0005 and the glossary change with the frame types. Keep `cargo test -p koma-ffmpeg` under about 2 s; split
 a pull request whose `cargo mutants --list --in-diff` count passes 50.
@@ -142,10 +144,10 @@ Facts from scratch copies (2026-12-10, about 480 KB); Task 5 re-measures the com
 - MP4: 2 s, start 0. h264 320×240 yuv420p, SAR 1:1, 25/1, time base 1/12800, 50 packets, keyframes at pts 0 and 12800,
   BT.709 ×3, limited, default, `und`; aac 48 kHz stereo fltp, 1/48000, 95 packets, first pts −1024.
 - TS: start 1.458667 s; video 1/90000, keyframes at 133200 (1.48 s) and 223200.
-- MKV: start −0.021 s, duration 2.021 s, time bases 1/1000 (cover 1/90000). 0 hevc Main 10 yuv420p10le 320×240 25/1,
+- MKV: start 0 (measured 2026-12-11 under FFmpeg 9.1: the demuxer adds the AAC stream's codec delay to its start time, so it is not −0.021 s), duration 2.021 s, time bases 1/1000 (cover 1/90000). 0 hevc Main 10 yuv420p10le 320×240 25/1,
   BT.2020 NCL/BT.2020/PQ, limited, default, **no duration**; 1 ac3 5.1(side) (FL FR FC LFE SL SR) `eng` "Main" default;
   2 aac stereo `jpn` "Commentary"; 3 subrip `eng` "Signs" forced; 4 png 64×64 rgb24 attached_pic. Chapters 0 s "Opening",
-  1 s "Ending". First packet: cover, no pts; first video packet: pts 0, **no dts**. AC-3: 96,768 samples per channel,
+  1 s "Ending". First packet: cover, no pts; first video packet: pts 0, **no dts**. AC-3: 96,512 samples per channel (not 96,768: the decoder trims the codec delay, see the note at Task 16),
   only the centre (index 2) non-zero (peak 0.125).
 - AV1: 320×240 yuv420p, 25 frames; flac stereo 48 kHz s16, 11 packets, decoding exactly to the raw file.
 - DSF (checked with FFmpeg 8.0.1): `dsd_lsbf_planar`, stereo, codec sample rate 352,800 (bytes per second per channel),
@@ -278,7 +280,7 @@ resolves libdav1d today.
   `av_log_set_callback(Some(ffi::log::callback))`; idempotent.
 - Stream limit (FFmpeg frees the context when `avformat_open_input` fails, and demuxers turn the refused stream into
   `AVERROR(ENOMEM)`, which damaged files also cause, or drop it silently; the only reliable sign is the error-level message
-  of `avformat_new_stream`, `libavformat/options.c` 253–257): pure `log::is_stream_limit(level: c_int, fmt: &[u8]) -> bool`
+  of `avformat_new_stream`, `libavformat/options.c` 253–257; amended 2026-12-11: the Matroska demuxer also checks the limit itself and logs "Number of tracks exceeds max_streams", which counts as `TooManyStreams` too): pure `log::is_stream_limit(level: c_int, fmt: &[u8]) -> bool`
   (`level <= AV_LOG_ERROR` and `fmt` starts with `b"Number of streams exceeds max_streams parameter"`); `ffi::log`: a
   thread-local flag with `watch_stream_limit()` (clears it) and `stream_limit_hit() -> bool`, and
   `unsafe extern "C" fn callback(avcl, level, fmt, args)` whose last parameter has the type the bindings'
@@ -410,7 +412,9 @@ at most 64).
 - [x] **Implement**; drop Tasks 8–9's `expect`s; `probe` gets one naming Task 11. **Commit** 
   `feat(ffmpeg): map probe results to MediaInfo`; PR 3b-5.
 
-## PR 3b-6: the demuxer (`feat/step3b-6-ffmpeg-demux`)
+## PR 3b-6: the demuxer, decoders and fuzzing (Tasks 11–17, one pull request, `feat/step3b-6-ffmpeg-demux`)
+
+> Tasks 11–17 below were planned as PRs 3b-6 to 3b-9; they go up as this one pull request (2026-12-11, see "Pull requests and the mutation budget"). The headings of 3b-7 to 3b-9 are task groups, not separate pull requests.
 
 ### Task 11: `Demuxer::open` and `info`
 **Files:** Create `src/ffi/demux.rs`. Modify `src/{lib.rs,ffi/mod.rs}`, README.
@@ -428,15 +432,15 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
 `failure(code, io.take_error())`. `Drop`: `avformat_close_input`, then `Io`. FFmpeg's probe defaults stay (probesize
 5,000,000 bytes, `max_analyze_duration` 0).
 
-- [ ] **Tests:** `an_mp4_is_described` (h264 320×240 25/1 `Yuv420p` BT.709 Limited default "und"; aac 48,000 Hz FL FR; 2 s,
+- [x] **Tests:** `an_mp4_is_described` (h264 320×240 25/1 `Yuv420p` BT.709 Limited default "und"; aac 48,000 Hz FL FR; 2 s,
   start 0); `a_matroska_file_is_described` (five streams' tags, dispositions, chapters; video duration `None`; cover `Video`,
-  `attached_pic`, raw RGB24; start −21 ms); `an_mpeg_ts_file_starts_late` (1.4 s < start < 1.5 s); `av1_and_flac_are_found`;
+  `attached_pic`, raw RGB24; start 0, not −21 ms: FFmpeg 9.1 adds the AAC codec delay to the start time (2026-12-11)); `an_mpeg_ts_file_starts_late` (1.4 s < start < 1.5 s); `av1_and_flac_are_found`;
   `garbage_is_invalid_data` (4,096 zeros); `a_failing_source_reports_its_error` (`failing_at(1000, TimedOut)` →
   `Source(TimedOut)`); `interrupt_during_probe_returns_interrupted` (flag set before; `failing_at(1000, Interrupted)`);
   `more_than_256_streams_is_an_error` (`streams-257.mkv` → `TooManyStreams`; the next open of the MP4 on the same thread
   succeeds); `a_custom_channel_order_is_kept` (MOV → FR FL); `dsd_and_opus_are_found` (DSF: "dsd_lsbf_planar", 352,800 Hz,
   FL FR; Opus: "opus", 48,000 Hz, 1 channel); `a_demuxer_is_freed` (after success and failure); `demuxer_is_send`.
-- [ ] **Implement**; drop the `ffi::io` and `probe` `expect`s. **Commit** `feat(ffmpeg): open a demuxer over RandomAccess`.
+- [x] **Implement**; drop the `ffi::io` and `probe` `expect`s. **Commit** `feat(ffmpeg): open a demuxer over RandomAccess`.
 
 ### Task 12: packets, active streams and seeking
 **Files:** Create `src/ffi/packet.rs`, `src/demux.rs` (pure). Modify `src/ffi/demux.rs`, README, overview, progress.md.
@@ -454,7 +458,7 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
   `avformat_seek_file(ctx, -1, i64::MIN, ts, ts, 0)`. Only if the keyframe test fails on a clip, retry on error with
   `(ctx, -1, ts, ts, i64::MAX, 0)`. Targets are file time; accurate seeking is `koma-player`'s.
 
-- [ ] **Tests:** `end_or_error_keeps_source_errors` (EOF, `None` → `Ok(false)`; EOF, `Some(TimedOut)` → `Source(TimedOut)`;
+- [x] **Tests:** `end_or_error_keeps_source_errors` (EOF, `None` → `Ok(false)`; EOF, `Some(TimedOut)` → `Source(TimedOut)`;
   EOF, `Some(Interrupted)` → `Interrupted`; `AVERROR(EIO)`, `None` → `Ffmpeg { code: -5 }`); `seek_micros_rounds_down`
   (1,500,000,999 ns → 1,500,000; −1 ns and −1,000 ns → −1; 0 → 0); `an_mp4_reads_every_packet` (50 video, 95 audio, then
   `Ok(false)` twice; first video keyframe at 0; first audio −1024/48000 s); `matroska_packets_without_dts_or_pts` (cover
@@ -466,10 +470,10 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
   clear, seek 0 → packets); `a_read_error_mid_file_reports_the_source_error` (same with `TimedOut`, MP4 and MKV);
   `a_truncated_file_ends_without_panicking` (half the MKV: opens; `Ok(false)` or an error within 1,000 reads);
   `an_unsized_source_still_demuxes` (TS behind `Unsized`); `packets_are_freed`; `packet_is_send`.
-- [ ] **Implement**; README; overview. Record the `cargo test -p koma-ffmpeg` time. **Commit** 
+- [x] **Implement**; README; overview. Record the `cargo test -p koma-ffmpeg` time. **Commit** 
   `feat(ffmpeg): read packets and seek`; PR 3b-6.
 
-## PR 3b-7: video decoding (`feat/step3b-7-ffmpeg-video`)
+## 3b-7 (task group in PR 3b-6): video decoding
 
 ### Task 13: the decoder core and `VideoDecoder`
 **Files:** Create `src/decode.rs` (pure), `src/ffi/decode.rs`, `src/ffi/frame.rs`. Modify `src/lib.rs`, README.
@@ -489,13 +493,13 @@ stream_parameters(&self, stream) -> Option<(*const AVCodecParameters, AVRational
 - `pub struct VideoFrame` (`Send`): `new()`; `width()`, `height()` (`u32`); `pts()` (`best_effort_timestamp` in the decoder's
   `pkt_timebase`, stored at receive); `is_keyframe()` (`AV_FRAME_FLAG_KEY`); `Drop`: `av_frame_free`.
 
-- [ ] **Tests:** `send_outcomes_map` (0, EAGAIN, INVALIDDATA → `Err(InvalidData)`); `receive_outcomes_map` (0, EAGAIN, EOF,
+- [x] **Tests:** `send_outcomes_map` (0, EAGAIN, INVALIDDATA → `Err(InvalidData)`); `receive_outcomes_map` (0, EAGAIN, EOF,
   ENOMEM → `Err(OutOfMemory)`); helper `decode_all(clip, stream)`; `h264_decodes_every_frame` (50 frames 320×240, first pts 0
   keyframe, pts increasing, "h264"); `hevc_main10_decodes` (50, "hevc"); `av1_decodes_with_libdav1d` (25, "libdav1d");
   `threads_are_accepted` (`Some(2)`: 50); `flush_after_seek_drops_old_frames` (10 frames, seek 1.5 s, flush: next pts 1.0 s);
   `a_damaged_clip_still_decodes_its_first_gop` (MP4, 64 bytes at 60 % set to 0xFF: no panic, ≥ 20 frames);
   `wrong_streams_are_refused` (audio stream, index 9); `decoders_and_frames_are_freed`; `decoder_and_frame_are_send`.
-- [ ] **Implement.** **Commit** `feat(ffmpeg): add the video decoder`.
+- [x] **Implement.** **Commit** `feat(ffmpeg): add the video decoder`.
 
 ### Task 14: video pictures
 **Files:** Modify `src/ffi/frame.rs`, README, `docs/adr/0005-zero-copy-hw-decode-into-wgpu.md` (Proposed), `docs/glossary.md`,
@@ -505,15 +509,15 @@ progress.md.
 Option<Plane<'_>>` with `pub struct Plane<'a> { pub data: &'a [u8], pub stride: usize }` (length `stride × plane_rows`; `None`
 for `Other`, a missing plane, a negative stride); `duration()`; `colour() -> ColourDescription` (raw reads).
 
-- [ ] **Tests:** `h264_pictures_have_planes_and_colours` (`Yuv420p`; plane 0 stride ≥ 320, length stride × 240; plane 1 120
+- [x] **Tests:** `h264_pictures_have_planes_and_colours` (`Yuv420p`; plane 0 stride ≥ 320, length stride × 240; plane 1 120
   rows; plane 3 `None`; BT.709 Limited; 40 ms; regions ±6); `hevc_pictures_are_ten_bit_pq` (`Yuv420p10`; regions ×4 ±24 as
   little-endian `u16`; Bt2020Ncl/Limited/Bt2020/Pq); `av1_pictures_match`; `cover_art_has_no_planes` (64×64, `Other`, raw
   RGB24, `plane(0)` `None`).
-- [ ] **Implement.** ADR-0005: the software frames are `VideoFrame` and `AudioFrame` (the `DecodedFrame` **[Call]**); the
+- [x] **Implement.** ADR-0005: the software frames are `VideoFrame` and `AudioFrame` (the `DecodedFrame` **[Call]**); the
   hardware type is named in step 5. Glossary: "VideoFrame, AudioFrame / GpuFrame". **Commit** 
   `feat(ffmpeg): expose video frame pictures`; PR 3b-7.
 
-## PR 3b-8: audio decoding (`feat/step3b-8-ffmpeg-audio`)
+## 3b-8 (task group in PR 3b-6): audio decoding
 
 ### Task 15: sample conversion
 **Files:** Create `src/samples.rs`. Modify `src/lib.rs`.
@@ -523,14 +527,16 @@ F32 as is; F64 narrowed); `write_interleaved(kind, src: &[u8], first: usize, ste
 `k` to `out[first + k × step]` while in range, whole samples only, returns the count); `audio_plane_len(format:
 SampleFormat, channels: usize, samples: usize) -> usize`.
 
-- [ ] **Tests:** `samples_scale_to_unit_range` (U8 0 → −1.0, 128 → 0.0, 255 → 0.9921875; S16 −32768 → −1.0, 16384 → 0.5; S32
+- [x] **Tests:** `samples_scale_to_unit_range` (U8 0 → −1.0, 128 → 0.0, 255 → 0.9921875; S16 −32768 → −1.0, 16384 → 0.5; S32
   `i32::MIN` → −1.0, 2^30 → 0.5; S64 `i64::MIN` → −1.0, 2^62 → 0.5; F32 0.25; F64 −0.75); `packed_samples_are_copied` (S16 1000,
   −1000, 2000, −2000 → / 32768); `planes_are_interleaved` (S16 `[a0, a1]`, `[b0, b1]`, first 0/1, step 2 → `[a0, b0, a1, b1]`;
   F64 too); `writes_stop_at_the_end` (4 samples into 3 → 3; 5 bytes of S16 → 2); `plane_lengths` (S16 packed 2 ch 10 → 40;
   F32 planar 6 ch 10 → 40).
-- [ ] **Implement** (`expect` naming Task 16). Drop the `expect` on `SampleKind::bytes` (Task 9 names Task 16 in it): its first caller is here. **Commit** `feat(ffmpeg): convert audio samples to f32`.
+- [x] **Implement** (`expect` naming Task 16). Drop the `expect` on `SampleKind::bytes` (Task 9 names Task 16 in it): its first caller is here. **Commit** `feat(ffmpeg): convert audio samples to f32`.
 
 ### Task 16: `AudioDecoder` and `AudioFrame`
+> **Measured 2026-12-11 (FFmpeg 9.1), replacing the numbers below:** the demuxer attaches a stream's codec delay (Matroska `CodecDelay`) to its first packet as `skip_samples` side data, and the decoder cuts those samples and moves the pts on. So the MKV AC3 clip decodes to 96,512 samples per channel (first frame 1,280 samples, not 96,768) and the MKV AAC clip's first decoded pts is 0, not negative; no clip gives a negative first pts. The same codec delay is added to the audio stream's start time, which is why the MKV clip starts at 0 (Task 11). See the `koma-ffmpeg` README.
+
 **Files:** Modify `src/ffi/{decode.rs,frame.rs}`, `src/lib.rs`, README, ADR-0005, glossary, progress.md.
 
 **Produces:** `pub struct AudioDecoder` (as `VideoDecoder`; `open(demuxer: &Demuxer, stream: usize)`); `pub struct AudioFrame`
@@ -540,31 +546,31 @@ SampleFormat, channels: usize, samples: usize) -> usize`.
 index) -> Option<&[u8]>` (`extended_data`, `audio_plane_len`), `pts()`, `copy_to_f32_interleaved(&self, out: &mut [f32]) ->
 usize` (frames = min(samples, `out.len()` / channels); returns frames × channels; 0 if format unknown or no channels).
 
-- [ ] **Tests:** `flac_decodes_exactly` (S16 packed, 48,000 Hz, FL FR, 48,000 per channel; bytes equal the raw file, f32 =
-  value / 32768); `ac3_planar_is_interleaved` (F32 planar; FL FR FC LFE SL SR; 96,768 per channel; index 2 peaks 0.125 ±
-  0.01, others < 0.01); `aac_decodes_to_two_channels` (F32 planar, first pts negative); `short_buffers_take_whole_frames` (6
+- [x] **Tests:** `flac_decodes_exactly` (S16 packed, 48,000 Hz, FL FR, 48,000 per channel; bytes equal the raw file, f32 =
+  value / 32768); `ac3_planar_is_interleaved` (F32 planar; FL FR FC LFE SL SR; 96,512 per channel (not 96,768; 2026-12-11, see the note below); index 2 peaks 0.125 ±
+  0.01, others < 0.01); `aac_decodes_to_two_channels` (F32 planar, first pts 0, not negative; 2026-12-11, see the note below); `short_buffers_take_whole_frames` (6
   channels into 13 floats → 12); `dsd_decodes_to_pcm` (DSF: F32 planar, 352,800 Hz, 2 channels, 8,192 samples per channel
   in total, all finite, mean square above 0.1 per channel; exact values are not asserted, FFmpeg 9.1 converts with
   libswresample); `opus_decodes_natively` (decoder name "opus", F32 planar, 48,000 Hz, finite, non-silent);
   `custom_layout_frames_keep_positions` (MOV: S16 packed, FR FL); `audio_decoders_and_frames_are_freed`.
-- [ ] **Implement**; drop Task 15's `expect`. Make `SampleFormat` and `SampleKind` `pub` and re-export them (`AudioFrame::sample_format` returns them), and make `position_at` `pub(crate)`. **Commit** `feat(ffmpeg): add the audio decoder`; PR 3b-8.
+- [x] **Implement**; drop Task 15's `expect`. Make `SampleFormat` and `SampleKind` `pub` and re-export them (`AudioFrame::sample_format` returns them), and make `position_at` `pub(crate)`. **Commit** `feat(ffmpeg): add the audio decoder`; PR 3b-8.
 
-## PR 3b-9: fuzzing and closing docs (`feat/step3b-9-fuzz`)
+## 3b-9 (task group in PR 3b-6): fuzzing and closing docs
 
 ### Task 17: fuzz targets and the scheduled job
 **Files:** Create `fuzz/{Cargo.toml,Cargo.lock,fuzz_targets/demux.rs,fuzz_targets/probe_mapping.rs}`. Modify root `Cargo.toml`
 (`exclude = ["spikes", "fuzz"]`), `.gitignore` (`/fuzz/{target,corpus,artifacts}/`), `koma-ffmpeg` manifest, `lib.rs` and README,
 `.github/workflows/scheduled.yml`, `CONTRIBUTING.md`, strategy.md, `docs/roadmap.md`, progress.md.
 
-- [ ] Feature `fuzz` re-exports `map_probe`, `ProbeData`, `ChapterData`, `StreamData`, `RawColour` (no new dependency). `RawColour`, `map_probe`, `ProbeData`, `ChapterData` and `StreamData` (and their fields) are `pub(crate)` today (the crate's convention) and must become `pub` under `fuzz` first.
-- [ ] `fuzz/` (own workspace; `libfuzzer-sys = "0.4.13"`; `koma-ffmpeg` with `fuzz`, `koma-core` with `fakes`): `demux` — bytes
+- [x] Feature `fuzz` re-exports `map_probe`, `ProbeData`, `ChapterData`, `StreamData`, `RawColour` (no new dependency). `RawColour`, `map_probe`, `ProbeData`, `ChapterData` and `StreamData` (and their fields) are `pub(crate)` today (the crate's convention) and must become `pub` under `fuzz` first.
+- [x] `fuzz/` (own workspace; `libfuzzer-sys = "0.4.13"`; `koma-ffmpeg` with `fuzz`, `koma-core` with `fakes`): `demux` — bytes
   in `MemoryRandomAccess`, `Demuxer::open`, ≤ 10,000 packets, a decoder per video and audio stream fed to 8 frames;
   `probe_mapping` — `ProbeData` from `arbitrary::Unstructured` (≤ 64 streams, ≤ 2,000 chapters), then `map_probe`. Each
   runs 60 s locally without a crash (`cargo +nightly fuzz run demux -- -max_total_time=60`).
-- [ ] Weekly `fuzz` job in `scheduled.yml` (Linux, not blocking): the `mutants` job's FFmpeg cache and build; dated nightly;
+- [x] Weekly `fuzz` job in `scheduled.yml` (Linux, not blocking): the `mutants` job's FFmpeg cache and build; dated nightly;
   `cargo-fuzz@0.13.2` via `taiki-e/install-action`; clips seed the corpus; each target `-max_total_time=600`; `fuzz/artifacts/`
   uploaded on failure by `actions/upload-artifact` pinned by SHA (ADR-0030).
-- [ ] Docs: strategy.md fuzz row (a crash becomes a regression test); CONTRIBUTING, README (how to fuzz); verify
+- [x] Docs: strategy.md fuzz row (a crash becomes a regression test); CONTRIBUTING, README (how to fuzz); verify
   register rows for any new **[Verify]** (V-43's subset was closed in 3a; V-44 notes that libswresample ships with
-  libavcodec); roadmap step 3 done; progress (next: step 4; plan closed). **Commit** `test(ffmpeg): add fuzz targets and a fuzz job`; PR 3b-9; run
+  libavcodec); roadmap step 3 done; progress (next: step 4; plan closed). **Commit** `test(ffmpeg): add fuzz targets and a fuzz job`; PR 3b-9 (in the one pull request, see above); run
   the job once by `workflow_dispatch`.

@@ -3,6 +3,7 @@
 
 use std::ffi::{c_int, c_void};
 use std::mem::MaybeUninit;
+use std::num::NonZero;
 use std::ptr::{self, NonNull};
 use std::slice;
 
@@ -11,7 +12,7 @@ use koma_core::SourceError;
 
 use crate::FfmpegError;
 use crate::guard::{guarded, non_null};
-use crate::io::{BUFFER_BYTES, IoState};
+use crate::io::{BUFFER_BYTES, END_OF_STREAM, IoState};
 use crate::live;
 
 /// The AVIO buffer's size ([`BUFFER_BYTES`]) as `avio_alloc_context` takes it.
@@ -25,16 +26,19 @@ pub(crate) struct Io {
 }
 
 impl Io {
-    /// A read-only, seekable context over `state` with a 64 KiB buffer.
+    /// A read-only, seekable context over `state` with a zeroed 64 KiB buffer.
     ///
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when an allocation fails.
     pub(crate) fn new(state: IoState) -> Result<Io, FfmpegError> {
-        // SAFETY: `av_malloc` takes a size and returns memory or null.
-        non_null(unsafe { sys::av_malloc(BUFFER_BYTES) })
+        // The buffer starts zeroed, so a broken read that reports bytes it did not write exposes zeros, which fail to
+        // probe at once, instead of earlier heap contents through this buffer. A defence, not a guarantee: probing swaps
+        // in FFmpeg's own probe buffer, which is not zeroed (`ffio_rewind_with_probe_data`, `libavformat/aviobuf.c`).
+        // SAFETY: `av_mallocz` takes a size and returns zeroed memory or null.
+        non_null(unsafe { sys::av_mallocz(BUFFER_BYTES) })
             .map(Buffer::new)
             .and_then(|mut buffer| {
-                // SAFETY: `buffer` holds `BUFFER_SIZE` bytes from `av_malloc`; the callbacks have the signatures
+                // SAFETY: `buffer` holds `BUFFER_SIZE` bytes from `av_mallocz`; the callbacks have the signatures
                 // FFmpeg declares and never unwind; the opaque pointer is set below, before any call can use it.
                 let ctx = unsafe {
                     sys::avio_alloc_context(
@@ -98,7 +102,7 @@ impl Drop for Io {
     }
 }
 
-/// Memory from `av_malloc`, freed when dropped unless it was handed to an AVIO context.
+/// Memory from `av_mallocz`, freed when dropped unless it was handed to an AVIO context.
 struct Buffer(*mut c_void);
 
 impl Buffer {
@@ -111,13 +115,20 @@ impl Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
-        // SAFETY: the pointer is `av_malloc` memory this owner holds, or null once the AVIO context owns it (a no-op).
+        // SAFETY: the pointer is `av_mallocz` memory this owner holds, or null once the AVIO context owns it (a no-op).
         unsafe { sys::av_freep(ptr::addr_of_mut!(self.0).cast()) };
         live::closed();
     }
 }
 
-/// FFmpeg's read callback.
+/// FFmpeg's read callback: the state reads into its scratch buffer ([`IoState::fill`]) and the bytes read are copied
+/// into FFmpeg's memory, so a failed read or the end of the stream leaves that memory untouched. FFmpeg relies on that:
+/// after `AVERROR_EOF` or an error it keeps using what its buffer held, for example to seek back without reading again
+/// (`libavformat/aviobuf.c`, `fill_buffer`, FFmpeg 9.1).
+///
+/// The copy and the returned count use one value here, not a count another function reports, because FFmpeg trusts it:
+/// for bytes reported but not written it would demux whatever its memory held before. The result is never 0
+/// (`AVERROR_EOF` stands for the end), because `avio_read` loops forever on a read callback that returns 0.
 unsafe extern "C" fn read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) -> c_int {
     guarded(sys::AVERROR_EXTERNAL, || {
         // SAFETY: `opaque` is the context's `IoState`, used by nothing else during this call. FFmpeg passes a
@@ -132,7 +143,13 @@ unsafe extern "C" fn read(opaque: *mut c_void, buf: *mut u8, buf_size: c_int) ->
                 ),
             )
         };
-        state.read_buffered(buf)
+        let code = state.fill(buf.len());
+        let count = usize::try_from(code).unwrap_or(0);
+        for (to, from) in buf.iter_mut().zip(&state.scratch[..count]) {
+            to.write(*from);
+        }
+        // `fill` gives `AVERROR_EOF` at the end, never 0, so the fallback is never taken.
+        NonZero::new(code).unwrap_or(END_OF_STREAM).get()
     })
 }
 
@@ -147,6 +164,7 @@ unsafe extern "C" fn seek(opaque: *mut c_void, offset: i64, whence: c_int) -> i6
 
 #[cfg(test)]
 mod tests {
+    use koma_core::fakes::MemoryRandomAccess;
     use koma_core::{Interrupt, RandomAccess};
 
     use super::*;
@@ -161,6 +179,14 @@ mod tests {
         let size = c_int::try_from(buf.len()).unwrap();
         // SAFETY: `io` is live and `buf` is writable for `size` bytes.
         unsafe { sys::avio_read(io.as_ptr(), buf.as_mut_ptr(), size) }
+    }
+
+    /// FFmpeg's read callback on `state` into `out`.
+    fn call_read(state: &mut IoState, out: &mut [u8]) -> c_int {
+        let size = c_int::try_from(out.len()).unwrap();
+        // SAFETY: `state` is a live `IoState` that nothing else uses during the call, and `out` is writable for `size`
+        // bytes.
+        unsafe { read(ptr::from_mut(state).cast(), out.as_mut_ptr(), size) }
     }
 
     /// `avio_seek` and `avio_size`.
@@ -179,20 +205,44 @@ mod tests {
         let bytes: Vec<u8> = (0..100_000_u32).map(|i| (i % 251) as u8).collect();
         let (source, interrupt) = memory(&bytes);
         let mut state = IoState::new(source, interrupt);
-        let mut out = vec![MaybeUninit::new(7_u8); 70_000];
-        assert_eq!(state.read_buffered(&mut out), 65_536);
-        // SAFETY: every element of `out` was initialised (to 7, then overwritten by the read).
-        let out_bytes: Vec<u8> = out
-            .iter()
-            .map(|byte| unsafe { byte.assume_init() })
-            .collect();
-        assert_eq!(out_bytes[..65_536], bytes[..65_536]);
-        assert!(out_bytes[65_536..].iter().all(|&byte| byte == 7));
+        let mut out = vec![7_u8; 70_000];
+        assert_eq!(call_read(&mut state, &mut out), 65_536);
+        assert_eq!(out[..65_536], bytes[..65_536]);
+        assert!(out[65_536..].iter().all(|&byte| byte == 7));
         assert_eq!(state.seek(0, sys::SEEK_END), 100_000);
-        let mut out = [MaybeUninit::new(7_u8); 4];
-        assert_eq!(state.read_buffered(&mut out), sys::AVERROR_EOF);
-        // SAFETY: every element of `out` is initialised (to 7).
-        assert!(out.iter().all(|byte| unsafe { byte.assume_init() } == 7));
+        let mut out = [7_u8; 4];
+        assert_eq!(call_read(&mut state, &mut out), sys::AVERROR_EOF);
+        assert_eq!(out, [7; 4]);
+    }
+
+    #[test]
+    fn reads_resume_after_a_source_panics() {
+        /// Panics on its first read, then reads like `memory`.
+        struct PanicsOnce(MemoryRandomAccess, bool);
+        impl RandomAccess for PanicsOnce {
+            fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+                if !self.1 {
+                    self.1 = true;
+                    panic!("PanicsOnce::read_at");
+                }
+                self.0.read_at(offset, buf)
+            }
+            fn size(&self) -> Option<u64> {
+                self.0.size()
+            }
+        }
+        let source = PanicsOnce(
+            MemoryRandomAccess::new(vec![1, 2, 3, 4, 5], Interrupt::new()),
+            false,
+        );
+        let mut state = IoState::new(Box::new(source), Interrupt::new());
+        let mut out = [0_u8; 4];
+        // The read callback runs the state under `guarded`, which catches the panic.
+        assert_eq!(call_read(&mut state, &mut out), sys::AVERROR_EXTERNAL);
+        assert_eq!(call_read(&mut state, &mut out), 4);
+        assert_eq!(out, [1, 2, 3, 4]);
+        assert_eq!(state.take_error(), None);
+        assert_eq!(state.seek(0, sys::AVSEEK_SIZE), 5);
     }
 
     #[test]
@@ -239,6 +289,24 @@ mod tests {
         interrupt.trigger();
         assert_eq!(avio_read(&io, &mut buf), sys::AVERROR_EXIT);
         assert_eq!(io.take_error(), Some(SourceError::Interrupted));
+    }
+
+    #[test]
+    fn the_buffer_starts_zeroed() {
+        // SAFETY: `av_malloc` returns memory for `BUFFER_BYTES` bytes or null; it is filled and freed once, leaving a
+        // dirty block of the buffer's size for the allocator to hand out again.
+        unsafe {
+            let dirty = sys::av_malloc(BUFFER_BYTES).cast::<u8>();
+            assert!(!dirty.is_null());
+            ptr::write_bytes(dirty, 0xAA, BUFFER_BYTES);
+            sys::av_free(dirty.cast());
+        }
+        let (source, interrupt) = memory(&[]);
+        let io = io(source, interrupt);
+        // SAFETY: `io` is live and nothing has read through it, so its buffer is the one `Io::new` allocated:
+        // `BUFFER_BYTES` bytes, all initialised.
+        let buffer = unsafe { slice::from_raw_parts((*io.as_ptr()).buffer, BUFFER_BYTES) };
+        assert!(buffer.iter().all(|&byte| byte == 0));
     }
 
     #[test]

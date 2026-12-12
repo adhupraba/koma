@@ -16,6 +16,10 @@ Thumbs.db
 /.vscode
 # throwaway spike code (ADR-0022)
 /spikes/
+# cargo-fuzz build output, corpora and crash artefacts (docs/testing/strategy.md)
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
 # FFmpeg build folders of "cargo xtask ffmpeg" (docs/superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md)
 /.ffmpeg/
 # never commit reference material or media

@@ -6,6 +6,9 @@ pub(crate) const LANGUAGE_MAX: usize = 32;
 /// The longest title kept, in bytes.
 pub(crate) const TITLE_MAX: usize = 1024;
 
+/// The most bytes copied out of one metadata value: what [`bounded_text`] reads for the longest value kept, a title.
+pub(crate) const TAG_BYTES: usize = TITLE_MAX + 4;
+
 /// Lossy UTF-8 text of `bytes`, at most `max` bytes long and cut at a character boundary. Only the first
 /// `max + 4` bytes are read, so a huge value costs no more than a small one.
 pub(crate) fn bounded_text(bytes: &[u8], max: usize) -> String {
@@ -31,5 +34,10 @@ mod tests {
         assert_eq!(bounded_text(&[b'x'; 2000], TITLE_MAX), "x".repeat(1024));
         assert_eq!(bounded_text(b"a\xffb", LANGUAGE_MAX), "a\u{FFFD}b");
         assert_eq!(bounded_text(b"", LANGUAGE_MAX), "");
+    }
+
+    #[test]
+    fn tags_are_copied_up_to_what_bounded_text_reads() {
+        assert_eq!(TAG_BYTES, 1028);
     }
 }

@@ -23,14 +23,12 @@ thread_local! {
 }
 
 /// Starts watching for the stream-limit message on this thread (clears the flag).
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
 pub(crate) fn watch_stream_limit() {
     STREAM_LIMIT_HIT.with(|hit| hit.set(false));
 }
 
 /// Whether the stream-limit message was logged on this thread since [`watch_stream_limit`]. FFmpeg logs it on the
 /// thread that opens the file.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
 pub(crate) fn stream_limit_hit() -> bool {
     STREAM_LIMIT_HIT.with(Cell::get)
 }

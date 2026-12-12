@@ -1,0 +1,168 @@
+//! A packet: one `AVPacket`, allocated once and refilled by `Demuxer::read_packet`.
+
+use std::ptr::NonNull;
+use std::slice;
+
+use ffmpeg_sys_next as sys;
+use koma_core::{MediaTime, TimeBase};
+
+use crate::FfmpegError;
+use crate::formats::has_flag;
+use crate::guard::non_null;
+use crate::live;
+use crate::time::{media_duration, media_time};
+
+/// One compressed packet of a stream, filled by [`Demuxer::read_packet`](crate::Demuxer::read_packet). A packet is
+/// allocated once and reused: each read releases what it held before, so reading allocates nothing in Koma's code.
+/// Its times are in the file's time.
+///
+/// A `Packet` can move to another thread (the decode thread) but cannot be shared between threads.
+pub struct Packet {
+    packet: NonNull<sys::AVPacket>,
+    /// The time base of the packet's stream, set by `read_packet`: `av_read_frame` leaves `AVPacket.time_base`
+    /// unset.
+    time_base: Option<TimeBase>,
+}
+
+// SAFETY: a `Packet` owns its `AVPacket`, and nothing else holds the pointer. The bytes it refers to are
+// reference-counted (`av_read_frame` makes every packet it returns reference-counted: `ff_read_packet` and
+// `parse_packet` in `libavformat/demux.c`, FFmpeg 9.1), the counts are atomic and nobody writes shared bytes, so the
+// packet can be read and released on another thread while the demuxer reads on. `Packet` stays `!Sync` (its raw
+// pointer makes it so, and nothing implements `Sync`): nothing needs to share one.
+unsafe impl Send for Packet {}
+
+impl Packet {
+    /// An empty packet, for [`Demuxer::read_packet`](crate::Demuxer::read_packet) to fill.
+    ///
+    /// # Errors
+    /// [`FfmpegError::OutOfMemory`] when the allocation fails.
+    pub fn new() -> Result<Packet, FfmpegError> {
+        // SAFETY: the function takes no arguments and returns a blank packet or null.
+        non_null(unsafe { sys::av_packet_alloc() }).map(|packet| {
+            live::opened();
+            Packet {
+                packet,
+                time_base: None,
+            }
+        })
+    }
+
+    /// The index of the packet's stream in [`MediaInfo::streams`](crate::MediaInfo::streams).
+    #[must_use]
+    pub fn stream_index(&self) -> usize {
+        // FFmpeg never returns a negative index (`handle_new_packet` in `libavformat/demux.c` asserts it is below the
+        // stream count); the fallback names no stream.
+        usize::try_from(self.raw().stream_index).unwrap_or(usize::MAX)
+    }
+
+    /// The presentation time, or `None` when the file gives none.
+    #[must_use]
+    pub fn pts(&self) -> Option<MediaTime> {
+        media_time(self.raw().pts, self.time_base)
+    }
+
+    /// The decoding time, or `None` when the file gives none (Matroska stores only presentation times).
+    #[must_use]
+    pub fn dts(&self) -> Option<MediaTime> {
+        media_time(self.raw().dts, self.time_base)
+    }
+
+    /// How long the packet lasts, or `None` when that is unknown.
+    #[must_use]
+    pub fn duration(&self) -> Option<MediaTime> {
+        media_duration(self.raw().duration, self.time_base)
+    }
+
+    /// Whether the packet is a keyframe (`AV_PKT_FLAG_KEY`), where decoding can start.
+    #[must_use]
+    pub fn is_keyframe(&self) -> bool {
+        has_flag(self.raw().flags, sys::AV_PKT_FLAG_KEY)
+    }
+
+    /// The packet's bytes; empty for an empty packet.
+    #[must_use]
+    pub fn data(&self) -> &[u8] {
+        let packet = self.raw();
+        NonNull::new(packet.data)
+            .zip(usize::try_from(packet.size).ok())
+            .map(|(data, size)| {
+                // SAFETY: a packet's `data` holds `size` bytes until the packet is released, which needs `&mut self`.
+                unsafe { slice::from_raw_parts(data.as_ptr(), size) }
+            })
+            .unwrap_or_default()
+    }
+
+    /// The packet, for `avcodec_send_packet`.
+    pub(crate) fn as_ptr(&self) -> *const sys::AVPacket {
+        self.packet.as_ptr()
+    }
+
+    /// The packet, for `av_read_frame`.
+    pub(crate) fn as_mut_ptr(&mut self) -> *mut sys::AVPacket {
+        self.packet.as_ptr()
+    }
+
+    /// Records the time base of the packet's stream.
+    pub(crate) fn set_time_base(&mut self, time_base: Option<TimeBase>) {
+        self.time_base = time_base;
+    }
+
+    /// The packet's fields.
+    fn raw(&self) -> &sys::AVPacket {
+        // SAFETY: the packet is live while `self` is; FFmpeg writes it only inside `read_packet`, which takes
+        // `&mut self`.
+        unsafe { self.packet.as_ref() }
+    }
+}
+
+impl Drop for Packet {
+    fn drop(&mut self) {
+        let mut packet = self.packet.as_ptr();
+        // SAFETY: the packet came from `av_packet_alloc` and nothing else holds it; `av_packet_free` releases its data,
+        // then frees it.
+        unsafe { sys::av_packet_free(&raw mut packet) };
+        live::closed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_packet_holds_nothing() {
+        let packet = Packet::new().unwrap();
+        assert_eq!(packet.stream_index(), 0);
+        assert_eq!(
+            (packet.pts(), packet.dts(), packet.duration()),
+            (None, None, None)
+        );
+        assert!(!packet.is_keyframe());
+        assert!(packet.data().is_empty());
+    }
+
+    #[test]
+    fn packets_are_freed() {
+        let start = live::count();
+        let packet = Packet::new().unwrap();
+        assert_eq!(live::count(), start + 1);
+        drop(packet);
+        assert_eq!(live::count(), start);
+    }
+
+    #[test]
+    fn packet_is_send() {
+        /// `check` resolves only while `Packet` is not `Sync`: if it were, both impls would apply.
+        trait NotSync<A> {
+            fn check() {}
+        }
+        impl<T: ?Sized> NotSync<()> for T {}
+        impl<T: ?Sized + Sync> NotSync<u8> for T {}
+        <Packet as NotSync<_>>::check();
+        let packet = Packet::new().unwrap();
+        let empty = std::thread::spawn(move || packet.data().is_empty())
+            .join()
+            .unwrap();
+        assert!(empty);
+    }
+}

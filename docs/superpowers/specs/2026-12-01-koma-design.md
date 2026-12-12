@@ -278,7 +278,8 @@ Summary of [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md) and the hand-
 - **Panics:** release builds unwind; worker panics become errors; UI-thread panics write a crash report
   ([ADR-0028](../../adr/0028-diagnostics-without-telemetry.md)); every `extern "C"` callback catches panics and
   returns an error code (an unwind out of `extern "C"` aborts since Rust 1.81).
-- **Frame hand-off:** `koma-ffmpeg` owns decoder surfaces and hands `koma-player` a `DecodedFrame` that returns its
+- **Frame hand-off:** `koma-ffmpeg` owns decoder surfaces and hands `koma-player` a decoded frame (`VideoFrame` and `AudioFrame` for software
+  decoding, [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md); the hardware type is named in step 5) that returns its
   surface to the pool on drop; `koma-render` defines `GpuFrame`, a plain descriptor (platform handle, format, size,
   colour metadata) without FFmpeg types, and imports each pooled surface once; `koma-player` keeps a frame alive
   until the GPU work that samples it has completed. Cross-API synchronisation per OS is fixed in S1.

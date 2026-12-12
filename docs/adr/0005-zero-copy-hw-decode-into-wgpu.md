@@ -18,9 +18,12 @@ Best performance requires decoded frames to stay on the GPU. The owner's Linux l
 - Decoder frame pools sized for the GPU queue depth plus reference frames.
 
 ### Frame hand-off contract
-- **Owner of decoder surfaces:** `koma-ffmpeg`. It hands `koma-player` a `DecodedFrame` (name **[Call]**) that holds
-  a reference to the hardware frame (no copy) and returns the surface to the decoder pool when dropped. Frame
-  structs are pre-allocated with the pool, so no heap allocation happens per frame.
+- **Owner of decoder surfaces:** `koma-ffmpeg`. It hands `koma-player` a decoded frame that holds a reference to the
+  hardware frame (no copy) and returns the surface to the decoder pool when dropped. The software frames are
+  `VideoFrame` and `AudioFrame` (step 3b; they settle the `DecodedFrame` **[Call]**): each owns one FFmpeg frame,
+  allocated once and refilled, whose buffers return to the decoder's pool when it is refilled or dropped. The hardware
+  frame type is named in step 5. Frame structs are pre-allocated with the pool, so no heap allocation happens per
+  frame.
 - **Descriptor:** `koma-render` defines `GpuFrame` (name **[Call]**), plain data with no FFmpeg types: the platform
   handle (DMA-BUF file descriptors with modifier and plane layout; a D3D shared handle or resource with its array
   slice; an IOSurface), pixel format, size and colour metadata (matrix, range, primaries, transfer, HDR
@@ -28,7 +31,7 @@ Best performance requires decoded frames to stay on the GPU. The owner's Linux l
   states: `koma-player` → `koma-ffmpeg` and `koma-render`; `koma-render` does not depend on `koma-ffmpeg`.
 - **Import cache:** `koma-render` imports each decoder surface once and reuses the wgpu texture while the pool
   recycles that surface.
-- **Lifetime:** `koma-player` keeps a `DecodedFrame` alive until the GPU work that samples it has completed
+- **Lifetime:** `koma-player` keeps a decoded frame alive until the GPU work that samples it has completed
   (submission index reached), then drops it. Dropping earlier is a use-after-free on the GPU.
 - **Synchronisation:** decoder-to-renderer synchronisation per OS is measured and fixed in S1. Linux (S1,
   2026-12-06): with Vulkan Video, the conversion submission waits on the frame's FFmpeg timeline semaphore

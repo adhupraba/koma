@@ -3,6 +3,8 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+mod decode;
+mod demux;
 mod error;
 mod formats;
 // FFmpeg's C API needs `unsafe`; this is the one module that holds it (ADR-0019).
@@ -14,14 +16,30 @@ mod io;
 mod live;
 mod log;
 mod probe;
+mod samples;
 #[cfg(test)]
 mod test_media;
 mod text;
 mod time;
 mod version;
 
+/// The probe mapping and its input, public only for the fuzz targets in `fuzz/` (ADR-0026): built with the `fuzz`
+/// feature, never part of Koma's API. The items are `pub` inside private modules, so without the feature nothing
+/// outside the crate reaches them.
+#[cfg(feature = "fuzz")]
+pub mod fuzz {
+    pub use crate::formats::RawColour;
+    pub use crate::probe::{ChapterData, ProbeData, StreamData, map_probe};
+}
+
+pub use decode::{ReceiveOutcome, SendOutcome};
 pub use error::FfmpegError;
+pub use ffi::decode::{AudioDecoder, VideoDecoder};
+pub use ffi::demux::Demuxer;
+pub use ffi::frame::{AudioFrame, Plane, VideoFrame};
+pub use ffi::packet::Packet;
 pub use ffi::{compiled_versions, runtime_versions};
+pub use formats::{SampleFormat, SampleKind};
 pub use info::{
     AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind, VideoInfo,
 };

@@ -1,4 +1,4 @@
-# Scheduled checks outside the commit gate (ADR-0030): advisories daily, the full mutation run weekly.
+# Scheduled checks outside the commit gate (ADR-0030): advisories daily, the full mutation run and fuzzing weekly.
 name: scheduled
 
 on:
@@ -76,4 +76,64 @@ jobs:
           path: .ffmpeg/install
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
       - name: Full mutation run
+        env:
+          # rust-cache turns incremental builds off, but this run rebuilds the crates hundreds of times.
+          CARGO_INCREMENTAL: "1"
         run: cargo xtask mutants-full
+
+  # Fuzzes koma-ffmpeg (ADR-0026) on a dated nightly toolchain; not a required check. A crash fails the run and
+  # uploads its input, which becomes a regression test (docs/testing/strategy.md).
+  fuzz:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 4 * * 0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-03)
+      - name: Install the pinned and the fuzzing toolchains
+        run: |
+          rustup toolchain install
+          rustup toolchain install nightly-2026-12-10 --profile minimal
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
+        with:
+          tool: cargo-fuzz@0.13.2
+      # The FFmpeg steps match the mutants job's, so both share one cache entry.
+      - name: Restore the FFmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)
+        with:
+          path: .ffmpeg/install
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
+      - name: Install the FFmpeg build tools (Linux)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm meson ninja-build zlib1g-dev
+      - name: Build FFmpeg
+        run: cargo xtask ffmpeg build
+      - name: Save the FFmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)
+        with:
+          path: .ffmpeg/install
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
+      - name: Seed the demux corpus with the test clips
+        id: seed
+        run: |
+          mkdir -p fuzz/corpus/demux
+          find crates/koma-ffmpeg/tests/media -type f ! -name 'generate*' -exec cp {} fuzz/corpus/demux/ \;
+      # The prebuilt cargo-fuzz is a musl binary and builds for its own target unless told otherwise.
+      - name: Fuzz demux
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu demux -- -max_total_time=600
+      # Runs even when demux found a crash, so one run reports both targets.
+      - name: Fuzz probe_mapping
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=600
+      - name: Upload the crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

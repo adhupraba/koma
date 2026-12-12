@@ -6,11 +6,24 @@ use std::ffi::c_int;
 
 use ffmpeg_sys_next as sys;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Task 11"))]
+pub(crate) mod decode;
+pub(crate) mod demux;
+pub(crate) mod frame;
 pub(crate) mod io;
 pub(crate) mod log;
+pub(crate) mod packet;
 
 use crate::version::Versions;
+
+/// A C enum field as the plain 32-bit number it holds. File data can put any value in such a field, and reading
+/// one as its `ffmpeg-sys-next` enum would be undefined behaviour for a value outside the variants.
+///
+/// # Safety
+/// `field` points to a readable 32-bit C enum.
+pub(crate) unsafe fn read_u32<T>(field: *const T) -> u32 {
+    // SAFETY: the caller's contract; any 32 bits are a valid `u32`.
+    unsafe { field.cast::<u32>().read() }
+}
 
 /// The major versions of the headers Koma was compiled against.
 #[must_use]

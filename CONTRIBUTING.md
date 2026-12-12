@@ -43,6 +43,10 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 - Regenerating the committed test clips of `koma-ffmpeg` (`sh crates/koma-ffmpeg/tests/media/generate.sh`, rarely needed)
   takes a system `ffmpeg` with the encoders libx264, libx265, libaom-av1, libopus, aac, ac3, flac, srt and png; it is
   used only as a tool ([sample media](docs/testing/sample-media.md#generated-test-clips-committed)).
+- Fuzzing (optional; [ADR-0026](docs/adr/0026-security-model.md)): `rustup toolchain install nightly-2026-12-10 --profile minimal`
+  and `cargo install --locked cargo-fuzz@0.13.2`, then `eval "$(cargo xtask ffmpeg env)"` and
+  `cargo +nightly-2026-12-10 fuzz run demux -- -max_total_time=60` from the repository root; the targets, seeding
+  and what to do with a crash are in [`fuzz/README.md`](fuzz/README.md).
 - API keys for local builds: copy `.env.example` to `.env` and fill in your own keys; never commit them
   ([ADR-0009](docs/adr/0009-api-keys.md)). Without keys, only the online features are disabled.
 - Before every commit: `git add` new files, then `cargo xtask ci` (format, lint, tests, coverage, mutation testing
@@ -67,8 +71,9 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   `.github/workflows/flatpak.yml` builds, validates and smoke-tests the Flatpak bundle (`koma-flatpak`) when
   Flatpak, app or lock-file paths change. Both are listed in `main-protection.json` (the package checks as `package / <os>`); the package checks have been
   required since 2026-12-06.
-- `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue) and runs
-  `cargo xtask mutants-full` weekly.
+- `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue), and weekly
+  runs `cargo xtask mutants-full` and each fuzz target for 10 minutes (crashing inputs are uploaded as the
+  `fuzz-artifacts` artefact).
 - Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
 
 ## Repository settings

@@ -10,6 +10,7 @@ koma-app (composition root: constructs adapters, creates the wgpu device, wires 
   └─► every adapter crate
 Adapters ──► koma-core (traits) ; helpers as listed:
   koma-player ──► koma-ffmpeg, koma-render, koma-audio, koma-subs
+  koma-ffmpeg ──► koma-core
   koma-metadata, koma-artwork ──► koma-net
   koma-library ──► (DB, metadata, sources only through koma-core traits)
 koma-core ──► nothing in Koma (no IO)
@@ -42,7 +43,8 @@ Koma links its own FFmpeg, not the system's ([ADR-0038](../adr/0038-ffmpeg-build
 `.ffmpeg/install`, which holds a stamp (the hash of the pin file) that the gates compare. `cargo xtask ffmpeg env`
 and `.cargo/config.toml` point cargo at the build through `FFMPEG_DIR`. CI caches `.ffmpeg/install` by operating
 system, architecture and pin file hash ([xtask README](../../xtask/README.md)). The `koma-ffmpeg` crate links it;
-in step 3a it only checks the run-time versions, and step 3b adds demuxing and decoding.
+step 3a checks the run-time versions, and step 3b adds a demuxer that reads only through Koma's `RandomAccess`
+(`Demuxer`: what a file holds, packets read into reusable `Packet`s, active streams and keyframe seeking) and decoding.
 
 ## Video and UI composition
 One layer in phase 1 ([ADR-0025](../adr/0025-video-and-ui-composition.md)): `koma-render` draws video, subtitles
@@ -58,8 +60,8 @@ shutdown order and panic policy: [ADR-0031](../adr/0031-concurrency-and-lifecycl
 
 ## Main flows
 - **Play:** UI command → core resolves item → title resolver builds Playable → player opens segments via
-  `koma-sources` RandomAccess → FFmpeg demux/decode (HW) → `DecodedFrame`s in the GPU frame queue → before each UI
-  frame the frame scheduler picks a frame for the predicted display time → `koma-render` imports it (`GpuFrame`,
+  `koma-sources` RandomAccess → FFmpeg demux/decode (HW) → decoded frames (`VideoFrame`, `AudioFrame`; the hardware
+  type comes in step 5) in the GPU frame queue → before each UI frame the frame scheduler picks a frame for the predicted display time → `koma-render` imports it (`GpuFrame`,
   [ADR-0005](../adr/0005-zero-copy-hw-decode-into-wgpu.md)) and draws video, subtitles and ambient light into the
   video texture → Slint draws it with the interface and presents.
 - **Scan:** source change → parser → probe → matcher (TMDB) → artwork/ratings jobs → DB → UI snapshot. An offline

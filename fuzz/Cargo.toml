@@ -1,0 +1,33 @@
+[package]
+name = "koma-fuzz"
+description = "Fuzz targets for koma-ffmpeg (ADR-0026), built with cargo-fuzz on a nightly toolchain"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own, outside the gated one (root Cargo.toml): the targets need a nightly toolchain.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+koma-core = { path = "../crates/koma-core", features = ["fakes"] }
+koma-ffmpeg = { path = "../crates/koma-ffmpeg", features = ["fuzz"] }
+
+[[bin]]
+name = "demux"
+path = "fuzz_targets/demux.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "probe_mapping"
+path = "fuzz_targets/probe_mapping.rs"
+test = false
+doc = false
+bench = false
