@@ -1,0 +1,33 @@
+# koma-audio
+
+Koma's sound output: it takes decoded samples and prepares them for the device
+([ADR-0014](../../docs/adr/0014-audio-output-and-passthrough.md), [ADR-0037](../../docs/adr/0037-linux-audio-output-and-iec61937-packer.md),
+[ADR-0040](../../docs/adr/0040-pcm-audio-pipeline.md)). It depends only on `koma-core`. It grows with the
+[step 4a plan](../../docs/superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md); so far it holds the processing on the audio decode
+thread. The ring, the volume, the clock and the device follow.
+
+## Public API
+All samples are interleaved `f32`; a frame is one sample per channel, and every buffer holds whole frames. Each stage
+appends to a `Vec` the caller keeps, so nothing allocates once the buffers have grown.
+- `layout::output_layout(host: HostKind, channels) -> Vec<ChannelPosition>` — which speaker each of the device's channels
+  feeds: the `PulseAudio` host's own table, ALSA's order, or only front left and right on other systems. Koma
+  leaves `Unknown` channels silent.
+- `layout::input_layout(positions)` — the positions to mix a source by: its own, or the usual ones for its channel count
+  when one is unknown or repeated.
+- `Mixer::new(input, output)` and `mix(input, out)` — every source channel goes to its own speaker, or to the nearest
+  ones the device has. A sample that is not a finite number becomes silence.
+- `Resampler::new(from, to, channels) -> Result<_, AudioError>`, `push`, `finish`, `reset` — converts the sample rate; rates
+  from 1 to `resample::MAX_RATE` (3 MHz).
+
+## Invariants
+- A source whose layout and rate equal the device's, played at normal speed, leaves every stage bit for bit unchanged.
+- The mix is not normalised: the centre, the surrounds and folded channels join at −3 dB (ITU-R BS.775), low frequencies are dropped
+  without a subwoofer, and the sum can pass 1.0 until the limiter.
+- The size of the pieces pushed never changes the result.
+- The resampler adds no delay: its output starts with the source's first frame and has the source's length, rounded to the nearest frame.
+- `rubato` 5.1.1's `output_delay` is half a source frame too long when its block size is odd (44.1 to 48 kHz with 1,029 frames; measured
+  2026-12-12). `chunk_frames` therefore picks an even block.
+- Error messages carry no user data (ADR-0028). No `unsafe`, no panics in non-test code.
+
+## How to test
+`cargo test -p koma-audio`. No sound device is needed.

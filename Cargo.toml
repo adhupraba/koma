@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "crates/koma-app", "crates/koma-core", "crates/koma-ffmpeg", "crates/koma-sources"]
+members = ["xtask", "crates/koma-app", "crates/koma-audio", "crates/koma-core", "crates/koma-ffmpeg", "crates/koma-sources"]
 # Throwaway spikes stay outside the workspace and the gates (ADR-0022); the fuzz targets build on a nightly
 # toolchain in a workspace of their own (docs/testing/strategy.md).
 exclude = ["spikes", "fuzz"]
