@@ -15,7 +15,7 @@ Last updated: 2026-12-12
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
 
 ## Next action
-Phase 1 step 4, in this order: [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md) (`koma-audio`; after pull request 4a-1 comes Task 5, the limiter), then a plan for 4b (`koma-player`). Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 4, in this order: [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md) (`koma-audio`; what is left of it is listed under In flight), then a plan for 4b (`koma-player`). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
@@ -23,7 +23,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4a-1 on `feat/step4-player`: Tasks 1 to 4 of [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md): the `koma-audio` crate with channel layouts, the mixer, the resampler and the speed stage.
+Pull request 4a-2 on `feat/step4-render`: Tasks 5 and 6 of [plan 4a](superpowers/plans/2026-12-12-phase1-step4a-koma-audio.md), the limiter and the renderer. Pull request 4a-3 on `feat/step4-output` follows: Tasks 7 to 9, the clock, the writer and the sound device. Tasks 1 to 4 (pull request #25) are done.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
