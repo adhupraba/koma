@@ -19,8 +19,8 @@ device's callback runs. The `cpal` adapter is one file without decisions.
 - Nothing allocates per buffer once the buffers have grown to their working size.
 - Number conversions that Clippy's pedantic lints refuse live in `num.rs`, with a reason on each `#[allow]`.
 - 100 % lines and regions, no missed and no timed-out mutants; tests use no sound device and no sleeps.
-- Commits per AGENTS.md §6. Two pull requests, because of the macOS mutation budget (about 150 to 200 mutants each):
-  4a-1 is Tasks 1 to 4, 4a-2 is Tasks 5 to 9. Each ends with `cargo xtask ci --base origin/main`, a whole-branch
+- Commits per AGENTS.md §6. Four pull requests, because of the macOS mutation budget (about 150 to 200 mutants each):
+  4a-1 is Tasks 1 to 4, 4a-2 is Tasks 5 and 6, 4a-3 is Task 7, 4a-4 is Tasks 8 and 9. Each ends with `cargo xtask ci --base origin/main`, a whole-branch
   review and its record on the pull request.
 
 **Task procedure:** write the tests named in the task, see them fail, implement, run `cargo xtask ci`, tick the boxes, commit.
@@ -110,18 +110,21 @@ Option<Position>` with `Position { epoch, media }`; `is_finished(at)`. The run, 
 **Produces:** `Writer`: `set_source(rate, channels, positions)` (`koma-ffmpeg` names at most 64 positions: the rest count as `Unknown`), `set_speed`, `write(samples, media: Option<MediaTime>)`, `drain() -> bool` (true when nothing waits), `flush(epoch, media)`,
 `finish(until: Option<MediaTime>)`; `pipe(format: &DeviceFormat) -> (Writer, Renderer, ClockReader, Controls)`.
 
-- [ ] **Tests:** end to end without a device: the heard sample's media time matches the clock within one frame at 1× and within 30 ms at other speeds, also after a
+- [x] **Tests:** end to end without a device: the heard sample's media time matches the clock within one frame at 1× and within 30 ms at other speeds, also after a
   flush, a gap in the timestamps and a speed change; each rule of the design for timestamps that
   disagree, including one wrong timestamp (also on the first block), a lasting jump back
   that leaves the clock alone, a long gap that lets no sound through early, timestamps that stand still or are right again after a wrong spell, a jump at the very end, and a full marker table that stops nothing; a late start and an
   early end are silent; 65 channels keep their frames whole. **Commit** `feat(audio): write decoded samples to the ring`.
 
 ### Task 9: the device
-**Files:** Create `src/device.rs`, `src/cpal_backend.rs` (coverage exclusion), `examples/tone.rs`. Modify `ci.yml`, `scheduled.yml`, `package.yml`, the packaging manifests, CONTRIBUTING.
+**Files:** Create `src/device.rs`, `src/cpal_output.rs` (coverage exclusion), `examples/tone.rs`. Modify `ci.yml`, `scheduled.yml`, CONTRIBUTING.
 
-**Produces:** `DeviceFormat`, `Backend`, `OutputStream`, `OutputError`, `CpalBackend`; `device::plan(host, rate, channels) -> DeviceFormat`.
+**Produces:** `CpalOutput`, `OutputStream`, `OutputError`; `device::plan(DeviceInfo) -> StreamPlan`. The `Backend` trait comes with its test fake in step 4b, where
+the engine needs it.
 
-- [ ] **Tests:** the plan per host, rate and channel count; the error mapping; the fake backend.
-- [ ] ALSA development files in CI, `.deb` dependency and the Flatpak's `--socket=pulseaudio` (ADR-0037, V-76).
-- [ ] By hand: the tone example on virtual sinks (2.0, 5.1, 7.1) as in S4, then on the laptop's speakers. **Commit** `feat(audio): play through cpal`.
-- [ ] README, progress, verify register; gate; review; pull request 4a-2.
+- [x] **Tests:** the plan per host, rate and channel count; the error mapping.
+- [x] ALSA development files in CI (ADR-0037, V-76). The `.deb` dependency and the Flatpak's `--socket=pulseaudio` wait until `koma-app` links
+  `koma-audio`; before that the installed program has no use for them.
+- [x] By hand: the tone example on virtual sinks (mono, 2.0, 5.1, 7.1) as in S4. **Commit** `feat(audio): play through cpal`.
+- [ ] By hand: the tone example on real speakers (waits for the owner).
+- [x] README, progress, verify register; gate; review; pull request 4a-4.

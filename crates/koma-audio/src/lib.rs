@@ -2,26 +2,27 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-// The writer, which joins these three, follows in the next change.
-#[cfg_attr(not(test), expect(dead_code))]
 mod clock;
+mod cpal_output;
+pub mod device;
 mod error;
 pub mod layout;
 mod limiter;
 mod mix;
 mod num;
-#[cfg_attr(not(test), expect(dead_code))]
 mod render;
 pub mod resample;
-#[cfg_attr(not(test), expect(dead_code))]
 mod shared;
 mod tempo;
+mod writer;
 
 pub use clock::{ClockReader, Position};
-pub use error::AudioError;
+pub use cpal_output::{CpalOutput, OutputStream};
+pub use error::{AudioError, OutputError};
 pub use limiter::Limiter;
 pub use mix::Mixer;
 pub use render::Renderer;
 pub use resample::Resampler;
 pub use shared::Controls;
 pub use tempo::{Speed, Tempo};
+pub use writer::{DeviceFormat, Writer, pipe};

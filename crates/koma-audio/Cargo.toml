@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Pinned exactly: the meaning of each channel comes from its hosts (ADR-0037).
+cpal = { version = "=0.18.2", features = ["pulseaudio"] }
 koma-core = { path = "../koma-core" }
 rtrb = "0.4.1"
 rubato = "5.1.1"

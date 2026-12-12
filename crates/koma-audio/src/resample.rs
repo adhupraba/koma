@@ -150,7 +150,7 @@ const LONGEST_BLOCK: u32 = 65_536;
 /// fill and memory. When a block would last more than a quarter of a second or pass [`LONGEST_BLOCK`], the source rate is rounded
 /// to 10 Hz, or to 100 Hz where 10 Hz could still need longer blocks: 44,101 Hz plays as 44,100 Hz. The writer's timestamps
 /// correct the tiny drift.
-fn workable_rate(from: u32, to: u32) -> u32 {
+pub(crate) fn workable_rate(from: u32, to: u32) -> u32 {
     if block_frames(from, to) <= LONGEST_BLOCK.min(from / 4) {
         return from;
     }
