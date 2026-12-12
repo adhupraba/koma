@@ -5,8 +5,11 @@
 mod error;
 pub mod layout;
 mod mix;
+mod num;
 pub mod resample;
+mod tempo;
 
 pub use error::AudioError;
 pub use mix::Mixer;
 pub use resample::Resampler;
+pub use tempo::{Speed, Tempo};

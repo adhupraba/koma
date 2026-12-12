@@ -18,6 +18,8 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
   ones the device has. A sample that is not a finite number becomes silence.
 - `Resampler::new(from, to, channels) -> Result<_, AudioError>`, `push`, `finish`, `reset` — converts the sample rate; rates
   from 1 to `resample::MAX_RATE` (3 MHz).
+- `Tempo::new(rate, channels)`, `set_speed(Speed)`, `push`, `finish`, `reset`, `position()` — changes the speed at unchanged
+  pitch. `Speed::new(thousandths)` takes 250 to 2,000.
 
 ## Invariants
 - A source whose layout and rate equal the device's, played at normal speed, leaves every stage bit for bit unchanged.
@@ -27,7 +29,10 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - The resampler adds no delay: its output starts with the source's first frame and has the source's length, rounded to the nearest frame.
 - `rubato` 5.1.1's `output_delay` is half a source frame too long when its block size is odd (44.1 to 48 kHz with 1,029 frames; measured
   2026-12-12). `chunk_frames` therefore picks an even block.
+- `Tempo` joins blocks of 15 ms where the waveforms match, within ±12 ms of the place the speed asks for. `position` gives that place, so it
+  moves steadily. Going back to normal speed continues the waveform and moves the position by at most one block and the search range.
 - Error messages carry no user data (ADR-0028). No `unsafe`, no panics in non-test code.
 
 ## How to test
-`cargo test -p koma-audio`. No sound device is needed.
+`cargo test -p koma-audio`. No sound device is needed. The tempo tests run at 8 kHz, because the search is slow without
+optimisation and cargo-mutants gives each test run 20 s.
