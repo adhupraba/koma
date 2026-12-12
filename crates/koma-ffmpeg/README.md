@@ -27,7 +27,10 @@ seeking) and decoding.
   checks the interrupt first (`Interrupted`: FFmpeg would first return packets it has buffered), reports a failed read
   as `Source` (or `Interrupted`) even when FFmpeg reports the end of the file, and never returns a packet of an
   inactive stream or of a stream FFmpeg adds after opening (a new MPEG-TS PID), so a packet's stream index is always
-  one of `info().streams`. After an error, clear the interrupt if it was triggered and seek to read on.
+  one of `info().streams`. It reads on over a stretch in which FFmpeg finds no MPEG-TS packet. After an error, clear the interrupt if it was
+  triggered and seek to read on.
+- `Demuxer::times_can_jump()`: whether the format lets its times jump in the middle of a file (`AVFMT_TS_DISCONT`), as MPEG-TS does. In other formats a
+  large step is a real gap.
 - `Demuxer::set_active_streams(&[usize])`: FFmpeg discards every stream not listed (`AVDISCARD_ALL`); indices without a
   stream are ignored. Every stream is active after opening; seek after activating one.
 - `Demuxer::seek(target: MediaTime) -> Result<(), FfmpegError>` moves to the last keyframe at or before `target` (file
@@ -38,7 +41,8 @@ seeking) and decoding.
   otherwise. Accurate seeking (decoding and dropping frames up to the target) is `koma-player`'s.
 - `Packet` (`Send`, not `Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
   read reuses; `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
-  none; `duration` also when it is not positive), `is_keyframe()`, `data()` and `size()` (data and side data, for memory limits). `clear()` releases the data early, so a packet
+  none; `duration` also when it is not positive), `is_keyframe()`, `data()` and `size()` (data and side data, for memory limits). `shift(by)` moves both
+  times, for a caller that takes such a jump out; a time that is missing stays so. `clear()` releases the data early, so a packet
   kept for later takes no memory beyond itself.
 - `VideoDecoder` (`Send`, not `Sync`): `VideoDecoder::open(demuxer: &Demuxer, stream: usize, threads: Option<NonZeroU32>)`
   opens a software decoder for a video stream (`None`: FFmpeg picks the thread count from the processors; AV1 decodes
@@ -152,7 +156,9 @@ seeking) and decoding.
   (`formats::channels_to_read`, at most 64); the native mask is read only for a native order and the custom map only
   for a custom one. `stream_parameters` (for the decoders) lends a stream's `AVCodecParameters` and time base.
 - `ffi::demux`, reading: `read_packet` returns `Interrupted` when the interrupt is triggered, then calls the shim
-  `read_frame` (`av_packet_unref`, then `av_read_frame`, which would overwrite a packet's data without releasing it). A
+  `read_frame` (`av_packet_unref`, then `av_read_frame`, which would overwrite a packet's data without releasing it),
+  again while it gives `AVERROR(EAGAIN)` (`demux::asks_again`, at most `TRIES` calls): the MPEG-TS demuxer gives up after 64 KiB without a packet
+  and expects another call (`mpegts_resync` in `libavformat/mpegts.c`, FFmpeg 9.1, read 2026-12-13). Another
   negative code goes to `demux::end_or_error` with `Io::take_error`. A packet whose stream FFmpeg discards
   (`demux::is_active` on the stream's `discard`, read as a raw integer by `discard_of`) is skipped and the next one
   read: `avformat_find_stream_info` keeps the packets it reads, of every stream, and `av_read_frame` returns them first
