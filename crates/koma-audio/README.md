@@ -41,5 +41,5 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - Error messages carry no user data (ADR-0028). No `unsafe`, no panics in non-test code.
 
 ## How to test
-`cargo test -p koma-audio`. No sound device is needed. The tempo tests run at 8 kHz, because the search is slow without
-optimisation and cargo-mutants gives each test run 20 s.
+`cargo test -p koma-audio`. No sound device is needed. The tempo tests run at 8 kHz to stay short,
+because the mutation gate repeats them for every mutant ([testing strategy](../../docs/testing/strategy.md)).
