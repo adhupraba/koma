@@ -80,9 +80,9 @@ pub enum PlayerEvent {
 pub enum PlaybackError { Source(SourceError), InvalidData, UnsupportedCodec, LimitExceeded, NothingToPlay, Failed }
 pub fn gain(volume: u8, boost: u16) -> f32;   // volume / 100 × (1 + boost / 100)
 ```
-- [ ] **Tests:** `gain(100, 0) == 1.0`, `gain(50, 0) == 0.5`, `gain(100, 300) == 4.0`, `gain(0, 300) == 0.0`, `gain(255, 999) == 4.0`; every
+- [x] **Tests:** `gain(100, 0) == 1.0`, `gain(50, 0) == 0.5`, `gain(100, 300) == 4.0`, `gain(0, 300) == 0.0`, `gain(255, 999) == 4.0`; every
   `PlaybackError` has a message; the existing `Speed` tests move along.
-- [ ] **Implement. Commit** `feat(core): add player commands and events`.
+- [x] **Implement. Commit** `feat(core): add player commands and events`.
 
 ### Task 2: repairs the player needs
 **Files:** Modify `crates/koma-core/src/{media.rs,source.rs}`, `crates/koma-ffmpeg/src/{io.rs,ffi/frame.rs}`, `crates/koma-audio/src/{writer.rs,device.rs,cpal_output.rs}`.

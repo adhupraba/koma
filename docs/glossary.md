@@ -20,7 +20,7 @@
 | RandomAccess | Koma's blocking, seekable byte-stream trait that FFmpeg reads through (`koma-core`) |
 | Interrupt | The flag that stops a stream's blocking reads on stop, seek and close; FFmpeg's interrupt callback reads it too ([ADR-0031](adr/0031-concurrency-and-lifecycle.md)) |
 | MediaTime | Koma's time on a media timeline, in nanoseconds; converted from container time bases with FFmpeg's rounding (`koma-core`) |
-| Speed | The playback speed in thousandths of normal, 250 to 2,000; the pitch does not change (`koma-audio`) |
+| Speed | The playback speed in thousandths of normal, 250 to 2,000; the pitch does not change (`koma-core`) |
 | Epoch | The number a seek or track change raises; sound and clock readings carry it, so nothing from before a seek is taken for new (`koma-audio`) |
 | Run | The stretch of sound between two silences at the audio output; inside a run the audio clock moves evenly (`koma-audio`) |
 | WSOLA | Waveform-similarity overlap-add: changes the speed of sound by joining blocks where their waveforms match, so the pitch stays ([ADR-0040](adr/0040-pcm-audio-pipeline.md)) |

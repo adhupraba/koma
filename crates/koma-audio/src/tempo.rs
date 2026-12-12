@@ -4,34 +4,12 @@
 //! continuation of the last block into the piece of source, near the place the speed asks for, that resembles that
 //! continuation most. The waveform itself is never stretched, so the pitch stays.
 
+use koma_core::Speed;
+
 use crate::num::{real, sample};
 
 /// Samples that the similarity search adds up side by side, so that the compiler can use vector instructions.
 const LANES: usize = 16;
-
-/// A playback speed in thousandths of the normal speed, from a quarter to twice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Speed(u16);
-
-impl Speed {
-    /// The normal speed.
-    pub const NORMAL: Self = Self(1_000);
-
-    /// A speed of `thousandths`, from 250 to 2,000; `None` outside.
-    #[must_use]
-    pub const fn new(thousandths: u16) -> Option<Self> {
-        match thousandths {
-            250..=2_000 => Some(Self(thousandths)),
-            _ => None,
-        }
-    }
-
-    /// The speed in thousandths of the normal speed.
-    #[must_use]
-    pub const fn thousandths(self) -> u16 {
-        self.0
-    }
-}
 
 /// A streaming speed changer over interleaved frames. At the normal speed the samples pass through unchanged and
 /// without delay.
@@ -274,15 +252,6 @@ mod tests {
         tone.windows(2)
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f32::max)
-    }
-
-    #[test]
-    fn speeds_run_from_a_quarter_to_twice() {
-        assert_eq!(Speed::new(249), None);
-        assert_eq!(speed(250).thousandths(), 250);
-        assert_eq!(speed(2_000).thousandths(), 2_000);
-        assert_eq!(Speed::new(2_001), None);
-        assert_eq!(Speed::new(1_000), Some(Speed::NORMAL));
     }
 
     #[test]

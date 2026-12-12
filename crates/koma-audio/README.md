@@ -18,7 +18,7 @@ appends to a `Vec` the caller keeps, so nothing allocates once the buffers have 
 - `Resampler::new(from, to, channels) -> Result<_, AudioError>`, `push`, `finish`, `reset` — converts the sample rate; rates
   in `resample::RATES` (1 kHz to 3 MHz).
 - `Tempo::new(rate, channels)`, `set_speed(Speed)`, `push`, `finish`, `reset`, `position()` — changes the speed at unchanged
-  pitch. `Speed::new(thousandths)` takes 250 to 2,000.
+  pitch. `Speed` comes from `koma-core`.
 - `pipe(&DeviceFormat) -> (Writer, Renderer, ClockReader, Controls)` — the parts of one output, joined by a ring of 200 ms:
   - `Writer` (audio decode thread): `set_source(rate, channels, positions)`, `set_speed`, `flush(epoch, media)`, `write(samples, media)`,
     `finish(until)`, and `drain() -> bool`, which moves samples into the ring. Call `write`, `set_source` and `finish` only when `drain` returned `true`.

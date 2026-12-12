@@ -16,6 +16,8 @@ mod shared;
 mod tempo;
 mod writer;
 
+pub use koma_core::Speed;
+
 pub use clock::{ClockReader, Position};
 pub use cpal_output::{CpalOutput, OutputStream};
 pub use error::{AudioError, OutputError};
@@ -24,5 +26,5 @@ pub use mix::Mixer;
 pub use render::Renderer;
 pub use resample::Resampler;
 pub use shared::Controls;
-pub use tempo::{Speed, Tempo};
+pub use tempo::Tempo;
 pub use writer::{DeviceFormat, Writer, pipe};

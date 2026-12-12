@@ -8,6 +8,7 @@ pub mod fakes;
 pub mod location;
 pub mod media;
 pub mod playable;
+pub mod playback;
 pub mod source;
 pub mod time;
 
@@ -17,5 +18,6 @@ pub use media::{
     PixelFormat,
 };
 pub use playable::{Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind};
+pub use playback::{Command, PlaybackError, PlayerEvent, PlayerState, Speed, gain};
 pub use source::{Interrupt, RandomAccess, SourceError};
 pub use time::{MediaTime, TimeBase};
