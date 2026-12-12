@@ -119,16 +119,17 @@ jobs:
         run: |
           mkdir -p fuzz/corpus/demux
           find crates/koma-ffmpeg/tests/media -type f ! -name 'generate*' -exec cp {} fuzz/corpus/demux/ \;
+      # The prebuilt cargo-fuzz is a musl binary and builds for its own target unless told otherwise.
       - name: Fuzz demux
         run: |
           eval "$(cargo xtask ffmpeg env)"
-          cargo +nightly-2026-12-10 fuzz run demux -- -max_total_time=600
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu demux -- -max_total_time=600
       # Runs even when demux found a crash, so one run reports both targets.
       - name: Fuzz probe_mapping
         if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
         run: |
           eval "$(cargo xtask ffmpeg env)"
-          cargo +nightly-2026-12-10 fuzz run probe_mapping -- -max_total_time=600
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=600
       - name: Upload the crashing inputs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
