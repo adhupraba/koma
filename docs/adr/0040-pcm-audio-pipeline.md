@@ -32,11 +32,12 @@ span speeds from 0.25× to 2×, without 1×.
 
 All three kept a 440 Hz tone at 440 Hz (bins of 0.7 Hz). The finished stage in `koma-audio`, measured the same way on the same day, has the
 spike's spurs, the exact length and no allocation once running. It costs 0.9 % of a core with 2 and with 8 channels, because it
-adds up each piece's energy anew.
+adds up each piece's energy anew, and 12 % for a device at 192 kHz.
 
 ## Decision
 - **Tempo:** Koma's own WSOLA in `koma-audio`, searching on a mono mix of the channels. At 1× it is bypassed.
-- **Resampling:** `rubato`. **Ring to the callback:** `rtrb`, for samples and for clock markers.
+- **Resampling:** `rubato`. **Ring to the callback:** `rtrb`, for the samples. Clock markers have two readers, so they sit in a small
+  table of atomics instead.
 - **Volume, boost and limiter** run in the callback, so a change is heard at once.
 - **Delay** shifts the clock and not the samples.
 

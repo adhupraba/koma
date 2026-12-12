@@ -43,17 +43,20 @@ It depends on `koma-core`, `cpal`, `rubato` and `rtrb` ([ADR-0040](../../adr/004
 ```
 audio decode thread                                          │ output callback (real time)
 f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ──┼─► gain ramp ─► limiter ─► device
-                                    └────────► marker ring ──┼─► clock reader (frame scheduler)
+                                    └────────► markers ──────┼─► clock readers (frame scheduler, engine)
 ```
 
 ### Processing on the decode thread
 - **Mix.** A matrix from the source's `ChannelPosition`s to the output's. A position the output has is copied. Centre
-  goes to front left and right at −3 dB, side and rear channels to each other or to the front at −3 dB, following
+  goes to front left and right at −3 dB. A side or rear pair the output lacks moves to the output's other pair: at full level when the
+  source has nothing there, else added at −3 dB. Without either pair it goes to the front at −3 dB, following
   ITU-R BS.775's stereo downmix; LFE is dropped when the output has none. Mono plays on both front speakers at
   −3 dB. The matrix is not normalised: the limiter catches peaks, and dialogue keeps its level **[Call]**. Unknown positions are
-  read by channel count (1, 2, 6 and 8 as mono, stereo, 5.1 and 7.1; any other count uses its first two channels).
+  read by channel count (1, 2, 6 and 8 as mono, stereo, 5.1 and 7.1; any other count uses its first two channels). Samples
+  that are not finite become silence, and samples beyond ±64 are cut, because a file can hold any float.
 - **Resample** from the stream's rate to the device's with `rubato`'s FFT resampler; skipped when they are equal. Its
-  start-up delay is removed, so time stays exact.
+  start-up delay is removed, so time stays exact. Rates from 1 kHz to 3 MHz are accepted; a rate that only converts in blocks longer than
+  a quarter of a second is rounded to 10 Hz **[Call]**, so a file's rate cannot cost much memory or time.
 - **Tempo** from 0.25× to 2× at unchanged pitch: Koma's own WSOLA (waveform-similarity overlap-add) with a 15 ms hop
   and a ±12 ms search on a mono mix. At 1× samples pass through untouched.
 
@@ -64,17 +67,39 @@ f32 interleaved ─► mix ─► resample ─► tempo ─► sample ring ─�
   5 ms, so they never click. A limiter with 5 ms of look-ahead and 100 ms of release keeps peaks at or below 1.0 **[Call]**.
 - **Pause** stops taking samples after the ramp; the engine suspends the device stream after 5 s of pause **[Call]**.
 - **Flush** (seek, track change): the writer publishes the count of frames written so far; the callback fades out and
-  discards up to that count. The callback never waits for the writer.
+  discards up to that count, **also while paused**. The callback never waits for the writer. A seek resumes a suspended stream first, which then
+  plays silence and discards; the 5 s start again.
+- The callback signals nobody. A writer without room waits on its command channel for at most 10 ms at a time, so a command still reaches it
+  at once.
+- **Panic backstop** (ADR-0031): the callback runs inside `catch_unwind`. After a panic it outputs silence and sets a flag, and the engine
+  treats the output as failed.
 
 ### Clock
-- Each callback knows the number of frames taken and when the next one will be heard (now, plus `cpal`'s playback
-  minus callback timestamp, plus the limiter's delay). It stores one atomic number: the instant at which frame 0 would have been heard.
-  The position at any instant follows from it, so a reader never sees a torn pair, and an underrun or a pause
-  moves the number by itself. The position never runs ahead of the frames taken.
-- Markers map device frames to Playable time: `Marker { frame, media, tempo }` after each flush, tempo change and gap in
-  the timestamps. They travel in a second lock-free ring to the clock's only reader, on the presenting thread.
+- After taking or discarding frames, the callback publishes three numbers together: the first frame of the current **run**, the frames
+  taken so far, and the instant at which the last of them has been heard (from `cpal`'s playback minus callback timestamp and
+  the limiter's delay). A run starts after a pause, an underrun and a flush. A callback that takes nothing publishes nothing.
+- The position at any instant is the frames taken minus the time left until that instant, kept between the run's first frame and the frames
+  taken. So it stands still in a pause or an underrun, never runs ahead, and never steps back when playback resumes.
+- The numbers are atomics behind a sequence counter. Only a reader ever retries, a few times at most; then it uses the numbers it read before.
+- Timestamps jitter, so a reader smooths the instant within a run: changes below 20 ms slowly, larger ones and a new run at once.
+- Markers map device frames to Playable time: `Marker { epoch, frame, media, speed }` after each flush, speed change and correction
+  below. They sit in a table of 64 slots **[Call]** with a sequence counter each. The writer replaces a marker only once a later one is being
+  heard, and otherwise waits as for ring space. Any number of readers can look, and a reader that stops looking blocks nobody.
+- Two readers: the frame scheduler, and the engine, which reports the position four times a second **[Call]**, also while the window is minimised.
+- A position carries its marker's **epoch**, so a position from before a seek is never mistaken for one after it.
 - **Audio delay** shifts the clock, not the samples, so it acts at once and needs no refill.
 - Without an audio track, or after the output failed, the same interface runs on the system clock.
+- **Finished** means that the position has reached the last frame written, so the limiter's and the device's delay have played out.
+
+### Sound that does not cover the picture
+The audio decode thread compares each block's timestamp with the time it has written up to:
+- up to 20 ms apart **[Call]**: nothing happens, because containers round timestamps. The comparison is always with the running
+  total, so a drift is corrected once it passes 20 ms;
+- later: it writes silence up to the timestamp. This also covers a track that starts after the picture;
+- earlier: it drops what overlaps.
+
+When the audio track ends before the segment, it writes silence up to the segment's end. A jump that all streams share is closed
+where the demux thread maps timestamps to Playable time, and never becomes silence.
 
 ### Output
 - Trait `Backend` (the `cpal` adapter and a test fake) gives the default device's rate and channel count and opens a stream that
@@ -96,7 +121,7 @@ It depends on `koma-core`, `koma-ffmpeg` and `koma-audio`. `#![forbid(unsafe_cod
 | engine | receives commands and events, runs the core, performs its actions |
 | demux | opens the segments, reads packets into the bounded queues, seeks |
 | video decode | packets to `VideoFrame`s; drops frames before an accurate seek's target |
-| audio decode | packets to samples, the processing above, writes the ring |
+| audio decode | packets to samples; drops samples before an accurate seek's target; the processing above; writes the ring |
 | audio callback | `cpal`'s thread |
 | caller (UI) | sends commands; asks the frame scheduler for a frame |
 
@@ -104,33 +129,41 @@ Packets and frames come from fixed pools and travel through bounded queues direc
 them. The packet queues are bounded by bytes and duration (16 MiB or 10 s per stream **[Call]**); the frame queue holds 6 frames
 **[Call]**, in the 3 to 8 of the design doc.
 
+A full queue stops the demux thread only while no other stream is starved. Otherwise the full one may grow to 128 MiB **[Call]**. If the
+starved stream has still not delivered, playback goes on without it: silence for audio, the last picture for video.
+
 ### Engine core
 - States: Idle, Opening, Buffering, Playing, Paused, Seeking, Ended, Error (design doc §7.1).
 - Every open, seek and track change raises an **epoch**. Packets, frames and events carry it, and anything from an
   older epoch is dropped where it arrives. A newer seek replaces one in progress.
 - **Seek:** scrubbing seeks to the keyframe and shows it; release seeks accurately: decode from the keyframe and
-  drop what lies before the target. After an MPEG-TS seek, video is dropped until a keyframe. After a failed seek the
+  drop the video and audio that lie before the target. Scrubbing is silent. A track change is an accurate seek to the current
+  position. After an MPEG-TS seek, video is dropped until a keyframe. After a failed seek the
   core seeks again before it reads.
-- **Stall and stop:** the engine triggers the stream's `Interrupt`. The demux thread clears it only after it took the
-  newest command, then looks for a newer one, so a trigger is never lost. A thread that does not answer within
-  100 ms (a call hung inside the operating system) is abandoned with everything it owns, and a new one is started.
-- **Buffering:** playback starts with 2 video frames and 100 ms of audio **[Call]**; an empty queue before the end
-  of the file returns to Buffering.
+- **Stall and stop:** the engine sends the command first and triggers the stream's `Interrupt` second. The demux thread clears it, then looks
+  for the newest command, so a trigger is never lost. This needs the stronger `Interrupt::clear` listed below. A thread that does not answer within
+  100 ms (a call hung inside the operating system) is abandoned with everything it owns, and a new one is started. Shutdown does not join an
+  abandoned thread; it ends with the process.
+- **Buffering:** playback starts with 2 video frames and 100 ms of audio **[Call]**; a stream that has ended, or that playback goes on
+  without, counts as ready. A cover picture is not a video stream. An empty queue before the end of the file returns to Buffering.
 - **Segments:** at the end of one segment the demux thread opens the next; timestamps map to Playable time, so the
   clock and the queues do not stop.
 - **Panics** on a playback thread are caught at its entry and become an Error event (ADR-0031).
 
 ### Frame scheduler
 Pure: given the queued frames' times, the clock and the time at which the next picture is displayed, it returns "show this one" or "keep the current
-one", and the number of frames to drop. It takes the last frame whose time is at or before the display time. It runs on
-the presenting thread and touches only lock-free queues.
+one", and the number of frames to drop. It takes the last frame whose time is at or before the display time. The
+first frame of a new epoch is shown as soon as it is there, also while paused, and stays until the clock reports that epoch; no frame
+is dropped before then. It runs on the presenting thread and touches only lock-free queues.
 
 ### Public interface (names final in the plan)
 `Player::new(opener, backend)`, `command(Command)` (open, play, pause, seek, scrub, speed, volume, boost, delay, select
 track, stop), `events()` (state, position, tracks, errors) and `frame_at(display_time)`. `opener` turns a `VPath` and an
 `Interrupt` into a `RandomAccess`. `Command`, `PlayerState` and `PlayerEvent` live in `koma-core`, as step 2 planned.
 
-## Fixes in `koma-ffmpeg` (deferred by step 3)
+## Fixes in earlier crates
+- `Interrupt::clear` in `koma-core` must be `swap(false, AcqRel)`. With today's `store` a thread can look for commands before its clear is
+  visible and lose a trigger (the review of 2026-12-12 lost 6,121 of 3,000,000).
 - `VideoFrame::plane` for an HEVC picture with a left crop: length = stride × (rows − 1) + the visible bytes of a row.
 - A source that panics during a read must surface as an error, not as the end of the file.
 

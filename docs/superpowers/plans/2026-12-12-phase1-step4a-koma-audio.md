@@ -81,34 +81,37 @@ usize)`; `set_speed`, `push`, `finish`, `reset` as above; `position() -> u64`, t
 Look-ahead 5 ms, release 100 ms. Gains are integers (`1.0` = 2^24), so running sums never drift.
 
 - [ ] **Tests:** quiet sound passes bit-exact after the delay; no output above 1.0 (property test, gains up to 4); the gain is down before
-  the peak; it returns to exactly 1.0; all channels share one gain. **Commit** `feat(audio): add a look-ahead limiter`.
+  the peak; it returns to exactly 1.0; all channels share one gain; samples that are not finite or very large give finite output. **Commit** `feat(audio): add a look-ahead limiter`.
 
 ### Task 6: the renderer
 **Files:** Create `src/render.rs`, `src/shared.rs`.
 
-**Produces:** `Controls` (clone: `set_paused`, `set_gain(f32)`, `underruns()`, `is_finished()`); `Renderer::render(&mut self, out: &mut [f32],
+**Produces:** `Controls` (clone: `set_paused`, `set_gain(f32)`, `underruns()`, `has_failed()`); `Renderer::render(&mut self, out: &mut [f32],
 heard_at: i64)`, where `heard_at` is the instant, in nanoseconds of the player's clock, at which `out` starts to sound.
 
 - [ ] **Tests:** samples come out in order; pause fades in 5 ms, takes nothing afterwards and resumes at the next sample; flush discards exactly the
-  frames written before it; an empty ring gives silence, one underrun and a faded edge; none after the end; gain changes ramp; rendering does not allocate
+  frames written before it, also while paused; a panic gives silence and sets `has_failed()`; an empty ring gives silence, one underrun and a faded edge; none after the end; gain changes ramp; rendering does not allocate
   (counting allocator in an integration test). **Commit** `feat(audio): render the ring to the device`.
 
 ### Task 7: the clock
 **Files:** Create `src/clock.rs`.
 
-**Produces:** `Marker { frame: u64, media: MediaTime, speed: Speed }`; `ClockReader::position(&mut self, at: i64) -> Option<MediaTime>`; `set_delay(MediaTime)`.
+**Produces:** `Marker { epoch: u32, frame: u64, media: MediaTime, speed: Speed }`; `ClockReader` (one for each reader): `position(&mut self, at: i64) ->
+Option<Position>` with `Position { epoch, media }`; `set_delay(MediaTime)`; `is_finished(at)`. The run, the marker table and their rules are in the design.
 
 - [ ] **Tests:** the position follows frames, speed and markers; it stands still while paused and stops at the last frame written; small changes of
-  `heard_at` are smoothed, changes above 20 ms taken at once; delay shifts it; no position before the first marker. **Commit** `feat(audio): tell which media time is heard`.
+  `heard_at` are smoothed, changes above 20 ms taken at once; delay shifts it; no position before the first marker; pausing and resuming never moves it
+  back; a paused flush reports the new epoch; a marker still needed is never replaced; a reader racing a writer never sees a torn value. **Commit** `feat(audio): tell which media time is heard`.
 
 ### Task 8: the writer
 **Files:** Create `src/writer.rs`.
 
-**Produces:** `Writer`: `set_source(rate, positions)`, `set_speed`, `write(samples, media: Option<MediaTime>)`, `drain() -> bool` (true when nothing waits), `flush()`,
-`finish()`; `pipe(format: &DeviceFormat) -> (Writer, Renderer, ClockReader, Controls)`.
+**Produces:** `Writer`: `set_source(rate, channels, positions)` (`koma-ffmpeg` names at most 64 positions: the rest count as `Unknown`), `set_speed`, `write(samples, media: Option<MediaTime>)`, `drain() -> bool` (true when nothing waits), `flush(epoch, media)`,
+`finish(until: Option<MediaTime>)`; `pipe(format: &DeviceFormat) -> (Writer, Renderer, ClockReader, Controls)`.
 
 - [ ] **Tests:** end to end without a device: the heard sample's media time matches the clock within one frame at 1× and within 30 ms at other speeds, also after a
-  flush, a gap in the timestamps and a speed change. **Commit** `feat(audio): write decoded samples to the ring`.
+  flush, a gap in the timestamps and a speed change; gaps above 20 ms become silence, overlaps are dropped, jitter below is ignored and drift is corrected; a late start and an
+  early end are silent; 65 channels keep their frames whole. **Commit** `feat(audio): write decoded samples to the ring`.
 
 ### Task 9: the device
 **Files:** Create `src/device.rs`, `src/cpal_backend.rs` (coverage exclusion), `examples/tone.rs`. Modify `ci.yml`, `scheduled.yml`, `package.yml`, the packaging manifests, CONTRIBUTING.
