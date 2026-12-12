@@ -1,0 +1,135 @@
+//! The player: a handle to the engine and its threads.
+
+#[cfg(test)]
+mod tests;
+
+use std::io;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use koma_audio::Backend;
+use koma_core::{Command, Interrupt, MediaTime, PlayerEvent, Speed};
+use koma_ffmpeg::VideoFrame;
+
+use crate::clock::{Clock, LocalClock, SharedClock, SystemClock};
+use crate::core::Input;
+use crate::demux::Opener;
+use crate::engine::{Engine, Message, SharedBackend, Tools};
+use crate::frames::{FrameQueue, Shown};
+use crate::video::TimeSource;
+use crate::worker::{Handle, OwnThreads, Threads, spawn};
+
+/// How long closing waits for the threads. One that hangs in a call of the system is left to the end of the process (ADR-0031).
+const CLOSING: Duration = Duration::from_millis(100);
+
+/// Plays one film at a time. Its work happens on threads of its own, so no call waits, except that dropping it takes up to 100 ms.
+pub struct Player {
+    // Dropped first: it ends the engine, and the engine the others.
+    engine: Handle<Message>,
+    frames: Arc<FrameQueue>,
+    clock: LocalClock,
+    shown: Shown,
+    /// Zero on the player's clock.
+    origin: Instant,
+    _closing: Closing,
+}
+
+/// What [`Player::frame_at`] gives.
+#[derive(Clone, Copy)]
+pub struct Picture<'a> {
+    /// The picture to show; `None` when no film has shown one yet.
+    pub frame: Option<&'a VideoFrame>,
+    /// Whether it is another one than the last time.
+    pub fresh: bool,
+    /// Whether the next picture could not be looked for at this moment. Ask again soon, also while paused.
+    pub busy: bool,
+    /// How many pictures of this film came too late to be shown.
+    pub skipped: u64,
+}
+
+impl Player {
+    /// A player without a film. `opener` opens the files, on a thread that may wait for them. `on_event` is called on the engine's thread and must
+    /// not wait for anything.
+    ///
+    /// # Errors
+    /// When the system cannot start a thread.
+    pub fn new(
+        opener: Opener,
+        backend: Box<dyn Backend>,
+        on_event: impl FnMut(PlayerEvent) + Send + 'static,
+    ) -> io::Result<Player> {
+        let origin = Instant::now();
+        let now = Arc::new(move || nanos(origin.elapsed()));
+        let threads: Arc<dyn Threads> = Arc::new(OwnThreads);
+        Self::start(&threads, opener, backend, on_event, origin, now)
+    }
+
+    /// `now` gives the time since `origin`.
+    fn start(
+        threads: &Arc<dyn Threads>,
+        opener: Opener,
+        backend: Box<dyn Backend>,
+        on_event: impl FnMut(PlayerEvent) + Send + 'static,
+        origin: Instant,
+        now: TimeSource,
+    ) -> io::Result<Player> {
+        let frames = Arc::new(FrameQueue::new());
+        let stands = SystemClock::new(0, MediaTime::ZERO, Speed::NORMAL);
+        let clock = Arc::new(SharedClock::new(Clock::System(stands)));
+        let (alive, gone) = mpsc::channel();
+        let tools = Tools {
+            threads: threads.clone(),
+            opener,
+            backend: SharedBackend::new(backend),
+            frames: frames.clone(),
+            clock: clock.clone(),
+            now,
+            origin,
+            on_event: Box::new(on_event),
+            alive,
+        };
+        let build = move |address| Engine::new(tools, address);
+        let engine = spawn(&**threads, "koma-engine", Interrupt::new(), build, |_| ())?;
+        Ok(Player {
+            engine,
+            frames,
+            clock: LocalClock::new(clock),
+            shown: Shown::default(),
+            origin,
+            _closing: Closing(gone),
+        })
+    }
+
+    /// Asks for something. The answers are events.
+    pub fn command(&self, command: Command) {
+        self.engine.send(Message::Input(Input::Command(command)));
+    }
+
+    /// The picture for the instant `at`, when the next one of the display begins. It never waits.
+    pub fn frame_at(&mut self, at: Instant) -> Picture<'_> {
+        let at = nanos(at.saturating_duration_since(self.origin));
+        let clock = self.clock.position(at);
+        self.frames.take(&mut self.shown, clock);
+        Picture {
+            frame: self.shown.frame.as_ref(),
+            fresh: self.shown.fresh,
+            busy: self.shown.busy,
+            skipped: self.shown.skipped,
+        }
+    }
+}
+
+fn nanos(time: Duration) -> i64 {
+    i64::try_from(time.as_nanos()).unwrap_or(i64::MAX)
+}
+
+/// Waits when it is dropped, until every thread has dropped its end of the channel.
+struct Closing(Receiver<()>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        // Nobody sends anything, so this ends with the last thread or with the time.
+        let _ = self.0.recv_timeout(CLOSING);
+    }
+}

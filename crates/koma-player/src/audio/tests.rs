@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::mpsc;
 
-use koma_audio::OutputError;
+use koma_audio::{ClockReader, OutputError};
 use koma_core::PlaybackError;
 use koma_ffmpeg::{Packet, StreamKind};
 
@@ -61,11 +61,11 @@ impl Bench {
 
     fn open(&mut self, number: u32) {
         self.worker.command(AudioCommand::Open(number));
-        let Ok(Message::Sound {
+        let Ok(Message::Sound(Sound {
             device,
             reader,
             controls,
-        }) = self.told.try_recv()
+        })) = self.told.try_recv()
         else {
             panic!("no sound");
         };
@@ -124,7 +124,7 @@ impl Bench {
     fn told(&self) -> Vec<Input> {
         let input = |message| match message {
             Message::Input(input) => input,
-            Message::Sound { .. } => panic!("another device"),
+            _ => panic!("another device"),
         };
         self.told.try_iter().map(input).collect()
     }

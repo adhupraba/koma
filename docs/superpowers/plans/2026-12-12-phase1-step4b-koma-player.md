@@ -364,10 +364,10 @@ pub struct Picture<'a> { pub frame: Option<&'a VideoFrame>, pub fresh: bool, pub
 - The sound and video threads start at the first `Open` and again after `Crashed`. `Controls::has_failed` is looked at on each tick and counts as `OutputLost`.
 - Dropping the `Player` closes every mailbox and waits at most 100 ms in all for the threads; one that hangs is left to the end of the process. `on_event` runs on the engine thread and must not block.
 
-- [ ] **Tests** (fake sound device, time from the test): open, play to the end and `Ended`, with the states in order and every picture named at its time within one picture's length; pause holds position and picture; an exact seek while paused shows the target's
+- [x] **Tests** (fake sound device, time from the test): open, play to the end and `Ended`, with the states in order and every picture named at its time within one picture's length; pause holds position and picture; an exact seek while paused shows the target's
   picture; on a source that blocks until interrupted, and on one that never returns, `Seek`, `Stop` and dropping the player each finish within 100 ms of the player's time, and the next `Open` of a good file plays; a source that panics gives
   `Error`, and the next `Open` works; a lost device goes on at the same position on the next one, and without any on the system clock (Review Focus 3); a track change goes on within one block of the position.
-- [ ] **Implement. Commit** `feat(player): add the engine and its handle`.
+- [x] **Implement. Commit** `feat(player): add the engine and its handle`.
 
 ### Task 12: the example, measurements and documents
 **Files:** Create `crates/koma-player/examples/play.rs` (dev-dependency `koma-sources`). Modify the READMEs, `docs/architecture/overview.md`, `docs/roadmap.md`, `docs/progress.md`, `docs/glossary.md`, `docs/verify-register.md`, `docs/testing/performance.md`.

@@ -1,0 +1,662 @@
+use std::mem;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
+use std::sync::mpsc::{RecvTimeoutError, Sender};
+
+use koma_audio::OutputError;
+use koma_core::fakes::MemoryRandomAccess;
+use koma_core::{
+    Interrupt, MediaTime, Playable, PlaybackError, PlayerState, RandomAccess, SourceError, Speed,
+    TrackId, TrackKind, VPath,
+};
+
+use super::*;
+use crate::resolve::playable;
+use crate::test_media::{AV1_FLAC_MKV, FakeDevice, H264_AAC_MP4, HEVC10_FEATURES_MKV, info, path};
+use crate::worker::{Job, Start, Step, lock};
+
+const DEMUX: &str = "koma-demux";
+const VIDEO: &str = "koma-video";
+const AUDIO: &str = "koma-audio";
+
+/// The files the tests can open.
+const FILES: [(&str, &[u8]); 3] = [
+    ("mp4", H264_AAC_MP4),
+    ("flac", AV1_FLAC_MKV),
+    ("features", HEVC10_FEATURES_MKV),
+];
+
+fn ms(millis: i64) -> MediaTime {
+    MediaTime::from_millis(millis).unwrap()
+}
+
+fn film(name: &str) -> Playable {
+    // What it claims to be is enough for a file that cannot be opened.
+    let clip = FILES.iter().find(|file| file.0 == name);
+    let clip = clip.map_or(H264_AAC_MP4, |file| file.1);
+    playable(&[(path(name), info(clip))]).unwrap()
+}
+
+fn open(name: &str, at: i64, paused: bool) -> Command {
+    Command::Open {
+        playable: film(name),
+        at: ms(at),
+        paused,
+    }
+}
+
+fn opener() -> Opener {
+    Arc::new(|location: &VPath, interrupt| {
+        assert!(*location != path("panics"), "asked to");
+        let file = FILES.iter().find(|file| *location == path(file.0));
+        let (_, clip) = file.ok_or(SourceError::NotFound)?;
+        let file = MemoryRandomAccess::new(clip.to_vec(), interrupt);
+        Ok(Box::new(file) as Box<dyn RandomAccess>)
+    })
+}
+
+/// Takes the workers of a player, which then take turns on the test's thread. So nothing depends on how fast the machine is.
+#[derive(Clone, Default)]
+struct OneThread(Arc<Mutex<Waiting>>);
+
+#[derive(Default)]
+struct Waiting {
+    starts: Vec<(String, Start)>,
+    /// The system has no thread left.
+    is_full: bool,
+}
+
+impl Threads for OneThread {
+    fn start(&self, name: &str, start: Start) -> io::Result<()> {
+        let mut waiting = lock(&self.0);
+        if waiting.is_full {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        waiting.starts.push((name.to_owned(), start));
+        Ok(())
+    }
+}
+
+type Named = (String, Box<dyn Job>);
+
+/// A player whose time and device the test runs. The threads go before the player, which would wait for them.
+struct Bench {
+    jobs: Vec<Named>,
+    /// Those that hang in a call of the system.
+    hung: Vec<Named>,
+    threads: OneThread,
+    player: Player,
+    device: FakeDevice,
+    origin: Instant,
+    events: mpsc::Receiver<PlayerEvent>,
+    /// The times of the pictures that came on the screen.
+    seen: Vec<i64>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self::on(OneThread::default()).unwrap()
+    }
+
+    fn on(threads: OneThread) -> io::Result<Self> {
+        let device = FakeDevice::new(48_000, 2);
+        let origin = Instant::now();
+        let (tell, events) = mpsc::channel();
+        let now: TimeSource = {
+            let device = device.clone();
+            Arc::new(move || device.lock().at)
+        };
+        let shared: Arc<dyn Threads> = Arc::new(threads.clone());
+        let player = Player::start(
+            &shared,
+            opener(),
+            Box::new(device.clone()),
+            move |event| tell.send(event).unwrap(),
+            origin,
+            now,
+        )?;
+        Ok(Self {
+            jobs: Vec::new(),
+            hung: Vec::new(),
+            threads,
+            player,
+            device,
+            origin,
+            events,
+            seen: Vec::new(),
+        })
+    }
+
+    /// One that has opened the MP4 clip and played so much of it.
+    fn playing(millis: i64) -> Self {
+        let mut bench = Self::new();
+        bench.command(open("mp4", 0, false));
+        bench.play(millis);
+        assert_eq!(bench.states().last(), Some(&PlayerState::Playing));
+        bench.seen.clear();
+        bench
+    }
+
+    /// Gives a command and lets the threads do what follows, in no time.
+    fn command(&mut self, command: Command) {
+        self.player.command(command);
+        self.settle();
+    }
+
+    /// Each worker does its next step.
+    fn turn(&mut self) -> bool {
+        let starts = mem::take(&mut lock(&self.threads.0).starts);
+        let mut is_busy = !starts.is_empty();
+        let new = starts.into_iter().map(|(name, start)| (name, start()));
+        self.jobs.extend(new);
+        self.jobs.retain_mut(|(_, job)| {
+            let step = catch_unwind(AssertUnwindSafe(|| job.turn()));
+            // A panic ends the thread.
+            let step = step.unwrap_or(None);
+            is_busy |= !matches!(step, Some(Step::Wait(_)));
+            step.is_some()
+        });
+        is_busy
+    }
+
+    /// Lets the workers do all there is to do at this instant.
+    fn settle(&mut self) {
+        let mut quiet = 0;
+        for _ in 0..100_000 {
+            quiet = if self.turn() { 0 } else { quiet + 1 };
+            // One worker's message can be the next one's work, but the ways between them are short.
+            if quiet == 10 {
+                return;
+            }
+        }
+        panic!("the workers never rest");
+    }
+
+    fn now(&self) -> i64 {
+        self.device.lock().at
+    }
+
+    /// The position of the clock.
+    fn position(&mut self) -> MediaTime {
+        let at = self.now();
+        self.player.clock.position(at).unwrap().media
+    }
+
+    /// The picture at this instant: its time, if there is one.
+    fn look(&mut self) -> Option<i64> {
+        let at = u64::try_from(self.now()).unwrap();
+        let picture = self.player.frame_at(self.origin + Duration::from_nanos(at));
+        assert!(!picture.busy);
+        let (is_there, fresh) = (picture.frame.is_some(), picture.fresh);
+        let media = self.player.shown.media.as_millis();
+        if is_there && fresh {
+            self.seen.push(media);
+        }
+        is_there.then_some(media)
+    }
+
+    /// Lets this much time pass, with a look at the picture every 10 ms. Returns what was heard.
+    fn play(&mut self, millis: i64) -> Vec<f32> {
+        let mut heard = Vec::new();
+        for _ in 0..millis / 10 {
+            self.settle();
+            self.look();
+            match self.device.play() {
+                Some(sound) => heard.extend(sound),
+                None => self.device.lock().at += 10_000_000,
+            }
+        }
+        self.settle();
+        self.look();
+        heard
+    }
+
+    /// The thread called `name` hangs from now on.
+    fn hang(&mut self, name: &str) {
+        let found = self.jobs.iter().position(|job| job.0 == name).unwrap();
+        self.hung.push(self.jobs.remove(found));
+    }
+
+    /// The thread called `name` ends as by a panic.
+    fn crash(&mut self, name: &str) {
+        let found = self.jobs.iter().position(|job| job.0 == name).unwrap();
+        self.jobs.remove(found);
+        self.settle();
+    }
+
+    fn events(&self) -> Vec<PlayerEvent> {
+        self.events.try_iter().collect()
+    }
+
+    /// The states since the last look at the events.
+    fn states(&self) -> Vec<PlayerState> {
+        states(&self.events())
+    }
+}
+
+fn states(events: &[PlayerEvent]) -> Vec<PlayerState> {
+    let state = |event: &PlayerEvent| match event {
+        PlayerEvent::State(state) => Some(*state),
+        _ => None,
+    };
+    events.iter().filter_map(state).collect()
+}
+
+/// The times of `count` pictures of 40 ms from `first` on.
+fn every_40(first: i64, count: i64) -> Vec<i64> {
+    (0..count).map(|n| first + n * 40).collect()
+}
+
+fn is_silent(heard: &[f32]) -> bool {
+    heard.iter().all(|sample| sample.abs() < 1e-4)
+}
+
+use PlayerState::{Buffering, Ended, Idle, Opening, Paused, Playing, Seeking};
+
+const FAILED: PlayerState = PlayerState::Error(PlaybackError::Failed);
+
+#[test]
+fn a_film_plays_to_its_end() {
+    let mut bench = Bench::new();
+    bench.command(open("mp4", 0, false));
+    assert_eq!(bench.look(), Some(0));
+    while bench.now() < 2_500_000_000 {
+        let heard = bench.play(10);
+        let position = bench.position().as_millis();
+        if (100..1_900).contains(&position) {
+            assert!(!is_silent(&heard), "{position}");
+            // The picture is the one of this time.
+            let picture = bench.look().unwrap();
+            assert!((0..40).contains(&(position - picture)), "{position}");
+        }
+    }
+    assert_eq!(bench.seen, every_40(0, 50));
+    assert_eq!(bench.player.frame_at(bench.origin).skipped, 0);
+
+    let events = bench.events();
+    assert_eq!(states(&events), [Opening, Buffering, Playing, Ended]);
+    let tracks = PlayerEvent::Tracks {
+        video: Some(TrackId(0)),
+        audio: Some(TrackId(1)),
+    };
+    assert_eq!(events[0], tracks);
+    let pictures = events
+        .iter()
+        .filter(|event| **event == PlayerEvent::Picture);
+    assert_eq!(pictures.count(), 1);
+    let positions: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            PlayerEvent::Position(position) => Some(position.as_millis()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        positions.is_sorted() && positions.len() > 8,
+        "{positions:?}"
+    );
+    assert_eq!((positions[0], positions.last()), (0, Some(&2_000)));
+}
+
+#[test]
+fn pausing_holds_the_position_and_the_picture() {
+    let mut bench = Bench::playing(500);
+    bench.command(Command::Pause);
+    assert_eq!(bench.states(), [Paused]);
+    // The fade takes 5 ms, and the limiter keeps 5 ms more.
+    bench.play(20);
+    let (position, picture) = (bench.position(), bench.look());
+    assert!(is_silent(&bench.play(300)));
+    assert_eq!((bench.position(), bench.look()), (position, picture));
+
+    bench.command(Command::Play);
+    assert_eq!(bench.states(), [Playing]);
+    assert!(!is_silent(&bench.play(300)));
+    let went = bench.position().as_millis() - position.as_millis();
+    assert!((290..=300).contains(&went), "{went}");
+}
+
+#[test]
+fn a_seek_while_paused_shows_the_picture_of_its_place() {
+    let mut bench = Bench::playing(500);
+    bench.command(Command::Pause);
+    bench.play(20);
+    let before = bench.look();
+    bench.seen.clear();
+    bench.events();
+    // Until the new picture is there, the old one stays.
+    bench.player.command(Command::Seek(ms(1_500)));
+    bench.turn();
+    assert_eq!(bench.look(), before);
+    bench.settle();
+    assert_eq!(bench.look(), Some(1_480));
+    assert_eq!(bench.seen, [1_480]);
+    let events = bench.events();
+    assert_eq!(states(&events), [Seeking, Paused]);
+    assert!(events.contains(&PlayerEvent::Picture));
+    bench.play(100);
+    assert_eq!(bench.look(), Some(1_480));
+    bench.command(Command::Play);
+    bench.play(100);
+    assert_eq!(bench.states(), [Playing]);
+    let position = bench.position().as_millis();
+    assert!((1_590..=1_600).contains(&position), "{position}");
+}
+
+#[test]
+fn dragging_shows_keyframes_without_sound() {
+    let mut bench = Bench::playing(300);
+    bench.command(Command::Scrub(ms(1_700)));
+    assert_eq!(bench.look(), Some(1_000));
+    assert_eq!(bench.states(), [Seeking]);
+    assert!(is_silent(&bench.play(100)[2 * 960..]));
+    bench.command(Command::Seek(ms(1_700)));
+    assert_eq!(bench.look(), Some(1_680));
+    bench.play(50);
+    assert_eq!(bench.states(), [Buffering, Playing]);
+}
+
+#[test]
+fn the_picture_of_an_old_film_goes() {
+    let mut bench = Bench::playing(500);
+    assert!(bench.look().is_some());
+    bench.command(Command::Stop);
+    assert_eq!(bench.states(), [Idle]);
+    assert_eq!(bench.look(), None);
+    assert!(!bench.device.is_open());
+
+    bench.command(open("mp4", 0, false));
+    bench.play(100);
+    assert!(bench.look().is_some());
+    bench.player.command(open("flac", 0, false));
+    // The engine has it, and the other threads do not know yet.
+    bench.turn();
+    assert_eq!(bench.look(), None);
+    bench.settle();
+    assert_eq!(bench.look(), Some(0));
+    bench.play(1_100);
+    assert_eq!(bench.states().last(), Some(&Ended));
+}
+
+#[test]
+fn another_sound_track_goes_on_at_the_position() {
+    let mut bench = Bench::new();
+    bench.command(open("features", 0, false));
+    bench.play(500);
+    bench.events();
+    let before = bench.position().as_millis();
+    let other = Command::SelectTrack {
+        kind: TrackKind::Audio,
+        id: Some(TrackId(2)),
+    };
+    bench.command(other);
+    let heard = bench.play(200);
+    let events = bench.events();
+    assert_eq!(states(&events), [Seeking, Buffering, Playing]);
+    let tracks = PlayerEvent::Tracks {
+        video: Some(TrackId(0)),
+        audio: Some(TrackId(2)),
+    };
+    assert!(events.contains(&tracks), "{events:?}");
+    assert!(!is_silent(&heard));
+    let went = bench.position().as_millis() - before;
+    // No more than one block of sound is heard twice or lost.
+    assert!((180..=220).contains(&went), "{went}");
+}
+
+#[test]
+fn a_lost_device_changes_nothing_but_the_device() {
+    let mut bench = Bench::playing(500);
+    let before = bench.position().as_millis();
+    bench.device.lose();
+    bench.settle();
+    assert!(!is_silent(&bench.play(300)));
+    let went = bench.position().as_millis() - before;
+    assert!((280..=320).contains(&went), "{went}");
+    let events = bench.events();
+    assert_eq!(states(&events).last(), Some(&Playing));
+    let sound = |available| PlayerEvent::SoundOutput { available };
+    assert!(!events.contains(&sound(false)));
+
+    // Without any device the film goes on by the system's clock.
+    let before = bench.position().as_millis();
+    bench.device.lock().info = Err(OutputError::NoDevice);
+    bench.device.lose();
+    bench.settle();
+    bench.play(300);
+    let went = bench.position().as_millis() - before;
+    assert!((280..=320).contains(&went), "{went}");
+    let events = bench.events();
+    assert_eq!(states(&events).last(), Some(&Playing));
+    assert!(events.contains(&sound(false)));
+    bench.play(1_500);
+    assert_eq!(bench.states(), [Ended]);
+    assert_eq!(bench.seen.last(), Some(&1_960));
+}
+
+#[test]
+fn sound_alone_without_a_device_leads_to_the_end() {
+    let mut bench = Bench::new();
+    bench.device.lock().info = Err(OutputError::NoDevice);
+    bench.command(open("mp4", 0, true));
+    let picture_off = Command::SelectTrack {
+        kind: TrackKind::Video,
+        id: None,
+    };
+    bench.command(picture_off);
+    bench.command(Command::Play);
+    bench.play(1_900);
+    assert_eq!(bench.states().last(), Some(&Playing));
+    bench.play(200);
+    assert_eq!(bench.states(), [Ended]);
+}
+
+#[test]
+fn a_callback_that_fails_counts_as_a_lost_device() {
+    let mut bench = Bench::playing(500);
+    let before = bench.position().as_millis();
+    bench.device.fail();
+    // It is noticed with the next look at the time.
+    bench.play(600);
+    assert!(!is_silent(&bench.play(100)));
+    assert_eq!(bench.states().last(), Some(&Playing));
+    let went = bench.position().as_millis() - before;
+    assert!((400..=720).contains(&went), "{went}");
+}
+
+#[test]
+fn a_thread_that_hangs_is_left_behind() {
+    let mut bench = Bench::playing(500);
+    bench.hang(DEMUX);
+    bench.command(Command::Seek(ms(1_000)));
+    bench.play(90);
+    assert_eq!(bench.states(), [Seeking]);
+    // It gets 100 ms and not more.
+    bench.play(10);
+    assert_eq!(bench.look(), Some(1_000));
+    bench.play(20);
+    assert_eq!(bench.states(), [Buffering, Playing]);
+    // What becomes of it later changes nothing.
+    bench.hung.clear();
+    bench.play(100);
+    assert_eq!(bench.states(), []);
+
+    bench.hang(DEMUX);
+    bench.command(Command::Stop);
+    assert_eq!(bench.states(), [Idle]);
+    assert!(!bench.device.is_open());
+    bench.command(open("mp4", 0, false));
+    bench.play(100);
+    assert_eq!(bench.states(), [Opening, Buffering, Playing]);
+}
+
+#[test]
+fn a_source_that_panics_is_an_error() {
+    let mut bench = Bench::new();
+    bench.command(open("panics", 0, false));
+    assert_eq!(bench.states(), [Opening, FAILED]);
+    bench.command(open("missing", 0, false));
+    let missing = PlayerState::Error(PlaybackError::Source(SourceError::NotFound));
+    assert_eq!(bench.states(), [Opening, missing]);
+    bench.command(open("mp4", 0, false));
+    bench.play(100);
+    assert_eq!(bench.states(), [Opening, Buffering, Playing]);
+}
+
+#[test]
+fn a_crashed_thread_is_an_error_and_playing_starts_it_again() {
+    for name in [DEMUX, VIDEO, AUDIO] {
+        let mut bench = Bench::playing(500);
+        let before = bench.position().as_millis();
+        bench.crash(name);
+        assert_eq!(bench.states(), [FAILED], "{name}");
+        assert!(!bench.device.is_open());
+        bench.command(Command::Play);
+        assert!(!is_silent(&bench.play(200)));
+        assert_eq!(bench.states().last(), Some(&Playing), "{name}");
+        let went = bench.position().as_millis() - before;
+        assert!((180..=220).contains(&went), "{name}: {went}");
+        // Each runs once.
+        let mut names: Vec<_> = bench.jobs.iter().map(|job| job.0.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, [AUDIO, DEMUX, "koma-engine", VIDEO]);
+    }
+}
+
+#[test]
+fn a_system_without_threads_is_an_error() {
+    let mut bench = Bench::new();
+    bench.settle();
+    lock(&bench.threads.0).is_full = true;
+    bench.command(open("mp4", 0, false));
+    assert_eq!(bench.states(), [Opening, FAILED]);
+    lock(&bench.threads.0).is_full = false;
+    bench.command(Command::Play);
+    bench.play(100);
+    assert_eq!(bench.states(), [Opening, Buffering, Playing]);
+
+    let threads = OneThread::default();
+    lock(&threads.0).is_full = true;
+    assert!(Bench::on(threads).is_err());
+}
+
+#[test]
+fn the_settings_reach_the_sound() {
+    let mut bench = Bench::new();
+    // Before there is a thread or a device they are only kept.
+    bench.command(Command::SetVolume(0));
+    bench.command(Command::SetSpeed(Speed::new(2_000).unwrap()));
+    bench.command(open("mp4", 0, false));
+    assert!(is_silent(&bench.play(400)));
+    let position = bench.position().as_millis();
+    assert!((780..=800).contains(&position), "{position}");
+    bench.command(Command::SetVolume(100));
+    assert!(!is_silent(&bench.play(100)));
+    let before = bench.position().as_millis();
+    bench.command(Command::SetAudioDelay(ms(100)));
+    assert_eq!(bench.position().as_millis(), before + 100);
+}
+
+#[test]
+fn a_paused_device_sleeps_and_wakes() {
+    let mut bench = Bench::playing(500);
+    bench.command(Command::Pause);
+    bench.play(4_900);
+    assert!(bench.device.play().is_some());
+    bench.play(200);
+    assert!(bench.device.play().is_none());
+    let before = bench.position().as_millis();
+    bench.command(Command::Play);
+    assert!(!is_silent(&bench.play(200)));
+    let went = bench.position().as_millis() - before;
+    assert!((180..=220).contains(&went), "{went}");
+}
+
+const LONG: Duration = Duration::from_secs(5);
+
+/// A player with threads of its own, and its events.
+fn real(opener: Opener, device: &FakeDevice) -> (Player, mpsc::Receiver<PlayerEvent>) {
+    let (tell, events) = mpsc::channel();
+    let tell = move |event| {
+        // At the end nobody listens any longer.
+        let _ = tell.send(event);
+    };
+    let player = Player::new(opener, Box::new(device.clone()), tell);
+    (player.unwrap(), events)
+}
+
+#[track_caller]
+fn wait_for(events: &mpsc::Receiver<PlayerEvent>, state: PlayerState) {
+    let end = Instant::now() + LONG;
+    while Instant::now() < end {
+        if events.recv_timeout(LONG) == Ok(PlayerEvent::State(state)) {
+            return;
+        }
+    }
+    panic!("never {state:?}");
+}
+
+#[test]
+fn the_threads_wake_each_other() {
+    let device = FakeDevice::new(48_000, 2);
+    let (mut player, events) = real(opener(), &device);
+    let start = Instant::now();
+    player.command(open("mp4", 1_500, false));
+    let mut last = None;
+    while last != Some(PlayerEvent::State(Ended)) {
+        let now = Instant::now();
+        assert!(now - start < LONG, "{last:?}");
+        // The device asks for sound as time goes by, and the window for pictures.
+        let at = i64::try_from((now - start).as_nanos()).unwrap();
+        while device.lock().at < at && device.play().is_some() {}
+        player.frame_at(now);
+        last = events.recv_timeout(Duration::from_millis(5)).ok().or(last);
+    }
+    assert_eq!(player.shown.media, ms(1_960));
+}
+
+#[test]
+fn a_source_that_never_returns_holds_nobody_up() {
+    /// Opens the clips, but this name only when the sender is gone, or with the interrupt.
+    fn blocking(heeds: bool, gate: mpsc::Receiver<()>) -> Opener {
+        let (gate, inner) = (Mutex::new(gate), opener());
+        Arc::new(move |location: &VPath, interrupt: Interrupt| {
+            if *location == path("blocks") {
+                let gate = lock(&gate);
+                while gate.recv_timeout(Duration::from_millis(1)) == Err(RecvTimeoutError::Timeout)
+                    && !(heeds && interrupt.is_triggered())
+                {}
+                return Err(SourceError::Interrupted);
+            }
+            inner(location, interrupt)
+        })
+    }
+    for heeds in [true, false] {
+        let (hold, gate): (Sender<()>, _) = mpsc::channel();
+        let device = FakeDevice::new(48_000, 2);
+        let (player, events) = real(blocking(heeds, gate), &device);
+        player.command(open("blocks", 0, false));
+        wait_for(&events, Opening);
+        player.command(Command::Seek(ms(500)));
+        player.command(Command::Stop);
+        wait_for(&events, Idle);
+        player.command(open("mp4", 0, false));
+        wait_for(&events, Playing);
+        player.command(open("blocks", 0, false));
+        wait_for(&events, Opening);
+        let start = Instant::now();
+        drop(player);
+        assert!(start.elapsed() < LONG);
+        drop(hold);
+    }
+}
+
+#[test]
+fn closing_waits_a_moment_for_the_threads() {
+    let (alive, gone) = mpsc::channel::<()>();
+    let start = Instant::now();
+    drop(Closing(gone));
+    // Windows ends a wait up to a clock tick early.
+    assert!(start.elapsed() > Duration::from_millis(80));
+    drop(alive);
+}

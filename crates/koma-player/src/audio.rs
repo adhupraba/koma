@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use koma_audio::device::plan;
-use koma_audio::{AudioError, Backend, ClockReader, Controls, OutputError, Stream, Writer, pipe};
+use koma_audio::{AudioError, Backend, OutputError, Stream, Writer, pipe};
 use koma_core::{ChannelPosition, MediaTime, PlaybackError, Speed};
 use koma_ffmpeg::{AudioDecoder, AudioFrame, FfmpegError};
 
 use crate::core::{Input, Lane, Level};
 use crate::decode::{Decoded, Decoding, Place, plus};
+use crate::engine::{Message, Sound};
 use crate::packets::PacketQueue;
 use crate::worker::{Step, Worker};
 
@@ -30,18 +31,6 @@ const READY: Duration = Duration::from_millis(100);
 
 /// How much silence to ask for at a time. The writer believes a gap of up to 2 s at once.
 const QUIET: i64 = 1_000_000_000;
-
-/// What the threads tell the engine.
-pub(crate) enum Message {
-    /// Something for the core.
-    Input(Input),
-    /// The device of this request has opened.
-    Sound {
-        device: u32,
-        reader: ClockReader,
-        controls: Controls,
-    },
-}
 
 /// What the engine asks for.
 pub(crate) enum AudioCommand {
@@ -240,11 +229,11 @@ impl AudioWorker {
             positions: plan.format.layout,
         };
         let format = format.set(&mut writer).ok();
-        (self.tell)(Message::Sound {
+        (self.tell)(Message::Sound(Sound {
             device,
             reader,
             controls,
-        });
+        }));
         Ok(Output {
             device,
             stream,

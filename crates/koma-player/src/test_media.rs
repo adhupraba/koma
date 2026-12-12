@@ -175,12 +175,23 @@ impl FakeDevice {
     pub(crate) fn play(&self) -> Option<Vec<f32>> {
         let mut device = self.lock();
         let device = &mut *device;
-        let info = device.info.unwrap();
         let (renderer, _) = device.stream.as_mut().filter(|_| device.runs)?;
+        let info = device.info.unwrap();
         let mut out = vec![0.0; info.rate as usize / 100 * usize::from(info.channels)];
         renderer.render(&mut out, device.at);
         device.at += 10_000_000;
         Some(out)
+    }
+
+    /// Lets the callback fail, as by a panic.
+    pub(crate) fn fail(&self) {
+        let mut device = self.lock();
+        let (renderer, _) = device.stream.as_mut().unwrap();
+        renderer.fail();
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.lock().stream.is_some()
     }
 
     /// Takes the device away.

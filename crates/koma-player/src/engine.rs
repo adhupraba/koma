@@ -1,0 +1,336 @@
+//! The engine thread: tells the core what happens, and does what it says.
+
+use std::mem;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use koma_audio::device::{DeviceInfo, Ended, StreamPlan};
+use koma_audio::{Backend, ClockReader, Controls, OutputError, Renderer, Stream};
+use koma_core::{Command, Interrupt, Playable, PlayerEvent};
+
+use crate::audio::{AudioCommand, AudioWorker};
+use crate::clock::{Clock, LocalClock, SharedClock};
+use crate::core::{Action, Core, Go, Input, Now};
+use crate::demux::{DemuxWorker, Feed, Limits, Opener};
+use crate::frames::FrameQueue;
+use crate::packets::PacketQueue;
+use crate::video::{TimeSource, VideoCommand, VideoWorker};
+use crate::worker::{Address, Handle, Step, Threads, Wake, Worker, lock, spawn};
+
+/// How long the thread sleeps without a deadline. Messages wake it.
+const REST: Duration = Duration::from_hours(1);
+
+/// What the engine hears from the player and from the threads.
+pub(crate) enum Message {
+    /// Something for the core.
+    Input(Input),
+    /// A device has opened.
+    Sound(Sound),
+    /// A thread has ended by a panic, or could not start.
+    Crashed(Thread),
+}
+
+/// An open device.
+pub(crate) struct Sound {
+    /// The number of the request for it.
+    pub(crate) device: u32,
+    pub(crate) reader: ClockReader,
+    pub(crate) controls: Controls,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Thread {
+    /// With its number, because one that hangs is replaced.
+    Demux(u32),
+    Video,
+    Audio,
+}
+
+impl Thread {
+    fn name(self) -> &'static str {
+        match self {
+            Thread::Demux(_) => "koma-demux",
+            Thread::Video => "koma-video",
+            Thread::Audio => "koma-audio",
+        }
+    }
+}
+
+/// What the engine works with.
+pub(crate) struct Tools {
+    pub(crate) threads: Arc<dyn Threads>,
+    pub(crate) opener: Opener,
+    pub(crate) backend: SharedBackend,
+    pub(crate) frames: Arc<FrameQueue>,
+    pub(crate) clock: Arc<SharedClock>,
+    /// The time since `origin`.
+    pub(crate) now: TimeSource,
+    pub(crate) origin: Instant,
+    pub(crate) on_event: Box<dyn FnMut(PlayerEvent) + Send>,
+    /// Each thread holds one until it has ended.
+    pub(crate) alive: Sender<()>,
+}
+
+/// The sound system. It outlives a sound thread that crashes.
+#[derive(Clone)]
+pub(crate) struct SharedBackend(Arc<Mutex<Box<dyn Backend>>>);
+
+impl SharedBackend {
+    pub(crate) fn new(backend: Box<dyn Backend>) -> Self {
+        Self(Arc::new(Mutex::new(backend)))
+    }
+}
+
+impl Backend for SharedBackend {
+    fn device(&mut self) -> Result<DeviceInfo, OutputError> {
+        lock(&self.0).device()
+    }
+
+    fn open(
+        &mut self,
+        plan: &StreamPlan,
+        renderer: Renderer,
+        origin: Instant,
+        ended: Ended,
+    ) -> Result<Box<dyn Stream>, OutputError> {
+        lock(&self.0).open(plan, renderer, origin, ended)
+    }
+}
+
+/// The engine thread's work.
+pub(crate) struct Engine {
+    tools: Tools,
+    address: Address<Message>,
+    core: Core,
+    /// Empty between two inputs.
+    actions: Vec<Action>,
+    /// The last epoch begun.
+    epoch: u32,
+    demux: Option<Handle<Feed>>,
+    /// The number of the last demux thread.
+    number: u32,
+    video: Option<Handle<VideoCommand>>,
+    audio: Option<Handle<AudioCommand>>,
+    /// The device opened last.
+    sound: Option<Sound>,
+}
+
+impl Worker for Engine {
+    type Command = Message;
+
+    fn command(&mut self, message: Message) {
+        let input = match message {
+            Message::Input(input) => input,
+            Message::Sound(sound) => {
+                let device = sound.device;
+                self.sound = Some(sound);
+                let result = Ok(());
+                Input::Output { device, result }
+            }
+            Message::Crashed(thread) => {
+                match thread {
+                    // It hung, and another one has its work.
+                    Thread::Demux(number) if number != self.number => return,
+                    Thread::Demux(_) => self.demux = None,
+                    Thread::Video => self.video = None,
+                    Thread::Audio => self.audio = None,
+                }
+                Input::Crashed
+            }
+        };
+        self.handle(input);
+    }
+
+    fn step(&mut self) -> Step {
+        let failed = self
+            .sound
+            .as_ref()
+            .filter(|sound| sound.controls.has_failed());
+        if let Some(device) = failed.map(|sound| sound.device) {
+            self.handle(Input::OutputLost { device });
+            self.sound = None;
+            return Step::Busy;
+        }
+        let Some(deadline) = self.core.deadline() else {
+            return Step::Wait(REST);
+        };
+        let left = deadline.saturating_sub((self.tools.now)());
+        if left > 0 {
+            return Step::Wait(Duration::from_nanos(left.unsigned_abs()));
+        }
+        self.handle(Input::Tick);
+        Step::Busy
+    }
+}
+
+impl Engine {
+    pub(crate) fn new(tools: Tools, address: Address<Message>) -> Self {
+        Self {
+            tools,
+            address,
+            core: Core::new(),
+            actions: Vec::new(),
+            epoch: 0,
+            demux: None,
+            number: 0,
+            video: None,
+            audio: None,
+            sound: None,
+        }
+    }
+
+    /// Tells the core what happened, and does what it says.
+    fn handle(&mut self, input: Input) {
+        if let Input::Command(Command::Open { .. } | Command::Stop) = input {
+            self.tools.frames.forget(self.epoch);
+        }
+        let at = (self.tools.now)();
+        let reader = self.sound.as_mut().map(|sound| &mut sound.reader);
+        let (heard, finished) = reader.map_or((None, false), |reader| {
+            (reader.position(at), reader.is_finished(at))
+        });
+        let now = Now {
+            at,
+            heard,
+            finished,
+        };
+        let mut actions = mem::take(&mut self.actions);
+        self.core.handle(&now, input, &mut actions);
+        for action in actions.drain(..) {
+            self.perform(action);
+        }
+        self.actions = actions;
+    }
+
+    fn perform(&mut self, action: Action) {
+        match action {
+            Action::Replace(playable) => self.replace(playable),
+            Action::Go(go) => self.go(go),
+            Action::Halt => {
+                self.demux = None;
+                send(self.video.as_ref(), VideoCommand::Detach);
+                self.sound_thread(AudioCommand::Close);
+            }
+            Action::OpenOutput(device) => self.sound_thread(AudioCommand::Open(device)),
+            Action::Suspend => self.sound_thread(AudioCommand::Suspend),
+            Action::Resume => self.sound_thread(AudioCommand::Resume),
+            Action::Speed(speed) => self.sound_thread(AudioCommand::Speed(speed)),
+            Action::Run(running) => self.with_sound(|sound| sound.controls.set_paused(!running)),
+            Action::Gain(gain) => self.with_sound(|sound| sound.controls.set_gain(gain)),
+            Action::Delay(delay) => self.with_sound(|sound| sound.controls.set_delay(delay)),
+            Action::Clock(Some(clock)) => self.tools.clock.set(Clock::System(clock)),
+            Action::Clock(None) => self.with_sound(|sound| {
+                self.tools.clock.set(Clock::Sound(sound.reader.clone()));
+            }),
+            Action::Tell(event) => (self.tools.on_event)(event),
+        }
+    }
+
+    fn sound_thread(&self, command: AudioCommand) {
+        send(self.audio.as_ref(), command);
+    }
+
+    /// Does something with the open device, if there is one.
+    fn with_sound(&self, act: impl FnOnce(&Sound)) {
+        if let Some(sound) = &self.sound {
+            act(sound);
+        }
+    }
+
+    /// Starts a new demux thread, and the others when they do not run. The old one ends by itself.
+    fn replace(&mut self, playable: Arc<Playable>) {
+        self.number += 1;
+        let interrupt = Interrupt::new();
+        let build = {
+            let (opener, interrupt) = (self.tools.opener.clone(), interrupt.clone());
+            let tell = self.tell();
+            move |_| DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, tell)
+        };
+        let thread = Thread::Demux(self.number);
+        self.demux = self.start(thread, interrupt, build);
+        if self.video.is_none() {
+            let build = {
+                let (frames, now) = (self.tools.frames.clone(), self.tools.now.clone());
+                let clock = LocalClock::new(self.tools.clock.clone());
+                let tell = self.tell();
+                move |_| VideoWorker::new(frames, clock, now, tell)
+            };
+            self.video = self.start(Thread::Video, Interrupt::new(), build);
+            let wake = wake(self.video.as_ref());
+            self.tools.frames.set_producer(wake);
+        }
+        if self.audio.is_none() {
+            let build = {
+                let (backend, origin) = (self.tools.backend.clone(), self.tools.origin);
+                let address = self.address.clone();
+                let tell = move |message| address.send(message);
+                move |_| AudioWorker::new(Box::new(backend), origin, tell)
+            };
+            self.audio = self.start(Thread::Audio, Interrupt::new(), build);
+        }
+    }
+
+    /// Starts a thread that tells its crash. One that cannot start tells that at once.
+    fn start<W: Worker + 'static>(
+        &self,
+        thread: Thread,
+        interrupt: Interrupt,
+        build: impl FnOnce(Address<W::Command>) -> W + Send + 'static,
+    ) -> Option<Handle<W::Command>> {
+        let (address, alive) = (self.address.clone(), self.tools.alive.clone());
+        let gone = move |crashed| {
+            // The thread keeps it until here.
+            let _alive = &alive;
+            if crashed {
+                address.send(Message::Crashed(thread));
+            }
+        };
+        spawn(&*self.tools.threads, thread.name(), interrupt, build, gone).ok()
+    }
+
+    /// What the demux and video threads tell goes to the core.
+    fn tell(&self) -> impl Fn(Input) + Send + 'static {
+        let address = self.address.clone();
+        move |input| address.send(Message::Input(input))
+    }
+
+    /// Sends the threads to a new place, with new queues, so nothing of the old one is left in them.
+    fn go(&mut self, go: Go) {
+        self.epoch = go.epoch;
+        let demux = || wake(self.demux.as_ref());
+        let video = Arc::new(PacketQueue::new(demux(), wake(self.video.as_ref())));
+        let audio = Arc::new(PacketQueue::new(demux(), wake(self.audio.as_ref())));
+        let feed = Feed {
+            go,
+            video: video.clone(),
+            audio: audio.clone(),
+        };
+        send(self.demux.as_ref(), feed);
+        let (epoch, to) = (go.epoch, go.to);
+        let attach = VideoCommand::Attach {
+            epoch,
+            queue: video,
+            from: go.exact.then_some(to),
+        };
+        let command = go.video.map_or(VideoCommand::Detach, |_| attach);
+        send(self.video.as_ref(), command);
+        let attach = AudioCommand::Attach {
+            epoch,
+            queue: audio,
+            from: to,
+        };
+        self.sound_thread(go.audio.map_or(AudioCommand::Detach, |_| attach));
+    }
+}
+
+/// Sends `command` to a thread, if there is one. Without it the film has ended with an error.
+fn send<C>(thread: Option<&Handle<C>>, command: C) {
+    if let Some(thread) = thread {
+        thread.send(command);
+    }
+}
+
+fn wake<C>(thread: Option<&Handle<C>>) -> Wake {
+    thread.map(Handle::wake).unwrap_or_default()
+}

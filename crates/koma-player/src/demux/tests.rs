@@ -12,7 +12,7 @@ use crate::core::Lane;
 use crate::packets::Load;
 use crate::resolve::playable;
 use crate::test_media::{H264_AAC_MP4, H264_AAC_TS, HEVC10_FEATURES_MKV, demuxer, info, path, ts};
-use crate::worker::{Wake, spawn};
+use crate::worker::{OwnThreads, Wake, spawn};
 
 const VIDEO: Option<TrackId> = Some(TrackId(0));
 const AUDIO: Option<TrackId> = Some(TrackId(1));
@@ -1092,7 +1092,7 @@ fn a_blocked_read_ends_when_a_command_comes() {
             DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, tell)
         }
     };
-    let handle = spawn("demux", interrupt, build, |_| ()).unwrap();
+    let handle = spawn(&OwnThreads, "demux", interrupt, build, |_| ()).unwrap();
     let feed = |epoch| Feed {
         go: Go {
             epoch,

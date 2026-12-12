@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::mem;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use koma_audio::Position;
 use koma_core::MediaTime;
@@ -22,7 +23,9 @@ pub(crate) struct Shown {
     pub(crate) epoch: u32,
     /// The picture's Playable time.
     pub(crate) media: MediaTime,
-    /// Whether the last [`FrameQueue::take`] brought it.
+    /// How many were skipped since the film was opened.
+    pub(crate) skipped: u64,
+    /// Whether the last [`FrameQueue::take`] brought it, or took the last one away.
     pub(crate) fresh: bool,
     /// Whether the last [`FrameQueue::take`] found the queue in use. There may be a newer picture, so ask again soon, also while paused.
     pub(crate) busy: bool,
@@ -32,6 +35,8 @@ pub(crate) struct Shown {
 /// pictures travel by swapping, so no frame is made once enough are in use.
 pub(crate) struct FrameQueue {
     state: Mutex<State>,
+    /// The first epoch of the open film.
+    first: AtomicU32,
 }
 
 #[derive(Default)]
@@ -48,6 +53,7 @@ impl FrameQueue {
     pub(crate) fn new() -> Self {
         Self {
             state: Mutex::default(),
+            first: AtomicU32::new(0),
         }
     }
 
@@ -105,6 +111,11 @@ impl FrameQueue {
         state.waiting.iter().skip(1).map(|picture| picture.1).min()
     }
 
+    /// Takes the pictures of this epoch and those before it from the screen, because their film is closed.
+    pub(crate) fn forget(&self, epoch: u32) {
+        self.first.store(epoch + 1, Ordering::Relaxed);
+    }
+
     /// Drops all pictures that wait, because a due one comes and their times are wrong.
     pub(crate) fn clear(&self) {
         let mut state = lock(&self.state);
@@ -117,14 +128,21 @@ impl FrameQueue {
         lock(&self.state).waiting.len()
     }
 
-    /// Puts the picture for the time `clock` on the screen, if it is another one, and returns how many were skipped. Never waits: while the video
-    /// thread holds the lock, the picture stays.
-    pub(crate) fn take(&self, shown: &mut Shown, clock: Option<Position>) -> u64 {
+    /// Puts the picture for the time `clock` on the screen, if it is another one. Never waits: while the video thread holds the lock, the
+    /// picture stays.
+    pub(crate) fn take(&self, shown: &mut Shown, clock: Option<Position>) {
         shown.fresh = false;
+        let is_old = |epoch| epoch < self.first.load(Ordering::Relaxed);
+        if shown.frame.is_some() && is_old(shown.epoch) {
+            *shown = Shown {
+                fresh: true,
+                ..Shown::default()
+            };
+        }
         let state = try_lock(&self.state);
         shown.busy = state.is_none();
-        let Some(mut state) = state else {
-            return 0;
+        let Some(mut state) = state.filter(|state| !is_old(state.epoch)) else {
+            return;
         };
         let epoch = shown.frame.as_ref().map(|_| shown.epoch);
         let times = state.waiting.iter().map(|(_, media)| *media);
@@ -140,7 +158,7 @@ impl FrameQueue {
             shown.fresh = true;
             state.producer.notify();
         }
-        skipped as u64
+        shown.skipped += skipped as u64;
     }
 }
 
@@ -213,7 +231,9 @@ mod tests {
 
     /// Takes at the clock; the time on the screen, whether it is fresh, and the number skipped.
     fn take(queue: &FrameQueue, shown: &mut Shown, clock: Option<Position>) -> (i64, bool, u64) {
-        let skipped = queue.take(shown, clock);
+        let before = shown.skipped;
+        queue.take(shown, clock);
+        let skipped = shown.skipped.saturating_sub(before);
         (shown.media.as_millis(), shown.fresh, skipped)
     }
 
@@ -313,6 +333,31 @@ mod tests {
         // Pictures are large, so a restart keeps none.
         queue.restart(2);
         assert!(lock(&queue.state).spare.is_empty());
+    }
+
+    #[test]
+    fn the_picture_of_an_old_film_goes() {
+        let (queue, mut shown) = (FrameQueue::new(), Shown::default());
+        queue.restart(1);
+        push(&queue, &[0, 40, 80]);
+        take(&queue, &mut shown, Some(at(1, 0)));
+        assert_eq!(take(&queue, &mut shown, Some(at(1, 80))), (80, true, 1));
+        assert_eq!(shown.skipped, 1);
+        push(&queue, &[120, 160]);
+        // The next film begins with epoch 2, and the video thread does not know that yet.
+        queue.forget(1);
+        assert_eq!(take(&queue, &mut shown, Some(at(1, 160))), (0, true, 0));
+        assert!(shown.frame.is_none());
+        assert_eq!(shown.skipped, 0);
+        assert_eq!(take(&queue, &mut shown, Some(at(1, 160))), (0, false, 0));
+        queue.restart(2);
+        push(&queue, &[500]);
+        assert_eq!(take(&queue, &mut shown, None), (500, true, 0));
+        assert!(shown.frame.is_some());
+        // It stays when the same film goes on elsewhere.
+        queue.restart(3);
+        assert_eq!(take(&queue, &mut shown, None), (500, false, 0));
+        assert!(shown.frame.is_some());
     }
 
     #[test]
