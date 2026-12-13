@@ -15,16 +15,29 @@ pub const KNEE: f64 = 0.75;
 pub const SDR_PEAK_NITS: f64 = 203.0 / REFERENCE_WHITE;
 /// The source peak when a stream states neither `MaxCLL` nor a mastering display, in cd/m².
 const DEFAULT_PEAK_NITS: f64 = 1000.0;
+/// The lowest source peak accepted from stream metadata, in cd/m².
+const MIN_VALID_PEAK_NITS: f64 = 50.0;
+/// The highest source peak accepted from stream metadata, in cd/m² (SMPTE ST 2084 peak).
+const MAX_VALID_PEAK_NITS: f64 = 10_000.0;
+
+fn valid_peak(nits: f64) -> Option<f64> {
+    (MIN_VALID_PEAK_NITS..=MAX_VALID_PEAK_NITS)
+        .contains(&nits)
+        .then_some(nits)
+}
 
 /// The brightest light a film holds, in cd/m²: `MaxCLL`, else the mastering display's maximum, else 1000 cd/m² (step 5
-/// design, section 5.2).
+/// design, section 5.2). Values outside 50 to 10 000 cd/m² (inclusive), or non-finite values, are ignored and fall
+/// through to the next source.
 #[must_use]
 pub fn source_peak(hdr: &HdrMetadata) -> f64 {
-    match (hdr.content_light, hdr.mastering) {
-        (Some(light), _) => f64::from(light.max_cll),
-        (None, Some(display)) => f64::from(display.max_nits),
-        (None, None) => DEFAULT_PEAK_NITS,
-    }
+    hdr.content_light
+        .and_then(|light| valid_peak(f64::from(light.max_cll)))
+        .or_else(|| {
+            hdr.mastering
+                .and_then(|display| valid_peak(f64::from(display.max_nits)))
+        })
+        .unwrap_or(DEFAULT_PEAK_NITS)
 }
 
 /// The tone curve for one source peak.
@@ -45,16 +58,28 @@ pub struct Curve {
 
 impl Curve {
     /// The curve for a source whose brightest light is `source_peak_nits` cd/m².
+    ///
+    /// A source peak at or below [`SDR_PEAK_NITS`], or a non-finite peak, produces a non-compressing curve whose
+    /// [`Curve::apply`] only scales by `1 / SDR_PEAK_NITS`.
     #[must_use]
     pub fn new(source_peak_nits: f64) -> Self {
-        let pq_peak = pq_inverse(source_peak_nits);
-        let ks = pq_inverse(KNEE * SDR_PEAK_NITS) / pq_peak;
-        let em = pq_inverse(SDR_PEAK_NITS) / pq_peak;
-        Self {
-            pq_peak,
-            ks,
-            em,
-            slope: (1.0 - ks) / (em - ks),
+        if source_peak_nits.is_finite() && source_peak_nits > SDR_PEAK_NITS {
+            let pq_peak = pq_inverse(source_peak_nits);
+            let ks = pq_inverse(KNEE * SDR_PEAK_NITS) / pq_peak;
+            let em = pq_inverse(SDR_PEAK_NITS) / pq_peak;
+            Self {
+                pq_peak,
+                ks,
+                em,
+                slope: (1.0 - ks) / (em - ks),
+            }
+        } else {
+            Self {
+                pq_peak: 1.0,
+                ks: 1.0,
+                em: 1.0,
+                slope: 1.0,
+            }
         }
     }
 
@@ -62,13 +87,17 @@ impl Curve {
     #[must_use]
     pub fn apply(&self, rgb_nits: [f64; 3]) -> [f64; 3] {
         let brightest = rgb_nits[0].max(rgb_nits[1]).max(rgb_nits[2]);
-        let e = pq_inverse(brightest) / self.pq_peak();
-        let gain = if self.compresses() && e > self.ks() {
-            let above = e - self.ks();
-            let t = above / (1.0 - self.ks());
-            // ks + (em − ks)·s·t / (1 + (s − 1)·t), where (em − ks)·s·t = e − ks.
-            let shoulder = self.ks() + above / (1.0 + (self.slope() - 1.0) * t);
-            to_linear(Transfer::Pq, shoulder * self.pq_peak()) / brightest
+        let gain = if self.compresses() {
+            let e = pq_inverse(brightest) / self.pq_peak();
+            if e > self.ks() {
+                let above = e - self.ks();
+                let t = above / (1.0 - self.ks());
+                // ks + (em − ks)·s·t / (1 + (s − 1)·t), where (em − ks)·s·t = e − ks.
+                let shoulder = self.ks() + above / (1.0 + (self.slope() - 1.0) * t);
+                to_linear(Transfer::Pq, shoulder * self.pq_peak()) / brightest
+            } else {
+                1.0
+            }
         } else {
             1.0
         };
@@ -149,6 +178,66 @@ mod tests {
     }
 
     #[test]
+    fn source_peak_ignores_values_outside_the_valid_range() {
+        for invalid in [0_u16, 49, 10_001, 65_535] {
+            assert_near(
+                source_peak(&metadata(Some(invalid), Some(4000.0))),
+                4000.0,
+                0.0,
+                "invalid MaxCLL falls back to mastering",
+            );
+            assert_near(
+                source_peak(&metadata(Some(invalid), None)),
+                1000.0,
+                0.0,
+                "invalid MaxCLL falls back to default",
+            );
+        }
+        for invalid in [
+            0.0_f32,
+            0.5,
+            -10.0,
+            49.9,
+            10_001.0,
+            100_000.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            assert_near(
+                source_peak(&metadata(None, Some(invalid))),
+                1000.0,
+                0.0,
+                "invalid mastering falls back to default",
+            );
+        }
+        assert_near(
+            source_peak(&metadata(Some(50), None)),
+            50.0,
+            0.0,
+            "minimum valid MaxCLL",
+        );
+        assert_near(
+            source_peak(&metadata(Some(10_000), None)),
+            10_000.0,
+            0.0,
+            "maximum valid MaxCLL",
+        );
+        assert_near(
+            source_peak(&metadata(None, Some(50.0))),
+            50.0,
+            0.0,
+            "minimum valid mastering",
+        );
+        assert_near(
+            source_peak(&metadata(None, Some(10_000.0))),
+            10_000.0,
+            0.0,
+            "maximum valid mastering",
+        );
+    }
+
+    #[test]
     fn reference_white_of_a_1000_nit_film_lands_near_sdr_white() {
         let curve = Curve::new(1000.0);
         assert_near(white(203.0, &curve), 0.845, 0.01, "203 cd/m²");
@@ -201,13 +290,39 @@ mod tests {
 
     #[test]
     fn a_source_up_to_sdr_peak_is_only_scaled() {
-        for peak in [100.0, SDR_PEAK_NITS] {
+        for peak in [
+            100.0,
+            SDR_PEAK_NITS,
+            0.0,
+            -100.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
             let curve = Curve::new(peak);
-            for nits in [0.0, 50.0, 100.0, 200.0] {
+            assert!(!curve.compresses(), "peak {peak} must not compress");
+            assert_near(curve.pq_peak(), 1.0, 0.0, "pq_peak");
+            assert_near(curve.ks(), 1.0, 0.0, "ks");
+            assert_near(curve.em(), 1.0, 0.0, "em");
+            assert_near(curve.slope(), 1.0, 0.0, "slope");
+            for nits in [0.0, 50.0, 100.0, 200.0, 1000.0] {
                 let out = curve.apply([nits, nits / 2.0, nits]);
                 assert_near(out[0], nits / SDR_PEAK_NITS, 0.0, "red");
                 assert_near(out[1], nits / 2.0 / SDR_PEAK_NITS, 0.0, "green");
             }
         }
+    }
+
+    #[test]
+    fn curve_parameters_match_a_compressing_source() {
+        let curve = Curve::new(1000.0);
+        let pq_peak = pq_inverse(1000.0);
+        let ks = pq_inverse(KNEE * SDR_PEAK_NITS) / pq_peak;
+        let em = pq_inverse(SDR_PEAK_NITS) / pq_peak;
+        assert!(curve.compresses());
+        assert_near(curve.pq_peak(), pq_peak, 1e-12, "pq_peak");
+        assert_near(curve.ks(), ks, 1e-12, "ks");
+        assert_near(curve.em(), em, 1e-12, "em");
+        assert_near(curve.slope(), (1.0 - ks) / (em - ks), 1e-12, "slope");
     }
 }

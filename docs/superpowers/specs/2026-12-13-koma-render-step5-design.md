@@ -129,7 +129,7 @@ when the frame's size or format or the target's size changes; bind groups are re
    PQ inverse EOTF, the SDR peak at `203 / 0.9` cd/m², `e = pq(m) / pq(peak)`, `ks = pq(knee · SDR peak) / pq(peak)`
    and `em = pq(SDR peak) / pq(peak)`: below `ks`, `e` is unchanged; above it, with `t = (e − ks) / (1 − ks)` and
    `s = (1 − ks) / (em − ks)`, `e' = ks + (em − ks) · s·t / (1 + (s − 1)·t)`. It is monotonic, has slope 1 at the knee
-   and takes the source peak to exactly 1.0; `e'` goes back through the PQ EOTF, and every channel is scaled by the same
+   and takes the source peak to exactly 1.0; `e' · pq(peak)` goes back through the PQ EOTF, and every channel is scaled by the same
    factor, so hue is kept. A source peak at or below the SDR peak is only scaled. Starting values **[Call]**: reference
    white at 0.9 of SDR white, the knee at 0.75 (203 cd/m² then shows at 0.845 for a 1000 cd/m² source). The owner's
    check (5.7) tunes both; the values used are recorded here.

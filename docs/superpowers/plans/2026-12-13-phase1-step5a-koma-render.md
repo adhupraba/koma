@@ -161,12 +161,13 @@ above it a rational shoulder (BT.2390's Hermite spline overshoots with a knee th
 `t = (e − ks) / (1 − ks)` and `s = (1 − ks) / (em − ks)`: `ks + (em − ks) · s·t / (1 + (s − 1)·t)`, which is monotonic, has slope 1 at
 the knee and takes `e` = 1 to `em`; back through the PQ EOTF (of that value times `pq_inverse(peak)`) to cd/m², and every channel is scaled by
 `out_m / m`, then divided by `SDR_PEAK_NITS`.
-- [ ] Tests: PQ of 10 000 cd/m² is 1.0 and of 203 is 0.5806 (±1e-4, BT.2408); `to_linear(Pq, 0.5806)` ≈ 203; sRGB encode of 0.0031308 is
+- [x] Tests: PQ of 10 000 cd/m² is 1.0 and of 203 is 0.5806 (±1e-4, BT.2408); `to_linear(Pq, 0.5806)` ≈ 203; sRGB encode of 0.0031308 is
   0.04045 (±1e-6) at the joint; HLG of signal 0.75 on white gives 203 cd/m² (±1) at 1000 cd/m² (BT.2408); `source_peak`: `MaxCLL` 1000
-  wins over mastering 4000, mastering alone 4000, neither → 1000; `Curve::new(1000)` maps 203 cd/m² white to 0.845 (±0.01), keeps 0.5·knee
-  unchanged; `Curve::new(1000)` and `Curve::new(4000)` map their peak to 1.0 (±1e-6) and are monotonic over 0..=peak in 1 cd/m² steps;
+  wins over mastering 4000, mastering alone 4000, neither → 1000 (values outside 50 to 10 000 cd/m² fall through); `Curve::new(1000)`
+  maps 203 cd/m² white to 0.845 (±0.01), 300 → 0.930 and 600 → 0.983, keeps 0.5·knee unchanged; `Curve::new(4000)` maps 203 cd/m²
+  to 0.842; `Curve::new(1000)` and `Curve::new(4000)` map their peak to 1.0 (±1e-6) and are monotonic over 0..=peak in 1 cd/m² steps;
   the curve keeps hue (channel ratios) of a saturated highlight; `Curve::new(100)` is the plain scale.
-- [ ] Implement, gate, commit `feat(render): add transfer curves and the tone curve`.
+- [x] Implement, gate, commit `feat(render): add transfer curves and the tone curve`.
 
 ### Task 7: `layout` and `SourceFrame`
 **Files:** Create `src/layout.rs`, `src/frame.rs`.
