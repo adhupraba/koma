@@ -38,6 +38,7 @@ Open owner rows of the [verify register](verify-register.md):
 - V-75: record the Windows PC's display in the hardware matrix.
 - V-84: a Mac with only the Xcode command line tools lets bindgen find libclang.
 - Say whether the tone example (`cargo run -p koma-audio --example tone`), played on the laptop's speakers on 2026-12-12, came from the left before the right.
+- V-87: listen to speech and music on real speakers at 0.25× to 2× (`cargo run --release -p koma-player --example play -- <file> --speed 250`, up to `--speed 2000`), and run the same example once on battery power. Plan 4b's last two checks wait for this.
 - Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)):
   deferred by the owner on 2026-12-09 until they have access to the machines again. They come before ADR-0005 is
   accepted, before the Windows and macOS hardware-decode paths are built and before Windows and macOS multichannel
