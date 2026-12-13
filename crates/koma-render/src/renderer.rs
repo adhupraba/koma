@@ -5,9 +5,12 @@ use std::num::NonZeroU64;
 
 use crate::colour::{self, Transfer};
 use crate::frame::{RenderError, SourceFrame};
-use crate::textures::{ActiveFrame, PlaneFormat, SourceKey, SourceTextures, stride_bytes};
+use crate::textures::{
+    ActiveFrame, PlaneFormat, ScalePasses, SourceKey, SourceTextures, TargetKey, TargetTextures,
+    mapped_uniform, stride_bytes,
+};
 use crate::tonemap::{self, Curve};
-use crate::uniforms::{self, CONVERT_SIZE};
+use crate::uniforms::{self, CONVERT_SIZE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE};
 
 /// How the picture is scaled from its source size to the letterbox rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +43,13 @@ pub struct Renderer {
     convert_pipeline: wgpu::RenderPipeline,
     convert_layout: wgpu::BindGroupLayout,
     convert_uniforms: wgpu::Buffer,
+    scale_pipeline: wgpu::RenderPipeline,
+    scale_layout: wgpu::BindGroupLayout,
+    output_pipeline: wgpu::RenderPipeline,
+    output_layout: wgpu::BindGroupLayout,
+    output_uniforms: wgpu::Buffer,
     source: Option<SourceTextures>,
+    target: Option<TargetTextures>,
 }
 
 impl Renderer {
@@ -56,61 +65,63 @@ impl Renderer {
         let convert_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("koma convert layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: NonZeroU64::new(CONVERT_SIZE as u64),
-                    },
-                    count: None,
-                },
-                uint_texture_entry(1),
-                uint_texture_entry(2),
-                uint_texture_entry(3),
+                uniform_entry(0, CONVERT_SIZE),
+                texture_entry(1, wgpu::TextureSampleType::Uint),
+                texture_entry(2, wgpu::TextureSampleType::Uint),
+                texture_entry(3, wgpu::TextureSampleType::Uint),
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("koma convert pipeline layout"),
-            bind_group_layouts: &[Some(&convert_layout)],
-            immediate_size: 0,
+        let convert_pipeline = fullscreen_pipeline(
+            device,
+            "koma convert",
+            &convert_layout,
+            include_str!("shaders/convert.wgsl"),
+            wgpu::TextureFormat::Rgba16Float,
+        );
+
+        let scale_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("koma scale layout"),
+            entries: &[
+                uniform_entry(0, SCALE_SIZE),
+                texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+            ],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("koma convert shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/convert.wgsl").into()),
+        let scale_pipeline = fullscreen_pipeline(
+            device,
+            "koma scale",
+            &scale_layout,
+            include_str!("shaders/scale.wgsl"),
+            wgpu::TextureFormat::Rgba16Float,
+        );
+
+        let output_bytes = uniforms::output_uniforms(OutputEncoding::Srgb8);
+        let output_uniforms = mapped_uniform(device, "koma output uniforms", &output_bytes);
+        let output_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("koma output layout"),
+            entries: &[
+                uniform_entry(0, OUTPUT_SIZE),
+                texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+            ],
         });
-        let convert_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("koma convert pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let output_pipeline = fullscreen_pipeline(
+            device,
+            "koma output",
+            &output_layout,
+            include_str!("shaders/output.wgsl"),
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
 
         Self {
             convert_pipeline,
             convert_layout,
             convert_uniforms,
+            scale_pipeline,
+            scale_layout,
+            output_pipeline,
+            output_layout,
+            output_uniforms,
             source: None,
+            target: None,
         }
     }
 
@@ -177,6 +188,7 @@ impl Renderer {
         textures.active = Some(ActiveFrame {
             width: frame.width,
             height: frame.height,
+            sample_aspect: frame.sample_aspect,
         });
         Ok(())
     }
@@ -194,8 +206,8 @@ impl Renderer {
         target: &wgpu::Texture,
         output: Output,
     ) -> Result<(), RenderError> {
-        let _ = (device, output);
-        if target.format() != wgpu::TextureFormat::Rgba16Float {
+        let Encoding::Srgb8 = output.encoding;
+        if target.format() != wgpu::TextureFormat::Rgba8Unorm {
             return Err(RenderError::UnsupportedFormat);
         }
         let Some((source, frame)) = self
@@ -206,35 +218,70 @@ impl Renderer {
             clear_black(encoder, target);
             return Ok(());
         };
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("koma convert"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &source.converted_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.convert_pipeline);
-            pass.set_bind_group(0, &source.convert_bind_group, &[]);
-            pass.draw(0..3, 0..1);
+
+        run_fullscreen_pass(
+            encoder,
+            "koma convert",
+            &source.converted_view,
+            &self.convert_pipeline,
+            &source.convert_bind_group,
+        );
+
+        let target_key = TargetKey {
+            src_size: (frame.width, frame.height),
+            sample_aspect: frame.sample_aspect,
+            target_size: (target.width(), target.height()),
+            scaler: output.scaler,
+            source_generation: source.generation,
+        };
+        let target_tex = TargetTextures::ensure(
+            &mut self.target,
+            device,
+            &self.scale_layout,
+            &self.output_layout,
+            &self.output_uniforms,
+            &source.converted_view,
+            target_key,
+        );
+        match &target_tex.passes {
+            ScalePasses::Bilinear { bind_group } => {
+                run_fullscreen_pass(
+                    encoder,
+                    "koma scale bilinear",
+                    &target_tex.scaled_view,
+                    &self.scale_pipeline,
+                    bind_group,
+                );
+            }
+            ScalePasses::Bicubic {
+                intermediate_view,
+                horiz_bind_group,
+                vert_bind_group,
+            } => {
+                run_fullscreen_pass(
+                    encoder,
+                    "koma scale bicubic horiz",
+                    intermediate_view,
+                    &self.scale_pipeline,
+                    horiz_bind_group,
+                );
+                run_fullscreen_pass(
+                    encoder,
+                    "koma scale bicubic vert",
+                    &target_tex.scaled_view,
+                    &self.scale_pipeline,
+                    vert_bind_group,
+                );
+            }
         }
-        encoder.copy_texture_to_texture(
-            source.converted.as_image_copy(),
-            target.as_image_copy(),
-            wgpu::Extent3d {
-                width: frame.width,
-                height: frame.height,
-                depth_or_array_layers: 1,
-            },
+
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        run_fullscreen_pass(
+            encoder,
+            "koma output",
+            &target_view,
+            &self.output_pipeline,
+            &target_tex.output_bind_group,
         );
         Ok(())
     }
@@ -243,19 +290,108 @@ impl Renderer {
     pub(crate) fn converted_texture(&self) -> Option<&wgpu::Texture> {
         self.source.as_ref().map(|s| &s.converted)
     }
+
+    #[cfg(test)]
+    pub(crate) fn scaled_texture(&self) -> Option<&wgpu::Texture> {
+        self.target.as_ref().map(|t| &t.scaled)
+    }
 }
 
-fn uint_texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+fn uniform_entry(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: NonZeroU64::new(size as u64),
+        },
+        count: None,
+    }
+}
+
+fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Uint,
+            sample_type,
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         },
         count: None,
     }
+}
+
+fn fullscreen_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    bind_group_layout: &wgpu::BindGroupLayout,
+    wgsl: &str,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(bind_group_layout)],
+        immediate_size: 0,
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: target_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn run_fullscreen_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    target_view: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    bind_group: &wgpu::BindGroup,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target_view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[]);
+    pass.draw(0..3, 0..1);
 }
 
 fn clear_black(encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture) {
@@ -290,9 +426,9 @@ mod tests {
     use crate::colour::{self, Matrix};
     use crate::frame::Plane;
     use crate::testing::{
-        OwnedFrame, assert_pixel_near, device, format_params, linear_bt709_colour,
-        make_rgba16f_target, read_rgba16f, reference_convert_pixel, reference_linear,
-        render_linear_on, rgb_to_yuv_codes,
+        OwnedFrame, assert_image_near, assert_pixel_near, device, format_params,
+        linear_bt709_colour, make_rgba8_target, read_rgba8, reference, reference_convert_pixel,
+        reference_linear, render_linear_on, render_on, rgb_to_yuv_codes,
     };
 
     const LINEAR_TOL: f64 = 1.0 / 1023.0;
@@ -590,15 +726,15 @@ mod tests {
 
     fn assert_clear_and_errors(device: &wgpu::Device, queue: &wgpu::Queue) {
         let mut fresh = Renderer::new(device);
-        let target = make_rgba16f_target(device, 8, 8);
+        let target = make_rgba8_target(device, 8, 8);
         let output = Output {
             scaler: Scaler::Bilinear,
             encoding: Encoding::Srgb8,
         };
 
         draw_into(&mut fresh, device, queue, &target, output).unwrap();
-        for px in read_rgba16f(device, queue, &target) {
-            assert_pixel_near(px, [0.0, 0.0, 0.0, 1.0], 0.0, "before upload");
+        for px in read_rgba8(device, queue, &target) {
+            assert_eq!(px, [0, 0, 0, 255], "before upload must clear to black");
         }
 
         let colour = linear_bt709_colour(Matrix::Bt709, true);
@@ -609,11 +745,10 @@ mod tests {
         }
         fresh.upload(device, queue, &bright.as_source()).unwrap();
         draw_into(&mut fresh, device, queue, &target, output).unwrap();
-        assert_pixel_near(
-            read_rgba16f(device, queue, &target)[0],
-            [1.0, 1.0, 1.0, 1.0],
-            LINEAR_TOL,
-            "bright before Other",
+        let px0 = read_rgba8(device, queue, &target)[0];
+        assert!(
+            px0[0] >= 254 && px0[1] >= 254 && px0[2] >= 254 && px0[3] == 255,
+            "bright before Other: {px0:?}"
         );
 
         let other = SourceFrame {
@@ -633,17 +768,16 @@ mod tests {
             Err(RenderError::UnsupportedFormat)
         );
         draw_into(&mut fresh, device, queue, &target, output).unwrap();
-        for px in read_rgba16f(device, queue, &target) {
-            assert_pixel_near(px, [0.0, 0.0, 0.0, 1.0], 0.0, "after Other");
+        for px in read_rgba8(device, queue, &target) {
+            assert_eq!(px, [0, 0, 0, 255], "after Other must clear to black");
         }
 
         fresh.upload(device, queue, &bright.as_source()).unwrap();
         draw_into(&mut fresh, device, queue, &target, output).unwrap();
-        assert_pixel_near(
-            read_rgba16f(device, queue, &target)[0],
-            [1.0, 1.0, 1.0, 1.0],
-            LINEAR_TOL,
-            "recovered after Other",
+        let recovered = read_rgba8(device, queue, &target)[0];
+        assert!(
+            recovered[0] >= 254 && recovered[1] >= 254 && recovered[2] >= 254,
+            "recovered after Other: {recovered:?}"
         );
 
         let mut broken = bright.as_source();
@@ -653,8 +787,12 @@ mod tests {
             Err(RenderError::PlaneMismatch { plane: 1 })
         );
         draw_into(&mut fresh, device, queue, &target, output).unwrap();
-        for px in read_rgba16f(device, queue, &target) {
-            assert_pixel_near(px, [0.0, 0.0, 0.0, 1.0], 0.0, "after PlaneMismatch");
+        for px in read_rgba8(device, queue, &target) {
+            assert_eq!(
+                px,
+                [0, 0, 0, 255],
+                "after PlaneMismatch must clear to black"
+            );
         }
 
         let wrong_target = device.create_texture(&wgpu::TextureDescriptor {
@@ -667,8 +805,8 @@ mod tests {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
         assert_eq!(
@@ -861,5 +999,229 @@ mod tests {
         let mut renderer = Renderer::new(device);
         assert_transfer_ramps(&mut renderer);
         assert_gamut_soft_clip_and_dci_p3(&mut renderer);
+    }
+
+    fn make_zone_plate(width: u32, height: u32) -> OwnedFrame {
+        let colour = ColourDescription {
+            matrix: ColourMatrix::Bt709,
+            range: ColourRange::Full,
+            primaries: ColourPrimaries::Bt709,
+            transfer: ColourTransfer::Srgb,
+            chroma: ChromaLocation::Centre,
+        };
+        let mut frame = OwnedFrame::new(PixelFormat::Yuv444p10, width, height, colour, 0);
+        let cx = f64::from(width) * 0.5;
+        let cy = f64::from(height) * 0.5;
+        for y in 0..height {
+            for x in 0..width {
+                let dx = f64::from(x) - cx;
+                let dy = f64::from(y) - cy;
+                let r2 = dx * dx + dy * dy;
+                let red = 0.5 + 0.45 * (0.045 * r2).cos();
+                let green = 0.5 + 0.45 * (0.035 * r2 + 1.0).sin();
+                let blue = 0.5 + 0.45 * (0.025 * r2 + 2.0).cos();
+                let codes = rgb_to_yuv_codes([red, green, blue], Matrix::Bt709, true, 10);
+                for (plane, code) in codes.into_iter().enumerate() {
+                    frame.set_sample(plane, x, y, code);
+                }
+            }
+        }
+        frame
+    }
+
+    fn assert_zone_plate_scaling(renderer: &mut Renderer) {
+        let plate = make_zone_plate(64, 48);
+        let source = plate.as_source();
+        for &(tw, th, label) in &[(96_u32, 72_u32, "up-1.5x"), (38, 29, "down-0.6x")] {
+            let mut outputs = Vec::new();
+            for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
+                let out_cfg = Output {
+                    scaler,
+                    encoding: Encoding::Srgb8,
+                };
+                let gpu = render_on(renderer, &source, (tw, th), out_cfg);
+                let cpu = reference(&source, (tw, th), out_cfg);
+                assert_image_near(&gpu, &cpu, &format!("zone {label} {scaler:?}"));
+                outputs.push(gpu);
+            }
+            let diffs = outputs[0]
+                .iter()
+                .zip(&outputs[1])
+                .filter(|(a, b)| a[0].abs_diff(b[0]) >= 2)
+                .count();
+            assert!(diffs > 10, "zone {label}: bilinear and bicubic must differ");
+        }
+
+        for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
+            let out_cfg = Output {
+                scaler,
+                encoding: Encoding::Srgb8,
+            };
+            let gpu = render_on(renderer, &source, (1, 1), out_cfg);
+            let cpu = reference(&source, (1, 1), out_cfg);
+            assert_eq!(gpu.len(), 1);
+            assert_eq!(gpu[0][3], 255);
+            for c in 0..3 {
+                let err = gpu[0][c].abs_diff(cpu[0][c]);
+                assert!(err <= 1, "1x1 {scaler:?} ch {c}: err {err} > 1");
+            }
+        }
+    }
+
+    fn assert_letterbox_and_anamorphic(renderer: &mut Renderer) {
+        let colour = ColourDescription {
+            matrix: ColourMatrix::Bt709,
+            range: ColourRange::Full,
+            primaries: ColourPrimaries::Bt709,
+            transfer: ColourTransfer::Srgb,
+            chroma: ChromaLocation::Left,
+        };
+        let codes = rgb_to_yuv_codes([0.6, 0.4, 0.8], Matrix::Bt709, true, 8);
+        let mut hd = OwnedFrame::new(PixelFormat::Yuv420p, 1920, 1080, colour, 0);
+        for (plane, code) in codes.into_iter().enumerate() {
+            hd.fill_plane(plane, code);
+        }
+        let out_cfg = Output {
+            scaler: Scaler::Bicubic,
+            encoding: Encoding::Srgb8,
+        };
+        let pixels = render_on(renderer, &hd.as_source(), (2560, 1600), out_cfg);
+        for y in (0..80_usize).chain(1520..1600) {
+            let row = &pixels[y * 2560..(y + 1) * 2560];
+            assert!(
+                row.iter().all(|&p| p == [0, 0, 0, 255]),
+                "bar row {y} must be solid opaque black"
+            );
+        }
+        for y in [80_usize, 800, 1519] {
+            let p = pixels[y * 2560 + 1280];
+            assert!(p[0].abs_diff(153) <= 2 && p[1].abs_diff(102) <= 2 && p[2].abs_diff(204) <= 2);
+            assert_eq!(p[3], 255);
+        }
+
+        let mut anamorphic = OwnedFrame::new(PixelFormat::Yuv444p, 32, 32, colour, 0);
+        anamorphic.sample_aspect = (2, 1);
+        for (plane, code) in codes.into_iter().enumerate() {
+            anamorphic.fill_plane(plane, code);
+        }
+        let src = anamorphic.as_source();
+        let gpu = render_on(renderer, &src, (32, 32), out_cfg);
+        let cpu = reference(&src, (32, 32), out_cfg);
+        assert_image_near(&gpu, &cpu, "anamorphic 2:1");
+        assert_eq!(gpu[7 * 32 + 16], [0, 0, 0, 255]);
+        assert!(gpu[8 * 32 + 16][0] > 140);
+    }
+
+    fn assert_no_banding_on_ten_bit_ramp(renderer: &mut Renderer) {
+        // Linear 0..1 compresses into ~17 px per 8-bit code near white (fails <= 12 without dither);
+        // sRGB 0..1 checks the full curve uniformly.
+        for (transfer, label) in [
+            (ColourTransfer::Srgb, "srgb"),
+            (ColourTransfer::Linear, "linear"),
+        ] {
+            let colour = ColourDescription {
+                matrix: ColourMatrix::Bt709,
+                range: ColourRange::Full,
+                primaries: ColourPrimaries::Bt709,
+                transfer,
+                chroma: ChromaLocation::Centre,
+            };
+            let mut ramp = OwnedFrame::new(PixelFormat::Yuv444p10, 1920, 4, colour, 0);
+            for x in 0..1920_u32 {
+                let v = f64::from(x) / 1919.0;
+                let codes = rgb_to_yuv_codes([v, v, v], Matrix::Bt709, true, 10);
+                for y in 0..4 {
+                    for (plane, code) in codes.into_iter().enumerate() {
+                        ramp.set_sample(plane, x, y, code);
+                    }
+                }
+            }
+            let pixels = render_on(
+                renderer,
+                &ramp.as_source(),
+                (1920, 4),
+                Output {
+                    scaler: Scaler::Bilinear,
+                    encoding: Encoding::Srgb8,
+                },
+            );
+            for y in 0..4_usize {
+                let row = &pixels[y * 1920..(y + 1) * 1920];
+                let mut run = 1_usize;
+                let mut max_run = 1_usize;
+                for pair in row.windows(2) {
+                    if pair[0][0] == pair[1][0] {
+                        run += 1;
+                        max_run = max_run.max(run);
+                    } else {
+                        run = 1;
+                    }
+                }
+                assert!(
+                    max_run <= 12,
+                    "10-bit {label} ramp row {y} has a run of {max_run} (> 12)"
+                );
+            }
+        }
+    }
+
+    fn assert_target_pool_reuse(device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut renderer = Renderer::new(device);
+        let colour = linear_bt709_colour(Matrix::Bt709, true);
+        let white = rgb_to_yuv_codes([0.8, 0.8, 0.8], Matrix::Bt709, true, 8);
+        let mut f8 = OwnedFrame::new(PixelFormat::Yuv420p, 16, 16, colour, 0);
+        for (p, code) in white.into_iter().enumerate() {
+            f8.fill_plane(p, code);
+        }
+        renderer.upload(device, queue, &f8.as_source()).unwrap();
+
+        let target16 = make_rgba8_target(device, 16, 16);
+        let bilinear = Output {
+            scaler: Scaler::Bilinear,
+            encoding: Encoding::Srgb8,
+        };
+        let bicubic = Output {
+            scaler: Scaler::Bicubic,
+            encoding: Encoding::Srgb8,
+        };
+
+        draw_into(&mut renderer, device, queue, &target16, bilinear).unwrap();
+        let tex_first = renderer.scaled_texture().unwrap().clone();
+        draw_into(&mut renderer, device, queue, &target16, bilinear).unwrap();
+        assert_eq!(
+            renderer.scaled_texture().unwrap(),
+            &tex_first,
+            "unchanged target and scaler must reuse scaled texture"
+        );
+
+        draw_into(&mut renderer, device, queue, &target16, bicubic).unwrap();
+        let tex_bicubic = renderer.scaled_texture().unwrap().clone();
+        assert_ne!(&tex_bicubic, &tex_first);
+
+        let target32 = make_rgba8_target(device, 32, 32);
+        draw_into(&mut renderer, device, queue, &target32, bicubic).unwrap();
+        let tex_resized = renderer.scaled_texture().unwrap().clone();
+        assert_ne!(&tex_resized, &tex_bicubic);
+
+        let green10 = rgb_to_yuv_codes([0.1, 0.9, 0.1], Matrix::Bt709, true, 10);
+        let mut f10 = OwnedFrame::new(PixelFormat::Yuv420p10, 16, 16, colour, 0);
+        for (p, code) in green10.into_iter().enumerate() {
+            f10.fill_plane(p, code);
+        }
+        renderer.upload(device, queue, &f10.as_source()).unwrap();
+        draw_into(&mut renderer, device, queue, &target32, bicubic).unwrap();
+        assert_ne!(renderer.scaled_texture().unwrap(), &tex_resized);
+        let px = read_rgba8(device, queue, &target32)[16 * 32 + 16];
+        assert!(px[1] > px[0] + 100 && px[1] > px[2] + 100, "got {px:?}");
+    }
+
+    #[test]
+    fn scale_letterbox_dither_and_target_reuse() {
+        let (device, queue) = device();
+        let mut renderer = Renderer::new(device);
+        assert_zone_plate_scaling(&mut renderer);
+        assert_letterbox_and_anamorphic(&mut renderer);
+        assert_no_banding_on_ten_bit_ramp(&mut renderer);
+        assert_target_pool_reuse(device, queue);
     }
 }

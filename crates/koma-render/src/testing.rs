@@ -11,6 +11,7 @@ use koma_core::{ColourDescription, ColourMatrix, ColourRange, ColourTransfer, Pi
 
 use crate::colour::{self, Matrix, Resolved, Transfer};
 use crate::frame::{Plane, SourceFrame};
+use crate::layout;
 use crate::renderer::{Encoding, Output, Renderer, Scaler};
 use crate::tonemap::{self, Curve};
 use crate::transfer;
@@ -93,10 +94,10 @@ pub(crate) fn f16_to_f32(bits: u16) -> f32 {
     }
 }
 
-/// Creates an `Rgba16Float` target texture suitable for rendering and read-back.
-pub(crate) fn make_rgba16f_target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+/// Creates an `Rgba8Unorm` target texture suitable for rendering and read-back.
+pub(crate) fn make_rgba8_target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("test rgba16f target"),
+        label: Some("test rgba8 target"),
         size: wgpu::Extent3d {
             width,
             height,
@@ -105,28 +106,26 @@ pub(crate) fn make_rgba16f_target(device: &wgpu::Device, width: u32, height: u32
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba16Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
 }
 
-/// Copies an `Rgba16Float` texture back to CPU memory as row-major `[f32; 4]` pixels.
-pub(crate) fn read_rgba16f(
+fn read_texture_rows(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
-) -> Vec<[f32; 4]> {
+    bytes_per_pixel: u32,
+) -> (Vec<u8>, usize) {
     let width = texture.width();
     let height = texture.height();
-    let row_bytes = width * 8;
+    let row_bytes = width * bytes_per_pixel;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let padded_row = row_bytes.div_ceil(align) * align;
     let buffer_size = u64::from(padded_row) * u64::from(height);
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("test rgba16f readback"),
+        label: Some("test readback buffer"),
         size: buffer_size,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
@@ -165,33 +164,88 @@ pub(crate) fn read_rgba16f(
         .expect("map callback dropped")
         .expect("map_async failed");
 
-    let mapped = slice.get_mapped_range().expect("get_mapped_range failed");
-    let mut pixels = Vec::with_capacity((width * height) as usize);
-    for row in 0..height as usize {
-        let start = row * padded_row as usize;
-        for col in 0..width as usize {
+    let bytes = slice
+        .get_mapped_range()
+        .expect("get_mapped_range failed")
+        .to_vec();
+    staging.unmap();
+    (bytes, padded_row as usize)
+}
+
+/// Copies an `Rgba16Float` texture back to CPU memory as row-major `[f32; 4]` pixels.
+pub(crate) fn read_rgba16f(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Vec<[f32; 4]> {
+    let width = texture.width() as usize;
+    let height = texture.height() as usize;
+    let (bytes, padded_row) = read_texture_rows(device, queue, texture, 8);
+    let mut pixels = Vec::with_capacity(width * height);
+    for row in 0..height {
+        let start = row * padded_row;
+        for col in 0..width {
             let off = start + col * 8;
-            let pixel = [
-                f16_to_f32(u16::from_le_bytes([mapped[off], mapped[off + 1]])),
-                f16_to_f32(u16::from_le_bytes([mapped[off + 2], mapped[off + 3]])),
-                f16_to_f32(u16::from_le_bytes([mapped[off + 4], mapped[off + 5]])),
-                f16_to_f32(u16::from_le_bytes([mapped[off + 6], mapped[off + 7]])),
-            ];
-            pixels.push(pixel);
+            pixels.push([
+                f16_to_f32(u16::from_le_bytes([bytes[off], bytes[off + 1]])),
+                f16_to_f32(u16::from_le_bytes([bytes[off + 2], bytes[off + 3]])),
+                f16_to_f32(u16::from_le_bytes([bytes[off + 4], bytes[off + 5]])),
+                f16_to_f32(u16::from_le_bytes([bytes[off + 6], bytes[off + 7]])),
+            ]);
         }
     }
-    drop(mapped);
-    staging.unmap();
     pixels
 }
 
-/// Uploads `frame` to `renderer`, draws into a source-sized `Rgba16Float` target, and reads back linear RGBA.
+/// Copies an `Rgba8Unorm` texture back to CPU memory as row-major `[u8; 4]` pixels.
+pub(crate) fn read_rgba8(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Vec<[u8; 4]> {
+    let width = texture.width() as usize;
+    let height = texture.height() as usize;
+    let (bytes, padded_row) = read_texture_rows(device, queue, texture, 4);
+    let mut pixels = Vec::with_capacity(width * height);
+    for row in 0..height {
+        let start = row * padded_row;
+        for col in 0..width {
+            let off = start + col * 4;
+            pixels.push([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+        }
+    }
+    pixels
+}
+
+/// Uploads `frame` to `renderer`, draws into a `target_size` `Rgba8Unorm` target, and reads back 8-bit RGBA.
+pub(crate) fn render_on(
+    renderer: &mut Renderer,
+    frame: &SourceFrame<'_>,
+    target_size: (u32, u32),
+    output: Output,
+) -> Vec<[u8; 4]> {
+    let (device, queue) = device();
+    renderer
+        .upload(device, queue, frame)
+        .expect("test frame upload failed");
+    let target = make_rgba8_target(device, target_size.0, target_size.1);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("test full pipeline encoder"),
+    });
+    renderer
+        .draw(device, &mut encoder, &target, output)
+        .expect("test draw failed");
+    queue.submit([encoder.finish()]);
+    read_rgba8(device, queue, &target)
+}
+
+/// Uploads `frame` to `renderer`, runs the pipeline, and reads back the intermediate linear `Rgba16Float` texture.
 pub(crate) fn render_linear_on(renderer: &mut Renderer, frame: &SourceFrame<'_>) -> Vec<[f32; 4]> {
     let (device, queue) = device();
     renderer
         .upload(device, queue, frame)
         .expect("test frame upload failed");
-    let target = make_rgba16f_target(device, frame.width, frame.height);
+    let target = make_rgba8_target(device, 1, 1);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("test convert encoder"),
     });
@@ -207,7 +261,10 @@ pub(crate) fn render_linear_on(renderer: &mut Renderer, frame: &SourceFrame<'_>)
         )
         .expect("test draw failed");
     queue.submit([encoder.finish()]);
-    read_rgba16f(device, queue, &target)
+    let converted = renderer
+        .converted_texture()
+        .expect("converted texture exists after upload");
+    read_rgba16f(device, queue, converted)
 }
 
 /// Bit depth and chroma subsampling shifts `(shift_x, shift_y)` for a supported planar YUV format.
@@ -334,6 +391,173 @@ pub(crate) fn reference_linear(frame: &SourceFrame<'_>) -> Vec<[f64; 4]> {
     out
 }
 
+fn fract(v: f64) -> f64 {
+    v - v.floor()
+}
+
+/// Interleaved gradient noise in `[0, 1)` for pixel `(x, y)` (step 5 design, section 5.3).
+pub(crate) fn ign(x: u32, y: u32) -> f64 {
+    fract(52.982_918_9 * fract(0.067_110_56 * f64::from(x) + 0.005_837_15 * f64::from(y)))
+}
+
+fn catmull_rom(t: f64) -> [f64; 4] {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    [
+        0.5 * (-t + 2.0 * t2 - t3),
+        0.5 * (2.0 - 5.0 * t2 + 3.0 * t3),
+        0.5 * (t + 4.0 * t2 - 3.0 * t3),
+        0.5 * (-t2 + t3),
+    ]
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to [0, 255]
+fn f64_to_u8(v: f64) -> u8 {
+    v as u8
+}
+
+#[allow(clippy::cast_possible_truncation)] // clamped index fits in i64
+fn floor_i64(v: f64) -> i64 {
+    v.floor() as i64
+}
+
+#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)] // clamped to 0..len
+fn clamp_idx(i: i64, len: u32) -> usize {
+    i.clamp(0, i64::from(len - 1)) as usize
+}
+
+/// Computes the full `f64` reference 8-bit sRGB output (convert → scale + letterbox → sRGB encode + IGN dither).
+pub(crate) fn reference(
+    frame: &SourceFrame<'_>,
+    target_size: (u32, u32),
+    output: Output,
+) -> Vec<[u8; 4]> {
+    let linear = reference_linear(frame);
+    let src_w = frame.width;
+    let src_h = frame.height;
+    let rect = layout::letterbox((src_w, src_h), frame.sample_aspect, target_size)
+        .expect("non-empty frame and target");
+    let (tw, th) = target_size;
+
+    let scaled: Vec<[f64; 3]> = match output.scaler {
+        Scaler::Bilinear => {
+            let mut out = vec![[0.0; 3]; (tw * th) as usize];
+            for ly in 0..rect.height {
+                let v = ((f64::from(ly) + 0.5) * f64::from(src_h) / f64::from(rect.height) - 0.5)
+                    .clamp(0.0, f64::from(src_h - 1));
+                let y0 = f64_to_u32(v.floor());
+                let y1 = (y0 + 1).min(src_h - 1);
+                let fy = v - f64::from(y0);
+                for lx in 0..rect.width {
+                    let u = ((f64::from(lx) + 0.5) * f64::from(src_w) / f64::from(rect.width)
+                        - 0.5)
+                        .clamp(0.0, f64::from(src_w - 1));
+                    let x0 = f64_to_u32(u.floor());
+                    let x1 = (x0 + 1).min(src_w - 1);
+                    let fx = u - f64::from(x0);
+                    let p00 = linear[(y0 * src_w + x0) as usize];
+                    let p10 = linear[(y0 * src_w + x1) as usize];
+                    let p01 = linear[(y1 * src_w + x0) as usize];
+                    let p11 = linear[(y1 * src_w + x1) as usize];
+                    let rgb = std::array::from_fn(|c| {
+                        let top = p00[c] + (p10[c] - p00[c]) * fx;
+                        let bot = p01[c] + (p11[c] - p01[c]) * fx;
+                        top + (bot - top) * fy
+                    });
+                    out[((rect.y + ly) * tw + (rect.x + lx)) as usize] = rgb;
+                }
+            }
+            out
+        }
+        Scaler::Bicubic => {
+            // Pass 1: horizontal Catmull-Rom into (rect.width, src_h).
+            let mut horiz = vec![[0.0; 3]; (rect.width * src_h) as usize];
+            for y in 0..src_h {
+                for lx in 0..rect.width {
+                    let u = (f64::from(lx) + 0.5) * f64::from(src_w) / f64::from(rect.width) - 0.5;
+                    let base = floor_i64(u);
+                    let w = catmull_rom(u - u.floor());
+                    let mut acc = [0.0; 3];
+                    for (tap, weight) in (-1_i64..=2).zip(w) {
+                        let sx = clamp_idx(base + tap, src_w);
+                        let px = linear[y as usize * src_w as usize + sx];
+                        for c in 0..3 {
+                            acc[c] += weight * px[c];
+                        }
+                    }
+                    horiz[(y * rect.width + lx) as usize] = acc;
+                }
+            }
+            // Pass 2: vertical Catmull-Rom into target_size inside `rect`.
+            let mut out = vec![[0.0; 3]; (tw * th) as usize];
+            for ly in 0..rect.height {
+                let v = (f64::from(ly) + 0.5) * f64::from(src_h) / f64::from(rect.height) - 0.5;
+                let base = floor_i64(v);
+                let w = catmull_rom(v - v.floor());
+                for lx in 0..rect.width {
+                    let mut acc = [0.0; 3];
+                    for (tap, weight) in (-1_i64..=2).zip(w) {
+                        let sy = clamp_idx(base + tap, src_h);
+                        let px = horiz[sy * rect.width as usize + lx as usize];
+                        for c in 0..3 {
+                            acc[c] += weight * px[c];
+                        }
+                    }
+                    out[((rect.y + ly) * tw + (rect.x + lx)) as usize] = acc;
+                }
+            }
+            out
+        }
+    };
+
+    let Encoding::Srgb8 = output.encoding;
+    let mut out = Vec::with_capacity((tw * th) as usize);
+    for y in 0..th {
+        for x in 0..tw {
+            let linear_px = scaled[(y * tw + x) as usize];
+            let dither = (ign(x, y) - 0.5) / 255.0;
+            let r = f64_to_u8(
+                ((transfer::srgb_encode(linear_px[0]) + dither).clamp(0.0, 1.0) * 255.0).round(),
+            );
+            let g = f64_to_u8(
+                ((transfer::srgb_encode(linear_px[1]) + dither).clamp(0.0, 1.0) * 255.0).round(),
+            );
+            let b = f64_to_u8(
+                ((transfer::srgb_encode(linear_px[2]) + dither).clamp(0.0, 1.0) * 255.0).round(),
+            );
+            out.push([r, g, b, 255]);
+        }
+    }
+    out
+}
+
+/// Verifies an 8-bit rendered image against the reference (max error <= 1 code value, mean <= 0.25).
+pub(crate) fn assert_image_near(actual: &[[u8; 4]], expected: &[[u8; 4]], label: &str) {
+    assert_eq!(actual.len(), expected.len(), "{label}: length mismatch");
+    let mut sum_err = 0_u64;
+    let mut max_err = 0_u8;
+    for (idx, (&gpu, &cpu)) in actual.iter().zip(expected).enumerate() {
+        assert_eq!(gpu[3], cpu[3], "{label} px {idx}: alpha mismatch");
+        for c in 0..3 {
+            let err = gpu[c].abs_diff(cpu[c]);
+            max_err = max_err.max(err);
+            sum_err += u64::from(err);
+            let g = gpu[c];
+            let e = cpu[c];
+            assert!(
+                err <= 1,
+                "{label} px {idx} ch {c}: gpu {g} vs ref {e} (err {err} > 1)"
+            );
+        }
+    }
+    #[allow(clippy::cast_precision_loss)] // pixel count is well within f64 exact integer range
+    let mean = sum_err as f64 / (actual.len() * 3) as f64;
+    assert!(
+        mean <= 0.25,
+        "{label}: mean channel error {mean:.4} > 0.25 (max {max_err})"
+    );
+}
+
 /// Encodes an `[r, g, b]` triple in `[0, 1]` into `(Y, Cb, Cr)` integer codes for `(matrix, full_range, bits)`.
 pub(crate) fn rgb_to_yuv_codes(
     rgb: [f64; 3],
@@ -369,6 +593,7 @@ pub(crate) struct OwnedFrame {
     pub(crate) height: u32,
     pub(crate) buffers: [Vec<u8>; 3],
     pub(crate) strides: [usize; 3],
+    pub(crate) sample_aspect: (u32, u32),
     pub(crate) colour: ColourDescription,
     pub(crate) hdr: koma_core::HdrMetadata,
 }
@@ -397,6 +622,7 @@ impl OwnedFrame {
             height,
             buffers,
             strides,
+            sample_aspect: (1, 1),
             colour,
             hdr: koma_core::HdrMetadata::default(),
         }
@@ -455,7 +681,7 @@ impl OwnedFrame {
                     stride: self.strides[2],
                 },
             ],
-            sample_aspect: (1, 1),
+            sample_aspect: self.sample_aspect,
             colour: self.colour,
             hdr: self.hdr,
         }

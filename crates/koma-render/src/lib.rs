@@ -13,7 +13,6 @@ mod testing;
 mod textures;
 pub mod tonemap;
 pub mod transfer;
-#[allow(dead_code)] // Task 9–11 GPU passes (PR 5a-3) are the first non-test callers.
 pub(crate) mod uniforms;
 
 pub use renderer::{Encoding, Output, Renderer, Scaler};

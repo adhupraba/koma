@@ -244,10 +244,10 @@ siting offset, clamped at the edges. The pass writes linear BT.709 into an `Rgba
 Scale samples with `textureLoad` (no hardware filtering, so the reference matches): bilinear, or Catmull-Rom in two separable passes
 through one more `Rgba16Float` texture; pixel centres at `+0.5`; clamp to the edge; outside the letterbox rectangle 0. Output encodes
 with `srgb_encode` and adds `(ign(x, y) − 0.5) / 255` before rounding, `ign = fract(52.9829189 · fract(0.06711056·x + 0.00583715·y))`.
-- [ ] Tests (8-bit output, at most 1 code value per channel and mean error at most 0.25 against `reference`): a zone plate scaled up
+- [x] Tests (8-bit output, at most 1 code value per channel and mean error at most 0.25 against `reference`): a zone plate scaled up
   1.5× and down 0.6× with each scaler; 1920 × 1080 into 2560 × 1600 with black bars at rows 0..80 and 1520..1600; a 1 × 1 target; a
   10-bit grey ramp across 1920 columns has no run of more than 12 equal output values (no banding); `draw` before any `upload` is all black.
-- [ ] Implement, gate, commit `feat(render): scale, letterbox and encode the picture`.
+- [x] Implement, gate, commit `feat(render): scale, letterbox and encode the picture`.
 
 ### Task 12: measure the upload, and move it if needed
 **Files:** Create `crates/koma-render/examples/measure.rs` (timestamp queries per pass, `upload` wall time, 4K 10-bit 4:2:0 synthetic
