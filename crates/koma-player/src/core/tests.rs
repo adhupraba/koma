@@ -1447,6 +1447,7 @@ fn reports() -> impl Strategy<Value = Report> {
         Level::Arrived,
         Level::Ready,
         Level::Ready,
+        Level::Absent,
         Level::Starved,
         Level::Ended,
         Level::Broken(DAMAGED),
@@ -1764,4 +1765,36 @@ fn sound_that_nobody_reads_ends_at_the_claimed_length() {
     assert_eq!(rig.core.deadline(), Some(rig.at + 10 * MS));
     rig.later(10);
     assert_eq!(rig.state(), Ended);
+}
+
+#[test]
+fn playback_begins_without_a_picture_when_none_comes() {
+    // The demux thread has read far ahead and found none.
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    rig.answer(Ok(()));
+    rig.level(Lane::Audio, Level::Ready);
+    assert_eq!(rig.state(), Opening);
+    rig.level(Lane::Video, Level::Absent);
+    assert_eq!(rig.state(), Playing);
+}
+
+#[test]
+fn playback_goes_on_when_the_last_picture_is_over_and_none_comes() {
+    let mut rig = Rig::open(&[VIDEO, AUDIO]);
+    rig.answer(Ok(()));
+    rig.level(Lane::Video, Level::Arrived);
+    rig.level(Lane::Video, Level::Ready);
+    rig.level(Lane::Audio, Level::Ready);
+    assert_eq!(rig.state(), Playing);
+    // The demux thread has read far ahead before the last picture is over.
+    rig.level(Lane::Video, Level::Absent);
+    rig.level(Lane::Video, Level::Starved);
+    assert_eq!(rig.state(), Playing);
+    // Once there are pictures again, playback waits for them.
+    rig.level(Lane::Video, Level::Ready);
+    rig.level(Lane::Video, Level::Starved);
+    assert_eq!(rig.state(), Buffering);
+    // In the other order too.
+    rig.level(Lane::Video, Level::Absent);
+    assert_eq!(rig.state(), Playing);
 }

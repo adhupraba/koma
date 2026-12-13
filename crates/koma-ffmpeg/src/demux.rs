@@ -20,6 +20,19 @@ pub(crate) fn end_or_error(code: c_int, stored: Option<SourceError>) -> Result<b
     }
 }
 
+/// FFmpeg's "try again" code, `AVERROR(EAGAIN)`.
+const AGAIN: c_int = sys::AVERROR(sys::EAGAIN);
+
+/// How often FFmpeg may ask for another call without giving a packet. Each call goes 64 KiB further, so a file would
+/// need a hole of 4 GiB to get here; the limit is there so that FFmpeg cannot hold the thread for good.
+pub(crate) const TRIES: u32 = 1 << 16;
+
+/// Whether `av_read_frame` asks with `code` to be called again. The MPEG-TS demuxer does so when it finds no packet in
+/// 64 KiB, as in a damaged stretch (`mpegts_resync` in `libavformat/mpegts.c`, FFmpeg 9.1, read 2026-12-13).
+pub(crate) fn asks_again(code: c_int) -> bool {
+    code == AGAIN
+}
+
 /// `target` in FFmpeg's `AV_TIME_BASE` (microseconds), rounded down, so a seek never aims past the target.
 pub(crate) fn seek_micros(target: MediaTime) -> i64 {
     target.as_nanos().div_euclid(1000)
@@ -65,6 +78,14 @@ mod tests {
             end_or_error(sys::AVERROR(sys::EIO), None),
             Err(FfmpegError::Ffmpeg { code: -5 })
         );
+    }
+
+    #[test]
+    fn only_try_again_asks_for_another_call() {
+        assert!(asks_again(sys::AVERROR(sys::EAGAIN)));
+        for code in [0, sys::AVERROR_EOF, sys::AVERROR(sys::EIO)] {
+            assert!(!asks_again(code), "{code}");
+        }
     }
 
     #[test]

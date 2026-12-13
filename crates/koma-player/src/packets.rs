@@ -70,6 +70,8 @@ struct State<D> {
     bytes: usize,
     /// The time of the last packet pushed.
     last: MediaTime,
+    /// Nobody takes anything any longer.
+    closed: bool,
 }
 
 enum Entry<D> {
@@ -86,6 +88,7 @@ impl<D> PacketQueue<D> {
             packets: 0,
             bytes: 0,
             last: MediaTime::ZERO,
+            closed: false,
         };
         Self {
             state: Mutex::new(state),
@@ -94,12 +97,16 @@ impl<D> PacketQueue<D> {
         }
     }
 
-    /// Takes the packet and leaves an empty one. `time` is its Playable time, or the last one known.
+    /// Takes the packet and leaves an empty one. `time` is its Playable time, or the last one known. After [`close`](Self::close) it stays with the
+    /// caller.
     ///
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when no packet can be made.
     pub(crate) fn push(&self, packet: &mut Packet, time: MediaTime) -> Result<(), FfmpegError> {
         let mut state = lock(&self.state);
+        if state.closed {
+            return Ok(());
+        }
         let spare = state.spare.pop().map_or_else(Packet::new, Ok);
         spare.map(|spare| {
             let packet = mem::replace(packet, spare);
@@ -114,7 +121,11 @@ impl<D> PacketQueue<D> {
 
     /// Adds anything but a packet.
     pub(crate) fn push_item(&self, item: Item<D>) {
-        lock(&self.state).waiting.push_back(Entry::Item(item));
+        let mut state = lock(&self.state);
+        if !state.closed {
+            state.waiting.push_back(Entry::Item(item));
+        }
+        drop(state);
         self.consumer.notify();
     }
 
@@ -138,8 +149,18 @@ impl<D> PacketQueue<D> {
         Some(item)
     }
 
-    /// How much waits.
-    pub(crate) fn load(&self) -> Load {
+    /// Nobody takes anything any longer, because the track is broken.
+    pub(crate) fn close(&self) {
+        let mut state = lock(&self.state);
+        state.closed = true;
+        let waiting = mem::take(&mut state.waiting);
+        drop(state);
+        drop(waiting);
+        self.producer.notify();
+    }
+
+    /// How much waits; `None` when nobody takes it any longer.
+    pub(crate) fn load(&self) -> Option<Load> {
         let state = lock(&self.state);
         let first = state.waiting.iter().find_map(|entry| match entry {
             Entry::Packet(_, time) => Some(*time),
@@ -148,11 +169,12 @@ impl<D> PacketQueue<D> {
         let length = first.map_or(0, |first| {
             state.last.as_nanos().saturating_sub(first.as_nanos())
         });
-        Load {
+        let load = Load {
             packets: state.packets,
             bytes: state.bytes,
             length: Duration::from_nanos(u64::try_from(length).unwrap_or(0)),
-        }
+        };
+        Some(load).filter(|_| !state.closed)
     }
 }
 
@@ -237,7 +259,7 @@ mod tests {
                 bytes: packets.iter().map(|size| size + 512).sum(),
                 length: Duration::from_millis(millis),
             };
-            assert_eq!(queue.load(), load);
+            assert_eq!(queue.load(), Some(load));
         };
         expect(&[], 0);
         queue.push_item(part("no load"));
@@ -257,6 +279,23 @@ mod tests {
         expect(&sizes[1..], 200);
         while queue.pop(&mut packet).is_some() {}
         expect(&[], 0);
+    }
+
+    #[test]
+    fn a_closed_queue_takes_nothing() {
+        let mut file = demuxer(H264_AAC_MP4);
+        let queue = PacketQueue::new(wakes_me(), Wake::default());
+        queue.push_item(part("first"));
+        feed(&queue, &mut file, 0);
+        queue.close();
+        assert!(was_woken());
+        assert_eq!(queue.load(), None);
+        let mut packet = Packet::new().unwrap();
+        assert!(file.read_packet(&mut packet).unwrap());
+        queue.push(&mut packet, ms(0)).unwrap();
+        assert!(!packet.data().is_empty());
+        queue.push_item(part("second"));
+        assert!(queue.pop(&mut packet).is_none());
     }
 
     #[test]

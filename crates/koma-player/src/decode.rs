@@ -1,0 +1,234 @@
+//! What the two decoder threads have in common: the way from the packet queue through the decoder of each part.
+
+#[cfg(test)]
+mod tests;
+
+use std::mem;
+use std::sync::Arc;
+
+use koma_core::{MediaTime, PlaybackError};
+use koma_ffmpeg::{
+    AudioDecoder, AudioFrame, FfmpegError, Packet, ReceiveOutcome, SendOutcome, VideoDecoder,
+    VideoFrame,
+};
+
+use crate::packets::{Item, PacketQueue, Part};
+
+/// After so many failures without a frame between them, and after so long a stretch of the file, the track counts as broken.
+const FAILURES: u32 = 50;
+const STRETCH: i64 = 30_000_000_000;
+
+/// A decoder of `koma-ffmpeg`.
+pub(crate) trait Decoder {
+    type Frame;
+
+    fn send_packet(&mut self, packet: &Packet) -> Result<SendOutcome, FfmpegError>;
+    fn send_end_of_stream(&mut self) -> Result<(), FfmpegError>;
+    fn receive_frame(&mut self, frame: &mut Self::Frame) -> Result<ReceiveOutcome, FfmpegError>;
+}
+
+impl Decoder for VideoDecoder {
+    type Frame = VideoFrame;
+
+    fn send_packet(&mut self, packet: &Packet) -> Result<SendOutcome, FfmpegError> {
+        self.send_packet(packet)
+    }
+
+    fn send_end_of_stream(&mut self) -> Result<(), FfmpegError> {
+        self.send_end_of_stream()
+    }
+
+    fn receive_frame(&mut self, frame: &mut VideoFrame) -> Result<ReceiveOutcome, FfmpegError> {
+        self.receive_frame(frame)
+    }
+}
+
+impl Decoder for AudioDecoder {
+    type Frame = AudioFrame;
+
+    fn send_packet(&mut self, packet: &Packet) -> Result<SendOutcome, FfmpegError> {
+        self.send_packet(packet)
+    }
+
+    fn send_end_of_stream(&mut self) -> Result<(), FfmpegError> {
+        self.send_end_of_stream()
+    }
+
+    fn receive_frame(&mut self, frame: &mut AudioFrame) -> Result<ReceiveOutcome, FfmpegError> {
+        self.receive_frame(frame)
+    }
+}
+
+/// What [`Decoding::next`] came to. Times are Playable time.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Decoded {
+    /// A frame of this part.
+    Frame(Place),
+    /// The file has no sound up to this time.
+    Quiet(MediaTime),
+    /// Everything is decoded. The data of all streams ends at this time.
+    End(MediaTime),
+    /// There is more to do.
+    Nothing,
+    /// There is no packet.
+    Dry,
+    /// The track cannot be played, and nobody fills its queue any longer.
+    Broken(PlaybackError),
+}
+
+/// Where the frames of a part belong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    shift: i64,
+    /// Playable time.
+    pub(crate) start: MediaTime,
+    /// Playable time; `None` for the end of the data.
+    pub(crate) end: Option<MediaTime>,
+}
+
+impl Place {
+    /// The Playable time of a time in the file.
+    pub(crate) fn time(&self, time: MediaTime) -> MediaTime {
+        plus(time, self.shift)
+    }
+}
+
+/// `time` and so many nanoseconds.
+pub(crate) fn plus(time: MediaTime, nanos: i64) -> MediaTime {
+    MediaTime::from_nanos(time.as_nanos().saturating_add(nanos))
+}
+
+/// The decoding of one epoch.
+pub(crate) struct Decoding<D: Decoder> {
+    queue: Arc<PacketQueue<D>>,
+    packet: Packet,
+    part: Option<Box<Part<D>>>,
+    /// What follows once the decoder has given its last frames.
+    then: Then<D>,
+    /// How many failures there were since the last frame.
+    failures: u32,
+    /// The time of the first of them in the file.
+    since: Option<MediaTime>,
+}
+
+enum Then<D> {
+    Part(Box<Part<D>>),
+    End(MediaTime),
+}
+
+impl<D: Decoder> Decoding<D> {
+    /// # Errors
+    /// [`FfmpegError::OutOfMemory`] when no packet can be made.
+    pub(crate) fn new(queue: Arc<PacketQueue<D>>) -> Result<Self, FfmpegError> {
+        Packet::new().map(|packet| Self {
+            queue,
+            packet,
+            part: None,
+            then: Then::End(MediaTime::ZERO),
+            failures: 0,
+            since: None,
+        })
+    }
+
+    /// Takes the next frame from the decoder into `frame`, or gives it a packet.
+    pub(crate) fn next(&mut self, frame: &mut D::Frame) -> Decoded {
+        let Some(part) = &mut self.part else {
+            return self.feed();
+        };
+        match part.decoder.receive_frame(frame) {
+            Ok(ReceiveOutcome::Frame) => {
+                (self.failures, self.since) = (0, None);
+                Decoded::Frame(Place {
+                    shift: part.shift,
+                    start: part.start,
+                    end: part.end,
+                })
+            }
+            Ok(ReceiveOutcome::NeedsInput) => self.feed(),
+            Ok(ReceiveOutcome::EndOfStream) => self.follow(),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    fn feed(&mut self) -> Decoded {
+        let Some(item) = self.queue.pop(&mut self.packet) else {
+            return Decoded::Dry;
+        };
+        match item {
+            Item::Packet => self.send(),
+            Item::Quiet { until } => Decoded::Quiet(until),
+            Item::Part(part) => self.finish(Then::Part(part)),
+            Item::End { until } => self.finish(Then::End(until)),
+        }
+    }
+
+    /// Gives the decoder the packet. It takes it, because it has just asked for one.
+    fn send(&mut self) -> Decoded {
+        // An empty packet would end the stream.
+        let part = self
+            .part
+            .as_mut()
+            .filter(|_| !self.packet.data().is_empty());
+        let sent = part.map(|part| part.decoder.send_packet(&self.packet));
+        match sent {
+            Some(Err(error)) => self.fail(error),
+            _ => Decoded::Nothing,
+        }
+    }
+
+    /// Lets the decoder give its last frames before `then`.
+    fn finish(&mut self, then: Then<D>) -> Decoded {
+        self.then = then;
+        let part = self.part.as_mut();
+        if part.is_some_and(|part| part.decoder.send_end_of_stream().is_ok()) {
+            Decoded::Nothing
+        } else {
+            self.follow()
+        }
+    }
+
+    fn follow(&mut self) -> Decoded {
+        match mem::replace(&mut self.then, Then::End(MediaTime::ZERO)) {
+            Then::Part(part) => {
+                self.part = Some(part);
+                (self.failures, self.since) = (0, None);
+                Decoded::Nothing
+            }
+            Then::End(until) => {
+                self.part = None;
+                Decoded::End(until)
+            }
+        }
+    }
+
+    fn fail(&mut self, error: FfmpegError) -> Decoded {
+        self.failures += 1;
+        let at = self.packet.dts().or(self.packet.pts());
+        self.since = self.since.or(at);
+        let stretch = at.zip(self.since).map_or(0, |(at, since)| {
+            at.as_nanos().saturating_sub(since.as_nanos())
+        });
+        // A decoder that fails while it gives its last frames is ended by FFmpeg itself (`nb_draining_errors` in `libavcodec/decode.c`).
+        if self.failures < FAILURES || stretch < STRETCH {
+            return Decoded::Nothing;
+        }
+        self.close();
+        Decoded::Broken(playback_error(error))
+    }
+
+    /// Gives the track up, so that the demux thread need not wait for its queue.
+    pub(crate) fn close(&self) {
+        self.queue.close();
+    }
+}
+
+/// What the viewer gets to know of an error.
+pub(crate) fn playback_error(error: FfmpegError) -> PlaybackError {
+    match error {
+        FfmpegError::Source(error) => PlaybackError::Source(error),
+        FfmpegError::InvalidData => PlaybackError::InvalidData,
+        FfmpegError::UnsupportedCodec => PlaybackError::UnsupportedCodec,
+        FfmpegError::TooManyStreams | FfmpegError::TooManyChapters => PlaybackError::LimitExceeded,
+        _ => PlaybackError::Failed,
+    }
+}

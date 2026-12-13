@@ -16,6 +16,8 @@ pub(crate) enum Level {
     Arrived,
     /// There is enough to play.
     Ready,
+    /// The file has no pictures for long, so playback does not wait for one.
+    Absent,
     /// Nothing is left, and more should come.
     Starved,
     /// Everything is decoded.
@@ -30,6 +32,8 @@ enum State {
     Off,
     Waiting,
     Ready,
+    /// The file has nothing for this lane for long, and playback goes on without it.
+    Absent,
     Ended,
 }
 
@@ -38,7 +42,7 @@ enum State {
 pub(super) struct Lanes {
     video: State,
     audio: State,
-    /// The first picture is there.
+    /// The first picture is there, or none comes for long.
     picture: bool,
 }
 
@@ -65,6 +69,12 @@ impl Lanes {
         match level {
             Level::Arrived => self.picture = true,
             Level::Ready => *state = State::Ready,
+            Level::Absent => {
+                *state = State::Absent;
+                self.picture = true;
+            }
+            // That was to be expected.
+            Level::Starved if *state == State::Absent => {}
             Level::Starved => *state = State::Waiting,
             Level::Ended => *state = State::Ended,
             Level::Broken(_) => *state = State::Off,

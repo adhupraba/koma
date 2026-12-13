@@ -21,7 +21,13 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   stamped far ahead; they are skipped, and hold up none of those behind them.
 - `SharedClock` holds the clock that counts: the sound's (`koma-audio`'s `ClockReader`), or a `SystemClock` without sound. Each thread reads its own copy, a
   `LocalClock`, which looks for a newer one by trying the lock.
-- `Wake` lets one thread wake another that has parked.
+- `worker::spawn` runs a `Worker` on a thread of its own: it takes its commands, does a step, and parks when there is nothing to do. `Wake` lets one thread
+  wake another that has parked.
+- `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
+  the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
+  broken, and its queue closes.
+- `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
+  place. A full queue makes it wait until the next picture is due.
 
 ## Invariants
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the
@@ -32,6 +38,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - A demux thread that does not notice a new `Go` within 100 ms is replaced, as a blocked read cannot be ended. One that has never answered is not: it opens the
   file, which can take seconds, and another would wait just as long.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
+- A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is
+  lost, and none hits the work that follows.
+- When the file has no pictures for long, the demux thread says so with `Level::Absent`. Running dry then does not stop playback until there are pictures
+  again.
 - The thread that shows pictures never waits: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock stays when
   another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
   pointers, and one that a panic poisoned still opens.

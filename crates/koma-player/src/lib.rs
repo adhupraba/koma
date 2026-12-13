@@ -7,6 +7,7 @@
 mod clock;
 #[cfg_attr(not(test), expect(dead_code))]
 mod core;
+mod decode;
 #[cfg_attr(not(test), expect(dead_code))]
 mod frames;
 #[cfg_attr(not(test), expect(dead_code))]
@@ -14,6 +15,8 @@ mod packets;
 mod resolve;
 #[cfg(test)]
 mod test_media;
+#[cfg_attr(not(test), expect(dead_code))]
+mod video;
 #[cfg_attr(not(test), expect(dead_code))]
 mod worker;
 

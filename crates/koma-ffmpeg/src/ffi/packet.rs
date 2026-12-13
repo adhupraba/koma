@@ -113,6 +113,21 @@ impl Packet {
         side.fold(self.data().len(), usize::saturating_add)
     }
 
+    /// Moves the packet's times by `by`, rounded to the unit of its stream, so that its decoder gives frames with the new times.
+    pub fn shift(&mut self, by: MediaTime) {
+        let ticks = self
+            .time_base
+            .and_then(|base| by.to_ticks(base))
+            .unwrap_or(0);
+        // SAFETY: the packet is live and `&mut self` makes this its only use.
+        let packet = unsafe { self.packet.as_mut() };
+        for time in [&mut packet.pts, &mut packet.dts] {
+            if *time != sys::AV_NOPTS_VALUE {
+                *time = time.saturating_add(ticks);
+            }
+        }
+    }
+
     /// The packet, for `avcodec_send_packet`.
     pub(crate) fn as_ptr(&self) -> *const sys::AVPacket {
         self.packet.as_ptr()
@@ -164,6 +179,33 @@ mod tests {
         assert_eq!((packet.pts(), packet.time_base), (None, None));
         demuxer.read_packet(&mut packet).unwrap();
         assert!(!packet.data().is_empty());
+    }
+
+    #[test]
+    fn shifted_times_keep_their_distance() {
+        let (source, interrupt) = memory(H264_AAC_MP4);
+        let mut demuxer = Demuxer::open(source, interrupt).unwrap();
+        let mut packet = Packet::new().unwrap();
+        demuxer.read_packet(&mut packet).unwrap();
+        let (pts, dts) = (packet.pts().unwrap(), packet.dts().unwrap());
+        assert_ne!(pts, dts);
+        for hours in [1, -2] {
+            let by = hours * 3_600_000_000_000;
+            packet.shift(MediaTime::from_nanos(by));
+            let later = |time: MediaTime| Some(MediaTime::from_nanos(time.as_nanos() + by));
+            assert_eq!((packet.pts(), packet.dts()), (later(pts), later(dts)));
+            packet.shift(MediaTime::from_nanos(-by));
+        }
+        // What has no time gets none.
+        packet.clear();
+        packet.shift(MediaTime::from_nanos(1_000_000_000));
+        assert_eq!(
+            (packet.pts(), packet.raw().pts),
+            (None, sys::AV_NOPTS_VALUE)
+        );
+        packet.set_time_base(koma_core::TimeBase::new(1, 1_000));
+        packet.shift(MediaTime::from_nanos(1_000_000_000));
+        assert_eq!((packet.pts(), packet.dts()), (None, None));
     }
 
     #[test]
