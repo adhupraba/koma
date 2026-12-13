@@ -1,6 +1,6 @@
 # ADR-0034: Packaging and installers
 
-- **Status:** Accepted (2026-12-06, with plan 1b)
+- **Status:** Accepted (2026-12-06, with plan 1b); superseded in part by [ADR-0044](0044-flatpak-check-on-every-pull-request.md) (Flatpak trigger)
 - **Date:** 2026-12-06
 - **Proposed by:** Claude, with the owner's answers of 2026-12-06 (skeleton, publisher, Windows installer, Linux formats) · **Approval:** Claude, with the owner's delegation, 2026-12-06 (plan 1b approved)
 - **Related:** [ADR-0019](0019-workspace-and-crate-boundaries.md), [ADR-0023](0023-release-signing-readiness.md), [ADR-0030](0030-supply-chain-and-release-engineering.md), [ADR-0032](0032-ffmpeg-build-and-shipping.md)

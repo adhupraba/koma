@@ -44,7 +44,7 @@ Claude with the owner's delegation.
 | [0031](0031-concurrency-and-lifecycle.md) | Concurrency and lifecycle | Accepted |
 | [0032](0032-ffmpeg-build-and-shipping.md) | FFmpeg build and shipping | Superseded by 0038 (2026-12-10) |
 | [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Accepted (2026-12-06) |
-| [0034](0034-packaging-and-installers.md) | Packaging and installers | Accepted (2026-12-06, with plan 1b) |
+| [0034](0034-packaging-and-installers.md) | Packaging and installers | Accepted (2026-12-06, with plan 1b); superseded in part by 0044 (Flatpak trigger) |
 | [0035](0035-windows-signing-provider.md) | Windows signing provider | Accepted (2026-12-06) |
 | [0036](0036-review-requirement-with-one-maintainer.md) | Review requirement with one maintainer | Accepted (owner, 2026-12-06) |
 | [0037](0037-linux-audio-output-and-iec61937-packer.md) | Linux audio output and the IEC 61937 packer (spike S4, Linux part); refines 0014 | Accepted for Linux (2026-12-07); the Windows and macOS parts of S4 are not yet run |
