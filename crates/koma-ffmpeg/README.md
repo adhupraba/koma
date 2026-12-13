@@ -267,8 +267,7 @@ seeking) and decoding.
 - `VideoFrame::hdr` takes a mastering-display block only whole: it is `None` when it lacks either its primaries or its
   luminances (`has_primaries`, `has_luminance`), a denominator is not positive, a primary or white-point coordinate is
   outside 0 to 1, its maximum luminance is outside 50 to 10 000 cd/m², or its minimum is negative or not below the
-  maximum. The content light level is
-  `None` when `MaxCLL` is outside 50 to 10 000 cd/m² (0, "unknown", included) or `MaxFALL` does not fit in 16 bits.
+  maximum. The content light level is `None` when `MaxCLL` is outside 50 to 10 000 cd/m² (0, "unknown", included) or `MaxFALL` does not fit in 16 bits.
 - `init()` must run before media is opened (`Demuxer::open` documents it and does not call it): a demuxer can report
   `TooManyStreams` only once the log callback is installed. The callback runs on the thread that logs (for the stream limit, the opening thread), drops every
   message (FFmpeg's log is not forwarded yet) and runs its body under `guard::guarded`, so no panic unwinds into C

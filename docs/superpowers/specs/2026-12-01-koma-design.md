@@ -566,7 +566,7 @@ Full strategy: [docs/testing/strategy.md](../../testing/strategy.md).
   decision logic.
 - Coverage is enforced per OS for the code compiled on that OS; exclusions are per file.
 - Render: shader tests on software GPUs (lavapipe, WARP) and the Metal adapter of the macOS runner, compared with an `f64` reference ([ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md)).
-- Integration tests (real FFmpeg, sample media, GPU) don't count toward unit coverage; nor do the scheduled
+- Integration tests (real FFmpeg, sample media) don't count toward unit coverage (GPU tests do, ADR-0045); nor do the scheduled
   fuzz targets for every parser of untrusted input ([ADR-0026](../../adr/0026-security-model.md)).
 - Local gate before every commit: `cargo xtask ci`, run on whichever OS the work targets — the owner
   switches between Windows 11, Ubuntu and macOS machines for local development and real-hardware tests.

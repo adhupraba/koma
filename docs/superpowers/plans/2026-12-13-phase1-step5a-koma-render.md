@@ -223,6 +223,8 @@ siting offset, clamped at the edges. The pass writes linear BT.709 into an `Rgba
 - [ ] Tests: colour bars (75 % EBU) at every `Matrix` × range × 8/10/12 bits × 4:2:0/4:2:2/4:4:4 match the reference within 1/1023 in
   linear; a one-pixel-wide red chroma column shows at the column the siting puts it (left versus centre); a 1919 × 1079 frame's last
   column and row match; uploading 1920 × 1080, then 720 × 576, then 1920 × 1080 gives each frame's own picture; `Other` clears to black.
+- [ ] On the pull request's macOS `mutants` job, time device creation per test process (log it from the GPU test helper at
+  `debug`, read the job log) and record it in ADR-0045's Consequences.
 - [ ] Implement, gate, commit `feat(render): convert YUV frames on the GPU`.
 
 ### Task 10: transfer, tone map and gamut in the convert pass
