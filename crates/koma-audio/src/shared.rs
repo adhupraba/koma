@@ -172,6 +172,7 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Barrier;
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -204,12 +205,19 @@ mod tests {
 
     #[test]
     fn a_racing_reader_never_sees_a_torn_value() {
+        const STORES: u64 = 200_000;
         let published = Published::new([0; 4]);
+        let start = Barrier::new(2);
         let last = thread::scope(|scope| {
-            scope.spawn(|| (1..=20_000).for_each(|n| published.store([n; 4])));
+            // Both start together, or the writer may be done before the reader has begun.
+            scope.spawn(|| {
+                start.wait();
+                (1..=STORES).for_each(|n| published.store([n; 4]));
+            });
+            start.wait();
             let mut last = 0;
             let started = Instant::now();
-            while last < 20_000 {
+            while last < STORES {
                 assert!(started.elapsed() < Duration::from_secs(1), "{last}");
                 last = published.load().map_or(last, |words| {
                     assert_eq!(words, [words[0]; 4]);
@@ -219,7 +227,7 @@ mod tests {
             }
             last
         });
-        assert_eq!(last, 20_000);
+        assert_eq!(last, STORES);
     }
 
     #[test]
