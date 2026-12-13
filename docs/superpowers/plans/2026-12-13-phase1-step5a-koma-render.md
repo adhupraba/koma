@@ -195,9 +195,9 @@ impl SourceFrame<'_> { pub fn check(&self) -> Result<(), RenderError>; }
 **Produces:** `pub(crate) fn convert_uniforms(r: &Resolved, bits: u32, chroma_shift: (u32, u32), curve: Option<&Curve>) -> [u8; CONVERT_SIZE]`,
 `scale_uniforms(..)`, `output_uniforms(..)`: little-endian `f32`/`u32` laid out as the WGSL structs of Task 9 (16-byte aligned
 `vec4`s, matrices as three `vec4` columns). Curve parameters travel as `ks`, `em`, `s` (the shoulder's slope), `pq(peak)` and whether it compresses; a `u32` selects the transfer.
-- [ ] Tests: a round trip that reads the bytes back into the values at their documented offsets for one resolved BT.2020 PQ stream; the
+- [x] Tests: a round trip that reads the bytes back into the values at their documented offsets for one resolved BT.2020 PQ stream; the
   size is a multiple of 16; no field overlaps (offsets checked against a table in the test).
-- [ ] Implement, gate, commit `feat(render): pack the shader parameters`.
+- [x] Implement, gate, commit `feat(render): pack the shader parameters`.
 
 ## Pull request 5a-3: the GPU side
 
