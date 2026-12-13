@@ -673,6 +673,7 @@ name = "koma-render"
 version = "0.1.0"
 dependencies = [
  "koma-core",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

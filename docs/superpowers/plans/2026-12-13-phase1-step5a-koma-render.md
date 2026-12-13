@@ -182,11 +182,12 @@ pub struct SourceFrame<'a> { pub format: PixelFormat, pub width: u32, pub height
 pub enum RenderError { UnsupportedFormat, PlaneMismatch { plane: usize }, EmptyTarget }   // thiserror, no user data
 impl SourceFrame<'_> { pub fn check(&self) -> Result<(), RenderError>; }
 ```
-- [ ] Tests: 1920 × 1080 into 2560 × 1600 → `Rect { 0, 80, 2560, 1440 }`; anamorphic 720 × 576 at 64:45 into 1920 × 1080 → width 1440,
-  centred, whole pixels; a 0:0 or 0:1 aspect counts as 1:1; target 0 × 0 → `None`; 1 × 1 target → a 1 × 1 rect; `check`: `Other` →
-  `UnsupportedFormat`; a 1919 × 1079 4:2:0 frame needs 960 × 540 chroma (`div_ceil`), a shorter plane → `PlaneMismatch { plane: 1 }`; a
-  stride below the row length → `PlaneMismatch`.
-- [ ] Implement, gate, commit `feat(render): add the letterbox and the source frame`.
+- [x] Tests: 1920 × 1080 into 2560 × 1600 → `Rect { 0, 80, 2560, 1440 }`; anamorphic 720 × 576 at 64:45 (16:9, display 1024 × 576)
+  into 1920 × 1080 → `Rect { 0, 0, 1920, 1080 }`, and at 16:15 (4:3, display 768 × 576) into 1920 × 1080 →
+  `Rect { 240, 0, 1440, 1080 }` (centred, whole pixels); a 0:0 or 0:1 aspect counts as 1:1; target 0 × 0 → `None`; 1 × 1 target →
+  a 1 × 1 rect; `check`: `Other` → `UnsupportedFormat`; a 1919 × 1079 4:2:0 frame needs 960 × 540 chroma (`div_ceil`), a shorter
+  plane → `PlaneMismatch { plane: 1 }`; a stride below the row length → `PlaneMismatch`.
+- [x] Implement, gate, commit `feat(render): add the letterbox and the source frame`.
 
 ### Task 8: `uniforms`
 **Files:** Create `src/uniforms.rs`.
