@@ -141,11 +141,11 @@ side is thin: textures, pipelines, passes, with no branching beyond what wgpu re
 
 ### 5.4 API
 ```rust
-let mut renderer = Renderer::new(&device, &queue)?;          // pipelines, samplers; once per device
-renderer.upload(&queue, &source_frame)?;                     // writes the planes into its pooled textures
-renderer.draw(&mut encoder, &target_view, Output {
-    size, scaler: Scaler::Bicubic, encoding: Encoding::Srgb8,
-})?;                                                          // the three passes; the caller submits
+let mut renderer = Renderer::new(&device);                  // pipelines, layouts; once per device
+renderer.upload(&device, &queue, &source_frame)?;           // writes the planes into its pooled textures
+renderer.draw(&device, &mut encoder, &target, Output {
+    scaler: Scaler::Bicubic, encoding: Encoding::Srgb8,
+})?;                                                          // the three passes into the target; the caller submits
 ```
 `upload` refuses a frame whose format is `Other` or whose planes do not match its size (`RenderError`, `thiserror`).
 `draw` with no frame uploaded clears the target to black. Redrawing after a resize needs no new frame: the planes

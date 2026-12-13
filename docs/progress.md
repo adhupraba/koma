@@ -16,15 +16,11 @@ Last updated: 2026-12-13
 - CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 600 s budget, so a pull request may hold about twice as many mutants. Since ADR-0042 the mutants' tests run with cargo-nextest and stop at the first failure, which saves 40 to 46 % on Linux, 14 to 29 % on Windows and less on macOS, which now sets the limit.
 
 ## Next action
-Phase 1 step 5 (`koma-render`, with hardware decoding in `koma-ffmpeg` on Linux): design it, then write its plan. Until the Windows and macOS parts of S1 and S4 have run
-([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
-the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
-hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
-Windows and macOS use its software-decode upload meanwhile. If their spike parts change the contract, `koma-ffmpeg`,
-`koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
+Phase 1 step 5a: carry out the [5a plan](superpowers/plans/2026-12-13-phase1-step5a-koma-render.md) in four pull requests. Then design 5b (hardware decoding on Linux) in full before its plan. Until the Windows and macOS parts of S1 and S4 have run
+([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request (branch `ci/flatpak-required`): the Flatpak check on every pull request, required ([ADR-0044](adr/0044-flatpak-check-on-every-pull-request.md)). The mutation gate checks of #37 and #38 are merged.
+Pull request (branch `docs/step5-design`): the [step 5 design](superpowers/specs/2026-12-13-koma-render-step5-design.md) (approved by the owner on 2026-12-13: option A, the window in the development program `koma-viewer`, HDR as bright as SDR) and the [plan for 5a](superpowers/plans/2026-12-13-phase1-step5a-koma-render.md).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
