@@ -7,7 +7,7 @@ Phase 1 draws video in the one layer that Slint shows ([ADR-0025](../../docs/adr
 ## Purpose
 Every decision the renderer takes is a pure Rust function in `f64`; the GPU passes only apply the values these functions
 give, and the GPU output is tested against them ([ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
-Step 5a starts with the `colour` module; the transfer curves, tone mapping, layout and the GPU side follow
+Step 5a has the `colour`, `transfer` and `tonemap` modules so far; layout and the GPU side follow
 ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-render.md)).
 
 ## Public API
@@ -20,6 +20,12 @@ Step 5a starts with the `colour` module; the transfer curves, tone mapping, layo
 - `colour::normalise(full_range, bits)` — per-channel scale and offset from code values to Y' in 0 to 1 and centred chroma.
 - `colour::gamut_to_bt709(primaries)` — linear RGB in the given primaries to linear BT.709; DCI-P3's white is adapted to
   D65 with the Bradford transform.
+- `transfer::to_linear(transfer, v)` — a signal value to linear light: BT.1886 and sRGB with 1.0 for white, PQ in cd/m², HLG as
+  scene light in 0 to 1; `transfer::hlg_to_display(rgb)` adds the HLG system gamma 1.2 on the BT.2020 luminance for a
+  1000 cd/m² display; `transfer::srgb_encode(light)` and `transfer::pq_inverse(nits)` encode.
+- `tonemap::source_peak(hdr)` — `MaxCLL`, else the mastering display's maximum, else 1000 cd/m².
+- `tonemap::Curve::new(source_peak_nits)` and `Curve::apply(rgb_nits)` — light in cd/m² to linear light where 1.0 is the SDR peak
+  (`SDR_PEAK_NITS` = 203 / `REFERENCE_WHITE`); `REFERENCE_WHITE` 0.9 and `KNEE` 0.75 are the owner's starting values.
 
 ## Invariants
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
@@ -27,6 +33,10 @@ Step 5a starts with the `colour` module; the transfer curves, tone mapping, layo
   definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range
   limited; chroma left in 4:2:0 and 4:2:2. Matrices Koma does not apply (`Identity`, `ICtCp`, `Other`) get the guess for the size,
   BT.2020 constant luminance gets the non-constant matrix, and `Other` primaries and transfers get the unstated guess.
+- The tone curve passes values up to the knee unchanged, then compresses with a rational shoulder on the largest channel in
+  PQ space: monotonic, slope 1 at the knee, the source peak exactly at 1.0, the same factor on every channel so hue is kept.
+  BT.2390's Hermite spline overshoots with a knee this close to the SDR peak (2026-12-13). A source peak at or below
+  `SDR_PEAK_NITS` is only scaled.
 - The crate does not log. A caller that reports a guess compares `Resolved` with the stream's description.
 - Siting is 0 in every direction the format does not subsample: 4:4:4 is always centred, 4:2:2 always vertically.
 - Every row of every gamut matrix sums to 1, so white stays white. The matrices are constants; the tests derive them again from
@@ -37,4 +47,5 @@ Step 5a starts with the `colour` module; the transfer curves, tone mapping, layo
 ## How to test
 `cargo test -p koma-render`: unit tests in each module. The colour tests check each guess with the frame shape that
 triggers it, the matrices against the published values of ITU-R BT.601, BT.709, BT.2020 and BT.2407, and the range scales
-at 8, 10 and 12 bits.
+at 8, 10 and 12 bits. The transfer tests use the published values of SMPTE ST 2084, ITU-R BT.2100 and BT.2408; the tone
+curve tests check reference white, the knee, the peak, monotonicity in 1 cd/m² steps and hue.

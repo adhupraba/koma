@@ -5,3 +5,5 @@
 #![deny(missing_docs)]
 
 pub mod colour;
+pub mod tonemap;
+pub mod transfer;

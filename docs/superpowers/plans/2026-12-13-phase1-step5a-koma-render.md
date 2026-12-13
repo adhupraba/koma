@@ -156,15 +156,16 @@ display with γ = 1.2 on the luminance, so it takes RGB: `hlg_to_display(rgb: [f
 
 The curve (spec 5.3, values pinned here): `REFERENCE_WHITE = 0.9`, `KNEE = 0.75`, `SDR_PEAK_NITS = 203.0 / 0.9`. Let
 `m = max(r, g, b)` in cd/m². If `source_peak ≤ SDR_PEAK_NITS`: out = rgb / SDR_PEAK_NITS. Else, in PQ: `e = pq_inverse(m) / pq_inverse(peak)`,
-`ks = pq_inverse(KNEE · SDR_PEAK_NITS) / pq_inverse(peak)`, `max_lum = pq_inverse(SDR_PEAK_NITS) / pq_inverse(peak)`; below `ks` keep `e`,
-above it BT.2390's Hermite spline with `t = (e − ks) / (1 − ks)`:
-`(2t³ − 3t² + 1)·ks + (t³ − 2t² + t)(1 − ks) + (−2t³ + 3t²)·max_lum`; back through the PQ EOTF to cd/m², and every channel is scaled by
+`ks = pq_inverse(KNEE · SDR_PEAK_NITS) / pq_inverse(peak)`, `em = pq_inverse(SDR_PEAK_NITS) / pq_inverse(peak)`; below `ks` keep `e`,
+above it a rational shoulder (BT.2390's Hermite spline overshoots with a knee this close to the SDR peak) with
+`t = (e − ks) / (1 − ks)` and `s = (1 − ks) / (em − ks)`: `ks + (em − ks) · s·t / (1 + (s − 1)·t)`, which is monotonic, has slope 1 at
+the knee and takes `e` = 1 to `em`; back through the PQ EOTF (of that value times `pq_inverse(peak)`) to cd/m², and every channel is scaled by
 `out_m / m`, then divided by `SDR_PEAK_NITS`.
 - [ ] Tests: PQ of 10 000 cd/m² is 1.0 and of 203 is 0.5806 (±1e-4, BT.2408); `to_linear(Pq, 0.5806)` ≈ 203; sRGB encode of 0.0031308 is
   0.04045 (±1e-6) at the joint; HLG of signal 0.75 on white gives 203 cd/m² (±1) at 1000 cd/m² (BT.2408); `source_peak`: `MaxCLL` 1000
-  wins over mastering 4000, mastering alone 4000, neither → 1000; `Curve::new(1000)` maps 203 cd/m² white to 0.9 (±0.01), keeps 0.5·knee
-  unchanged, maps 1000 to 1.0 (±1e-6), is monotonic over 0..=1000 in 1 cd/m² steps, and keeps hue (channel ratios) of a saturated
-  highlight; `Curve::new(100)` is the plain scale.
+  wins over mastering 4000, mastering alone 4000, neither → 1000; `Curve::new(1000)` maps 203 cd/m² white to 0.845 (±0.01), keeps 0.5·knee
+  unchanged; `Curve::new(1000)` and `Curve::new(4000)` map their peak to 1.0 (±1e-6) and are monotonic over 0..=peak in 1 cd/m² steps;
+  the curve keeps hue (channel ratios) of a saturated highlight; `Curve::new(100)` is the plain scale.
 - [ ] Implement, gate, commit `feat(render): add transfer curves and the tone curve`.
 
 ### Task 7: `layout` and `SourceFrame`
@@ -191,7 +192,7 @@ impl SourceFrame<'_> { pub fn check(&self) -> Result<(), RenderError>; }
 
 **Produces:** `pub(crate) fn convert_uniforms(r: &Resolved, bits: u32, chroma_shift: (u32, u32), curve: Option<&Curve>) -> [u8; CONVERT_SIZE]`,
 `scale_uniforms(..)`, `output_uniforms(..)`: little-endian `f32`/`u32` laid out as the WGSL structs of Task 9 (16-byte aligned
-`vec4`s, matrices as three `vec4` columns). Curve parameters travel as `ks`, `max_lum`, `pq(peak)`; a `u32` selects the transfer.
+`vec4`s, matrices as three `vec4` columns). Curve parameters travel as `ks`, `em`, `s` (the shoulder's slope), `pq(peak)` and whether it compresses; a `u32` selects the transfer.
 - [ ] Tests: a round trip that reads the bytes back into the values at their documented offsets for one resolved BT.2020 PQ stream; the
   size is a multiple of 16; no field overlaps (offsets checked against a table in the test).
 - [ ] Implement, gate, commit `feat(render): pack the shader parameters`.
