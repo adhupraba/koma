@@ -1,0 +1,8 @@
+# Test runner settings for the mutation gate (ADR-0042). cargo-mutants runs each mutant's tests with this profile.
+[profile.mutants]
+# A mutant is caught at its first failing test; tests still running are stopped at once.
+fail-fast = { max-fail = 1, terminate = "immediate" }
+# Every test takes well under a second (the slowest about 0.3 s on Linux, 2026-12-13). A test still running after 3 s
+# waits for something the mutant never sends, so it is stopped and counts as failed; the 5 s waits of the tests stay
+# as they are for ordinary runs on slow machines.
+slow-timeout = { period = "1s", terminate-after = 3 }

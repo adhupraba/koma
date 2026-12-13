@@ -41,6 +41,10 @@ In CI the mutants are split in two shards ([ADR-0041](../adr/0041-mutation-gate-
 the budget holds for each shard. Shards take every second mutant (`--sharding round-robin`), and an empty shard passes.
 A change that fits CI may exceed the budget locally on a slower machine; `cargo xtask ci --shard 0/2` followed by
 `cargo xtask mutants --shard 1/2` then passes the gate as well.
+cargo-mutants runs each mutant's tests with cargo-nextest and its `mutants` profile in `.config/nextest.toml`
+([ADR-0042](../adr/0042-mutation-tests-with-nextest.md)): the run stops at the first failing test and stops the tests
+still running; a test still running after 3 s counts as failed; doc tests do not run per mutant (the gate runs them
+once). A mutant that only a doc test kills is therefore missed; cover that behaviour with a unit test.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 
