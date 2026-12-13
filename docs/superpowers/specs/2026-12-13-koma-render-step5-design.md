@@ -38,7 +38,8 @@ outlines 5b and 5c; each of those gets its own design section update before its 
 - Every software frame `koma-ffmpeg` decodes today (8-, 10- and 12-bit planar YUV 4:2:0, 4:2:2, 4:4:4) is shown with
   correct colour: BT.601, BT.709 and BT.2020 matrices, limited and full range, correct chroma siting, SDR (BT.1886,
   sRGB), PQ and HLG transfer curves, BT.2020 and DCI-P3 primaries mapped to BT.709.
-- HDR10 and HLG content is tone-mapped to SDR with the BT.2390 curve, from the stream's static metadata.
+- HDR10 and HLG content is tone-mapped to SDR with a knee and a rational shoulder in PQ space (5.3), from the stream's
+  static metadata.
 - The picture is scaled to the window with the correct aspect ratio (sample aspect ratio included), letterboxed, with
   bilinear or bicubic filtering, and encoded to 8-bit sRGB with dither, so 10-bit gradients do not band.
 - The pipeline follows ADR-0025's six rules from its first line: linear `Rgba16Float` intermediates, one output pass
@@ -122,9 +123,16 @@ when the frame's size or format or the target's size changes; bind groups are re
    **Tone mapping (owner, 2026-12-13: HDR films as bright as SDR films).** Strict BT.2390 toward an SDR peak would put
    the knee near 90 cd/m² for a 1000 cd/m² source and darken faces and white walls. Instead, HDR reference white lands
    close to SDR white: values up to a knee pass unchanged, and only the range from the knee to the source peak is
-   compressed into what is left below 1.0, with BT.2390's Hermite spline on maximum RGB in PQ space. Starting values
-   **[Call]**: reference white at 0.9 of SDR white, the knee at 0.75. The owner's check (5.7) tunes both; the values
-   used are recorded here.
+   compressed into what is left below 1.0, with a rational shoulder on maximum RGB in PQ space, slope-continuous at the
+   knee; BT.2390's Hermite spline overshoots with a knee this close to the SDR peak (controller ruling, 2026-12-13: for a
+   1000 cd/m² source it rose to 1.087 at 407 cd/m² and fell after). With `m` the largest channel in cd/m², `pq` the
+   PQ inverse EOTF, the SDR peak at `203 / 0.9` cd/m², `e = pq(m) / pq(peak)`, `ks = pq(knee · SDR peak) / pq(peak)`
+   and `em = pq(SDR peak) / pq(peak)`: below `ks`, `e` is unchanged; above it, with `t = (e − ks) / (1 − ks)` and
+   `s = (1 − ks) / (em − ks)`, `e' = ks + (em − ks) · s·t / (1 + (s − 1)·t)`. It is monotonic, has slope 1 at the knee
+   and takes the source peak to exactly 1.0; `e'` goes back through the PQ EOTF, and every channel is scaled by the same
+   factor, so hue is kept. A source peak at or below the SDR peak is only scaled. Starting values **[Call]**: reference
+   white at 0.9 of SDR white, the knee at 0.75 (203 cd/m² then shows at 0.845 for a 1000 cd/m² source). The owner's
+   check (5.7) tunes both; the values used are recorded here.
 2. **Scale** (fragment shader, target size, into `Rgba16Float`): bilinear, or bicubic (Catmull-Rom, two separable
    passes through one more `Rgba16Float` texture) when the picture is enlarged or reduced; draws the letterbox rectangle
    from `layout` and clears the bars to black. Subtitles (step 6) and on-screen information are composited here in
@@ -137,7 +145,7 @@ The curve, matrix and tone-map choices reach the shaders as uniform values, so o
 change of stream never builds a pipeline in the middle of playback **[Call]**.
 
 The CPU side is pure Rust and holds every decision: `colour` (defaults, matrices from the standards' coefficients,
-primaries-to-XYZ, gamut matrices), `tonemap` (BT.2390 knee and parameters), `layout` (letterbox from frame size,
+primaries-to-XYZ, gamut matrices), `tonemap` (source peak, knee and shoulder parameters), `layout` (letterbox from frame size,
 sample aspect ratio and target size; whole physical pixels), `uniforms` (packing into the shaders' layout). The GPU
 side is thin: textures, pipelines, passes, with no branching beyond what wgpu requires.
 
@@ -191,8 +199,8 @@ known, so nothing is allocated per frame. The measurement and the outcome are re
 ### 5.7 Testing
 - **Pure code** (`colour`, `tonemap`, `layout`, `uniforms`, the frame conversion in `koma-player`, the viewer
   view-model, the new `koma-core` types): unit tests first, 100 % coverage and mutation testing. Reference values come
-  from the standards: BT.601, BT.709 and BT.2020 matrix coefficients, the BT.2100 PQ and HLG equations, BT.2390's
-  EETF, BT.2408's reference white.
+  from the standards: BT.601, BT.709 and BT.2020 matrix coefficients, the BT.2100 PQ and HLG equations, BT.2408's
+  reference white.
 - **GPU code** runs in the gate against a real adapter, like `koma-ffmpeg`'s FFI runs against real FFmpeg: a
   software adapter in CI (lavapipe installed on Linux, WARP on Windows), the real GPU on the owner's machines. Each
   test uploads a synthetic frame, draws, reads the result back and compares it with a CPU reference of the same math
