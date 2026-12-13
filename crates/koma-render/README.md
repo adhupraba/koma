@@ -21,9 +21,11 @@ Step 5a has the `colour`, `transfer` and `tonemap` modules so far; layout and th
 - `colour::gamut_to_bt709(primaries)` — linear RGB in the given primaries to linear BT.709; DCI-P3's white is adapted to
   D65 with the Bradford transform.
 - `transfer::to_linear(transfer, v)` — a signal value to linear light: BT.1886 and sRGB with 1.0 for white, PQ in cd/m², HLG as
-  scene light in 0 to 1; `transfer::hlg_to_display(rgb)` adds the HLG system gamma 1.2 on the BT.2020 luminance for a
-  1000 cd/m² display; `transfer::srgb_encode(light)` and `transfer::pq_inverse(nits)` encode.
-- `tonemap::source_peak(hdr)` — `MaxCLL`, else the mastering display's maximum, else 1000 cd/m².
+  scene light in 0 to 1 (negative inputs are clamped to 0, and PQ inputs above 1 are clamped to 1); `transfer::hlg_to_display(rgb)`
+  adds the HLG system gamma 1.2 on the BT.2020 luminance for a 1000 cd/m² display; `transfer::srgb_encode(light)` (clamped to
+  0 to 1) and `transfer::pq_inverse(nits)` (negative inputs clamped to 0) encode.
+- `tonemap::source_peak(hdr)` — `MaxCLL`, else the mastering display's maximum, else 1000 cd/m²; values outside 50 to 10 000 cd/m²
+  (inclusive) or non-finite values are ignored and fall through.
 - `tonemap::Curve::new(source_peak_nits)` and `Curve::apply(rgb_nits)` — light in cd/m² to linear light where 1.0 is the SDR peak
   (`SDR_PEAK_NITS` = 203 / `REFERENCE_WHITE`); `REFERENCE_WHITE` 0.9 and `KNEE` 0.75 are the owner's starting values.
 

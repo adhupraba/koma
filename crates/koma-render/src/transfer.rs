@@ -34,15 +34,19 @@ const BT2020_LUMINANCE: [f64; 3] = [0.2627, 0.6780, 0.0593];
 /// The SDR curves give 1.0 for white: BT.1886 as display gamma 2.4 (white 1, black 0) and sRGB by its piecewise curve.
 /// PQ gives absolute light in cd/m² (the ST 2084 EOTF). HLG gives scene light in 0 to 1 (the BT.2100 inverse OETF);
 /// [`hlg_to_display`] adds the system gamma, which needs all three channels.
+///
+/// Negative inputs are clamped to 0 so limited-range footroom never produces `NaN` or flips sign in HLG; PQ inputs
+/// above 1 are clamped to 1 so the ST 2084 denominator stays positive.
 #[must_use]
 pub fn to_linear(transfer: Transfer, v: f64) -> f64 {
+    let v = v.max(0.0);
     match transfer {
         Transfer::Bt1886 => v.powf(2.4),
         Transfer::Srgb if v <= 0.040_45 => v / 12.92,
         Transfer::Srgb => ((v + 0.055) / 1.055).powf(2.4),
         Transfer::Linear => v,
         Transfer::Pq => {
-            let p = v.powf(1.0 / M2);
+            let p = v.min(1.0).powf(1.0 / M2);
             PQ_PEAK_NITS * ((p - C1).max(0.0) / (C2 - C3 * p)).powf(1.0 / M1)
         }
         Transfer::Hlg if v <= 0.5 => v * v / 3.0,
@@ -60,9 +64,10 @@ pub fn hlg_to_display(rgb: [f64; 3]) -> [f64; 3] {
     scene.map(|c| c * gain)
 }
 
-/// Encodes linear light in 0 to 1 with the sRGB curve (IEC 61966-2-1).
+/// Encodes linear light in 0 to 1 with the sRGB curve (IEC 61966-2-1). Inputs outside 0 to 1 are clamped to that range.
 #[must_use]
 pub fn srgb_encode(light: f64) -> f64 {
+    let light = light.clamp(0.0, 1.0);
     if light <= 0.003_130_8 {
         12.92 * light
     } else {
@@ -70,9 +75,10 @@ pub fn srgb_encode(light: f64) -> f64 {
     }
 }
 
-/// Encodes light in cd/m² as a PQ signal in 0 to 1 (the SMPTE ST 2084 inverse EOTF).
+/// Encodes light in cd/m² as a PQ signal in 0 to 1 (the SMPTE ST 2084 inverse EOTF). Negative inputs are clamped to 0.
 #[must_use]
 pub fn pq_inverse(nits: f64) -> f64 {
+    let nits = nits.max(0.0);
     let y = (nits / PQ_PEAK_NITS).powf(M1);
     ((C1 + C2 * y) / (1.0 + C3 * y)).powf(M2)
 }
@@ -109,6 +115,12 @@ mod tests {
     #[test]
     fn srgb_meets_at_the_joint_and_inverts() {
         assert_near(srgb_encode(0.003_130_8), 0.040_45, 1e-6, "joint");
+        assert_near(
+            to_linear(Transfer::Srgb, 0.040_45),
+            0.040_45 / 12.92,
+            0.0,
+            "decode joint",
+        );
         assert_near(srgb_encode(1.0), 1.0, 1e-12, "white");
         assert_near(srgb_encode(0.5), 0.735_356_983_052_449_5, 1e-12, "half");
         for light in [0.0, 0.001, 0.003_130_8, 0.2, 0.5, 1.0] {
@@ -157,5 +169,38 @@ mod tests {
             let others: f64 = light.iter().sum::<f64>() - light[channel];
             assert_near(others, 0.0, 0.0, "other channels");
         }
+    }
+
+    #[test]
+    fn out_of_range_inputs_are_clamped() {
+        for transfer in [
+            Transfer::Bt1886,
+            Transfer::Srgb,
+            Transfer::Linear,
+            Transfer::Pq,
+            Transfer::Hlg,
+        ] {
+            assert_near(to_linear(transfer, -0.1), 0.0, 0.0, "negative signal");
+        }
+        for input in [[-0.1; 3], [0.0; 3]] {
+            for channel in hlg_to_display(input) {
+                assert_near(channel, 0.0, 0.0, "HLG black or footroom");
+            }
+        }
+        assert_near(to_linear(Transfer::Pq, 2.0), 10_000.0, 0.0, "PQ above 1");
+        assert_near(
+            pq_inverse(-10.0),
+            pq_inverse(0.0),
+            0.0,
+            "negative PQ luminance",
+        );
+        assert_near(
+            to_linear(Transfer::Pq, pq_inverse(-10.0)),
+            0.0,
+            0.0,
+            "negative PQ round trip",
+        );
+        assert_near(srgb_encode(-0.1), 0.0, 0.0, "negative sRGB light");
+        assert_near(srgb_encode(1.5), 1.0, 1e-12, "sRGB light above 1");
     }
 }
