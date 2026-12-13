@@ -76,38 +76,46 @@ pub struct Siting {
     pub y: f32,
 }
 
-/// Decides every part of `colour` for a picture of `format` that is `height` rows high.
+/// Decides every part of `colour` for a picture of `format` that is `width` by `height` samples.
 ///
-/// What the stream leaves unstated is guessed as other players do (step 5 design, section 5.2): the matrix is BT.2020
-/// with BT.2020 primaries, else BT.601 up to 576 rows and BT.709 above; the primaries are BT.601 PAL at 576 rows,
-/// BT.601 NTSC at 480 rows and below, else BT.709; the transfer is BT.1886; the range is limited; and the chroma sits
-/// left in 4:2:0 and 4:2:2. Matrices Koma does not apply (`Identity`, `ICtCp`, `Other`) get the same guess as an
-/// unstated one, BT.2020 constant luminance gets the non-constant matrix, and `Other` primaries and transfers get the
-/// unstated guess. Nothing is logged here; a caller that wants to report a guess compares the result with `colour`.
+/// What the stream leaves unstated is guessed by the common conventions (step 5 design, section 5.2). A picture at
+/// least 1280 samples wide or more than 576 rows high is high definition. The matrix is BT.2020 with BT.2020
+/// primaries, else BT.709 in high definition and BT.601 below it; the primaries are BT.709 in high definition, else
+/// BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; the transfer is BT.1886; the range is
+/// limited; and the chroma sits left in 4:2:0 and 4:2:2. Matrices Koma does not apply (`Identity`, `ICtCp`, `Other`)
+/// get the same guess as an unstated one, BT.2020 constant luminance gets the non-constant matrix, and `Other`
+/// primaries and transfers get the unstated guess. Nothing is logged here; a caller that wants to report a guess
+/// compares the result with `colour`.
 #[must_use]
-pub fn resolve(colour: &ColourDescription, format: PixelFormat, height: u32) -> Resolved {
+pub fn resolve(
+    colour: &ColourDescription,
+    format: PixelFormat,
+    width: u32,
+    height: u32,
+) -> Resolved {
+    let high_definition = width >= 1280 || height > 576;
     Resolved {
-        matrix: matrix(*colour, height),
+        matrix: matrix(*colour, high_definition),
         full_range: colour.range == ColourRange::Full,
-        primaries: primaries(colour.primaries, height),
+        primaries: primaries(colour.primaries, high_definition, height),
         transfer: transfer(colour.transfer),
         chroma: siting(colour.chroma, format),
     }
 }
 
-fn matrix(colour: ColourDescription, height: u32) -> Matrix {
+fn matrix(colour: ColourDescription, high_definition: bool) -> Matrix {
     match colour.matrix {
         ColourMatrix::Bt601 => Matrix::Bt601,
         ColourMatrix::Bt709 => Matrix::Bt709,
         ColourMatrix::Bt2020Ncl | ColourMatrix::Bt2020Cl => Matrix::Bt2020,
         // Unspecified, and the matrices Koma does not apply: the guess.
         _ if colour.primaries == ColourPrimaries::Bt2020 => Matrix::Bt2020,
-        _ if height <= 576 => Matrix::Bt601,
-        _ => Matrix::Bt709,
+        _ if high_definition => Matrix::Bt709,
+        _ => Matrix::Bt601,
     }
 }
 
-fn primaries(stated: ColourPrimaries, height: u32) -> Primaries {
+fn primaries(stated: ColourPrimaries, high_definition: bool, height: u32) -> Primaries {
     match stated {
         ColourPrimaries::Bt601Pal => Primaries::Bt601Pal,
         ColourPrimaries::Bt601Ntsc => Primaries::Bt601Ntsc,
@@ -116,8 +124,9 @@ fn primaries(stated: ColourPrimaries, height: u32) -> Primaries {
         ColourPrimaries::DciP3 => Primaries::DciP3,
         ColourPrimaries::DisplayP3 => Primaries::DisplayP3,
         // Unspecified and other primaries: the guess.
+        _ if high_definition => Primaries::Bt709,
         _ if height == 576 => Primaries::Bt601Pal,
-        _ if height <= 480 => Primaries::Bt601Ntsc,
+        _ if height == 480 || height == 486 => Primaries::Bt601Ntsc,
         _ => Primaries::Bt709,
     }
 }
@@ -198,6 +207,8 @@ const LIMITED_OFFSET: [f64; 3] = [-16.0 / 219.0, -128.0 / 224.0, -128.0 / 224.0]
 ///
 /// Limited range puts luma from `16·2^(bits−8)` to `235·2^(bits−8)` and chroma centred at `128·2^(bits−8)` over
 /// `224·2^(bits−8)`; full range puts luma over `2^bits − 1` and chroma centred at `2^(bits−1)` over the same span.
+///
+/// Precondition: `bits` is 8, 10 or 12, the depths of the formats Koma shows.
 #[must_use]
 pub fn normalise(full_range: bool, bits: u32) -> ([f64; 3], [f64; 3]) {
     let depth = f64::from(bits);
@@ -333,17 +344,14 @@ mod tests {
         }
     }
 
-    fn matrix_for(matrix: M, primaries: P, height: u32) -> Matrix {
-        resolve(&described(matrix, primaries), PixelFormat::Yuv420p, height).matrix
+    fn matrix_for(matrix: M, primaries: P, (width, height): (u32, u32)) -> Matrix {
+        let colour = described(matrix, primaries);
+        resolve(&colour, PixelFormat::Yuv420p, width, height).matrix
     }
 
-    fn primaries_for(primaries: P, height: u32) -> Primaries {
-        resolve(
-            &described(M::Unspecified, primaries),
-            PixelFormat::Yuv420p,
-            height,
-        )
-        .primaries
+    fn primaries_for(primaries: P, (width, height): (u32, u32)) -> Primaries {
+        let colour = described(M::Unspecified, primaries);
+        resolve(&colour, PixelFormat::Yuv420p, width, height).primaries
     }
 
     fn transfer_for(transfer: T) -> Transfer {
@@ -351,7 +359,7 @@ mod tests {
             transfer,
             ..ColourDescription::default()
         };
-        resolve(&colour, PixelFormat::Yuv420p, 1080).transfer
+        resolve(&colour, PixelFormat::Yuv420p, 1920, 1080).transfer
     }
 
     fn siting_for(chroma: L, format: PixelFormat) -> Siting {
@@ -359,7 +367,7 @@ mod tests {
             chroma,
             ..ColourDescription::default()
         };
-        resolve(&colour, format, 1080).chroma
+        resolve(&colour, format, 1920, 1080).chroma
     }
 
     fn assert_close(actual: Grid, expected: Grid, tolerance: f64) {
@@ -388,76 +396,96 @@ mod tests {
     }
 
     #[test]
-    fn unstated_matrix_follows_the_height() {
-        assert_eq!(
-            matrix_for(M::Unspecified, P::Unspecified, 480),
-            Matrix::Bt601
-        );
-        assert_eq!(
-            matrix_for(M::Unspecified, P::Unspecified, 576),
-            Matrix::Bt601
-        );
-        assert_eq!(
-            matrix_for(M::Unspecified, P::Unspecified, 720),
-            Matrix::Bt709
-        );
-    }
-
-    #[test]
-    fn unstated_matrix_follows_bt2020_primaries() {
-        assert_eq!(matrix_for(M::Unspecified, P::Bt2020, 576), Matrix::Bt2020);
-        assert_eq!(matrix_for(M::Unspecified, P::Bt2020, 2160), Matrix::Bt2020);
-    }
-
-    #[test]
-    fn stated_matrices_are_kept_whatever_the_height() {
-        assert_eq!(matrix_for(M::Bt601, P::Unspecified, 1080), Matrix::Bt601);
-        assert_eq!(matrix_for(M::Bt709, P::Unspecified, 576), Matrix::Bt709);
-        assert_eq!(
-            matrix_for(M::Bt2020Ncl, P::Unspecified, 576),
-            Matrix::Bt2020
-        );
-        assert_eq!(matrix_for(M::Bt2020Cl, P::Unspecified, 576), Matrix::Bt2020);
-    }
-
-    #[test]
-    fn matrices_koma_does_not_apply_get_the_guess_for_the_height() {
-        for matrix in [M::ICtCp, M::Identity, M::Other] {
+    fn unstated_matrix_follows_the_frame_size() {
+        let cases = [
+            ((1280, 536), Matrix::Bt709),
+            ((1440, 576), Matrix::Bt709),
+            ((960, 720), Matrix::Bt709),
+            ((3840, 2160), Matrix::Bt709),
+            ((720, 576), Matrix::Bt601),
+            ((720, 480), Matrix::Bt601),
+            ((640, 360), Matrix::Bt601),
+        ];
+        for (size, expected) in cases {
             assert_eq!(
-                matrix_for(matrix, P::Unspecified, 576),
-                Matrix::Bt601,
-                "{matrix:?}"
-            );
-            assert_eq!(
-                matrix_for(matrix, P::Unspecified, 1080),
-                Matrix::Bt709,
-                "{matrix:?}"
-            );
-            assert_eq!(
-                matrix_for(matrix, P::Bt2020, 1080),
-                Matrix::Bt2020,
-                "{matrix:?}"
+                matrix_for(M::Unspecified, P::Unspecified, size),
+                expected,
+                "{size:?}"
             );
         }
     }
 
     #[test]
-    fn unstated_primaries_follow_the_height() {
-        assert_eq!(primaries_for(P::Unspecified, 576), Primaries::Bt601Pal);
-        assert_eq!(primaries_for(P::Unspecified, 480), Primaries::Bt601Ntsc);
-        assert_eq!(primaries_for(P::Unspecified, 360), Primaries::Bt601Ntsc);
-        assert_eq!(primaries_for(P::Unspecified, 1080), Primaries::Bt709);
-        assert_eq!(primaries_for(P::Other, 576), Primaries::Bt601Pal);
+    fn unstated_matrix_follows_bt2020_primaries() {
+        assert_eq!(
+            matrix_for(M::Unspecified, P::Bt2020, (720, 576)),
+            Matrix::Bt2020
+        );
+        assert_eq!(
+            matrix_for(M::Unspecified, P::Bt2020, (3840, 2160)),
+            Matrix::Bt2020
+        );
     }
 
     #[test]
-    fn stated_primaries_are_kept_whatever_the_height() {
-        assert_eq!(primaries_for(P::Bt709, 576), Primaries::Bt709);
-        assert_eq!(primaries_for(P::Bt601Pal, 1080), Primaries::Bt601Pal);
-        assert_eq!(primaries_for(P::Bt601Ntsc, 1080), Primaries::Bt601Ntsc);
-        assert_eq!(primaries_for(P::Bt2020, 1080), Primaries::Bt2020);
-        assert_eq!(primaries_for(P::DciP3, 1080), Primaries::DciP3);
-        assert_eq!(primaries_for(P::DisplayP3, 1080), Primaries::DisplayP3);
+    fn stated_matrices_are_kept_whatever_the_size() {
+        assert_eq!(
+            matrix_for(M::Bt601, P::Unspecified, (1920, 1080)),
+            Matrix::Bt601
+        );
+        assert_eq!(
+            matrix_for(M::Bt709, P::Unspecified, (720, 576)),
+            Matrix::Bt709
+        );
+        assert_eq!(
+            matrix_for(M::Bt2020Ncl, P::Unspecified, (720, 576)),
+            Matrix::Bt2020
+        );
+        assert_eq!(
+            matrix_for(M::Bt2020Cl, P::Unspecified, (720, 576)),
+            Matrix::Bt2020
+        );
+    }
+
+    #[test]
+    fn matrices_koma_does_not_apply_get_the_guess_for_the_size() {
+        for matrix in [M::ICtCp, M::Identity, M::Other] {
+            let sd = matrix_for(matrix, P::Unspecified, (720, 576));
+            assert_eq!(sd, Matrix::Bt601, "{matrix:?}");
+            let hd = matrix_for(matrix, P::Unspecified, (1920, 1080));
+            assert_eq!(hd, Matrix::Bt709, "{matrix:?}");
+            let bt2020 = matrix_for(matrix, P::Bt2020, (1920, 1080));
+            assert_eq!(bt2020, Matrix::Bt2020, "{matrix:?}");
+        }
+    }
+
+    #[test]
+    fn unstated_primaries_follow_the_frame_size() {
+        let cases = [
+            ((1280, 536), Primaries::Bt709),
+            ((1440, 576), Primaries::Bt709),
+            ((960, 720), Primaries::Bt709),
+            ((1920, 1080), Primaries::Bt709),
+            ((720, 576), Primaries::Bt601Pal),
+            ((720, 486), Primaries::Bt601Ntsc),
+            ((720, 480), Primaries::Bt601Ntsc),
+            ((640, 360), Primaries::Bt709),
+        ];
+        for (size, expected) in cases {
+            assert_eq!(primaries_for(P::Unspecified, size), expected, "{size:?}");
+        }
+        assert_eq!(primaries_for(P::Other, (720, 576)), Primaries::Bt601Pal);
+    }
+
+    #[test]
+    fn stated_primaries_are_kept_whatever_the_size() {
+        let (sd, hd) = ((720, 576), (1920, 1080));
+        assert_eq!(primaries_for(P::Bt709, sd), Primaries::Bt709);
+        assert_eq!(primaries_for(P::Bt601Pal, hd), Primaries::Bt601Pal);
+        assert_eq!(primaries_for(P::Bt601Ntsc, hd), Primaries::Bt601Ntsc);
+        assert_eq!(primaries_for(P::Bt2020, hd), Primaries::Bt2020);
+        assert_eq!(primaries_for(P::DciP3, hd), Primaries::DciP3);
+        assert_eq!(primaries_for(P::DisplayP3, hd), Primaries::DisplayP3);
     }
 
     #[test]
@@ -486,7 +514,7 @@ mod tests {
                 range,
                 ..ColourDescription::default()
             };
-            let resolved = resolve(&colour, PixelFormat::Yuv420p, 1080);
+            let resolved = resolve(&colour, PixelFormat::Yuv420p, 1920, 1080);
             assert_eq!(resolved.full_range, full, "{range:?}");
         }
     }
@@ -496,6 +524,7 @@ mod tests {
         let left = Siting { x: -0.5, y: 0.0 };
         for format in [
             PixelFormat::Yuv420p,
+            PixelFormat::Yuv422p,
             PixelFormat::Yuv422p10,
             PixelFormat::Yuv420p12,
         ] {
@@ -525,9 +554,8 @@ mod tests {
     }
 
     #[test]
-    fn siting_is_centred_where_chroma_is_not_subsampled() {
-        let format = [PixelFormat::Yuv422p, PixelFormat::Yuv422p12];
-        for format in format {
+    fn siting_is_zero_in_directions_not_subsampled() {
+        for format in [PixelFormat::Yuv422p, PixelFormat::Yuv422p12] {
             let top_left = siting_for(L::TopLeft, format);
             assert_eq!(top_left, Siting { x: -0.5, y: 0.0 }, "{format:?}");
         }
@@ -535,6 +563,7 @@ mod tests {
         for format in [
             PixelFormat::Yuv444p,
             PixelFormat::Yuv444p10,
+            PixelFormat::Yuv444p12,
             PixelFormat::Other,
         ] {
             assert_eq!(siting_for(L::Unspecified, format), centred, "{format:?}");
@@ -544,7 +573,12 @@ mod tests {
 
     #[test]
     fn the_unlabelled_4k_sample_resolves_to_bt709() {
-        let resolved = resolve(&ColourDescription::default(), PixelFormat::Yuv420p, 2160);
+        let resolved = resolve(
+            &ColourDescription::default(),
+            PixelFormat::Yuv420p,
+            3840,
+            2160,
+        );
         assert_eq!(
             resolved,
             Resolved {

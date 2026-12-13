@@ -11,7 +11,7 @@ Step 5a starts with the `colour` module; the transfer curves, tone mapping, layo
 ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-render.md)).
 
 ## Public API
-- `colour::resolve(colour, format, height) -> Resolved` — decides every part of a `ColourDescription`: what the stream leaves
+- `colour::resolve(colour, format, width, height) -> Resolved` — decides every part of a `ColourDescription`: what the stream leaves
   unstated is guessed as section 5.2 of the step 5 design says.
 - `Resolved { matrix, full_range, primaries, transfer, chroma }` with `Matrix` (`Bt601`, `Bt709`, `Bt2020`), `Primaries`
   (`Bt601Pal`, `Bt601Ntsc`, `Bt709`, `Bt2020`, `DciP3`, `DisplayP3`), `Transfer` (`Bt1886`, `Srgb`, `Linear`, `Pq`, `Hlg`) and
@@ -22,9 +22,10 @@ Step 5a starts with the `colour` module; the transfer curves, tone mapping, layo
   D65 with the Bradford transform.
 
 ## Invariants
-- The guesses (step 5 design, section 5.2): matrix BT.2020 with BT.2020 primaries, else BT.601 up to 576 rows and BT.709 above;
-  primaries BT.601 PAL at 576 rows, BT.601 NTSC at 480 rows and below, else BT.709; transfer BT.1886; range limited; chroma
-  left in 4:2:0 and 4:2:2. Matrices Koma does not apply (`Identity`, `ICtCp`, `Other`) get the guess for the height,
+- The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
+  high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
+  definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range
+  limited; chroma left in 4:2:0 and 4:2:2. Matrices Koma does not apply (`Identity`, `ICtCp`, `Other`) get the guess for the size,
   BT.2020 constant luminance gets the non-constant matrix, and `Other` primaries and transfers get the unstated guess.
 - The crate does not log. A caller that reports a guess compares `Resolved` with the stream's description.
 - Siting is 0 in every direction the format does not subsample: 4:4:4 is always centred, 4:2:2 always vertically.
