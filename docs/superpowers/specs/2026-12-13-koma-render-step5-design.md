@@ -74,8 +74,8 @@ dependencies; `koma-render` or `koma-viewer` changing the installers.
 - **Missing metadata:** `ColourDescription` has no chroma location and Koma reads no HDR static metadata yet
   (mastering display, content light level). Tone mapping and chroma siting need both, so 5a adds them.
 - **Tests and coverage (ADR-0008):** 100 % line and region coverage; humble objects only for code without decisions.
-  GitHub-hosted runners have no GPU: CI uses software adapters (lavapipe on Linux, WARP on Windows). Whether the macOS
-  runners offer a Metal adapter is unknown **[Verify]**.
+  GitHub-hosted runners have no GPU: CI uses software adapters (lavapipe on Linux, WARP on Windows) and the macOS runner
+  offers a Metal adapter (probe of 2026-12-13, [ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md)).
 - **Packaging:** `koma-app` does not ship FFmpeg or sound yet: no package format carries Koma's FFmpeg build
   (ADR-0038), the `.deb` lacks `libasound2t64` and the Flatpak lacks `--socket=pulseaudio`. Wiring the player into
   `koma-app` would need all of that first, so 5a keeps the window out of the installers (owner, 2026-12-13).
@@ -198,14 +198,10 @@ known, so nothing is allocated per frame. The measurement and the outcome are re
   curve and through the tone map; chroma siting with single-colour chroma edges; letterboxing at odd sizes; the
   scalers on a zone plate, against the reference. Tolerance: at most 1 code value per channel, mean error at
   most 0.25 **[Call]**. These tests count toward coverage.
-- **macOS:** the plan's first task runs a probe job on all three runners. If the macOS runner has no Metal adapter,
-  an ADR decides how `koma-render`'s GPU files are covered there (for example: counted on Linux and Windows only,
-  through an `xtask` rule that is visible in the exclusions check), and how mutants of those files are judged there
-  **[Verify]**.
 - **Shader logic** cannot be measured by llvm-cov or mutated by cargo-mutants. A new ADR (refining ADR-0008) states
   the rule: every branch and curve in a shader has a GPU test against the `f64` reference, and the GPU tests count
   toward the coverage of the Rust files that drive the GPU (ADR-0008 so far said GPU integration tests do not count).
-  The Rust GPU files are mutated like the rest, and the mutation gate runs their tests on lavapipe and WARP.
+  The Rust GPU files are mutated like the rest, and the mutation gate runs their tests on lavapipe, WARP and Metal.
 - **Humble files**, listed in the coverage exclusions: the GPU-setup file and the Slint window wiring in `koma-viewer`.
 - **Media:** new synthetic clips in `crates/koma-ffmpeg/tests/media/` made by `generate.sh`: a 10-bit PQ clip with
   mastering-display and content-light metadata, an HLG clip, a BT.601 SD clip, a clip with centre chroma siting. The
@@ -245,7 +241,6 @@ Catmull-Rom; whether chroma upsampling happens in the convert pass or a separate
 staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
 
 ## 9. Open items
-- **[Verify]** a Metal adapter on the macOS runners (5.7).
 - **[Call]** the default GPU (5.6), the window without a colour (5.6), uniform-driven shaders (5.3), the tone-map
   reference white and knee (5.3), the gamut soft clip, the GPU-test tolerance, the GPU budget; each can change after measurement, with the
   change recorded here.

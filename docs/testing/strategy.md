@@ -107,7 +107,8 @@ when no adapter exists. Only the GPU-setup file is a humble object.
 1. `ffmpeg-sys-next` generates Rust enums, and a C value outside their variants read as one is undefined behaviour.
    Colour fields of `AVCodecParameters` and `AVFrame` (file data; Matroska does not range-check them) are read raw,
    as `ptr::addr_of!(..).cast::<u32>().read()`; `av_channel_layout_channel_from_index` is never called (it returns
-   `AV_CHAN_AMBISONIC_BASE + n`).
+   `AV_CHAN_AMBISONIC_BASE + n`). C structs the bindings lack (side data payloads) are mirrored as `#[repr(C)]`
+   integer-only types and read by prefix with `read_unaligned` through the `Plain` marker trait.
 2. A `?` or `if` whose error side no test takes leaves an uncovered region; an `and_then`/`map` chain does not.
    Calls tests cannot make fail (allocations, parameter copies) go through `guard::non_null`/`guard::present` in
    combinator chains; every other `?` has a test for its error side.
