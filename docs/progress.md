@@ -24,7 +24,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request (branch `perf/faster-tests`): a faster mutation gate ([ADR-0042](adr/0042-mutation-tests-with-nextest.md)). Plan 4b is merged (#29, #30, #32, #34 and #35).
+Pull request (branch `feat/unviable-check`): the mutation gate fails when most mutants do not build ([ADR-0043](adr/0043-mutation-gate-refuses-mostly-unviable-runs.md)). The faster mutation gate (#37, ADR-0042) is merged.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

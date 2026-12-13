@@ -21,7 +21,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 | Lint | `cargo clippy --all-targets -- -D warnings` | clean (workspace lint config) |
 | Unit tests | run by the coverage gate (`cargo llvm-cov`); doc tests by `cargo test --workspace --doc` | all pass |
 | Coverage | `cargo llvm-cov` | 100% lines and regions of the code compiled on each OS, excluding only listed files |
-| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**, per shard in CI); full run scheduled | 0 missed and 0 timed-out mutants |
+| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**, per shard in CI); full run scheduled | 0 missed and 0 timed-out mutants; not mostly unviable ([ADR-0043](../adr/0043-mutation-gate-refuses-mostly-unviable-runs.md)) |
 | Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
 | Tokens | `cargo xtask lint-tokens` | no colour/length/duration literals outside `ui/theme/` |
 | Licenses/advisories | `cargo deny check` | pass ([ADR-0010](../adr/0010-licensing-policy.md)) |
@@ -45,6 +45,8 @@ cargo-mutants runs each mutant's tests with cargo-nextest and its `mutants` prof
 ([ADR-0042](../adr/0042-mutation-tests-with-nextest.md)): the run stops at the first failing test and stops the tests
 still running; doc tests and examples are not built per mutant (the gate builds them once). A mutant that only a
 doc test kills is therefore missed; cover that behaviour with a unit test. Each test runs in its own process.
+A run in which at least 10 mutants did not build and they outnumber those that did fails the gate (ADR-0043): it
+means broken cargo-mutants settings, which would otherwise pass without testing anything.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 
