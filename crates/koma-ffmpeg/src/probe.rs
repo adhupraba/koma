@@ -197,8 +197,8 @@ pub fn map_probe(data: &ProbeData) -> Result<MediaInfo, FfmpegError> {
 mod tests {
     use super::*;
     use koma_core::{
-        ChannelPosition as P, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange,
-        ColourTransfer, MediaTime, PixelFormat,
+        ChannelPosition as P, ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries,
+        ColourRange, ColourTransfer, MediaTime, PixelFormat,
     };
 
     const NOPTS: i64 = sys::AV_NOPTS_VALUE;
@@ -348,6 +348,7 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt2020,
                     transfer: ColourTransfer::Pq,
+                    chroma: ChromaLocation::Unspecified,
                 },
             })
         );

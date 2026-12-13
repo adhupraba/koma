@@ -14,7 +14,8 @@ pub mod time;
 
 pub use location::{SourceId, VPath, VPathError};
 pub use media::{
-    ChannelPosition, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
+    ChannelPosition, ChromaLocation, Chromaticity, ColourDescription, ColourMatrix,
+    ColourPrimaries, ColourRange, ColourTransfer, ContentLight, HdrMetadata, MasteringDisplay,
     PixelFormat,
 };
 pub use playable::{Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind};

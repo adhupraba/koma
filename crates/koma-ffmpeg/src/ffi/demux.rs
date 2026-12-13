@@ -567,8 +567,8 @@ mod tests {
 
     use koma_core::fakes::MemoryRandomAccess;
     use koma_core::{
-        ChannelPosition as P, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange,
-        ColourTransfer, MediaTime, PixelFormat, SourceError, TimeBase,
+        ChannelPosition as P, ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries,
+        ColourRange, ColourTransfer, MediaTime, PixelFormat, SourceError, TimeBase,
     };
 
     use super::*;
@@ -784,6 +784,7 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt709,
                     transfer: ColourTransfer::Bt709,
+                    chroma: ChromaLocation::Unspecified,
                 },
             }
         );
@@ -865,6 +866,7 @@ mod tests {
                 range: ColourRange::Limited,
                 primaries: ColourPrimaries::Bt2020,
                 transfer: ColourTransfer::Pq,
+                chroma: ChromaLocation::Unspecified,
             }
         );
         assert_eq!(

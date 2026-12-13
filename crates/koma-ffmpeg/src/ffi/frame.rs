@@ -416,7 +416,8 @@ fn fits(start: usize, len: usize, buffer: usize, size: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use koma_core::{
-        ChannelPosition as P, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
+        ChannelPosition as P, ChromaLocation, ColourMatrix, ColourPrimaries, ColourRange,
+        ColourTransfer,
     };
 
     use super::*;
@@ -565,6 +566,7 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt709,
                     transfer: ColourTransfer::Bt709,
+                    chroma: ChromaLocation::Unspecified,
                 }
             );
             assert_eq!(frame.duration(), MediaTime::from_millis(40));
@@ -594,6 +596,7 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt2020,
                     transfer: ColourTransfer::Pq,
+                    chroma: ChromaLocation::Unspecified,
                 }
             );
         });

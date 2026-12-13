@@ -3,8 +3,8 @@
 
 use ffmpeg_sys_next as sys;
 use koma_core::{
-    ChannelPosition, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
-    PixelFormat,
+    ChannelPosition, ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange,
+    ColourTransfer, PixelFormat,
 };
 
 /// The value stored for `key`, or `fallback` when the table has no row for it.
@@ -318,6 +318,7 @@ pub(crate) fn colour(raw: RawColour) -> ColourDescription {
         range: lookup(&RANGES, raw.range, ColourRange::Unspecified),
         primaries: lookup(&PRIMARIES, raw.primaries, ColourPrimaries::Other),
         transfer: lookup(&TRANSFERS, raw.transfer, ColourTransfer::Other),
+        chroma: ChromaLocation::Unspecified,
     }
 }
 
@@ -610,6 +611,7 @@ mod tests {
             range,
             primaries,
             transfer,
+            chroma: ChromaLocation::Unspecified,
         };
         assert_eq!(
             describe(1, 1, 1, 1),
