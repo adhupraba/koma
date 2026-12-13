@@ -27,18 +27,21 @@ Whether the GitHub-hosted runners offer an adapter was unknown. The probe ran on
 
 ## Decision
 - A GPU test uploads a synthetic frame, draws, reads the result back and compares it with a CPU reference of the same
-  math in `f64` (a test-support module), within a stated tolerance. It does not compare with golden images. Golden PNGs
-  remain only for the scalers, where no closed-form reference exists.
+  math in `f64` (a test-support module), within a stated tolerance. There are no golden images: the scalers
+  (bilinear and Catmull-Rom have a closed form) are compared with the same reference.
 - Every branch and every curve in a shader has such a test. A shader change without one is a defect.
 - GPU tests count toward the line and region coverage of the Rust files that drive the GPU, and the mutation gate runs
   them, so mutants of those files are judged by them. Only the GPU-setup file (instance, adapter, device) is a humble
   object listed in the coverage exclusions.
 - GPU tests run in the gate on all three operating systems: lavapipe on Linux, WARP on Windows, and the Metal adapter of
-  the macOS runner. A GPU test fails, and never skips, when no adapter exists. There is no macOS exception.
+  the macOS runner. A GPU test fails, and never skips, when no adapter exists. There is no macOS exception. This rule
+  binds the tests only: the planned CPU rendering through a software GPU (see Deferred findings in `docs/progress.md`)
+  changes the product path, not the tests.
 - Linux CI installs lavapipe (`mesa-vulkan-drivers`); plan task 9 adds that step to the workflows.
 
 ## Consequences
 - Shader errors are caught by the same gates as Rust errors, with the reference math written independently from the standards.
 - The gate and the mutation run need an adapter, so a contributor's machine needs a GPU or a software Vulkan driver.
-- Mutation runs get slower by the cost of device creation per test; tests share one device per process where possible.
+- Every GPU test in a test binary shares one device, created once in the test-support module, so device creation is paid
+  once per binary; this keeps the mutation gate within its per-shard budget on macOS.
 - The testing strategy replaces its "Golden image" layer with "GPU reference" and states the shader rule.

@@ -196,7 +196,7 @@ known, so nothing is allocated per frame. The measurement and the outcome are re
   test uploads a synthetic frame, draws, reads the result back and compares it with a CPU reference of the same math
   in `f64` (a test-support module): colour bars at every matrix, range and bit depth; ramps through every transfer
   curve and through the tone map; chroma siting with single-colour chroma edges; letterboxing at odd sizes; the
-  scalers on a zone plate against committed golden PNGs. Tolerance: at most 1 code value per channel, mean error at
+  scalers on a zone plate, against the reference. Tolerance: at most 1 code value per channel, mean error at
   most 0.25 **[Call]**. These tests count toward coverage.
 - **macOS:** the plan's first task runs a probe job on all three runners. If the macOS runner has no Metal adapter,
   an ADR decides how `koma-render`'s GPU files are covered there (for example: counted on Linux and Windows only,

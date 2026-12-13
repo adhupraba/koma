@@ -92,7 +92,7 @@ Platform-specific code must also be covered: CI runs the gates on Windows, macOS
 checks follow the [hardware matrix](hardware-matrix.md).
 
 Allowed exclusions: `main.rs` wiring; `extern "C"` shims and the minimal glue around them; OS-API calls
-whose only logic is parameter passing; GPU surface creation. **Not** allowed: anything with `if`/`match`/
+whose only logic is parameter passing; GPU setup: instance, adapter, device and surface creation. **Not** allowed: anything with `if`/`match`/
 loops deciding behaviour, parsing, state, timing, error mapping — move that logic out and test it.
 `.slint` files are not measured by llvm-cov, so they hold no decision logic beyond binding view-model properties.
 Exclusions are per file on stable Rust, so every humble object lives in its own file.
@@ -122,8 +122,7 @@ when no adapter exists. Only the GPU-setup file is a humble object.
 ## 5. Test data and determinism
 - **Sample media:** public samples are not committed; a script downloads them with SHA-256 checksums and CI caches
   them. Each sample's source and licence are recorded in [sample-media.md](sample-media.md).
-- **Golden images:** only for the scalers (no closed-form reference): small PNGs in the repository (binary per `.gitattributes`), one baseline set per software
-  adapter (lavapipe, WARP, Metal), compared with a per-pixel and mean tolerance **[Call]**; baselines change only through
-  an `xtask` command and are reviewed like code.
+- **GPU reference:** no golden images and no baselines. Every GPU test, the scalers included, compares the read-back
+  output with the `f64` reference of the same math, with a per-channel and mean tolerance **[Call]**.
 - **Flaky tests:** unit tests are never retried. A flaky integration test is quarantined with an issue and fixed or
   removed within a week **[Call]**.
