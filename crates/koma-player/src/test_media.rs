@@ -29,3 +29,73 @@ pub(crate) fn info(clip: &[u8]) -> MediaInfo {
 pub(crate) fn path(name: &str) -> VPath {
     VPath::new(SourceId(1), name).unwrap()
 }
+
+/// Changes to the MPEG-TS clip, which is a row of packets of 188 bytes.
+pub(crate) mod ts {
+    use std::ops::RangeBounds;
+
+    /// The packet ids of the clip's streams.
+    pub(crate) const VIDEO: u16 = 0x100;
+    pub(crate) const AUDIO: u16 = 0x101;
+
+    const PACKET: usize = 188;
+
+    fn pid(packet: &[u8]) -> u16 {
+        u16::from_be_bytes([packet[1] & 0x1f, packet[2]])
+    }
+
+    /// The clip without the packets of one stream that start in these bytes.
+    pub(crate) fn without(clip: &[u8], stream: u16, bytes: impl RangeBounds<usize>) -> Vec<u8> {
+        let packets = clip.chunks(PACKET).enumerate();
+        let kept =
+            packets.filter(|(n, packet)| !bytes.contains(&(n * PACKET)) || pid(packet) != stream);
+        kept.flat_map(|(_, packet)| packet).copied().collect()
+    }
+
+    /// The clip with all times moved by `first` seconds, and by `second` from its middle on.
+    pub(crate) fn shifted(clip: &[u8], first: u64, second: u64) -> Vec<u8> {
+        let mut clip = clip.to_vec();
+        let middle = clip.len() / 2;
+        for (n, packet) in clip.chunks_mut(PACKET).enumerate() {
+            let by = if n * PACKET < middle { first } else { second } * 90_000;
+            let (has_start, has_field) = (packet[1] & 0x40 != 0, packet[3] & 0x20 != 0);
+            let mut at = 4;
+            if has_field {
+                let length = usize::from(packet[4]);
+                if length > 6 && packet[5] & 0x10 != 0 {
+                    shift_clock(&mut packet[6..12], by);
+                }
+                at += 1 + length;
+            }
+            if has_start && matches!(pid(packet), VIDEO | AUDIO) {
+                // Each has a PTS, and some have a DTS too.
+                shift_stamp(&mut packet[at + 9..at + 14], by);
+                if packet[at + 7] >> 6 == 3 {
+                    shift_stamp(&mut packet[at + 14..at + 19], by);
+                }
+            }
+        }
+        clip
+    }
+
+    /// A program clock reference: 33 bits of 90 kHz, and then others.
+    fn shift_clock(field: &mut [u8], by: u64) {
+        let old = field
+            .iter()
+            .fold(0, |sum, byte| sum << 8 | u64::from(*byte));
+        let new = (old + (by << 15)).to_be_bytes();
+        field.copy_from_slice(&new[2..]);
+    }
+
+    /// A PTS or DTS: 33 bits of 90 kHz in three groups, each followed by a set bit.
+    fn shift_stamp(field: &mut [u8], by: u64) {
+        let old = field
+            .iter()
+            .fold(0, |sum, byte| sum << 8 | u64::from(*byte));
+        let time = (old >> 3 & 0x1_c000_0000) | (old >> 2 & 0x3fff_8000) | (old >> 1 & 0x7fff);
+        let time = time + by;
+        let mark = old & 0xf0_0000_0000 | 0x01_0001_0001;
+        let new = (time & 0x1_c000_0000) << 3 | (time & 0x3fff_8000) << 2 | (time & 0x7fff) << 1;
+        field.copy_from_slice(&(mark | new).to_be_bytes()[3..]);
+    }
+}

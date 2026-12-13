@@ -22,8 +22,10 @@ and "Changes made with plan 4b"; ADR-0012, 0031, 0040.
 - Locks guard only moves of a few pointers. No lock is held while decoding, reading, or calling out.
 - 100 % lines and regions, no missed and no timed-out mutants; no sleeps and no sound device in tests. Tests bound every loop and every
   wait (`recv_timeout`, 5 s).
-- Commits per AGENTS.md §6. Seven pull requests because of the mutation budget of 600 s, which macOS and Windows reach at about 2.5 times the local time: 4b-1 is Tasks 1 to 5, 4b-2
-  is Tasks 6 and 7, 4b-3 is the worker and Task 9, 4b-4 is the rest of Task 8, 4b-5 is what the review of both added for damaged files, 4b-6 is Task 10, and 4b-7 is Tasks 11 and 12 (split on 2026-12-13, when Tasks 8 and 9 together took 915 s on Windows). Each ends with `cargo xtask ci --base origin/main`, a whole-branch review and its record on the pull request.
+- Commits per AGENTS.md §6. Five pull requests because of the mutation budget of 600 s, which macOS and Windows reach at about 2.5 times the local time: 4b-1 is Tasks 1 to 5, 4b-2
+  is Tasks 6 and 7, 4b-3 is the worker and Task 9, 4b-4 is the rest of Task 8 with what the review of #31 added for damaged files, and 4b-5 is Tasks 10 to 12 (split
+  into seven on 2026-12-13, when Tasks 8 and 9 together took 915 s on Windows; regrouped into five the same day, when CI split the mutants in two shards,
+  [ADR-0041](../../adr/0041-mutation-gate-shards.md)). Each ends with `cargo xtask ci --base origin/main`, a whole-branch review and its record on the pull request.
 
 ## Review Focus
 1. **The length in the file is wrong.** A cut-off download ends where its data ends, not after hours of silence; a file that runs longer than
@@ -266,7 +268,7 @@ impl Core {
   `Playing`, epochs only rise, nothing after `Stop` until `Open`, `deadline` never lies behind `now` after a `Tick`, and no input changes anything through an old epoch.
 - [x] **Implement. Commit** `feat(player): decide seeks, ends and faults`. Gate; review; **pull request 4b-2**.
 
-## Pull requests 4b-3 to 4b-7: the threads
+## Pull requests 4b-3 to 4b-5: the threads
 
 ### Task 8: workers and the demux thread
 **Files:** Modify `src/worker.rs`. Create `src/demux.rs`.
@@ -300,11 +302,11 @@ impl DemuxWorker { pub fn new(playable: Arc<Playable>, opener: Opener, interrupt
 
 - [x] **Tests, worker:** commands come before steps and in order; a panic reaches `gone(true)`; dropping the handle ends a parked thread; 100,000 sends from another thread: each is taken with the flag
   clear, and a trigger after the last take is still set.
-- [ ] **Tests, demux** (calling `step` directly): the MP4 clip gives each lane a `Part`, its packets in order and `End`; a seek to 1.5 s starts at the keyframe at 1 s; the TS clip seeked exactly to its 1.5 s decodes to a picture
+- [x] **Tests, demux** (calling `step` directly): the MP4 clip gives each lane a `Part`, its packets in order and `End`; a seek to 1.5 s starts at the keyframe at 1 s; the TS clip seeked exactly to its 1.5 s decodes to a picture
   at the target; two parts give two `Part`s and rising times; a file cut in the middle says `Finish` with `until` at its last data, and as a first part `Continue`; a `Playable` whose
   end is 1 s too early still gives every packet (Review Focus 1); a full lane waits and goes on after a pop; a full lane beside an empty one goes on to 128 MiB and then gives `Quiet` or `Ready` (test with tiny limits passed in); an
   unsupported codec is `Broken` for one lane only (Review Focus 5); a missing file says `Fail(Source(NotFound))`; a blocking source returns to the mailbox when interrupted.
-- [ ] **Implement. Commit** `feat(player): demux on a thread of its own`.
+- [x] **Implement. Commit** `feat(player): demux on a thread of its own`.
 
 ### Task 9: the video thread
 **Files:** Create `src/video.rs`.
@@ -375,4 +377,4 @@ underruns and the largest distance between the picture's time and the clock. It 
 
 - [ ] By hand on a virtual output: the 4K 120 Mb/s sample and the clips at 0.25×, 1× and 2×, ten seeks each, on battery and on mains. Record the figures with date and machine in the README.
 - [ ] By hand with the owner's consent on real speakers: speech and music at 0.25× to 2× (V-87), and the tone example.
-- [ ] Gate; review; **pull request 4b-7**. Step 4 is done in `docs/roadmap.md`.
+- [ ] Gate; review; **pull request 4b-5**. Step 4 is done in `docs/roadmap.md`.

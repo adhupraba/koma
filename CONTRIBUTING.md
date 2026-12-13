@@ -87,7 +87,7 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 - `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
   merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and nine checks from GitHub Actions
   (app 15368), run on the latest base: `gate`, `mutants` and `package` on each OS. The package checks are live
-  (applied 2026-12-06); the `mutants` checks are added with [ADR-0041](docs/adr/0041-mutation-gate-shards.md).
+  (applied 2026-12-06); the `mutants` checks ([ADR-0041](docs/adr/0041-mutation-gate-shards.md)) since 2026-12-13.
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
   `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the
   bypass never covers the checks of `main-protection.json`. **It is disabled since 2026-12-06**

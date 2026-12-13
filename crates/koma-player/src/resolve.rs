@@ -49,8 +49,6 @@ pub fn playable(parts: &[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>
 
 /// Whether a segment of this file that ends at `end` covers all that the file claims to hold. Such a segment plays to the end of the data,
 /// because the claim can be wrong.
-// The demux thread, which follows, asks for it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn runs_to_end(info: &MediaInfo, end: MediaTime) -> bool {
     length(info).is_none_or(|length| end >= plus(first(info), length))
 }
