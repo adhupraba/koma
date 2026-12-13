@@ -669,6 +669,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "koma-render"
+version = "0.1.0"
+dependencies = [
+ "koma-core",
+]
+
+[[package]]
 name = "koma-sources"
 version = "0.1.0"
 dependencies = [
