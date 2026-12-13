@@ -1,5 +1,6 @@
-# The commit gate on every tier-1 OS (ADR-0011, ADR-0030). Required checks: gate / linux, gate / windows,
-# gate / macos. Third-party actions are pinned by commit SHA; the comment names the release.
+# The commit gate on every tier-1 OS (ADR-0011, ADR-0030). The mutants of a change are split in two shards (ADR-0041):
+# `gate` runs every gate with shard 0/2, `mutants` runs shard 1/2 alone. Required checks: gate and mutants on linux,
+# windows and macos. Third-party actions are pinned by commit SHA; the comment names the release.
 name: ci
 
 on:
@@ -19,14 +20,17 @@ env:
 
 jobs:
   gate:
-    name: gate / ${{ matrix.label }}
+    name: ${{ matrix.job }} / ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: linux }
-          - { os: windows-latest, label: windows }
-          - { os: macos-latest, label: macos }
+          - { os: ubuntu-latest, label: linux, job: gate }
+          - { os: windows-latest, label: windows, job: gate }
+          - { os: macos-latest, label: macos, job: gate }
+          - { os: ubuntu-latest, label: linux, job: mutants }
+          - { os: windows-latest, label: windows, job: mutants }
+          - { os: macos-latest, label: macos, job: mutants }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -39,6 +43,8 @@ jobs:
         with:
           # ffmpeg-sys-next's generated bindings depend on the FFmpeg headers, not on Cargo.lock.
           key: ${{ hashFiles('xtask/ffmpeg.toml') }}
+          # Both jobs of an OS share the key; the gate's target folder holds more (clippy, coverage, doc tests).
+          save-if: ${{ matrix.job == 'gate' }}
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-deny@0.19.4
@@ -84,7 +90,7 @@ jobs:
         with:
           path: .ffmpeg/install
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
-      - name: cargo xtask ci
+      - name: cargo xtask ${{ matrix.job == 'gate' && 'ci' || 'mutants' }}
         shell: bash
         env:
           # Pull requests: mutants test the diff from the base branch. Pushes to main: the last commit.
@@ -95,4 +101,10 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           # rust-cache turns incremental builds off, but the mutation gate rebuilds one crate hundreds of times.
           CARGO_INCREMENTAL: "1"
-        run: cargo xtask ci --base "$BASE"
+          JOB: ${{ matrix.job }}
+        run: |
+          if [ "$JOB" = gate ]; then
+            cargo xtask ci --base "$BASE" --shard 0/2
+          else
+            cargo xtask mutants --base "$BASE" --shard 1/2
+          fi

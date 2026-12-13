@@ -13,6 +13,7 @@ Last updated: 2026-12-13
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
 - Phase 1 step 2 (`koma-core` playback types) is done since 2026-12-07: [spec](superpowers/specs/2026-12-07-koma-core-playback-types-design.md), [plan](superpowers/plans/2026-12-07-phase1-step2-koma-core.md), [crate README](../crates/koma-core/README.md). `koma-core` holds media time, source paths, the Playable and the `RandomAccess` byte-stream contract; later steps add their own types to it.
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
+- CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 600 s budget, so a pull request may hold about twice as many mutants.
 
 ## Next action
 Phase 1 step 4b: [plan 4b](superpowers/plans/2026-12-12-phase1-step4b-koma-player.md) (`koma-player`, approved by the owner on 2026-12-12), from Task 8: the demux thread. Until the Windows and macOS parts of S1 and S4 have run
@@ -23,7 +24,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4b-3 (branch `feat/step4b-video`): the worker and Task 9 of plan 4b. Pull requests 4b-1 (#29) and 4b-2 (#30) are merged. The rest of plan 4b exists on local branches and follows in parts that fit the mutation budget.
+Branch `ci/mutants-shards`: the mutation gate in two shards per OS in CI ([ADR-0041](adr/0041-mutation-gate-shards.md)). Pull requests 4b-1 to 4b-3 (#29, #30 and #32) are merged; 4b-4 (branch `feat/step4b-demux`) follows, and the rest of plan 4b exists on local branches.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

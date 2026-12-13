@@ -7,6 +7,15 @@ pub enum Command {
     Ci {
         /// The revision whose merge base with `HEAD` the diff starts from.
         base: String,
+        /// Only this shard of the mutants, such as `1/2` (counted from 0), when given.
+        shard: Option<String>,
+    },
+    /// Runs only the mutation gate of `ci`, as CI does for the second shard.
+    Mutants {
+        /// The revision whose merge base with `HEAD` the diff starts from.
+        base: String,
+        /// Only this shard of the mutants, such as `1/2` (counted from 0), when given.
+        shard: Option<String>,
     },
     /// Checks links, anchors, crate READMEs and the ADR index.
     CheckDocs,
@@ -40,13 +49,17 @@ pub enum Command {
 pub const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
-  ci [--base <rev>]  run every gate; mutants test the diff against <rev> (default HEAD)
+  ci [--base <rev>] [--shard <k/n>]
+                     run every gate; mutants test the diff against <rev> (default HEAD),
+                     only shard k of n (counted from 0) when given
   check-docs         check links, anchors, crate READMEs and the ADR index
   check-identity     check that the Flatpak files, authors and Windows metadata match the identity
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
   ffmpeg build       build FFmpeg from the pinned sources into .ffmpeg/install
   ffmpeg env         print the environment that makes the built FFmpeg usable
+  mutants [--base <rev>] [--shard <k/n>]
+                     run only the mutation gate of ci
   mutants-full       mutation-test the whole workspace
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
@@ -63,12 +76,10 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["ci"] => Ok(Command::Ci {
-            base: "HEAD".to_owned(),
-        }),
-        ["ci", "--base", base] => Ok(Command::Ci {
-            base: (*base).to_owned(),
-        }),
+        ["ci", rest @ ..] => diff_options(rest).map(|(base, shard)| Command::Ci { base, shard }),
+        ["mutants", rest @ ..] => {
+            diff_options(rest).map(|(base, shard)| Command::Mutants { base, shard })
+        }
         ["check-docs"] => Ok(Command::CheckDocs),
         ["check-identity"] => Ok(Command::CheckIdentity),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
@@ -85,6 +96,26 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }),
         _ => Err(USAGE.to_owned()),
     }
+}
+
+/// Reads `--base <rev>` and `--shard <k/n>`, each at most once and in any order; the base defaults to `HEAD`.
+fn diff_options(mut rest: &[&str]) -> Result<(String, Option<String>), String> {
+    let (mut base, mut shard) = (None, None);
+    while let [flag, value, tail @ ..] = rest {
+        let slot = match *flag {
+            "--base" => &mut base,
+            "--shard" => &mut shard,
+            _ => return Err(USAGE.to_owned()),
+        };
+        if slot.replace((*value).to_owned()).is_some() {
+            return Err(USAGE.to_owned());
+        }
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        return Err(USAGE.to_owned());
+    }
+    Ok((base.unwrap_or_else(|| "HEAD".to_owned()), shard))
 }
 
 #[cfg(test)]
@@ -108,7 +139,8 @@ mod tests {
         assert_eq!(
             parse(&args(&["ci"])),
             Ok(Command::Ci {
-                base: "HEAD".to_owned()
+                base: "HEAD".to_owned(),
+                shard: None,
             })
         );
     }
@@ -118,9 +150,70 @@ mod tests {
         assert_eq!(
             parse(&args(&["ci", "--base", "origin/main"])),
             Ok(Command::Ci {
-                base: "origin/main".to_owned()
+                base: "origin/main".to_owned(),
+                shard: None,
             })
         );
+    }
+
+    #[test]
+    fn ci_accepts_a_shard_before_or_after_the_base() {
+        let expected = Ok(Command::Ci {
+            base: "origin/main".to_owned(),
+            shard: Some("1/2".to_owned()),
+        });
+        assert_eq!(
+            parse(&args(&["ci", "--base", "origin/main", "--shard", "1/2"])),
+            expected
+        );
+        assert_eq!(
+            parse(&args(&["ci", "--shard", "1/2", "--base", "origin/main"])),
+            expected
+        );
+    }
+
+    #[test]
+    fn ci_shard_without_base_defaults_base_to_head() {
+        assert_eq!(
+            parse(&args(&["ci", "--shard", "0/2"])),
+            Ok(Command::Ci {
+                base: "HEAD".to_owned(),
+                shard: Some("0/2".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn ci_options_given_twice_or_unknown_are_usage_errors() {
+        assert!(parse(&args(&["ci", "--base", "a", "--base", "b"])).is_err());
+        assert!(parse(&args(&["ci", "--shard", "0/2", "--shard", "1/2"])).is_err());
+        assert!(parse(&args(&["ci", "--jobs", "2"])).is_err());
+        assert!(parse(&args(&["ci", "--shard"])).is_err());
+    }
+
+    #[test]
+    fn parses_mutants() {
+        assert_eq!(
+            parse(&args(&["mutants"])),
+            Ok(Command::Mutants {
+                base: "HEAD".to_owned(),
+                shard: None,
+            })
+        );
+        assert_eq!(
+            parse(&args(&[
+                "mutants",
+                "--base",
+                "origin/main",
+                "--shard",
+                "1/2"
+            ])),
+            Ok(Command::Mutants {
+                base: "origin/main".to_owned(),
+                shard: Some("1/2".to_owned()),
+            })
+        );
+        assert!(parse(&args(&["mutants", "--base"])).is_err());
     }
 
     #[test]
