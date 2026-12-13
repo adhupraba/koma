@@ -18,7 +18,7 @@ Claude with the owner's delegation.
 | [0005](0005-zero-copy-hw-decode-into-wgpu.md) | Zero-copy hardware decode into wgpu (with the frame hand-off contract) | Proposed — accepted only if spike S1 passes (Linux part met 2026-12-06) |
 | [0006](0006-sqlite-library-database.md) | SQLite for the library database | Accepted |
 | [0007](0007-centralised-theme-tokens.md) | Centralised theme tokens as Slint globals | Accepted |
-| [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted |
+| [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted (refined by 0045) |
 | [0009](0009-api-keys.md) | Third-party API keys in an open-source app | Accepted |
 | [0010](0010-licensing-policy.md) | Licensing and dependency policy | Accepted — binaries keep Slint's Royalty-free terms (owner, 2026-12-03); superseded in part by 0033 |
 | [0011](0011-trunk-based-development.md) | Trunk-based development on main | Accepted — short-lived pull requests (owner, 2026-12-03); superseded in part by 0036 (review requirement) |
@@ -29,7 +29,7 @@ Claude with the owner's delegation.
 | [0016](0016-motion-system.md) | Motion system | Accepted |
 | [0017](0017-fonts-and-icons.md) | Fonts and icons | Accepted |
 | [0018](0018-no-telemetry.md) | No telemetry | Accepted |
-| [0019](0019-workspace-and-crate-boundaries.md) | Workspace layout and crate boundaries | Accepted |
+| [0019](0019-workspace-and-crate-boundaries.md) | Workspace layout and crate boundaries | Accepted (refined by 0046) |
 | [0020](0020-window-chrome-and-resizing.md) | Window chrome and resizing | Accepted |
 | [0021](0021-media-server-libraries.md) | Media servers as library providers | Accepted |
 | [0022](0022-spikes-outside-the-gated-workspace.md) | Spikes outside the gated workspace | Accepted |
@@ -55,3 +55,5 @@ Claude with the owner's delegation.
 | [0042](0042-mutation-tests-with-nextest.md) | Mutants' tests run with cargo-nextest, stopping at the first failure; refines 0008 | Accepted (owner, 2026-12-13) |
 | [0043](0043-mutation-gate-checks-unviable-builds.md) | The mutation gate fails when a mutant did not build for another reason than rustc; refines 0008 | Accepted (owner, 2026-12-13) |
 | [0044](0044-flatpak-check-on-every-pull-request.md) | The Flatpak check runs on every pull request and is required; supersedes part of 0034 | Accepted (owner, 2026-12-13) |
+| [0045](0045-gpu-code-tested-against-a-reference.md) | GPU code is tested against an `f64` reference and counts toward coverage; refines 0008 | Accepted (2026-12-13) |
+| [0046](0046-development-viewer-crate.md) | A development viewer crate, `koma-viewer`, until step 11; refines 0019 | Accepted (2026-12-13) |

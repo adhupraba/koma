@@ -114,12 +114,12 @@ pub struct HdrMetadata { pub mastering: Option<MasteringDisplay>, pub content_li
 **Files:** Create `docs/adr/0045-gpu-code-tested-against-a-reference.md`, `docs/adr/0046-development-viewer-crate.md`; modify
 `docs/adr/README.md`, `docs/testing/strategy.md` (§3 table: the golden-image row becomes "GPU reference"; §4 a paragraph for shaders),
 `docs/verify-register.md` (close or open the macOS row), `docs/progress.md`.
-- [ ] ADR-0045 (refines ADR-0008), with Task 3's results: GPU tests compare read-back output with the `f64` reference instead of
+- [x] ADR-0045 (refines ADR-0008), with Task 3's results: GPU tests compare read-back output with the `f64` reference instead of
   golden images; each shader branch and curve has such a test; these tests count toward the coverage of the Rust files that drive the GPU
   and run in the mutation gate. For macOS: if Task 3 found a working adapter, the same; if not, `xtask` excludes the files listed as
   "GPU-driving" in `coverage-exclusions.md` from coverage and mutants on that host only, and the exclusions check prints that rule.
-- [ ] ADR-0046 (refines ADR-0019): `koma-viewer`, its dependencies, that no package builds it, and that step 11 removes it.
-- [ ] Run the gate, commit `docs(adr): test GPU code against a reference`.
+- [x] ADR-0046 (refines ADR-0019): `koma-viewer`, its dependencies, that no package builds it, and that step 11 removes it.
+- [x] Run the gate, commit `docs(adr): test GPU code against a reference`.
 
 ## Pull request 5a-2: the decisions, in pure Rust
 
