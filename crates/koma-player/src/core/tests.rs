@@ -1346,6 +1346,25 @@ fn a_device_that_keeps_failing_is_given_up() {
 }
 
 #[test]
+fn a_device_given_up_after_the_end_begins_nothing() {
+    let mut rig = Rig::playing();
+    for _ in 0..2 {
+        rig.later(999);
+        rig.lose();
+        rig.answer(Ok(()));
+        rig.fill();
+    }
+    rig.end(10_000, Then::Finish);
+    rig.hear(10_000);
+    rig.finished = true;
+    rig.later(10);
+    assert_eq!(rig.state(), Ended);
+    let out = rig.lose();
+    assert_eq!(out[0], sound(false));
+    assert!(!out.iter().any(|action| matches!(action, Action::Go(_))));
+}
+
+#[test]
 fn a_new_film_waits_for_the_sound_again() {
     let mut rig = Rig::open(&[VIDEO, AUDIO]);
     rig.answer(NO_DEVICE);

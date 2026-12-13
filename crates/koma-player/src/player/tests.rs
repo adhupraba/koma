@@ -111,7 +111,7 @@ impl Bench {
             &shared,
             opener(),
             Box::new(device.clone()),
-            move |event| tell.send(event).unwrap(),
+            Box::new(move |event| tell.send(event).unwrap()),
             origin,
             now,
         )?;
@@ -660,6 +660,31 @@ fn closing_waits_a_moment_for_the_threads() {
     // Windows ends a wait up to a clock tick early.
     assert!((80..400).contains(&start.elapsed().as_millis()));
     drop(alive);
+}
+
+#[test]
+fn an_engine_that_ends_tells_no_error() {
+    let threads = OneThread::default();
+    let shared: Arc<dyn Threads> = Arc::new(threads.clone());
+    let (tell, events) = mpsc::channel();
+    let device = FakeDevice::new(48_000, 2);
+    let on_event = Box::new(move |event| tell.send(event).unwrap());
+    let now: TimeSource = Arc::new(|| 0);
+    let player = Player::start(
+        &shared,
+        opener(),
+        Box::new(device),
+        on_event,
+        Instant::now(),
+        now,
+    );
+    let starts = mem::take(&mut lock(&threads.0).starts);
+    let mut jobs: Vec<_> = starts.into_iter().map(|(_, start)| start()).collect();
+    // The engine has not taken a turn, so closing waits its 100 ms; the engine ends at its next turn.
+    drop(player.unwrap());
+    assert!(jobs.iter_mut().all(|job| job.turn().is_none()));
+    drop(jobs);
+    assert_eq!(events.try_iter().count(), 0);
 }
 
 #[test]

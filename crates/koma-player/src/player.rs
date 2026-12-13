@@ -62,7 +62,7 @@ impl Player {
         let origin = Instant::now();
         let now = Arc::new(move || nanos(origin.elapsed()));
         let threads: Arc<dyn Threads> = Arc::new(OwnThreads);
-        Self::start(&threads, opener, backend, on_event, origin, now)
+        Self::start(&threads, opener, backend, Box::new(on_event), origin, now)
     }
 
     /// `now` gives the time since `origin`.
@@ -70,7 +70,7 @@ impl Player {
         threads: &Arc<dyn Threads>,
         opener: Opener,
         backend: Box<dyn Backend>,
-        on_event: impl FnMut(PlayerEvent) + Send + 'static,
+        on_event: Box<dyn FnMut(PlayerEvent) + Send>,
         origin: Instant,
         now: TimeSource,
     ) -> io::Result<Player> {
@@ -78,7 +78,7 @@ impl Player {
         let stands = SystemClock::new(0, MediaTime::ZERO, Speed::NORMAL);
         let clock = Arc::new(SharedClock::new(Clock::System(stands)));
         let (alive, gone) = mpsc::channel();
-        let on_event: Events = Arc::new(Mutex::new(Box::new(on_event)));
+        let on_event: Events = Arc::new(Mutex::new(on_event));
         // A crash of the engine is an error too (ADR-0031). It is told after the unwinding, so a panic in `on_event` cannot end the process.
         let crashed = {
             let on_event = on_event.clone();
