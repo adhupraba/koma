@@ -1,5 +1,5 @@
 # Code owners. Owner approval is required for these paths when the code-owner ruleset on main is
-# active (docs/adr/0011-trunk-based-development.md). That ruleset is disabled while one person has write access
+# active (docs/adr/0047-pr-branch-workflow.md, superseding ADR-0011). That ruleset is disabled while one person has write access
 # (docs/adr/0036-review-requirement-with-one-maintainer.md); the file stays for when it is enabled again.
 
 # CI, release and repository settings
@@ -15,6 +15,7 @@
 # Rules, security and decisions
 /AGENTS.md                 @adhupraba
 /CLAUDE.md                 @adhupraba
+/GEMINI.md                 @adhupraba
 /SECURITY.md               @adhupraba
 /docs/adr/                 @adhupraba
 

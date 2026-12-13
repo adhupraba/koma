@@ -2,7 +2,7 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 ## Now
 - Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10: pull request #15 added the pin file and the pure recipe, #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps, and the `koma-ffmpeg` crate (a run-time version and licence check over `ffmpeg-sys-next`) followed in its own pull request. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
@@ -20,7 +20,8 @@ Phase 1 step 5a: carry out the [5a plan](superpowers/plans/2026-12-13-phase1-ste
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Branch `feat/step5a-1-groundwork` (pull request 5a-1): Tasks 1 to 4 of the [5a plan](superpowers/plans/2026-12-13-phase1-step5a-koma-render.md) (groundwork, the GPU probe, ADR-0045 and ADR-0046). Merged before it: the [step 5 design](superpowers/specs/2026-12-13-koma-render-step5-design.md) (approved by the owner on 2026-12-13: option A, the window in the development program `koma-viewer`, HDR as bright as SDR) and the plan for 5a.
+- Step 5a PR `5a-1` (#42, groundwork, GPU probe, ADR-0045 and ADR-0046) is merged; Tasks 5 to 8 (`5a-2`) of the [5a plan](superpowers/plans/2026-12-13-phase1-step5a-koma-render.md) are in progress in a worktree. Merged before it: the [step 5 design](superpowers/specs/2026-12-13-koma-render-step5-design.md) (approved by the owner on 2026-12-13: option A, the window in the development program `koma-viewer`, HDR as bright as SDR) and the plan for 5a.
+- Branch `docs/update-agent-rules`: [ADR-0047](adr/0047-pr-branch-workflow.md) (superseding ADR-0011 with PR-branch development), `GEMINI.md`, and updated `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.md`.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

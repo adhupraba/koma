@@ -19,48 +19,78 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    git-ignored `docs/private/` folder.
 3. **Rust-first.** FFI only per [ADR-0002](docs/adr/0002-rust-first-ffi-policy.md), with zero-copy, no
    per-frame allocation, and `unsafe` only in the crates/modules allowed by [ADR-0019](docs/adr/0019-workspace-and-crate-boundaries.md).
-4. **100% functional coverage** ([ADR-0008](docs/adr/0008-testing-and-coverage.md)): tests first; coverage
-   and mutation gates must pass; exclusions only for logic-free adapters listed in
+4. **100% functional coverage** ([ADR-0008](docs/adr/0008-testing-and-coverage.md),
+   [ADR-0045](docs/adr/0045-gpu-code-tested-against-a-reference.md)): tests first; coverage and mutation gates
+   must pass; GPU/shader code is tested against an `f64` CPU reference on a real adapter (no golden images,
+   never skipped); exclusions only for logic-free adapters listed in
    [coverage-exclusions.md](docs/testing/coverage-exclusions.md). Misusing exclusions is a defect.
-5. **Trunk-based on `main`** ([ADR-0011](docs/adr/0011-trunk-based-development.md)): every commit is
-   production-ready — builds, passes `cargo xtask ci`, docs updated. Changes reach `main` only through
-   short-lived pull requests with the gate required on Linux, Windows and macOS.
+5. **PR-branch development into `main`** ([ADR-0047](docs/adr/0047-pr-branch-workflow.md), superseding
+   [ADR-0011](docs/adr/0011-trunk-based-development.md)): every change is developed on a branch from `main`
+   and reaches `main` only through a squash-merged pull request. Batch related plan tasks into PRs sized for
+   the per-shard macOS mutation budget ([ADR-0041](docs/adr/0041-mutation-gate-shards.md),
+   [ADR-0042](docs/adr/0042-mutation-tests-with-nextest.md)). Ten CI checks (`gate`, `mutants`, `package` on
+   Linux, Windows and macOS, plus `flatpak`, [ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md))
+   and a recorded independent review ([ADR-0036](docs/adr/0036-review-requirement-with-one-maintainer.md)) are
+   required before merge.
 6. **Don't over-engineer:** simplest design that meets the quality bar. No trait without ≥2 implementations
    (a needed test fake counts). No speculative configuration. Complex only where quality demands it.
 7. **Theme tokens only** ([ADR-0007](docs/adr/0007-centralised-theme-tokens.md)): no colour, length or
    duration literals outside `crates/koma-ui/ui/theme/`.
 8. **MIT-compatible dependencies only** ([ADR-0010](docs/adr/0010-licensing-policy.md)); no GPL/AGPL. Slint is
    allowed only under its Royalty-free 2.0 licence (explicit exception) — never resolve a `cargo deny` failure
-   by allowing GPL-3.0. Keep `AboutSlint` and third-party notices reachable from a top-level menu.
-9. **No hallucination:** verify facts (APIs, licences, crate features, measurements) before relying on
-   them; mark unverified assumptions **[Verify]** in docs; never present a guess as a fact.
+   by allowing GPL-3.0. Crate-scoped exceptions in `deny.toml` (`ffmpeg-sys-next` `WTFPL` per
+   [ADR-0033](docs/adr/0033-ffmpeg-raw-bindings.md); `libfuzzer-sys` `NCSA` for `fuzz/` only per
+   [ADR-0039](docs/adr/0039-ncsa-for-the-fuzz-crate.md)) require an ADR. Keep `AboutSlint` and third-party
+   notices reachable from a top-level menu.
+9. **No hallucination:** verify facts (APIs, licences, crate features, measurements) from sources before
+   relying on them and record checked external facts with a date; mark unverified assumptions **[Verify]** in
+   docs; never present a guess as a fact.
 10. **Privacy:** never put personal data in the repository — e-mail addresses, absolute home paths with user
-   names, the owner's media file names or library contents. Use synthetic examples.
+   names, the owner's media file names, library contents, or AI chat session links (`claude.ai/code/session_…`,
+   `Claude-Session:` trailers). Use synthetic examples.
 
 ## 2. Workflow for any change
-1. Start from [docs/progress.md](docs/progress.md), then read the relevant docs/ADRs and the target crate's `README.md`.
-2. If the change alters architecture, a policy, or adds a notable dependency → write/supersede an ADR first.
-3. Write failing tests for the behaviour → implement → refactor.
-4. Run `cargo xtask ci` (fmt, clippy, tests, coverage, mutants on diff, token lint, exclusions check,
-   `cargo deny`, docs check). All must pass. Generated code (Slint output, bindgen) is excluded from coverage
-   by path and listed in the exclusions file.
-5. Update docs in the same commit: `docs/progress.md`, crate README, architecture overview, ADR index, roadmap status,
+1. Start from [docs/progress.md](docs/progress.md), then read the relevant docs/ADRs and the target crate's
+   `README.md`. Create a branch from `main` (when using extra git worktrees, place them on disk outside `/tmp`,
+   run gates with `TMPDIR` on disk, and symlink `.ffmpeg` to the main checkout so builds do not hit tmpfs limits).
+2. Settle open design questions upfront before writing code; new features follow brainstorm → spec
+   (`docs/superpowers/specs/`) → plan (`docs/superpowers/plans/`, batched into PR-sized chunks within the
+   mutation budget) → test-driven implementation → verification. If the change alters architecture, a policy,
+   or adds a notable dependency → write or supersede an ADR first.
+3. Write failing tests for the behaviour → implement → refactor, with a spec/quality review per task. Write
+   code, commit messages, PRs, docs and ADRs in normal, complete English (terse chat styles do not apply to
+   repository content).
+4. Stage new `.rs` files (`git add`) and run `cargo xtask ci` (fmt, clippy, exclusions check, token lint, docs
+   check, identity check, `cargo deny`, coverage, doc tests, mutants on diff). `cargo xtask ci` requires a
+   current FFmpeg build (`cargo xtask ffmpeg build`; direct `cargo` runs on FFmpeg crates need
+   `eval "$(cargo xtask ffmpeg env)"`). Before opening or updating a PR, run `cargo xtask ci --base origin/main`.
+   Before claiming anything is done, report the actual `cargo xtask ci` output. Generated code (Slint output,
+   bindgen) is excluded from coverage by path and listed in the exclusions file.
+5. Update docs in the PR: [docs/progress.md](docs/progress.md) (status and deferred findings), crate READMEs,
+   architecture overview, ADR index, roadmap status, [docs/verify-register.md](docs/verify-register.md), and
    glossary terms.
-6. Commit following §6 (crisp Conventional Commits message) and open a short-lived pull request (ADR-0011).
+6. Commit following §6, open the pull request using [the PR template](.github/PULL_REQUEST_TEMPLATE.md) (with
+   the gate summary), and record an independent whole-branch review as a PR comment
+   ([ADR-0036](docs/adr/0036-review-requirement-with-one-maintainer.md)). Once all required checks are green and
+   the review comment is posted, AI agents may squash-merge the PR directly
+   ([ADR-0047](docs/adr/0047-pr-branch-workflow.md)); release tags and non-draft releases require owner approval.
+7. On the owner's Linux desktop, send a notification (`notify-send "Koma" "<short reason>"`) when an AI agent
+   is waiting on owner input or finishes a long autonomous run.
 
 ## 3. Rust rules
 - Edition 2024; toolchain pinned in `rust-toolchain.toml`; `Cargo.lock` committed; workspace-level `[lints]`
   (clippy `all` + selected `pedantic`), warnings are errors. Slint uses a tilde version requirement while its
   unstable wgpu and winit features are enabled.
 - Enforce in non-test code: `clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::todo`,
-  `clippy::unimplemented`, `clippy::dbg_macro`, `clippy::print_stdout`, `clippy::print_stderr` (deny). Tests may
-  relax these with `clippy.toml` settings where Clippy provides them (e.g. `allow-unwrap-in-tests`,
-  `allow-expect-in-tests` — check the current Clippy docs) or a module-level `#[allow]` on `#[cfg(test)]` modules.
+  `clippy::unimplemented`, `clippy::dbg_macro`, `clippy::print_stdout`, `clippy::print_stderr` (deny). Tests
+  relax these via `clippy.toml` (`allow-unwrap-in-tests`, `allow-expect-in-tests`, `allow-panic-in-tests`,
+  `allow-dbg-in-tests`, `allow-print-in-tests`) or a module-level `#[allow]` on `#[cfg(test)]` modules.
 - Errors: `thiserror` in libraries, `anyhow` only in `koma-app` and `xtask`. No `unwrap`/`expect`/`panic!` in
   non-test code except documented invariants (`expect("invariant: …")`) reviewed as such.
 - `unsafe`: crates allowed to contain it use `#![deny(unsafe_code)]` and put a justified
   `#[allow(unsafe_code)]` on the one module that needs it (`forbid` can't be overridden per module); every
-  `unsafe` block has a `// SAFETY:` comment; all other crates use `#![forbid(unsafe_code)]`.
+  `unsafe` block has a `// SAFETY:` comment; all other crates (including `koma-viewer`,
+  [ADR-0046](docs/adr/0046-development-viewer-crate.md)) use `#![forbid(unsafe_code)]`.
 - Async: never block in async code (use `spawn_blocking`); never block the UI thread (no IO, DB, decode,
   network, heavy computation).
 - Hot paths (decode, render, audio callback): no allocation per frame/buffer, no locks in the audio
@@ -83,19 +113,23 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
 - Menus, sheets, tooltips and toasts are Koma-drawn in-window overlays, not `PopupWindow`, `ContextMenuArea` or
   `Tooltip` ([slint-mapping.md](docs/design/slint-mapping.md)).
 - Video and glass over video follow [ADR-0025](docs/adr/0025-video-and-ui-composition.md) (phase 1: one layer, real
-  blur, SDR output; keep its rules for later HDR output).
+  blur, SDR output; keep its rules for later HDR output). Shaders and GPU rendering are tested against an `f64`
+  CPU reference on a real adapter (no golden images, never skipped;
+  [ADR-0045](docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - Build screens to the UI spec and match the mock-up. A new screen or state is added to the UI spec and the
   mock-up first; if they disagree, the spec wins and the mock-up is fixed in the same change.
 - The mock-up uses only techniques listed in [slint-mapping.md](docs/design/slint-mapping.md); keep it that way.
 
-## 5. Spikes
+## 5. Spikes and fuzzing
 Throwaway experiments live in the git-ignored `spikes/` folder (excluded in the root `Cargo.toml`), outside
 the workspace and the gates, and are never committed ([ADR-0022](docs/adr/0022-spikes-outside-the-gated-workspace.md)). Record every spike's
 question, setup, measurements and outcome in an ADR. Rewrite production code test-first; never copy spike
-code in wholesale.
+code in wholesale. Fuzz targets live in `fuzz/` (also excluded in the root `Cargo.toml`, running on a dated
+nightly toolchain per [ADR-0026](docs/adr/0026-security-model.md) and
+[ADR-0039](docs/adr/0039-ncsa-for-the-fuzz-crate.md)).
 
 ## 6. Commit messages (mandatory)
-Every commit message must be **crisp and concise**. Follow these rules exactly:
+Every commit message (branch commits and PR squash commit messages) must be **crisp and concise**. Follow these rules exactly:
 1. **Subject line:** Conventional Commits `type(scope): summary` — imperative mood, lowercase, no trailing
    period, **≤ 50 characters** (hard limit 72). Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`,
    `ci`, `chore`.
@@ -120,6 +154,10 @@ Bad: `feat: implemented comprehensive enhancements to the playback subsystem lev
 ## 7. Never
 - Commit secrets/API keys, `.env`, reference screenshots, third-party artwork, personal data, or media files
   that are not redistributable.
+- Put AI chat session links (`claude.ai/code/session_…`, `Claude-Session:` trailers or equivalent) in commit
+  messages, PR descriptions or public comments.
+- Force-push PR branches (`--force` / `--force-with-lease`); keep pushes fast-forward.
+- Change display modes (`gdctl set`) or launch fullscreen GPU runs on the owner's desktop without asking first.
 - Add GPL/AGPL code or FFmpeg `--enable-gpl`/`--enable-nonfree`.
 - Use `#[allow(...)]` without a comment justifying it.
 - Skip or weaken a gate to make a commit pass.

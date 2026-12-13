@@ -21,7 +21,7 @@ Claude with the owner's delegation.
 | [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted (refined by 0045) |
 | [0009](0009-api-keys.md) | Third-party API keys in an open-source app | Accepted |
 | [0010](0010-licensing-policy.md) | Licensing and dependency policy | Accepted — binaries keep Slint's Royalty-free terms (owner, 2026-12-03); superseded in part by 0033 |
-| [0011](0011-trunk-based-development.md) | Trunk-based development on main | Accepted — short-lived pull requests (owner, 2026-12-03); superseded in part by 0036 (review requirement) |
+| [0011](0011-trunk-based-development.md) | Trunk-based development on main | Superseded by 0047 (2026-12-14); previously superseded in part by 0036 |
 | [0012](0012-segment-based-playable-model.md) | Segment-based Playable model | Accepted |
 | [0013](0013-input-model-and-focus.md) | All input methods, one focus engine, desktop layout | Accepted |
 | [0014](0014-audio-output-and-passthrough.md) | Audio output and experimental passthrough | Accepted |
@@ -57,3 +57,4 @@ Claude with the owner's delegation.
 | [0044](0044-flatpak-check-on-every-pull-request.md) | The Flatpak check runs on every pull request and is required; supersedes part of 0034 | Accepted (owner, 2026-12-13) |
 | [0045](0045-gpu-code-tested-against-a-reference.md) | GPU code is tested against an `f64` reference and counts toward coverage; refines 0008 | Accepted (2026-12-13) |
 | [0046](0046-development-viewer-crate.md) | A development viewer crate, `koma-viewer`, until step 11; refines 0019 | Accepted (2026-12-13) |
+| [0047](0047-pr-branch-workflow.md) | Pull-request branch workflow; supersedes 0011 | Accepted (2026-12-14) |
