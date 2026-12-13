@@ -72,9 +72,10 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   `linux`, `windows` and `macos` must pass before a merge.
 - `.github/workflows/package.yml` runs `cargo xtask package` on Linux, Windows and macOS (setup in
   `.github/actions/prepare-packaging`) and uploads the installers as `koma-<os>` artefacts for 14 days.
-  `.github/workflows/flatpak.yml` builds, validates and smoke-tests the Flatpak bundle (`koma-flatpak`) when
-  Flatpak, app or lock-file paths change. Both are listed in `main-protection.json` (the package checks as `package / <os>`); the package checks have been
-  required since 2026-12-06.
+  `.github/workflows/flatpak.yml` builds, validates and smoke-tests the Flatpak bundle (`koma-flatpak`) on every
+  pull request and push to `main`. Both are listed in `main-protection.json` (the package checks as `package / <os>`,
+  the Flatpak check as `flatpak`); the package checks have been required since 2026-12-06, `flatpak` since 2026-12-13
+  ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md)).
 - `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue), and weekly
   runs `cargo xtask mutants-full` and each fuzz target for 10 minutes (crashing inputs are uploaded as the
   `fuzz-artifacts` artefact).
@@ -86,9 +87,10 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 `gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json` (or `--method PUT` on
 `repos/adhupraba/koma/rulesets/<id>` to update one).
 - `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
-  merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and nine checks from GitHub Actions
-  (app 15368), run on the latest base: `gate`, `mutants` and `package` on each OS. The package checks are live
-  (applied 2026-12-06); the `mutants` checks ([ADR-0041](docs/adr/0041-mutation-gate-shards.md)) since 2026-12-13.
+  merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and ten checks from GitHub Actions
+  (app 15368), run on the latest base: `gate`, `mutants` and `package` on each OS, and `flatpak`. The package checks are live
+  (applied 2026-12-06); the `mutants` checks ([ADR-0041](docs/adr/0041-mutation-gate-shards.md)) and `flatpak`
+  ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md)) since 2026-12-13.
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
   `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the
   bypass never covers the checks of `main-protection.json`. **It is disabled since 2026-12-06**
