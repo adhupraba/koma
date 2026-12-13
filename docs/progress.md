@@ -41,6 +41,10 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+- **Rendering without a GPU (owner, 2026-12-13):** when no hardware GPU API is available, Koma must still play by rendering on the
+  CPU, through a software GPU (WARP on Windows, lavapipe on Linux; every supported Mac has Metal) instead of only showing the message box
+  of [platforms](platforms.md#when-a-requirement-is-not-met). Not in step 5a; designed with the GPU selection of 5b or with safe mode in
+  step 11, whichever comes first, after measuring what a software GPU can play.
 Phase 1 step 4b (measurements, 2026-12-13):
 - Step 5: exact and keyframe seeks in 4K miss their budgets with software decoding; measure again with hardware decoding. If a film with keyframes 8 s apart still misses, let the decoder skip pictures that no other needs on the way to the place.
 - Measure the engine on battery power.
