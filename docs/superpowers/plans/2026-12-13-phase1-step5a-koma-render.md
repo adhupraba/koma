@@ -220,15 +220,15 @@ pub enum Scaler { Bilinear, Bicubic }     pub enum Encoding { Srgb8 }
 Planes are `R8Uint` (8-bit) or `R16Uint` textures read with `textureLoad`; chroma is interpolated bilinearly in the shader at the
 siting offset, clamped at the edges. The pass writes linear BT.709 into an `Rgba16Float` texture of the source size. `upload` on a
 `check` failure forgets the last frame, so `draw` clears to black.
-- [ ] `testing.rs`: `device() -> (Device, Queue)` on the first adapter of the primary backends (`Backends::PRIMARY`: Vulkan, Metal, Dx12; panics with the adapter list when there is none),
+- [x] `testing.rs`: `device() -> (Device, Queue)` on the first adapter of the primary backends (`Backends::PRIMARY`: Vulkan, Metal, Dx12; panics with the adapter list when there is none),
   `render(frame, target_size, output) -> Vec<[u8; 4]>`, and `reference(frame, target_size, output) -> Vec<[u8; 4]>` composed from
   Tasks 5 to 7 plus the dither of Task 11 (until Task 11, `render` reads the `Rgba16Float` texture and the reference stops before encoding).
-- [ ] Tests: colour bars (75 % EBU) at every `Matrix` × range × 8/10/12 bits × 4:2:0/4:2:2/4:4:4 match the reference within 1/1023 in
+- [x] Tests: colour bars (75 % EBU) at every `Matrix` × range × 8/10/12 bits × 4:2:0/4:2:2/4:4:4 match the reference within 1/1023 in
   linear; a one-pixel-wide red chroma column shows at the column the siting puts it (left versus centre); a 1919 × 1079 frame's last
   column and row match; uploading 1920 × 1080, then 720 × 576, then 1920 × 1080 gives each frame's own picture; `Other` clears to black.
 - [ ] On the pull request's macOS `mutants` job, time device creation per test process (log it from the GPU test helper at
   `debug`, read the job log) and record it in ADR-0045's Consequences.
-- [ ] Implement, gate, commit `feat(render): convert YUV frames on the GPU`.
+- [x] Implement, gate, commit `feat(render): convert YUV frames on the GPU`.
 
 ### Task 10: transfer, tone map and gamut in the convert pass
 **Files:** Modify `convert.wgsl`, `renderer.rs`.

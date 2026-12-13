@@ -1,0 +1,507 @@
+//! GPU test harness and `f64` CPU reference for `koma-render` (ADR-0045).
+
+use std::future::Future;
+use std::io::Write;
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
+use std::time::Instant;
+
+use koma_core::{ColourDescription, ColourMatrix, ColourRange, ColourTransfer, PixelFormat};
+
+use crate::colour::{self, Matrix, Resolved};
+use crate::frame::{Plane, SourceFrame};
+use crate::renderer::{Encoding, Output, Renderer, Scaler};
+
+struct ThreadWaker(Thread);
+
+impl Wake for ThreadWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(output) => return output,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
+/// Shared test GPU device and queue on the first adapter of the primary backends (`Vulkan`, `Metal`, `Dx12`).
+///
+/// Panics with the list of adapters when none exists (ADR-0045: GPU tests never skip).
+pub(crate) fn device() -> &'static (wgpu::Device, wgpu::Queue) {
+    static DEVICE: OnceLock<(wgpu::Device, wgpu::Queue)> = OnceLock::new();
+    DEVICE.get_or_init(|| {
+        let started = Instant::now();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapters = block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+        let listed: Vec<String> = block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+            .iter()
+            .map(|a| {
+                let info = a.get_info();
+                format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type)
+            })
+            .collect();
+        assert!(
+            !adapters.is_empty(),
+            "no primary-backend GPU adapter found (Backends::PRIMARY); adapters seen: {listed:?}"
+        );
+        let adapter = &adapters[0];
+        let info = adapter.get_info();
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("koma-render test device"),
+            ..wgpu::DeviceDescriptor::default()
+        }))
+        .expect("failed to create wgpu test device");
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let _ = writeln!(
+            std::io::stderr(),
+            "koma-render test device: {} ({:?}, {:?}) in {elapsed_ms:.1} ms",
+            info.name,
+            info.backend,
+            info.device_type
+        );
+        (device, queue)
+    })
+}
+
+/// Converts an IEEE-754 binary16 bit pattern to `f32`.
+pub(crate) fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits >> 15) << 31;
+    let exp = (bits >> 10) & 0x1F;
+    let frac = bits & 0x03FF;
+    match exp {
+        0 if frac == 0 => f32::from_bits(sign),
+        0 => {
+            let value = f32::from(frac) * 2.0_f32.powi(-24);
+            if sign != 0 { -value } else { value }
+        }
+        31 => f32::from_bits(sign | (0xFF << 23) | (u32::from(frac) << 13)),
+        _ => f32::from_bits(sign | ((u32::from(exp) + 112) << 23) | (u32::from(frac) << 13)),
+    }
+}
+
+/// Creates an `Rgba16Float` target texture suitable for rendering and read-back.
+pub(crate) fn make_rgba16f_target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test rgba16f target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+/// Copies an `Rgba16Float` texture back to CPU memory as row-major `[f32; 4]` pixels.
+pub(crate) fn read_rgba16f(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Vec<[f32; 4]> {
+    let width = texture.width();
+    let height = texture.height();
+    let row_bytes = width * 8;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded_row = row_bytes.div_ceil(align) * align;
+    let buffer_size = u64::from(padded_row) * u64::from(height);
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("test rgba16f readback"),
+        size: buffer_size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("test readback encoder"),
+    });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll failed");
+    rx.recv()
+        .expect("map callback dropped")
+        .expect("map_async failed");
+
+    let mapped = slice.get_mapped_range().expect("get_mapped_range failed");
+    let mut pixels = Vec::with_capacity((width * height) as usize);
+    for row in 0..height as usize {
+        let start = row * padded_row as usize;
+        for col in 0..width as usize {
+            let off = start + col * 8;
+            let pixel = [
+                f16_to_f32(u16::from_le_bytes([mapped[off], mapped[off + 1]])),
+                f16_to_f32(u16::from_le_bytes([mapped[off + 2], mapped[off + 3]])),
+                f16_to_f32(u16::from_le_bytes([mapped[off + 4], mapped[off + 5]])),
+                f16_to_f32(u16::from_le_bytes([mapped[off + 6], mapped[off + 7]])),
+            ];
+            pixels.push(pixel);
+        }
+    }
+    drop(mapped);
+    staging.unmap();
+    pixels
+}
+
+/// Uploads `frame` to `renderer`, draws into a source-sized `Rgba16Float` target, and reads back linear RGBA.
+pub(crate) fn render_linear_on(renderer: &mut Renderer, frame: &SourceFrame<'_>) -> Vec<[f32; 4]> {
+    let (device, queue) = device();
+    renderer
+        .upload(device, queue, frame)
+        .expect("test frame upload failed");
+    let target = make_rgba16f_target(device, frame.width, frame.height);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("test convert encoder"),
+    });
+    renderer
+        .draw(
+            device,
+            &mut encoder,
+            &target,
+            Output {
+                scaler: Scaler::Bilinear,
+                encoding: Encoding::Srgb8,
+            },
+        )
+        .expect("test draw failed");
+    queue.submit([encoder.finish()]);
+    read_rgba16f(device, queue, &target)
+}
+
+/// Bit depth and chroma subsampling shifts `(shift_x, shift_y)` for a supported planar YUV format.
+pub(crate) fn format_params(format: PixelFormat) -> (u32, (u32, u32)) {
+    let info = crate::textures::PlaneFormat::from_pixel_format(format)
+        .expect("supported planar YUV test format");
+    (info.bits, info.chroma_shift)
+}
+
+fn read_plane_sample(plane: Plane<'_>, bits: u32, x: u32, y: u32) -> f64 {
+    let row = y as usize * plane.stride;
+    if bits == 8 {
+        f64::from(plane.data[row + x as usize])
+    } else {
+        let off = row + x as usize * 2;
+        f64::from(u16::from_le_bytes([plane.data[off], plane.data[off + 1]]))
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // callers clamp to [0, u32::MAX]
+fn f64_to_u32(value: f64) -> u32 {
+    value as u32
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // callers clamp to [0, max_code <= 4095]
+fn f64_to_u16(value: f64) -> u16 {
+    value as u16
+}
+
+fn sample_chroma_bilinear(
+    plane: Plane<'_>,
+    bits: u32,
+    chroma_dim: (u32, u32),
+    shift: (u32, u32),
+    siting: (f64, f64),
+    x: u32,
+    y: u32,
+) -> f64 {
+    let sx = f64::from(1_u32 << shift.0);
+    let sy = f64::from(1_u32 << shift.1);
+    let max_x = f64::from(chroma_dim.0 - 1);
+    let max_y = f64::from(chroma_dim.1 - 1);
+    let cx = ((f64::from(x) - 0.5 * (sx - 1.0) - siting.0) / sx).clamp(0.0, max_x);
+    let cy = ((f64::from(y) - 0.5 * (sy - 1.0) - siting.1) / sy).clamp(0.0, max_y);
+    let x0 = f64_to_u32(cx.floor());
+    let y0 = f64_to_u32(cy.floor());
+    let x1 = (x0 + 1).min(chroma_dim.0 - 1);
+    let y1 = (y0 + 1).min(chroma_dim.1 - 1);
+    let fx = cx - f64::from(x0);
+    let fy = cy - f64::from(y0);
+
+    let s00 = read_plane_sample(plane, bits, x0, y0);
+    let s10 = read_plane_sample(plane, bits, x1, y0);
+    let s01 = read_plane_sample(plane, bits, x0, y1);
+    let s11 = read_plane_sample(plane, bits, x1, y1);
+    let top = s00 + (s10 - s00) * fx;
+    let bot = s01 + (s11 - s01) * fx;
+    top + (bot - top) * fy
+}
+
+/// Computes one converted pixel of `frame` at `(x, y)` in `f64` (convert pass reference).
+pub(crate) fn reference_convert_pixel(
+    frame: &SourceFrame<'_>,
+    resolved: &Resolved,
+    x: u32,
+    y: u32,
+) -> [f64; 4] {
+    let (bits, shift) = format_params(frame.format);
+    let chroma_dim = (
+        frame.width.div_ceil(1 << shift.0),
+        frame.height.div_ceil(1 << shift.1),
+    );
+    let siting = (f64::from(resolved.chroma.x), f64::from(resolved.chroma.y));
+
+    let luma = read_plane_sample(frame.planes[0], bits, x, y);
+    let blue_chroma =
+        sample_chroma_bilinear(frame.planes[1], bits, chroma_dim, shift, siting, x, y);
+    let red_chroma = sample_chroma_bilinear(frame.planes[2], bits, chroma_dim, shift, siting, x, y);
+
+    let (scale, offset) = colour::normalise(resolved.full_range, bits);
+    let yuv = [
+        luma * scale[0] + offset[0],
+        blue_chroma * scale[1] + offset[1],
+        red_chroma * scale[2] + offset[2],
+    ];
+    let m = colour::yuv_to_rgb(resolved.matrix);
+    let rgb = [
+        m[0][0] * yuv[0] + m[0][1] * yuv[1] + m[0][2] * yuv[2],
+        m[1][0] * yuv[0] + m[1][1] * yuv[1] + m[1][2] * yuv[2],
+        m[2][0] * yuv[0] + m[2][1] * yuv[1] + m[2][2] * yuv[2],
+    ];
+    [rgb[0], rgb[1], rgb[2], 1.0]
+}
+
+/// Computes every converted pixel of `frame` in `f64`.
+pub(crate) fn reference_linear(frame: &SourceFrame<'_>) -> Vec<[f64; 4]> {
+    let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
+    let mut out = Vec::with_capacity((frame.width * frame.height) as usize);
+    for y in 0..frame.height {
+        for x in 0..frame.width {
+            out.push(reference_convert_pixel(frame, &resolved, x, y));
+        }
+    }
+    out
+}
+
+/// Encodes an `[r, g, b]` triple in `[0, 1]` into `(Y, Cb, Cr)` integer codes for `(matrix, full_range, bits)`.
+pub(crate) fn rgb_to_yuv_codes(
+    rgb: [f64; 3],
+    matrix: Matrix,
+    full_range: bool,
+    bits: u32,
+) -> [u16; 3] {
+    let (kr, kb) = match matrix {
+        Matrix::Bt601 => (0.299, 0.114),
+        Matrix::Bt709 => (0.2126, 0.0722),
+        Matrix::Bt2020 => (0.2627, 0.0593),
+    };
+    let kg = 1.0 - kr - kb;
+    let y = kr * rgb[0] + kg * rgb[1] + kb * rgb[2];
+    let cb = (rgb[2] - y) / (2.0 * (1.0 - kb));
+    let cr = (rgb[0] - y) / (2.0 * (1.0 - kr));
+    let (scale, offset) = colour::normalise(full_range, bits);
+    let max_code = f64::from((1_u32 << bits) - 1);
+    let vals = [y, cb, cr];
+    std::array::from_fn(|i| {
+        f64_to_u16(
+            ((vals[i] - offset[i]) / scale[i])
+                .round()
+                .clamp(0.0, max_code),
+        )
+    })
+}
+
+/// Owns the backing buffers for a synthetic planar YUV frame.
+pub(crate) struct OwnedFrame {
+    pub(crate) format: PixelFormat,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) buffers: [Vec<u8>; 3],
+    pub(crate) strides: [usize; 3],
+    pub(crate) colour: ColourDescription,
+}
+
+impl OwnedFrame {
+    /// Allocates zeroed planes with optional extra padding bytes per row.
+    pub(crate) fn new(
+        format: PixelFormat,
+        width: u32,
+        height: u32,
+        colour: ColourDescription,
+        extra_stride: usize,
+    ) -> Self {
+        let mut strides = [0_usize; 3];
+        let mut buffers = [Vec::new(), Vec::new(), Vec::new()];
+        for plane in 0..3 {
+            let row_bytes = format.plane_row_bytes(plane, width).unwrap();
+            let rows = format.plane_rows(plane, height).unwrap() as usize;
+            let stride = row_bytes + extra_stride;
+            strides[plane] = stride;
+            buffers[plane] = vec![0_u8; stride * rows];
+        }
+        Self {
+            format,
+            width,
+            height,
+            buffers,
+            strides,
+            colour,
+        }
+    }
+
+    /// Writes one sample code into `plane` at `(x, y)`.
+    pub(crate) fn set_sample(&mut self, plane: usize, x: u32, y: u32, code: u16) {
+        let row = y as usize * self.strides[plane];
+        if self.format.bytes_per_sample() == Some(1) {
+            self.buffers[plane][row + x as usize] = u8::try_from(code).unwrap();
+        } else {
+            let off = row + x as usize * 2;
+            self.buffers[plane][off..off + 2].copy_from_slice(&code.to_le_bytes());
+        }
+    }
+
+    /// Fills an entire plane with a single sample code.
+    pub(crate) fn fill_plane(&mut self, plane: usize, code: u16) {
+        let width = self.format.plane_row_bytes(plane, self.width).unwrap()
+            / self.format.bytes_per_sample().unwrap();
+        let rows = self.format.plane_rows(plane, self.height).unwrap() as usize;
+        let stride = self.strides[plane];
+        if self.format.bytes_per_sample() == Some(1) {
+            let byte = u8::try_from(code).unwrap();
+            for r in 0..rows {
+                self.buffers[plane][r * stride..r * stride + width].fill(byte);
+            }
+        } else {
+            let bytes = code.to_le_bytes();
+            for r in 0..rows {
+                let row_slice = &mut self.buffers[plane][r * stride..r * stride + width * 2];
+                for chunk in row_slice.chunks_exact_mut(2) {
+                    chunk.copy_from_slice(&bytes);
+                }
+            }
+        }
+    }
+
+    /// Borrows this owned frame as a [`SourceFrame`].
+    pub(crate) fn as_source(&self) -> SourceFrame<'_> {
+        SourceFrame {
+            format: self.format,
+            width: self.width,
+            height: self.height,
+            planes: [
+                Plane {
+                    data: &self.buffers[0],
+                    stride: self.strides[0],
+                },
+                Plane {
+                    data: &self.buffers[1],
+                    stride: self.strides[1],
+                },
+                Plane {
+                    data: &self.buffers[2],
+                    stride: self.strides[2],
+                },
+            ],
+            sample_aspect: (1, 1),
+            colour: self.colour,
+            hdr: koma_core::HdrMetadata::default(),
+        }
+    }
+}
+
+/// Helper to build a linear-transfer, BT.709-primaries colour description for a matrix and range.
+pub(crate) fn linear_bt709_colour(matrix: Matrix, full_range: bool) -> ColourDescription {
+    ColourDescription {
+        matrix: match matrix {
+            Matrix::Bt601 => ColourMatrix::Bt601,
+            Matrix::Bt709 => ColourMatrix::Bt709,
+            Matrix::Bt2020 => ColourMatrix::Bt2020Ncl,
+        },
+        range: if full_range {
+            ColourRange::Full
+        } else {
+            ColourRange::Limited
+        },
+        primaries: koma_core::ColourPrimaries::Bt709,
+        transfer: ColourTransfer::Linear,
+        chroma: koma_core::ChromaLocation::Left,
+    }
+}
+
+/// Asserts that `actual` and `expected` agree within `tolerance` on every channel.
+pub(crate) fn assert_pixel_near(actual: [f32; 4], expected: [f64; 4], tolerance: f64, label: &str) {
+    for c in 0..4 {
+        let gpu = actual[c];
+        let cpu = expected[c];
+        let diff = (f64::from(gpu) - cpu).abs();
+        assert!(
+            diff <= tolerance,
+            "{label} ch {c}: gpu {gpu} vs ref {cpu} (diff {diff:.6} > {tolerance:.6})"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::pin::Pin;
+
+    #[test]
+    fn f16_decoder_handles_zero_subnormals_normals_and_specials() {
+        assert_eq!(f16_to_f32(0x0000).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(f16_to_f32(0x8000).to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(f16_to_f32(0x0001).to_bits(), 2.0_f32.powi(-24).to_bits());
+        assert_eq!(f16_to_f32(0x8001).to_bits(), (-2.0_f32.powi(-24)).to_bits());
+        assert_eq!(f16_to_f32(0x3C00).to_bits(), 1.0_f32.to_bits());
+        assert_eq!(f16_to_f32(0xBC00).to_bits(), (-1.0_f32).to_bits());
+        assert!(f16_to_f32(0x7C00).is_infinite());
+        assert!(f16_to_f32(0x7E00).is_nan());
+    }
+
+    #[test]
+    fn block_on_parks_until_woken() {
+        struct YieldOnce(bool);
+        impl Future for YieldOnce {
+            type Output = u32;
+            fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+                if self.0 {
+                    Poll::Ready(42)
+                } else {
+                    self.0 = true;
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }
+            }
+        }
+        assert_eq!(block_on(YieldOnce(false)), 42);
+    }
+}
