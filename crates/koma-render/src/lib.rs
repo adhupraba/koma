@@ -8,6 +8,7 @@ pub mod colour;
 pub mod frame;
 pub mod layout;
 pub mod renderer;
+pub mod staging;
 #[cfg(test)]
 mod testing;
 mod textures;
@@ -15,4 +16,5 @@ pub mod tonemap;
 pub mod transfer;
 pub(crate) mod uniforms;
 
-pub use renderer::{Encoding, Output, Renderer, Scaler};
+pub use renderer::{Encoding, Output, Renderer, Scaler, TIMESTAMP_COUNT};
+pub use staging::{Slot, Staging};

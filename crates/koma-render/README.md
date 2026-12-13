@@ -7,8 +7,8 @@ Phase 1 draws video in the one layer that Slint shows ([ADR-0025](../../docs/adr
 ## Purpose
 Every decision the renderer takes is a pure Rust function in `f64`; the GPU passes only apply the values these functions
 give, and the GPU output is tested against them ([ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
-Step 5a has the `colour`, `transfer`, `tonemap`, `layout`, `frame` and crate-internal `uniforms` modules so far; the GPU side
-follows ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-render.md)).
+Step 5a implements both the pure decision modules (`colour`, `transfer`, `tonemap`, `layout`, `frame`, `uniforms`) and
+the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders).
 
 ## Public API
 - `colour::resolve(colour, format, width, height) -> Resolved` — decides every part of a `ColourDescription`: what the stream leaves
@@ -20,6 +20,8 @@ follows ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-re
 - `colour::normalise(full_range, bits)` — per-channel scale and offset from code values to Y' in 0 to 1 and centred chroma.
 - `colour::gamut_to_bt709(primaries)` — linear RGB in the given primaries to linear BT.709; DCI-P3's white is adapted to
   D65 with the Bradford transform.
+- `colour::soft_clip(rgb)` — soft-clips out-of-gamut linear BT.709 channels into `[0, 1]` toward BT.709 luminance, keeping
+  luminance unchanged.
 - `transfer::to_linear(transfer, v)` — a signal value to linear light: BT.1886 and sRGB with 1.0 for white, PQ in cd/m², HLG as
   scene light in 0 to 1 (negative inputs are clamped to 0, and PQ inputs above 1 are clamped to 1); `transfer::hlg_to_display(rgb)`
   adds the HLG system gamma 1.2 on the BT.2020 luminance for a 1000 cd/m² display; `transfer::srgb_encode(light)` (clamped to
@@ -33,7 +35,18 @@ follows ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-re
   and clamps each dimension to `1..=target`.
 - `frame::{Plane, SourceFrame, RenderError}` and `SourceFrame::check(&self)` — borrowed software picture description and
   pre-upload validation against `koma_core::PixelFormat`'s plane shapes (`UnsupportedFormat`, `PlaneMismatch { plane }`,
-  `EmptyTarget`).
+  `EmptyTarget`, `StagingFull`).
+- `renderer::{Renderer, Output, Scaler, Encoding, TIMESTAMP_COUNT}` (re-exported at the crate root):
+  - `Renderer::new(device)` builds the convert, scale, and output pipelines once per device.
+  - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
+    `draw` clears to opaque black.
+  - `Renderer::upload_staged(device, queue, encoder, slot)` records buffer-to-texture copies from a pre-staged [`Slot`] and
+    re-maps it back to its [`Staging`] ring when the submission finishes.
+  - `Renderer::draw(device, encoder, target, output)` (and `Renderer::draw_timed(..., query_set)`) records convert, scale
+    (`Scaler::Bilinear` or two-pass separable Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm`
+    target texture.
+- `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
+  on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
 
 ## Invariants
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
@@ -44,7 +57,7 @@ follows ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-re
 - The tone curve passes values up to the knee unchanged, then compresses with a rational shoulder on the largest channel in
   PQ space: monotonic, slope 1 at the knee, the source peak exactly at 1.0, the same factor on every channel so hue is kept.
   BT.2390's Hermite spline overshoots with a knee this close to the SDR peak (2026-12-13). A source peak at or below
-  `SDR_PEAK_NITS` is only scaled.
+  `SDR_PEAK_NITS` is only scaled. HLG always uses a 1000 cd/m² curve matching `hlg_to_display`'s 1000 cd/m² OOTF.
 - The crate does not log. A caller that reports a guess compares `Resolved` with the stream's description.
 - Siting is 0 in every direction the format does not subsample: 4:4:4 is always centred, 4:2:2 always vertically.
 - Every row of every gamut matrix sums to 1, so white stays white. The matrices are constants; the tests derive them again from
@@ -54,18 +67,34 @@ follows ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-re
 - `SourceFrame::check` rejects unsupported formats first, then zero width or height (as `PlaneMismatch { plane: 0 }`),
   then any plane whose stride is below one row of samples or whose slice ends before `(rows - 1) * stride + row_bytes`
   using checked arithmetic. `RenderError` messages carry no user data ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)).
-- Crate-internal `uniforms` packs the convert (176 bytes), scale (32 bytes) and output (16 bytes) WGSL uniform blocks in
-  little-endian `f32`/`u32` without `unsafe`, with 16-byte aligned `vec4` rows, column-major `mat3x3<f32>` matrices padded
-  to 16-byte columns and zero-filled padding lanes.
+- GPU planes (`R8Uint` / `R16Uint`), linear `Rgba16Float` intermediates, and bind groups are pooled and rebuilt only when the
+  source size, source format, sample aspect ratio, target size, or scaler changes. No allocation per frame in steady state.
+- `Staging` allocates its ring buffers once when the stream shape is known (`MAP_WRITE | COPY_SRC`, 256-byte row alignment);
+  `Staging::write` refuses writes with `RenderError::StagingFull` when all slots are checked out, and dropping an unsubmitted
+  `Slot` re-maps and returns it to the ring.
 - `#![deny(unsafe_code)]` with no `allow` in step 5a; the hardware interop module of step 5b will be the one exception
-  ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). Depends on `koma-core` and `thiserror` so far.
+  ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). Depends on `koma-core`, `wgpu = "=30.0.2"` (primary
+  desktop backends + WGSL only) and `thiserror`.
+
+## Upload measurement (2026-12-14)
+Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
+10-bit 4:2:0 HDR10 PQ into 2560 × 1600 `Rgba8Unorm`, mains power; full table in [performance.md](../../docs/testing/performance.md#gpu-render-passes-and-4k-upload-2026-12-14)):
+
+- Direct `Renderer::upload` on AMD Radeon 780M (`DRI_PRIME=0`) took **1.95 ms p50 / 4.26 ms p99** (UI total 4.48 ms p99), above
+  the 1 ms upload threshold (step 5 design §5.5), and **2.27 ms p50 / 3.90 ms p99** on NVIDIA RTX 4060 (`DRI_PRIME=1`).
+- **Outcome:** uploads move to the video thread via `Staging` + `Renderer::upload_staged`. With a 6-slot ring, UI-thread wall
+  time (`upload_staged + draw + submit`) drops to **0.28 ms p50 / 0.66 ms p99** on AMD 780M and **0.13 ms p50 / 0.49 ms p99**
+  on NVIDIA RTX 4060 (well within the 2 ms UI-thread budget).
 
 ## How to test
-`cargo test -p koma-render`: unit tests in each module. The colour tests check each guess with the frame shape that
-triggers it, the matrices against the published values of ITU-R BT.601, BT.709, BT.2020 and BT.2407, and the range scales
-at 8, 10 and 12 bits. The transfer tests use the published values of SMPTE ST 2084, ITU-R BT.2100 and BT.2408; the tone
-curve tests check reference white, the knee, the peak, monotonicity in 1 cd/m² steps and hue. The layout tests cover
-letterboxing, pillarboxing, anamorphic sample aspect ratios, rounding, clamping and overflow; the frame tests check all
-nine planar YUV formats, odd 4:2:0 chroma sizes, short planes, narrow or padded strides, stride overflow and error messages;
-the uniform tests verify 16-byte-aligned non-overlapping offset tables, column-major matrix packing, a BT.2020 PQ round trip,
-every transfer ID and scale mode, absent and non-compressing tone curves, and sRGB 8-bit output packing.
+- `cargo test -p koma-render`: runs all pure unit tests (`colour`, `transfer`, `tonemap`, `layout`, `frame`, `uniforms`) and
+  the GPU reference tests (`renderer`, `staging`) on the first primary-backend adapter (`Backends::PRIMARY`; fails if none
+  exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
+- GPU tests compare read-back output against the `f64` CPU reference in `testing.rs`: 75 % EBU colour bars across every matrix,
+  range, bit depth and subsampling; chroma siting impulses; odd 1919 × 1079 and 1 × 1 frames; mid-stream resizes and pool reuse;
+  `PixelFormat::Other` and `PlaneMismatch` black clears; 64-step transfer ramps (`Bt1886`, `Srgb`, `Linear`, `Pq` at 100/1000/4000
+  cd/m², `Hlg`); BT.2020 soft-clipped primaries and DCI-P3 white; zone-plate scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom);
+  1920 × 1080 into 2560 × 1600 letterboxing and anamorphic SAR; 10-bit anti-banding ramps; pass timestamps; and `Staging` ring
+  capacity, drop reclaim, and byte-for-byte parity with direct uploads.
+- `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
+  per-pass GPU timings.

@@ -5,6 +5,7 @@ use std::num::NonZeroU64;
 
 use crate::colour::{self, Transfer};
 use crate::frame::{RenderError, SourceFrame};
+use crate::staging::{Slot, return_slot};
 use crate::textures::{
     ActiveFrame, PlaneFormat, ScalePasses, SourceKey, SourceTextures, TargetKey, TargetTextures,
     mapped_uniform, stride_bytes,
@@ -37,6 +38,9 @@ pub struct Output {
     /// Transfer encoding of the target texture.
     pub encoding: Encoding,
 }
+
+/// Number of timestamp query slots written by [`Renderer::draw_timed`] (begin and end for convert, scale, output).
+pub const TIMESTAMP_COUNT: u32 = 6;
 
 /// Owns the GPU pipelines, uniform buffers, and pooled textures for rendering video frames.
 pub struct Renderer {
@@ -176,14 +180,7 @@ impl Renderer {
             );
         }
 
-        let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
-        let curve = match resolved.transfer {
-            Transfer::Pq => Some(Curve::new(tonemap::source_peak(&frame.hdr))),
-            Transfer::Hlg => Some(Curve::new(1000.0)),
-            Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
-        };
-        let bytes =
-            uniforms::convert_uniforms(&resolved, info.bits, info.chroma_shift, curve.as_ref());
+        let bytes = pack_convert_uniforms(frame, info);
         queue.write_buffer(&self.convert_uniforms, 0, &bytes);
         textures.active = Some(ActiveFrame {
             width: frame.width,
@@ -191,6 +188,60 @@ impl Renderer {
             sample_aspect: frame.sample_aspect,
         });
         Ok(())
+    }
+
+    /// Records the buffer-to-texture copies for a pre-staged frame into `encoder` and schedules the staging buffer to
+    /// re-map and return to its [`crate::Staging`] ring once the submission finishes.
+    pub fn upload_staged(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        slot: Slot,
+    ) {
+        let (buffer, pool, meta) = slot.into_parts();
+        let key = SourceKey {
+            width: meta.width,
+            height: meta.height,
+            format: meta.format,
+        };
+        let textures = SourceTextures::ensure(
+            &mut self.source,
+            device,
+            &self.convert_layout,
+            &self.convert_uniforms,
+            key,
+            meta.info,
+        );
+        for index in 0..3 {
+            let (width, height) = meta.plane_sizes[index];
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: meta.offsets[index] as u64,
+                        bytes_per_row: Some(meta.padded_strides[index]),
+                        rows_per_image: None,
+                    },
+                },
+                textures.planes[index].as_image_copy(),
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        queue.write_buffer(&self.convert_uniforms, 0, &meta.uniforms);
+        let returned = buffer.clone();
+        encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Write, .., move |result| {
+            return_slot(&pool, returned, result.is_ok());
+        });
+        textures.active = Some(ActiveFrame {
+            width: meta.width,
+            height: meta.height,
+            sample_aspect: meta.sample_aspect,
+        });
     }
 
     /// Records the rendering passes for the last uploaded frame into `encoder`, targeting `target`.
@@ -205,6 +256,35 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
         output: Output,
+    ) -> Result<(), RenderError> {
+        self.draw_inner(device, encoder, target, output, None)
+    }
+
+    /// Records the same rendering passes as [`Renderer::draw`], writing [`TIMESTAMP_COUNT`] GPU timestamps into
+    /// `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output).
+    ///
+    /// Requires [`wgpu::Features::TIMESTAMP_QUERY`] on `device`.
+    ///
+    /// # Errors
+    /// Returns [`RenderError::UnsupportedFormat`] when `target`'s format does not match the requested output.
+    pub fn draw_timed(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        output: Output,
+        query_set: &wgpu::QuerySet,
+    ) -> Result<(), RenderError> {
+        self.draw_inner(device, encoder, target, output, Some(query_set))
+    }
+
+    fn draw_inner(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        output: Output,
+        timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<(), RenderError> {
         let Encoding::Srgb8 = output.encoding;
         if target.format() != wgpu::TextureFormat::Rgba8Unorm {
@@ -225,6 +305,7 @@ impl Renderer {
             &source.converted_view,
             &self.convert_pipeline,
             &source.convert_bind_group,
+            pass_timestamps(timestamps, Some(0), Some(1)),
         );
 
         let target_key = TargetKey {
@@ -251,6 +332,7 @@ impl Renderer {
                     &target_tex.scaled_view,
                     &self.scale_pipeline,
                     bind_group,
+                    pass_timestamps(timestamps, Some(2), Some(3)),
                 );
             }
             ScalePasses::Bicubic {
@@ -264,6 +346,7 @@ impl Renderer {
                     intermediate_view,
                     &self.scale_pipeline,
                     horiz_bind_group,
+                    pass_timestamps(timestamps, Some(2), None),
                 );
                 run_fullscreen_pass(
                     encoder,
@@ -271,6 +354,7 @@ impl Renderer {
                     &target_tex.scaled_view,
                     &self.scale_pipeline,
                     vert_bind_group,
+                    pass_timestamps(timestamps, None, Some(3)),
                 );
             }
         }
@@ -282,6 +366,7 @@ impl Renderer {
             &target_view,
             &self.output_pipeline,
             &target_tex.output_bind_group,
+            pass_timestamps(timestamps, Some(4), Some(5)),
         );
         Ok(())
     }
@@ -295,6 +380,19 @@ impl Renderer {
     pub(crate) fn scaled_texture(&self) -> Option<&wgpu::Texture> {
         self.target.as_ref().map(|t| &t.scaled)
     }
+}
+
+pub(crate) fn pack_convert_uniforms(
+    frame: &SourceFrame<'_>,
+    info: PlaneFormat,
+) -> [u8; CONVERT_SIZE] {
+    let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
+    let curve = match resolved.transfer {
+        Transfer::Pq => Some(Curve::new(tonemap::source_peak(&frame.hdr))),
+        Transfer::Hlg => Some(Curve::new(1000.0)),
+        Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
+    };
+    uniforms::convert_uniforms(&resolved, info.bits, info.chroma_shift, curve.as_ref())
 }
 
 fn uniform_entry(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
@@ -366,12 +464,25 @@ fn fullscreen_pipeline(
     })
 }
 
+fn pass_timestamps(
+    query_set: Option<&wgpu::QuerySet>,
+    begin: Option<u32>,
+    end: Option<u32>,
+) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+    query_set.map(|query_set| wgpu::RenderPassTimestampWrites {
+        query_set,
+        beginning_of_pass_write_index: begin,
+        end_of_pass_write_index: end,
+    })
+}
+
 fn run_fullscreen_pass(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
     target_view: &wgpu::TextureView,
     pipeline: &wgpu::RenderPipeline,
     bind_group: &wgpu::BindGroup,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -385,7 +496,7 @@ fn run_fullscreen_pass(
             },
         })],
         depth_stencil_attachment: None,
-        timestamp_writes: None,
+        timestamp_writes,
         occlusion_query_set: None,
         multiview_mask: None,
     });
@@ -1215,6 +1326,87 @@ mod tests {
         assert!(px[1] > px[0] + 100 && px[1] > px[2] + 100, "got {px:?}");
     }
 
+    fn assert_draw_timed(device: &wgpu::Device, queue: &wgpu::Queue) {
+        assert!(
+            device.features().contains(wgpu::Features::TIMESTAMP_QUERY),
+            "test device must support TIMESTAMP_QUERY"
+        );
+        let mut renderer = Renderer::new(device);
+        let plate = make_zone_plate(64, 48);
+        renderer.upload(device, queue, &plate.as_source()).unwrap();
+        let target = make_rgba8_target(device, 96, 72);
+        let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("test pass timestamps"),
+            ty: wgpu::QueryType::Timestamp,
+            count: TIMESTAMP_COUNT,
+        });
+        let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test timestamp resolve"),
+            size: u64::from(TIMESTAMP_COUNT) * 8,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test timestamp readback"),
+            size: u64::from(TIMESTAMP_COUNT) * 8,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer
+                .draw_timed(
+                    device,
+                    &mut encoder,
+                    &target,
+                    Output {
+                        scaler,
+                        encoding: Encoding::Srgb8,
+                    },
+                    &query_set,
+                )
+                .unwrap();
+            encoder.resolve_query_set(&query_set, 0..TIMESTAMP_COUNT, &resolve, 0);
+            encoder.copy_buffer_to_buffer(
+                &resolve,
+                0,
+                &readback,
+                0,
+                u64::from(TIMESTAMP_COUNT) * 8,
+            );
+            queue.submit([encoder.finish()]);
+
+            let slice = readback.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            rx.recv().unwrap().unwrap();
+            let raw = slice.get_mapped_range().unwrap();
+            let stamps: [u64; 6] = std::array::from_fn(|i| {
+                u64::from_le_bytes(raw[i * 8..i * 8 + 8].try_into().unwrap())
+            });
+            drop(raw);
+            readback.unmap();
+
+            assert!(
+                stamps[0] > 0 && stamps[1] >= stamps[0],
+                "{scaler:?} convert timestamps invalid: {stamps:?}"
+            );
+            assert!(
+                stamps[2] >= stamps[0] && stamps[3] >= stamps[2],
+                "{scaler:?} scale timestamps invalid: {stamps:?}"
+            );
+            assert!(
+                stamps[4] >= stamps[2] && stamps[5] >= stamps[4],
+                "{scaler:?} output timestamps invalid: {stamps:?}"
+            );
+        }
+    }
+
     #[test]
     fn scale_letterbox_dither_and_target_reuse() {
         let (device, queue) = device();
@@ -1223,5 +1415,6 @@ mod tests {
         assert_letterbox_and_anamorphic(&mut renderer);
         assert_no_banding_on_ten_bit_ramp(&mut renderer);
         assert_target_pool_reuse(device, queue);
+        assert_draw_timed(device, queue);
     }
 }

@@ -63,6 +63,7 @@ pub(crate) fn device() -> &'static (wgpu::Device, wgpu::Queue) {
         let info = adapter.get_info();
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("koma-render test device"),
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..wgpu::DeviceDescriptor::default()
         }))
         .expect("failed to create wgpu test device");

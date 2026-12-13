@@ -39,6 +39,11 @@ impl PlaneFormat {
         })
     }
 
+    /// Bytes per sample (1 for 8-bit formats, 2 for 10- and 12-bit formats).
+    pub(crate) const fn bytes_per_sample(self) -> usize {
+        if self.bits == 8 { 1 } else { 2 }
+    }
+
     /// Chroma plane width and height for a luma plane of `(width, height)`, rounding odd sizes up.
     pub(crate) const fn chroma_size(self, width: u32, height: u32) -> (u32, u32) {
         (

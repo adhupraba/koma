@@ -252,13 +252,13 @@ with `srgb_encode` and adds `(ign(x, y) − 0.5) / 255` before rounding, `ign = 
 ### Task 12: measure the upload, and move it if needed
 **Files:** Create `crates/koma-render/examples/measure.rs` (timestamp queries per pass, `upload` wall time, 4K 10-bit 4:2:0 synthetic
 frame, 600 frames, p50/p99); modify `crates/koma-render/README.md`, `docs/testing/performance.md`.
-- [ ] Run `cargo run --release -p koma-render --example measure` on the AMD panel (`DRI_PRIME=0`) and on the NVIDIA (`DRI_PRIME=1`);
+- [x] Run `cargo run --release -p koma-render --example measure` on the AMD panel (`DRI_PRIME=0`) and on the NVIDIA (`DRI_PRIME=1`);
   record both in the README and in performance.md under a dated heading.
-- [ ] If `upload` p99 > 1 ms on the AMD: add `Staging` (a ring of mapped buffers, one slot per picture of `koma-player`'s frame queue,
+- [x] If `upload` p99 > 1 ms on the AMD: add `Staging` (a ring of mapped buffers, one slot per picture of `koma-player`'s frame queue,
   allocated when the film's size is known; `Staging::write(&SourceFrame) -> Slot` on the video thread, `Renderer::upload_staged(slot)`
   records the copy), with tests that a full ring refuses a write instead of allocating and that a slot's picture equals a direct upload.
   Otherwise record "UI thread uploads" with the numbers.
-- [ ] Gate, commit `perf(render): measure the upload` (and `feat(render): stage uploads on the video thread` if built).
+- [x] Gate, commit `perf(render): measure the upload` (and `feat(render): stage uploads on the video thread` if built).
 
 ## Pull request 5a-4: the window
 

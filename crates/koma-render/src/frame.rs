@@ -46,6 +46,9 @@ pub enum RenderError {
     /// The target texture has zero width or height.
     #[error("render target is empty")]
     EmptyTarget,
+    /// All pre-allocated staging buffers are currently in use.
+    #[error("staging ring is full")]
+    StagingFull,
 }
 
 impl SourceFrame<'_> {
@@ -287,5 +290,6 @@ mod tests {
             RenderError::EmptyTarget.to_string(),
             "render target is empty"
         );
+        assert_eq!(RenderError::StagingFull.to_string(), "staging ring is full");
     }
 }
