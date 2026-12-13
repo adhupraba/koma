@@ -165,17 +165,20 @@ pub enum ColourTransfer {
 }
 
 /// Where the chroma samples sit relative to the luma samples of a subsampled picture.
+///
+/// The codecs named on the variants are those whose default the variant is, as the comments on `AVChromaLocation`
+/// in FFmpeg's `libavutil/pixfmt.h` list them (FFmpeg 9.1, checked 2026-12-13).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ChromaLocation {
     /// Not stated by the stream.
     #[default]
     Unspecified,
-    /// Horizontally co-sited with the left luma sample, vertically centred (MPEG-2, H.264).
+    /// Horizontally co-sited with the left luma sample, vertically centred (MPEG-2 and MPEG-4 4:2:0, H.264 4:2:0).
     Left,
-    /// Centred between luma samples in both directions (MPEG-1, JPEG).
+    /// Centred between luma samples in both directions (MPEG-1, JPEG and H.263 4:2:0).
     Centre,
-    /// Co-sited with the top-left luma sample.
+    /// Co-sited with the top-left luma sample (ITU-R BT.601, SMPTE 274M and 296M, DV 4:1:1, MPEG-2 4:2:2).
     TopLeft,
     /// Horizontally centred, vertically co-sited with the top luma row.
     Top,

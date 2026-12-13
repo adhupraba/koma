@@ -209,6 +209,7 @@ mod tests {
             range: sys::AVColorRange::AVCOL_RANGE_MPEG as u32,
             primaries: sys::AVColorPrimaries::AVCOL_PRI_BT2020 as u32,
             transfer: sys::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084 as u32,
+            chroma: sys::AVChromaLocation::AVCHROMA_LOC_TOPLEFT as u32,
         }
     }
 
@@ -348,7 +349,7 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt2020,
                     transfer: ColourTransfer::Pq,
-                    chroma: ChromaLocation::Unspecified,
+                    chroma: ChromaLocation::TopLeft,
                 },
             })
         );

@@ -33,10 +33,10 @@ Spike S4 also used audio files from FFmpeg's test suite (`rsync://fate-suite.ffm
 ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)).
 
 ## Generated test clips (committed)
-The ten files in `crates/koma-ffmpeg/tests/media/` are synthetic: FFmpeg's `testsrc2` and `sine` sources, plus a
+The fourteen files in `crates/koma-ffmpeg/tests/media/` are synthetic: FFmpeg's `testsrc2` and `sine` sources, plus a
 DSF file written byte by byte by the script. They contain no third-party material and are licensed MIT with the
 repository. The system FFmpeg is used only as a tool to make them; it is never linked or shipped. `generate.sh`
-recreates them (about 551 KB in total) and writes `generated.txt` (the FFmpeg version line and the encoders used).
+recreates them (about 650 KB in total) and writes `generated.txt` (the FFmpeg version line and the encoders used).
 
 | File | Content | Size (bytes) | SHA-256 |
 |---|---|---|---|
@@ -50,6 +50,10 @@ recreates them (about 551 KB in total) and writes `generated.txt` (the FFmpeg ve
 | `streams-257.mkv` | 257 subtitle streams (over the 256-stream limit) | 44,699 | `ecddf257e644802bb925f2371048210fce9472fd432406e7d3d140cc09e665ea` |
 | `opus.ogg` | 0.5 s Opus mono 48 kHz | 1,929 | `3a5a4ed16bd5dac7a3cf5bd4f87bbaca51abc73803346ac15937c8132ca5c91b` |
 | `square.dsf` | DSD64 stereo square waves, written by the script itself | 16,476 | `7cb6f89e08e4b99fb9b182c71cb1dd7f2a2fa62922f8f3fb9bf4b29f7b2645b0` |
+| `hdr10-meta.mkv` | 1 s, 10 frames, HEVC Main 10 320×240, BT.2020 and PQ, with x265's mastering display (BT.2020 primaries, D65, 0.0001 to 1000 cd/m²) and content light level (MaxCLL 1000, MaxFALL 400) | 22,130 | `7a73bece959921f031fd9fcc1d3a60e5145fe257c3a8f82ebf2af582df2b9b6d` |
+| `hlg.mkv` | 1 s, 10 frames, HEVC Main 10 320×240, BT.2020 and HLG, no static metadata | 19,464 | `5a8e99fc0c16a15164d5c89b4edf83915d80bc9980d1d8be5c44c0a22cd69f52` |
+| `sd601.mp4` | 1 s, 10 frames, H.264 720×576, BT.601 (`bt470bg`) matrix and primaries, limited, no stated transfer | 42,989 | `b6d44f86af3c57b628c1ca1197a3496f8310ef344b6474327dbbd5543d3c934e` |
+| `chroma-centre.mkv` | 1 s, 10 frames, H.264 320×240, centre chroma siting, limited range, no other colour code | 13,914 | `fbdabd737914206c590275a6cd84c50e785377bccd90271f3635352811801220` |
 
 Encoder output can differ between FFmpeg versions, so the committed files are the reference; regenerate only when a
 test needs a new clip, and update this table in the same commit.

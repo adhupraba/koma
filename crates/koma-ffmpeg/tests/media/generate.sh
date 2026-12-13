@@ -91,6 +91,20 @@ ff -i "$tmp/one.srt" "$@" -c:s srt streams-257.mkv
 # --- opus.ogg ------------------------------------------------------------
 ff -f lavfi -i sine=frequency=440:sample_rate=48000:duration=0.5 -c:a libopus -b:a 24k opus.ogg
 
+# --- hdr10-meta.mkv, hlg.mkv, sd601.mp4 and chroma-centre.mkv -----------
+# One second, ten frames each: HDR10 with static metadata, HLG, BT.601 SD and centre chroma siting.
+V10="-f lavfi -i testsrc2=size=320x240:rate=10:duration=1"
+X265="-c:v libx265 -preset ultrafast -crf 32 -pix_fmt yuv420p10le -profile:v main10"
+X264="-c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p"
+ff $V10 $X265 \
+  -x265-params 'log-level=error:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400' \
+  -vf setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv hdr10-meta.mkv
+ff $V10 $X265 -x265-params log-level=error \
+  -vf setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv hlg.mkv
+ff -f lavfi -i testsrc2=size=720x576:rate=10:duration=1 $X264 \
+  -vf setparams=color_primaries=bt470bg:colorspace=bt470bg:range=tv sd601.mp4
+ff $V10 $X264 -vf setparams=chroma_location=center chroma-centre.mkv
+
 # --- square.dsf (hand-written; no FFmpeg CLI writes DSD) -----------------
 byte() { printf "$(printf '\\%03o' "$1")"; }
 le() { # le N BYTES: N as little-endian over BYTES bytes

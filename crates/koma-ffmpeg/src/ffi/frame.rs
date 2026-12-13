@@ -5,12 +5,15 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use ffmpeg_sys_next as sys;
-use koma_core::{ChannelPosition, ColourDescription, MediaTime, PixelFormat, TimeBase};
+use koma_core::{
+    ChannelPosition, ColourDescription, HdrMetadata, MediaTime, PixelFormat, TimeBase,
+};
 
 use crate::FfmpegError;
 use crate::ffi::read_u32;
 use crate::formats::{
-    RawColour, SampleFormat, colour, has_flag, pixel_format, position_at, sample_format,
+    RawColour, RawContentLight, RawMastering, SampleFormat, colour, has_flag, hdr, pixel_format,
+    position_at, sample_format,
 };
 use crate::guard::non_null;
 use crate::live;
@@ -81,8 +84,38 @@ impl Frame {
                 range: read_u32(ptr::addr_of!((*frame).color_range)),
                 primaries: read_u32(ptr::addr_of!((*frame).color_primaries)),
                 transfer: read_u32(ptr::addr_of!((*frame).color_trc)),
+                chroma: read_u32(ptr::addr_of!((*frame).chroma_location)),
             }
         }
+    }
+
+    /// The payload of the frame's side data of type `kind`, or `None` when the frame has none. Only the entry's `data`
+    /// and `size` are read, as plain fields.
+    fn side_data(&self, kind: sys::AVFrameSideDataType) -> Option<&[u8]> {
+        // SAFETY: the frame is live while `self` is; the function only searches its side-data list.
+        let entry = unsafe { sys::av_frame_get_side_data(self.frame.as_ptr(), kind) };
+        NonNull::new(entry)
+            .and_then(|entry| {
+                // SAFETY: an entry of the frame's list stays live while the frame holds it.
+                let (data, size) = unsafe {
+                    (
+                        ptr::addr_of!((*entry.as_ptr()).data).read(),
+                        ptr::addr_of!((*entry.as_ptr()).size).read(),
+                    )
+                };
+                NonNull::new(data).map(|data| (data, size))
+            })
+            .map(|(data, size)| {
+                // SAFETY: `data` holds `size` bytes, which the frame keeps and FFmpeg does not write while it holds
+                // them; refilling the frame needs `&mut self`, so the slice cannot outlive them.
+                unsafe { slice::from_raw_parts(data.as_ptr(), size) }
+            })
+    }
+
+    /// The payload of the frame's side data of type `kind` read as a `T`; `None` when the frame has none or it is
+    /// shorter than a `T`.
+    fn payload<T: Plain>(&self, kind: sys::AVFrameSideDataType) -> Option<T> {
+        self.side_data(kind).and_then(read_plain)
     }
 
     /// The start address and size of each buffer that holds the frame's data (`AVFrame.buf`, then `extended_buf`,
@@ -250,10 +283,45 @@ impl VideoFrame {
         colour(self.frame.raw_colour())
     }
 
+    /// The HDR static metadata the decoder attached to the picture: the mastering display
+    /// (`AV_FRAME_DATA_MASTERING_DISPLAY_METADATA`) and the content light level (`AV_FRAME_DATA_CONTENT_LIGHT_LEVEL`).
+    /// A part the picture lacks, or whose values are out of range (a peak outside 50 to 10 000 cd/m², a denominator
+    /// that is not positive), is `None`. Reading allocates nothing.
+    #[must_use]
+    pub fn hdr(&self) -> HdrMetadata {
+        use sys::AVFrameSideDataType as Kind;
+        hdr(
+            self.frame
+                .payload(Kind::AV_FRAME_DATA_MASTERING_DISPLAY_METADATA),
+            self.frame.payload(Kind::AV_FRAME_DATA_CONTENT_LIGHT_LEVEL),
+        )
+    }
+
     /// The frame, for the decoder to fill.
     pub(crate) fn frame_mut(&mut self) -> &mut Frame {
         &mut self.frame
     }
+}
+
+/// A C struct that side data carries, made only of integers, so that any bytes of its size are a valid value.
+///
+/// # Safety
+/// The type is `#[repr(C)]`, `Copy` and has only integer fields (no padding, no enum, no pointer).
+unsafe trait Plain: Copy {}
+
+// SAFETY: `#[repr(C)]`, ten `AVRational`s (two `c_int`s each) and two `c_int`s.
+unsafe impl Plain for RawMastering {}
+
+// SAFETY: `#[repr(C)]`, two `c_uint`s.
+unsafe impl Plain for RawContentLight {}
+
+/// The first `size_of::<T>()` bytes of `bytes` as a `T`, or `None` when `bytes` is shorter.
+fn read_plain<T: Plain>(bytes: &[u8]) -> Option<T> {
+    bytes.get(..size_of::<T>()).map(|bytes| {
+        // SAFETY: `bytes` holds `size_of::<T>()` readable bytes, any bytes are a valid `T` (`Plain`), and
+        // `read_unaligned` needs no alignment.
+        unsafe { bytes.as_ptr().cast::<T>().read_unaligned() }
+    })
 }
 
 /// One block of decoded audio, filled by [`AudioDecoder::receive_frame`](crate::AudioDecoder::receive_frame). A frame is
@@ -416,14 +484,15 @@ fn fits(start: usize, len: usize, buffer: usize, size: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use koma_core::{
-        ChannelPosition as P, ChromaLocation, ColourMatrix, ColourPrimaries, ColourRange,
-        ColourTransfer,
+        ChannelPosition as P, ChromaLocation, Chromaticity, ColourMatrix, ColourPrimaries,
+        ColourRange, ColourTransfer, ContentLight, MasteringDisplay,
     };
 
     use super::*;
     use crate::test_media::{
-        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, H264_AAC_MP4, HEVC10_FEATURES_MKV, MAX_FRAMES,
-        MAX_PACKETS, OPUS_OGG, SINE_1000_500_S16LE_RAW, SQUARE_DSF, memory,
+        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, CHROMA_CENTRE_MKV, H264_AAC_MP4, HDR10_META_MKV,
+        HEVC10_FEATURES_MKV, HLG_MKV, MAX_FRAMES, MAX_PACKETS, OPUS_OGG, SD601_MP4,
+        SINE_1000_500_S16LE_RAW, SQUARE_DSF, memory,
     };
     use crate::{
         AudioDecoder, Demuxer, Packet, ReceiveOutcome, SampleFormat, SampleKind, SendOutcome,
@@ -445,6 +514,7 @@ mod tests {
         );
         assert!(frame.plane(0).is_none());
         assert_eq!(frame.colour(), ColourDescription::default());
+        assert_eq!(frame.hdr(), HdrMetadata::default());
     }
 
     /// Decodes every picture of the video stream `stream` of `clip`, calling `check` on each; returns how many there
@@ -566,9 +636,10 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt709,
                     transfer: ColourTransfer::Bt709,
-                    chroma: ChromaLocation::Unspecified,
+                    chroma: ChromaLocation::Left,
                 }
             );
+            assert_eq!(frame.hdr(), HdrMetadata::default());
             assert_eq!(frame.duration(), MediaTime::from_millis(40));
             assert!(region_error(frame, 1, 1) <= 6);
         });
@@ -596,11 +667,110 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt2020,
                     transfer: ColourTransfer::Pq,
-                    chroma: ChromaLocation::Unspecified,
+                    chroma: ChromaLocation::Left,
                 }
             );
         });
         assert_eq!(count, 50);
+    }
+
+    /// What `hdr10-meta.mkv` states: x265's `master-display` and `max-cll` as FFmpeg's HEVC decoder reads them.
+    const HDR10_METADATA: HdrMetadata = HdrMetadata {
+        mastering: Some(MasteringDisplay {
+            red: Chromaticity { x: 0.68, y: 0.32 },
+            green: Chromaticity { x: 0.265, y: 0.69 },
+            blue: Chromaticity { x: 0.15, y: 0.06 },
+            white: Chromaticity {
+                x: 0.3127,
+                y: 0.329,
+            },
+            min_nits: 0.0001,
+            max_nits: 1000.0,
+        }),
+        content_light: Some(ContentLight {
+            max_cll: 1000,
+            max_fall: 400,
+        }),
+    };
+
+    /// The colour of the 10-bit BT.2020 clips with the transfer `transfer`.
+    fn bt2020(transfer: ColourTransfer) -> ColourDescription {
+        ColourDescription {
+            matrix: ColourMatrix::Bt2020Ncl,
+            range: ColourRange::Limited,
+            primaries: ColourPrimaries::Bt2020,
+            transfer,
+            chroma: ChromaLocation::Left,
+        }
+    }
+
+    #[test]
+    fn hdr10_pictures_carry_static_metadata() {
+        let count = each_picture(HDR10_META_MKV, 0, |frame| {
+            assert_eq!(frame.hdr(), HDR10_METADATA);
+            assert_eq!(frame.colour(), bt2020(ColourTransfer::Pq));
+        });
+        assert_eq!(count, 10);
+    }
+
+    #[test]
+    fn hlg_pictures_have_no_static_metadata() {
+        let count = each_picture(HLG_MKV, 0, |frame| {
+            assert_eq!(frame.hdr(), HdrMetadata::default());
+            assert_eq!(frame.colour(), bt2020(ColourTransfer::Hlg));
+        });
+        assert_eq!(count, 10);
+    }
+
+    #[test]
+    fn sd_pictures_are_bt601_without_a_transfer() {
+        let count = each_picture(SD601_MP4, 0, |frame| {
+            assert_eq!((frame.width(), frame.height()), (720, 576));
+            assert_eq!(
+                frame.colour(),
+                ColourDescription {
+                    matrix: ColourMatrix::Bt601,
+                    range: ColourRange::Limited,
+                    primaries: ColourPrimaries::Bt601Pal,
+                    transfer: ColourTransfer::Unspecified,
+                    chroma: ChromaLocation::Left,
+                }
+            );
+            assert_eq!(frame.hdr(), HdrMetadata::default());
+        });
+        assert_eq!(count, 10);
+    }
+
+    #[test]
+    fn centre_chroma_siting_is_read() {
+        let count = each_picture(CHROMA_CENTRE_MKV, 0, |frame| {
+            assert_eq!(
+                frame.colour(),
+                ColourDescription {
+                    range: ColourRange::Limited,
+                    chroma: ChromaLocation::Centre,
+                    ..ColourDescription::default()
+                }
+            );
+        });
+        assert_eq!(count, 10);
+    }
+
+    #[test]
+    fn a_payload_shorter_than_its_struct_is_not_read() {
+        let bytes: Vec<u8> = [1000_u32, 400]
+            .iter()
+            .flat_map(|value| value.to_ne_bytes())
+            .collect();
+        assert_eq!(
+            read_plain::<RawContentLight>(&bytes),
+            Some(RawContentLight {
+                max_cll: 1000,
+                max_fall: 400
+            })
+        );
+        assert_eq!(read_plain::<RawContentLight>(&bytes[..7]), None);
+        assert_eq!(read_plain::<RawContentLight>(&[]), None);
     }
 
     #[test]

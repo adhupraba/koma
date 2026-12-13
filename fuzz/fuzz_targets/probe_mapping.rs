@@ -71,6 +71,7 @@ fn stream(input: &mut Unstructured<'_>) -> Result<StreamData> {
             range: input.int_in_range(0..=255)?,
             primaries: input.int_in_range(0..=255)?,
             transfer: input.int_in_range(0..=255)?,
+            chroma: input.int_in_range(0..=255)?,
         },
         sample_rate: input.arbitrary()?,
         // `AVChannelOrder`: UNSPEC (0) to past AMBISONIC (3).

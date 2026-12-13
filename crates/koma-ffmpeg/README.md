@@ -57,7 +57,10 @@ seeking) and decoding.
   `receive_frame` reuses; `width()`, `height()` (0 when empty), `pts()` (FFmpeg's best-effort timestamp in the file's
   time, `None` when it has none), `duration()` (`None` when unknown), `is_keyframe()`, `pixel_format()` (`Other` for a
   format Koma does not upload, such as cover art's RGB24, and for an empty frame), `raw_pixel_format()` (FFmpeg's
-  `AVPixelFormat` value, for diagnostics), `colour()` (a `ColourDescription`) and `plane(index) -> Option<Plane>`.
+  `AVPixelFormat` value, for diagnostics), `colour()` (a `ColourDescription`, chroma siting included), `hdr()` (an
+  `HdrMetadata`: the mastering display and content light level the decoder attached to the picture; a part that is
+  missing or out of range, such as a peak outside 50 to 10 000 cd/m² or a `MaxCLL` of 0, is `None`) and
+  `plane(index) -> Option<Plane>`.
   `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `PixelFormat::plane_rows` rows, the last one without padding (10- and
   12-bit samples are little-endian `u16`). `plane` gives `None` for an `Other` picture, a plane the format or the frame
   lacks, a negative stride, and a plane that would end past the frame's buffer (see Invariants).
@@ -194,7 +197,7 @@ seeking) and decoding.
   `avcodec_free_context`.
 - `ffi::frame`: `Frame` owns one `AVFrame` (`av_frame_alloc`, freed by `av_frame_free`) and the time base of the decoder
   that last filled it; `pts` reads `best_effort_timestamp` in it through `time::media_time`, `duration` the frame's
-  `duration` through `time::media_duration`. `raw_colour` reads the four colour codes as raw integers
+  `duration` through `time::media_duration`. `raw_colour` reads the five colour codes (chroma siting included) as raw integers
   (`ffi::read_u32`, shared with `ffi::demux`), and `raw` lends the `AVFrame` for integer and pointer fields only (its
   enum fields can hold any value the file gave). `buffers` lists the address and size of each `AVFrame.buf` reference, then of each `extended_buf` one (an audio frame's
   planes past the eighth). `channel_position` reads the layout's order (raw), its mask for a native order and, for a
@@ -204,7 +207,11 @@ seeking) and decoding.
   (`AV_FRAME_FLAG_KEY`, `formats::has_flag`), the pixel format (`format`, through `formats::pixel_format`) and the
   colour (`formats::colour`). `plane` takes the rows from `PixelFormat::plane_rows`, the stride and length from the pure
   `plane_size` (`None` for a negative `linesize`) and gives the slice only when the pure `fits` finds those bytes inside
-  one of the frame's buffers.
+  one of the frame's buffers. `hdr` reads the payloads of the two side-data entries through `Frame::payload`:
+  `side_data` finds an entry with `av_frame_get_side_data` and lends its `data` and `size` (read as plain fields), and
+  `read_plain` copies the payload into `formats::RawMastering` or `formats::RawContentLight` (`None` when it is
+  shorter), types the `unsafe` marker trait `Plain` admits because they are `#[repr(C)]` integers only. Nothing is
+  allocated.
   `AudioFrame` wraps a `Frame` and reads `format` (through `formats::sample_format`), `sample_rate`, `nb_samples` and
   `ch_layout.nb_channels` (`try_from`, 0 for a negative value). `plane` takes the plane's pointer from
   `extended_data` (`samples::audio_planes` entries) and its length from `samples::audio_plane_len`, and gives the slice
@@ -227,7 +234,13 @@ seeking) and decoding.
   10 and 12 bits) and everything else to `Other`; `sample_format` maps the 12 PCM sample formats to
   `SampleFormat { kind, planar }` and `NONE`, `DSD` and unknown values to `None` (FFmpeg's decoders deliver DSD as float
   PCM, ADR-0038; `AV_SAMPLE_FMT_DSD` appears only if raw DSD is requested, which Koma does not do); `colour` maps the
-  four colour codes (`RawColour`) to a `ColourDescription`, unknown codes to `Other`; `channel_positions` reads at most
+  five colour codes (`RawColour`) to a `ColourDescription`, unknown codes to `Other` (`chroma_location` maps an unknown
+  siting to `Unspecified`); `hdr` turns the two side-data payloads into `HdrMetadata`: `RawMastering` and
+  `RawContentLight` repeat FFmpeg's `AVMasteringDisplayMetadata` and `AVContentLightMetadata`
+  (`libavutil/mastering_display_metadata.h`, FFmpeg 9.1, which the bindings do not include); the mastering display
+  needs both its primaries and its luminances, positive denominators and a maximum of 50 to 10 000 cd/m² (compared in
+  integers, without `av_q2d`), and the content light level a `MaxCLL` in the same range and a `MaxFALL` that fits in
+  16 bits; `channel_positions` reads at most
   64 positions from a native layout (the set bits of the mask) or a custom one (the raw `AVChannelCustom.id`s);
   other orders give `Unknown`; `has_flag` tests a flag word.
 - `probe::map_probe(&ProbeData) -> Result<MediaInfo, FfmpegError>` (pure): maps the plain numbers the FFI layer copies out
