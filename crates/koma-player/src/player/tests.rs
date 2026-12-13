@@ -601,7 +601,7 @@ fn the_threads_wake_each_other() {
     let device = FakeDevice::new(48_000, 2);
     let (mut player, events) = real(opener(), &device);
     let start = Instant::now();
-    player.command(open("mp4", 1_500, false));
+    player.command(open("mp4", 1_700, false));
     let mut last = None;
     while last != Some(PlayerEvent::State(Ended)) {
         let now = Instant::now();

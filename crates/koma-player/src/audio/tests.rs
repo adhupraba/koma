@@ -307,19 +307,19 @@ fn another_format_goes_on_at_its_time() {
 fn silence_keeps_the_clock_going() {
     let mut bench = Bench::new();
     bench.attach(1, 1_000);
-    bench.queue.push_item(Item::Quiet { until: ms(30_500) });
+    bench.queue.push_item(Item::Quiet { until: ms(3_950) });
     // One that is over already says nothing.
-    bench.queue.push_item(Item::Quiet { until: ms(20_000) });
-    bench.queue.push_item(Item::Quiet { until: ms(61_000) });
-    fill(&bench.queue, AV1_FLAC_MKV, at(61_000), 0..99);
+    bench.queue.push_item(Item::Quiet { until: ms(2_000) });
+    bench.queue.push_item(Item::Quiet { until: ms(7_000) });
+    fill(&bench.queue, AV1_FLAC_MKV, at(7_000), 0..99);
     assert_eq!(bench.run(), FULL);
     assert_eq!(bench.levels(), [Level::Ready]);
-    bench.play(30_000);
-    assert_eq!(bench.position(), ms(31_000));
-    bench.play(30_500);
-    silent(bench.frames(0..60 * RATE));
+    bench.play(3_000);
+    assert_eq!(bench.position(), ms(4_000));
+    bench.play(3_500);
+    silent(bench.frames(0..6 * RATE));
     same(
-        bench.frames(60 * RATE + FADE..60 * RATE + 20_000),
+        bench.frames(6 * RATE + FADE..6 * RATE + 20_000),
         &sines(FADE..20_000),
     );
     assert_eq!(bench.levels(), []);
