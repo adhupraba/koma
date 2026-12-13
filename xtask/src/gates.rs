@@ -22,6 +22,11 @@ const MUTANTS_OUT: &str = "mutants.out";
 /// The log also holds the mutation's diff, whose lines start with a space, `+` or `-`, so they never match.
 const COMPILE_ERROR: &str = "error: could not compile";
 
+/// A terminal colour code; CI sets `CARGO_TERM_COLOR=always`, so cargo's lines in the logs start with them.
+#[allow(clippy::expect_used)] // invariant: constant pattern
+static COLOUR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("\u{1b}\\[[0-9;]*m").expect("invariant: constant pattern"));
+
 /// The log of each unviable mutant in cargo-mutants' `outcomes.json` (27.1.0 writes `summary` before `log_path`).
 #[allow(clippy::expect_used)] // invariant: constant pattern
 static UNVIABLE_LOG: LazyLock<Regex> = LazyLock::new(|| {
@@ -307,7 +312,8 @@ fn run_mutants(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict>
         let text = sys
             .read_to_string(&path)
             .with_context(|| format!("cannot read {path}"))?;
-        if !text.lines().any(|line| line.starts_with(COMPILE_ERROR)) {
+        let plain = COLOUR.replace_all(&text, "");
+        if !plain.lines().any(|line| line.starts_with(COMPILE_ERROR)) {
             return Ok(Verdict::Failed(Some(format!(
                 "a mutant did not build, but rustc did not reject it ({path}); check the cargo-mutants settings"
             ))));
@@ -866,6 +872,14 @@ pub(crate) mod tests {
             "[FAILED] mutants: a mutant did not build, but rustc did not reject it (mutants.out/log/b.log); \
              check the cargo-mutants settings\n"
         );
+    }
+
+    #[test]
+    fn a_coloured_compile_error_counts() {
+        let coloured =
+            "\u{1b}[1m\u{1b}[91merror\u{1b}[0m\u{1b}[1m: could not compile `a` (lib)\u{1b}[0m\n";
+        let mut sys = with_unviable(passing_system(RUST_DIFF), &[("log/a.log", coloured)]);
+        assert!(mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap());
     }
 
     #[test]
