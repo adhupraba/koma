@@ -1,4 +1,4 @@
-//! Software-decoded picture description and validation before GPU upload (step 5 design, section 5.1 and 5.4).
+//! Software-decoded picture description and validation before GPU upload (step 5 design, sections 5.1 and 5.4).
 
 use koma_core::{ColourDescription, HdrMetadata, PixelFormat};
 
@@ -236,6 +236,20 @@ mod tests {
         assert_eq!(
             add_overflow.check(),
             Err(RenderError::PlaneMismatch { plane: 1 })
+        );
+
+        // Maximum dimensions in 10-bit 4:2:0: (rows - 1) * row_bytes exceeds usize::MAX.
+        let max_stride = usize::try_from(u32::MAX).unwrap() * 2;
+        let max_dims = frame_from(
+            PixelFormat::Yuv420p10,
+            u32::MAX,
+            u32::MAX,
+            &buffers,
+            [max_stride; 3],
+        );
+        assert_eq!(
+            max_dims.check(),
+            Err(RenderError::PlaneMismatch { plane: 0 })
         );
     }
 
