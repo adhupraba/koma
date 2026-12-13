@@ -1,0 +1,12 @@
+[package]
+name = "gpu-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Throwaway: never merged (plan 5a, Task 3).
+[workspace]
+
+[dependencies]
+wgpu = "=30.0.2"
+pollster = "0.4"
