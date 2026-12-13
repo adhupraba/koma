@@ -37,9 +37,11 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         }
     };
     let result = match command {
-        cli::Command::Ci { base } => {
-            tools::HostOs::current().and_then(|os| gates::ci(os, sys, out, &base))
+        cli::Command::Ci { base, shard } => {
+            tools::HostOs::current().and_then(|os| gates::ci(os, sys, out, &base, shard.as_deref()))
         }
+        cli::Command::Mutants { base, shard } => tools::HostOs::current()
+            .and_then(|os| gates::mutants(os, sys, out, &base, shard.as_deref())),
         cli::Command::CheckExclusions => {
             exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
         }
@@ -223,6 +225,22 @@ mod tests {
         assert_eq!(
             run(&args(&["check-docs"]), &mut sys, &mut Vec::new()),
             ExitCode::SUCCESS
+        );
+    }
+
+    #[test]
+    fn run_dispatches_mutants() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["mutants", "--shard", "1/2"]),
+            &mut FakeSystem::default().with_ffmpeg_build(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read docs/testing/coverage-exclusions.md")
         );
     }
 

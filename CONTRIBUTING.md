@@ -65,8 +65,10 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 
 ## Continuous integration
 - `.github/workflows/ci.yml` runs `cargo xtask ci` on Linux, Windows and macOS for every pull request (mutation
-  testing covers the diff from the base branch) and for every push to `main` (the last commit). The checks
-  `gate / linux`, `gate / windows` and `gate / macos` must pass before a merge.
+  testing covers the diff from the base branch) and for every push to `main` (the last commit). The mutants are
+  split in two shards ([ADR-0041](docs/adr/0041-mutation-gate-shards.md)): `gate / <os>` runs every gate with the
+  first, `mutants / <os>` runs `cargo xtask mutants` with the second. The checks `gate` and `mutants` on
+  `linux`, `windows` and `macos` must pass before a merge.
 - `.github/workflows/package.yml` runs `cargo xtask package` on Linux, Windows and macOS (setup in
   `.github/actions/prepare-packaging`) and uploads the installers as `koma-<os>` artefacts for 14 days.
   `.github/workflows/flatpak.yml` builds, validates and smoke-tests the Flatpak bundle (`koma-flatpak`) when

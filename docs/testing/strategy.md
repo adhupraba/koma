@@ -21,7 +21,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 | Lint | `cargo clippy --all-targets -- -D warnings` | clean (workspace lint config) |
 | Unit tests | run by the coverage gate (`cargo llvm-cov`); doc tests by `cargo test --workspace --doc` | all pass |
 | Coverage | `cargo llvm-cov` | 100% lines and regions of the code compiled on each OS, excluding only listed files |
-| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**); full run scheduled | 0 missed and 0 timed-out mutants |
+| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**, per shard in CI); full run scheduled | 0 missed and 0 timed-out mutants |
 | Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
 | Tokens | `cargo xtask lint-tokens` | no colour/length/duration literals outside `ui/theme/` |
 | Licenses/advisories | `cargo deny check` | pass ([ADR-0010](../adr/0010-licensing-policy.md)) |
@@ -36,6 +36,9 @@ measures them only on nightly. cargo-mutants copies only files git does not igno
 `spikes/` and its build output stay out of its scratch tree. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
 CI passes the pull request's base branch) to the working tree: untracked `.rs` files fail the gate, so stage new
 files first; a diff without Rust files skips it; a run over 10 minutes fails, meaning the change should be split.
+In CI the mutants are split in two shards ([ADR-0041](../adr/0041-mutation-gate-shards.md)): `gate / <os>` runs
+`cargo xtask ci --shard 0/2` and `mutants / <os>` runs `cargo xtask mutants --shard 1/2` (the mutation gate alone);
+the budget holds for each shard. Shards take every second mutant (`--sharding round-robin`), and an empty shard passes.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 

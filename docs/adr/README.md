@@ -51,3 +51,4 @@ Claude with the owner's delegation.
 | [0038](0038-ffmpeg-build-adds-libswresample.md) | FFmpeg build adds libswresample (DSD and Opus decoding); supersedes 0032 | Accepted (owner, 2026-12-10) |
 | [0039](0039-ncsa-for-the-fuzz-crate.md) | NCSA for the fuzz crate (`libfuzzer-sys`, never shipped) | Accepted (2026-12-11) |
 | [0040](0040-pcm-audio-pipeline.md) | PCM audio pipeline: own tempo stage, `rubato` and `rtrb` | Accepted (2026-12-12) |
+| [0041](0041-mutation-gate-shards.md) | Mutation gate split in two shards in CI; refines 0008 and 0030 | Accepted (owner, 2026-12-13) |
