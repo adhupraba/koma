@@ -114,12 +114,12 @@ pub struct HdrMetadata { pub mastering: Option<MasteringDisplay>, pub content_li
 **Files:** Create `docs/adr/0045-gpu-code-tested-against-a-reference.md`, `docs/adr/0046-development-viewer-crate.md`; modify
 `docs/adr/README.md`, `docs/testing/strategy.md` (§3 table: the golden-image row becomes "GPU reference"; §4 a paragraph for shaders),
 `docs/verify-register.md` (close or open the macOS row), `docs/progress.md`.
-- [ ] ADR-0045 (refines ADR-0008), with Task 3's results: GPU tests compare read-back output with the `f64` reference instead of
+- [x] ADR-0045 (refines ADR-0008), with Task 3's results: GPU tests compare read-back output with the `f64` reference instead of
   golden images; each shader branch and curve has such a test; these tests count toward the coverage of the Rust files that drive the GPU
   and run in the mutation gate. For macOS: if Task 3 found a working adapter, the same; if not, `xtask` excludes the files listed as
   "GPU-driving" in `coverage-exclusions.md` from coverage and mutants on that host only, and the exclusions check prints that rule.
-- [ ] ADR-0046 (refines ADR-0019): `koma-viewer`, its dependencies, that no package builds it, and that step 11 removes it.
-- [ ] Run the gate, commit `docs(adr): test GPU code against a reference`.
+- [x] ADR-0046 (refines ADR-0019): `koma-viewer`, its dependencies, that no package builds it, and that step 11 removes it.
+- [x] Run the gate, commit `docs(adr): test GPU code against a reference`.
 
 ## Pull request 5a-2: the decisions, in pure Rust
 
@@ -217,12 +217,14 @@ pub enum Scaler { Bilinear, Bicubic }     pub enum Encoding { Srgb8 }
 Planes are `R8Uint` (8-bit) or `R16Uint` textures read with `textureLoad`; chroma is interpolated bilinearly in the shader at the
 siting offset, clamped at the edges. The pass writes linear BT.709 into an `Rgba16Float` texture of the source size. `upload` on a
 `check` failure forgets the last frame, so `draw` clears to black.
-- [ ] `testing.rs`: `device() -> (Device, Queue)` on the first adapter (panics with the adapter list when there is none),
+- [ ] `testing.rs`: `device() -> (Device, Queue)` on the first adapter of the primary backends (`Backends::PRIMARY`: Vulkan, Metal, Dx12; panics with the adapter list when there is none),
   `render(frame, target_size, output) -> Vec<[u8; 4]>`, and `reference(frame, target_size, output) -> Vec<[u8; 4]>` composed from
   Tasks 5 to 7 plus the dither of Task 11 (until Task 11, `render` reads the `Rgba16Float` texture and the reference stops before encoding).
 - [ ] Tests: colour bars (75 % EBU) at every `Matrix` × range × 8/10/12 bits × 4:2:0/4:2:2/4:4:4 match the reference within 1/1023 in
   linear; a one-pixel-wide red chroma column shows at the column the siting puts it (left versus centre); a 1919 × 1079 frame's last
   column and row match; uploading 1920 × 1080, then 720 × 576, then 1920 × 1080 gives each frame's own picture; `Other` clears to black.
+- [ ] On the pull request's macOS `mutants` job, time device creation per test process (log it from the GPU test helper at
+  `debug`, read the job log) and record it in ADR-0045's Consequences.
 - [ ] Implement, gate, commit `feat(render): convert YUV frames on the GPU`.
 
 ### Task 10: transfer, tone map and gamut in the convert pass

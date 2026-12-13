@@ -57,7 +57,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | per OS in phase 1 step 11, with `cargo xtask perf` (Linux: Wayland presentation feedback works, S2, 2026-12-06) | Claude | Open |
 | V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) | Claude | Open |
 | V-66 | Cause of the AMD misses at the video frame interval during scrolls and animations (hypothesis: the integrated GPU shares its time and memory bandwidth with the compositor) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) | Claude | Open |
-| V-27 | Golden-image shader tests run on lavapipe and WARP in hosted CI | [design §13](superpowers/specs/2026-12-01-koma-design.md#13-quality-and-testing--adr-0008) | phase 1 CI | Claude | Open |
 | V-28 | Artwork colours need lightness clamping to keep text contrast on `room` | [theme tokens §4](design/theme-tokens.md#4-contrast-wcag-2x-computed-2026-12-01) | phase 1, with real posters | Claude | Open |
 | | **Licences and dependencies** | | | | |
 | V-68 | Licence and redistribution terms of the Jellyfish test clips | [sample media](testing/sample-media.md#public-samples) | before a clip is committed or fetched by CI | Claude | Open |
@@ -100,6 +99,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-59 | API access for the phase 4 cloud services | design §5 | phase 4 | Claude | Open |
 | V-60 | Feasibility and terms of AirPlay and Google Cast sending from desktop | design §5 | phase 4 | Claude | Open |
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
+
+## Closed on 2026-12-13
+Closed by the GPU probe of step 5a.
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-27: golden-image shader tests run on lavapipe and WARP in hosted CI | confirmed for adapters, and the tests became reference tests: the probe (draft pull request #41, 2026-12-13, wgpu 30.0.2) found llvmpipe, WARP and the Apple Paravirtual Metal adapter, each with an exact read-back; GPU tests compare with an `f64` reference, not golden images | [ADR-0045](adr/0045-gpu-code-tested-against-a-reference.md) |
 
 ## Closed on 2026-12-10
 Closed by the macOS gate of pull request #14.

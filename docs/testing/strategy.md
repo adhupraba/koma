@@ -75,7 +75,7 @@ Four settings keep the mutation gate inside its budget on the slower runners (me
 | Pseudo-localisation | UI tests in a lengthened, accented test locale ([i18n](../i18n.md)) | yes | every commit |
 | FFmpeg wrapper | `koma-ffmpeg` unit tests against the pinned FFmpeg build (`cargo xtask ffmpeg build`), reading the generated clips of `crates/koma-ffmpeg/tests/media/` ([sample media](sample-media.md)) from memory through fake `RandomAccess` sources; the FFI rules of §4 apply | yes | every commit |
 | Fuzz | `cargo-fuzz` target per parser of untrusted input ([ADR-0026](../adr/0026-security-model.md)), in [`fuzz/`](../../fuzz/README.md), a workspace outside the gates: `demux` and `probe_mapping` for `koma-ffmpeg`, seeded with the test clips; FFmpeg's C code is not instrumented (fuzzed upstream). A crash becomes a regression test in the crate | no | weekly, 10 minutes per target (`scheduled.yml`, dated nightly toolchain) |
-| Golden image | wgpu shaders rendered on a software adapter, compared with tolerance | no (integration) | every commit in CI |
+| GPU reference | wgpu shaders and the Rust that drives them, run on a real adapter (lavapipe, WARP, Metal, or the GPU), read back and compared with an `f64` CPU reference ([ADR-0045](../adr/0045-gpu-code-tested-against-a-reference.md)) | yes | every commit |
 | Integration | real FFmpeg + [sample media](sample-media.md); real SQLite files, including migrations from a fixture of every released schema; wiremock HTTP | no | every commit in CI; gates releases |
 | End-to-end | launch → open → play → seek → stop → quit, with software decoding on hosted runners | no | every commit in CI; gates releases |
 | Performance | criterion benches; S2 scenario; frame-time traces (Tracy); [budgets](performance.md) | no | scheduled and per release |
@@ -92,17 +92,23 @@ Platform-specific code must also be covered: CI runs the gates on Windows, macOS
 checks follow the [hardware matrix](hardware-matrix.md).
 
 Allowed exclusions: `main.rs` wiring; `extern "C"` shims and the minimal glue around them; OS-API calls
-whose only logic is parameter passing; GPU surface creation. **Not** allowed: anything with `if`/`match`/
+whose only logic is parameter passing; GPU setup: instance, adapter, device and surface creation. **Not** allowed: anything with `if`/`match`/
 loops deciding behaviour, parsing, state, timing, error mapping — move that logic out and test it.
 `.slint` files are not measured by llvm-cov, so they hold no decision logic beyond binding view-model properties.
 Exclusions are per file on stable Rust, so every humble object lives in its own file.
+
+Shader code is measured by neither llvm-cov nor cargo-mutants, so ([ADR-0045](../adr/0045-gpu-code-tested-against-a-reference.md))
+every branch and curve in a shader has a GPU test that compares the read-back output with the `f64` reference, and these
+tests count toward the coverage of the Rust files that drive the GPU and run in the mutation gate. They fail, never skip,
+when no adapter exists. Only the GPU-setup file is a humble object.
 
 `koma-ffmpeg` excludes only its build script: its FFI code is covered by tests against the real FFmpeg build, under four rules
 (checked 2026-12-10 with Rust 1.95.0, cargo-llvm-cov 0.8.7 and cargo-mutants 27.1.0):
 1. `ffmpeg-sys-next` generates Rust enums, and a C value outside their variants read as one is undefined behaviour.
    Colour fields of `AVCodecParameters` and `AVFrame` (file data; Matroska does not range-check them) are read raw,
    as `ptr::addr_of!(..).cast::<u32>().read()`; `av_channel_layout_channel_from_index` is never called (it returns
-   `AV_CHAN_AMBISONIC_BASE + n`).
+   `AV_CHAN_AMBISONIC_BASE + n`). C structs the bindings lack (side data payloads) are mirrored as `#[repr(C)]`
+   integer-only types and read by prefix with `read_unaligned` through the `Plain` marker trait.
 2. A `?` or `if` whose error side no test takes leaves an uncovered region; an `and_then`/`map` chain does not.
    Calls tests cannot make fail (allocations, parameter copies) go through `guard::non_null`/`guard::present` in
    combinator chains; every other `?` has a test for its error side.
@@ -117,8 +123,7 @@ Exclusions are per file on stable Rust, so every humble object lives in its own 
 ## 5. Test data and determinism
 - **Sample media:** public samples are not committed; a script downloads them with SHA-256 checksums and CI caches
   them. Each sample's source and licence are recorded in [sample-media.md](sample-media.md).
-- **Golden images:** small PNGs in the repository (binary per `.gitattributes`), one baseline set per software
-  adapter (lavapipe, WARP), compared with a per-pixel and mean tolerance **[Call]**; baselines change only through
-  an `xtask` command and are reviewed like code.
+- **GPU reference:** no golden images and no baselines. Every GPU test, the scalers included, compares the read-back
+  output with the `f64` reference of the same math, with a per-channel and mean tolerance **[Call]**.
 - **Flaky tests:** unit tests are never retried. A flaky integration test is quarantined with an issue and fixed or
   removed within a week **[Call]**.

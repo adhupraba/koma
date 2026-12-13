@@ -565,8 +565,8 @@ Full strategy: [docs/testing/strategy.md](../../testing/strategy.md).
 - UI: view-models unit-tested in Rust; Slint components via the headless testing backend; `.slint` files hold no
   decision logic.
 - Coverage is enforced per OS for the code compiled on that OS; exclusions are per file.
-- Render: golden-image shader tests on software GPUs (lavapipe/WARP) **[Verify]** in CI.
-- Integration tests (real FFmpeg, sample media, GPU) don't count toward unit coverage; nor do the scheduled
+- Render: shader tests on software GPUs (lavapipe, WARP) and the Metal adapter of the macOS runner, compared with an `f64` reference ([ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md)).
+- Integration tests (real FFmpeg, sample media) don't count toward unit coverage (GPU tests do, ADR-0045); nor do the scheduled
   fuzz targets for every parser of untrusted input ([ADR-0026](../../adr/0026-security-model.md)).
 - Local gate before every commit: `cargo xtask ci`, run on whichever OS the work targets — the owner
   switches between Windows 11, Ubuntu and macOS machines for local development and real-hardware tests.
@@ -597,7 +597,7 @@ become ADRs with measurements. Questions and pass criteria in full: [roadmap](..
 - **S3** (phase 2) HDR output correctness on the composition chosen by S7 or S8: HDR10 to the Odyssey G40B on
   Linux and on Windows (connecting it to the Windows PC is **[Verify]** with the owner); EDR on the MacBook Air;
   PQ/HLG signalling and metadata; SDR UI at the OS's reference white. Tone mapping to SDR is phase 1 work, checked
-  by golden-image tests and on the owner's displays.
+  by GPU reference tests (ADR-0045) and on the owner's displays.
 - **S4** audio: multichannel PCM on all OSes; IEC 61937 packer spec tests (Linux part run 2026-12-06 to 2026-12-07,
   results in [ADR-0037](../../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)).
 - **S5** frosted glass over video: superseded by S2 (real blur cost, also over playing video).

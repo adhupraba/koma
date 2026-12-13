@@ -487,6 +487,7 @@ unsafe fn stream_data(ctx: *mut sys::AVFormatContext, stream: *mut sys::AVStream
                 range: read_u32(ptr::addr_of!((*par).color_range)),
                 primaries: read_u32(ptr::addr_of!((*par).color_primaries)),
                 transfer: read_u32(ptr::addr_of!((*par).color_trc)),
+                chroma: read_u32(ptr::addr_of!((*par).chroma_location)),
             },
             sample_rate: (*par).sample_rate,
             channel_order: order,
@@ -567,8 +568,8 @@ mod tests {
 
     use koma_core::fakes::MemoryRandomAccess;
     use koma_core::{
-        ChannelPosition as P, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange,
-        ColourTransfer, MediaTime, PixelFormat, SourceError, TimeBase,
+        ChannelPosition as P, ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries,
+        ColourRange, ColourTransfer, MediaTime, PixelFormat, SourceError, TimeBase,
     };
 
     use super::*;
@@ -577,9 +578,9 @@ mod tests {
     };
     use crate::live;
     use crate::test_media::{
-        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, COVER_PNG, FailingAfter, H264_AAC_MP4, H264_AAC_TS,
-        HEVC10_FEATURES_MKV, OPUS_OGG, PanickingAfter, SQUARE_DSF, STREAMS_257_MKV, Unsized,
-        memory,
+        AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, CHROMA_CENTRE_MKV, COVER_PNG, FailingAfter, H264_AAC_MP4,
+        H264_AAC_TS, HEVC10_FEATURES_MKV, OPUS_OGG, PanickingAfter, SQUARE_DSF, STREAMS_257_MKV,
+        Unsized, memory,
     };
 
     /// Opens `bytes` after `init()`, which the stream limit needs.
@@ -784,6 +785,7 @@ mod tests {
                     range: ColourRange::Limited,
                     primaries: ColourPrimaries::Bt709,
                     transfer: ColourTransfer::Bt709,
+                    chroma: ChromaLocation::Left,
                 },
             }
         );
@@ -865,6 +867,7 @@ mod tests {
                 range: ColourRange::Limited,
                 primaries: ColourPrimaries::Bt2020,
                 transfer: ColourTransfer::Pq,
+                chroma: ChromaLocation::Left,
             }
         );
         assert_eq!(
@@ -890,6 +893,15 @@ mod tests {
             )
         );
         assert_eq!(png.pixel_format, PixelFormat::Other);
+    }
+
+    #[test]
+    fn a_stream_states_its_chroma_siting() {
+        let demuxer = open(CHROMA_CENTRE_MKV).unwrap();
+        assert_eq!(
+            video(&demuxer.info().streams[0]).colour.chroma,
+            ChromaLocation::Centre
+        );
     }
 
     #[test]

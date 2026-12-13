@@ -28,8 +28,10 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `Io(ErrorKind)`, with `From<std::io::Error>` (connection and network kinds map to `Unavailable`).
 - `PixelFormat` — planar YUV layouts (8, 10 and 12 bit; 10/12 bit are little-endian in 16 bits) plus `Other`:
   `bytes_per_sample()`, `plane_rows(plane, height)` and `plane_row_bytes(plane, width)` (subsampled chroma rounds up; `None` from plane 3 and for `Other`).
-- `ColourDescription { matrix, range, primaries, transfer }` — all `Unspecified` by default — with `ColourMatrix`,
-  `ColourRange`, `ColourPrimaries` and `ColourTransfer`.
+- `ColourDescription { matrix, range, primaries, transfer, chroma }` — all `Unspecified` by default — with
+  `ColourMatrix`, `ColourRange`, `ColourPrimaries`, `ColourTransfer` and `ChromaLocation` (where chroma samples sit).
+- `HdrMetadata { mastering, content_light }` (both `None` by default) with `MasteringDisplay` (xy `Chromaticity`
+  primaries and white point, min and max luminance in cd/m²) and `ContentLight` (`max_cll`, `max_fall`).
 - `ChannelPosition` — one variant per FFmpeg native channel position (ids 0–17, 29–44 and 61–62, named in UpperCamelCase
   with "Centre") plus `Unknown`. Names only; the FFmpeg ids live in the wrapper crate.
 - `Command`, `PlayerState`, `PlayerEvent` and `PlaybackError` — what the player is asked and what it reports; every time is Playable time.

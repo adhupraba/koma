@@ -20,7 +20,7 @@ Phase 1 step 5a: carry out the [5a plan](superpowers/plans/2026-12-13-phase1-ste
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request (branch `docs/step5-design`): the [step 5 design](superpowers/specs/2026-12-13-koma-render-step5-design.md) (approved by the owner on 2026-12-13: option A, the window in the development program `koma-viewer`, HDR as bright as SDR) and the [plan for 5a](superpowers/plans/2026-12-13-phase1-step5a-koma-render.md).
+Branch `feat/step5a-1-groundwork` (pull request 5a-1): Tasks 1 to 4 of the [5a plan](superpowers/plans/2026-12-13-phase1-step5a-koma-render.md) (groundwork, the GPU probe, ADR-0045 and ADR-0046). Merged before it: the [step 5 design](superpowers/specs/2026-12-13-koma-render-step5-design.md) (approved by the owner on 2026-12-13: option A, the window in the development program `koma-viewer`, HDR as bright as SDR) and the plan for 5a.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

@@ -164,6 +164,30 @@ pub enum ColourTransfer {
     Other,
 }
 
+/// Where the chroma samples sit relative to the luma samples of a subsampled picture.
+///
+/// The codecs named on the variants are those whose default the variant is, as the comments on `AVChromaLocation`
+/// in FFmpeg's `libavutil/pixfmt.h` list them (FFmpeg 9.1, checked 2026-12-13).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ChromaLocation {
+    /// Not stated by the stream.
+    #[default]
+    Unspecified,
+    /// Horizontally co-sited with the left luma sample, vertically centred (MPEG-2 and MPEG-4 4:2:0, H.264 4:2:0).
+    Left,
+    /// Centred between luma samples in both directions (MPEG-1, JPEG and H.263 4:2:0).
+    Centre,
+    /// Co-sited with the top-left luma sample (ITU-R BT.601, SMPTE 274M and 296M, DV 4:1:1, MPEG-2 4:2:2).
+    TopLeft,
+    /// Horizontally centred, vertically co-sited with the top luma row.
+    Top,
+    /// Co-sited with the bottom-left luma sample.
+    BottomLeft,
+    /// Horizontally centred, vertically co-sited with the bottom luma row.
+    Bottom,
+}
+
 /// How a stream describes its colour; every part may be unspecified.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ColourDescription {
@@ -175,6 +199,52 @@ pub struct ColourDescription {
     pub primaries: ColourPrimaries,
     /// The transfer curve.
     pub transfer: ColourTransfer,
+    /// Where the chroma samples sit.
+    pub chroma: ChromaLocation,
+}
+
+/// A point in the CIE 1931 xy chromaticity diagram.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Chromaticity {
+    /// The x coordinate.
+    pub x: f32,
+    /// The y coordinate.
+    pub y: f32,
+}
+
+/// The display a film was mastered on (SMPTE ST 2086).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MasteringDisplay {
+    /// The red primary.
+    pub red: Chromaticity,
+    /// The green primary.
+    pub green: Chromaticity,
+    /// The blue primary.
+    pub blue: Chromaticity,
+    /// The white point.
+    pub white: Chromaticity,
+    /// The darkest luminance, in cd/m².
+    pub min_nits: f32,
+    /// The brightest luminance, in cd/m².
+    pub max_nits: f32,
+}
+
+/// Content light level (CTA-861.3), both values in cd/m².
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ContentLight {
+    /// The brightest single pixel in the film (`MaxCLL`).
+    pub max_cll: u16,
+    /// The brightest frame average in the film (`MaxFALL`).
+    pub max_fall: u16,
+}
+
+/// The HDR metadata a stream or frame may carry; either part may be absent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HdrMetadata {
+    /// The mastering display, when stated.
+    pub mastering: Option<MasteringDisplay>,
+    /// The content light level, when stated.
+    pub content_light: Option<ContentLight>,
 }
 
 /// Where a channel sits in the room; one variant per FFmpeg native channel position (ids 0–17, 29–44 and 61–62), plus `Unknown`.
@@ -322,5 +392,41 @@ mod tests {
         assert_eq!(colour.range, ColourRange::Unspecified);
         assert_eq!(colour.primaries, ColourPrimaries::Unspecified);
         assert_eq!(colour.transfer, ColourTransfer::Unspecified);
+        assert_eq!(colour.chroma, ChromaLocation::Unspecified);
+    }
+
+    #[test]
+    fn chroma_location_defaults_to_unspecified() {
+        assert_eq!(ChromaLocation::default(), ChromaLocation::Unspecified);
+    }
+
+    #[test]
+    fn hdr_metadata_is_absent_by_default() {
+        let hdr = HdrMetadata::default();
+        assert_eq!(hdr.mastering, None);
+        assert_eq!(hdr.content_light, None);
+    }
+
+    #[test]
+    fn hdr_metadata_carries_its_parts() {
+        let point = Chromaticity { x: 0.3, y: 0.6 };
+        let hdr = HdrMetadata {
+            mastering: Some(MasteringDisplay {
+                red: point,
+                green: point,
+                blue: point,
+                white: point,
+                min_nits: 0.005,
+                max_nits: 1000.0,
+            }),
+            content_light: Some(ContentLight {
+                max_cll: 1000,
+                max_fall: 400,
+            }),
+        };
+        let copy = hdr;
+        assert_eq!(copy, hdr);
+        assert_eq!(copy.content_light.map(|c| c.max_fall), Some(400));
+        assert_eq!(copy.mastering.map(|m| m.max_nits), Some(1000.0));
     }
 }

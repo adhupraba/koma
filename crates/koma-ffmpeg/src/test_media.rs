@@ -7,16 +7,24 @@ use koma_core::{Interrupt, RandomAccess, SourceError};
 pub(crate) const AV1_FLAC_MKV: &[u8] = include_bytes!("../tests/media/av1-flac.mkv");
 /// PCM stereo in a custom channel order (FR, FL).
 pub(crate) const CHANNELS_FR_FL_MOV: &[u8] = include_bytes!("../tests/media/channels-fr-fl.mov");
+/// 1 s of H.264 in Matroska with centre chroma siting and no other colour code.
+pub(crate) const CHROMA_CENTRE_MKV: &[u8] = include_bytes!("../tests/media/chroma-centre.mkv");
 /// The Matroska clip's attached picture.
 pub(crate) const COVER_PNG: &[u8] = include_bytes!("../tests/media/cover.png");
 /// H.264 and AAC in MP4.
 pub(crate) const H264_AAC_MP4: &[u8] = include_bytes!("../tests/media/h264-aac.mp4");
 /// The MP4's streams in MPEG-TS.
 pub(crate) const H264_AAC_TS: &[u8] = include_bytes!("../tests/media/h264-aac.ts");
+/// 1 s of HEVC Main 10, BT.2020 and PQ, with mastering-display and content-light metadata, in Matroska.
+pub(crate) const HDR10_META_MKV: &[u8] = include_bytes!("../tests/media/hdr10-meta.mkv");
 /// HEVC Main 10, two audio streams, a subtitle, chapters and an attachment in Matroska.
 pub(crate) const HEVC10_FEATURES_MKV: &[u8] = include_bytes!("../tests/media/hevc10-features.mkv");
+/// 1 s of HEVC Main 10, BT.2020 and HLG, in Matroska.
+pub(crate) const HLG_MKV: &[u8] = include_bytes!("../tests/media/hlg.mkv");
 /// Opus in Ogg.
 pub(crate) const OPUS_OGG: &[u8] = include_bytes!("../tests/media/opus.ogg");
+/// 1 s of H.264 at 720 × 576, BT.601 (`bt470bg`) without a stated transfer, in MP4.
+pub(crate) const SD601_MP4: &[u8] = include_bytes!("../tests/media/sd601.mp4");
 /// The FLAC clip's audio as raw signed 16-bit little-endian samples.
 pub(crate) const SINE_1000_500_S16LE_RAW: &[u8] =
     include_bytes!("../tests/media/sine-1000-500-s16le.raw");
@@ -190,11 +198,15 @@ mod tests {
         let sizes = [
             AV1_FLAC_MKV.len(),
             CHANNELS_FR_FL_MOV.len(),
+            CHROMA_CENTRE_MKV.len(),
             COVER_PNG.len(),
             H264_AAC_MP4.len(),
             H264_AAC_TS.len(),
+            HDR10_META_MKV.len(),
             HEVC10_FEATURES_MKV.len(),
+            HLG_MKV.len(),
             OPUS_OGG.len(),
+            SD601_MP4.len(),
             SINE_1000_500_S16LE_RAW.len(),
             SQUARE_DSF.len(),
             STREAMS_257_MKV.len(),
@@ -202,7 +214,8 @@ mod tests {
         assert_eq!(
             sizes,
             [
-                38_430, 3_925, 2_249, 66_694, 80_840, 103_994, 1_929, 192_000, 16_476, 44_699
+                38_430, 3_925, 13_914, 2_249, 66_694, 80_840, 22_130, 103_994, 19_464, 1_929,
+                42_989, 192_000, 16_476, 44_699
             ]
         );
     }

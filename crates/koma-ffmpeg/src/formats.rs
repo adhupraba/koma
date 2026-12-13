@@ -1,9 +1,12 @@
 //! Tables that turn FFmpeg's numeric format, colour and channel codes into Koma's types. Every key is a
 //! discriminant of the matching `ffmpeg-sys-next` enum, never a bare number.
 
+use std::ffi::{c_int, c_uint};
+
 use ffmpeg_sys_next as sys;
 use koma_core::{
-    ChannelPosition, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
+    ChannelPosition, ChromaLocation, Chromaticity, ColourDescription, ColourMatrix,
+    ColourPrimaries, ColourRange, ColourTransfer, ContentLight, HdrMetadata, MasteringDisplay,
     PixelFormat,
 };
 
@@ -172,8 +175,8 @@ pub(crate) fn sample_format(raw: i32) -> Option<SampleFormat> {
         .map(|&(_, kind, planar)| SampleFormat { kind, planar })
 }
 
-/// A stream's colour codes as FFmpeg reports them (`AVColorSpace`, `AVColorRange`, `AVColorPrimaries` and
-/// `AVColorTransferCharacteristic`).
+/// A stream's colour codes as FFmpeg reports them (`AVColorSpace`, `AVColorRange`, `AVColorPrimaries`,
+/// `AVColorTransferCharacteristic` and `AVChromaLocation`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RawColour {
     /// `AVColorSpace`: the YUV to RGB matrix.
@@ -184,6 +187,8 @@ pub struct RawColour {
     pub primaries: u32,
     /// `AVColorTransferCharacteristic`.
     pub transfer: u32,
+    /// `AVChromaLocation`.
+    pub chroma: u32,
 }
 
 const MATRICES: [(u32, ColourMatrix); 8] = [
@@ -310,14 +315,152 @@ const TRANSFERS: [(u32, ColourTransfer); 9] = [
     ),
 ];
 
-/// Koma's description of `raw`: a code it does not know becomes `Other` (the range, which has no
-/// `Other`, becomes `Unspecified`).
+const CHROMA_LOCATIONS: [(u32, ChromaLocation); 7] = [
+    (
+        sys::AVChromaLocation::AVCHROMA_LOC_UNSPECIFIED as u32,
+        ChromaLocation::Unspecified,
+    ),
+    (
+        sys::AVChromaLocation::AVCHROMA_LOC_LEFT as u32,
+        ChromaLocation::Left,
+    ),
+    (
+        sys::AVChromaLocation::AVCHROMA_LOC_CENTER as u32,
+        ChromaLocation::Centre,
+    ),
+    (
+        sys::AVChromaLocation::AVCHROMA_LOC_TOPLEFT as u32,
+        ChromaLocation::TopLeft,
+    ),
+    (
+        sys::AVChromaLocation::AVCHROMA_LOC_TOP as u32,
+        ChromaLocation::Top,
+    ),
+    (
+        sys::AVChromaLocation::AVCHROMA_LOC_BOTTOMLEFT as u32,
+        ChromaLocation::BottomLeft,
+    ),
+    (
+        sys::AVChromaLocation::AVCHROMA_LOC_BOTTOM as u32,
+        ChromaLocation::Bottom,
+    ),
+];
+
+/// The chroma siting for FFmpeg's `AVChromaLocation` value `raw`; [`ChromaLocation::Unspecified`] for any other.
+pub(crate) fn chroma_location(raw: u32) -> ChromaLocation {
+    lookup(&CHROMA_LOCATIONS, raw, ChromaLocation::Unspecified)
+}
+
+/// Koma's description of `raw`: a code it does not know becomes `Other` (the range and the chroma siting, which
+/// have no `Other`, become `Unspecified`).
 pub(crate) fn colour(raw: RawColour) -> ColourDescription {
     ColourDescription {
         matrix: lookup(&MATRICES, raw.matrix, ColourMatrix::Other),
         range: lookup(&RANGES, raw.range, ColourRange::Unspecified),
         primaries: lookup(&PRIMARIES, raw.primaries, ColourPrimaries::Other),
         transfer: lookup(&TRANSFERS, raw.transfer, ColourTransfer::Other),
+        chroma: chroma_location(raw.chroma),
+    }
+}
+
+/// FFmpeg's `AVMasteringDisplayMetadata` (`libavutil/mastering_display_metadata.h`, FFmpeg 9.1), the payload of a
+/// frame's `AV_FRAME_DATA_MASTERING_DISPLAY_METADATA` side data. The bindings do not include that header, so the
+/// struct is repeated here, field for field.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RawMastering {
+    /// The xy chromaticity of the red, green and blue primaries, in that order.
+    pub(crate) display_primaries: [[sys::AVRational; 2]; 3],
+    /// The xy chromaticity of the white point.
+    pub(crate) white_point: [sys::AVRational; 2],
+    /// The darkest luminance, in cd/m².
+    pub(crate) min_luminance: sys::AVRational,
+    /// The brightest luminance, in cd/m².
+    pub(crate) max_luminance: sys::AVRational,
+    /// Whether the primaries and white point are set.
+    pub(crate) has_primaries: c_int,
+    /// Whether the luminances are set.
+    pub(crate) has_luminance: c_int,
+}
+
+/// FFmpeg's `AVContentLightMetadata` (same header), the payload of `AV_FRAME_DATA_CONTENT_LIGHT_LEVEL` side data.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RawContentLight {
+    /// `MaxCLL`, in cd/m².
+    pub(crate) max_cll: c_uint,
+    /// `MaxFALL`, in cd/m².
+    pub(crate) max_fall: c_uint,
+}
+
+/// The darkest and brightest a stated peak luminance (the mastering display's maximum, `MaxCLL`) may be, in cd/m²;
+/// outside, the value is taken as absent.
+const PEAK_NITS: (i64, i64) = (50, 10_000);
+
+/// The value of `value`, whose denominator the caller has checked is positive.
+#[allow(clippy::cast_possible_truncation)] // f32 holds chromaticities and luminances to far below their precision
+fn number(value: sys::AVRational) -> f32 {
+    (f64::from(value.num) / f64::from(value.den)) as f32
+}
+
+/// The mastering display `raw` describes, or `None` when it lacks its primaries or its luminances, a denominator
+/// is not positive, a primary or white-point coordinate is outside 0 to 1, its maximum luminance is outside
+/// [`PEAK_NITS`], or its minimum luminance is negative or not below the maximum. Every check is made in integers,
+/// without dividing.
+fn mastering(raw: &RawMastering) -> Option<MasteringDisplay> {
+    let (min, max) = (raw.min_luminance, raw.max_luminance);
+    let (low, high) = PEAK_NITS;
+    let den = i64::from(max.den);
+    let coordinates = || {
+        raw.display_primaries
+            .iter()
+            .flatten()
+            .chain(&raw.white_point)
+    };
+    let valid = raw.has_primaries != 0
+        && raw.has_luminance != 0
+        && coordinates().chain([&min, &max]).all(|value| value.den > 0)
+        && coordinates().all(|value| (0..=value.den).contains(&value.num))
+        && (low * den..=high * den).contains(&i64::from(max.num))
+        && min.num >= 0
+        && i64::from(min.num) * den < i64::from(max.num) * i64::from(min.den);
+    let point = |[x, y]: [sys::AVRational; 2]| Chromaticity {
+        x: number(x),
+        y: number(y),
+    };
+    valid.then(|| {
+        let [red, green, blue] = raw.display_primaries.map(point);
+        MasteringDisplay {
+            red,
+            green,
+            blue,
+            white: point(raw.white_point),
+            min_nits: number(raw.min_luminance),
+            max_nits: number(max),
+        }
+    })
+}
+
+/// The content light level `raw` states, or `None` when `MaxCLL` is outside [`PEAK_NITS`] (0 is how a stream
+/// says it does not know) or `MaxFALL` does not fit in 16 bits.
+fn content_light(raw: RawContentLight) -> Option<ContentLight> {
+    let (low, high) = PEAK_NITS;
+    u16::try_from(raw.max_cll)
+        .ok()
+        .filter(|&max_cll| (low..=high).contains(&i64::from(max_cll)))
+        .zip(u16::try_from(raw.max_fall).ok())
+        .map(|(max_cll, max_fall)| ContentLight { max_cll, max_fall })
+}
+
+/// The HDR metadata of a frame with the side data `mastering_display` and `light`; a part that is missing or out of its
+/// valid range is absent.
+pub(crate) fn hdr(
+    mastering_display: Option<RawMastering>,
+    light: Option<RawContentLight>,
+) -> HdrMetadata {
+    HdrMetadata {
+        mastering: mastering_display.as_ref().and_then(mastering),
+        content_light: light.and_then(content_light),
     }
 }
 
@@ -596,7 +739,274 @@ mod tests {
             range,
             primaries,
             transfer,
+            chroma: 0,
         })
+    }
+
+    #[test]
+    fn chroma_locations_map() {
+        use ChromaLocation as C;
+        use sys::AVChromaLocation as L;
+        let all = [
+            (L::AVCHROMA_LOC_UNSPECIFIED, C::Unspecified),
+            (L::AVCHROMA_LOC_LEFT, C::Left),
+            (L::AVCHROMA_LOC_CENTER, C::Centre),
+            (L::AVCHROMA_LOC_TOPLEFT, C::TopLeft),
+            (L::AVCHROMA_LOC_TOP, C::Top),
+            (L::AVCHROMA_LOC_BOTTOMLEFT, C::BottomLeft),
+            (L::AVCHROMA_LOC_BOTTOM, C::Bottom),
+        ];
+        for (raw, expected) in all {
+            assert_eq!(chroma_location(raw as u32), expected, "{raw:?}");
+        }
+        assert_eq!(chroma_location(L::AVCHROMA_LOC_NB as u32), C::Unspecified);
+        assert_eq!(chroma_location(u32::MAX), C::Unspecified);
+        let raw = RawColour {
+            matrix: 0,
+            range: 0,
+            primaries: 0,
+            transfer: 0,
+            chroma: L::AVCHROMA_LOC_CENTER as u32,
+        };
+        assert_eq!(colour(raw).chroma, C::Centre);
+    }
+
+    const fn q(num: i32, den: i32) -> sys::AVRational {
+        sys::AVRational { num, den }
+    }
+
+    /// The mastering display of `hdr10-meta.mkv` as FFmpeg's HEVC decoder stores it (x265's
+    /// `G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)`, in red, green, blue order).
+    fn display() -> RawMastering {
+        RawMastering {
+            display_primaries: [
+                [q(34_000, 50_000), q(16_000, 50_000)],
+                [q(13_250, 50_000), q(34_500, 50_000)],
+                [q(7_500, 50_000), q(3_000, 50_000)],
+            ],
+            white_point: [q(15_635, 50_000), q(16_450, 50_000)],
+            min_luminance: q(1, 10_000),
+            max_luminance: q(10_000_000, 10_000),
+            has_primaries: 1,
+            has_luminance: 1,
+        }
+    }
+
+    const fn xy(x: f32, y: f32) -> Chromaticity {
+        Chromaticity { x, y }
+    }
+
+    #[test]
+    fn a_mastering_display_is_read() {
+        assert_eq!(
+            mastering(&display()),
+            Some(MasteringDisplay {
+                red: xy(0.68, 0.32),
+                green: xy(0.265, 0.69),
+                blue: xy(0.15, 0.06),
+                white: xy(0.3127, 0.329),
+                min_nits: 0.0001,
+                max_nits: 1000.0,
+            })
+        );
+    }
+
+    #[test]
+    fn a_mastering_peak_outside_50_to_10000_is_absent() {
+        let cases = [
+            (q(49, 1), false),
+            (q(50, 1), true),
+            (q(10_000, 1), true),
+            (q(10_001, 1), false),
+            (q(0, 1), false),
+            (q(-1_000, 1), false),
+            (q(490_000, 10_000), false),
+            (q(500_000, 10_000), true),
+            (q(100_000_000, 10_000), true),
+            (q(100_010_000, 10_000), false),
+        ];
+        for (max_luminance, present) in cases {
+            let raw = RawMastering {
+                max_luminance,
+                ..display()
+            };
+            assert_eq!(mastering(&raw).is_some(), present, "{max_luminance:?}");
+        }
+        let raw = RawMastering {
+            max_luminance: q(50, 1),
+            ..display()
+        };
+        assert_eq!(mastering(&raw).map(|m| m.max_nits), Some(50.0));
+    }
+
+    #[test]
+    fn a_mastering_minimum_must_be_from_0_to_below_the_maximum() {
+        let cases = [
+            (q(1, 10_000), q(10_000_000, 10_000), true),
+            (q(0, 1), q(1_000, 1), true),
+            (q(-1, 10_000), q(1_000, 1), false),
+            (q(1_000, 1), q(1_000, 1), false),
+            (q(2_000, 2), q(1_000, 1), false),
+            (q(1_100, 1), q(10_000_000, 10_000), false),
+            (q(900, 1), q(10_000_000, 10_000), true),
+            (q(9_000_000, 10_000), q(1_000, 1), true),
+            (q(11_000_000, 10_000), q(1_000, 1), false),
+        ];
+        for (min_luminance, max_luminance, present) in cases {
+            let raw = RawMastering {
+                min_luminance,
+                max_luminance,
+                ..display()
+            };
+            assert_eq!(
+                mastering(&raw).is_some(),
+                present,
+                "{min_luminance:?} {max_luminance:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mastering_coordinate_outside_0_to_1_is_absent() {
+        let coordinates: [fn(&mut RawMastering) -> &mut sys::AVRational; 8] = [
+            |m| &mut m.display_primaries[0][0],
+            |m| &mut m.display_primaries[0][1],
+            |m| &mut m.display_primaries[1][0],
+            |m| &mut m.display_primaries[1][1],
+            |m| &mut m.display_primaries[2][0],
+            |m| &mut m.display_primaries[2][1],
+            |m| &mut m.white_point[0],
+            |m| &mut m.white_point[1],
+        ];
+        for (index, coordinate) in coordinates.into_iter().enumerate() {
+            for (value, present) in [
+                (q(-1, 50_000), false),
+                (q(50_001, 50_000), false),
+                (q(2, 1), false),
+                (q(0, 1), true),
+                (q(50_000, 50_000), true),
+            ] {
+                let mut raw = display();
+                *coordinate(&mut raw) = value;
+                assert_eq!(
+                    mastering(&raw).is_some(),
+                    present,
+                    "coordinate {index}, {value:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_mastering_display_without_a_part_is_absent() {
+        let no_primaries = RawMastering {
+            has_primaries: 0,
+            ..display()
+        };
+        let no_luminance = RawMastering {
+            has_luminance: 0,
+            ..display()
+        };
+        assert_eq!(mastering(&no_primaries), None);
+        assert_eq!(mastering(&no_luminance), None);
+    }
+
+    #[test]
+    fn a_mastering_display_with_a_bad_denominator_is_absent() {
+        let parts: [fn(&mut RawMastering) -> &mut sys::AVRational; 10] = [
+            |m| &mut m.display_primaries[0][0],
+            |m| &mut m.display_primaries[0][1],
+            |m| &mut m.display_primaries[1][0],
+            |m| &mut m.display_primaries[1][1],
+            |m| &mut m.display_primaries[2][0],
+            |m| &mut m.display_primaries[2][1],
+            |m| &mut m.white_point[0],
+            |m| &mut m.white_point[1],
+            |m| &mut m.min_luminance,
+            |m| &mut m.max_luminance,
+        ];
+        for (index, part) in parts.into_iter().enumerate() {
+            for den in [0, -1] {
+                let mut raw = display();
+                part(&mut raw).den = den;
+                assert_eq!(mastering(&raw), None, "rational {index}, denominator {den}");
+                *part(&mut raw) = q(0, den);
+                assert_eq!(mastering(&raw), None, "rational {index}, 0 / {den}");
+            }
+        }
+        let mut zero = display();
+        zero.max_luminance = q(0, 0);
+        assert_eq!(mastering(&zero), None);
+    }
+
+    fn light(max_cll: u32, max_fall: u32) -> RawContentLight {
+        RawContentLight { max_cll, max_fall }
+    }
+
+    #[test]
+    fn a_content_light_level_is_read() {
+        assert_eq!(
+            content_light(light(1000, 400)),
+            Some(ContentLight {
+                max_cll: 1000,
+                max_fall: 400
+            })
+        );
+        assert_eq!(
+            content_light(light(50, 0)),
+            Some(ContentLight {
+                max_cll: 50,
+                max_fall: 0
+            })
+        );
+        assert_eq!(
+            content_light(light(10_000, 10_000)).map(|c| c.max_cll),
+            Some(10_000)
+        );
+    }
+
+    #[test]
+    fn a_max_cll_of_0_or_above_10000_is_absent() {
+        for max_cll in [0, 49, 10_001, 65_535, 65_536, u32::MAX] {
+            assert_eq!(content_light(light(max_cll, 400)), None, "MaxCLL {max_cll}");
+        }
+    }
+
+    #[test]
+    fn a_max_fall_too_large_for_16_bits_is_absent() {
+        assert_eq!(content_light(light(1000, 65_536)), None);
+        assert_eq!(
+            content_light(light(1000, 65_535)).map(|c| c.max_fall),
+            Some(65_535)
+        );
+    }
+
+    #[test]
+    fn hdr_metadata_keeps_the_valid_parts() {
+        assert_eq!(hdr(None, None), HdrMetadata::default());
+        let both = hdr(Some(display()), Some(light(1000, 400)));
+        assert_eq!(both.mastering, mastering(&display()));
+        assert_eq!(
+            both.content_light,
+            Some(ContentLight {
+                max_cll: 1000,
+                max_fall: 400
+            })
+        );
+        let bad_light = hdr(Some(display()), Some(light(0, 0)));
+        assert_eq!(
+            (bad_light.mastering.is_some(), bad_light.content_light),
+            (true, None)
+        );
+        let bad_display = RawMastering {
+            has_luminance: 0,
+            ..display()
+        };
+        let only_light = hdr(Some(bad_display), Some(light(1000, 400)));
+        assert_eq!(
+            (only_light.mastering, only_light.content_light.is_some()),
+            (None, true)
+        );
     }
 
     #[test]
@@ -610,6 +1020,7 @@ mod tests {
             range,
             primaries,
             transfer,
+            chroma: ChromaLocation::Unspecified,
         };
         assert_eq!(
             describe(1, 1, 1, 1),
