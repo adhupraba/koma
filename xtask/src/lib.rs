@@ -229,6 +229,21 @@ mod tests {
     }
 
     #[test]
+    fn run_passes_the_shard_on() {
+        use crate::gates::tests::{RUST_DIFF, SHARD, passing_system};
+        for command in ["ci", "mutants"] {
+            let mut sys = passing_system(RUST_DIFF);
+            let code = run(
+                &args(&[command, "--shard", "1/2"]),
+                &mut sys,
+                &mut Vec::new(),
+            );
+            assert_eq!(code, ExitCode::SUCCESS, "{command}");
+            assert_eq!(sys.commands.last().unwrap(), SHARD, "{command}");
+        }
+    }
+
+    #[test]
     fn run_dispatches_mutants() {
         let mut out = Vec::new();
         let code = run(

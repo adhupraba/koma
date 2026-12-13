@@ -32,6 +32,8 @@ Options considered (2026-12-13):
 - `cargo xtask ci` and the new `cargo xtask mutants` (the mutation gate alone) take `--shard k/n`, counted from 0,
   and pass it to cargo-mutants with `--sharding round-robin`, so the slow mutants of one crate spread over both shards.
   An empty shard passes. Without `--shard`, all mutants of the diff run, as before; that is how the gate runs locally.
+  A change sized for CI may exceed the budget locally on a slower machine; then `cargo xtask ci --shard 0/2` followed by
+  `cargo xtask mutants --shard 1/2` passes the gate as well.
 - `ci.yml` runs two jobs per OS: `gate / <os>` runs `cargo xtask ci --shard 0/2`, and `mutants / <os>` runs
   `cargo xtask mutants --shard 1/2`. Both start when the pull request is pushed.
 - The budget of 600 s holds for each shard, so a change may have about twice as many mutants as before.
@@ -44,5 +46,7 @@ Options considered (2026-12-13):
   request at a time does not queue; two pushed together may. The last 41 macOS jobs of `ci` and `package` waited
   3 s (median) to 10 s for a runner (job created to started, measured 2026-12-13).
 - The `mutants` job repeats the setup (toolchain, caches, FFmpeg restore) and builds the baseline without the earlier
-  gates' output, so a small change costs more runner time and saves no time.
+  gates' output, so a small change costs more runner time and saves no time. With a cold dependency cache (a change to
+  `Cargo.lock`), that baseline build compiles every dependency inside the shard's budget, so such a change holds fewer
+  mutants. Only the `gate` job saves the dependency cache, because both jobs of an OS share its key.
 - Fewer, larger pull requests: plan 4b's remaining parts may be grouped again.

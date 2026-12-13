@@ -295,7 +295,7 @@ fn strings(args: &[&str]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
     use crate::ffmpeg::recipe::STAMP;
@@ -305,7 +305,8 @@ mod tests {
     const LS_FILES: &str = "git ls-files --cached --others --exclude-standard";
     const UNTRACKED: &str = "git ls-files --others --exclude-standard";
     const DIFF: &str = "git -c core.quotePath=false diff --merge-base HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/";
-    const RUST_DIFF: &str = "diff --git a/xtask/src/lib.rs b/xtask/src/lib.rs\n+// change\n";
+    pub(crate) const RUST_DIFF: &str =
+        "diff --git a/xtask/src/lib.rs b/xtask/src/lib.rs\n+// change\n";
     const FLATPAK: &str = "packaging/flatpak/io.example.koma";
     const IDENTITY_MANIFEST: &str = "[package]\nauthors = [\"P\"]\n[package.metadata.packager]\nproductName = \"Koma\"\nidentifier = \"io.example.koma\"\npublisher = \"P\"\n[package.metadata.winresource]\nCompanyName = \"P\"\nProductName = \"Koma\"\n";
     const IDENTITY_METAINFO: &str =
@@ -321,7 +322,7 @@ mod tests {
         }
     }
 
-    fn passing_system(diff: &str) -> FakeSystem {
+    pub(crate) fn passing_system(diff: &str) -> FakeSystem {
         FakeSystem::default()
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
@@ -609,7 +610,7 @@ mod tests {
         assert!(check_budget(MUTATION_BUDGET + Duration::from_millis(1)).is_err());
     }
 
-    const SHARD: &str = "cargo mutants --workspace --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
+    pub(crate) const SHARD: &str = "cargo mutants --workspace --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
 
     #[test]
     fn ci_tests_only_the_shard_it_is_given() {

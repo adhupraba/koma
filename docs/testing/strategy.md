@@ -39,6 +39,8 @@ files first; a diff without Rust files skips it; a run over 10 minutes fails, me
 In CI the mutants are split in two shards ([ADR-0041](../adr/0041-mutation-gate-shards.md)): `gate / <os>` runs
 `cargo xtask ci --shard 0/2` and `mutants / <os>` runs `cargo xtask mutants --shard 1/2` (the mutation gate alone);
 the budget holds for each shard. Shards take every second mutant (`--sharding round-robin`), and an empty shard passes.
+A change that fits CI may exceed the budget locally on a slower machine; `cargo xtask ci --shard 0/2` followed by
+`cargo xtask mutants --shard 1/2` then passes the gate as well.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 
