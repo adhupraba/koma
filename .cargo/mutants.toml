@@ -6,3 +6,5 @@ gitignore = true
 # once), and the run stops at the first failing test.
 test_tool = "nextest"
 additional_cargo_test_args = ["--profile", "mutants"]
+# Build no examples per mutant: the gate's clippy builds them, and on three cores this saves 8 % (ADR-0042).
+additional_cargo_args = ["--lib", "--bins", "--tests"]
