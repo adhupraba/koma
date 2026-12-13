@@ -404,21 +404,26 @@ fn number(value: sys::AVRational) -> f32 {
 }
 
 /// The mastering display `raw` describes, or `None` when it lacks its primaries or its luminances, a denominator
-/// is not positive, or its maximum luminance is outside [`PEAK_NITS`] (compared in integers, without dividing).
+/// is not positive, a primary or white-point coordinate is outside 0 to 1, its maximum luminance is outside
+/// [`PEAK_NITS`], or its minimum luminance is negative or not below the maximum. Every check is made in integers,
+/// without dividing.
 fn mastering(raw: &RawMastering) -> Option<MasteringDisplay> {
-    let max = raw.max_luminance;
+    let (min, max) = (raw.min_luminance, raw.max_luminance);
     let (low, high) = PEAK_NITS;
     let den = i64::from(max.den);
-    let valid = raw.has_primaries != 0
-        && raw.has_luminance != 0
-        && raw
-            .display_primaries
+    let coordinates = || {
+        raw.display_primaries
             .iter()
             .flatten()
             .chain(&raw.white_point)
-            .chain([&raw.min_luminance, &max])
-            .all(|value| value.den > 0)
-        && (low * den..=high * den).contains(&i64::from(max.num));
+    };
+    let valid = raw.has_primaries != 0
+        && raw.has_luminance != 0
+        && coordinates().chain([&min, &max]).all(|value| value.den > 0)
+        && coordinates().all(|value| (0..=value.den).contains(&value.num))
+        && (low * den..=high * den).contains(&i64::from(max.num))
+        && min.num >= 0
+        && i64::from(min.num) * den < i64::from(max.num) * i64::from(min.den);
     let point = |[x, y]: [sys::AVRational; 2]| Chromaticity {
         x: number(x),
         y: number(y),
@@ -835,6 +840,64 @@ mod tests {
     }
 
     #[test]
+    fn a_mastering_minimum_must_be_from_0_to_below_the_maximum() {
+        let cases = [
+            (q(1, 10_000), q(10_000_000, 10_000), true),
+            (q(0, 1), q(1_000, 1), true),
+            (q(-1, 10_000), q(1_000, 1), false),
+            (q(1_000, 1), q(1_000, 1), false),
+            (q(2_000, 2), q(1_000, 1), false),
+            (q(1_100, 1), q(10_000_000, 10_000), false),
+            (q(900, 1), q(10_000_000, 10_000), true),
+            (q(9_000_000, 10_000), q(1_000, 1), true),
+            (q(11_000_000, 10_000), q(1_000, 1), false),
+        ];
+        for (min_luminance, max_luminance, present) in cases {
+            let raw = RawMastering {
+                min_luminance,
+                max_luminance,
+                ..display()
+            };
+            assert_eq!(
+                mastering(&raw).is_some(),
+                present,
+                "{min_luminance:?} {max_luminance:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mastering_coordinate_outside_0_to_1_is_absent() {
+        let coordinates: [fn(&mut RawMastering) -> &mut sys::AVRational; 8] = [
+            |m| &mut m.display_primaries[0][0],
+            |m| &mut m.display_primaries[0][1],
+            |m| &mut m.display_primaries[1][0],
+            |m| &mut m.display_primaries[1][1],
+            |m| &mut m.display_primaries[2][0],
+            |m| &mut m.display_primaries[2][1],
+            |m| &mut m.white_point[0],
+            |m| &mut m.white_point[1],
+        ];
+        for (index, coordinate) in coordinates.into_iter().enumerate() {
+            for (value, present) in [
+                (q(-1, 50_000), false),
+                (q(50_001, 50_000), false),
+                (q(2, 1), false),
+                (q(0, 1), true),
+                (q(50_000, 50_000), true),
+            ] {
+                let mut raw = display();
+                *coordinate(&mut raw) = value;
+                assert_eq!(
+                    mastering(&raw).is_some(),
+                    present,
+                    "coordinate {index}, {value:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_mastering_display_without_a_part_is_absent() {
         let no_primaries = RawMastering {
             has_primaries: 0,
@@ -867,6 +930,8 @@ mod tests {
                 let mut raw = display();
                 part(&mut raw).den = den;
                 assert_eq!(mastering(&raw), None, "rational {index}, denominator {den}");
+                *part(&mut raw) = q(0, den);
+                assert_eq!(mastering(&raw), None, "rational {index}, 0 / {den}");
             }
         }
         let mut zero = display();

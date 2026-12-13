@@ -277,7 +277,8 @@ impl VideoFrame {
             })
     }
 
-    /// The colour description: matrix, range, primaries and transfer, as the decoder set them on the picture.
+    /// The colour description: matrix, range, primaries, transfer and chroma siting, as the decoder set them on the
+    /// picture.
     #[must_use]
     pub fn colour(&self) -> ColourDescription {
         colour(self.frame.raw_colour())
@@ -285,8 +286,11 @@ impl VideoFrame {
 
     /// The HDR static metadata the decoder attached to the picture: the mastering display
     /// (`AV_FRAME_DATA_MASTERING_DISPLAY_METADATA`) and the content light level (`AV_FRAME_DATA_CONTENT_LIGHT_LEVEL`).
-    /// A part the picture lacks, or whose values are out of range (a peak outside 50 to 10 000 cd/m², a denominator
-    /// that is not positive), is `None`. Reading allocates nothing.
+    /// Each part is `None` when the picture lacks it or its values are out of range. The mastering display is absent
+    /// when it lacks its primaries or its luminances, a denominator is not positive, a primary or white-point
+    /// coordinate is outside 0 to 1, its maximum is outside 50 to 10 000 cd/m², or its minimum is negative or not below
+    /// the maximum. The content light level is absent when `MaxCLL` is outside 50 to 10 000 cd/m² (0 included) or
+    /// `MaxFALL` does not fit in 16 bits. Reading allocates nothing.
     #[must_use]
     pub fn hdr(&self) -> HdrMetadata {
         use sys::AVFrameSideDataType as Kind;

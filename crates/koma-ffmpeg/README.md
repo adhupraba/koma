@@ -59,7 +59,7 @@ seeking) and decoding.
   format Koma does not upload, such as cover art's RGB24, and for an empty frame), `raw_pixel_format()` (FFmpeg's
   `AVPixelFormat` value, for diagnostics), `colour()` (a `ColourDescription`, chroma siting included), `hdr()` (an
   `HdrMetadata`: the mastering display and content light level the decoder attached to the picture; a part that is
-  missing or out of range, such as a peak outside 50 to 10 000 cd/m² or a `MaxCLL` of 0, is `None`) and
+  missing or out of range is `None`, for the reasons listed under Invariants) and
   `plane(index) -> Option<Plane>`.
   `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `PixelFormat::plane_rows` rows, the last one without padding (10- and
   12-bit samples are little-endian `u16`). `plane` gives `None` for an `Other` picture, a plane the format or the frame
@@ -237,10 +237,8 @@ seeking) and decoding.
   five colour codes (`RawColour`) to a `ColourDescription`, unknown codes to `Other` (`chroma_location` maps an unknown
   siting to `Unspecified`); `hdr` turns the two side-data payloads into `HdrMetadata`: `RawMastering` and
   `RawContentLight` repeat FFmpeg's `AVMasteringDisplayMetadata` and `AVContentLightMetadata`
-  (`libavutil/mastering_display_metadata.h`, FFmpeg 9.1, which the bindings do not include); the mastering display
-  needs both its primaries and its luminances, positive denominators and a maximum of 50 to 10 000 cd/m² (compared in
-  integers, without `av_q2d`), and the content light level a `MaxCLL` in the same range and a `MaxFALL` that fits in
-  16 bits; `channel_positions` reads at most
+  (`libavutil/mastering_display_metadata.h`, FFmpeg 9.1, which the bindings do not include); the checks
+  (listed under Invariants) are made in integers, without `av_q2d`; `channel_positions` reads at most
   64 positions from a native layout (the set bits of the mask) or a custom one (the raw `AVChannelCustom.id`s);
   other orders give `Unknown`; `has_flag` tests a flag word.
 - `probe::map_probe(&ProbeData) -> Result<MediaInfo, FfmpegError>` (pure): maps the plain numbers the FFI layer copies out
@@ -266,6 +264,11 @@ seeking) and decoding.
 - The run-time major versions of libavutil, libavcodec and libavformat equal the compiled ones.
 - The build is LGPL only: the tests assert the licence string of the loaded libavcodec.
 - Every `unsafe` call has a `// SAFETY:` comment.
+- `VideoFrame::hdr` takes a mastering-display block only whole: it is `None` when it lacks either its primaries or its
+  luminances (`has_primaries`, `has_luminance`), a denominator is not positive, a primary or white-point coordinate is
+  outside 0 to 1, its maximum luminance is outside 50 to 10 000 cd/m², or its minimum is negative or not below the
+  maximum. The renderer then takes the peak from `MaxCLL`, else its 1000 cd/m² default. The content light level is
+  `None` when `MaxCLL` is outside 50 to 10 000 cd/m² (0, "unknown", included) or `MaxFALL` does not fit in 16 bits.
 - `init()` must run before media is opened (`Demuxer::open` documents it and does not call it): a demuxer can report
   `TooManyStreams` only once the log callback is installed. The callback runs on the thread that logs (for the stream limit, the opening thread), drops every
   message (FFmpeg's log is not forwarded yet) and runs its body under `guard::guarded`, so no panic unwinds into C
