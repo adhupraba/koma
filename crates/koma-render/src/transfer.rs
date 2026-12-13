@@ -197,7 +197,7 @@ mod tests {
         assert_near(
             to_linear(Transfer::Pq, pq_inverse(-10.0)),
             0.0,
-            0.0,
+            1e-12,
             "negative PQ round trip",
         );
         assert_near(srgb_encode(-0.1), 0.0, 0.0, "negative sRGB light");

@@ -27,11 +27,11 @@
 //!
 //! ## Output pass layout (`OUTPUT_SIZE` = 16 bytes, 1 × 16 bytes)
 //!
-//! | Offset  | Size | WGSL type | Contents                                       |
-//! |---------|------|-----------|------------------------------------------------|
-//! | `0..4`  | 4    | `u32`     | `encoding_id` (`OutputEncoding::Srgb8 = 0`)    |
-//! | `4..8`  | 4    | `f32`     | `dither_scale` (`1.0 / 255.0` for `Srgb8`)     |
-//! | `8..16` | 8    | `[u32; 2]`| zero padding (`[0, 0]`)                        |
+//! | Offset  | Size | WGSL type   | Contents                                       |
+//! |---------|------|-------------|------------------------------------------------|
+//! | `0..4`  | 4    | `u32`       | `encoding_id` (`OutputEncoding::Srgb8 = 0`)    |
+//! | `4..8`  | 4    | `f32`       | `dither_scale` (`1.0 / 255.0` for `Srgb8`)     |
+//! | `8..16` | 8    | `vec2<u32>` | zero padding (`[0, 0]`)                        |
 
 use crate::colour::{self, Resolved, Transfer};
 use crate::layout::Rect;
@@ -50,7 +50,7 @@ pub(crate) const OUTPUT_SIZE: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum ScaleMode {
-    /// Hardware bilinear pass (when scaling down or matching size).
+    /// Single-pass software bilinear scaling via `textureLoad`.
     Bilinear = 0,
     /// Horizontal Catmull-Rom bicubic pass.
     BicubicHorizontal = 1,
@@ -291,7 +291,7 @@ mod tests {
             &[
                 ("encoding_id", 0, 4, 4),
                 ("dither_scale", 4, 4, 4),
-                ("padding", 8, 8, 4),
+                ("padding", 8, 8, 8),
             ],
         );
     }

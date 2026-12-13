@@ -46,8 +46,9 @@ pub fn source_peak(hdr: &HdrMetadata) -> f64 {
 /// SDR peak `em = pq(SDR_PEAK_NITS) / pq(peak)`, values up to `ks` pass unchanged. Above it, with
 /// `t = (e − ks) / (1 − ks)` and `s = (1 − ks) / (em − ks)`, the rational shoulder
 /// `ks + (em − ks) · s·t / (1 + (s − 1)·t)` brings `e` = 1 to `em`. It is monotonic, has slope 1 at the knee, and its
-/// result goes back through the PQ EOTF; every channel is scaled by the same factor, so hue is kept. BT.2390's Hermite
-/// spline overshoots with a knee this close to the SDR peak. A source peak at or below `SDR_PEAK_NITS` is only scaled.
+/// result times `pq(peak)` goes back through the PQ EOTF; every channel is scaled by the same factor, so hue is kept.
+/// BT.2390's Hermite spline overshoots with a knee this close to the SDR peak. A source peak at or below
+/// `SDR_PEAK_NITS` is only scaled.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Curve {
     pq_peak: f64,

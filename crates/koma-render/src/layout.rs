@@ -178,6 +178,26 @@ mod tests {
                 height: 10,
             })
         );
+        // Odd denominator: 3:1 into 10 × 10 → exact height 3.333… (< 0.5) → rounds down to 3.
+        assert_eq!(
+            letterbox((3, 1), (1, 1), (10, 10)),
+            Some(Rect {
+                x: 0,
+                y: 3,
+                width: 10,
+                height: 3,
+            })
+        );
+        // Odd denominator: 3:1 into 11 × 10 → exact height 3.666… (> 0.5) → rounds up to 4.
+        assert_eq!(
+            letterbox((3, 1), (1, 1), (11, 10)),
+            Some(Rect {
+                x: 0,
+                y: 3,
+                width: 11,
+                height: 4,
+            })
+        );
     }
 
     #[test]
@@ -213,6 +233,20 @@ mod tests {
                 y: 0,
                 width: 1080,
                 height: 1080,
+            })
+        );
+        // Unequal aspect at u32::MAX invokes fit() with ~2^96 intermediates rather than short-circuiting.
+        assert_eq!(
+            letterbox(
+                (u32::MAX, u32::MAX - 1),
+                (u32::MAX, u32::MAX),
+                (u32::MAX, u32::MAX),
+            ),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                width: u32::MAX,
+                height: u32::MAX - 1,
             })
         );
     }
