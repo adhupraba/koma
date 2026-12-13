@@ -7,7 +7,9 @@ use crate::system::{System, remove_dir_if_present, stdout_of};
 use crate::tools::HostOs;
 use crate::{docs, identity, tokens};
 use anyhow::Context;
+use regex::Regex;
 use std::io::{self, Write};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 /// The longest a mutation run on a diff may take; a longer run means the change is too big.
@@ -16,8 +18,15 @@ pub const MUTATION_BUDGET: Duration = Duration::from_mins(10);
 /// Where cargo-mutants writes its lists of mutants, one per line, by outcome.
 const MUTANTS_OUT: &str = "mutants.out";
 
-/// Below this many unviable mutants a run is never suspect: a small diff may hold mostly unbuildable mutants.
-const UNVIABLE_FLOOR: usize = 10;
+/// What cargo prints when rustc rejects a crate. A mutant that did not build without it was never compiled.
+const COMPILE_ERROR: &str = "could not compile";
+
+/// The log of each unviable mutant in cargo-mutants' `outcomes.json` (27.1.0 writes `summary` before `log_path`).
+#[allow(clippy::expect_used)] // invariant: constant pattern
+static UNVIABLE_LOG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""summary":\s*"Unviable",\s*"log_path":\s*"([^"]+)""#)
+        .expect("invariant: constant pattern")
+});
 
 /// Where the diff for `cargo mutants --in-diff` is written.
 pub const DIFF_PATH: &str = "target/xtask/mutants.diff";
@@ -174,7 +183,8 @@ pub fn mutants_args(
     shard: Option<&str>,
     exclusions: &[Exclusion],
 ) -> Vec<String> {
-    let mut args = strings(&["mutants", "--workspace"]);
+    // Pinned, so neither the environment nor a config moves the output the gate reads.
+    let mut args = strings(&["mutants", "--workspace", "--output", "."]);
     if let Some(path) = diff_path {
         args.extend(["--in-diff".to_owned(), path.to_owned()]);
     }
@@ -258,24 +268,21 @@ fn mutants_on_diff(
     })
 }
 
-/// Accepts a mutation run unless most of its mutants did not build (ADR-0043).
+/// The logs of the mutants that cargo-mutants found unviable, from its `outcomes.json`.
+#[must_use]
+pub fn unviable_logs(outcomes: &str) -> Vec<&str> {
+    UNVIABLE_LOG
+        .captures_iter(outcomes)
+        .filter_map(|found| found.get(1))
+        .map(|log| log.as_str())
+        .collect()
+}
+
+/// Runs cargo-mutants without the output of an earlier run, then checks that every mutant that did not build was
+/// rejected by rustc (ADR-0043).
 ///
 /// Settings that break every build, such as a cargo argument that a crate refuses, make cargo-mutants count each
 /// mutant as unviable, and the run would pass without testing anything.
-///
-/// # Errors
-/// Says how many of the mutants did not build.
-pub fn check_unviable(unviable: usize, built: usize) -> Result<(), String> {
-    if unviable >= UNVIABLE_FLOOR && unviable > built {
-        return Err(format!(
-            "{unviable} of {} mutants did not build, which points at the cargo-mutants settings, not the code",
-            unviable + built
-        ));
-    }
-    Ok(())
-}
-
-/// Runs cargo-mutants without the lists of an earlier run, then checks how many of its mutants built.
 fn run_mutants(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict> {
     remove_dir_if_present(sys, MUTANTS_OUT)
         .with_context(|| format!("cannot remove {MUTANTS_OUT}"))?;
@@ -283,23 +290,36 @@ fn run_mutants(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict>
     if !matches!(verdict, Verdict::Passed(_)) {
         return Ok(verdict);
     }
-    let unviable = listed(sys, "unviable")?;
-    let built = ["caught", "missed", "timeout"]
-        .into_iter()
-        .map(|outcome| listed(sys, outcome))
-        .sum::<anyhow::Result<usize>>()?;
-    Ok(match check_unviable(unviable, built) {
-        Ok(()) => verdict,
-        Err(problem) => Verdict::Failed(Some(problem)),
-    })
+    // cargo-mutants writes nothing when the diff leaves no mutant to test.
+    let Some(outcomes) = read_if_present(sys, &format!("{MUTANTS_OUT}/outcomes.json"))? else {
+        return Ok(verdict);
+    };
+    let logs = unviable_logs(&outcomes);
+    let listed = read_if_present(sys, &format!("{MUTANTS_OUT}/unviable.txt"))?.unwrap_or_default();
+    if logs.len() != listed.lines().count() {
+        anyhow::bail!(
+            "cannot find the log of every unviable mutant in {MUTANTS_OUT}/outcomes.json"
+        );
+    }
+    for log in logs {
+        let path = format!("{MUTANTS_OUT}/{log}");
+        let text = sys
+            .read_to_string(&path)
+            .with_context(|| format!("cannot read {path}"))?;
+        if !text.contains(COMPILE_ERROR) {
+            return Ok(Verdict::Failed(Some(format!(
+                "a mutant did not build, but rustc did not reject it ({path}); check the cargo-mutants settings"
+            ))));
+        }
+    }
+    Ok(verdict)
 }
 
-/// How many mutants cargo-mutants listed with this outcome; none when it wrote no list (a shard without mutants).
-fn listed(sys: &dyn System, outcome: &str) -> anyhow::Result<usize> {
-    let path = format!("{MUTANTS_OUT}/{outcome}.txt");
-    match sys.read_to_string(&path) {
-        Ok(list) => Ok(list.lines().count()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+/// The contents of `path`, or `None` when there is no such file.
+fn read_if_present(sys: &dyn System, path: &str) -> anyhow::Result<Option<String>> {
+    match sys.read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("cannot read {path}")),
     }
 }
@@ -365,7 +385,7 @@ pub(crate) mod tests {
         "<id>io.example.koma</id><name>Koma</name><developer id=\"x\"><name>P</name></developer>";
     const COVERAGE: &str = r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$";
     const MUTANTS: &str =
-        "cargo mutants --workspace --in-diff target/xtask/mutants.diff --exclude a.rs";
+        "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs";
 
     fn exclusion(glob: &str) -> Exclusion {
         Exclusion {
@@ -663,7 +683,7 @@ pub(crate) mod tests {
         assert!(check_budget(MUTATION_BUDGET + Duration::from_millis(1)).is_err());
     }
 
-    pub(crate) const SHARD: &str = "cargo mutants --workspace --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
+    pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
 
     #[test]
     fn ci_tests_only_the_shard_it_is_given() {
@@ -758,7 +778,11 @@ pub(crate) mod tests {
         let mut sys = FakeSystem::default()
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_run("cargo mutants --workspace --exclude a.rs", true, 3 * 3600);
+            .with_run(
+                "cargo mutants --workspace --output . --exclude a.rs",
+                true,
+                3 * 3600,
+            );
         let mut out = Vec::new();
         assert!(mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
         assert_eq!(
@@ -767,7 +791,7 @@ pub(crate) mod tests {
                 "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
                 "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
                 "[remove] mutants.out",
-                "cargo mutants --workspace --exclude a.rs"
+                "cargo mutants --workspace --output . --exclude a.rs"
             ]
         );
         assert_eq!(output(out), "[ok] mutants (10800.0 s)\n");
@@ -778,119 +802,156 @@ pub(crate) mod tests {
         let mut sys = FakeSystem::default()
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_unstartable("cargo mutants --workspace --exclude a.rs");
+            .with_unstartable("cargo mutants --workspace --output . --exclude a.rs");
         assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
     }
 
-    /// Lines of a cargo-mutants list file.
-    fn listed(count: usize) -> String {
-        "a.rs: mutant\n".repeat(count)
+    /// `outcomes.json` as cargo-mutants 27.1.0 writes it, with one caught mutant and these unviable ones.
+    fn outcomes(unviable: &[&str]) -> String {
+        let entry = |summary: &str, log: &str| {
+            format!(
+                "    {{\n      \"scenario\": {{}},\n      \"summary\": \"{summary}\",\n      \"log_path\": \"{log}\",\n      \"diff_path\": null\n    }}"
+            )
+        };
+        let mut entries = vec![entry("CaughtMutant", "log/caught.log")];
+        entries.extend(unviable.iter().map(|log| entry("Unviable", log)));
+        format!("{{\n  \"outcomes\": [\n{}\n  ]\n}}\n", entries.join(",\n"))
     }
 
-    /// A passing system whose cargo-mutants run left these lists.
-    fn with_lists(
-        sys: FakeSystem,
-        unviable: usize,
-        caught: usize,
-        missed: usize,
-        timeout: usize,
-    ) -> FakeSystem {
-        sys.with_file("mutants.out/unviable.txt", &listed(unviable))
-            .with_file("mutants.out/caught.txt", &listed(caught))
-            .with_file("mutants.out/missed.txt", &listed(missed))
-            .with_file("mutants.out/timeout.txt", &listed(timeout))
+    /// A system whose cargo-mutants run left these unviable mutants, each with its log.
+    fn with_unviable(sys: FakeSystem, logs: &[(&str, &str)]) -> FakeSystem {
+        let names: Vec<&str> = logs.iter().map(|(name, _)| *name).collect();
+        let listed = "a: mutant\n".repeat(names.len());
+        let sys = sys
+            .with_file("mutants.out/outcomes.json", &outcomes(&names))
+            .with_file("mutants.out/unviable.txt", &listed);
+        logs.iter().fold(sys, |sys, (name, log)| {
+            sys.with_file(&format!("mutants.out/{name}"), log)
+        })
+    }
+
+    const REJECTED: &str =
+        "error[E0277]: the trait bound is not satisfied\nerror: could not compile `a` (lib)\n";
+    const REFUSED: &str = "error: no test target matches pattern `*` in `a@0.1.0` package\n";
+
+    #[test]
+    fn unviable_logs_are_read_from_the_outcomes() {
+        let json = outcomes(&["log/a.log", "log/b.log"]);
+        assert_eq!(unviable_logs(&json), ["log/a.log", "log/b.log"]);
+        assert!(unviable_logs(&outcomes(&[])).is_empty());
     }
 
     #[test]
-    fn a_few_unviable_mutants_are_normal() {
-        assert_eq!(check_unviable(9, 0), Ok(()));
-        assert_eq!(check_unviable(10, 10), Ok(()));
-        assert_eq!(check_unviable(0, 0), Ok(()));
-    }
-
-    #[test]
-    fn mostly_unviable_mutants_mean_broken_settings() {
-        assert_eq!(
-            check_unviable(10, 9),
-            Err("10 of 19 mutants did not build, which points at the cargo-mutants settings, not the code".to_owned())
+    fn mutants_that_rustc_rejects_are_normal() {
+        let mut sys = with_unviable(
+            passing_system(RUST_DIFF),
+            &[("log/a.log", REJECTED), ("log/b.log", REJECTED)],
         );
+        let mut out = Vec::new();
+        assert!(mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
+        assert_eq!(output(out), "[ok] mutants (0.0 s)\n");
     }
 
     #[test]
-    fn mutants_fail_when_most_do_not_build() {
-        let mut sys = with_lists(passing_system(RUST_DIFF), 12, 3, 0, 0);
+    fn a_mutant_that_never_reached_rustc_fails_the_run() {
+        let mut sys = with_unviable(
+            passing_system(RUST_DIFF),
+            &[("log/a.log", REJECTED), ("log/b.log", REFUSED)],
+        );
         let mut out = Vec::new();
         assert!(!mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", Some("1/2")).unwrap());
         assert_eq!(
             output(out),
-            "[FAILED] mutants: 12 of 15 mutants did not build, which points at the cargo-mutants settings, not the code\n"
+            "[FAILED] mutants: a mutant did not build, but rustc did not reject it (mutants.out/log/b.log); \
+             check the cargo-mutants settings\n"
         );
     }
 
     #[test]
-    fn missed_and_timed_out_mutants_were_built() {
-        let mut sys = with_lists(passing_system(RUST_DIFF), 10, 4, 3, 3);
-        let mut out = Vec::new();
-        assert!(mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
+    fn outcomes_that_miss_an_unviable_mutant_are_an_error() {
+        let mut sys = with_unviable(passing_system(RUST_DIFF), &[("log/a.log", REJECTED)])
+            .with_file("mutants.out/unviable.txt", "a: mutant\nb: mutant\n");
+        let error = mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "cannot find the log of every unviable mutant in mutants.out/outcomes.json"
+        );
     }
 
     #[test]
-    fn the_lists_of_an_earlier_run_are_removed_first() {
+    fn outcomes_without_a_list_mean_no_unviable_mutant() {
+        let mut sys =
+            passing_system(RUST_DIFF).with_file("mutants.out/outcomes.json", &outcomes(&[]));
+        assert!(mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap());
+    }
+
+    #[test]
+    fn the_output_of_an_earlier_run_is_removed_first() {
         let mut sys = passing_system(RUST_DIFF);
         assert!(mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap());
         let at = |command: &str| sys.commands.iter().position(|run| run == command).unwrap();
-        assert!(
-            at("[remove] mutants.out")
-                < at(
-                    "cargo mutants --workspace --in-diff target/xtask/mutants.diff --exclude a.rs"
-                )
-        );
+        assert!(at("[remove] mutants.out") < at(MUTANTS));
     }
 
     #[test]
-    fn lists_that_cannot_be_removed_are_an_error() {
+    fn output_that_cannot_be_removed_is_an_error() {
         let mut sys = passing_system(RUST_DIFF).with_unwritable("mutants.out");
         let error = mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
         assert_eq!(error.to_string(), "cannot remove mutants.out");
     }
 
     #[test]
-    fn an_unreadable_list_of_built_mutants_is_an_error() {
-        let mut sys = passing_system(RUST_DIFF).with_unreadable("mutants.out/caught.txt");
+    fn unreadable_outcomes_are_an_error() {
+        let mut sys = passing_system(RUST_DIFF).with_unreadable("mutants.out/outcomes.json");
         let error = mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
-        assert_eq!(error.to_string(), "cannot read mutants.out/caught.txt");
+        assert_eq!(error.to_string(), "cannot read mutants.out/outcomes.json");
     }
 
     #[test]
-    fn unreadable_lists_are_an_error() {
-        let mut sys = passing_system(RUST_DIFF)
-            .with_file("mutants.out/unviable.txt", "")
+    fn an_unreadable_list_is_an_error() {
+        let mut sys = with_unviable(passing_system(RUST_DIFF), &[("log/a.log", REJECTED)])
             .with_unreadable("mutants.out/unviable.txt");
         let error = mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
         assert_eq!(error.to_string(), "cannot read mutants.out/unviable.txt");
     }
 
     #[test]
-    fn a_full_run_fails_when_most_do_not_build() {
-        let sys = FakeSystem::default()
-            .with_ffmpeg_build()
-            .with_file(crate::exclusions::PATH, TABLE)
-            .with_run("cargo mutants --workspace --exclude a.rs", true, 1);
-        let mut sys = with_lists(sys, 30, 2, 0, 0);
-        let mut out = Vec::new();
-        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
-        assert!(output(out).starts_with("[FAILED] mutants: 30 of 32 mutants did not build"));
+    fn an_unreadable_log_is_an_error() {
+        let mut sys = with_unviable(passing_system(RUST_DIFF), &[("log/a.log", REJECTED)])
+            .with_unreadable("mutants.out/log/a.log");
+        let error = mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
+        assert_eq!(error.to_string(), "cannot read mutants.out/log/a.log");
     }
 
     #[test]
-    fn a_failed_run_is_not_counted() {
+    fn a_full_run_is_checked_too() {
         let sys = FakeSystem::default()
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_run("cargo mutants --workspace --exclude a.rs", false, 1)
-            .with_unreadable("mutants.out/unviable.txt");
+            .with_run(
+                "cargo mutants --workspace --output . --exclude a.rs",
+                true,
+                1,
+            );
+        let mut sys = with_unviable(sys, &[("log/a.log", REFUSED)]);
         let mut out = Vec::new();
-        assert!(!mutants_full(HostOs::Linux, &mut with_lists(sys, 0, 0, 0, 0), &mut out).unwrap());
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
+        assert!(output(out).starts_with("[FAILED] mutants: a mutant did not build"));
+    }
+
+    #[test]
+    fn a_failed_run_is_not_inspected() {
+        let mut sys = FakeSystem::default()
+            .with_ffmpeg_build()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_run(
+                "cargo mutants --workspace --output . --exclude a.rs",
+                false,
+                1,
+            )
+            .with_unreadable("mutants.out/outcomes.json");
+        let mut out = Vec::new();
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
         assert_eq!(output(out), "[FAILED] mutants\n");
     }
 
@@ -899,7 +960,11 @@ pub(crate) mod tests {
         let mut sys = FakeSystem::default()
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_run("cargo mutants --workspace --exclude a.rs", false, 1);
+            .with_run(
+                "cargo mutants --workspace --output . --exclude a.rs",
+                false,
+                1,
+            );
         let mut out = Vec::new();
         assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
         assert_eq!(output(out), "[FAILED] mutants\n");

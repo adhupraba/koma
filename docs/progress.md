@@ -24,7 +24,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request (branch `feat/unviable-check`): the mutation gate fails when most mutants do not build ([ADR-0043](adr/0043-mutation-gate-refuses-mostly-unviable-runs.md)). The faster mutation gate (#37, ADR-0042) is merged.
+Pull request (branch `feat/unviable-check`): the mutation gate fails when a mutant did not build for another reason than rustc ([ADR-0043](adr/0043-mutation-gate-checks-unviable-builds.md)). The faster mutation gate (#37, ADR-0042) is merged.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
