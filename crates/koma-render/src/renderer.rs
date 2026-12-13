@@ -3,9 +3,10 @@
 
 use std::num::NonZeroU64;
 
-use crate::colour;
+use crate::colour::{self, Transfer};
 use crate::frame::{RenderError, SourceFrame};
 use crate::textures::{ActiveFrame, PlaneFormat, SourceKey, SourceTextures, stride_bytes};
+use crate::tonemap::{self, Curve};
 use crate::uniforms::{self, CONVERT_SIZE};
 
 /// How the picture is scaled from its source size to the letterbox rectangle.
@@ -165,7 +166,13 @@ impl Renderer {
         }
 
         let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
-        let bytes = uniforms::convert_uniforms(&resolved, info.bits, info.chroma_shift, None);
+        let curve = match resolved.transfer {
+            Transfer::Pq => Some(Curve::new(tonemap::source_peak(&frame.hdr))),
+            Transfer::Hlg => Some(Curve::new(1000.0)),
+            Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
+        };
+        let bytes =
+            uniforms::convert_uniforms(&resolved, info.bits, info.chroma_shift, curve.as_ref());
         queue.write_buffer(&self.convert_uniforms, 0, &bytes);
         textures.active = Some(ActiveFrame {
             width: frame.width,
@@ -275,7 +282,10 @@ fn clear_black(encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture) {
 mod tests {
     use super::*;
 
-    use koma_core::{ChromaLocation, ColourDescription, HdrMetadata, PixelFormat};
+    use koma_core::{
+        ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange,
+        ColourTransfer, ContentLight, HdrMetadata, MasteringDisplay, PixelFormat,
+    };
 
     use crate::colour::{self, Matrix};
     use crate::frame::Plane;
@@ -675,5 +685,181 @@ mod tests {
         assert_odd_and_single_row(&mut renderer);
         assert_mid_stream_resize(&mut renderer);
         assert_clear_and_errors(device, queue);
+    }
+
+    fn run_transfer_ramp(
+        renderer: &mut Renderer,
+        transfer: ColourTransfer,
+        primaries: ColourPrimaries,
+        matrix: Matrix,
+        hdr: HdrMetadata,
+        label: &str,
+    ) -> Vec<[f32; 4]> {
+        let colour = ColourDescription {
+            matrix: if matrix == Matrix::Bt2020 {
+                ColourMatrix::Bt2020Ncl
+            } else {
+                ColourMatrix::Bt709
+            },
+            range: ColourRange::Full,
+            primaries,
+            transfer,
+            chroma: ChromaLocation::Centre,
+        };
+        let mut owned = OwnedFrame::new(PixelFormat::Yuv444p10, 64, 2, colour, 0);
+        owned.hdr = hdr;
+        for step in 0..64_u32 {
+            let v = f64::from(step) / 63.0;
+            let codes = rgb_to_yuv_codes([v, v, v], matrix, true, 10);
+            for y in 0..2 {
+                for (plane, code) in codes.into_iter().enumerate() {
+                    owned.set_sample(plane, step, y, code);
+                }
+            }
+        }
+        let source = owned.as_source();
+        let actual = render_linear_on(renderer, &source);
+        let expected = reference_linear(&source);
+        for (idx, (&gpu, &cpu)) in actual.iter().zip(&expected).enumerate() {
+            assert_pixel_near(gpu, cpu, LINEAR_TOL, &format!("{label} px {idx}"));
+        }
+        actual
+    }
+
+    fn assert_transfer_ramps(renderer: &mut Renderer) {
+        for (transfer, label) in [
+            (ColourTransfer::Bt709, "bt1886"),
+            (ColourTransfer::Srgb, "srgb"),
+            (ColourTransfer::Linear, "linear"),
+        ] {
+            run_transfer_ramp(
+                renderer,
+                transfer,
+                ColourPrimaries::Bt709,
+                Matrix::Bt709,
+                HdrMetadata::default(),
+                label,
+            );
+        }
+        let peak_1000 = HdrMetadata {
+            content_light: Some(ContentLight {
+                max_cll: 1000,
+                max_fall: 400,
+            }),
+            mastering: None,
+        };
+        let pq_1000 = run_transfer_ramp(
+            renderer,
+            ColourTransfer::Pq,
+            ColourPrimaries::Bt2020,
+            Matrix::Bt2020,
+            peak_1000,
+            "pq-1000",
+        );
+        let peak_4000 = HdrMetadata {
+            content_light: None,
+            mastering: Some(MasteringDisplay {
+                max_nits: 4000.0,
+                ..MasteringDisplay::default()
+            }),
+        };
+        let pq_4000 = run_transfer_ramp(
+            renderer,
+            ColourTransfer::Pq,
+            ColourPrimaries::Bt2020,
+            Matrix::Bt2020,
+            peak_4000,
+            "pq-4000",
+        );
+        // Near 1000 cd/m² (step 47 ≈ 0.746 PQ ≈ 960 cd/m²), a 1000-nit peak nears 1.0 while 4000-nit keeps headroom.
+        assert!(pq_1000[47][0] > pq_4000[47][0] + 0.01);
+
+        // Non-compressing PQ source (peak 100 cd/m² <= SDR_PEAK_NITS) exercises the compresses == 0 branch.
+        let low_peak = HdrMetadata {
+            content_light: Some(ContentLight {
+                max_cll: 100,
+                max_fall: 50,
+            }),
+            mastering: None,
+        };
+        run_transfer_ramp(
+            renderer,
+            ColourTransfer::Pq,
+            ColourPrimaries::Bt2020,
+            Matrix::Bt2020,
+            low_peak,
+            "pq-100",
+        );
+        run_transfer_ramp(
+            renderer,
+            ColourTransfer::Hlg,
+            ColourPrimaries::Bt2020,
+            Matrix::Bt2020,
+            HdrMetadata::default(),
+            "hlg",
+        );
+    }
+
+    fn assert_gamut_soft_clip_and_dci_p3(renderer: &mut Renderer) {
+        let bt2020_colour = ColourDescription {
+            matrix: ColourMatrix::Bt2020Ncl,
+            range: ColourRange::Full,
+            primaries: ColourPrimaries::Bt2020,
+            transfer: ColourTransfer::Linear,
+            chroma: ChromaLocation::Centre,
+        };
+        let mut bt2020_frame = OwnedFrame::new(PixelFormat::Yuv444p10, 5, 1, bt2020_colour, 0);
+        let swatches = [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 0.0, 0.0],
+        ];
+        for (x, rgb) in swatches.into_iter().enumerate() {
+            let codes = rgb_to_yuv_codes(rgb, Matrix::Bt2020, true, 10);
+            for (plane, code) in codes.into_iter().enumerate() {
+                bt2020_frame.set_sample(plane, u32::try_from(x).unwrap(), 0, code);
+            }
+        }
+        let bt2020_src = bt2020_frame.as_source();
+        let bt2020_gpu = render_linear_on(renderer, &bt2020_src);
+        let bt2020_ref = reference_linear(&bt2020_src);
+        for (x, (&gpu, &cpu)) in bt2020_gpu.iter().zip(&bt2020_ref).enumerate() {
+            assert_pixel_near(gpu, cpu, LINEAR_TOL, &format!("bt2020 swatch {x}"));
+            for (c, &value) in gpu.iter().enumerate().take(3) {
+                assert!(
+                    (0.0..=1.0).contains(&value),
+                    "swatch {x} ch {c} out of [0,1]: {value}"
+                );
+            }
+        }
+
+        let dci_p3_colour = ColourDescription {
+            matrix: ColourMatrix::Bt709,
+            range: ColourRange::Full,
+            primaries: ColourPrimaries::DciP3,
+            transfer: ColourTransfer::Linear,
+            chroma: ChromaLocation::Centre,
+        };
+        let mut dci_frame = OwnedFrame::new(PixelFormat::Yuv444p10, 2, 1, dci_p3_colour, 0);
+        for (x, rgb) in [[1.0, 1.0, 1.0], [0.5, 0.5, 0.5]].into_iter().enumerate() {
+            let codes = rgb_to_yuv_codes(rgb, Matrix::Bt709, true, 10);
+            for (plane, code) in codes.into_iter().enumerate() {
+                dci_frame.set_sample(plane, u32::try_from(x).unwrap(), 0, code);
+            }
+        }
+        let dci_src = dci_frame.as_source();
+        let dci_gpu = render_linear_on(renderer, &dci_src);
+        assert_pixel_near(dci_gpu[0], [1.0, 1.0, 1.0, 1.0], LINEAR_TOL, "dci-p3 white");
+        assert_pixel_near(dci_gpu[1], [0.5, 0.5, 0.5, 1.0], LINEAR_TOL, "dci-p3 grey");
+    }
+
+    #[test]
+    fn convert_transfers_tonemap_and_gamut_match_reference() {
+        let (device, _) = device();
+        let mut renderer = Renderer::new(device);
+        assert_transfer_ramps(&mut renderer);
+        assert_gamut_soft_clip_and_dci_p3(&mut renderer);
     }
 }

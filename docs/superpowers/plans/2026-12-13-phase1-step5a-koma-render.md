@@ -232,11 +232,11 @@ siting offset, clamped at the edges. The pass writes linear BT.709 into an `Rgba
 
 ### Task 10: transfer, tone map and gamut in the convert pass
 **Files:** Modify `convert.wgsl`, `renderer.rs`.
-- [ ] Tests (reference within 1/1023 in linear): ramps of 64 steps through `Bt1886`, `Srgb`, `Linear`, `Pq` (with `Curve::new(1000)`
+- [x] Tests (reference within 1/1023 in linear): ramps of 64 steps through `Bt1886`, `Srgb`, `Linear`, `Pq` (with `Curve::new(1000)`
   and `Curve::new(4000)`), `Hlg`; a BT.2020 frame of pure primaries lands on the soft-clipped BT.709 values: a negative channel is
   lifted toward the luminance until it is 0 and a channel above 1 is pulled toward it until it is 1, keeping luminance (`colour::soft_clip`,
   added to `colour.rs` with its own unit tests); a DCI-P3 white stays white.
-- [ ] Implement, gate, commit `feat(render): linearise, tone-map and map the gamut`.
+- [x] Implement, gate, commit `feat(render): linearise, tone-map and map the gamut`.
 
 ### Task 11: scale and output passes
 **Files:** Create `src/shaders/scale.wgsl`, `src/shaders/output.wgsl`; modify `renderer.rs`.

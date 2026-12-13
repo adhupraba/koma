@@ -9,9 +9,11 @@ use std::time::Instant;
 
 use koma_core::{ColourDescription, ColourMatrix, ColourRange, ColourTransfer, PixelFormat};
 
-use crate::colour::{self, Matrix, Resolved};
+use crate::colour::{self, Matrix, Resolved, Transfer};
 use crate::frame::{Plane, SourceFrame};
 use crate::renderer::{Encoding, Output, Renderer, Scaler};
+use crate::tonemap::{self, Curve};
+use crate::transfer;
 
 struct ThreadWaker(Thread);
 
@@ -292,12 +294,32 @@ pub(crate) fn reference_convert_pixel(
         red_chroma * scale[2] + offset[2],
     ];
     let m = colour::yuv_to_rgb(resolved.matrix);
-    let rgb = [
+    let rgb_prime = [
         m[0][0] * yuv[0] + m[0][1] * yuv[1] + m[0][2] * yuv[2],
         m[1][0] * yuv[0] + m[1][1] * yuv[1] + m[1][2] * yuv[2],
         m[2][0] * yuv[0] + m[2][1] * yuv[1] + m[2][2] * yuv[2],
     ];
-    [rgb[0], rgb[1], rgb[2], 1.0]
+    let linear = match resolved.transfer {
+        Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => {
+            rgb_prime.map(|c| transfer::to_linear(resolved.transfer, c))
+        }
+        Transfer::Pq => {
+            let nits = rgb_prime.map(|c| transfer::to_linear(Transfer::Pq, c));
+            Curve::new(tonemap::source_peak(&frame.hdr)).apply(nits)
+        }
+        Transfer::Hlg => {
+            let nits = transfer::hlg_to_display(rgb_prime);
+            Curve::new(1000.0).apply(nits)
+        }
+    };
+    let g = colour::gamut_to_bt709(resolved.primaries);
+    let bt709 = [
+        g[0][0] * linear[0] + g[0][1] * linear[1] + g[0][2] * linear[2],
+        g[1][0] * linear[0] + g[1][1] * linear[1] + g[1][2] * linear[2],
+        g[2][0] * linear[0] + g[2][1] * linear[1] + g[2][2] * linear[2],
+    ];
+    let clipped = colour::soft_clip(bt709);
+    [clipped[0], clipped[1], clipped[2], 1.0]
 }
 
 /// Computes every converted pixel of `frame` in `f64`.
@@ -348,6 +370,7 @@ pub(crate) struct OwnedFrame {
     pub(crate) buffers: [Vec<u8>; 3],
     pub(crate) strides: [usize; 3],
     pub(crate) colour: ColourDescription,
+    pub(crate) hdr: koma_core::HdrMetadata,
 }
 
 impl OwnedFrame {
@@ -375,6 +398,7 @@ impl OwnedFrame {
             buffers,
             strides,
             colour,
+            hdr: koma_core::HdrMetadata::default(),
         }
     }
 
@@ -433,7 +457,7 @@ impl OwnedFrame {
             ],
             sample_aspect: (1, 1),
             colour: self.colour,
-            hdr: koma_core::HdrMetadata::default(),
+            hdr: self.hdr,
         }
     }
 }
