@@ -18,8 +18,9 @@ pub const MUTATION_BUDGET: Duration = Duration::from_mins(10);
 /// Where cargo-mutants writes its lists of mutants, one per line, by outcome.
 const MUTANTS_OUT: &str = "mutants.out";
 
-/// What cargo prints when rustc rejects a crate. A mutant that did not build without it was never compiled.
-const COMPILE_ERROR: &str = "could not compile";
+/// How cargo's line starts when rustc rejects a crate. A mutant that did not build without it was never compiled.
+/// The log also holds the mutation's diff, whose lines start with a space, `+` or `-`, so they never match.
+const COMPILE_ERROR: &str = "error: could not compile";
 
 /// The log of each unviable mutant in cargo-mutants' `outcomes.json` (27.1.0 writes `summary` before `log_path`).
 #[allow(clippy::expect_used)] // invariant: constant pattern
@@ -306,7 +307,7 @@ fn run_mutants(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict>
         let text = sys
             .read_to_string(&path)
             .with_context(|| format!("cannot read {path}"))?;
-        if !text.contains(COMPILE_ERROR) {
+        if !text.lines().any(|line| line.starts_with(COMPILE_ERROR)) {
             return Ok(Verdict::Failed(Some(format!(
                 "a mutant did not build, but rustc did not reject it ({path}); check the cargo-mutants settings"
             ))));
@@ -865,6 +866,17 @@ pub(crate) mod tests {
             "[FAILED] mutants: a mutant did not build, but rustc did not reject it (mutants.out/log/b.log); \
              check the cargo-mutants settings\n"
         );
+    }
+
+    #[test]
+    fn the_words_in_the_mutation_diff_do_not_count() {
+        let diff = "*** mutation diff:\n-    // could not compile\n+    error: could not compile\n";
+        let mut sys = with_unviable(
+            passing_system(RUST_DIFF),
+            &[("log/a.log", &format!("{diff}{REFUSED}"))],
+        );
+        let mut out = Vec::new();
+        assert!(!mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
     }
 
     #[test]

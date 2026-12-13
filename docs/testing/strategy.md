@@ -45,7 +45,7 @@ cargo-mutants runs each mutant's tests with cargo-nextest and its `mutants` prof
 ([ADR-0042](../adr/0042-mutation-tests-with-nextest.md)): the run stops at the first failing test and stops the tests
 still running; doc tests and examples are not built per mutant (the gate builds them once). A mutant that only a
 doc test kills is therefore missed; cover that behaviour with a unit test. Each test runs in its own process.
-A run fails when a mutant did not build and its log lacks rustc's `could not compile` (ADR-0043): that means broken
+A run fails when a mutant did not build and no line of its log starts with `error: could not compile` (ADR-0043): that means broken
 cargo-mutants settings, which would otherwise pass without testing anything.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.

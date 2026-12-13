@@ -23,8 +23,8 @@ error, such as ``error: no test target matches pattern `*` in `xtask@0.1.0` pack
 
 ## Decision
 - After every cargo-mutants run that passed (the diff gate, each shard, and the weekly full run), `xtask` reads the
-  log of every unviable mutant, found in `mutants.out/outcomes.json`, and fails the gate when a log lacks
-  `could not compile`. The number of logs found must match `mutants.out/unviable.txt`, so a change in cargo-mutants'
+  log of every unviable mutant, found in `mutants.out/outcomes.json`, and fails the gate when no line of the log
+  starts with `error: could not compile` (the log begins with the mutation's diff, whose lines cannot start so). The number of logs found must match `mutants.out/unviable.txt`, so a change in cargo-mutants'
   output format stops the gate instead of turning the check off.
 - `xtask` removes `mutants.out` before the run, because cargo-mutants writes no output when the diff leaves no
   mutant to test, and passes `--output .`, so neither `CARGO_MUTANTS_OUTPUT` nor a config moves the files it reads.
