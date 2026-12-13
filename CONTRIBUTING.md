@@ -82,7 +82,7 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 - Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
 
 ## Repository settings
-Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md)); their definitions live in
+Two rulesets protect `main` ([ADR-0047](docs/adr/0047-pr-branch-workflow.md), superseding [ADR-0011](docs/adr/0011-trunk-based-development.md)); their definitions live in
 `.github/rulesets/` and a repository admin applies a changed file with
 `gh api --method POST repos/adhupraba/koma/rulesets --input .github/rulesets/<file>.json` (or `--method PUT` on
 `repos/adhupraba/koma/rulesets/<id>` to update one).
@@ -114,8 +114,8 @@ Two rulesets protect `main` ([ADR-0011](docs/adr/0011-trunk-based-development.md
 2. Write failing tests, then the code (100 % functional coverage, [ADR-0008](docs/adr/0008-testing-and-coverage.md)).
 3. Update the docs in the same change, including [docs/progress.md](docs/progress.md).
 4. Commit messages follow AGENTS.md §6, and so does the squash commit message of the pull request.
-5. Every change, the maintainers' included, reaches `main` through a short-lived pull request; the template lists
-   the checks, and CI runs the gate on Linux, Windows and macOS ([ADR-0011](docs/adr/0011-trunk-based-development.md)).
+5. Every change, the maintainers' included, is developed on a PR branch and reaches `main` through a squash-merged pull request; the template lists
+   the checks, and CI runs the gate on Linux, Windows and macOS ([ADR-0047](docs/adr/0047-pr-branch-workflow.md)).
 
 ## Please never
 - commit personal data, reference screenshots, third-party artwork or media files;
