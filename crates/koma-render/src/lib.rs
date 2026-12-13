@@ -5,5 +5,9 @@
 #![deny(missing_docs)]
 
 pub mod colour;
+pub mod frame;
+pub mod layout;
 pub mod tonemap;
 pub mod transfer;
+#[allow(dead_code)] // Task 9–11 GPU passes (PR 5a-3) are the first non-test callers.
+pub(crate) mod uniforms;
