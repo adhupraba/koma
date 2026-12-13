@@ -340,9 +340,9 @@ it tells the engine's `Message` (Task 11; define the enum here). `FakeBackend` i
 - `Ready` from 100 ms in the writer or at the end; `Starved` at 0 before the end. A full ring waits 50 ms **[Call]**, an empty packet queue 10 ms while sound runs out, a suspended device 1 s.
 - Without an output the packets are dropped, so the demux thread is never held up.
 
-- [ ] **Tests:** the FLAC clip comes out of the fake device bit-exact at 48 kHz stereo; an exact start at 0.5 s gives the 24,001st frame first; the second part follows without a gap; `End` gives silence up to `until` and then
+- [x] **Tests:** the FLAC clip comes out of the fake device bit-exact at 48 kHz stereo; an exact start at 0.5 s gives the 24,001st frame first; the second part follows without a gap; `End` gives silence up to `until` and then
   `is_finished`; `Quiet` of 60 s keeps the clock moving for 60 s, and sound that comes back after it is at its place; a change from 5.1 to stereo in the middle keeps the length; `Open` that fails drops packets; a lost device is told once; `Speed` reaches the clock; damaged packets leave silence of their length.
-- [ ] **Implement. Commit** `feat(player): decode sound on its own thread`.
+- [x] **Implement. Commit** `feat(player): decode sound on its own thread`.
 
 ### Task 11: the engine and the player
 **Files:** Create `src/engine.rs`, `src/player.rs`.
@@ -364,10 +364,10 @@ pub struct Picture<'a> { pub frame: Option<&'a VideoFrame>, pub fresh: bool, pub
 - The sound and video threads start at the first `Open` and again after `Crashed`. `Controls::has_failed` is looked at on each tick and counts as `OutputLost`.
 - Dropping the `Player` closes every mailbox and waits at most 100 ms in all for the threads; one that hangs is left to the end of the process. `on_event` runs on the engine thread and must not block.
 
-- [ ] **Tests** (fake sound device, time from the test): open, play to the end and `Ended`, with the states in order and every picture named at its time within one picture's length; pause holds position and picture; an exact seek while paused shows the target's
+- [x] **Tests** (fake sound device, time from the test): open, play to the end and `Ended`, with the states in order and every picture named at its time within one picture's length; pause holds position and picture; an exact seek while paused shows the target's
   picture; on a source that blocks until interrupted, and on one that never returns, `Seek`, `Stop` and dropping the player each finish within 100 ms of the player's time, and the next `Open` of a good file plays; a source that panics gives
   `Error`, and the next `Open` works; a lost device goes on at the same position on the next one, and without any on the system clock (Review Focus 3); a track change goes on within one block of the position.
-- [ ] **Implement. Commit** `feat(player): add the engine and its handle`.
+- [x] **Implement. Commit** `feat(player): add the engine and its handle`.
 
 ### Task 12: the example, measurements and documents
 **Files:** Create `crates/koma-player/examples/play.rs` (dev-dependency `koma-sources`). Modify the READMEs, `docs/architecture/overview.md`, `docs/roadmap.md`, `docs/progress.md`, `docs/glossary.md`, `docs/verify-register.md`, `docs/testing/performance.md`.
@@ -375,6 +375,7 @@ pub struct Picture<'a> { pub frame: Option<&'a VideoFrame>, pub fresh: bool, pub
 **Produces:** `cargo run --release -p koma-player --example play -- <file> [--speed N] [--seek SECONDS]...` plays a file without a window, asks for a picture every 1/60 s, and prints states, the time from each seek to its first picture, skipped pictures,
 underruns and the largest distance between the picture's time and the clock. It prints no path.
 
-- [ ] By hand on a virtual output: the 4K 120 Mb/s sample and the clips at 0.25×, 1× and 2×, ten seeks each, on battery and on mains. Record the figures with date and machine in the README.
+- [x] By hand on a virtual output: the 4K 120 Mb/s sample and the clips at 0.25×, 1× and 2×, ten seeks each, on mains. Figures in `docs/testing/performance.md` (2026-12-13).
+- [ ] The same on battery, with the owner.
 - [ ] By hand with the owner's consent on real speakers: speech and music at 0.25× to 2× (V-87), and the tone example.
 - [ ] Gate; review; **pull request 4b-5**. Step 4 is done in `docs/roadmap.md`.

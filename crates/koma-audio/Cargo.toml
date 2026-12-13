@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Lets other crates' tests make a `Renderer` fail.
+fakes = []
+
 [dependencies]
 # Pinned exactly: the meaning of each channel comes from its hosts (ADR-0037).
 cpal = { version = "=0.18.2", features = ["pulseaudio"] }

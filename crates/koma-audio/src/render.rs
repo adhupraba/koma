@@ -65,10 +65,20 @@ impl Renderer {
         }
     }
 
+    /// Fails as after a panic.
+    #[cfg(any(test, feature = "fakes"))]
+    pub fn fail(&self) {
+        self.shared.failed.store(true, Ordering::Relaxed);
+    }
+
     fn fill(&mut self, out: &mut [f32], heard_at: i64) {
         let before = self.run;
         let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
         self.volume.aim(gain);
+        if self.level == 0 {
+            // Nothing sounds, so a jump cannot click, and a ramp would let a muted film begin with a tick.
+            self.volume.left = 0;
+        }
         let frames = out.len() / self.channels;
         // The ring first: what it holds now is not newer than the flush read next. The other way round, new sound could
         // pass for old and join it without a fade.
@@ -443,6 +453,22 @@ mod tests {
     }
 
     #[test]
+    fn a_volume_set_in_silence_counts_from_the_first_frame() {
+        let mut rig = rig(1);
+        rig.controls.set_gain(0.0);
+        rig.write(&[0.5; 900]);
+        assert!(rig.render(200, 0).iter().all(|x| *x == 0.0));
+        // Also when it changes during a pause.
+        rig.controls.set_gain(1.0);
+        rig.render(200, 0);
+        rig.controls.set_paused(true);
+        rig.render(200, 0);
+        rig.controls.set_gain(0.0);
+        rig.controls.set_paused(false);
+        assert!(rig.render(200, 0).iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
     fn a_panic_becomes_silence_for_good() {
         let mut rig = rig(1);
         rig.write(&[0.5; 900]);
@@ -453,6 +479,9 @@ mod tests {
         rig.renderer.channels = 1;
         assert!(rig.render(100, 0).iter().all(|x| *x == 0.0));
         assert_eq!(rig.run().taken, 100);
+        let rig = self::rig(1);
+        rig.renderer.fail();
+        assert!(rig.controls.has_failed());
     }
 
     #[test]

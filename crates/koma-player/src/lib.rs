@@ -2,24 +2,21 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-// The threads, which join these to the outside, follow in the next changes.
-#[cfg_attr(not(test), expect(dead_code))]
+mod audio;
 mod clock;
-#[cfg_attr(not(test), expect(dead_code))]
 mod core;
 mod decode;
-#[cfg_attr(not(test), expect(dead_code))]
 mod demux;
-#[cfg_attr(not(test), expect(dead_code))]
+mod engine;
 mod frames;
-#[cfg_attr(not(test), expect(dead_code))]
 mod packets;
+mod player;
 mod resolve;
 #[cfg(test)]
 mod test_media;
-#[cfg_attr(not(test), expect(dead_code))]
 mod video;
-#[cfg_attr(not(test), expect(dead_code))]
 mod worker;
 
+pub use demux::Opener;
+pub use player::{Picture, Player};
 pub use resolve::playable;

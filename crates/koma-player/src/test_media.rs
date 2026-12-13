@@ -1,8 +1,17 @@
 //! The generated test clips of `koma-ffmpeg` (docs/testing/sample-media.md), opened from memory.
 
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use koma_audio::device::{DeviceInfo, Ended, StreamPlan};
+use koma_audio::layout::HostKind;
+use koma_audio::{Backend, OutputError, Renderer, Stream};
 use koma_core::fakes::MemoryRandomAccess;
 use koma_core::{Interrupt, SourceId, VPath};
-use koma_ffmpeg::{Demuxer, MediaInfo};
+use koma_ffmpeg::{Demuxer, MediaInfo, Packet};
+
+use crate::worker::lock;
 
 /// H.264 and AAC in MP4: 2 s, 50 pictures, a keyframe each second.
 pub(crate) const H264_AAC_MP4: &[u8] = include_bytes!("../../koma-ffmpeg/tests/media/h264-aac.mp4");
@@ -11,6 +20,11 @@ pub(crate) const H264_AAC_TS: &[u8] = include_bytes!("../../koma-ffmpeg/tests/me
 /// HEVC Main 10, two audio streams, a subtitle, chapters and an attachment in Matroska.
 pub(crate) const HEVC10_FEATURES_MKV: &[u8] =
     include_bytes!("../../koma-ffmpeg/tests/media/hevc10-features.mkv");
+/// 1 s of AV1 and FLAC in Matroska: 1000 Hz on the left, 500 Hz on the right, at 48 kHz.
+pub(crate) const AV1_FLAC_MKV: &[u8] = include_bytes!("../../koma-ffmpeg/tests/media/av1-flac.mkv");
+/// The sound of [`AV1_FLAC_MKV`] as 16-bit samples.
+pub(crate) const SINES: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/sine-1000-500-s16le.raw");
 
 /// A demuxer over a copy of `clip`.
 pub(crate) fn demuxer(clip: &[u8]) -> Demuxer {
@@ -23,6 +37,25 @@ pub(crate) fn demuxer(clip: &[u8]) -> Demuxer {
 /// What `clip` says about itself.
 pub(crate) fn info(clip: &[u8]) -> MediaInfo {
     demuxer(clip).info().clone()
+}
+
+/// The clip with the data of these packets of one stream destroyed.
+pub(crate) fn damaged(clip: &[u8], stream: usize, numbers: Range<usize>) -> Vec<u8> {
+    let mut damaged = clip.to_vec();
+    let mut file = demuxer(clip);
+    file.set_active_streams(&[stream]);
+    let mut packet = Packet::new().unwrap();
+    let mut number = 0;
+    while file.read_packet(&mut packet).unwrap() {
+        if numbers.contains(&number) {
+            let data = packet.data();
+            let mut windows = clip.windows(data.len());
+            let at = windows.position(|window| window == data).unwrap();
+            damaged[at..at + data.len()].fill(0xff);
+        }
+        number += 1;
+    }
+    damaged
 }
 
 /// The path of a file called `name`.
@@ -97,5 +130,118 @@ pub(crate) mod ts {
         let mark = old & 0xf0_0000_0000 | 0x01_0001_0001;
         let new = (time & 0x1_c000_0000) << 3 | (time & 0x3fff_8000) << 2 | (time & 0x7fff) << 1;
         field.copy_from_slice(&(mark | new).to_be_bytes()[3..]);
+    }
+}
+
+/// A sound device that the test runs by hand.
+#[derive(Clone)]
+pub(crate) struct FakeDevice(Arc<Mutex<Device>>);
+
+pub(crate) struct Device {
+    /// What the device says about itself.
+    pub(crate) info: Result<DeviceInfo, OutputError>,
+    /// What opening and starting come to.
+    pub(crate) open: Result<(), OutputError>,
+    pub(crate) play: Result<(), OutputError>,
+    /// The stream that is open.
+    stream: Option<(Renderer, Ended)>,
+    runs: bool,
+    /// The player's time, in nanoseconds.
+    pub(crate) at: i64,
+}
+
+impl FakeDevice {
+    pub(crate) fn new(rate: u32, channels: u16) -> Self {
+        let device = Device {
+            info: Ok(DeviceInfo {
+                host: HostKind::PulseAudio,
+                rate,
+                channels,
+            }),
+            open: Ok(()),
+            play: Ok(()),
+            stream: None,
+            runs: false,
+            at: 0,
+        };
+        Self(Arc::new(Mutex::new(device)))
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Device> {
+        lock(&self.0)
+    }
+
+    /// Plays 10 ms, which sound at once, and returns them. `None` while nothing runs.
+    pub(crate) fn play(&self) -> Option<Vec<f32>> {
+        let mut device = self.lock();
+        let device = &mut *device;
+        let (renderer, _) = device.stream.as_mut().filter(|_| device.runs)?;
+        let info = device.info.unwrap();
+        let mut out = vec![0.0; info.rate as usize / 100 * usize::from(info.channels)];
+        renderer.render(&mut out, device.at);
+        device.at += 10_000_000;
+        Some(out)
+    }
+
+    /// Lets the callback fail, as by a panic.
+    pub(crate) fn fail(&self) {
+        let mut device = self.lock();
+        let (renderer, _) = device.stream.as_mut().unwrap();
+        renderer.fail();
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.lock().stream.is_some()
+    }
+
+    /// Takes the device away.
+    pub(crate) fn lose(&self) {
+        let stream = self.lock().stream.take();
+        let (_, ended) = stream.unwrap();
+        ended(OutputError::NoDevice);
+    }
+}
+
+impl Backend for FakeDevice {
+    fn device(&mut self) -> Result<DeviceInfo, OutputError> {
+        self.lock().info
+    }
+
+    fn open(
+        &mut self,
+        _: &StreamPlan,
+        renderer: Renderer,
+        _: Instant,
+        ended: Ended,
+    ) -> Result<Box<dyn Stream>, OutputError> {
+        let mut device = self.lock();
+        device.open?;
+        // Two at once would both be heard.
+        assert!(device.stream.is_none());
+        device.stream = Some((renderer, ended));
+        Ok(Box::new(FakeStream(self.clone())))
+    }
+}
+
+struct FakeStream(FakeDevice);
+
+impl Stream for FakeStream {
+    fn play(&self) -> Result<(), OutputError> {
+        let mut device = self.0.lock();
+        device.runs = device.play.is_ok();
+        device.play
+    }
+
+    fn suspend(&self) -> Result<(), OutputError> {
+        self.0.lock().runs = false;
+        Ok(())
+    }
+}
+
+impl Drop for FakeStream {
+    fn drop(&mut self) {
+        let mut device = self.0.lock();
+        device.stream = None;
+        device.runs = false;
     }
 }

@@ -5,12 +5,21 @@ Koma's playback engine ([ADR-0012](../../docs/adr/0012-segment-based-playable-mo
 show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Public API
+- `Player::new(opener, backend, on_event)` — starts the engine. `Player::command(Command)` asks for something and returns at once; the answers are
+  `PlayerEvent`s, given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
+- `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
+  `busy` that the caller should ask again soon, and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is
+  none until the next one arrives; after a seek the old one stays.
+- `Opener` — turns a `VPath` and an `Interrupt` into a `RandomAccess`. It runs on the demux thread and may wait, but its reads should end when the interrupt
+  is triggered.
 - `playable(&[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>` — one film from its files, played one after another. Each file plays whole: from its
   start time (a negative one counts as 0) for the length it claims, else for its longest stream, else for a day. Video, sound and subtitles
   give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
   file continues the n-th of the first, or that part lacks the track.
 
 ## Internals
+- `Player` is a handle: the engine thread runs `engine::Engine`, which gives the `Core` every message and the time, and performs its actions on the demux,
+  video and sound threads. It decides nothing. Every open, seek and track change gets new packet queues, so nothing of the old place is left in them.
 - `core::Core` takes every decision: an input and the time go in, actions come out. It knows no thread, device or clock, so its tests move the time themselves.
   The public state is never set. It follows from a few facts after each input (an error, what has arrived, whether the user paused, whether both lanes are
   ready), so no two of these can contradict the state. `film::Film` holds what is open, `lanes::Lanes` whether sound and picture are ready, and
@@ -22,7 +31,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `SharedClock` holds the clock that counts: the sound's (`koma-audio`'s `ClockReader`), or a `SystemClock` without sound. Each thread reads its own copy, a
   `LocalClock`, which looks for a newer one by trying the lock.
 - `worker::spawn` runs a `Worker` on a thread of its own: it takes its commands, does a step, and parks when there is nothing to do. `Wake` lets one thread
-  wake another that has parked.
+  wake another that has parked. `Threads` starts them, so the player's tests can let all workers take turns on one thread.
 - `DemuxWorker` fills the packet queues. It opens the file of the place asked for, finds the keyframe, hands each lane its decoder as a `Part`, and reads until
   a queue is full. The next file follows in the same queues.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
@@ -30,15 +39,23 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   broken, and its queue closes.
 - `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
   place. A full queue makes it wait until the next picture is due.
+- `AudioWorker` owns the sound device: it opens it paused, and cuts the sound to its part and to the place of a seek, inside a block too. Silence that the file
+  says is there goes out 1 s at a time, so the sound clock runs on. Without a device it closes the packet queue, so the demux thread never waits for it.
 
 ## Invariants
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the
-  sound joins at the same position when it answers. A device that fails three times in a row within a second of opening is left alone until then.
+  sound joins at the same position when it answers. A device that fails three times in a row within a second of opening is left alone until then; the
+  other threads then begin again at the position without sound, so the demux thread never waits for a sound queue that nobody takes. The sound thread
+  closes the queue of every epoch it drops, and drops a device that does not wake.
 - Each request for the device has a number, and answers to an older one count for nothing. Otherwise a late answer could pass a closed device off as open, and
   nothing would ever open it again.
 - The position can lie beyond the duration, because the length a file claims can be wrong. Only what the viewer asks for and is told is limited to it.
 - A demux thread that does not notice a new `Go` within 100 ms is replaced, as a blocked read cannot be ended. One that has never answered is not: it opens the
   file, which can take seconds, and another would wait just as long.
+- A thread that panics, or cannot start, is an `Error`. The next play, seek or open starts it again; the others go on living. What a replaced demux thread
+  still says or how it ends counts for nothing. A panic is caught at the thread's entry, and its end is told after the unwinding.
+- A panic of the engine thread gives `on_event` an `Error(Failed)`; the player then takes no more commands, and a new one has to be made.
+- Dropping the `Player` closes every mailbox and waits at most 100 ms in all. A thread that hangs in a call of the system is left to the end of the process.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
 - A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is
   lost, and none hits the work that follows.
@@ -62,7 +79,13 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   the same time the first listed counts.
 - No time a file claims can overflow: sums stop at the last `MediaTime`, and `Playable::new` refuses what is then too long or empty.
 
+## Trying it by hand
+`cargo run --release -p koma-player --example play -- <file> [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...` plays a file without a window on
+the system's sound device and prints the states, how long opening, seeking and dragging took, and how often playback waited. Results:
+[performance](../../docs/testing/performance.md#results).
+
 ## Testing
 `cargo test -p koma-player`, with the library path from `cargo xtask ffmpeg env`. The clips are those of `koma-ffmpeg`
-([sample media](../../docs/testing/sample-media.md)). A property test sends the core random events: 64 sequences by
+([sample media](../../docs/testing/sample-media.md)). The tests of `player` run all workers on one thread with a time of their own, so they say the same on a
+slow machine; only hanging, closing and waking each other is tried with real threads. A property test sends the core random events: 64 sequences by
 default, because mutation testing repeats them, so run it with `PROPTEST_CASES=300000` and `--release` (12 s) after a change to `core`.

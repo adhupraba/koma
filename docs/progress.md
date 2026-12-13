@@ -7,7 +7,7 @@ Last updated: 2026-12-13
 ## Now
 - Phase 1 step 3a (the FFmpeg build) is done since 2026-12-10: pull request #15 added the pin file and the pure recipe, #14 added `cargo xtask ffmpeg build` and `ffmpeg env`, the gates refusing a stale build, and the CI steps, and the `koma-ffmpeg` crate (a run-time version and licence check over `ffmpeg-sys-next`) followed in its own pull request. The change was split because the macOS mutation run of the whole of it took 785.9 s against the 600 s budget. CI builds FFmpeg cold in 4 to 7 minutes per OS and caches it by the pin file; the cold Windows build under `Enter-VsDevShell` and the macOS install-name and run-path checks have passed.
 - Phase 1 step 3 (`koma-ffmpeg` and the local file source) is done since 2026-12-12 (pull request #24): `koma-ffmpeg` opens a demuxer over `RandomAccess`, reads packets, seeks, decodes video and audio in software into reusable frames and converts samples to `f32`, with fuzz targets run by a weekly job; `koma-sources` reads local files. See the [step 3 spec](superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md), the [3b plan](superpowers/plans/2026-12-10-phase1-step3b-ffmpeg-wrapper.md) and the [crate README](../crates/koma-ffmpeg/README.md).
-- Phase 1 step 4 has started (2026-12-12): the [step 4 design](superpowers/specs/2026-12-12-koma-player-step4-design.md) (one pure engine core with thin threads, chosen by the owner) and [ADR-0040](adr/0040-pcm-audio-pipeline.md) (the audio pipeline, with unchanged pitch at every speed). Step 4a, `koma-audio`, is merged (pull requests #25 to #28): everything from decoded samples to the sound device, with the audio clock. The tone example has played on virtual outputs and, on 2026-12-12, on a laptop's speakers without an underrun, its clock at most 1.7 ms off. Step 4b, `koma-player`, is in progress: the player's commands and events, the Playable of a film's files, the queues between the threads, the clocks, the engine core, which takes every decision, and the threads that demux and decode the picture exist; the sound thread and the engine follow.
+- Phase 1 step 4 has started (2026-12-12): the [step 4 design](superpowers/specs/2026-12-12-koma-player-step4-design.md) (one pure engine core with thin threads, chosen by the owner) and [ADR-0040](adr/0040-pcm-audio-pipeline.md) (the audio pipeline, with unchanged pitch at every speed). Step 4a, `koma-audio`, is merged (pull requests #25 to #28): everything from decoded samples to the sound device, with the audio clock. The tone example has played on virtual outputs and, on 2026-12-12, on a laptop's speakers without an underrun, its clock at most 1.7 ms off. Step 4b, `koma-player`, completes it: the player's commands and events, the Playable of a film's files, the queues between the threads, the clocks, the engine core, which takes every decision, the threads that demux, decode the picture and decode the sound, and the `Player` that joins them exist. Measured on 2026-12-13 ([results](testing/performance.md#results)): 4K opens within its budget and plays without waiting at up to 2×, but seeks miss theirs with software decoding.
 - Phase 1 step 1 (workspace, gates, CI, packaging, releases) is done since 2026-12-06: [plan 1a](superpowers/plans/2026-12-03-phase1-step1a-workspace-gates-ci.md) and [plan 1b](superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md); see [roadmap, phase 1 step 1](roadmap.md#phase-1--core-player-and-library-local--smb).
 - The Linux parts of spikes S1 and S2 are done. [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md) and [ADR-0025](adr/0025-video-and-ui-composition.md) (phase 1) are accepted; [ADR-0005](adr/0005-zero-copy-hw-decode-into-wgpu.md) waits for the Windows and macOS parts of S1.
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
@@ -16,7 +16,7 @@ Last updated: 2026-12-13
 - CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 600 s budget, so a pull request may hold about twice as many mutants.
 
 ## Next action
-Phase 1 step 4b: [plan 4b](superpowers/plans/2026-12-12-phase1-step4b-koma-player.md) (`koma-player`, approved by the owner on 2026-12-12), from Task 10: the sound thread. Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 5 (`koma-render`, with hardware decoding in `koma-ffmpeg` on Linux): design it, then write its plan. Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds
 the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. The
 hand-off contract and the Linux paths may be built as ADR-0005 proposes, since its Linux part met the go criterion;
@@ -24,7 +24,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4b-4 (branch `feat/step4b-damage`): Task 8 of plan 4b and the fixes for damaged files that the review of pull request #31 asked for. Pull requests 4b-1 to 4b-3 (#29, #30 and #32) and the mutation shards (#33) are merged. Tasks 10 to 12 follow as pull request 4b-5.
+Pull request 4b-5 (branch `feat/step4b-engine`): Tasks 10 to 12 of plan 4b, the last ones. Pull requests 4b-1 to 4b-4 and the mutation shards (#33) are merged.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -38,13 +38,19 @@ Open owner rows of the [verify register](verify-register.md):
 - V-75: record the Windows PC's display in the hardware matrix.
 - V-84: a Mac with only the Xcode command line tools lets bindgen find libclang.
 - Say whether the tone example (`cargo run -p koma-audio --example tone`), played on the laptop's speakers on 2026-12-12, came from the left before the right.
+- V-87: listen to speech and music on real speakers at 0.25× to 2× (`cargo run --release -p koma-player --example play -- <file> --speed 250`, up to `--speed 2000`), and run the same example once on battery power. Plan 4b's last two checks wait for this.
 - Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)):
   deferred by the owner on 2026-12-09 until they have access to the machines again. They come before ADR-0005 is
   accepted, before the Windows and macOS hardware-decode paths are built and before Windows and macOS multichannel
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 4b (measurements, 2026-12-13):
+- Step 5: exact and keyframe seeks in 4K miss their budgets with software decoding; measure again with hardware decoding. If a film with keyframes 8 s apart still misses, let the decoder skip pictures that no other needs on the way to the place.
+- Measure the engine on battery power.
+
 Phase 1 step 4b (threads, 2026-12-13):
+- After a panic of the engine thread the `Player` reports `Error(Failed)` and takes no more commands. Starting a new engine in its place needs the epochs to go on counting, because the picture queue forgets by epoch; until then `koma-app` must make a new `Player` (review of pull request 4b-5).
 - After a seek back to 0 in MPEG-TS, FFmpeg starts at the first picture, so the sound before it is not heard again. It takes a recording that begins in the middle of a group of pictures, and at most the length of that group is lost; opening the file anew would fix it.
 - A picture that starts exactly where a part starts and claims to last 2 ms or less is dropped (`Playing::sort` in `video.rs`); read in the review of pull request #31, not seen in a file.
 

@@ -29,8 +29,52 @@ pub(crate) trait Worker {
     fn step(&mut self) -> Step;
 }
 
-/// The way to a thread made by [`spawn`]. Dropping it ends the thread as soon as its step returns, and waits for nothing.
-pub(crate) struct Handle<C> {
+/// Where workers run: each on a thread of its own, or in tests all on one.
+pub(crate) trait Threads: Send + Sync {
+    /// Starts a thread that calls `start` and then takes the turns of that job.
+    ///
+    /// # Errors
+    /// When the system cannot start a thread.
+    fn start(&self, name: &str, start: Start) -> io::Result<()>;
+}
+
+/// Makes the job, on the thread that runs it.
+pub(crate) type Start = Box<dyn FnOnce() -> Box<dyn Job> + Send>;
+
+/// A worker with its mailbox.
+pub(crate) trait Job {
+    /// Takes the commands and does a step. `None` when the thread should end.
+    fn turn(&mut self) -> Option<Step>;
+}
+
+/// The system's threads.
+pub(crate) struct OwnThreads;
+
+impl Threads for OwnThreads {
+    fn start(&self, name: &str, start: Start) -> io::Result<()> {
+        let work = move || {
+            let mut job = start();
+            // A panic in a turn ends the turns here, so the job ends after the unwinding, and its end may call code that panics in turn
+            // (ADR-0031). A panic while the worker is built is still told during the unwinding; the workers' constructors only store what they get.
+            let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                while let Some(step) = job.turn() {
+                    if let Step::Wait(time) = step {
+                        // A command that has come meanwhile has also woken the thread, so this returns at once.
+                        thread::park_timeout(time);
+                    }
+                }
+            }));
+        };
+        let thread = thread::Builder::new().name(name.to_owned());
+        thread.spawn(work).map(drop)
+    }
+}
+
+/// The way to a worker made by [`spawn`]. Dropping it ends the thread as soon as its step returns, and waits for nothing.
+pub(crate) struct Handle<C>(Address<C>);
+
+/// Sends commands to a worker. It can outlive the worker, and then they go nowhere.
+pub(crate) struct Address<C> {
     mailbox: Arc<Mailbox<C>>,
     wake: Wake,
 }
@@ -47,64 +91,106 @@ struct Inbox<C> {
     closed: bool,
 }
 
-/// Starts a thread for the worker that `build` makes there, with the [`Wake`] for it. `interrupt` is the one its reads look at. `gone` is called at the
-/// thread's end and gets whether it panicked.
+/// Starts a thread for the worker that `build` makes there, with the worker's own [`Address`]. `interrupt` is the one its reads look at. `gone` is
+/// called at the thread's end, after the worker is dropped, and gets whether it panicked. A thread that never starts counts as one that did.
 ///
 /// # Errors
 /// When the system cannot start a thread.
-pub(crate) fn spawn<W: Worker>(
+pub(crate) fn spawn<W: Worker + 'static>(
+    threads: &dyn Threads,
     name: &str,
     interrupt: Interrupt,
-    build: impl FnOnce(Wake) -> W + Send + 'static,
-    gone: impl FnOnce(bool) + Send + 'static,
+    build: impl FnOnce(Address<W::Command>) -> W + Send + 'static,
+    gone: impl FnMut(bool) + Send + 'static,
 ) -> io::Result<Handle<W::Command>> {
-    let handle = Handle {
+    let address = Address {
         mailbox: Arc::new(Mailbox::new(interrupt)),
         wake: Wake::default(),
     };
-    let (mailbox, wake) = (handle.mailbox.clone(), handle.wake());
-    let work = move || {
-        wake.register();
-        // After a panic nothing of the worker is used again.
-        let ended = panic::catch_unwind(AssertUnwindSafe(|| run(&mut build(wake), &mailbox)));
-        gone(ended.is_err());
+    let handle = Handle(address.clone());
+    let gone = Gone {
+        tell: gone,
+        crashed: true,
     };
-    thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(work)
-        .map(|_| handle)
+    let start = move || -> Box<dyn Job> {
+        address.wake.register();
+        Box::new(Turns {
+            mailbox: address.mailbox.clone(),
+            worker: build(address),
+            commands: Vec::new(),
+            gone,
+        })
+    };
+    threads.start(name, Box::new(start)).map(|()| handle)
 }
 
-fn run<W: Worker>(worker: &mut W, mailbox: &Mailbox<W::Command>) {
-    let mut commands = Vec::new();
-    while mailbox.take(&mut commands) {
-        for command in commands.drain(..) {
-            worker.command(command);
+struct Turns<W: Worker, G: FnMut(bool)> {
+    worker: W,
+    mailbox: Arc<Mailbox<W::Command>>,
+    commands: Vec<W::Command>,
+    /// The last field, because the worker has to go first.
+    gone: Gone<G>,
+}
+
+impl<W: Worker, G: FnMut(bool)> Job for Turns<W, G> {
+    fn turn(&mut self) -> Option<Step> {
+        if !self.mailbox.take(&mut self.commands) {
+            self.gone.crashed = false;
+            return None;
         }
-        if let Step::Wait(time) = worker.step() {
-            // A command that has come meanwhile has also woken the thread, so this returns at once.
-            thread::park_timeout(time);
+        for command in self.commands.drain(..) {
+            self.worker.command(command);
         }
+        Some(self.worker.step())
+    }
+}
+
+/// Tells how a worker ended when it is dropped, also by a panic.
+struct Gone<G: FnMut(bool)> {
+    tell: G,
+    crashed: bool,
+}
+
+impl<G: FnMut(bool)> Drop for Gone<G> {
+    fn drop(&mut self) {
+        (self.tell)(self.crashed);
     }
 }
 
 impl<C> Handle<C> {
     /// Asks for `command`, and stops a read that is under way.
     pub(crate) fn send(&self, command: C) {
-        self.mailbox.send(command);
-        self.wake.notify();
+        self.0.send(command);
     }
 
     /// Wakes the thread.
     pub(crate) fn wake(&self) -> Wake {
-        self.wake.clone()
+        self.0.wake.clone()
     }
 }
 
 impl<C> Drop for Handle<C> {
     fn drop(&mut self) {
-        self.mailbox.close();
+        self.0.mailbox.close();
+        self.0.wake.notify();
+    }
+}
+
+impl<C> Address<C> {
+    /// Asks for `command`, and stops a read that is under way.
+    pub(crate) fn send(&self, command: C) {
+        self.mailbox.send(command);
         self.wake.notify();
+    }
+}
+
+// Not derived, because that would ask for commands that can be cloned.
+impl<C> Clone for Address<C> {
+    fn clone(&self) -> Self {
+        Self {
+            mailbox: self.mailbox.clone(),
+            wake: self.wake.clone(),
+        }
     }
 }
 
@@ -180,8 +266,9 @@ pub(crate) fn try_lock<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::panic::catch_unwind;
-    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::iter;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
     use std::time::Instant;
 
     use super::*;
@@ -270,15 +357,31 @@ pub(crate) mod tests {
     }
 
     fn probe() -> (Handle<u32>, Receiver<Report>, Receiver<bool>) {
+        let (handle, received, end) = probe_on(&OwnThreads);
+        (handle.unwrap(), received, end)
+    }
+
+    fn probe_on(
+        threads: &dyn Threads,
+    ) -> (io::Result<Handle<u32>>, Receiver<Report>, Receiver<bool>) {
         let (reports, received) = mpsc::channel();
         let (ended, end) = mpsc::channel();
         let build = move |_| Probe {
             reports,
             panics: false,
         };
-        let gone = move |panicked| ended.send(panicked).unwrap();
-        let handle = spawn("probe", Interrupt::new(), build, gone).unwrap();
+        let gone = move |crashed| ended.send(crashed).unwrap();
+        let handle = spawn(threads, "probe", Interrupt::new(), build, gone);
         (handle, received, end)
+    }
+
+    /// A system that has no thread left.
+    struct NoThreads;
+
+    impl Threads for NoThreads {
+        fn start(&self, _: &str, _: Start) -> io::Result<()> {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
     }
 
     #[test]
@@ -339,7 +442,7 @@ pub(crate) mod tests {
             goal: 0,
             steps,
         };
-        let handle = spawn("counter", Interrupt::new(), build, |_| {}).unwrap();
+        let handle = spawn(&OwnThreads, "counter", Interrupt::new(), build, |_| {}).unwrap();
         handle.send(100);
         for step in 1..=100 {
             assert_eq!(received.recv_timeout(LONG), Ok(step));
@@ -354,6 +457,48 @@ pub(crate) mod tests {
         let (handle, _received, end) = probe();
         handle.send(7);
         assert_eq!(end.recv_timeout(LONG), Ok(true));
+        // One that never starts has crashed too.
+        let (handle, _received, end) = probe_on(&NoThreads);
+        assert!(handle.is_err());
+        assert_eq!(end.try_recv(), Ok(true));
+    }
+
+    #[test]
+    fn a_panic_is_told_after_the_unwinding() {
+        let (told, end) = mpsc::channel();
+        let build = |_| Probe {
+            reports: mpsc::channel().0,
+            panics: false,
+        };
+        let gone = move |crashed| told.send((crashed, thread::panicking())).unwrap();
+        let handle = spawn(&OwnThreads, "probe", Interrupt::new(), build, gone).unwrap();
+        handle.send(7);
+        // So the end may call code that panics in turn, without ending the process.
+        assert_eq!(end.recv_timeout(LONG), Ok((true, false)));
+    }
+
+    #[test]
+    fn an_address_reaches_the_worker_until_it_ends() {
+        let (given, address) = mpsc::channel();
+        let (reports, received) = mpsc::channel();
+        let build = move |address: Address<u32>| {
+            given.send(address).unwrap();
+            Probe {
+                reports,
+                panics: false,
+            }
+        };
+        let handle = spawn(&OwnThreads, "probe", Interrupt::new(), build, |_| {}).unwrap();
+        let address = address.recv_timeout(LONG).unwrap();
+        address.clone().send(3);
+        let next = || received.recv_timeout(LONG);
+        let first = iter::from_fn(|| next().ok()).find(|report| *report != Report::Step);
+        assert_eq!(first, Some(Report::Command(3)));
+        drop(handle);
+        // The worker goes, and with it the sender of the reports.
+        let ended = (0..100).find_map(|_| next().err());
+        assert_eq!(ended, Some(RecvTimeoutError::Disconnected));
+        address.send(4);
     }
 
     #[test]
