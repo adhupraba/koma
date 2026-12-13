@@ -94,7 +94,7 @@ jobs:
         shell: bash
         env:
           # Pull requests: mutants test the diff from the base branch. Pushes to main: the last commit.
-          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
+          BASE: d33268f
           # cargo-mutants builds in a temporary copy of the tree. Sharing this target folder spares it compiling every
           # dependency again. Only for a throwaway checkout: the last mutant's build stays in the folder and a later
           # cargo command can take it for the real one, so no cargo build or test may follow this step.
@@ -108,3 +108,8 @@ jobs:
           else
             cargo xtask mutants --base "$BASE" --shard 1/2
           fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
+        if: always()
+        with:
+          name: mutants-${{ matrix.job }}-${{ matrix.label }}
+          path: mutants.out/outcomes.json
