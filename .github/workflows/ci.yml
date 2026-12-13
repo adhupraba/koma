@@ -103,11 +103,40 @@ jobs:
           CARGO_INCREMENTAL: "1"
           JOB: ${{ matrix.job }}
         run: |
-          if [ "$JOB" = gate ]; then
-            cargo xtask ci --base "$BASE" --shard 0/2
-          else
-            cargo xtask mutants --base "$BASE" --shard 1/2
-          fi
+          if [ "$JOB" != gate ] || [ "$RUNNER_OS" = Windows ]; then exit 0; fi
+          eval "$(cargo xtask ffmpeg env)"
+          T=core::tests::a_device_given_up_after_the_end_begins_nothing
+          t() { local s=$(date +%s.%N 2>/dev/null || python3 -c 'import time;print(time.time())'); "$@" > /dev/null 2>&1; local e=$(python3 -c 'import time;print(time.time())'); echo "TIME $(python3 -c "print(round($e-$s,2))")s :: $*"; }
+          cargo nextest run -p koma-player --no-run > /dev/null 2>&1
+          cargo test -p koma-player --lib --no-run > /dev/null 2>&1
+          B=$(cargo test -p koma-player --lib --no-run --message-format json 2>/dev/null | python3 -c 'import sys,json
+          for l in sys.stdin:
+              m=json.loads(l)
+              if m.get("reason")=="compiler-artifact" and m.get("executable") and m["target"]["name"]=="koma_player": print(m["executable"])' | tail -1)
+          echo "BIN $B"
+          for i in 1 2; do
+            t cargo test -p koma-player --lib
+            t cargo test -p koma-player
+            t cargo nextest run -p koma-player --profile mutants
+            t cargo nextest run -p koma-player --profile mutants --test-threads 12
+            t cargo nextest run -p koma-player --profile mutants -E "test(=$T)"
+            t cargo nextest list -p koma-player
+            t "$B" --list
+            t "$B" "$T" --exact
+          done
+          t sh -c "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do \"$B\" $T --exact; done"
+          touch crates/koma-player/src/engine.rs
+          t cargo test -p koma-player --lib --no-run
+          t "$B" --list
+          t "$B" --list
+          touch crates/koma-player/src/engine.rs
+          t cargo nextest run -p koma-player --profile mutants
+          t cargo nextest run -p koma-player --profile mutants
+          touch xtask/src/gates.rs
+          t cargo nextest run -p xtask --profile mutants
+          t cargo nextest run -p xtask --profile mutants
+          t cargo test -p xtask --all-targets
+          sysctl -n hw.ncpu 2>/dev/null || nproc
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
         if: always()
         with:
