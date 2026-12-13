@@ -13,3 +13,4 @@ workspace = true
 
 [dependencies]
 koma-core = { path = "../koma-core" }
+thiserror = "2.0.21"
