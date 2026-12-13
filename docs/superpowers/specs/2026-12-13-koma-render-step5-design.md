@@ -96,8 +96,10 @@ dependencies; `koma-render` or `koma-viewer` changing the installers.
 
 ### 5.2 What is guessed when the stream says nothing
 Pure functions in `koma-render::colour`, unit-tested, applied once per frame before the uniforms are built:
-- **Matrix:** unspecified → BT.601 when the height is at most 576, else BT.709; BT.2020 when the primaries say so.
-- **Primaries:** unspecified → BT.601 PAL for a height of 576, BT.601 NTSC for 480 and below, else BT.709.
+- **Matrix:** unspecified → BT.709 when the width is at least 1280 or the height is above 576, else BT.601; BT.2020 when
+  the primaries say so.
+- **Primaries:** unspecified → BT.709 when the width is at least 1280 or the height is above 576; else BT.601 PAL for a
+  height of 576, BT.601 NTSC for 480 or 486, and BT.709 otherwise.
 - **Transfer:** unspecified → BT.1886 (display gamma 2.4).
 - **Range:** unspecified → limited.
 - **Chroma location:** unspecified → left for 4:2:0 and 4:2:2 (the MPEG-2 and H.264 default), centre for 4:4:4.

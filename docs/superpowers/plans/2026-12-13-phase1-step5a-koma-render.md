@@ -131,16 +131,16 @@ pub struct HdrMetadata { pub mastering: Option<MasteringDisplay>, pub content_li
 pub struct Resolved { pub matrix: Matrix, pub full_range: bool, pub primaries: Primaries, pub transfer: Transfer, pub chroma: Siting }
 pub enum Matrix { Bt601, Bt709, Bt2020 }                 pub enum Primaries { Bt601Pal, Bt601Ntsc, Bt709, Bt2020, DciP3, DisplayP3 }
 pub enum Transfer { Bt1886, Srgb, Linear, Pq, Hlg }      pub struct Siting { pub x: f32, pub y: f32 }   // chroma offset in luma samples
-pub fn resolve(colour: &ColourDescription, format: PixelFormat, height: u32) -> Resolved;
+pub fn resolve(colour: &ColourDescription, format: PixelFormat, width: u32, height: u32) -> Resolved;
 pub fn yuv_to_rgb(matrix: Matrix) -> [[f64; 3]; 3];      // R'G'B' from Y' and centred Cb, Cr
 pub fn normalise(full_range: bool, bits: u32) -> ([f64; 3], [f64; 3]);   // per-channel scale and offset
 pub fn gamut_to_bt709(from: Primaries) -> [[f64; 3]; 3];  // linear RGB to linear BT.709, Bradford for DCI-P3's white
 ```
-- [x] Tests (spec 5.2): unstated matrix at height 576 → `Bt601`, 720 → `Bt709`, BT.2020 primaries → `Bt2020`; `Bt2020Cl` → `Bt2020`;
-  `ICtCp`, `Identity` and `Other` → the guess for the height (my call; logged once by the caller); primaries unstated at 576 → PAL, 480
-  → NTSC, 1080 → BT.709; transfer unstated → `Bt1886`, `Bt709` → `Bt1886`; range unstated → limited; siting `Left` → (−0.5, 0) for 4:2:0
-  and 4:2:2, unstated 4:4:4 → (0, 0), `TopLeft` → (−0.5, −0.5), `Centre` → (0, 0). The 4K sample's description (all unstated, 2160)
-  resolves to BT.709 everything.
+- [x] Tests (spec 5.2): unstated matrix and primaries at 1280 × 536 and 1440 × 576 → BT.709; 720 × 576 → `Bt601` matrix and PAL;
+  720 × 486 and 720 × 480 → NTSC; 640 × 360 → `Bt601` matrix and BT.709 primaries; BT.2020 primaries → `Bt2020`; `Bt2020Cl` → `Bt2020`;
+  `ICtCp`, `Identity` and `Other` → the guess for the size (my call; `koma-render` does not log); transfer unstated → `Bt1886`, `Bt709` → `Bt1886`; range unstated → limited; siting `Left` → (−0.5, 0) for 4:2:0
+  and 4:2:2, unstated 4:4:4 → (0, 0), `TopLeft` → (−0.5, −0.5), `Centre` → (0, 0). The 4K sample's description (all unstated,
+  3840 × 2160) resolves to BT.709 everything.
 - [x] Tests: `yuv_to_rgb(Bt709)` row 0 is `[1, 0, 1.5748]`; 10-bit limited maps 64 → 0, 940 → 1, chroma 512 → 0 and 960 → 0.5;
   `gamut_to_bt709(Bt709)` is the identity within 1e-12; `gamut_to_bt709(Bt2020)` row 0 ≈ `[1.6605, −0.5876, −0.0728]` within 1e-4;
   every row of every gamut matrix sums to 1 within 1e-9 (white stays white, DCI-P3 included after adaptation).
