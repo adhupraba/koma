@@ -161,6 +161,12 @@ impl System for FakeSystem {
     }
 
     fn read_to_string(&self, path: &str) -> io::Result<String> {
+        if self.unreadable.contains(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                path.to_owned(),
+            ));
+        }
         self.files
             .get(path)
             .cloned()

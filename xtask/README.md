@@ -36,7 +36,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `exclusions::{parse_table, load, validate, coverage_regex, check}`.
 - `docs::{slug, anchors, links, link_problems, missing_readmes, adr_index_problems, check}`, `Link`.
 - `tokens::{lint_source, is_theme_file, check}`, `LiteralKind`, `Violation`.
-- `gates::{ci(os, .., base, shard), mutants(os, .., base, shard), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget}`, `MUTATION_BUDGET` (600 s, for each shard).
+- `gates::{ci(os, .., base, shard), mutants(os, .., base, shard), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget, unviable_logs}`, `MUTATION_BUDGET` (600 s, for each shard). Every mutation run passes `--output .`, starts without `mutants.out`, and fails when no line of an unviable mutant's log starts with `error: could not compile` ([ADR-0043](../docs/adr/0043-mutation-gate-checks-unviable-builds.md)).
 - `cli::{parse, Command, USAGE}` — `ci` and `mutants` take `--base <rev>` and `--shard <k/n>` (counted from 0), each at most once, in any order.
 
 ## Invariants
