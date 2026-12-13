@@ -13,7 +13,7 @@ Last updated: 2026-12-13
 - The Linux part of spike S4 (audio) is done since 2026-12-07: [ADR-0037](adr/0037-linux-audio-output-and-iec61937-packer.md) picks `cpal`'s PulseAudio host with a fixed buffer for Linux and records a spike packer that matched FFmpeg's `spdif` muxer byte for byte on the tested streams.
 - Phase 1 step 2 (`koma-core` playback types) is done since 2026-12-07: [spec](superpowers/specs/2026-12-07-koma-core-playback-types-design.md), [plan](superpowers/plans/2026-12-07-phase1-step2-koma-core.md), [crate README](../crates/koma-core/README.md). `koma-core` holds media time, source paths, the Playable and the `RandomAccess` byte-stream contract; later steps add their own types to it.
 - The Windows and macOS parts of spikes S1 and S4 are deferred since 2026-12-09 and have not been run: the owner has no access to the Windows PC or the MacBook Air for now. Phase 1 continues on Linux in the meantime (see Next action).
-- CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 600 s budget, so a pull request may hold about twice as many mutants.
+- CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 600 s budget, so a pull request may hold about twice as many mutants. Since ADR-0042 the mutants' tests run with cargo-nextest and stop at the first failure, which saves 40 to 46 % on Linux, 14 to 29 % on Windows and less on macOS, which now sets the limit.
 
 ## Next action
 Phase 1 step 5 (`koma-render`, with hardware decoding in `koma-ffmpeg` on Linux): design it, then write its plan. Until the Windows and macOS parts of S1 and S4 have run
@@ -24,7 +24,7 @@ Windows and macOS use its software-decode upload meanwhile. If their spike parts
 `koma-player` and `koma-render` follow. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Pull request 4b-5 (branch `feat/step4b-engine`): Tasks 10 to 12 of plan 4b, the last ones. Pull requests 4b-1 to 4b-4 and the mutation shards (#33) are merged.
+Pull request (branch `perf/faster-tests`): a faster mutation gate ([ADR-0042](adr/0042-mutation-tests-with-nextest.md)). Plan 4b is merged (#29, #30, #32, #34 and #35).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

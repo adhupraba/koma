@@ -1,3 +1,13 @@
 # cargo-mutants settings (ADR-0008). Copy only tracked and unignored files into the scratch build tree, so git-ignored
 # folders such as spikes/ and their build output never fill the temporary disk.
 gitignore = true
+
+# Run each mutant's tests with nextest and its `mutants` profile (ADR-0042): no doc tests per mutant (the gate runs them
+# once), and the run stops at the first failing test.
+test_tool = "nextest"
+additional_cargo_test_args = ["--profile", "mutants"]
+# Build no examples per mutant: the gate's clippy builds them, and on three cores this saves 8 % (ADR-0042).
+# `--tests` selects the library, binaries and integration tests. `--test '*'` fails in a crate without integration
+# tests, which makes every mutant there unviable. `cargo mutants --check` passes `--tests` itself, and cargo refuses
+# it twice, so run that with `--config` pointing elsewhere.
+additional_cargo_args = ["--tests"]

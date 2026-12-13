@@ -1,0 +1,4 @@
+# Test runner settings for the mutation gate (ADR-0042). cargo-mutants runs each mutant's tests with this profile.
+[profile.mutants]
+# A mutant is caught at its first failing test; tests still running are stopped at once.
+fail-fast = { max-fail = 1, terminate = "immediate" }
