@@ -7,8 +7,8 @@ Phase 1 draws video in the one layer that Slint shows ([ADR-0025](../../docs/adr
 ## Purpose
 Every decision the renderer takes is a pure Rust function in `f64`; the GPU passes only apply the values these functions
 give, and the GPU output is tested against them ([ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
-Step 5a has the `colour`, `transfer`, `tonemap`, `layout` and `frame` modules so far; uniforms and the GPU side follow
-([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-render.md)).
+Step 5a has the `colour`, `transfer`, `tonemap`, `layout`, `frame` and crate-internal `uniforms` modules so far; the GPU side
+follows ([5a plan](../../docs/superpowers/plans/2026-12-13-phase1-step5a-koma-render.md)).
 
 ## Public API
 - `colour::resolve(colour, format, width, height) -> Resolved` — decides every part of a `ColourDescription`: what the stream leaves
@@ -54,6 +54,9 @@ Step 5a has the `colour`, `transfer`, `tonemap`, `layout` and `frame` modules so
 - `SourceFrame::check` rejects unsupported formats first, then zero width or height (as `PlaneMismatch { plane: 0 }`),
   then any plane whose stride is below one row of samples or whose slice ends before `(rows - 1) * stride + row_bytes`
   using checked arithmetic. `RenderError` messages carry no user data ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)).
+- Crate-internal `uniforms` packs the convert (176 bytes), scale (32 bytes) and output (16 bytes) WGSL uniform blocks in
+  little-endian `f32`/`u32` without `unsafe`, with 16-byte aligned `vec4` rows, column-major `mat3x3<f32>` matrices padded
+  to 16-byte columns and zero-filled padding lanes.
 - `#![deny(unsafe_code)]` with no `allow` in step 5a; the hardware interop module of step 5b will be the one exception
   ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). Depends on `koma-core` and `thiserror` so far.
 
@@ -63,4 +66,6 @@ triggers it, the matrices against the published values of ITU-R BT.601, BT.709, 
 at 8, 10 and 12 bits. The transfer tests use the published values of SMPTE ST 2084, ITU-R BT.2100 and BT.2408; the tone
 curve tests check reference white, the knee, the peak, monotonicity in 1 cd/m² steps and hue. The layout tests cover
 letterboxing, pillarboxing, anamorphic sample aspect ratios, rounding, clamping and overflow; the frame tests check all
-nine planar YUV formats, odd 4:2:0 chroma sizes, short planes, narrow or padded strides, stride overflow and error messages.
+nine planar YUV formats, odd 4:2:0 chroma sizes, short planes, narrow or padded strides, stride overflow and error messages;
+the uniform tests verify 16-byte-aligned non-overlapping offset tables, column-major matrix packing, a BT.2020 PQ round trip,
+every transfer ID and scale mode, absent and non-compressing tone curves, and sRGB 8-bit output packing.
