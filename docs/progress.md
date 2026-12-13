@@ -49,6 +49,7 @@ Phase 1 step 4b (measurements, 2026-12-13):
 - Measure the engine on battery power.
 
 Phase 1 step 4b (threads, 2026-12-13):
+- After a panic of the engine thread the `Player` reports `Error(Failed)` and takes no more commands. Starting a new engine in its place needs the epochs to go on counting, because the picture queue forgets by epoch; until then `koma-app` must make a new `Player` (review of pull request 4b-5).
 - After a seek back to 0 in MPEG-TS, FFmpeg starts at the first picture, so the sound before it is not heard again. It takes a recording that begins in the middle of a group of pictures, and at most the length of that group is lost; opening the file anew would fix it.
 - A picture that starts exactly where a part starts and claims to last 2 ms or less is dropped (`Playing::sort` in `video.rs`); read in the review of pull request #31, not seen in a file.
 

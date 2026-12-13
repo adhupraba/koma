@@ -67,10 +67,13 @@ pub(crate) struct Tools {
     /// The time since `origin`.
     pub(crate) now: TimeSource,
     pub(crate) origin: Instant,
-    pub(crate) on_event: Box<dyn FnMut(PlayerEvent) + Send>,
+    pub(crate) on_event: Events,
     /// Each thread holds one until it has ended.
     pub(crate) alive: Sender<()>,
 }
+
+/// Takes the events. The player shares it with the engine, to tell the engine's own crash.
+pub(crate) type Events = Arc<Mutex<Box<dyn FnMut(PlayerEvent) + Send>>>;
 
 /// The sound system. It outlives a sound thread that crashes.
 #[derive(Clone)]
@@ -223,7 +226,7 @@ impl Engine {
             Action::Clock(None) => self.with_sound(|sound| {
                 self.tools.clock.set(Clock::Sound(sound.reader.clone()));
             }),
-            Action::Tell(event) => (self.tools.on_event)(event),
+            Action::Tell(event) => (*lock(&self.tools.on_event))(event),
         }
     }
 

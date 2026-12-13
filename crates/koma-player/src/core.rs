@@ -391,10 +391,22 @@ impl Core {
 
     /// Begins a new epoch at `to`: exactly there, or near it while the viewer drags.
     fn go(&mut self, now: &Now, film: &mut Film, to: MediaTime, out: &mut Vec<Action>) {
+        self.go_asking(now, film, to, true, out);
+    }
+
+    /// Like [`go`](Self::go). `ask`: ask for a device that has failed again, as every seek does.
+    fn go_asking(
+        &mut self,
+        now: &Now,
+        film: &mut Film,
+        to: MediaTime,
+        ask: bool,
+        out: &mut Vec<Action>,
+    ) {
         // First of all the old sound stops.
         self.run(now, false, out);
         let exact = film.scrub.is_none();
-        if exact && film.audio.is_some() {
+        if ask && exact && film.audio.is_some() {
             self.output.wake(now.at, &mut self.device, out);
         }
         let silent = !exact || self.output.has_failed();
@@ -500,7 +512,12 @@ impl Core {
         self.failures = if steady { 0 } else { self.failures + 1 };
         if self.failures >= TRIES {
             self.failures = 0;
+            let position = self.position(now, film);
             self.lose_sound(film, false, out);
+            // Otherwise the demux thread fills the sound's queue for nobody, and then waits for it.
+            if film.is_live() {
+                self.go_asking(now, film, position, false, out);
+            }
             return;
         }
         let position = self.position(now, film);

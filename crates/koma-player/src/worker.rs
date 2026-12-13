@@ -1,6 +1,7 @@
 //! What the playback threads share: their loop and mailbox, waking each other, and locks that a panic elsewhere does not spoil.
 
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -53,12 +54,16 @@ impl Threads for OwnThreads {
     fn start(&self, name: &str, start: Start) -> io::Result<()> {
         let work = move || {
             let mut job = start();
-            while let Some(step) = job.turn() {
-                if let Step::Wait(time) = step {
-                    // A command that has come meanwhile has also woken the thread, so this returns at once.
-                    thread::park_timeout(time);
+            // A panic in a turn ends the turns here, so the job ends after the unwinding, and its end may call code that panics in turn
+            // (ADR-0031). A panic while the worker is built is still told during the unwinding; the workers' constructors only store what they get.
+            let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                while let Some(step) = job.turn() {
+                    if let Step::Wait(time) = step {
+                        // A command that has come meanwhile has also woken the thread, so this returns at once.
+                        thread::park_timeout(time);
+                    }
                 }
-            }
+            }));
         };
         let thread = thread::Builder::new().name(name.to_owned());
         thread.spawn(work).map(drop)
@@ -456,6 +461,20 @@ pub(crate) mod tests {
         let (handle, _received, end) = probe_on(&NoThreads);
         assert!(handle.is_err());
         assert_eq!(end.try_recv(), Ok(true));
+    }
+
+    #[test]
+    fn a_panic_is_told_after_the_unwinding() {
+        let (told, end) = mpsc::channel();
+        let build = |_| Probe {
+            reports: mpsc::channel().0,
+            panics: false,
+        };
+        let gone = move |crashed| told.send((crashed, thread::panicking())).unwrap();
+        let handle = spawn(&OwnThreads, "probe", Interrupt::new(), build, gone).unwrap();
+        handle.send(7);
+        // So the end may call code that panics in turn, without ending the process.
+        assert_eq!(end.recv_timeout(LONG), Ok((true, false)));
     }
 
     #[test]

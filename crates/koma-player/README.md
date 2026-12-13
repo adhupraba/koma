@@ -44,14 +44,17 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Invariants
 - Playback goes on without a sound device, by the system clock. Every play, seek and track change asks for the device again without waiting for it, and the
-  sound joins at the same position when it answers. A device that fails three times in a row within a second of opening is left alone until then.
+  sound joins at the same position when it answers. A device that fails three times in a row within a second of opening is left alone until then; the
+  other threads then begin again at the position without sound, so the demux thread never waits for a sound queue that nobody takes. The sound thread
+  closes the queue of every epoch it drops, and drops a device that does not wake.
 - Each request for the device has a number, and answers to an older one count for nothing. Otherwise a late answer could pass a closed device off as open, and
   nothing would ever open it again.
 - The position can lie beyond the duration, because the length a file claims can be wrong. Only what the viewer asks for and is told is limited to it.
 - A demux thread that does not notice a new `Go` within 100 ms is replaced, as a blocked read cannot be ended. One that has never answered is not: it opens the
   file, which can take seconds, and another would wait just as long.
 - A thread that panics, or cannot start, is an `Error`. The next play, seek or open starts it again; the others go on living. What a replaced demux thread
-  still says or how it ends counts for nothing.
+  still says or how it ends counts for nothing. A panic is caught at the thread's entry, and its end is told after the unwinding.
+- A panic of the engine thread gives `on_event` an `Error(Failed)`; the player then takes no more commands, and a new one has to be made.
 - Dropping the `Player` closes every mailbox and waits at most 100 ms in all. A thread that hangs in a call of the system is left to the end of the process.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
 - A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is

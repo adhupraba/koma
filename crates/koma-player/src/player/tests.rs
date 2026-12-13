@@ -646,7 +646,8 @@ fn a_source_that_never_returns_holds_nobody_up() {
         wait_for(&events, Opening);
         let start = Instant::now();
         drop(player);
-        assert!(start.elapsed() < LONG);
+        // Closing waits 100 ms for a thread that hangs, and no longer.
+        assert!(start.elapsed() < Duration::from_millis(400), "{heeds}");
         drop(hold);
     }
 }
@@ -657,6 +658,20 @@ fn closing_waits_a_moment_for_the_threads() {
     let start = Instant::now();
     drop(Closing(gone));
     // Windows ends a wait up to a clock tick early.
-    assert!(start.elapsed() > Duration::from_millis(80));
+    assert!((80..400).contains(&start.elapsed().as_millis()));
     drop(alive);
+}
+
+#[test]
+fn a_crash_of_the_engine_is_an_error() {
+    let device = FakeDevice::new(48_000, 2);
+    let (tell, events) = mpsc::channel();
+    let on_event = move |event| {
+        // A bug in the code that takes the events ends the engine's thread.
+        assert!(event != PlayerEvent::State(Opening), "a bug");
+        tell.send(event).unwrap();
+    };
+    let player = Player::new(opener(), Box::new(device), on_event).unwrap();
+    player.command(open("mp4", 0, false));
+    wait_for(&events, FAILED);
 }

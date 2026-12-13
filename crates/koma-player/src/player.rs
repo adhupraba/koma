@@ -4,21 +4,21 @@
 mod tests;
 
 use std::io;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use koma_audio::Backend;
-use koma_core::{Command, Interrupt, MediaTime, PlayerEvent, Speed};
+use koma_core::{Command, Interrupt, MediaTime, PlaybackError, PlayerEvent, PlayerState, Speed};
 use koma_ffmpeg::VideoFrame;
 
 use crate::clock::{Clock, LocalClock, SharedClock, SystemClock};
 use crate::core::Input;
 use crate::demux::Opener;
-use crate::engine::{Engine, Message, SharedBackend, Tools};
+use crate::engine::{Engine, Events, Message, SharedBackend, Tools};
 use crate::frames::{FrameQueue, Shown};
 use crate::video::TimeSource;
-use crate::worker::{Handle, OwnThreads, Threads, spawn};
+use crate::worker::{Handle, OwnThreads, Threads, lock, spawn};
 
 /// How long closing waits for the threads. One that hangs in a call of the system is left to the end of the process (ADR-0031).
 const CLOSING: Duration = Duration::from_millis(100);
@@ -50,7 +50,7 @@ pub struct Picture<'a> {
 
 impl Player {
     /// A player without a film. `opener` opens the files, on a thread that may wait for them. `on_event` is called on the engine's thread and must
-    /// not wait for anything.
+    /// not wait for anything. When the engine itself fails, it gets `Error(Failed)`, and the player takes no more commands: make a new one.
     ///
     /// # Errors
     /// When the system cannot start a thread.
@@ -78,6 +78,18 @@ impl Player {
         let stands = SystemClock::new(0, MediaTime::ZERO, Speed::NORMAL);
         let clock = Arc::new(SharedClock::new(Clock::System(stands)));
         let (alive, gone) = mpsc::channel();
+        let on_event: Events = Arc::new(Mutex::new(Box::new(on_event)));
+        // A crash of the engine is an error too (ADR-0031). It is told after the unwinding, so a panic in `on_event` cannot end the process.
+        let crashed = {
+            let on_event = on_event.clone();
+            move |crashed| {
+                if crashed {
+                    (*lock(&on_event))(PlayerEvent::State(PlayerState::Error(
+                        PlaybackError::Failed,
+                    )));
+                }
+            }
+        };
         let tools = Tools {
             threads: threads.clone(),
             opener,
@@ -86,11 +98,11 @@ impl Player {
             clock: clock.clone(),
             now,
             origin,
-            on_event: Box::new(on_event),
+            on_event,
             alive,
         };
         let build = move |address| Engine::new(tools, address);
-        let engine = spawn(&**threads, "koma-engine", Interrupt::new(), build, |_| ())?;
+        let engine = spawn(&**threads, "koma-engine", Interrupt::new(), build, crashed)?;
         Ok(Player {
             engine,
             frames,

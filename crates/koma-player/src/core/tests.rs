@@ -1333,6 +1333,12 @@ fn a_device_that_keeps_failing_is_given_up() {
     let out = rig.lose();
     assert_eq!(out[0], sound(false));
     assert!(!out.iter().any(opens));
+    // The others go on without it, so that nobody waits for its packets.
+    let go = out.iter().find_map(|action| match action {
+        Action::Go(go) => Some(go.audio),
+        _ => None,
+    });
+    assert_eq!(go, Some(None));
     // The viewer can try again, as often as before.
     rig.command(Command::Play);
     rig.answer(Ok(()));

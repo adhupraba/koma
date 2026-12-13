@@ -143,6 +143,10 @@ impl Worker for AudioWorker {
                 if let Some(output) = &mut self.output {
                     output.sleeps = false;
                     let (device, result) = (output.device, output.stream.play());
+                    if result.is_err() {
+                        // The core goes on without it, so no later epoch may wait for this stream.
+                        self.output = None;
+                    }
                     self.answer(device, result);
                 }
             }
@@ -262,6 +266,13 @@ impl Format {
 
 fn positions_of(frame: &AudioFrame) -> impl Iterator<Item = ChannelPosition> {
     (0..frame.channel_count()).map(|channel| frame.channel_position(channel))
+}
+
+impl Drop for Playing {
+    /// Nobody takes its packets any more, so the demux thread need not wait for them.
+    fn drop(&mut self) {
+        self.decoding.close();
+    }
 }
 
 impl Playing {

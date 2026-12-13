@@ -586,6 +586,35 @@ fn a_device_sleeps_and_wakes() {
 }
 
 #[test]
+fn a_device_that_does_not_wake_takes_no_more_packets() {
+    let mut bench = Bench::new();
+    bench.attach(1, 0);
+    fill(&bench.queue, AV1_FLAC_MKV, at(0), 0..99);
+    bench.run();
+    bench.levels();
+    bench.worker.command(AudioCommand::Suspend);
+    bench.device.lock().play = Err(OutputError::NoDevice);
+    bench.worker.command(AudioCommand::Resume);
+    bench.told();
+    // The demux thread need not wait for the queue of this epoch, nor for those of the next ones.
+    assert_eq!(bench.queue.load(), None);
+    bench.attach(2, 0);
+    fill(&bench.queue, AV1_FLAC_MKV, at(0), 0..9);
+    assert_eq!(bench.queue.load(), None);
+    // Nor does the thread look at the dead device.
+    assert_eq!(bench.run(), REST);
+}
+
+#[test]
+fn an_epoch_that_is_dropped_lets_its_queue_go() {
+    let mut bench = Bench::new();
+    bench.attach(1, 0);
+    fill(&bench.queue, AV1_FLAC_MKV, at(0), 0..9);
+    bench.worker.command(AudioCommand::Detach);
+    assert_eq!(bench.queue.load(), None);
+}
+
+#[test]
 fn a_track_that_cannot_be_played_is_broken() {
     // No sound can be converted to this rate.
     let mut bench = Bench::closed(500, 2);
