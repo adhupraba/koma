@@ -136,15 +136,15 @@ pub fn yuv_to_rgb(matrix: Matrix) -> [[f64; 3]; 3];      // R'G'B' from Y' and c
 pub fn normalise(full_range: bool, bits: u32) -> ([f64; 3], [f64; 3]);   // per-channel scale and offset
 pub fn gamut_to_bt709(from: Primaries) -> [[f64; 3]; 3];  // linear RGB to linear BT.709, Bradford for DCI-P3's white
 ```
-- [ ] Tests (spec 5.2): unstated matrix at height 576 → `Bt601`, 720 → `Bt709`, BT.2020 primaries → `Bt2020`; `Bt2020Cl` → `Bt2020`;
+- [x] Tests (spec 5.2): unstated matrix at height 576 → `Bt601`, 720 → `Bt709`, BT.2020 primaries → `Bt2020`; `Bt2020Cl` → `Bt2020`;
   `ICtCp`, `Identity` and `Other` → the guess for the height (my call; logged once by the caller); primaries unstated at 576 → PAL, 480
   → NTSC, 1080 → BT.709; transfer unstated → `Bt1886`, `Bt709` → `Bt1886`; range unstated → limited; siting `Left` → (−0.5, 0) for 4:2:0
   and 4:2:2, unstated 4:4:4 → (0, 0), `TopLeft` → (−0.5, −0.5), `Centre` → (0, 0). The 4K sample's description (all unstated, 2160)
   resolves to BT.709 everything.
-- [ ] Tests: `yuv_to_rgb(Bt709)` row 0 is `[1, 0, 1.5748]`; 10-bit limited maps 64 → 0, 940 → 1, chroma 512 → 0 and 960 → 0.5;
+- [x] Tests: `yuv_to_rgb(Bt709)` row 0 is `[1, 0, 1.5748]`; 10-bit limited maps 64 → 0, 940 → 1, chroma 512 → 0 and 960 → 0.5;
   `gamut_to_bt709(Bt709)` is the identity within 1e-12; `gamut_to_bt709(Bt2020)` row 0 ≈ `[1.6605, −0.5876, −0.0728]` within 1e-4;
   every row of every gamut matrix sums to 1 within 1e-9 (white stays white, DCI-P3 included after adaptation).
-- [ ] Implement, gate, commit `feat(render): resolve colour descriptions`.
+- [x] Implement, gate, commit `feat(render): resolve colour descriptions`.
 
 ### Task 6: `transfer` and `tonemap`
 **Files:** Create `src/transfer.rs`, `src/tonemap.rs`.
