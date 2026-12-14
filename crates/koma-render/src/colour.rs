@@ -317,6 +317,30 @@ pub fn gamut_to_bt709(from: Primaries) -> [[f64; 3]; 3] {
     }
 }
 
+/// BT.709 luminance weights (`Kr`, `Kg`, `Kb`; sum = 1.0).
+const BT709_LUMINANCE: [f64; 3] = [0.2126, 0.7152, 0.0722];
+
+/// Soft-clips linear BT.709 `rgb` into `[0, 1]` by desaturating out-of-gamut channels toward the pixel's BT.709
+/// luminance, preserving luminance: negative channels are lifted toward luminance until they reach 0, and channels
+/// above 1 are pulled toward luminance until they reach 1.
+#[must_use]
+pub fn soft_clip(rgb: [f64; 3]) -> [f64; 3] {
+    let luma =
+        BT709_LUMINANCE[0] * rgb[0] + BT709_LUMINANCE[1] * rgb[1] + BT709_LUMINANCE[2] * rgb[2];
+    if luma <= 0.0 {
+        return [0.0; 3];
+    }
+    if luma >= 1.0 {
+        return [1.0; 3];
+    }
+    let lo = rgb[0].min(rgb[1]).min(rgb[2]);
+    let hi = rgb[0].max(rgb[1]).max(rgb[2]);
+    let low_scale = luma / (luma - lo).max(luma);
+    let high_scale = (1.0 - luma) / (hi - luma).max(1.0 - luma);
+    let scale = low_scale.min(high_scale);
+    rgb.map(|c| (luma + scale * (c - luma)).clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,6 +721,65 @@ mod tests {
                 derive::to_bt709(primaries),
                 1e-12,
             );
+        }
+    }
+
+    #[test]
+    fn soft_clip_preserves_in_gamut_and_clamps_extreme_luminance() {
+        let assert_rgb = |actual: [f64; 3], expected: [f64; 3]| {
+            for (a, e) in actual.into_iter().zip(expected) {
+                assert!((a - e).abs() < 1e-12, "{actual:?} != {expected:?}");
+            }
+        };
+        for rgb in [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [0.2, 0.5, 0.8]] {
+            assert_rgb(soft_clip(rgb), rgb);
+        }
+        for dark in [[-0.5, -0.1, -0.2], [0.1, -0.1, 0.0], [0.0, -0.01, 0.0]] {
+            assert_rgb(soft_clip(dark), [0.0, 0.0, 0.0]);
+        }
+        for bright in [[1.5, 1.2, 1.0], [1.0, 1.05, 0.99]] {
+            assert_rgb(soft_clip(bright), [1.0, 1.0, 1.0]);
+        }
+    }
+
+    #[test]
+    fn soft_clip_lifts_negatives_and_pulls_overshoots_keeping_bt709_luminance() {
+        let luma = |c: [f64; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
+        // Negative channel only (all channels <= 1): minimum lifted to 0, luminance kept.
+        let neg_only = [0.8, 0.5, -0.3];
+        let clipped_neg = soft_clip(neg_only);
+        assert!(clipped_neg.iter().all(|&v| (0.0..=1.0).contains(&v)));
+        assert!(clipped_neg[2].abs() < 1e-12, "{clipped_neg:?}");
+        assert!((luma(clipped_neg) - luma(neg_only)).abs() < 1e-12);
+
+        // Channel above 1 only (all channels >= 0): maximum pulled to 1, luminance kept.
+        let high_only = [1.4, 0.2, 0.1];
+        let clipped_high = soft_clip(high_only);
+        assert!(clipped_high.iter().all(|&v| (0.0..=1.0).contains(&v)));
+        assert!((clipped_high[0] - 1.0).abs() < 1e-12, "{clipped_high:?}");
+        assert!((luma(clipped_high) - luma(high_only)).abs() < 1e-12);
+
+        // Pure BT.2020 primaries have both negative channels and channels above 1 in BT.709.
+        let m = gamut_to_bt709(Primaries::Bt2020);
+        for primary in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+            let mapped =
+                m.map(|row| row[0] * primary[0] + row[1] * primary[1] + row[2] * primary[2]);
+            let clipped = soft_clip(mapped);
+            assert!(
+                clipped.iter().all(|&v| (0.0..=1.0).contains(&v)),
+                "{primary:?} -> {clipped:?}"
+            );
+            let before = luma(mapped);
+            let after = luma(clipped);
+            assert!(
+                (after - before).abs() < 1e-12,
+                "{primary:?}: luma changed {before} -> {after}"
+            );
+            let touches_boundary = clipped
+                .iter()
+                .any(|&v| v.abs() < 1e-12 || (v - 1.0).abs() < 1e-12);
+            assert!(touches_boundary, "{primary:?} -> {clipped:?}");
         }
     }
 

@@ -1,0 +1,405 @@
+//! Measures 4K 10-bit 4:2:0 upload wall time and per-pass GPU timestamps over 600 frames (step 5a, Task 12).
+//!
+//! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
+//! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
+
+// A developer benchmark reports on the terminal.
+#![allow(clippy::print_stdout)]
+
+use std::error::Error;
+use std::future::Future;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
+use std::time::Instant;
+
+use koma_core::{
+    ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
+    ContentLight, HdrMetadata, PixelFormat,
+};
+use koma_render::frame::{Plane, SourceFrame};
+use koma_render::{Encoding, Output, Renderer, Scaler, Staging, TIMESTAMP_COUNT};
+
+const SRC_W: u32 = 3840;
+const SRC_H: u32 = 2160;
+const TARGET_W: u32 = 2560;
+const TARGET_H: u32 = 1600;
+const WARMUP: usize = 30;
+const FRAMES: usize = 600;
+
+struct ThreadWaker(Thread);
+
+impl Wake for ThreadWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(out) => return out,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
+fn percentile(samples: &mut [f64], p: f64) -> f64 {
+    samples.sort_by(f64::total_cmp);
+    // sample count (600) and p in [0.0, 1.0] fit exactly in f64 and usize
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    let idx = (((samples.len() - 1) as f64) * p).round() as usize;
+    samples[idx.min(samples.len() - 1)]
+}
+
+fn make_4k_hdr10_planes() -> ([Vec<u8>; 3], [usize; 3]) {
+    let y_stride = (SRC_W as usize) * 2;
+    let c_stride = ((SRC_W / 2) as usize) * 2;
+    let mut y = vec![0_u8; y_stride * SRC_H as usize];
+    let mut cb = vec![0_u8; c_stride * (SRC_H / 2) as usize];
+    let mut cr = vec![0_u8; c_stride * (SRC_H / 2) as usize];
+    for (row, chunk) in y.chunks_exact_mut(y_stride).enumerate() {
+        let code = u16::try_from(64 + (row * 876) / SRC_H as usize)
+            .unwrap_or(940)
+            .to_le_bytes();
+        for px in chunk.chunks_exact_mut(2) {
+            px.copy_from_slice(&code);
+        }
+    }
+    let mid = 512_u16.to_le_bytes();
+    for buf in [&mut cb, &mut cr] {
+        for px in buf.chunks_exact_mut(2) {
+            px.copy_from_slice(&mid);
+        }
+    }
+    ([y, cb, cr], [y_stride, c_stride, c_stride])
+}
+
+struct Timestamps {
+    query_set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    resolve_size: u64,
+    period_ms: f64,
+}
+
+impl Timestamps {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, label: &str) -> Option<Self> {
+        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            return None;
+        }
+        let resolve_size = u64::from(TIMESTAMP_COUNT) * 8;
+        let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some(label),
+            ty: wgpu::QueryType::Timestamp,
+            count: TIMESTAMP_COUNT,
+        });
+        let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("measure resolve"),
+            size: resolve_size,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("measure readback"),
+            size: resolve_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let period_ms = f64::from(queue.get_timestamp_period()) / 1_000_000.0;
+        Some(Self {
+            query_set,
+            resolve,
+            readback,
+            resolve_size,
+            period_ms,
+        })
+    }
+
+    fn draw_and_resolve(
+        &self,
+        device: &wgpu::Device,
+        renderer: &mut Renderer,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        output: Output,
+    ) -> Result<bool, Box<dyn Error>> {
+        let timed = renderer.draw_timed(device, encoder, target, output, &self.query_set)?;
+        if timed {
+            encoder.resolve_query_set(&self.query_set, 0..TIMESTAMP_COUNT, &self.resolve, 0);
+            encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, self.resolve_size);
+        }
+        Ok(timed)
+    }
+
+    fn read_passes(&self, device: &wgpu::Device) -> Result<[f64; 3], Box<dyn Error>> {
+        let slice = self.readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        rx.recv()??;
+        let raw = slice.get_mapped_range()?;
+        let s: [u64; 6] = std::array::from_fn(|i| {
+            let mut bytes = [0_u8; 8];
+            bytes.copy_from_slice(&raw[i * 8..i * 8 + 8]);
+            u64::from_le_bytes(bytes)
+        });
+        drop(raw);
+        self.readback.unmap();
+        // per-pass tick deltas are well within f64 exact integer range
+        #[allow(clippy::cast_precision_loss)]
+        let ms = |a: u64, b: u64| {
+            if a == u64::MAX || b == u64::MAX {
+                0.0
+            } else {
+                b.saturating_sub(a) as f64 * self.period_ms
+            }
+        };
+        Ok([ms(s[0], s[1]), ms(s[2], s[3]), ms(s[4], s[5])])
+    }
+}
+
+fn print_summary(label: &str, samples: &mut [f64], show_max: bool) {
+    let p50 = percentile(samples, 0.50);
+    let p99 = percentile(samples, 0.99);
+    if show_max {
+        let max = percentile(samples, 1.00);
+        println!("  {label:<13} p50 = {p50:.3} ms, p99 = {p99:.3} ms, max = {max:.3} ms");
+    } else {
+        println!("  {label:<13} p50 = {p50:.3} ms, p99 = {p99:.3} ms");
+    }
+}
+
+fn measure_scaler(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut Renderer,
+    target: &wgpu::Texture,
+    frame: &SourceFrame<'_>,
+    scaler: Scaler,
+) -> Result<(), Box<dyn Error>> {
+    let output = Output {
+        scaler,
+        encoding: Encoding::Srgb8,
+    };
+    let timestamps = Timestamps::new(device, queue, "measure timestamps");
+    let mut upload_ms = Vec::with_capacity(FRAMES);
+    let mut ui_ms = Vec::with_capacity(FRAMES);
+    let mut convert_ms = Vec::with_capacity(FRAMES);
+    let mut scale_ms = Vec::with_capacity(FRAMES);
+    let mut output_ms = Vec::with_capacity(FRAMES);
+    let mut gpu_total_ms = Vec::with_capacity(FRAMES);
+
+    for step in 0..(WARMUP + FRAMES) {
+        let t0 = Instant::now();
+        renderer.upload(device, queue, frame)?;
+        let up = t0.elapsed().as_secs_f64() * 1000.0;
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let timed = if let Some(ts) = &timestamps {
+            ts.draw_and_resolve(device, renderer, &mut encoder, target, output)?
+        } else {
+            renderer.draw(device, &mut encoder, target, output)?;
+            false
+        };
+        queue.submit([encoder.finish()]);
+        let ui = t0.elapsed().as_secs_f64() * 1000.0;
+
+        let passes = if let (Some(ts), true) = (&timestamps, timed) {
+            Some(ts.read_passes(device)?)
+        } else {
+            device.poll(wgpu::PollType::wait_indefinitely())?;
+            None
+        };
+        if step >= WARMUP {
+            upload_ms.push(up);
+            ui_ms.push(ui);
+            if let Some([c, sc, o]) = passes {
+                convert_ms.push(c);
+                scale_ms.push(sc);
+                output_ms.push(o);
+                gpu_total_ms.push(c + sc + o);
+            }
+        }
+    }
+
+    println!(
+        "\n=== Scaler::{scaler:?} ({FRAMES} frames, {SRC_W}x{SRC_H} Yuv420p10 -> {TARGET_W}x{TARGET_H}) ==="
+    );
+    print_summary("upload wall:", &mut upload_ms, true);
+    print_summary("ui total:", &mut ui_ms, true);
+    if timestamps.is_some() {
+        print_summary("gpu convert:", &mut convert_ms, false);
+        print_summary("gpu scale:", &mut scale_ms, false);
+        print_summary("gpu output:", &mut output_ms, false);
+        print_summary("gpu sum:", &mut gpu_total_ms, true);
+    } else {
+        println!("  gpu timestamps: unsupported by adapter");
+    }
+    Ok(())
+}
+
+fn measure_staged(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut Renderer,
+    target: &wgpu::Texture,
+    frame: &SourceFrame<'_>,
+    scaler: Scaler,
+) -> Result<(), Box<dyn Error>> {
+    let staging = Staging::new(device, frame.format, frame.width, frame.height, 6)?;
+    let output = Output {
+        scaler,
+        encoding: Encoding::Srgb8,
+    };
+    let timestamps = Timestamps::new(device, queue, "measure staged timestamps");
+    let mut write_ms = Vec::with_capacity(FRAMES);
+    let mut ui_ms = Vec::with_capacity(FRAMES);
+    let mut gpu_total_ms = Vec::with_capacity(FRAMES);
+
+    for step in 0..(WARMUP + FRAMES) {
+        let w0 = Instant::now();
+        let slot = staging.write(frame)?;
+        let write_dur = w0.elapsed().as_secs_f64() * 1000.0;
+
+        let u0 = Instant::now();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.upload_staged(device, queue, &mut encoder, slot);
+        let timed = if let Some(ts) = &timestamps {
+            ts.draw_and_resolve(device, renderer, &mut encoder, target, output)?
+        } else {
+            renderer.draw(device, &mut encoder, target, output)?;
+            false
+        };
+        queue.submit([encoder.finish()]);
+        let ui_dur = u0.elapsed().as_secs_f64() * 1000.0;
+
+        let passes = if let (Some(ts), true) = (&timestamps, timed) {
+            Some(ts.read_passes(device)?)
+        } else {
+            device.poll(wgpu::PollType::wait_indefinitely())?;
+            None
+        };
+        if step >= WARMUP {
+            write_ms.push(write_dur);
+            ui_ms.push(ui_dur);
+            if let Some([c, sc, o]) = passes {
+                gpu_total_ms.push(c + sc + o);
+            }
+        }
+    }
+
+    println!("\n=== Staged Scaler::{scaler:?} (6-slot ring, {FRAMES} frames) ===");
+    print_summary("video write:", &mut write_ms, true);
+    print_summary("ui total:", &mut ui_ms, true);
+    if timestamps.is_some() {
+        print_summary("gpu sum:", &mut gpu_total_ms, true);
+    }
+    Ok(())
+}
+
+fn open_device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    let adapters = block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+    if adapters.is_empty() {
+        return Err("no primary GPU adapter found".into());
+    }
+    println!("Adapters (in driver order):");
+    for (i, adapter) in adapters.iter().enumerate() {
+        let info = adapter.get_info();
+        println!(
+            "  [{i}] {} ({:?}, {:?}, driver: {})",
+            info.name, info.backend, info.device_type, info.driver_info
+        );
+    }
+    let adapter = &adapters[0];
+    let info = adapter.get_info();
+    println!(
+        "Using: {} ({:?}, {:?})",
+        info.name, info.backend, info.device_type
+    );
+    let pair = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("koma-render measure"),
+        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        ..wgpu::DeviceDescriptor::default()
+    }))?;
+    Ok(pair)
+}
+
+fn make_frame(planes: &[Vec<u8>; 3], strides: [usize; 3]) -> SourceFrame<'_> {
+    SourceFrame {
+        format: PixelFormat::Yuv420p10,
+        width: SRC_W,
+        height: SRC_H,
+        planes: [
+            Plane {
+                data: &planes[0],
+                stride: strides[0],
+            },
+            Plane {
+                data: &planes[1],
+                stride: strides[1],
+            },
+            Plane {
+                data: &planes[2],
+                stride: strides[2],
+            },
+        ],
+        sample_aspect: (1, 1),
+        colour: ColourDescription {
+            matrix: ColourMatrix::Bt2020Ncl,
+            range: ColourRange::Limited,
+            primaries: ColourPrimaries::Bt2020,
+            transfer: ColourTransfer::Pq,
+            chroma: ChromaLocation::TopLeft,
+        },
+        hdr: HdrMetadata {
+            content_light: Some(ContentLight {
+                max_cll: 1000,
+                max_fall: 400,
+            }),
+            mastering: None,
+        },
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let (device, queue) = open_device()?;
+    let (planes, strides) = make_4k_hdr10_planes();
+    let frame = make_frame(&planes, strides);
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("measure target"),
+        size: wgpu::Extent3d {
+            width: TARGET_W,
+            height: TARGET_H,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+
+    let mut renderer = Renderer::new(&device);
+    for scaler in [Scaler::Bicubic, Scaler::Bilinear] {
+        measure_scaler(&device, &queue, &mut renderer, &target, &frame, scaler)?;
+    }
+    for scaler in [Scaler::Bicubic, Scaler::Bilinear] {
+        measure_staged(&device, &queue, &mut renderer, &target, &frame, scaler)?;
+    }
+    Ok(())
+}

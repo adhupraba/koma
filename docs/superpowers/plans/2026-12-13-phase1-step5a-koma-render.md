@@ -220,23 +220,23 @@ pub enum Scaler { Bilinear, Bicubic }     pub enum Encoding { Srgb8 }
 Planes are `R8Uint` (8-bit) or `R16Uint` textures read with `textureLoad`; chroma is interpolated bilinearly in the shader at the
 siting offset, clamped at the edges. The pass writes linear BT.709 into an `Rgba16Float` texture of the source size. `upload` on a
 `check` failure forgets the last frame, so `draw` clears to black.
-- [ ] `testing.rs`: `device() -> (Device, Queue)` on the first adapter of the primary backends (`Backends::PRIMARY`: Vulkan, Metal, Dx12; panics with the adapter list when there is none),
+- [x] `testing.rs`: `device() -> (Device, Queue)` on the first adapter of the primary backends (`Backends::PRIMARY`: Vulkan, Metal, Dx12; panics with the adapter list when there is none),
   `render(frame, target_size, output) -> Vec<[u8; 4]>`, and `reference(frame, target_size, output) -> Vec<[u8; 4]>` composed from
   Tasks 5 to 7 plus the dither of Task 11 (until Task 11, `render` reads the `Rgba16Float` texture and the reference stops before encoding).
-- [ ] Tests: colour bars (75 % EBU) at every `Matrix` × range × 8/10/12 bits × 4:2:0/4:2:2/4:4:4 match the reference within 1/1023 in
+- [x] Tests: colour bars (75 % EBU) at every `Matrix` × range × 8/10/12 bits × 4:2:0/4:2:2/4:4:4 match the reference within 1/1023 in
   linear; a one-pixel-wide red chroma column shows at the column the siting puts it (left versus centre); a 1919 × 1079 frame's last
   column and row match; uploading 1920 × 1080, then 720 × 576, then 1920 × 1080 gives each frame's own picture; `Other` clears to black.
-- [ ] On the pull request's macOS `mutants` job, time device creation per test process (log it from the GPU test helper at
+- [x] On the pull request's macOS `mutants` job, time device creation per test process (log it from the GPU test helper at
   `debug`, read the job log) and record it in ADR-0045's Consequences.
-- [ ] Implement, gate, commit `feat(render): convert YUV frames on the GPU`.
+- [x] Implement, gate, commit `feat(render): convert YUV frames on the GPU`.
 
 ### Task 10: transfer, tone map and gamut in the convert pass
 **Files:** Modify `convert.wgsl`, `renderer.rs`.
-- [ ] Tests (reference within 1/1023 in linear): ramps of 64 steps through `Bt1886`, `Srgb`, `Linear`, `Pq` (with `Curve::new(1000)`
+- [x] Tests (reference within 1/1023 in linear): ramps of 64 steps through `Bt1886`, `Srgb`, `Linear`, `Pq` (with `Curve::new(1000)`
   and `Curve::new(4000)`), `Hlg`; a BT.2020 frame of pure primaries lands on the soft-clipped BT.709 values: a negative channel is
   lifted toward the luminance until it is 0 and a channel above 1 is pulled toward it until it is 1, keeping luminance (`colour::soft_clip`,
   added to `colour.rs` with its own unit tests); a DCI-P3 white stays white.
-- [ ] Implement, gate, commit `feat(render): linearise, tone-map and map the gamut`.
+- [x] Implement, gate, commit `feat(render): linearise, tone-map and map the gamut`.
 
 ### Task 11: scale and output passes
 **Files:** Create `src/shaders/scale.wgsl`, `src/shaders/output.wgsl`; modify `renderer.rs`.
@@ -244,21 +244,21 @@ siting offset, clamped at the edges. The pass writes linear BT.709 into an `Rgba
 Scale samples with `textureLoad` (no hardware filtering, so the reference matches): bilinear, or Catmull-Rom in two separable passes
 through one more `Rgba16Float` texture; pixel centres at `+0.5`; clamp to the edge; outside the letterbox rectangle 0. Output encodes
 with `srgb_encode` and adds `(ign(x, y) − 0.5) / 255` before rounding, `ign = fract(52.9829189 · fract(0.06711056·x + 0.00583715·y))`.
-- [ ] Tests (8-bit output, at most 1 code value per channel and mean error at most 0.25 against `reference`): a zone plate scaled up
+- [x] Tests (8-bit output, at most 1 code value per channel and mean error at most 0.25 against `reference`): a zone plate scaled up
   1.5× and down 0.6× with each scaler; 1920 × 1080 into 2560 × 1600 with black bars at rows 0..80 and 1520..1600; a 1 × 1 target; a
   10-bit grey ramp across 1920 columns has no run of more than 12 equal output values (no banding); `draw` before any `upload` is all black.
-- [ ] Implement, gate, commit `feat(render): scale, letterbox and encode the picture`.
+- [x] Implement, gate, commit `feat(render): scale, letterbox and encode the picture`.
 
 ### Task 12: measure the upload, and move it if needed
 **Files:** Create `crates/koma-render/examples/measure.rs` (timestamp queries per pass, `upload` wall time, 4K 10-bit 4:2:0 synthetic
 frame, 600 frames, p50/p99); modify `crates/koma-render/README.md`, `docs/testing/performance.md`.
-- [ ] Run `cargo run --release -p koma-render --example measure` on the AMD panel (`DRI_PRIME=0`) and on the NVIDIA (`DRI_PRIME=1`);
+- [x] Run `cargo run --release -p koma-render --example measure` on the AMD panel (`DRI_PRIME=0`) and on the NVIDIA (`DRI_PRIME=1`);
   record both in the README and in performance.md under a dated heading.
-- [ ] If `upload` p99 > 1 ms on the AMD: add `Staging` (a ring of mapped buffers, one slot per picture of `koma-player`'s frame queue,
+- [x] If `upload` p99 > 1 ms on the AMD: add `Staging` (a ring of mapped buffers, one slot per picture of `koma-player`'s frame queue,
   allocated when the film's size is known; `Staging::write(&SourceFrame) -> Slot` on the video thread, `Renderer::upload_staged(slot)`
   records the copy), with tests that a full ring refuses a write instead of allocating and that a slot's picture equals a direct upload.
   Otherwise record "UI thread uploads" with the numbers.
-- [ ] Gate, commit `perf(render): measure the upload` (and `feat(render): stage uploads on the video thread` if built).
+- [x] Gate, commit `perf(render): measure the upload` (and `feat(render): stage uploads on the video thread` if built).
 
 ## Pull request 5a-4: the window
 

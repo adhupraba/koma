@@ -47,6 +47,9 @@ Whether the GitHub-hosted runners offer an adapter was unknown. The probe ran on
 - The mutation gate runs tests with cargo-nextest, one process per test ([ADR-0042](0042-mutation-tests-with-nextest.md)),
   so a shared device helps only `cargo test` and coverage: every GPU test in a test binary shares one device, created once
   in the test-support module. Under mutants each GPU test pays device creation, so GPU tests stay few and coarse (one test
-  checks many cases) to keep the mutation gate within its per-shard budget, macOS having the least slack. Plan task 9
-  measures device creation on the macOS runner and records it.
+  checks many cases) to keep the mutation gate within its per-shard budget, macOS having the least slack. Measured on
+  `macos-latest` in PR #47 (`mutants / macos`, 2026-12-14): device creation on `Apple Paravirtual device` took 270.0 ms
+  per test process. The paravirtual Metal device also lacks stage-boundary counter sampling (`TIMESTAMP_QUERY`), so GPU
+  timestamp-query tests run on Linux (`llvmpipe`) and Windows (`WARP`) while `draw_timed` and `pass_timestamps` wiring is
+  tested on all three hosts.
 - The testing strategy replaces its "Golden image" layer with "GPU reference" and states the shader rule.

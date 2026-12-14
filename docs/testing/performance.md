@@ -54,3 +54,20 @@ ready for the display, not when it is presented.
 An exact seek decodes every picture since the keyframe, here up to 250, and software decodes about 90 of them in a second. FFmpeg's own command-line tool
 was no faster on the same stretch, so the limit is the decoder and not the engine. Measure both seeks again with hardware decoding (phase 1 step 5).
 Battery power has not been measured yet.
+
+### GPU render passes and 4K upload (2026-12-14)
+`cargo run --release -p koma-render --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS / Radeon 780M RADV Mesa 26.2.4 with `DRI_PRIME=0`, NVIDIA GeForce RTX 4060 Laptop GPU driver 595.112.07 with `DRI_PRIME=1`; mains power).
+Synthetic 3840 × 2160 10-bit 4:2:0 HDR10 PQ frame (~24.9 MB) rendered into a 2560 × 1600 `Rgba8Unorm` target, 600 frames after 30 warm-up frames.
+
+| GPU & mode | Scaler | Upload / video write (p50 / p99) | UI thread total (p50 / p99) | GPU convert (p50 / p99) | GPU scale (p50 / p99) | GPU output (p50 / p99) | GPU sum (p50 / p99) |
+|---|---|---|---|---|---|---|---|
+| AMD 780M, direct `upload` | Bicubic | 1.95 / 4.26 ms | 2.17 / 4.48 ms | 1.84 / 2.21 ms | 2.30 / 2.69 ms | 0.29 / 0.39 ms | 4.43 / 5.07 ms |
+| AMD 780M, direct `upload` | Bilinear | 1.87 / 4.19 ms | 2.05 / 4.43 ms | 2.11 / 2.46 ms | 1.08 / 1.24 ms | 0.29 / 0.41 ms | 3.49 / 3.98 ms |
+| AMD 780M, 6-slot `Staging` | Bicubic | 2.14 / 4.73 ms (video thread) | **0.28 / 0.66 ms** | — | — | — | 4.51 / 5.19 ms |
+| AMD 780M, 6-slot `Staging` | Bilinear | 2.12 / 4.73 ms (video thread) | **0.26 / 0.47 ms** | — | — | — | 4.30 / 4.52 ms |
+| RTX 4060, direct `upload` | Bicubic | 2.27 / 3.90 ms | 2.36 / 4.23 ms | 0.48 / 0.48 ms | 0.23 / 1.43 ms | 0.06 / 0.10 ms | 0.77 / 1.97 ms |
+| RTX 4060, direct `upload` | Bilinear | 2.26 / 3.70 ms | 2.35 / 3.92 ms | 0.52 / 0.54 ms | 0.12 / 0.16 ms | 0.07 / 0.09 ms | 0.70 / 0.75 ms |
+| RTX 4060, 6-slot `Staging` | Bicubic | 2.28 / 5.11 ms (video thread) | **0.13 / 0.49 ms** | — | — | — | 0.88 / 0.92 ms |
+| RTX 4060, 6-slot `Staging` | Bilinear | 2.27 / 3.74 ms (video thread) | **0.12 / 0.52 ms** | — | — | — | 0.78 / 0.83 ms |
+
+Because direct `upload` exceeded 1 ms at p99 on the AMD 780M (4.26 ms) and pushed UI-thread work past its 2 ms budget, `koma-render` provides `Staging` + `Renderer::upload_staged` to run the 25 MB copy on the video thread. Staged UI-thread work lands well under the 2 ms budget on both GPUs (0.66 ms p99 AMD, 0.49 ms p99 NVIDIA). On the AMD 780M, the three GPU passes sum to 4.43 ms p50 / 5.07 ms p99 for direct 4K Bicubic (4.51 / 5.19 ms staged), above the 3 ms p99 GPU budget in [step 5 design §5.7](../superpowers/specs/2026-12-13-koma-render-step5-design.md#57-testing) (well under the 6.06 ms 165 Hz frame period and 16.6 ms 60 fps video period); Task 15 measures the full viewer on the real 4K sample.
