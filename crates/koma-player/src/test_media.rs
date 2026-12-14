@@ -20,6 +20,9 @@ pub(crate) const H264_AAC_TS: &[u8] = include_bytes!("../../koma-ffmpeg/tests/me
 /// HEVC Main 10, two audio streams, a subtitle, chapters and an attachment in Matroska.
 pub(crate) const HEVC10_FEATURES_MKV: &[u8] =
     include_bytes!("../../koma-ffmpeg/tests/media/hevc10-features.mkv");
+/// HEVC Main 10, BT.2020/PQ with SMPTE ST 2086 mastering display and CTA-861.3 content light metadata.
+pub(crate) const HDR10_META_MKV: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/hdr10-meta.mkv");
 /// 1 s of AV1 and FLAC in Matroska: 1000 Hz on the left, 500 Hz on the right, at 48 kHz.
 pub(crate) const AV1_FLAC_MKV: &[u8] = include_bytes!("../../koma-ffmpeg/tests/media/av1-flac.mkv");
 /// The sound of [`AV1_FLAC_MKV`] as 16-bit samples.

@@ -15,6 +15,7 @@ workspace = true
 koma-audio = { path = "../koma-audio" }
 koma-core = { path = "../koma-core" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
+koma-render = { path = "../koma-render" }
 
 [dev-dependencies]
 koma-audio = { path = "../koma-audio", features = ["fakes"] }

@@ -10,6 +10,7 @@ mod demux;
 mod engine;
 mod frames;
 mod packets;
+mod picture;
 mod player;
 mod resolve;
 #[cfg(test)]
@@ -18,5 +19,6 @@ mod video;
 mod worker;
 
 pub use demux::Opener;
+pub use picture::source_frame;
 pub use player::{Picture, Player};
 pub use resolve::playable;

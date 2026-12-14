@@ -268,9 +268,9 @@ frame, 600 frames, p50/p99); modify `crates/koma-render/README.md`, `docs/testin
 **Produces:** `pub fn source_frame(frame: &VideoFrame, sample_aspect: (u32, u32)) -> SourceFrame<'_>` (missing planes become empty
 slices, so `check` reports them); `Playable` or the video track gives the sample aspect ratio (add it to the track's media information if
 `koma-ffmpeg` does not yet expose it: `sample_aspect_ratio` of the stream, 0:1 when unknown).
-- [ ] Tests on `h264-aac.mp4`, `hevc10-features.mkv` and `hdr10-meta.mkv`: format, size, plane lengths, colour (BT.2020/PQ) and HDR
+- [x] Tests on `h264-aac.mp4`, `hevc10-features.mkv` and `hdr10-meta.mkv`: format, size, plane lengths, colour (BT.2020/PQ) and HDR
   metadata come through; the result passes `check`.
-- [ ] Implement, gate, commit `feat(player): describe pictures for the renderer`.
+- [x] Implement, gate, commit `feat(player): describe pictures for the renderer`.
 
 ### Task 14: `koma-viewer`
 **Files:** Create `crates/koma-viewer/{Cargo.toml, build.rs, README.md, ui/viewer.slint, src/main.rs, src/viewer.rs, src/gpu.rs,

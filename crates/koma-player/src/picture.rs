@@ -1,0 +1,145 @@
+//! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] for [`koma_render`].
+
+use koma_ffmpeg::VideoFrame;
+use koma_render::frame::{Plane, SourceFrame};
+
+/// Borrows `frame`'s planes, colour description and HDR metadata as a [`SourceFrame`].
+///
+/// Any plane that `frame` does not hold becomes an empty slice with stride 0, so [`SourceFrame::check`] reports it.
+#[must_use]
+pub fn source_frame(frame: &VideoFrame, sample_aspect: (u32, u32)) -> SourceFrame<'_> {
+    let planes = std::array::from_fn(|index| match frame.plane(index) {
+        Some(plane) => Plane {
+            data: plane.data,
+            stride: plane.stride,
+        },
+        None => Plane {
+            data: &[],
+            stride: 0,
+        },
+    });
+    SourceFrame {
+        format: frame.pixel_format(),
+        width: frame.width(),
+        height: frame.height(),
+        planes,
+        sample_aspect,
+        colour: frame.colour(),
+        hdr: frame.hdr(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use koma_core::{
+        ColourMatrix, ColourPrimaries, ColourTransfer, ContentLight, HdrMetadata, PixelFormat,
+    };
+    use koma_ffmpeg::{Packet, ReceiveOutcome, StreamKind, VideoDecoder, VideoFrame};
+    use koma_render::frame::RenderError;
+
+    use super::*;
+    use crate::test_media::{H264_AAC_MP4, HDR10_META_MKV, HEVC10_FEATURES_MKV, demuxer};
+
+    fn first_video_frame(clip: &[u8]) -> (VideoFrame, (u32, u32)) {
+        let mut file = demuxer(clip);
+        let videos: Vec<_> = file
+            .info()
+            .streams
+            .iter()
+            .filter_map(|s| match &s.kind {
+                StreamKind::Video(video) => Some(video),
+                _ => None,
+            })
+            .collect();
+        let sar = videos[0]
+            .sample_aspect_ratio
+            .map_or((0, 1), |r| (r.num, r.den));
+        file.set_active_streams(&[0]);
+        let mut decoder = VideoDecoder::open(&file, 0, None).unwrap();
+        let mut packet = Packet::new().unwrap();
+        let mut frame = VideoFrame::new().unwrap();
+        while file.read_packet(&mut packet).unwrap() {
+            decoder.send_packet(&packet).unwrap();
+            if decoder.receive_frame(&mut frame).unwrap() == ReceiveOutcome::Frame {
+                return (frame, sar);
+            }
+        }
+        decoder.send_end_of_stream().unwrap();
+        assert_eq!(
+            decoder.receive_frame(&mut frame).unwrap(),
+            ReceiveOutcome::Frame
+        );
+        (frame, sar)
+    }
+
+    #[test]
+    fn describes_h264_eight_bit_frame_and_passes_check() {
+        let (frame, sar) = first_video_frame(H264_AAC_MP4);
+        let src = source_frame(&frame, sar);
+        assert_eq!(src.format, PixelFormat::Yuv420p);
+        assert_eq!((src.width, src.height), (frame.width(), frame.height()));
+        assert_eq!(src.sample_aspect, sar);
+        assert_eq!(src.colour, frame.colour());
+        assert_eq!(src.hdr, HdrMetadata::default());
+        for (i, plane) in src.planes.iter().enumerate() {
+            let expected = frame.plane(i).expect("decoded plane present");
+            assert_eq!(plane.data.as_ptr(), expected.data.as_ptr());
+            assert_eq!(plane.data.len(), expected.data.len());
+            assert_eq!(plane.stride, expected.stride);
+        }
+        assert_eq!(src.check(), Ok(()));
+    }
+
+    #[test]
+    fn describes_hevc_ten_bit_frame_and_passes_check() {
+        let (frame, sar) = first_video_frame(HEVC10_FEATURES_MKV);
+        let src = source_frame(&frame, sar);
+        assert_eq!(src.format, PixelFormat::Yuv420p10);
+        assert_eq!((src.width, src.height), (frame.width(), frame.height()));
+        assert_eq!(src.sample_aspect, sar);
+        for (i, plane) in src.planes.iter().enumerate() {
+            let expected = frame.plane(i).expect("decoded plane present");
+            assert_eq!(plane.data.as_ptr(), expected.data.as_ptr());
+            assert_eq!(plane.data.len(), expected.data.len());
+            assert_eq!(plane.stride, expected.stride);
+        }
+        assert_eq!(src.check(), Ok(()));
+    }
+
+    #[test]
+    fn describes_hdr10_metadata_and_colour_and_passes_check() {
+        let (frame, sar) = first_video_frame(HDR10_META_MKV);
+        let src = source_frame(&frame, sar);
+        assert_eq!(src.format, PixelFormat::Yuv420p10);
+        assert_eq!((src.width, src.height), (320, 240));
+        assert_eq!(src.sample_aspect, sar);
+        assert_eq!(src.colour.matrix, ColourMatrix::Bt2020Ncl);
+        assert_eq!(src.colour.primaries, ColourPrimaries::Bt2020);
+        assert_eq!(src.colour.transfer, ColourTransfer::Pq);
+        assert_eq!(
+            src.hdr.content_light,
+            Some(ContentLight {
+                max_cll: 1000,
+                max_fall: 400,
+            })
+        );
+        let mastering = src.hdr.mastering.expect("hdr10 mastering metadata present");
+        assert!((mastering.max_nits - 1000.0).abs() < 1e-3);
+        assert_eq!(src.check(), Ok(()));
+    }
+
+    #[test]
+    fn empty_frame_maps_missing_planes_to_empty_slices() {
+        koma_ffmpeg::init().unwrap();
+        let empty = VideoFrame::new().unwrap();
+        let src = source_frame(&empty, (16, 15));
+        assert_eq!(src.format, PixelFormat::Other);
+        assert_eq!((src.width, src.height), (0, 0));
+        assert_eq!(src.sample_aspect, (16, 15));
+        for plane in src.planes {
+            assert!(plane.data.is_empty());
+            assert_eq!(plane.stride, 0);
+        }
+        assert_eq!(src.check(), Err(RenderError::UnsupportedFormat));
+    }
+}

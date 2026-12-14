@@ -16,6 +16,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   start time (a negative one counts as 0) for the length it claims, else for its longest stream, else for a day. Video, sound and subtitles
   give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
   file continues the n-th of the first, or that part lacks the track.
+- `source_frame(frame, sample_aspect) -> SourceFrame<'_>` — borrows a decoded [`VideoFrame`](../koma-ffmpeg/README.md)'s planes, colour description and
+  HDR metadata for [`koma-render`](../koma-render/README.md) without copying; missing planes become empty slices with stride 0 so `SourceFrame::check`
+  reports them. The video stream's `VideoInfo::sample_aspect_ratio` gives the sample aspect ratio (`(0, 1)` when unknown).
 
 ## Internals
 - `Player` is a handle: the engine thread runs `engine::Engine`, which gives the `Core` every message and the time, and performs its actions on the demux,
