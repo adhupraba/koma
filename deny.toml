@@ -7,7 +7,14 @@ all-features = true
 [advisories]
 # Each ignore needs a written reason and an expiry date (ADR-0030), e.g.
 # { id = "RUSTSEC-0000-0000", reason = "…; expires 2027-01-01" }
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained ttf-parser via winit 0.30.13 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint/winit upgrade; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant merged into zbus 6, via zbus 5.19 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names merged into zbus 6, via zbus 5.19 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive merged into zbus 6, via zbus 5.19 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0441", reason = "unmaintained pin-utils via spin_on / i-slint-renderer-skia 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained chrono via i-slint-core 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
+]
 yanked = "deny"
 
 [licenses]
@@ -18,6 +25,8 @@ allow = [
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # Boost Software License 1.0 (OSI-approved, MIT-compatible; pulled in by clipboard-win / error-code via Slint winit).
+    "BSL-1.0",
     "ISC",
     "Zlib",
     "Unicode-3.0",
@@ -31,6 +40,17 @@ exceptions = [
     { crate = "ffmpeg-sys-next", allow = ["WTFPL"] },
     # ADR-0039: libfuzzer-sys (the fuzz/ workspace only; never shipped) vendors libFuzzer, declared NCSA.
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    # ADR-0003 / ADR-0010: Slint crates under Royalty-free 2.0 (never allow GPL-3.0).
+    { crate = "slint", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "slint-build", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "slint-macros", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "i-slint-backend-selector", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "i-slint-backend-winit", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "i-slint-common", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "i-slint-compiler", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "i-slint-core", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "i-slint-core-macros", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
+    { crate = "i-slint-renderer-skia", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
 ]
 unused-allowed-license = "allow"
 

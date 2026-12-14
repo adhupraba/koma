@@ -16,3 +16,7 @@ matches no file. Globs are relative to the workspace root: `*` matches within on
 | `crates/koma-ffmpeg/build.rs` | Build-time wiring: links Koma's FFmpeg folder where the linker looks first; Unix and other hosts are selected by `cfg` attributes, with no `if`; runs outside the test binaries. | 2026-12-12 |
 | `xtask/src/real_system.rs` | Process and file calls whose only logic is parameter passing; every decision lives in `system.rs` and the checks. | 2026-12-03 |
 | `crates/koma-audio/src/cpal_output.rs` | Sound device calls that need real hardware: passes values between `cpal` and `device.rs`, which holds the decisions. What stays here is the attempt to reach the sound server before ALSA, and `cfg` attributes that select Linux or the other hosts. | 2026-12-12 |
+| `crates/koma-viewer/build.rs` | Build-time wiring: compiles `ui/viewer.slint` through `slint-build`; runs outside the test binaries. | 2026-12-14 |
+| `crates/koma-viewer/src/main.rs` | Entry-point wiring: reads CLI arguments, opens the film and hands off to `gpu` and `window` (ADR-0046). | 2026-12-14 |
+| `crates/koma-viewer/src/gpu.rs` | GPU-setup wiring: opens the default wgpu instance, adapter and device for Slint (`WGPUConfiguration::Manual`, ADR-0045, ADR-0046). | 2026-12-14 |
+| `crates/koma-viewer/src/window.rs` | Window-system wiring: binds Slint and winit callbacks to `viewer.rs`, which holds every decision (ADR-0046). | 2026-12-14 |
