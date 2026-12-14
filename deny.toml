@@ -25,8 +25,6 @@ allow = [
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    # Boost Software License 1.0 (OSI-approved, MIT-compatible; pulled in by clipboard-win / error-code via Slint winit).
-    "BSL-1.0",
     "ISC",
     "Zlib",
     "Unicode-3.0",
@@ -40,6 +38,9 @@ exceptions = [
     { crate = "ffmpeg-sys-next", allow = ["WTFPL"] },
     # ADR-0039: libfuzzer-sys (the fuzz/ workspace only; never shipped) vendors libFuzzer, declared NCSA.
     { crate = "libfuzzer-sys", allow = ["NCSA"] },
+    # ADR-0048: transitive Windows clipboard crates via i-slint-backend-winit 1.19.1 (Boost Software License 1.0).
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "error-code", allow = ["BSL-1.0"] },
     # ADR-0003 / ADR-0010: Slint crates under Royalty-free 2.0 (never allow GPL-3.0).
     { crate = "slint", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
     { crate = "slint-build", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },

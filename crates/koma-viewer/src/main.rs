@@ -4,6 +4,7 @@
 #![deny(unsafe_code)]
 
 mod gpu;
+mod ui;
 mod viewer;
 mod window;
 

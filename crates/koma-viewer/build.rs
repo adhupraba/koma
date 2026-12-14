@@ -1,4 +1,5 @@
 //! Compiles `ui/viewer.slint` into Rust bindings for `koma-viewer`.
+#![forbid(unsafe_code)]
 
 fn main() {
     #[allow(clippy::expect_used)] // invariant: build script fails the build on invalid Slint UI
@@ -20,12 +21,11 @@ fn link_runtime_font_libs() {
     };
     let linkfix = PathBuf::from(out_dir).join("linkfix");
     let mut added = false;
-    let search_dirs = [
-        "/usr/lib/x86_64-linux-gnu",
-        "/usr/lib/aarch64-linux-gnu",
-        "/usr/lib64",
-        "/usr/lib",
-    ];
+    let arch_dir = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "/usr/lib/aarch64-linux-gnu",
+        _ => "/usr/lib/x86_64-linux-gnu",
+    };
+    let search_dirs = [arch_dir, "/usr/lib64", "/usr/lib"];
     for (dev_name, runtime_name) in [
         ("libfontconfig.so", "libfontconfig.so.1"),
         ("libfreetype.so", "libfreetype.so.6"),

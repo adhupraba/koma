@@ -37,20 +37,29 @@ pub struct GpuContext {
     pub config: WGPUConfiguration,
 }
 
-/// Opens the default primary-backend GPU adapter and device for Slint and `koma-render`.
+/// Native wgpu backend matching `i-slint-renderer-skia`'s compiled Skia backend on each OS
+/// (DX12 on Windows, Metal on macOS, Vulkan on Linux/Unix).
+#[cfg(target_os = "windows")]
+const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
+#[cfg(target_os = "macos")]
+const BACKENDS: wgpu::Backends = wgpu::Backends::METAL;
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN;
+
+/// Opens the default OS-native GPU adapter and device for Slint and `koma-render`.
 ///
 /// # Errors
-/// Fails when no primary-backend GPU adapter is available or device creation fails.
+/// Fails when no matching GPU adapter is available or device creation fails.
 pub fn init() -> Result<GpuContext> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::PRIMARY,
+        backends: BACKENDS,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    let adapters = block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+    let adapters = block_on(instance.enumerate_adapters(BACKENDS));
     let adapter = adapters
         .into_iter()
         .next()
-        .ok_or_else(|| anyhow!("no primary-backend GPU adapter available"))?;
+        .ok_or_else(|| anyhow!("no compatible GPU adapter available"))?;
     let info = adapter.get_info();
     let adapter_label = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
     let required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;

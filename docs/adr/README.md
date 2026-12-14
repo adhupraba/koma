@@ -58,3 +58,4 @@ Claude with the owner's delegation.
 | [0045](0045-gpu-code-tested-against-a-reference.md) | GPU code is tested against an `f64` reference and counts toward coverage; refines 0008 | Accepted (2026-12-13) |
 | [0046](0046-development-viewer-crate.md) | A development viewer crate, `koma-viewer`, until step 11; refines 0019 | Accepted (2026-12-13) |
 | [0047](0047-pr-branch-workflow.md) | Pull-request branch workflow; supersedes 0011 | Accepted (2026-12-14) |
+| [0048](0048-bsl-1-0-for-windows-clipboard-deps.md) | Boost Software License 1.0 for Slint's Windows clipboard crates; refines 0010 | Accepted (2026-12-14) |

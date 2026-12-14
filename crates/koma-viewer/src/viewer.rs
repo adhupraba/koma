@@ -45,7 +45,10 @@ pub enum Action {
 enum ScrubState {
     None,
     Holding(MediaTime),
-    AwaitingPicture(MediaTime),
+    AwaitingPicture {
+        target: MediaTime,
+        saw_seeking: bool,
+    },
 }
 
 /// Pure decision state for the development viewer window.
@@ -94,7 +97,9 @@ impl Viewer {
             }
             Key::Left | Key::Right => {
                 let base = match self.scrub {
-                    ScrubState::Holding(target) | ScrubState::AwaitingPicture(target) => target,
+                    ScrubState::Holding(target) | ScrubState::AwaitingPicture { target, .. } => {
+                        target
+                    }
                     ScrubState::None => self.position,
                 };
                 let delta = if key == Key::Right {
@@ -115,7 +120,10 @@ impl Viewer {
     pub fn key_up(&mut self, key: Key) -> Vec<Action> {
         match (key, self.scrub) {
             (Key::Left | Key::Right, ScrubState::Holding(target)) => {
-                self.scrub = ScrubState::AwaitingPicture(target);
+                self.scrub = ScrubState::AwaitingPicture {
+                    target,
+                    saw_seeking: false,
+                };
                 vec![Action::Send(Command::Seek(target))]
             }
             _ => Vec::new(),
@@ -127,15 +135,40 @@ impl Viewer {
         match event {
             PlayerEvent::State(state) => {
                 self.state = *state;
-                if matches!(state, PlayerState::Idle | PlayerState::Opening) {
-                    self.scrub = ScrubState::None;
+                match (state, self.scrub) {
+                    (
+                        PlayerState::Idle
+                        | PlayerState::Opening
+                        | PlayerState::Ended
+                        | PlayerState::Error(_),
+                        _,
+                    ) => {
+                        self.scrub = ScrubState::None;
+                    }
+                    (PlayerState::Seeking, ScrubState::AwaitingPicture { target, .. }) => {
+                        self.scrub = ScrubState::AwaitingPicture {
+                            target,
+                            saw_seeking: true,
+                        };
+                    }
+                    (
+                        PlayerState::Playing | PlayerState::Paused,
+                        ScrubState::AwaitingPicture {
+                            target,
+                            saw_seeking: true,
+                        },
+                    ) => {
+                        self.position = target;
+                        self.scrub = ScrubState::None;
+                    }
+                    _ => {}
                 }
             }
             PlayerEvent::Position(pos) => {
                 self.position = *pos;
             }
             PlayerEvent::Picture => {
-                if let ScrubState::AwaitingPicture(target) = self.scrub {
+                if let ScrubState::AwaitingPicture { target, .. } = self.scrub {
                     self.position = target;
                     self.scrub = ScrubState::None;
                 }
@@ -241,6 +274,32 @@ fn four_fifths(value: u32) -> u32 {
 fn round_mul_div(value: u32, num: u32, den: u32) -> u32 {
     let scaled = (u128::from(value) * u128::from(num) + u128::from(den) / 2) / u128::from(den);
     u32::try_from(scaled).unwrap_or(u32::MAX).max(1)
+}
+
+/// Number of initial warm-up samples to discard when summarising `--measure` runs.
+#[must_use]
+pub fn warmup_skip(sample_count: usize) -> usize {
+    if sample_count > 20 { 10 } else { 0 }
+}
+
+/// Computes percentile `p` in `[0.0, 1.0]` over `samples[skip..]`, returning `0.0` when empty.
+#[must_use]
+pub fn tail_percentile(samples: &mut [f64], skip: usize, p: f64) -> f64 {
+    let start = skip.min(samples.len());
+    let slice = &mut samples[start..];
+    if slice.is_empty() {
+        return 0.0;
+    }
+    slice.sort_by(f64::total_cmp);
+    let last = slice.len() - 1;
+    // Sample count and clamped p in [0.0, 1.0] fit cleanly in f64 and usize.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    let idx = ((last as f64) * p.clamp(0.0, 1.0)).round() as usize;
+    slice[idx.min(last)]
 }
 
 #[cfg(test)]
@@ -512,5 +571,102 @@ mod tests {
         assert!(!viewer.should_log_error(RenderError::PlaneMismatch { plane: 1 }));
         viewer.clear_render_error();
         assert!(viewer.should_log_error(RenderError::PlaneMismatch { plane: 0 }));
+    }
+
+    #[test]
+    fn awaiting_picture_clears_on_audio_only_seek_end_and_error() {
+        let mut viewer = Viewer::new();
+        viewer.set_duration(Some(secs(120)));
+        viewer.on_event(&PlayerEvent::Position(secs(10)));
+
+        // Stale Playing before Seeking does not clear pending target.
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(20)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(20)))]
+        );
+        viewer.on_event(&PlayerEvent::State(PlayerState::Playing));
+        viewer.on_event(&PlayerEvent::Position(secs(11)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(30)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(30)))]
+        );
+
+        // Audio-only seek settles on Seeking -> Playing without Picture.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Seeking));
+        viewer.on_event(&PlayerEvent::State(PlayerState::Playing));
+        viewer.on_event(&PlayerEvent::Position(secs(55)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(65)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(65)))]
+        );
+
+        // Audio-only paused seek settles on Seeking -> Paused and preserves target.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Seeking));
+        viewer.on_event(&PlayerEvent::State(PlayerState::Paused));
+        assert_eq!(
+            viewer.key_down(Key::Left, false),
+            vec![Action::Send(Command::Scrub(secs(55)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Left),
+            vec![Action::Send(Command::Seek(secs(55)))]
+        );
+
+        // Seeking into Ended clears pending scrub state.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Ended));
+        viewer.on_event(&PlayerEvent::Position(MediaTime::ZERO));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(10)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(10)))]
+        );
+
+        // Seeking into Error clears pending scrub state.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Error(
+            PlaybackError::Failed,
+        )));
+        viewer.on_event(&PlayerEvent::Position(secs(5)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(15)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(15)))]
+        );
+    }
+
+    #[test]
+    fn warmup_skip_and_tail_percentile_handle_bounds_and_sorting() {
+        assert_eq!(warmup_skip(0), 0);
+        assert_eq!(warmup_skip(20), 0);
+        assert_eq!(warmup_skip(21), 10);
+
+        assert!((tail_percentile(&mut [], 0, 0.50) - 0.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut [5.0, 1.0], 2, 0.50) - 0.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut [5.0, 1.0], 5, 0.50) - 0.0).abs() < f64::EPSILON);
+
+        let mut samples = [99.0, 88.0, 4.0, 1.0, 3.0, 2.0, 5.0];
+        assert!((tail_percentile(&mut samples, 2, -0.5) - 1.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 0.0) - 1.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 0.50) - 3.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 0.75) - 4.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 1.0) - 5.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 1.5) - 5.0).abs() < f64::EPSILON);
     }
 }
