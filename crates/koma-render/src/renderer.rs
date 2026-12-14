@@ -192,6 +192,8 @@ impl Renderer {
 
     /// Records the buffer-to-texture copies for a pre-staged frame into `encoder` and schedules the staging buffer to
     /// re-map and return to its [`crate::Staging`] ring once the submission finishes.
+    ///
+    /// The caller must submit `encoder` (and poll or submit subsequent work) for the slot to return to its ring.
     pub fn upload_staged(
         &mut self,
         device: &wgpu::Device,
@@ -257,11 +259,16 @@ impl Renderer {
         target: &wgpu::Texture,
         output: Output,
     ) -> Result<(), RenderError> {
-        self.draw_inner(device, encoder, target, output, None)
+        let _ = self.draw_inner(device, encoder, target, output, None)?;
+        Ok(())
     }
 
     /// Records the same rendering passes as [`Renderer::draw`], writing [`TIMESTAMP_COUNT`] GPU timestamps into
     /// `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output).
+    ///
+    /// Returns `Ok(true)` when the three passes ran and wrote all [`TIMESTAMP_COUNT`] timestamps, or `Ok(false)` when
+    /// no frame is uploaded (in which case `target` is cleared to opaque black and no timestamps are written, so the
+    /// caller must not resolve `query_set`).
     ///
     /// Requires [`wgpu::Features::TIMESTAMP_QUERY`] on `device`.
     ///
@@ -274,7 +281,7 @@ impl Renderer {
         target: &wgpu::Texture,
         output: Output,
         query_set: &wgpu::QuerySet,
-    ) -> Result<(), RenderError> {
+    ) -> Result<bool, RenderError> {
         self.draw_inner(device, encoder, target, output, Some(query_set))
     }
 
@@ -285,7 +292,7 @@ impl Renderer {
         target: &wgpu::Texture,
         output: Output,
         timestamps: Option<&wgpu::QuerySet>,
-    ) -> Result<(), RenderError> {
+    ) -> Result<bool, RenderError> {
         let Encoding::Srgb8 = output.encoding;
         if target.format() != wgpu::TextureFormat::Rgba8Unorm {
             return Err(RenderError::UnsupportedFormat);
@@ -296,7 +303,7 @@ impl Renderer {
             .and_then(|source| source.active.map(|active| (source, active)))
         else {
             clear_black(encoder, target);
-            return Ok(());
+            return Ok(false);
         };
 
         run_fullscreen_pass(
@@ -368,7 +375,7 @@ impl Renderer {
             &target_tex.output_bind_group,
             pass_timestamps(timestamps, Some(4), Some(5)),
         );
-        Ok(())
+        Ok(true)
     }
 
     #[cfg(test)]
@@ -1221,6 +1228,31 @@ mod tests {
         assert_image_near(&gpu, &cpu, "anamorphic 2:1");
         assert_eq!(gpu[7 * 32 + 16], [0, 0, 0, 255]);
         assert!(gpu[8 * 32 + 16][0] > 140);
+
+        let mut pillar = OwnedFrame::new(PixelFormat::Yuv444p, 32, 24, colour, 0);
+        for (plane, code) in codes.into_iter().enumerate() {
+            pillar.fill_plane(plane, code);
+        }
+        let pillar_src = pillar.as_source();
+        for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
+            let cfg = Output {
+                scaler,
+                encoding: Encoding::Srgb8,
+            };
+            let actual = render_on(renderer, &pillar_src, (64, 24), cfg);
+            let expected = reference(&pillar_src, (64, 24), cfg);
+            assert_image_near(&actual, &expected, &format!("pillarbox {scaler:?}"));
+            for y in 0..24_usize {
+                for x in (0..16_usize).chain(48..64) {
+                    assert_eq!(
+                        actual[y * 64 + x],
+                        [0, 0, 0, 255],
+                        "pillarbox {scaler:?} bar ({x}, {y}) must be opaque black"
+                    );
+                }
+                assert!(actual[y * 64 + 32][0] > 140);
+            }
+        }
     }
 
     fn assert_no_banding_on_ten_bit_ramp(renderer: &mut Renderer) {
@@ -1326,24 +1358,64 @@ mod tests {
         assert!(px[1] > px[0] + 100 && px[1] > px[2] + 100, "got {px:?}");
     }
 
+    fn read_timestamps(device: &wgpu::Device, readback: &wgpu::Buffer) -> [u64; 6] {
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        rx.recv().unwrap().unwrap();
+        let raw = slice.get_mapped_range().unwrap();
+        let stamps =
+            std::array::from_fn(|i| u64::from_le_bytes(raw[i * 8..i * 8 + 8].try_into().unwrap()));
+        drop(raw);
+        readback.unmap();
+        stamps
+    }
+
+    fn assert_pass_stamps(scaler: Scaler, stamps: [u64; 6], sentinel: u64) {
+        for (pass, [start, end]) in [
+            ("convert", [stamps[0], stamps[1]]),
+            ("scale", [stamps[2], stamps[3]]),
+            ("output", [stamps[4], stamps[5]]),
+        ] {
+            assert!(
+                start != sentinel && end != sentinel,
+                "{scaler:?} {pass} timestamps were not resolved: {stamps:?}"
+            );
+            assert!(
+                start == u64::MAX || end == u64::MAX || end >= start,
+                "{scaler:?} {pass} timestamps non-monotonic: {stamps:?}"
+            );
+        }
+    }
+
     fn assert_draw_timed(device: &wgpu::Device, queue: &wgpu::Queue) {
+        const SENTINEL: u64 = 0x5A5A_5A5A_5A5A_5A5A;
+
         assert!(
             device.features().contains(wgpu::Features::TIMESTAMP_QUERY),
             "test device must support TIMESTAMP_QUERY"
         );
         let mut renderer = Renderer::new(device);
-        let plate = make_zone_plate(64, 48);
-        renderer.upload(device, queue, &plate.as_source()).unwrap();
         let target = make_rgba8_target(device, 96, 72);
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("test pass timestamps"),
             ty: wgpu::QueryType::Timestamp,
             count: TIMESTAMP_COUNT,
         });
+        assert!(pass_timestamps(None, Some(0), Some(1)).is_none());
+        let wired = pass_timestamps(Some(&query_set), Some(2), Some(3))
+            .expect("Some query_set must wire pass timestamps");
+        assert_eq!(wired.beginning_of_pass_write_index, Some(2));
+        assert_eq!(wired.end_of_pass_write_index, Some(3));
         let resolve = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("test timestamp resolve"),
             size: u64::from(TIMESTAMP_COUNT) * 8,
-            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1353,10 +1425,40 @@ mod tests {
             mapped_at_creation: false,
         });
 
+        let mut empty_encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let timed_empty = renderer
+            .draw_timed(
+                device,
+                &mut empty_encoder,
+                &target,
+                Output {
+                    scaler: Scaler::Bilinear,
+                    encoding: Encoding::Srgb8,
+                },
+                &query_set,
+            )
+            .unwrap();
+        assert!(
+            !timed_empty,
+            "draw_timed with no active frame must report no timestamps written"
+        );
+        queue.submit([empty_encoder.finish()]);
+        let black = read_rgba8(device, queue, &target);
+        assert!(black.iter().all(|&p| p == [0, 0, 0, 255]));
+
+        let plate = make_zone_plate(64, 48);
+        renderer.upload(device, queue, &plate.as_source()).unwrap();
+        let sentinel_bytes: Vec<u8> = [SENTINEL; TIMESTAMP_COUNT as usize]
+            .into_iter()
+            .flat_map(u64::to_le_bytes)
+            .collect();
+
         for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
+            queue.write_buffer(&resolve, 0, &sentinel_bytes);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            renderer
+            let timed = renderer
                 .draw_timed(
                     device,
                     &mut encoder,
@@ -1368,6 +1470,10 @@ mod tests {
                     &query_set,
                 )
                 .unwrap();
+            assert!(
+                timed,
+                "draw_timed with an active frame must write timestamps"
+            );
             encoder.resolve_query_set(&query_set, 0..TIMESTAMP_COUNT, &resolve, 0);
             encoder.copy_buffer_to_buffer(
                 &resolve,
@@ -1377,33 +1483,7 @@ mod tests {
                 u64::from(TIMESTAMP_COUNT) * 8,
             );
             queue.submit([encoder.finish()]);
-
-            let slice = readback.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |res| {
-                let _ = tx.send(res);
-            });
-            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            rx.recv().unwrap().unwrap();
-            let raw = slice.get_mapped_range().unwrap();
-            let stamps: [u64; 6] = std::array::from_fn(|i| {
-                u64::from_le_bytes(raw[i * 8..i * 8 + 8].try_into().unwrap())
-            });
-            drop(raw);
-            readback.unmap();
-
-            assert!(
-                stamps[0] > 0 && stamps[1] >= stamps[0],
-                "{scaler:?} convert timestamps invalid: {stamps:?}"
-            );
-            assert!(
-                stamps[2] >= stamps[0] && stamps[3] >= stamps[2],
-                "{scaler:?} scale timestamps invalid: {stamps:?}"
-            );
-            assert!(
-                stamps[4] >= stamps[2] && stamps[5] >= stamps[4],
-                "{scaler:?} output timestamps invalid: {stamps:?}"
-            );
+            assert_pass_stamps(scaler, read_timestamps(device, &readback), SENTINEL);
         }
     }
 

@@ -48,16 +48,9 @@ pub(crate) fn device() -> &'static (wgpu::Device, wgpu::Queue) {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapters = block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
-        let listed: Vec<String> = block_on(instance.enumerate_adapters(wgpu::Backends::all()))
-            .iter()
-            .map(|a| {
-                let info = a.get_info();
-                format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type)
-            })
-            .collect();
         assert!(
             !adapters.is_empty(),
-            "no primary-backend GPU adapter found (Backends::PRIMARY); adapters seen: {listed:?}"
+            "no primary-backend GPU adapter found (Backends::PRIMARY)"
         );
         let adapter = &adapters[0];
         let info = adapter.get_info();

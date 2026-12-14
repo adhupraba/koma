@@ -49,6 +49,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 fn percentile(samples: &mut [f64], p: f64) -> f64 {
     samples.sort_by(f64::total_cmp);
+    // sample count (600) and p in [0.0, 1.0] fit exactly in f64 and usize
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
@@ -129,11 +130,13 @@ impl Timestamps {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
         output: Output,
-    ) -> Result<(), Box<dyn Error>> {
-        renderer.draw_timed(device, encoder, target, output, &self.query_set)?;
-        encoder.resolve_query_set(&self.query_set, 0..TIMESTAMP_COUNT, &self.resolve, 0);
-        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, self.resolve_size);
-        Ok(())
+    ) -> Result<bool, Box<dyn Error>> {
+        let timed = renderer.draw_timed(device, encoder, target, output, &self.query_set)?;
+        if timed {
+            encoder.resolve_query_set(&self.query_set, 0..TIMESTAMP_COUNT, &self.resolve, 0);
+            encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, self.resolve_size);
+        }
+        Ok(timed)
     }
 
     fn read_passes(&self, device: &wgpu::Device) -> Result<[f64; 3], Box<dyn Error>> {
@@ -152,8 +155,15 @@ impl Timestamps {
         });
         drop(raw);
         self.readback.unmap();
+        // per-pass tick deltas are well within f64 exact integer range
         #[allow(clippy::cast_precision_loss)]
-        let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * self.period_ms;
+        let ms = |a: u64, b: u64| {
+            if a == u64::MAX || b == u64::MAX {
+                0.0
+            } else {
+                b.saturating_sub(a) as f64 * self.period_ms
+            }
+        };
         Ok([ms(s[0], s[1]), ms(s[2], s[3]), ms(s[4], s[5])])
     }
 }
@@ -195,15 +205,16 @@ fn measure_scaler(
         let up = t0.elapsed().as_secs_f64() * 1000.0;
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        if let Some(ts) = &timestamps {
-            ts.draw_and_resolve(device, renderer, &mut encoder, target, output)?;
+        let timed = if let Some(ts) = &timestamps {
+            ts.draw_and_resolve(device, renderer, &mut encoder, target, output)?
         } else {
             renderer.draw(device, &mut encoder, target, output)?;
-        }
+            false
+        };
         queue.submit([encoder.finish()]);
         let ui = t0.elapsed().as_secs_f64() * 1000.0;
 
-        let passes = if let Some(ts) = &timestamps {
+        let passes = if let (Some(ts), true) = (&timestamps, timed) {
             Some(ts.read_passes(device)?)
         } else {
             device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -263,15 +274,16 @@ fn measure_staged(
         let u0 = Instant::now();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         renderer.upload_staged(device, queue, &mut encoder, slot);
-        if let Some(ts) = &timestamps {
-            ts.draw_and_resolve(device, renderer, &mut encoder, target, output)?;
+        let timed = if let Some(ts) = &timestamps {
+            ts.draw_and_resolve(device, renderer, &mut encoder, target, output)?
         } else {
             renderer.draw(device, &mut encoder, target, output)?;
-        }
+            false
+        };
         queue.submit([encoder.finish()]);
         let ui_dur = u0.elapsed().as_secs_f64() * 1000.0;
 
-        let passes = if let Some(ts) = &timestamps {
+        let passes = if let (Some(ts), true) = (&timestamps, timed) {
             Some(ts.read_passes(device)?)
         } else {
             device.poll(wgpu::PollType::wait_indefinitely())?;

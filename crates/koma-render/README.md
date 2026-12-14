@@ -41,10 +41,11 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
     `draw` clears to opaque black.
   - `Renderer::upload_staged(device, queue, encoder, slot)` records buffer-to-texture copies from a pre-staged [`Slot`] and
-    re-maps it back to its [`Staging`] ring when the submission finishes.
-  - `Renderer::draw(device, encoder, target, output)` (and `Renderer::draw_timed(..., query_set)`) records convert, scale
-    (`Scaler::Bilinear` or two-pass separable Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm`
-    target texture.
+    re-maps it back to its [`Staging`] ring once the caller submits `encoder` and the GPU finishes.
+  - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
+    Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture.
+  - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] pass
+    timestamps (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared to black).
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
 
@@ -69,9 +70,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   using checked arithmetic. `RenderError` messages carry no user data ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)).
 - GPU planes (`R8Uint` / `R16Uint`), linear `Rgba16Float` intermediates, and bind groups are pooled and rebuilt only when the
   source size, source format, sample aspect ratio, target size, or scaler changes. No allocation per frame in steady state.
-- `Staging` allocates its ring buffers once when the stream shape is known (`MAP_WRITE | COPY_SRC`, 256-byte row alignment);
-  `Staging::write` refuses writes with `RenderError::StagingFull` when all slots are checked out, and dropping an unsubmitted
-  `Slot` re-maps and returns it to the ring.
+- `Staging` allocates its ring buffers once when the stream shape is known (`MAP_WRITE | COPY_SRC`, 256-byte row alignment,
+  512-byte inter-plane offset alignment for DX12); `Staging::write` refuses writes with `RenderError::StagingFull` when all
+  slots are checked out, and dropping an unsubmitted `Slot` re-maps and returns it to the ring.
 - `#![deny(unsafe_code)]` with no `allow` in step 5a; the hardware interop module of step 5b will be the one exception
   ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). Depends on `koma-core`, `wgpu = "=30.0.2"` (primary
   desktop backends + WGSL only) and `thiserror`.

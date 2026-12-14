@@ -7,8 +7,55 @@ use koma_core::PixelFormat;
 
 use crate::frame::{RenderError, SourceFrame};
 use crate::renderer::pack_convert_uniforms;
-use crate::textures::{PlaneFormat, stride_bytes};
+use crate::textures::PlaneFormat;
 use crate::uniforms::CONVERT_SIZE;
+
+/// Minimum inter-plane offset alignment (`D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT` = 512 bytes)
+/// so `copy_buffer_to_texture` avoids an extra copy on DX12 while satisfying Vulkan and Metal.
+const PLANE_OFFSET_ALIGNMENT: usize = 512;
+
+struct StagingLayout {
+    row_bytes: [usize; 3],
+    padded_strides: [u32; 3],
+    offsets: [usize; 3],
+    total_size: u64,
+}
+
+fn compute_staging_layout(
+    plane_sizes: [(u32, u32); 3],
+    sample_bytes: usize,
+) -> Option<StagingLayout> {
+    let row_align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+    let plane_align = PLANE_OFFSET_ALIGNMENT.max(row_align);
+    let mut row_bytes = [0_usize; 3];
+    let mut padded_strides = [0_u32; 3];
+    let mut offsets = [0_usize; 3];
+    let mut cursor = 0_usize;
+    for i in 0..3 {
+        let (w, h) = plane_sizes[i];
+        let rb = (w as usize).checked_mul(sample_bytes);
+        let padded = rb.and_then(|b| b.div_ceil(row_align).checked_mul(row_align));
+        let stride = padded.and_then(|p| u32::try_from(p).ok());
+        let aligned = cursor.div_ceil(plane_align).checked_mul(plane_align);
+        let next = padded
+            .and_then(|p| p.checked_mul(h as usize))
+            .and_then(|bytes| aligned.and_then(|off| off.checked_add(bytes)));
+        let (Some(rb), Some(stride), Some(off), Some(next_cursor)) = (rb, stride, aligned, next)
+        else {
+            return None;
+        };
+        row_bytes[i] = rb;
+        padded_strides[i] = stride;
+        offsets[i] = off;
+        cursor = next_cursor;
+    }
+    u64::try_from(cursor).ok().map(|total_size| StagingLayout {
+        row_bytes,
+        padded_strides,
+        offsets,
+        total_size,
+    })
+}
 
 /// A ring of pre-mapped upload buffers for frames of one format and size.
 pub struct Staging {
@@ -48,7 +95,7 @@ impl Staging {
     ///
     /// # Errors
     /// Returns [`RenderError::UnsupportedFormat`] for unsupported formats, [`RenderError::PlaneMismatch`] for zero
-    /// dimensions, or [`RenderError::StagingFull`] when `slots` is zero.
+    /// or overflowing dimensions, or [`RenderError::StagingFull`] when `slots` is zero.
     pub fn new(
         device: &wgpu::Device,
         format: PixelFormat,
@@ -65,25 +112,14 @@ impl Staging {
         }
         let chroma = info.chroma_size(width, height);
         let plane_sizes = [(width, height), chroma, chroma];
-        let sample_bytes = info.bytes_per_sample();
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
-        let row_bytes = plane_sizes.map(|(w, _)| w as usize * sample_bytes);
-        let padded_usize = row_bytes.map(|bytes| bytes.div_ceil(align) * align);
-        let padded_strides = padded_usize.map(stride_bytes);
-
-        let mut offsets = [0_usize; 3];
-        let mut cursor = 0_usize;
-        for i in 0..3 {
-            offsets[i] = cursor;
-            cursor += padded_usize[i] * plane_sizes[i].1 as usize;
-        }
-        let total_size = cursor as u64;
+        let layout = compute_staging_layout(plane_sizes, info.bytes_per_sample())
+            .ok_or(RenderError::PlaneMismatch { plane: 0 })?;
 
         let mut buffers = Vec::with_capacity(slots);
         for _ in 0..slots {
             buffers.push(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("koma staging slot"),
-                size: total_size,
+                size: layout.total_size,
                 usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: true,
             }));
@@ -95,9 +131,9 @@ impl Staging {
             width,
             height,
             plane_sizes,
-            row_bytes,
-            padded_strides,
-            offsets,
+            row_bytes: layout.row_bytes,
+            padded_strides: layout.padded_strides,
+            offsets: layout.offsets,
             pool: Arc::new(Mutex::new(buffers)),
         })
     }
@@ -277,6 +313,22 @@ mod tests {
             Staging::new(device, PixelFormat::Yuv420p, 16, 16, 0).err(),
             Some(RenderError::StagingFull)
         );
+        assert_eq!(
+            Staging::new(device, PixelFormat::Yuv420p, u32::MAX, 1, 1).err(),
+            Some(RenderError::PlaneMismatch { plane: 0 })
+        );
+        assert_eq!(
+            Staging::new(device, PixelFormat::Yuv444p10, 1 << 30, u32::MAX, 1).err(),
+            Some(RenderError::PlaneMismatch { plane: 0 })
+        );
+
+        let one_row = Staging::new(device, PixelFormat::Yuv420p, 16, 1, 1).unwrap();
+        assert_eq!(one_row.padded_strides, [256, 256, 256]);
+        assert_eq!(
+            one_row.offsets,
+            [0, 512, 1024],
+            "inter-plane offsets must satisfy 512-byte DX12 placement alignment"
+        );
 
         let staging = Staging::new(device, PixelFormat::Yuv420p, 16, 16, 2).unwrap();
         assert_eq!(staging.format(), PixelFormat::Yuv420p);
@@ -428,6 +480,40 @@ mod tests {
             render_on(&mut direct_renderer, &odd_src, (320, 180), output),
             "odd 1919x1079 staged != direct"
         );
+
+        assert_trimmed_slice_parity(
+            device,
+            &mut direct_renderer,
+            &mut staged_renderer,
+            staging,
+            &frame,
+            output,
+        );
+    }
+
+    fn assert_trimmed_slice_parity(
+        device: &wgpu::Device,
+        direct_renderer: &mut Renderer,
+        staged_renderer: &mut Renderer,
+        staging: &Staging,
+        frame: &OwnedFrame,
+        output: Output,
+    ) {
+        // FFmpeg slices end at (rows - 1) * stride + row_bytes without trailing padding on the last row.
+        let mut trimmed_src = frame.as_source();
+        for (i, plane) in trimmed_src.planes.iter_mut().enumerate() {
+            let row_bytes = PixelFormat::Yuv420p.plane_row_bytes(i, 16).unwrap();
+            let rows = PixelFormat::Yuv420p.plane_rows(i, 16).unwrap() as usize;
+            let exact_len = (rows - 1) * plane.stride + row_bytes;
+            plane.data = &plane.data[..exact_len];
+        }
+        assert_eq!(trimmed_src.check(), Ok(()));
+        assert_eq!(
+            render_staged_on(staged_renderer, staging, &trimmed_src, (24, 24), output),
+            render_on(direct_renderer, &trimmed_src, (24, 24), output),
+            "trimmed last-row slice staged != direct"
+        );
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 
     #[test]
