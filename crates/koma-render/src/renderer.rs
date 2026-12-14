@@ -1358,6 +1358,7 @@ mod tests {
         assert!(px[1] > px[0] + 100 && px[1] > px[2] + 100, "got {px:?}");
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn read_timestamps(device: &wgpu::Device, readback: &wgpu::Buffer) -> [u64; 6] {
         let slice = readback.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1374,6 +1375,7 @@ mod tests {
         stamps
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn assert_pass_stamps(scaler: Scaler, stamps: [u64; 6], sentinel: u64) {
         for (pass, [start, end]) in [
             ("convert", [stamps[0], stamps[1]]),
@@ -1391,7 +1393,46 @@ mod tests {
         }
     }
 
-    fn assert_draw_timed(device: &wgpu::Device, queue: &wgpu::Queue) {
+    fn assert_draw_timed_wiring(device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut renderer = Renderer::new(device);
+        let target = make_rgba8_target(device, 96, 72);
+        // Occlusion queries need no optional GPU features, so this wiring check runs on every
+        // adapter including macOS CI's paravirtual Metal device (which lacks TIMESTAMP_QUERY).
+        let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("test pass wiring query set"),
+            ty: wgpu::QueryType::Occlusion,
+            count: TIMESTAMP_COUNT,
+        });
+        assert!(pass_timestamps(None, Some(0), Some(1)).is_none());
+        let wired = pass_timestamps(Some(&query_set), Some(2), Some(3))
+            .expect("Some query_set must wire pass timestamps");
+        assert_eq!(wired.beginning_of_pass_write_index, Some(2));
+        assert_eq!(wired.end_of_pass_write_index, Some(3));
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let timed_empty = renderer
+            .draw_timed(
+                device,
+                &mut encoder,
+                &target,
+                Output {
+                    scaler: Scaler::Bilinear,
+                    encoding: Encoding::Srgb8,
+                },
+                &query_set,
+            )
+            .unwrap();
+        assert!(
+            !timed_empty,
+            "draw_timed with no active frame must report no timestamps written"
+        );
+        queue.submit([encoder.finish()]);
+        let black = read_rgba8(device, queue, &target);
+        assert!(black.iter().all(|&p| p == [0, 0, 0, 255]));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn assert_draw_timed_gpu_queries(device: &wgpu::Device, queue: &wgpu::Queue) {
         const SENTINEL: u64 = 0x5A5A_5A5A_5A5A_5A5A;
 
         assert!(
@@ -1405,11 +1446,6 @@ mod tests {
             ty: wgpu::QueryType::Timestamp,
             count: TIMESTAMP_COUNT,
         });
-        assert!(pass_timestamps(None, Some(0), Some(1)).is_none());
-        let wired = pass_timestamps(Some(&query_set), Some(2), Some(3))
-            .expect("Some query_set must wire pass timestamps");
-        assert_eq!(wired.beginning_of_pass_write_index, Some(2));
-        assert_eq!(wired.end_of_pass_write_index, Some(3));
         let resolve = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("test timestamp resolve"),
             size: u64::from(TIMESTAMP_COUNT) * 8,
@@ -1424,28 +1460,6 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-
-        let mut empty_encoder =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let timed_empty = renderer
-            .draw_timed(
-                device,
-                &mut empty_encoder,
-                &target,
-                Output {
-                    scaler: Scaler::Bilinear,
-                    encoding: Encoding::Srgb8,
-                },
-                &query_set,
-            )
-            .unwrap();
-        assert!(
-            !timed_empty,
-            "draw_timed with no active frame must report no timestamps written"
-        );
-        queue.submit([empty_encoder.finish()]);
-        let black = read_rgba8(device, queue, &target);
-        assert!(black.iter().all(|&p| p == [0, 0, 0, 255]));
 
         let plate = make_zone_plate(64, 48);
         renderer.upload(device, queue, &plate.as_source()).unwrap();
@@ -1495,6 +1509,8 @@ mod tests {
         assert_letterbox_and_anamorphic(&mut renderer);
         assert_no_banding_on_ten_bit_ramp(&mut renderer);
         assert_target_pool_reuse(device, queue);
-        assert_draw_timed(device, queue);
+        assert_draw_timed_wiring(device, queue);
+        #[cfg(not(target_os = "macos"))]
+        assert_draw_timed_gpu_queries(device, queue);
     }
 }
