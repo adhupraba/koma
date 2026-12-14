@@ -112,8 +112,8 @@ These are the conventions other players follow; each has a test with the frame s
 Three GPU passes, recorded into one command encoder per shown frame. Every texture is created once and again only
 when the frame's size or format or the target's size changes; bind groups are rebuilt only then.
 
-1. **Convert** (fragment shader, source size, into `Rgba16Float`): samples the planes (`R8Unorm` or `R16Unorm` per
-   plane, chroma upsampled bilinearly at the stream's siting), applies the YUV-to-RGB matrix and range with the bit
+1. **Convert** (fragment shader, source size, into `Rgba16Float`): samples the planes (`R8Uint` or `R16Uint` per
+   plane, read with `textureLoad` and chroma upsampled bilinearly in the shader at the stream's siting), applies the YUV-to-RGB matrix and range with the bit
    depth's scale, linearises (BT.1886, sRGB, PQ to absolute cd/m², HLG with its OOTF for a 1000 cd/m² reference
    display), tone-maps HDR (below) and maps
    BT.2020 or P3 to BT.709 in linear light (3×3 matrix, then a soft clip of out-of-gamut values toward the luminance
@@ -130,9 +130,10 @@ when the frame's size or format or the target's size changes; bind groups are re
    and `em = pq(SDR peak) / pq(peak)`: below `ks`, `e` is unchanged; above it, with `t = (e − ks) / (1 − ks)` and
    `s = (1 − ks) / (em − ks)`, `e' = ks + (em − ks) · s·t / (1 + (s − 1)·t)`. It is monotonic, has slope 1 at the knee
    and takes the source peak to exactly 1.0; `e' · pq(peak)` goes back through the PQ EOTF, and every channel is scaled by the same
-   factor, so hue is kept. A source peak at or below the SDR peak is only scaled. Starting values **[Call]**: reference
-   white at 0.9 of SDR white, the knee at 0.75 (203 cd/m² then shows at 0.845 for a 1000 cd/m² source). The owner's
-   check (5.7) tunes both; the values used are recorded here.
+   factor, so hue is kept. A source peak at or below the SDR peak is only scaled. Values in 5a **[Call]**:
+   `REFERENCE_WHITE = 0.9`, `KNEE = 0.75` (203 cd/m² lands at 0.845 for a 1000 cd/m² source and 0.842 for 4000 cd/m²;
+   HLG uses the 1000 cd/m² curve matching `hlg_to_display`'s 1000 cd/m² OOTF). The owner's check (5.7) confirms or tunes
+   both.
 2. **Scale** (fragment shader, target size, into `Rgba16Float`): bilinear, or bicubic (Catmull-Rom, two separable
    passes through one more `Rgba16Float` texture) when the picture is enlarged or reduced; draws the letterbox rectangle
    from `layout` and clears the bars to black. Subtitles (step 6) and on-screen information are composited here in

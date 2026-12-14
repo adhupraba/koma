@@ -311,7 +311,7 @@ pub enum Action { Send(Command), Close }
 **Files:** Modify `docs/testing/performance.md`, `docs/progress.md`, `docs/roadmap.md` (step 5 status), the spec (values used), the
 READMEs of every crate touched, `docs/verify-register.md` (V-67 note, V-69 stays), `docs/glossary.md` (tone mapping, letterbox,
 chroma siting if missing).
-- [ ] Measure the 4K sample in the viewer on both GPUs: GPU time of the three passes and UI-thread time per frame, p50/p99; record them
+- [x] Measure the 4K sample in the viewer on both GPUs: GPU time of the three passes and UI-thread time per frame, p50/p99; record them
   against the budgets (GPU ≤ 3 ms p99 on the AMD 780M; UI thread ≤ 2 ms p99).
 - [ ] Ask the owner (notify-send) to judge the 4K sample, an SDR film of their own and `hdr10-meta.mkv` on both displays; record the
   verdict and any change to `REFERENCE_WHITE` or `KNEE` in the spec and `tonemap.rs`.

@@ -64,3 +64,6 @@
 | EDR | macOS Extended Dynamic Range (HDR headroom on Apple displays) |
 | RPU | Dolby Vision per-frame metadata used for reshaping/tone mapping |
 | VRR | Variable refresh rate (display refreshes when a frame is ready) |
+| Tone mapping | Compressing high-dynamic-range light above the knee into SDR display range while keeping reference white and hue (`koma-render::tonemap`) |
+| Letterbox | Fitting a picture into a target rectangle at its display aspect ratio with black bars on the top/bottom or left/right (`koma-render::layout`) |
+| Chroma siting | Where subsampled chroma samples sit relative to the luma samples they cover (`koma_core::ChromaLocation`, `koma_render::colour::Siting`) |

@@ -70,4 +70,15 @@ Synthetic 3840 × 2160 10-bit 4:2:0 HDR10 PQ frame (~24.9 MB) rendered into a 25
 | RTX 4060, 6-slot `Staging` | Bicubic | 2.28 / 5.11 ms (video thread) | **0.13 / 0.49 ms** | — | — | — | 0.88 / 0.92 ms |
 | RTX 4060, 6-slot `Staging` | Bilinear | 2.27 / 3.74 ms (video thread) | **0.12 / 0.52 ms** | — | — | — | 0.78 / 0.83 ms |
 
-Because direct `upload` exceeded 1 ms at p99 on the AMD 780M (4.26 ms) and pushed UI-thread work past its 2 ms budget, `koma-render` provides `Staging` + `Renderer::upload_staged` to run the 25 MB copy on the video thread. Staged UI-thread work lands well under the 2 ms budget on both GPUs (0.66 ms p99 AMD, 0.49 ms p99 NVIDIA). On the AMD 780M, the three GPU passes sum to 4.43 ms p50 / 5.07 ms p99 for direct 4K Bicubic (4.51 / 5.19 ms staged), above the 3 ms p99 GPU budget in [step 5 design §5.7](../superpowers/specs/2026-12-13-koma-render-step5-design.md#57-testing) (well under the 6.06 ms 165 Hz frame period and 16.6 ms 60 fps video period); Task 15 measures the full viewer on the real 4K sample.
+Because direct `upload` exceeded 1 ms at p99 on the AMD 780M (4.26 ms) and pushed UI-thread work past its 2 ms budget, `koma-render` provides `Staging` + `Renderer::upload_staged` to run the 25 MB copy on the video thread. Staged UI-thread work lands well under the 2 ms budget on both GPUs (0.66 ms p99 AMD, 0.49 ms p99 NVIDIA). On the AMD 780M, the three GPU passes sum to 4.43 ms p50 / 5.07 ms p99 for direct 4K Bicubic (4.51 / 5.19 ms staged), above the 3 ms p99 GPU budget in [step 5 design §5.7](../superpowers/specs/2026-12-13-koma-render-step5-design.md#57-testing) (well under the 6.06 ms 165 Hz frame period and 16.6 ms 60 fps video period).
+
+### Viewer 4K playback on both GPUs (2026-12-14)
+`cargo run --release -p koma-viewer -- <4K sample> --measure 8` on the Linux development laptop (AMD Radeon 780M with `DRI_PRIME=0`, NVIDIA GeForce RTX 4060 Laptop GPU with `DRI_PRIME=1`; mains power). The public 4K HEVC 10-bit 29.97 fps 120 Mb/s sample rendered into an 80 % work-area window (`2048 × 1152` physical pixels, `Scaler::Bicubic`, redrawing only on fresh video frames or resize; first 10 frames dropped as warm-up).
+
+| GPU | UI frames (8 s) | UI thread (p50 / p99) | GPU convert (p50 / p99) | GPU scale (p50 / p99) | GPU output (p50 / p99) | GPU sum (p50 / p99) |
+|---|---|---|---|---|---|---|
+| AMD 780M (`DRI_PRIME=0`) | 1623 | 0.01 / 3.29 ms | 2.76 / 3.08 ms | 2.26 / 2.52 ms | 0.19 / 0.22 ms | 5.22 / 5.71 ms |
+| RTX 4060 (`DRI_PRIME=1`) | 1807 | 0.01 / 2.95 ms | 0.36 / 0.39 ms | 1.16 / 1.69 ms | 0.02 / 0.06 ms | 1.55 / 2.07 ms |
+
+- **UI thread budget (≤ 2 ms p99):** p50 is 8–12 µs when skipping redundant draws on unchanged frames; p99 (3.29 ms AMD, 2.95 ms NVIDIA) misses the 2 ms budget because `koma-viewer` uploads borrowed 25 MB software frames directly on the UI thread via `Renderer::upload` (`Player::frame_at` lends `&VideoFrame`). Staged upload (`Staging` + `upload_staged` above) already fits at 0.66 ms p99 AMD / 0.49 ms p99 NVIDIA, and step 5b replaces the software copy with zero-copy hardware surfaces (`GpuFrame`).
+- **GPU budget (≤ 3 ms p99 `[Call]`):** RTX 4060 meets it at 2.07 ms p99; AMD 780M lands at 5.71 ms p99 on 4K Bicubic (within the 6.06 ms 165 Hz display period and 33.4 ms video frame period).
