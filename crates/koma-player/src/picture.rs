@@ -55,21 +55,16 @@ mod tests {
             .sample_aspect_ratio
             .map_or((0, 1), |r| (r.num, r.den));
         file.set_active_streams(&[0]);
-        let mut decoder = VideoDecoder::open(&file, 0, None).unwrap();
+        let mut decoder = VideoDecoder::open(&file, 0, std::num::NonZeroU32::new(1)).unwrap();
         let mut packet = Packet::new().unwrap();
         let mut frame = VideoFrame::new().unwrap();
-        while file.read_packet(&mut packet).unwrap() {
+        loop {
+            assert!(file.read_packet(&mut packet).unwrap());
             decoder.send_packet(&packet).unwrap();
             if decoder.receive_frame(&mut frame).unwrap() == ReceiveOutcome::Frame {
                 return (frame, sar);
             }
         }
-        decoder.send_end_of_stream().unwrap();
-        assert_eq!(
-            decoder.receive_frame(&mut frame).unwrap(),
-            ReceiveOutcome::Frame
-        );
-        (frame, sar)
     }
 
     #[test]
