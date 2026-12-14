@@ -1,0 +1,46 @@
+[package]
+name = "koma-viewer"
+description = "Development video viewer window for step 5a (ADR-0046; removed in step 11)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+koma-audio = { path = "../koma-audio" }
+koma-core = { path = "../koma-core" }
+koma-ffmpeg = { path = "../koma-ffmpeg" }
+koma-player = { path = "../koma-player" }
+koma-render = { path = "../koma-render" }
+koma-sources = { path = "../koma-sources" }
+slint = { version = "~1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-skia",
+    "unstable-wgpu-30",
+    "unstable-winit-030",
+] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "ansi"] }
+wgpu = { version = "=30.0.2", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "dx12",
+    "metal",
+    "vulkan",
+    "wgsl",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Load libfontconfig.so.1 at run time when its pkg-config file is absent (spike S1/S2).
+fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+
+[build-dependencies]
+slint-build = "~1.19.1"

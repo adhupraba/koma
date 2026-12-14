@@ -1,0 +1,31 @@
+export component ViewerWindow inherits Window {
+    in property <string> window-title;
+    in property <image> video-image;
+    callback key-down(string, bool);
+    callback key-up(string);
+
+    title: root.window-title;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            root.key-down(event.text, event.repeat);
+            accept
+        }
+
+        key-released(event) => {
+            root.key-up(event.text);
+            accept
+        }
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.video-image;
+            image-fit: fill;
+        }
+    }
+}

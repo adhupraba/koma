@@ -1,0 +1,672 @@
+//! Pure viewer view-model: key handling, player event tracking, initial window sizing, and display timing.
+#![forbid(unsafe_code)]
+
+use std::mem::{Discriminant, discriminant};
+use std::time::{Duration, Instant};
+
+use koma_core::{Command, MediaTime, PlayerEvent, PlayerState};
+use koma_render::frame::RenderError;
+use koma_render::layout::{Rect, letterbox};
+
+/// Seek step per Left/Right press or repeat (10 seconds).
+const SEEK_STEP_NANOS: i64 = 10_000_000_000;
+
+/// Fallback monitor refresh rate in millihertz (60 Hz) when winit reports none.
+const DEFAULT_REFRESH_MHZ: u32 = 60_000;
+
+/// Fallback initial window dimensions when both film size and monitor work area are unknown.
+const FALLBACK_WINDOW_SIZE: (u32, u32) = (1280, 720);
+
+/// Keyboard input recognised by the development viewer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// Space bar: toggle play/pause.
+    Space,
+    /// Left arrow: seek backward by 10 s.
+    Left,
+    /// Right arrow: seek forward by 10 s.
+    Right,
+    /// Escape: stop playback and close the window.
+    Escape,
+    /// Any other key (ignored).
+    Other,
+}
+
+/// Side effect requested by [`Viewer`] for the window host to carry out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Forward a command to [`koma_player::Player`].
+    Send(Command),
+    /// Close the viewer window.
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrubState {
+    None,
+    Holding(MediaTime),
+    AwaitingPicture {
+        target: MediaTime,
+        saw_seeking: bool,
+    },
+}
+
+/// Pure decision state for the development viewer window.
+pub struct Viewer {
+    state: PlayerState,
+    position: MediaTime,
+    duration: Option<MediaTime>,
+    scrub: ScrubState,
+    last_error: Option<Discriminant<RenderError>>,
+}
+
+impl Default for Viewer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Viewer {
+    /// Creates a new idle viewer state.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            state: PlayerState::Idle,
+            position: MediaTime::ZERO,
+            duration: None,
+            scrub: ScrubState::None,
+            last_error: None,
+        }
+    }
+
+    /// Records the open film's duration for clamping seek targets.
+    pub fn set_duration(&mut self, duration: Option<MediaTime>) {
+        self.duration = duration;
+    }
+
+    /// Handles a key press (or auto-repeat) and returns up to two actions.
+    pub fn key_down(&mut self, key: Key, repeat: bool) -> Vec<Action> {
+        match key {
+            Key::Space if !repeat => {
+                let command = if is_active_state(self.state) {
+                    Command::Pause
+                } else {
+                    Command::Play
+                };
+                vec![Action::Send(command)]
+            }
+            Key::Left | Key::Right => {
+                let base = match self.scrub {
+                    ScrubState::Holding(target) | ScrubState::AwaitingPicture { target, .. } => {
+                        target
+                    }
+                    ScrubState::None => self.position,
+                };
+                let delta = if key == Key::Right {
+                    SEEK_STEP_NANOS
+                } else {
+                    -SEEK_STEP_NANOS
+                };
+                let target = clamp_target(base.as_nanos().saturating_add(delta), self.duration);
+                self.scrub = ScrubState::Holding(target);
+                vec![Action::Send(Command::Scrub(target))]
+            }
+            Key::Escape if !repeat => vec![Action::Send(Command::Stop), Action::Close],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Handles a key release and returns any resulting actions.
+    pub fn key_up(&mut self, key: Key) -> Vec<Action> {
+        match (key, self.scrub) {
+            (Key::Left | Key::Right, ScrubState::Holding(target)) => {
+                self.scrub = ScrubState::AwaitingPicture {
+                    target,
+                    saw_seeking: false,
+                };
+                vec![Action::Send(Command::Seek(target))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Updates state from a [`PlayerEvent`].
+    pub fn on_event(&mut self, event: &PlayerEvent) {
+        match event {
+            PlayerEvent::State(state) => {
+                self.state = *state;
+                match (state, self.scrub) {
+                    (
+                        PlayerState::Idle
+                        | PlayerState::Opening
+                        | PlayerState::Ended
+                        | PlayerState::Error(_),
+                        _,
+                    ) => {
+                        self.scrub = ScrubState::None;
+                    }
+                    (PlayerState::Seeking, ScrubState::AwaitingPicture { target, .. }) => {
+                        self.scrub = ScrubState::AwaitingPicture {
+                            target,
+                            saw_seeking: true,
+                        };
+                    }
+                    (
+                        PlayerState::Playing | PlayerState::Paused,
+                        ScrubState::AwaitingPicture {
+                            target,
+                            saw_seeking: true,
+                        },
+                    ) => {
+                        self.position = target;
+                        self.scrub = ScrubState::None;
+                    }
+                    _ => {}
+                }
+            }
+            PlayerEvent::Position(pos) => {
+                self.position = *pos;
+            }
+            PlayerEvent::Picture => {
+                if let ScrubState::AwaitingPicture { target, .. } = self.scrub {
+                    self.position = target;
+                    self.scrub = ScrubState::None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the window should request another redraw after presenting a frame.
+    #[must_use]
+    pub fn should_redraw(&self, busy: bool) -> bool {
+        busy || is_active_state(self.state)
+    }
+
+    /// Returns `true` the first time an error of this kind occurs since the last successful frame.
+    pub fn should_log_error(&mut self, error: RenderError) -> bool {
+        let kind = discriminant(&error);
+        if self.last_error == Some(kind) {
+            return false;
+        }
+        self.last_error = Some(kind);
+        true
+    }
+
+    /// Clears the remembered render error after a frame uploads and draws cleanly.
+    pub fn clear_render_error(&mut self) {
+        self.last_error = None;
+    }
+
+    /// Computes the initial window size: the film's display size, scaled down if needed to fit within 80 % of
+    /// `work_area` while keeping the film's display aspect ratio.
+    #[must_use]
+    pub fn first_size(
+        film: (u32, u32),
+        sample_aspect: (u32, u32),
+        work_area: (u32, u32),
+    ) -> (u32, u32) {
+        let max_w = four_fifths(work_area.0);
+        let max_h = four_fifths(work_area.1);
+        if film.0 == 0 || film.1 == 0 {
+            return if max_w > 0 && max_h > 0 {
+                (max_w, max_h)
+            } else {
+                FALLBACK_WINDOW_SIZE
+            };
+        }
+        let (sar_n, sar_d) = if sample_aspect.0 == 0 || sample_aspect.1 == 0 {
+            (1, 1)
+        } else {
+            sample_aspect
+        };
+        let (disp_w, disp_h) = if sar_n >= sar_d {
+            (round_mul_div(film.0, sar_n, sar_d), film.1)
+        } else {
+            (film.0, round_mul_div(film.1, sar_d, sar_n))
+        };
+        if max_w == 0 || max_h == 0 || (disp_w <= max_w && disp_h <= max_h) {
+            return (disp_w, disp_h);
+        }
+        let rect = letterbox((disp_w, disp_h), (1, 1), (max_w, max_h)).unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: max_w,
+            height: max_h,
+        });
+        (rect.width, rect.height)
+    }
+
+    /// Estimates the presentation instant of the next frame: `now` plus one monitor refresh period (defaulting to
+    /// 60 Hz when `refresh_millihertz` is `None` or zero).
+    #[must_use]
+    pub fn display_time(now: Instant, refresh_millihertz: Option<u32>) -> Instant {
+        let mhz = refresh_millihertz
+            .filter(|&rate| rate > 0)
+            .unwrap_or(DEFAULT_REFRESH_MHZ);
+        now + Duration::from_nanos(1_000_000_000_000_u64 / u64::from(mhz))
+    }
+}
+
+fn is_active_state(state: PlayerState) -> bool {
+    matches!(
+        state,
+        PlayerState::Playing | PlayerState::Opening | PlayerState::Buffering | PlayerState::Seeking
+    )
+}
+
+fn clamp_target(raw_nanos: i64, duration: Option<MediaTime>) -> MediaTime {
+    let non_negative = raw_nanos.max(0);
+    let clamped = match duration {
+        Some(limit) => non_negative.min(limit.as_nanos().max(0)),
+        None => non_negative,
+    };
+    MediaTime::from_nanos(clamped)
+}
+
+fn four_fifths(value: u32) -> u32 {
+    // 4/5 of any u32 is strictly less than or equal to u32::MAX.
+    #[allow(clippy::cast_possible_truncation)]
+    let scaled = ((u64::from(value) * 4) / 5) as u32;
+    scaled
+}
+
+fn round_mul_div(value: u32, num: u32, den: u32) -> u32 {
+    let scaled = (u128::from(value) * u128::from(num) + u128::from(den) / 2) / u128::from(den);
+    u32::try_from(scaled).unwrap_or(u32::MAX).max(1)
+}
+
+/// Number of initial warm-up samples to discard when summarising `--measure` runs.
+#[must_use]
+pub fn warmup_skip(sample_count: usize) -> usize {
+    if sample_count > 20 { 10 } else { 0 }
+}
+
+/// Computes percentile `p` in `[0.0, 1.0]` over `samples[skip..]`, returning `0.0` when empty.
+#[must_use]
+pub fn tail_percentile(samples: &mut [f64], skip: usize, p: f64) -> f64 {
+    let start = skip.min(samples.len());
+    let slice = &mut samples[start..];
+    if slice.is_empty() {
+        return 0.0;
+    }
+    slice.sort_by(f64::total_cmp);
+    let last = slice.len() - 1;
+    // Sample count and clamped p in [0.0, 1.0] fit cleanly in f64 and usize.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    let idx = ((last as f64) * p.clamp(0.0, 1.0)).round() as usize;
+    slice[idx.min(last)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koma_core::PlaybackError;
+
+    fn secs(s: i64) -> MediaTime {
+        MediaTime::from_millis(s * 1_000).unwrap()
+    }
+
+    #[test]
+    fn space_toggles_play_and_pause_ignoring_repeats() {
+        let mut viewer = Viewer::default();
+        assert_eq!(
+            viewer.key_down(Key::Space, false),
+            vec![Action::Send(Command::Play)]
+        );
+        assert!(viewer.key_down(Key::Space, true).is_empty());
+        assert!(viewer.key_up(Key::Space).is_empty());
+
+        for active in [
+            PlayerState::Playing,
+            PlayerState::Opening,
+            PlayerState::Buffering,
+            PlayerState::Seeking,
+        ] {
+            viewer.on_event(&PlayerEvent::State(active));
+            assert_eq!(
+                viewer.key_down(Key::Space, false),
+                vec![Action::Send(Command::Pause)]
+            );
+            assert!(viewer.key_down(Key::Space, true).is_empty());
+        }
+
+        for inactive in [
+            PlayerState::Paused,
+            PlayerState::Idle,
+            PlayerState::Ended,
+            PlayerState::Error(PlaybackError::Failed),
+        ] {
+            viewer.on_event(&PlayerEvent::State(inactive));
+            assert_eq!(
+                viewer.key_down(Key::Space, false),
+                vec![Action::Send(Command::Play)]
+            );
+        }
+    }
+
+    #[test]
+    fn right_and_left_scrub_on_repeat_and_seek_on_release_clamped_to_bounds() {
+        let mut viewer = Viewer::new();
+        viewer.set_duration(Some(secs(25)));
+        viewer.on_event(&PlayerEvent::Position(secs(10)));
+
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(20)))]
+        );
+        assert_eq!(
+            viewer.key_down(Key::Right, true),
+            vec![Action::Send(Command::Scrub(secs(25)))]
+        );
+        assert_eq!(
+            viewer.key_down(Key::Right, true),
+            vec![Action::Send(Command::Scrub(secs(25)))]
+        );
+        // Stale position update while holding key must not rewind target.
+        viewer.on_event(&PlayerEvent::Position(secs(10)));
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(25)))]
+        );
+        // Second release without a press sends nothing.
+        assert!(viewer.key_up(Key::Right).is_empty());
+
+        // Seeking left clamps at 0.
+        viewer.on_event(&PlayerEvent::Picture);
+        viewer.on_event(&PlayerEvent::Position(secs(8)));
+        assert_eq!(
+            viewer.key_down(Key::Left, false),
+            vec![Action::Send(Command::Scrub(MediaTime::ZERO))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Left),
+            vec![Action::Send(Command::Seek(MediaTime::ZERO))]
+        );
+    }
+
+    #[test]
+    fn repeated_taps_accumulate_from_last_target_not_stale_position() {
+        let mut viewer = Viewer::new();
+        viewer.set_duration(Some(secs(120)));
+        viewer.on_event(&PlayerEvent::Position(secs(30)));
+
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(40)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(40)))]
+        );
+        // Stale position arrives before the seek's Picture event.
+        viewer.on_event(&PlayerEvent::Position(secs(30)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(50)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(50)))]
+        );
+
+        // Once Picture arrives, position adopts the seek target even before a new Position event.
+        viewer.on_event(&PlayerEvent::Picture);
+        assert_eq!(
+            viewer.key_down(Key::Left, false),
+            vec![Action::Send(Command::Scrub(secs(40)))]
+        );
+        // Picture while still holding does not clear Holding state.
+        viewer.on_event(&PlayerEvent::Picture);
+        assert_eq!(
+            viewer.key_up(Key::Left),
+            vec![Action::Send(Command::Seek(secs(40)))]
+        );
+        // Opening or Idle resets pending scrub state.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Opening));
+        assert!(viewer.key_up(Key::Left).is_empty());
+        viewer.on_event(&PlayerEvent::Position(secs(15)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(25)))]
+        );
+        viewer.on_event(&PlayerEvent::State(PlayerState::Idle));
+        assert!(viewer.key_up(Key::Right).is_empty());
+
+        // Without a known duration, right seeks forward without upper clamp.
+        viewer.set_duration(None);
+        viewer.on_event(&PlayerEvent::Position(secs(10)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(20)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(20)))]
+        );
+    }
+
+    #[test]
+    fn escape_stops_and_closes_and_other_keys_do_nothing() {
+        let mut viewer = Viewer::new();
+        assert_eq!(
+            viewer.key_down(Key::Escape, false),
+            vec![Action::Send(Command::Stop), Action::Close]
+        );
+        assert!(viewer.key_down(Key::Escape, true).is_empty());
+        assert!(viewer.key_up(Key::Escape).is_empty());
+        assert!(viewer.key_down(Key::Other, false).is_empty());
+        assert!(viewer.key_up(Key::Other).is_empty());
+        viewer.on_event(&PlayerEvent::SoundOutput { available: true });
+    }
+
+    #[test]
+    fn first_size_fits_display_aspect_within_eighty_percent_of_work_area() {
+        assert_eq!(
+            Viewer::first_size((3840, 2160), (1, 1), (2560, 1600)),
+            (2048, 1152)
+        );
+        assert_eq!(
+            Viewer::first_size((720, 576), (64, 45), (2560, 1600)),
+            (1024, 576)
+        );
+        assert_eq!(
+            Viewer::first_size((720, 576), (0, 1), (2560, 1600)),
+            (720, 576)
+        );
+        assert_eq!(
+            Viewer::first_size((720, 576), (1, 0), (2560, 1600)),
+            (720, 576)
+        );
+        assert_eq!(
+            Viewer::first_size((720, 480), (8, 9), (2560, 1600)),
+            (720, 540)
+        );
+        // Odd rounding: 100 * 3 / 2 = 150, 101 * 3 / 2 = 151.5 -> rounds half-up to 152.
+        assert_eq!(
+            Viewer::first_size((101, 100), (3, 2), (2560, 1600)),
+            (152, 100)
+        );
+        assert_eq!(
+            Viewer::first_size((1080, 1920), (1, 1), (2560, 1600)),
+            (720, 1280)
+        );
+        assert_eq!(
+            Viewer::first_size((0, 100), (1, 1), (2560, 1600)),
+            (2048, 1280)
+        );
+        assert_eq!(
+            Viewer::first_size((100, 0), (1, 1), (2560, 1600)),
+            (2048, 1280)
+        );
+        assert_eq!(Viewer::first_size((640, 360), (1, 1), (0, 100)), (640, 360));
+        assert_eq!(Viewer::first_size((640, 360), (1, 1), (100, 0)), (640, 360));
+        assert_eq!(Viewer::first_size((0, 0), (1, 1), (0, 100)), (1280, 720));
+        assert_eq!(Viewer::first_size((0, 0), (1, 1), (100, 0)), (1280, 720));
+        assert_eq!(
+            Viewer::first_size((2048, 1280), (1, 1), (2560, 1600)),
+            (2048, 1280)
+        );
+        assert_eq!(
+            Viewer::first_size((2049, 1280), (1, 1), (2560, 1600)),
+            (2048, 1279)
+        );
+        assert_eq!(
+            Viewer::first_size((2048, 1281), (1, 1), (2560, 1600)),
+            (2046, 1280)
+        );
+    }
+
+    #[test]
+    fn display_time_adds_one_refresh_period_or_sixty_hz_default() {
+        let now = Instant::now();
+        let at_165 = Viewer::display_time(now, Some(165_000));
+        let delta_165 = at_165.duration_since(now);
+        assert_eq!(delta_165, Duration::from_nanos(6_060_606));
+
+        let at_default = Viewer::display_time(now, None);
+        assert_eq!(
+            at_default.duration_since(now),
+            Duration::from_nanos(16_666_666)
+        );
+        assert_eq!(
+            Viewer::display_time(now, Some(0)).duration_since(now),
+            Duration::from_nanos(16_666_666)
+        );
+    }
+
+    #[test]
+    fn redraw_and_error_dedup_follow_playback_state() {
+        let mut viewer = Viewer::new();
+        assert!(!viewer.should_redraw(false));
+        assert!(viewer.should_redraw(true));
+
+        for active in [
+            PlayerState::Playing,
+            PlayerState::Opening,
+            PlayerState::Buffering,
+            PlayerState::Seeking,
+        ] {
+            viewer.on_event(&PlayerEvent::State(active));
+            assert!(viewer.should_redraw(false));
+        }
+        for inactive in [
+            PlayerState::Paused,
+            PlayerState::Idle,
+            PlayerState::Ended,
+            PlayerState::Error(PlaybackError::Failed),
+        ] {
+            viewer.on_event(&PlayerEvent::State(inactive));
+            assert!(!viewer.should_redraw(false));
+            assert!(viewer.should_redraw(true));
+        }
+
+        assert!(viewer.should_log_error(RenderError::UnsupportedFormat));
+        assert!(!viewer.should_log_error(RenderError::UnsupportedFormat));
+        assert!(viewer.should_log_error(RenderError::PlaneMismatch { plane: 0 }));
+        assert!(!viewer.should_log_error(RenderError::PlaneMismatch { plane: 1 }));
+        viewer.clear_render_error();
+        assert!(viewer.should_log_error(RenderError::PlaneMismatch { plane: 0 }));
+    }
+
+    #[test]
+    fn awaiting_picture_clears_on_audio_only_seek_end_and_error() {
+        let mut viewer = Viewer::new();
+        viewer.set_duration(Some(secs(120)));
+        viewer.on_event(&PlayerEvent::Position(secs(10)));
+
+        // Stale Playing before Seeking does not clear pending target.
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(20)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(20)))]
+        );
+        viewer.on_event(&PlayerEvent::State(PlayerState::Playing));
+        viewer.on_event(&PlayerEvent::Position(secs(11)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(30)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(30)))]
+        );
+
+        // Audio-only seek settles on Seeking -> Playing without Picture.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Seeking));
+        viewer.on_event(&PlayerEvent::State(PlayerState::Playing));
+        viewer.on_event(&PlayerEvent::Position(secs(55)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(65)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(65)))]
+        );
+
+        // Audio-only paused seek settles on Seeking -> Paused and preserves target.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Seeking));
+        viewer.on_event(&PlayerEvent::State(PlayerState::Paused));
+        assert_eq!(
+            viewer.key_down(Key::Left, false),
+            vec![Action::Send(Command::Scrub(secs(55)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Left),
+            vec![Action::Send(Command::Seek(secs(55)))]
+        );
+
+        // Seeking into Ended clears pending scrub state.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Ended));
+        viewer.on_event(&PlayerEvent::Position(MediaTime::ZERO));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(10)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(10)))]
+        );
+
+        // Seeking into Error clears pending scrub state.
+        viewer.on_event(&PlayerEvent::State(PlayerState::Error(
+            PlaybackError::Failed,
+        )));
+        viewer.on_event(&PlayerEvent::Position(secs(5)));
+        assert_eq!(
+            viewer.key_down(Key::Right, false),
+            vec![Action::Send(Command::Scrub(secs(15)))]
+        );
+        assert_eq!(
+            viewer.key_up(Key::Right),
+            vec![Action::Send(Command::Seek(secs(15)))]
+        );
+    }
+
+    #[test]
+    fn warmup_skip_and_tail_percentile_handle_bounds_and_sorting() {
+        assert_eq!(warmup_skip(0), 0);
+        assert_eq!(warmup_skip(20), 0);
+        assert_eq!(warmup_skip(21), 10);
+
+        assert!((tail_percentile(&mut [], 0, 0.50) - 0.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut [5.0, 1.0], 2, 0.50) - 0.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut [5.0, 1.0], 5, 0.50) - 0.0).abs() < f64::EPSILON);
+
+        let mut samples = [99.0, 88.0, 4.0, 1.0, 3.0, 2.0, 5.0];
+        assert!((tail_percentile(&mut samples, 2, -0.5) - 1.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 0.0) - 1.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 0.50) - 3.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 0.75) - 4.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 1.0) - 5.0).abs() < f64::EPSILON);
+        assert!((tail_percentile(&mut samples, 2, 1.5) - 5.0).abs() < f64::EPSILON);
+    }
+}

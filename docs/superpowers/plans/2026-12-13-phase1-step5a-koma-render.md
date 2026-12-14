@@ -268,9 +268,9 @@ frame, 600 frames, p50/p99); modify `crates/koma-render/README.md`, `docs/testin
 **Produces:** `pub fn source_frame(frame: &VideoFrame, sample_aspect: (u32, u32)) -> SourceFrame<'_>` (missing planes become empty
 slices, so `check` reports them); `Playable` or the video track gives the sample aspect ratio (add it to the track's media information if
 `koma-ffmpeg` does not yet expose it: `sample_aspect_ratio` of the stream, 0:1 when unknown).
-- [ ] Tests on `h264-aac.mp4`, `hevc10-features.mkv` and `hdr10-meta.mkv`: format, size, plane lengths, colour (BT.2020/PQ) and HDR
+- [x] Tests on `h264-aac.mp4`, `hevc10-features.mkv` and `hdr10-meta.mkv`: format, size, plane lengths, colour (BT.2020/PQ) and HDR
   metadata come through; the result passes `check`.
-- [ ] Implement, gate, commit `feat(player): describe pictures for the renderer`.
+- [x] Implement, gate, commit `feat(player): describe pictures for the renderer`.
 
 ### Task 14: `koma-viewer`
 **Files:** Create `crates/koma-viewer/{Cargo.toml, build.rs, README.md, ui/viewer.slint, src/main.rs, src/viewer.rs, src/gpu.rs,
@@ -290,28 +290,28 @@ impl Viewer {
 }
 pub enum Action { Send(Command), Close }
 ```
-- [ ] Tests: Space toggles `Pause`/`Play` from the last state; Right sends `Scrub(position + 10 s)` while the key repeats and
+- [x] Tests: Space toggles `Pause`/`Play` from the last state; Right sends `Scrub(position + 10 s)` while the key repeats and
   `Seek(last target)` on release, clamped to 0 and the duration; repeated presses accumulate from the last target, not the stale position;
   Escape → `Close`; `first_size` of 3840 × 2160 into 2560 × 1600 work area → 2048 × 1152, of 720 × 576 at 64:45 → 1024 × 576 (fits);
   `display_time` at 165 000 mHz adds 6.06 ms.
-- [ ] `gpu.rs`: instance, default adapter for the window's surface, device with default limits, `WGPUConfiguration::Manual` (humble).
+- [x] `gpu.rs`: instance, default adapter for the window's surface, device with default limits, `WGPUConfiguration::Manual` (humble).
   `window.rs` (humble): loads `viewer.slint`, sets the title to the file name, maps Slint key events to `Key`, and in the
   before-rendering notifier calls `frame_at(Viewer::display_time(..))`, `source_frame`, `upload` when `fresh`, `draw` into the video
   texture (recreated at the window's physical size, `Rgba8Unorm`, given to the `Image` once per texture), submits, and requests another
   redraw while playing. A `RenderError` is logged once per kind with `tracing`.
-- [ ] Slint arrives with this task: `deny.toml` gets the Royalty-free 2.0 exception for `slint` and the `i-slint-*` crates it pulls in
+- [x] Slint arrives with this task: `deny.toml` gets the Royalty-free 2.0 exception for `slint` and the `i-slint-*` crates it pulls in
   (named one by one, never a GPL-3.0 allowance). On Linux, if the build finds fontconfig's library but not its `pkg-config` file (the case
   spike S1/S2 met), load it at run time with `fontique`'s `fontconfig-dlopen` feature as the spike did; CI installs what Slint's Linux
   build documents if a step fails without it.
-- [ ] `main.rs`: `koma-viewer <file>`; opens the player as `koma-player/examples/play.rs` does; exit 2 without a file.
-- [ ] Run it by hand on `hdr10-meta.mkv` and `h264-aac.mp4`: picture, sound, keys, resize, minimise and restore. Gate, commit
+- [x] `main.rs`: `koma-viewer <file>`; opens the player as `koma-player/examples/play.rs` does; exit 2 without a file.
+- [x] Run it by hand on `hdr10-meta.mkv` and `h264-aac.mp4`: picture, sound, keys, resize, minimise and restore. Gate, commit
   `feat(viewer): play films in a bare window`.
 
 ### Task 15: measure, owner's check, docs
 **Files:** Modify `docs/testing/performance.md`, `docs/progress.md`, `docs/roadmap.md` (step 5 status), the spec (values used), the
 READMEs of every crate touched, `docs/verify-register.md` (V-67 note, V-69 stays), `docs/glossary.md` (tone mapping, letterbox,
 chroma siting if missing).
-- [ ] Measure the 4K sample in the viewer on both GPUs: GPU time of the three passes and UI-thread time per frame, p50/p99; record them
+- [x] Measure the 4K sample in the viewer on both GPUs: GPU time of the three passes and UI-thread time per frame, p50/p99; record them
   against the budgets (GPU ≤ 3 ms p99 on the AMD 780M; UI thread ≤ 2 ms p99).
 - [ ] Ask the owner (notify-send) to judge the 4K sample, an SDR film of their own and `hdr10-meta.mkv` on both displays; record the
   verdict and any change to `REFERENCE_WHITE` or `KNEE` in the spec and `tonemap.rs`.
