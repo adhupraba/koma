@@ -9,10 +9,12 @@ pub const PINS_PATH: &str = "xtask/ffmpeg.toml";
 /// A pinned source archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Archive {
-    /// Where to download it (https, `.tar.xz`).
+    /// Where to download it (https, `.tar.xz` or `.tar.gz`).
     pub url: String,
     /// The expected SHA-256, 64 lowercase hex digits.
     pub sha256: String,
+    /// Optional unpacked top-level directory name when it differs from the archive stem.
+    pub folder: Option<String>,
 }
 
 impl Archive {
@@ -24,11 +26,26 @@ impl Archive {
             .map_or(self.url.as_str(), |(_, name)| name)
     }
 
-    /// The file name without `.tar.xz`: the folder the archive unpacks to.
+    /// The folder the archive unpacks to: `folder` when specified, else the file name without `.tar.xz` or `.tar.gz`.
     #[must_use]
     pub fn folder(&self) -> &str {
+        if let Some(folder) = &self.folder {
+            return folder.as_str();
+        }
         let name = self.file_name();
-        name.strip_suffix(".tar.xz").unwrap_or(name)
+        name.strip_suffix(".tar.xz")
+            .or_else(|| name.strip_suffix(".tar.gz"))
+            .unwrap_or(name)
+    }
+
+    /// The `tar` extract flag matching this archive's compression (`-xzf` for `.tar.gz`, `-xJf` for `.tar.xz`).
+    #[must_use]
+    pub fn tar_extract_flag(&self) -> &'static str {
+        if self.url.ends_with(".tar.gz") {
+            "-xzf"
+        } else {
+            "-xJf"
+        }
     }
 }
 
@@ -43,6 +60,8 @@ pub struct Pins {
     pub dav1d: Archive,
     /// zlib (built on Windows only).
     pub zlib: Archive,
+    /// Khronos Vulkan API headers (installed on Linux only for Vulkan Video 1.4).
+    pub vulkan_headers: Archive,
     /// Configure options for every OS.
     pub configure: Vec<String>,
     /// Extra configure options on Linux.
@@ -78,7 +97,8 @@ pub fn stamp(pins_text: &str) -> String {
 ///
 /// # Errors
 /// Fails when the text is not TOML, a key is missing or of the wrong type (the error names the dotted key), a
-/// hash is not 64 lowercase hex digits, or a URL is not `https://` ending in `.tar.xz`.
+/// hash is not 64 lowercase hex digits, an optional `folder` is empty or not a string, or a URL is not `https://`
+/// ending in `.tar.xz` or `.tar.gz`.
 pub fn parse_pins(text: &str) -> anyhow::Result<Pins> {
     let table: toml::Table = text
         .parse()
@@ -93,6 +113,7 @@ pub fn parse_pins(text: &str) -> anyhow::Result<Pins> {
         ffmpeg: archive(&table, "ffmpeg")?,
         dav1d: archive(&table, "dav1d")?,
         zlib: archive(&table, "zlib")?,
+        vulkan_headers: archive(&table, "vulkan_headers")?,
         configure: strings(&table, "configure", "common")?,
         configure_linux: strings(&table, "configure", "linux")?,
         configure_macos: strings(&table, "configure", "macos")?,
@@ -131,13 +152,13 @@ fn strings(table: &toml::Table, section: &str, key: &str) -> anyhow::Result<Vec<
         .ok_or_else(|| anyhow!("`{section}.{key}` is not an array of strings in {PINS_PATH}"))
 }
 
-/// The archive in `[section]`, with its URL and hash checked.
+/// The archive in `[section]`, with its URL, hash and optional folder checked.
 fn archive(table: &toml::Table, section: &str) -> anyhow::Result<Archive> {
     let url = string(table, section, "url")?;
     let sha256 = string(table, section, "sha256")?;
-    if !url.starts_with("https://") || !url.ends_with(".tar.xz") {
+    if !url.starts_with("https://") || !(url.ends_with(".tar.xz") || url.ends_with(".tar.gz")) {
         return Err(anyhow!(
-            "`{section}.url` must start with https:// and end with .tar.xz in {PINS_PATH}"
+            "`{section}.url` must start with https:// and end with .tar.xz or .tar.gz in {PINS_PATH}"
         ));
     }
     let lowercase_hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
@@ -146,7 +167,27 @@ fn archive(table: &toml::Table, section: &str) -> anyhow::Result<Archive> {
             "`{section}.sha256` must be 64 lowercase hex digits in {PINS_PATH}"
         ));
     }
-    Ok(Archive { url, sha256 })
+    let folder = match table
+        .get(section)
+        .and_then(toml::Value::as_table)
+        .and_then(|inner| inner.get("folder"))
+    {
+        None => None,
+        Some(value) => {
+            let name = value
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| {
+                    anyhow!("`{section}.folder` must be a non-empty string in {PINS_PATH}")
+                })?;
+            Some(name.to_owned())
+        }
+    };
+    Ok(Archive {
+        url,
+        sha256,
+        folder,
+    })
 }
 
 #[cfg(test)]
@@ -164,8 +205,18 @@ mod tests {
     fn the_real_pin_file_parses() {
         let pins = parse_pins(REAL).unwrap();
         assert_eq!(pins.ffmpeg.folder(), "ffmpeg-9.1");
+        assert_eq!(pins.ffmpeg.tar_extract_flag(), "-xJf");
         assert_eq!(pins.dav1d.file_name(), "dav1d-1.5.5.tar.xz");
         assert_eq!(pins.zlib.folder(), "zlib-1.4");
+        assert_eq!(
+            pins.vulkan_headers.file_name(),
+            "vulkan-sdk-1.4.341.0.tar.gz"
+        );
+        assert_eq!(
+            pins.vulkan_headers.folder(),
+            "Vulkan-Headers-vulkan-sdk-1.4.341.0"
+        );
+        assert_eq!(pins.vulkan_headers.tar_extract_flag(), "-xzf");
         assert!(pins.revision >= 1);
         assert!(REAL.contains(&revision_line()));
         assert!(pins.configure.contains(&"--disable-autodetect".to_owned()));
@@ -184,14 +235,19 @@ mod tests {
         let linux = pins.configure_for(HostOs::Linux);
         assert_eq!(&linux[..pins.configure.len()], pins.configure.as_slice());
         assert!(linux.contains(&"--enable-pthreads".to_owned()));
+        assert!(linux.contains(&"--enable-vulkan".to_owned()));
+        assert!(linux.contains(&"--enable-vaapi".to_owned()));
+        assert!(linux.contains(&"--enable-libdrm".to_owned()));
         assert!(linux.contains(&r"--extra-ldsoflags=-Wl,-rpath,\\\$\$\$\$ORIGIN".to_owned()));
         assert!(!linux.contains(&"--toolchain=msvc".to_owned()));
         let windows = pins.configure_for(HostOs::Windows);
         assert!(windows.contains(&"--toolchain=msvc".to_owned()));
         assert!(!windows.contains(&"--enable-pthreads".to_owned()));
+        assert!(!windows.contains(&"--enable-vulkan".to_owned()));
         let macos = pins.configure_for(HostOs::MacOs);
         assert!(macos.contains(&"--install-name-dir=@rpath".to_owned()));
         assert!(!macos.contains(&"--toolchain=msvc".to_owned()));
+        assert!(!macos.contains(&"--enable-vaapi".to_owned()));
     }
 
     #[test]
@@ -252,6 +308,11 @@ mod tests {
     fn every_key_is_required() {
         for (from, to, named) in [
             ("[zlib]", "[zlibx]", "zlib.url"),
+            (
+                "[vulkan_headers]",
+                "[vulkan_headersx]",
+                "vulkan_headers.url",
+            ),
             ("[ffmpeg]", "[ffmpegx]", "ffmpeg.url"),
             ("sha256 = \"1a4d", "shax = \"1a4d", "ffmpeg.sha256"),
             ("linux = [", "linuxx = [", "configure.linux"),
@@ -304,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn urls_must_be_https_tar_xz() {
+    fn urls_must_be_https_tar_xz_or_tar_gz() {
         let text = REAL.replacen("https://ffmpeg.org", "http://ffmpeg.org", 1);
         assert!(
             parse_pins(&text)
@@ -312,12 +373,42 @@ mod tests {
                 .to_string()
                 .contains("ffmpeg.url")
         );
-        let text = REAL.replacen("ffmpeg-9.1.tar.xz", "ffmpeg-9.1.tar.gz", 1);
+        let text = REAL.replacen("ffmpeg-9.1.tar.xz", "ffmpeg-9.1.zip", 1);
         assert!(
             parse_pins(&text)
                 .unwrap_err()
                 .to_string()
                 .contains("ffmpeg.url")
+        );
+        let text = REAL.replacen("ffmpeg-9.1.tar.xz", "ffmpeg-9.1.tar.gz", 1);
+        let parsed = parse_pins(&text).unwrap();
+        assert_eq!(parsed.ffmpeg.folder(), "ffmpeg-9.1");
+        assert_eq!(parsed.ffmpeg.tar_extract_flag(), "-xzf");
+    }
+
+    #[test]
+    fn optional_folder_must_be_a_non_empty_string() {
+        let text = REAL.replacen(
+            "folder = \"Vulkan-Headers-vulkan-sdk-1.4.341.0\"",
+            "folder = \"\"",
+            1,
+        );
+        assert!(
+            parse_pins(&text)
+                .unwrap_err()
+                .to_string()
+                .contains("vulkan_headers.folder")
+        );
+        let text = REAL.replacen(
+            "folder = \"Vulkan-Headers-vulkan-sdk-1.4.341.0\"",
+            "folder = 7",
+            1,
+        );
+        assert!(
+            parse_pins(&text)
+                .unwrap_err()
+                .to_string()
+                .contains("vulkan_headers.folder")
         );
     }
 
@@ -326,9 +417,11 @@ mod tests {
         let archive = Archive {
             url: "x".to_owned(),
             sha256: String::new(),
+            folder: None,
         };
         assert_eq!(archive.file_name(), "x");
         assert_eq!(archive.folder(), "x");
+        assert_eq!(archive.tar_extract_flag(), "-xJf");
     }
 
     #[test]

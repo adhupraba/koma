@@ -261,13 +261,49 @@ pub fn ffmpeg_steps(os: HostOs, pins: &Pins, root: &str, jobs: usize, shell: &Sh
     steps
 }
 
+/// The commands that install the pinned Vulkan headers into the prefix (Linux only).
+#[must_use]
+pub fn vulkan_headers_steps(pins: &Pins, root: &str) -> Vec<Step> {
+    let source = format!("{}/{}", below(root, SRC), pins.vulkan_headers.folder());
+    vec![step(
+        "cp",
+        &[
+            "-R".to_owned(),
+            format!("{source}/include/vulkan"),
+            format!("{source}/include/vk_video"),
+            below(root, &format!("{INSTALL}/include")),
+        ],
+    )]
+}
+
+/// The `vulkan.pc` pkg-config file pointing FFmpeg at the pinned Vulkan 1.4 headers (Linux only).
+#[must_use]
+pub fn vulkan_pc(install_prefix: &str) -> String {
+    format!(
+        "prefix={install_prefix}\nincludedir=${{prefix}}/include\n\nName: Vulkan-Headers\nDescription: Khronos Vulkan API headers\nVersion: 1.4.341\nCflags: -I${{includedir}}\nLibs:\n"
+    )
+}
+
 /// What is wrong with the `config_components.h` FFmpeg's configure wrote: one message per problem.
 ///
-/// FFmpeg writes every component define (decoders, demuxers) only to this file, never to `config.h`.
+/// FFmpeg writes every component define (decoders, demuxers, hwaccels) only to this file, never to `config.h`.
 #[must_use]
-pub fn component_problems(config_components_h: &str) -> Vec<String> {
+pub fn component_problems(os: HostOs, config_components_h: &str) -> Vec<String> {
+    let mut required = vec![("CONFIG_OPUS_DECODER", "the Opus decoder")];
+    if os == HostOs::Linux {
+        required.extend([
+            ("CONFIG_H264_VULKAN_HWACCEL", "the H.264 Vulkan hwaccel"),
+            ("CONFIG_HEVC_VULKAN_HWACCEL", "the HEVC Vulkan hwaccel"),
+            ("CONFIG_AV1_VULKAN_HWACCEL", "the AV1 Vulkan hwaccel"),
+            ("CONFIG_VP9_VULKAN_HWACCEL", "the VP9 Vulkan hwaccel"),
+            ("CONFIG_H264_VAAPI_HWACCEL", "the H.264 VA-API hwaccel"),
+            ("CONFIG_HEVC_VAAPI_HWACCEL", "the HEVC VA-API hwaccel"),
+            ("CONFIG_AV1_VAAPI_HWACCEL", "the AV1 VA-API hwaccel"),
+            ("CONFIG_VP9_VAAPI_HWACCEL", "the VP9 VA-API hwaccel"),
+        ]);
+    }
     let mut problems = Vec::new();
-    for (define, what) in [("CONFIG_OPUS_DECODER", "the Opus decoder")] {
+    for (define, what) in required {
         if !config_components_h.contains(&format!("#define {define} 1")) {
             problems.push(format!(
                 "config_components.h lacks {what} ({define} is not 1)"
@@ -284,13 +320,22 @@ pub fn config_problems(os: HostOs, config_h: &str) -> Vec<String> {
         HostOs::Windows => "HAVE_W32THREADS",
         HostOs::Linux | HostOs::MacOs => "HAVE_PTHREADS",
     };
-    let mut problems = Vec::new();
-    for (define, what) in [
+    let mut required = vec![
         ("CONFIG_LIBDAV1D", "dav1d support"),
         ("CONFIG_ZLIB", "zlib support"),
         ("CONFIG_SWRESAMPLE", "libswresample"),
         (threads, "thread support"),
-    ] {
+    ];
+    if os == HostOs::Linux {
+        required.extend([
+            ("CONFIG_VULKAN", "Vulkan support"),
+            ("CONFIG_VULKAN_1_4", "Vulkan 1.4 headers"),
+            ("CONFIG_VAAPI", "VA-API support"),
+            ("CONFIG_LIBDRM", "libdrm support"),
+        ]);
+    }
+    let mut problems = Vec::new();
+    for (define, what) in required {
         if !config_h.contains(&format!("#define {define} 1")) {
             problems.push(format!("config.h lacks {what} ({define} is not 1)"));
         }
@@ -674,16 +719,80 @@ mod tests {
         } else {
             "HAVE_PTHREADS"
         };
+        let linux_hw = if os == HostOs::Linux {
+            "#define CONFIG_VULKAN 1\n#define CONFIG_VULKAN_1_4 1\n#define CONFIG_VAAPI 1\n#define CONFIG_LIBDRM 1\n"
+        } else {
+            ""
+        };
         format!(
-            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define CONFIG_SWRESAMPLE 1\n#define {threads} 1\n#define CONFIG_GPL 0\n#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
+            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define CONFIG_SWRESAMPLE 1\n#define {threads} 1\n{linux_hw}#define CONFIG_GPL 0\n#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
         )
+    }
+
+    fn good_components(os: HostOs) -> String {
+        let linux_hw = if os == HostOs::Linux {
+            concat!(
+                "#define CONFIG_H264_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_HEVC_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_AV1_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_VP9_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_H264_VAAPI_HWACCEL 1\n",
+                "#define CONFIG_HEVC_VAAPI_HWACCEL 1\n",
+                "#define CONFIG_AV1_VAAPI_HWACCEL 1\n",
+                "#define CONFIG_VP9_VAAPI_HWACCEL 1\n",
+            )
+        } else {
+            ""
+        };
+        format!("#define CONFIG_OPUS_DECODER 1\n{linux_hw}")
+    }
+
+    #[test]
+    fn vulkan_headers_steps_copy_both_include_trees_and_pc_exposes_version() {
+        let steps = vulkan_headers_steps(&pins(), "/ws");
+        assert_eq!(
+            steps,
+            vec![Step {
+                program: "cp".to_owned(),
+                args: strings(&[
+                    "-R",
+                    "/ws/.ffmpeg/src/Vulkan-Headers-vulkan-sdk-1.4.341.0/include/vulkan",
+                    "/ws/.ffmpeg/src/Vulkan-Headers-vulkan-sdk-1.4.341.0/include/vk_video",
+                    "/ws/.ffmpeg/install/include",
+                ]),
+            }]
+        );
+        let pc = vulkan_pc("/ws/.ffmpeg/install");
+        assert!(pc.contains("prefix=/ws/.ffmpeg/install\n"));
+        assert!(pc.contains("Version: 1.4.341\n"));
+        assert!(pc.contains("Cflags: -I${includedir}\n"));
     }
 
     #[test]
     fn config_problems_accept_a_good_config() {
         for os in [HostOs::Linux, HostOs::MacOs, HostOs::Windows] {
-            assert!(config_problems(os, &good(os)).is_empty());
+            assert!(config_problems(os, &good(os)).is_empty(), "{os:?}");
         }
+    }
+
+    #[test]
+    fn config_problems_require_linux_hw_defines_on_linux_only() {
+        for define in [
+            "CONFIG_VULKAN",
+            "CONFIG_VULKAN_1_4",
+            "CONFIG_VAAPI",
+            "CONFIG_LIBDRM",
+        ] {
+            let text = good(HostOs::Linux).replace(
+                &format!("#define {define} 1"),
+                &format!("#define {define} 0"),
+            );
+            let problems = config_problems(HostOs::Linux, &text);
+            assert_eq!(problems.len(), 1, "{define}");
+            assert!(problems[0].contains(define));
+        }
+        assert!(config_problems(HostOs::MacOs, &good(HostOs::MacOs)).is_empty());
+        assert!(config_problems(HostOs::Windows, &good(HostOs::Windows)).is_empty());
     }
 
     #[test]
@@ -714,18 +823,49 @@ mod tests {
     }
 
     #[test]
-    fn component_problems_accept_the_opus_decoder() {
-        assert!(component_problems("#define CONFIG_OPUS_DECODER 1\n").is_empty());
+    fn component_problems_accept_required_components_per_os() {
+        for os in [HostOs::Linux, HostOs::MacOs, HostOs::Windows] {
+            assert!(
+                component_problems(os, &good_components(os)).is_empty(),
+                "{os:?}"
+            );
+        }
     }
 
     #[test]
     fn component_problems_name_a_missing_opus_decoder() {
         for text in ["", "#define CONFIG_OPUS_DECODER 0\n"] {
-            let problems = component_problems(text);
+            let problems = component_problems(HostOs::Windows, text);
             assert_eq!(problems.len(), 1);
             assert!(problems[0].contains("CONFIG_OPUS_DECODER"));
             assert!(problems[0].contains("the Opus decoder"));
         }
+    }
+
+    #[test]
+    fn component_problems_require_linux_hwaccels_on_linux_only() {
+        let linux_good = good_components(HostOs::Linux);
+        for define in [
+            "CONFIG_H264_VULKAN_HWACCEL",
+            "CONFIG_HEVC_VULKAN_HWACCEL",
+            "CONFIG_AV1_VULKAN_HWACCEL",
+            "CONFIG_VP9_VULKAN_HWACCEL",
+            "CONFIG_H264_VAAPI_HWACCEL",
+            "CONFIG_HEVC_VAAPI_HWACCEL",
+            "CONFIG_AV1_VAAPI_HWACCEL",
+            "CONFIG_VP9_VAAPI_HWACCEL",
+        ] {
+            let text = linux_good.replace(
+                &format!("#define {define} 1"),
+                &format!("#define {define} 0"),
+            );
+            let problems = component_problems(HostOs::Linux, &text);
+            assert_eq!(problems.len(), 1, "{define}");
+            assert!(problems[0].contains(define));
+        }
+        let opus_only = "#define CONFIG_OPUS_DECODER 1\n";
+        assert!(component_problems(HostOs::MacOs, opus_only).is_empty());
+        assert!(component_problems(HostOs::Windows, opus_only).is_empty());
     }
 
     #[test]

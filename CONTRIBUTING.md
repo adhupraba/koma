@@ -22,8 +22,8 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 - Sound, on Linux: `sudo apt install libasound2-dev`. `koma-audio` needs it to build, also when a sound server runs.
 - FFmpeg: Koma builds its own LGPL FFmpeg 9.1 and dav1d from pinned sources
   ([ADR-0038](docs/adr/0038-ffmpeg-build-adds-libswresample.md), superseding ADR-0032), so install the build tools once, then run the build.
-  - Linux: `sudo apt install nasm meson ninja-build zlib1g-dev pkg-config libclang-dev` (plus `curl`, `tar`, `make`
-    and a C compiler).
+  - Linux: `sudo apt install nasm meson ninja-build zlib1g-dev pkg-config libclang-dev libva-dev libdrm-dev` (plus `curl`, `tar`, `make`
+    and a C compiler; Vulkan 1.4 headers are pinned in `xtask/ffmpeg.toml`).
   - macOS: the Xcode command line tools (`xcode-select --install`; bindgen should find libclang in them, unconfirmed:
     **[Verify]** V-84; `brew install llvm` is the documented fallback), then `brew install meson ninja pkgconf`.
   - Windows: Visual Studio with the C++ tools and CMake, `pip install meson ninja`, and MSYS2 (default folder

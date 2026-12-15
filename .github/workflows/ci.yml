@@ -48,10 +48,10 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-nextest@0.9.136,cargo-deny@0.19.4
-      # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype.
-      - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype)
+      # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; Linux FFmpeg links VA-API/libdrm (step 5b).
+      - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype, VA-API, libdrm)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers libfontconfig1-dev libfreetype-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers libfontconfig1-dev libfreetype-dev libva-dev libdrm-dev
       # Restore and save are split so a built FFmpeg is cached even when a later gate step fails.
       - name: Restore the FFmpeg build
         id: ffmpeg-cache
