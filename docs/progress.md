@@ -2,7 +2,7 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
 ## Now
 - Phase 1 step 5a (`koma-render`, `koma-player::source_frame` and the development viewer `koma-viewer`; pull requests 5a-1 #42, 5a-2a #45, 5a-2b #46, 5a-3 #47 and PR 5a-4 `koma-viewer`) is merged on `main` (2026-12-15): `koma-render` converts planar YUV to linear light, tone-maps HDR10/HLG to SDR, scales (Catmull-Rom/bilinear) and dithers to sRGB with GPU tests verified against an `f64` reference ([ADR-0045](adr/0045-gpu-code-tested-against-a-reference.md)); `koma-viewer` ([ADR-0046](adr/0046-development-viewer-crate.md)) measured 4K playback on AMD 780M and RTX 4060 ([results](testing/performance.md#results)); the owner's visual check of `REFERENCE_WHITE` and `KNEE` remains under [Waiting on the owner](#waiting-on-the-owner).
@@ -21,7 +21,7 @@ Phase 1 step 5b (Linux zero-copy hardware decoding): carry out the [5b plan](sup
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Branch `feat/step5b-1-design-core` (pull request 5b-1): Tasks 1 and 2 of the [5b plan](superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md) — [step 5b design](superpowers/specs/2026-12-13-koma-render-step5-design.md#6-design-of-5b--zero-copy-hardware-decoding-on-linux), [ADR-0049](adr/0049-unforgeable-hardware-tokens-in-core.md), step 5b docs, and `koma-core::hw` capability tokens and surface descriptors.
+Branch `feat/step5b-2-ffmpeg-hw` (pull request 5b-2): Tasks 3 and 4 of the [5b plan](superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md) — Linux FFmpeg 9.1 Vulkan 1.4 (`Vulkan-Headers` 1.4.341.0) and VA-API/libdrm build in `xtask` and CI, plus `koma-ffmpeg` `HardwareDevice`, `VideoDecoder::open_with_hardware` with transparent packet-1 software fallback, `set_skip_non_ref` and `VideoFrame::hw_surface`. Pull request 5b-1 (#49: step 5b design, [ADR-0049](adr/0049-unforgeable-hardware-tokens-in-core.md) and `koma-core::hw`) is merged on `main`.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

@@ -44,12 +44,22 @@ seeking) and decoding.
   none; `duration` also when it is not positive), `is_keyframe()`, `data()` and `size()` (data and side data, for memory limits). `shift(by)` moves both
   times, for a caller that takes such a jump out; a time that is missing stays so. `clear()` releases the data early, so a packet
   kept for later takes no memory beyond itself.
+- `HardwareDevice` (`Clone`, `Send + Sync`): shared, reference-counted FFmpeg `AVHWDeviceContext` wrapper (`av_buffer_ref` /
+  `av_buffer_unref`). `HardwareDevice::vulkan(&VulkanDevice)` wraps `koma-render`'s shared Vulkan device in
+  `AV_HWDEVICE_TYPE_VULKAN` on Linux (storing the extension arrays and Vulkan 1.1/1.2/1.3/video feature `pNext` chain in
+  `ctx->user_opaque` and freeing them in `ctx->free`) and returns `UnsupportedCodec` on other hosts;
+  `#[cfg(target_os = "linux")] HardwareDevice::vaapi(&Path)` opens `AV_HWDEVICE_TYPE_VAAPI` on a DRM render node.
 - `VideoDecoder` (`Send`, not `Sync`): `VideoDecoder::open(demuxer: &Demuxer, stream: usize, threads: Option<NonZeroU32>)`
   opens a software decoder for a video stream (`None`: FFmpeg picks the thread count from the processors; AV1 decodes
-  through `libdav1d`; no hardware device). It copies the stream's codec parameters and time base, so it does not borrow
+  through `libdav1d`; no hardware device). `VideoDecoder::open_with_hardware(demuxer, stream, threads, hardware:
+  Option<&HardwareDevice>, extra_hw_frames: u32)` enables hardware acceleration for supported codecs and 8-/10-bit 4:2:0
+  streams (selecting FFmpeg's native `"av1"` decoder for hardware AV1) and transparently falls back to software (replaying
+  packet 1) if hardware initialisation fails before frame 1 is emitted. `is_hardware()` reports whether hardware decoding is
+  active; `set_skip_non_ref(bool)` toggles `AVCodecContext.skip_frame` between `AVDISCARD_NONREF` and `AVDISCARD_DEFAULT`
+  to speed up accurate seeks across long GOPs. It copies the stream's codec parameters and time base, so it does not borrow
   the demuxer. Errors: `Ffmpeg { code: AVERROR(EINVAL) }` for an index without a stream or a stream that is not video,
   `UnsupportedCodec` when the build has no decoder, else FFmpeg's error. `decoder_name()` ("h264", "hevc",
-  "libdav1d"); `send_packet(&Packet) -> Result<SendOutcome, _>` (`Accepted`, or `Full`: not taken, receive frames first
+  "libdav1d", "av1"); `send_packet(&Packet) -> Result<SendOutcome, _>` (`Accepted`, or `Full`: not taken, receive frames first
   and send it again; an empty packet ends the stream); `send_end_of_stream()`; `receive_frame(&mut VideoFrame) ->
   Result<ReceiveOutcome, _>` (`Frame`, `NeedsInput`, `EndOfStream`; an error, such as `InvalidData`, leaves decoding
   able to go on); `flush()` after each seek, and to decode again after the end of the stream.
@@ -59,7 +69,8 @@ seeking) and decoding.
   format Koma does not upload, such as cover art's RGB24, and for an empty frame), `raw_pixel_format()` (FFmpeg's
   `AVPixelFormat` value, for diagnostics), `colour()` (a `ColourDescription`, chroma siting included), `hdr()` (an
   `HdrMetadata`: the mastering display and content light level the decoder attached to the picture; a part that is
-  missing or out of range is `None`, for the reasons listed under Invariants) and
+  missing or out of range is `None`, for the reasons listed under Invariants), `hw_surface() -> Option<HwSurface<'_>>`
+  (borrowing a zero-copy Vulkan Video or Linux VA-API `DRM_PRIME` surface for hardware pictures, `None` for software) and
   `plane(index) -> Option<Plane>`.
   `Plane { data: &[u8], stride: usize }` borrows the frame: `data` is `PixelFormat::plane_rows` rows, the last one without padding (10- and
   12-bit samples are little-endian `u16`). `plane` gives `None` for an `Other` picture, a plane the format or the frame
@@ -185,16 +196,29 @@ seeking) and decoding.
   `from_code`), `receive_outcome(code)` `avcodec_receive_frame`'s (0 `Frame`, `AVERROR(EAGAIN)` `NeedsInput`, `AVERROR_EOF`
   `EndOfStream`, else `from_code`), and `thread_count(threads)` gives `AVCodecContext.thread_count` (0 for `None`, the
   count capped at `c_int::MAX`).
-- `ffi::decode::Decoder`: the codec context every decoder kind shares (`VideoDecoder` passes its `thread_count`,
-  `AudioDecoder` 1). `open(demuxer, stream, video, threads)` takes the
-  stream's `AVCodecParameters` and time base from `Demuxer::stream_parameters`, checks the media type (read as a raw
-  integer), finds the decoder with `avcodec_find_decoder` (`guard::present`, `UnsupportedCodec`), allocates the context
-  (`avcodec_alloc_context3`, owned at once), copies the parameters (`avcodec_parameters_to_context`), sets
-  `pkt_timebase` to the stream's time base and `thread_count`, and opens it (`avcodec_open2`, no options, no hardware
-  device), all in one `and_then` chain. `send` (`avcodec_send_packet`), `send_end` (a null packet), `receive` (records
-  the decoder's time base on the frame, then `avcodec_receive_frame`), `flush` (`avcodec_flush_buffers`) and `name` (the
-  decoder's static name) are thin; `VideoDecoder` and `AudioDecoder` map their codes through `decode`. Dropping it calls
-  `avcodec_free_context`.
+- `hw` (pure): hardware-decoding decisions kept out of `ffi::hw_shim`: `hw_decode_plan` (codec and 8-/10-bit 4:2:0
+  eligibility, `"av1"` named decoder for hardware AV1), `crop_from_raw` (computes visible `CropRect` inside coded
+  dimensions with unapplied `crop_left`/`crop_top`), `semi_planar_from_sw_format` (`NV12`/`P010LE`), `map_drm_layers`
+  (2-layer `R8`+`GR88`/`R16`+`GR32` and 1-layer 2-plane `NV12`/`P010` validation), `choose_hw_format`,
+  `choose_fallback_sw_format`, `vulkan_frames_usage` (strips `STORAGE` and `VIDEO_ENCODE_SRC_KHR`),
+  `vulkan_frames_img_flags` (`MUTABLE_FORMAT | EXTENDED_USAGE` without `ALIAS`), `skip_frame_value`,
+  `extra_hw_frames_cint`, `should_retry_software`, and `PoolTracker` (fixed 4-slot allocation-free `pool_id` tracker
+  across mid-stream format changes and address reuse; avoids `AVHWFramesContext.user_opaque`, which FFmpeg's
+  `ff_vk_frame_params` uses for `FFVulkanDecodeProfileData`, `libavcodec/vulkan_decode.c`, lines 1154 to 1155, FFmpeg
+  9.1, checked 2026-12-16).
+- `ffi::hw_shim`: thin, logic-free Linux hardware FFI adapter (listed in
+  [coverage-exclusions.md](../../docs/testing/coverage-exclusions.md)): wraps `VulkanDevice` in `AVVulkanDeviceContext`,
+  opens VA-API devices, installs `get_format` under `guard::guarded`, maps VA-API frames to reusable `DRM_PRIME` frames
+  via `av_hwframe_map(..., AV_HWFRAME_MAP_READ)` (which calls `vaSyncSurface` internally before `vaExportSurfaceHandle`,
+  `libavutil/hwcontext_vaapi.c`, lines 1373 to 1390, FFmpeg 9.1, checked 2026-12-16), and exposes `HwSurface` tokens.
+- `ffi::decode::Decoder`: the codec context every decoder kind shares (`VideoDecoder` passes its `thread_count` and
+  optional `HardwareDevice`, `AudioDecoder` passes 1 and no hardware device). `open` / `open_from_parameters` checks the
+  media type (read as a raw integer), finds the decoder (`avcodec_find_decoder_by_name` when named, else
+  `avcodec_find_decoder`, `guard::present`, `UnsupportedCodec`), allocates the context (`avcodec_alloc_context3`, owned
+  at once), copies the parameters (`avcodec_parameters_to_context`), attaches `hw_state` when hardware is configured,
+  sets `pkt_timebase` and `thread_count`, and opens it (`avcodec_open2`). Dropping it frees `AVCodecContext` (joining
+  worker threads) strictly before dropping `hw_state`. `VideoDecoder` keeps an owned `CodecParameters` copy until frame 1
+  is emitted so a packet-1 hardware failure transparently swaps to software and replays that packet.
 - `ffi::frame`: `Frame` owns one `AVFrame` (`av_frame_alloc`, freed by `av_frame_free`) and the time base of the decoder
   that last filled it; `pts` reads `best_effort_timestamp` in it through `time::media_time`, `duration` the frame's
   `duration` through `time::media_duration`. `raw_colour` reads the five colour codes (chroma siting included) as raw integers
@@ -326,10 +350,11 @@ seeking) and decoding.
 - The clips' pictures show `testsrc2`'s yellow, blue and cyan bars at fixed places in every frame (BT.601
   limited-range values 210/16/146, 41/240/110 and 170/166/16; four times that in 10 bits): the H.264 and AV1 pictures
   match within ±6, the HEVC Main 10 pictures within ±24.
-- A decoder never creates a hardware device (step 5 adds hardware decoding). `avcodec_find_decoder` returns the first
+- `VideoDecoder::open` never creates a hardware device; hardware decoding is opt-in through `VideoDecoder::open_with_hardware`. `avcodec_find_decoder` returns the first
   decoder registered for the codec, and `libavcodec/allcodecs.c` lists `libdav1d` (line 785) before the native AV1
-  decoder (line 859, "hwaccel hooks only, so prefer external decoders"; FFmpeg 9.1, checked 2026-12-12), so AV1 decodes
-  through `libdav1d`.
+  decoder (line 859, "hwaccel hooks only, so prefer external decoders"; FFmpeg 9.1, checked 2026-12-12), so software AV1
+  decodes through `libdav1d` while hardware AV1 explicitly requests `"av1"` and falls back to `libdav1d` on packet-1
+  failure.
 - `avcodec_send_packet` treats a packet without data or side data as the end of the stream (`libavcodec/decode.c`,
   lines 753 to 760, FFmpeg 9.1, checked 2026-12-12), so sending a `Packet` that was never filled starts draining.
 - The H.264 decoder conceals damage without reporting it: the MP4 clip with 64 bytes at 60 % of the file set to 0xFF
