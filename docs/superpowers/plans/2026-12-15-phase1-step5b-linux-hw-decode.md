@@ -202,25 +202,25 @@
   }
   ```
 
-- [ ] **Step 1: Write failing unit tests in `crates/koma-core/src/hw.rs`**
+- [x] **Step 1: Write failing unit tests in `crates/koma-core/src/hw.rs`**
   - `semi_planar_format_reports_bit_depth_bytes_and_halved_chroma`: `Nv12` → `(8, 1)`, `P010` → `(10, 2)`, `chroma_dimensions(1919, 1079)` → `(960, 540)`, `(1920, 1088)` → `(960, 544)`.
   - `crop_rect_rejects_empty_overflow_and_out_of_bounds_boxes`: `full(1920, 1080).fits_in(1920, 1088)` is `true`; zero width or zero height is `false`; `left + width > coded_width` or `u32::MAX` overflow is `false`; exact boundary `left: 8, top: 8, width: 1912, height: 1080` in `(1920, 1088)` is `true`.
   - `vulkan_device_preserves_every_sealed_part`: constructs `VulkanDevice` with non-empty extensions, queue families and distinct feature flags (`true`/`false` combinations) and asserts every getter.
   - `vulkan_surface_forwards_locked_frame_and_optional_commit`: uses a pure test `lock_fn` recording whether a `VulkanCommit` was returned (`Some` updates state, `None` leaves state untouched) and checks `HwSurface::Vulkan` accessors (`id`, `format`, `coded_size`, `crop`).
   - `#[cfg(unix)] dmabuf_surface_borrows_fds_and_exposes_common_metadata`: borrows `std::io::stdin()` (or a `UnixStream::pair()` fd) in `DmaBufSurface` and checks `HwSurface::DmaBuf` accessors.
 
-- [ ] **Step 2: Run `cargo test -p koma-core` to verify failure**
+- [x] **Step 2: Run `cargo test -p koma-core` to verify failure**
   Run: `cargo test -p koma-core`
   Expected: FAIL (module `hw` not yet implemented).
 
-- [ ] **Step 3: Implement `crates/koma-core/src/hw.rs`, update `src/lib.rs` (`#![deny(unsafe_code)]`, `#[allow(unsafe_code)] pub mod hw;`) and document in `crates/koma-core/README.md`**
+- [x] **Step 3: Implement `crates/koma-core/src/hw.rs`, update `src/lib.rs` (`#![deny(unsafe_code)]`, `#[allow(unsafe_code)] pub mod hw;`) and document in `crates/koma-core/README.md`**
   - Keep `#![forbid(unsafe_code)]` behaviour on every other module via `#![deny(unsafe_code)]` at crate root and a justified `#[allow(unsafe_code)]` on `pub mod hw;` referencing ADR-0049. Inside `hw.rs`, include `# Safety` docs on both `pub unsafe fn new` methods and zero `unsafe { ... }` blocks outside tests.
 
-- [ ] **Step 4: Run tests and full CI gate**
+- [x] **Step 4: Run tests and full CI gate**
   Run: `cargo xtask ci --base origin/main`
   Expected: every gate (`fmt`, `clippy`, `exclusions`, `tokens`, `docs`, `identity`, `deny`, `coverage` 100%, `doctests`, `mutants`) passes `[ok]`.
 
-- [ ] **Step 5: Tick checkboxes for Tasks 1–2 and commit**
+- [x] **Step 5: Tick checkboxes for Tasks 1–2 and commit**
   ```bash
   git add crates/koma-core/ docs/superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md
   git commit -m "feat(core): add unforgeable hardware surface tokens"

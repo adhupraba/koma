@@ -38,6 +38,13 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `Speed::new(thousandths)` takes 250 to 2,000. `gain(volume, boost)` turns two percentages into the factor for the samples, at most 4.0.
 - `fakes::MemoryRandomAccess` (feature `fakes`; always built for this crate's tests) — bytes in memory:
   `new(data, interrupt)`, `with_max_read(n)` for short reads, `failing_at(offset, error)`.
+- `hw` ([ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)) — unforgeable capability tokens
+  and zero-copy hardware surface descriptors shared between `koma-render` and `koma-ffmpeg`:
+  `SemiPlanarFormat` (`Nv12`, `P010` with `bit_depth`, `bytes_per_component`, `chroma_dimensions`),
+  `CropRect` (`full`, `fits_in`), `SurfaceId { pool_id, handle }`, `VulkanQueueFamily`,
+  `VulkanDevice` / `VulkanDeviceParts` (`pub unsafe fn new`), `VulkanLockedFrame`, `VulkanCommit`,
+  `VulkanSurface<'a>` (`pub unsafe fn new`, `with_locked`), Unix `DmaBufLayer<'a>` / `DmaBufSurface<'a>`,
+  and `HwSurface<'a>`.
 
 ## Invariants
 - Tick conversions compute in `i128` and round to the nearest value with halves away from zero, as FFmpeg's
@@ -48,7 +55,8 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   chapters strictly increasing inside `[0, duration)`, unique track ids and one stream entry per segment per track.
   `locate` clamps to `[0, duration]`; a time on a boundary belongs to the segment that starts there.
 - Error messages carry no paths or other user data (ADR-0028).
-- No `unsafe`, no IO, no panics in non-test code.
+- Zero `unsafe` operations, no IO, no unguarded panics in non-test code: `unsafe` appears only on the seal
+  constructors `hw::VulkanDevice::new` and `hw::VulkanSurface::new` ([ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)).
 
 ## How to test
 `cargo test -p koma-core`: unit tests in each module, property tests in `tests/properties.rs`. Other crates' tests
