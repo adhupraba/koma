@@ -57,10 +57,10 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.136
-      # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype.
-      - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype)
+      # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; Linux FFmpeg links VA-API/libdrm (step 5b).
+      - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype, VA-API, libdrm)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers libfontconfig1-dev libfreetype-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers libfontconfig1-dev libfreetype-dev libva-dev libdrm-dev
       # Restore and save are split so a built FFmpeg is cached even when a later gate step fails.
       - name: Restore the FFmpeg build
         id: ffmpeg-cache
@@ -100,6 +100,9 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19 (checked 2026-12-10)
         with:
           tool: cargo-fuzz@0.13.2
+      # Linux FFmpeg links libva and libdrm at build and run time (step 5b).
+      - name: Install Linux runtime/dev libraries (VA-API, libdrm)
+        run: sudo apt-get update && sudo apt-get install -y libva-dev libdrm-dev
       # The FFmpeg steps match the mutants job's, so both share one cache entry.
       - name: Restore the FFmpeg build
         id: ffmpeg-cache

@@ -247,23 +247,23 @@
   - `xtask/ffmpeg.toml`: `revision = 3`, `configure.linux` adds `"--enable-vulkan"`, `"--enable-vaapi"`, `"--enable-libdrm"`.
   - `recipe::config_problems(os, config_h)` on `HostOs::Linux` also requires `CONFIG_VULKAN`, `CONFIG_VULKAN_1_4`, `CONFIG_VAAPI` and `CONFIG_LIBDRM` to be `1`; `recipe::component_problems(os, config_components_h)` (taking `os: HostOs`) on `HostOs::Linux` also requires `CONFIG_H264_VULKAN_HWACCEL`, `CONFIG_HEVC_VULKAN_HWACCEL`, `CONFIG_AV1_VULKAN_HWACCEL`, `CONFIG_VP9_VULKAN_HWACCEL`, `CONFIG_H264_VAAPI_HWACCEL`, `CONFIG_HEVC_VAAPI_HWACCEL`, `CONFIG_AV1_VAAPI_HWACCEL` and `CONFIG_VP9_VAAPI_HWACCEL` to be `1`.
 
-- [ ] **Step 1: Write failing unit tests in `xtask/src/ffmpeg/pins.rs`, `recipe.rs` and `build.rs`**
+- [x] **Step 1: Write failing unit tests in `xtask/src/ffmpeg/pins.rs`, `recipe.rs` and `build.rs`**
   - `.tar.gz` URLs and optional `folder` parse cleanly; unsupported extensions (`.zip`) still fail naming the key; `tar_extract_flag` returns `"-xJf"` vs `"-xzf"`.
   - `vulkan_headers_steps` and `vulkan_pc` produce the exact header copy commands and `Version: 1.4.341` pkg-config file; Linux `build` fetches/unpacks `vulkan_headers` while Windows and macOS skip it.
   - `config_problems(HostOs::Linux, ...)` and `component_problems(HostOs::Linux, ...)` report each missing Vulkan/VA-API/libdrm define while `HostOs::Windows` and `HostOs::MacOs` do not require them.
 
-- [ ] **Step 2: Run `cargo test -p xtask` to verify failure**
+- [x] **Step 2: Run `cargo test -p xtask` to verify failure**
   Run: `cargo test -p xtask`
   Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement `pins.rs`, `recipe.rs`, `build.rs`, `xtask/ffmpeg.toml`, workflow apt packages (`libva-dev libdrm-dev` in `ci.yml` and both Linux jobs of `scheduled.yml`), `xtask/README.md` and `CONTRIBUTING.md`**
+- [x] **Step 3: Implement `pins.rs`, `recipe.rs`, `build.rs`, `xtask/ffmpeg.toml`, workflow apt packages (`libva-dev libdrm-dev` in `ci.yml` and both Linux jobs of `scheduled.yml`), `xtask/README.md` and `CONTRIBUTING.md`**
   - Ensure `scheduled.yml`'s `fuzz` job also installs `libva-dev libdrm-dev` before building/running FFmpeg on Linux so `libavutil.so` / `libavcodec.so` find `libva` and `libdrm` on both cache hits and misses.
 
-- [ ] **Step 4: Rebuild FFmpeg and run `xtask` tests**
+- [x] **Step 4: Rebuild FFmpeg and run `xtask` tests**
   Run: `cargo run -p xtask -- ffmpeg build && cargo test -p xtask`
   Expected: `[ok] ffmpeg: built FFmpeg 9.1 into .ffmpeg/install` with all Vulkan 1.4 and VA-API hwaccels verified, and all `xtask` unit tests passing.
 
-- [ ] **Step 5: Tick checkboxes for Task 3 and commit**
+- [x] **Step 5: Tick checkboxes for Task 3 and commit**
   ```bash
   git add xtask/ CONTRIBUTING.md .github/workflows/ci.yml .github/workflows/scheduled.yml docs/superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md
   git commit -m "build(ffmpeg): enable Linux Vulkan and VA-API hwaccels"
