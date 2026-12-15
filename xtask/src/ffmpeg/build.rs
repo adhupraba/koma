@@ -8,7 +8,7 @@ use super::recipe::{
     BUILD, DOWNLOADS, INSTALL, SRC, STAMP, Step, clean_bindings_steps, component_problems,
     config_problems, dav1d_dylib_name, dav1d_install_name_step, dav1d_steps, ffmpeg_steps, in_dir,
     link_check, link_problem, msys_path, required_tools, run_path_check, run_path_problem, shell,
-    zlib_static_name, zlib_steps,
+    vulkan_headers_steps, vulkan_pc, zlib_static_name, zlib_steps,
 };
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
 use crate::tools::{HostOs, sha256_hex};
@@ -67,6 +67,9 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
     if os == HostOs::Windows {
         archives.push(&pins.zlib);
     }
+    if os == HostOs::Linux {
+        archives.push(&pins.vulkan_headers);
+    }
     for archive in &archives {
         fetch(sys, archive)?;
     }
@@ -78,7 +81,7 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
     };
     for archive in &archives {
         let file = format!("{DOWNLOADS}/{}", archive.file_name());
-        run_checked(sys, &tar, &["-xJf", &file, "-C", SRC])?;
+        run_checked(sys, &tar, &[archive.tar_extract_flag(), &file, "-C", SRC])?;
     }
 
     if os == HostOs::Windows {
@@ -95,6 +98,9 @@ fn try_build(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
         pkg_config
     };
     sys.set_child_env("PKG_CONFIG_PATH", &pkg_config);
+    if os == HostOs::Linux {
+        install_vulkan_headers(sys, &pins, &root)?;
+    }
     run_steps(sys, &dav1d_steps(&pins, &root))?;
     if os == HostOs::MacOs {
         set_dav1d_install_name(sys, &root)?;
@@ -228,6 +234,22 @@ fn copy_zlib_static_library(sys: &mut dyn System) -> anyhow::Result<()> {
         .with_context(|| format!("cannot copy {name} to z.lib"))
 }
 
+/// Installs the pinned Khronos Vulkan 1.4 headers and a matching `vulkan.pc` into `.ffmpeg/install` (Linux only).
+fn install_vulkan_headers(sys: &mut dyn System, pins: &Pins, root: &str) -> anyhow::Result<()> {
+    let include_dir = format!("{INSTALL}/include");
+    sys.create_dir_all(&include_dir)
+        .with_context(|| format!("cannot create {include_dir}"))?;
+    let pkgconfig_dir = format!("{INSTALL}/lib/pkgconfig");
+    sys.create_dir_all(&pkgconfig_dir)
+        .with_context(|| format!("cannot create {pkgconfig_dir}"))?;
+    run_steps(sys, &vulkan_headers_steps(pins, root))?;
+    let pc_path = format!("{pkgconfig_dir}/vulkan.pc");
+    let install_abs = sys.absolute(INSTALL);
+    sys.write(&pc_path, &vulkan_pc(&install_abs))
+        .with_context(|| format!("cannot write {pc_path}"))?;
+    Ok(())
+}
+
 /// Checks the configuration and, where there is one, how the built library finds its dependencies.
 fn verify(os: HostOs, pins: &Pins, sys: &mut dyn System, root: &str) -> anyhow::Result<()> {
     let config_path = format!("{SRC}/{}/config.h", pins.ffmpeg.folder());
@@ -239,7 +261,7 @@ fn verify(os: HostOs, pins: &Pins, sys: &mut dyn System, root: &str) -> anyhow::
     let components = sys
         .read_to_string(&components_path)
         .with_context(|| format!("cannot read {components_path}"))?;
-    problems.extend(component_problems(&components));
+    problems.extend(component_problems(os, &components));
     if !problems.is_empty() {
         bail!("{}", problems.join("; "));
     }
@@ -281,6 +303,10 @@ mod tests {
             .replace(&real.ffmpeg.sha256, &sha256_hex(b"ffmpeg archive"))
             .replace(&real.dav1d.sha256, &sha256_hex(b"dav1d archive"))
             .replace(&real.zlib.sha256, &sha256_hex(b"zlib archive"))
+            .replace(
+                &real.vulkan_headers.sha256,
+                &sha256_hex(b"vulkan headers archive"),
+            )
     }
 
     fn pins() -> Pins {
@@ -304,13 +330,32 @@ mod tests {
         } else {
             "HAVE_PTHREADS"
         };
+        let linux_hw = if os == HostOs::Linux {
+            "#define CONFIG_VULKAN 1\n#define CONFIG_VULKAN_1_4 1\n#define CONFIG_VAAPI 1\n#define CONFIG_LIBDRM 1\n"
+        } else {
+            ""
+        };
         format!(
-            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define CONFIG_SWRESAMPLE 1\n#define {threads} 1\n#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
+            "#define CONFIG_LIBDAV1D 1\n#define CONFIG_ZLIB 1\n#define CONFIG_SWRESAMPLE 1\n#define {threads} 1\n{linux_hw}#define FFMPEG_LICENSE \"LGPL version 2.1 or later\"\n"
         )
     }
 
-    fn config_components_h() -> &'static str {
-        "#define CONFIG_OPUS_DECODER 1\n"
+    fn config_components_h(os: HostOs) -> String {
+        let linux_hw = if os == HostOs::Linux {
+            concat!(
+                "#define CONFIG_H264_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_HEVC_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_AV1_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_VP9_VULKAN_HWACCEL 1\n",
+                "#define CONFIG_H264_VAAPI_HWACCEL 1\n",
+                "#define CONFIG_HEVC_VAAPI_HWACCEL 1\n",
+                "#define CONFIG_AV1_VAAPI_HWACCEL 1\n",
+                "#define CONFIG_VP9_VAAPI_HWACCEL 1\n",
+            )
+        } else {
+            ""
+        };
+        format!("#define CONFIG_OPUS_DECODER 1\n{linux_hw}")
     }
 
     fn in_shell(program: &str) -> Step {
@@ -356,6 +401,12 @@ mod tests {
                 "zlib archive",
             );
         }
+        if os == HostOs::Linux {
+            sys = sys.with_file(
+                &format!("{DOWNLOADS}/{}", pins.vulkan_headers.file_name()),
+                "vulkan headers archive",
+            );
+        }
         sys
     }
 
@@ -365,7 +416,7 @@ mod tests {
             .with_file(&format!("{SRC}/ffmpeg-9.1/config.h"), &config_h(os))
             .with_file(
                 &format!("{SRC}/ffmpeg-9.1/config_components.h"),
-                config_components_h(),
+                &config_components_h(os),
             );
         match os {
             HostOs::Linux => {
@@ -580,16 +631,54 @@ mod tests {
                 "[mkdir] .ffmpeg/src",
                 "tar -xJf .ffmpeg/downloads/ffmpeg-9.1.tar.xz -C .ffmpeg/src",
                 "tar -xJf .ffmpeg/downloads/dav1d-1.5.5.tar.xz -C .ffmpeg/src",
+                "tar -xzf .ffmpeg/downloads/vulkan-sdk-1.4.341.0.tar.gz -C .ffmpeg/src",
                 "[env] PKG_CONFIG_PATH=/ws/.ffmpeg/install/lib/pkgconfig",
+                "[mkdir] .ffmpeg/install/include",
+                "[mkdir] .ffmpeg/install/lib/pkgconfig",
             ]
             .map(str::to_owned),
         );
+        expected.extend(lines(&vulkan_headers_steps(&pins, "/ws")));
         expected.extend(lines(&dav1d_steps(&pins, "/ws")));
         expected.extend(lines(&ffmpeg_steps(HostOs::Linux, &pins, "/ws", 4, &sh)));
         expected.push("readelf -d /ws/.ffmpeg/install/lib/libavcodec.so".to_owned());
         expected.extend(lines(&clean_bindings_steps()));
         assert_eq!(sys.commands, expected);
+        assert_eq!(
+            sys.read_to_string(&format!("{INSTALL}/lib/pkgconfig/vulkan.pc"))
+                .unwrap(),
+            vulkan_pc("/ws/.ffmpeg/install")
+        );
         assert_eq!(sys.read_to_string(STAMP).unwrap(), stamp(&pins_text()));
+    }
+
+    #[test]
+    fn linux_vulkan_headers_errors_stop_the_build() {
+        let mut sys = complete(HostOs::Linux).with_uncreatable(&format!("{INSTALL}/include"));
+        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        assert!(!ok);
+        assert!(out.starts_with("[FAILED] ffmpeg: cannot create .ffmpeg/install/include"));
+
+        let mut sys = complete(HostOs::Linux).with_uncreatable(&format!("{INSTALL}/lib/pkgconfig"));
+        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        assert!(!ok);
+        assert!(out.starts_with("[FAILED] ffmpeg: cannot create .ffmpeg/install/lib/pkgconfig"));
+
+        let cp = line(&vulkan_headers_steps(&pins(), "/ws")[0]);
+        let mut sys = complete(HostOs::Linux).with_run(&cp, false, 0);
+        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        assert!(!ok);
+        assert_eq!(out, format!("[FAILED] ffmpeg: `{cp}` failed\n"));
+
+        let mut sys =
+            complete(HostOs::Linux).with_unwritable(&format!("{INSTALL}/lib/pkgconfig/vulkan.pc"));
+        let (ok, out) = build_on(HostOs::Linux, &mut sys);
+        assert!(!ok);
+        assert!(
+            out.starts_with(
+                "[FAILED] ffmpeg: cannot write .ffmpeg/install/lib/pkgconfig/vulkan.pc"
+            )
+        );
     }
 
     #[test]
