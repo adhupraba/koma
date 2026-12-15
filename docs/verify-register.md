@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-14.
+2026-12-15.
 
 ## Open
 
@@ -80,7 +80,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-41 | System proxy support per OS with that client | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 | Claude | Open |
 | V-42 | `keyring` works through the Secret portal in Flatpak | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 | Claude | Open |
 | | **Build, packaging and release** | | | | |
-| V-43 | FFmpeg configure flag list against the pinned version. The step 3 subset was checked against FFmpeg 9.1's `configure` on 2026-12-09 (threads, zlib and dav1d enabled explicitly under `--disable-autodetect`) and builds on all three OSes in CI; the hardware flags stay open until step 5 | [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md) | phase 1 step 5 (hardware flags) | Claude | Open |
+| V-43 | FFmpeg configure flag list against the pinned version. The step 3 subset was checked against FFmpeg 9.1's `configure` on 2026-12-09 (threads, zlib and dav1d enabled explicitly under `--disable-autodetect`) and builds on all three OSes in CI; the Linux hardware flags (`--enable-vulkan`, `--enable-vaapi`, `--enable-libdrm` with pinned `Vulkan-Headers` 1.4.341.0) were checked against FFmpeg 9.1's `configure` on 2026-12-15, leaving Windows and macOS hardware flags until their S1 spikes run | [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md), [step 5b design §6.4](superpowers/specs/2026-12-13-koma-render-step5-design.md#64-ffmpeg-linux-hardware-build-xtask-and-koma-ffmpeg) | Windows and macOS S1 spikes (remaining hardware flags) | Claude | Open |
 | V-44 | Bundle layouts for the FFmpeg libraries with `cargo-packager`. Since step 3b the build has four libraries: `libswresample` ships wherever `libavcodec` does, which needs it for the DSD and Opus decoders | [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md) | phase 1 packaging | Claude | Open |
 | V-45 | LGPL relinking instructions for a signed macOS bundle | [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md) | before the first signed release | Claude | Open |
 | V-46 | Hosted arm64 runners for each OS on public repositories. Labels `ubuntu-24.04-arm` and `windows-11-arm` exist (actions/runner-images README, 2026-12-06); best-effort arm64 packages are built with phase 1 step 11, when FFmpeg is bundled per architecture | [ADR-0030](adr/0030-supply-chain-and-release-engineering.md) | phase 1 step 11 | Claude | Open |

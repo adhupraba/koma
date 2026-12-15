@@ -29,7 +29,7 @@ Claude with the owner's delegation.
 | [0016](0016-motion-system.md) | Motion system | Accepted |
 | [0017](0017-fonts-and-icons.md) | Fonts and icons | Accepted |
 | [0018](0018-no-telemetry.md) | No telemetry | Accepted |
-| [0019](0019-workspace-and-crate-boundaries.md) | Workspace layout and crate boundaries | Accepted (refined by 0046) |
+| [0019](0019-workspace-and-crate-boundaries.md) | Workspace layout and crate boundaries | Accepted (refined by 0046, 0049) |
 | [0020](0020-window-chrome-and-resizing.md) | Window chrome and resizing | Accepted |
 | [0021](0021-media-server-libraries.md) | Media servers as library providers | Accepted |
 | [0022](0022-spikes-outside-the-gated-workspace.md) | Spikes outside the gated workspace | Accepted |
@@ -59,3 +59,4 @@ Claude with the owner's delegation.
 | [0046](0046-development-viewer-crate.md) | A development viewer crate, `koma-viewer`, until step 11; refines 0019 | Accepted (2026-12-13) |
 | [0047](0047-pr-branch-workflow.md) | Pull-request branch workflow; supersedes 0011 | Accepted (2026-12-14) |
 | [0048](0048-bsl-1-0-for-windows-clipboard-deps.md) | Boost Software License 1.0 for Slint's Windows clipboard crates; refines 0010 | Accepted (2026-12-14) |
+| [0049](0049-unforgeable-hardware-tokens-in-core.md) | Unforgeable hardware tokens in `koma-core` and shared GPU setup in `koma-render`; refines 0019 | Accepted (2026-12-15) |

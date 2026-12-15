@@ -25,7 +25,9 @@ Software decoding is the fallback whenever no hardware decoder handles a stream;
 GPU but costs CPU and battery.
 
 ## When a requirement is not met
-Koma does not crash. If no supported GPU API is available it shows a native message box that names the missing
-requirement and links to this page ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)). Planned (owner, 2026-12-13): render
-on the CPU through a software GPU instead, when one is available, so the film still plays ([progress](progress.md#deferred-findings)). A failed hardware
-decoder falls back to software decoding; `--safe-mode` forces software decoding and the single-layer composition.
+Koma does not crash. When no hardware GPU is available, `koma_render::open_device` falls back to a
+`wgpu::DeviceType::Cpu` software adapter (`lavapipe` on Linux, `WARP` on Windows) paired with software decoding so the
+film still plays ([ADR-0049](adr/0049-unforgeable-hardware-tokens-in-core.md)). If no supported GPU API (hardware or
+software) is available, Koma shows a native message box that names the missing requirement and links to this page
+([ADR-0028](adr/0028-diagnostics-without-telemetry.md)). A failed hardware decoder falls back to software decoding;
+`--safe-mode` forces software decoding and the single-layer composition.

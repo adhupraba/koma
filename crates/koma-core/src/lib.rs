@@ -1,10 +1,13 @@
 //! Koma's domain types and traits: the vocabulary the other crates share. No IO, no threads, no Koma dependency
 //! (ADR-0019).
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
+// ADR-0049: `pub unsafe fn` seal constructors only; zero unsafe operations.
+#[allow(unsafe_code)]
+pub mod hw;
 pub mod location;
 pub mod media;
 pub mod playable;
