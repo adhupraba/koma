@@ -5,7 +5,7 @@ Living summary. Full rationale: [design doc](../superpowers/specs/2026-12-01-kom
 
 ## Crate map
 ```
-koma-app (composition root: constructs adapters, creates the wgpu device, wires Slint)
+koma-app (composition root: constructs adapters, opens the shared GPU via koma-render, wires Slint)
   ├─► koma-ui ──► koma-core, koma-render (the video picture as a Slint image)
   └─► every adapter crate
 Adapters ──► koma-core (traits) ; helpers as listed:
@@ -17,9 +17,9 @@ koma-core ──► nothing in Koma (no IO)
 ```
 | Crate | Responsibility | unsafe |
 |---|---|---|
-| koma-app | composition root, startup, GPU/device setup, single instance, command line (today a skeleton that carries the application identity used by packaging) | only GPU-setup module, if Slint's API requires |
+| koma-app | composition root, startup, shared GPU setup via `koma_render::open_device`, single instance, command line (today a skeleton that carries the application identity used by packaging) | no ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)) |
 | koma-ui | Slint UI, theme tokens, view-models, navigation, focus, motion, in-window overlays | no |
-| koma-core | domain types, commands/events, traits, use-cases (no IO); since step 2: media time, source paths, the Playable and the `RandomAccess` byte stream ([README](../../crates/koma-core/README.md)) | no |
+| koma-core | domain types, commands/events, traits, use-cases (no IO); since step 2: media time, source paths, the Playable and the `RandomAccess` byte stream; since step 5b: zero-operation `hw` seal module ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)) ([README](../../crates/koma-core/README.md)) | **seal only** (`hw` module: zero unsafe operations, `pub unsafe fn` constructors only) |
 | koma-db | SQLite (`library.db`, `user.db`), migrations, backups, integrity check, repositories, FTS, settings | no |
 | koma-library | scan, change detection, source availability, filename parser, matcher, jobs | no |
 | koma-metadata | TMDB, Fanart.tv, MDBList, NFO providers; merge; OpenSubtitles search | no |
@@ -28,7 +28,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath`; a call hanging inside the OS cannot be interrupted ([README](../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
 | koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts; since step 4b: plays files with sound and picture, seeks exactly or while dragging, and goes on without a sound device; subtitles and hardware decoding follow ([README](../../crates/koma-player/README.md)) | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
-| koma-render | wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
+| koma-render | shared GPU setup (`koma_render::open_device`, used by `koma-viewer` and `koma-app` per [ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)), wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
 | koma-audio | output, DSP, passthrough; since step 4a: channel layouts, mixing, resampling, speed at unchanged pitch, limiter, audio clock, sound device on Linux ([README](../../crates/koma-audio/README.md)) | **yes** (passthrough module) |
 | koma-subs | parsers, renderer, libass bridge, sidecar matching | **yes** (libass module) |
 | koma-platform | OS integrations: credentials, media keys, window chrome, reduced-motion preference (video-layer surfaces if phase 2 adopts them) | **yes** |

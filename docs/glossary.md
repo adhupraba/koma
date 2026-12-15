@@ -67,3 +67,4 @@
 | Tone mapping | Compressing high-dynamic-range light above the knee into SDR display range while keeping reference white and hue (`koma-render::tonemap`) |
 | Letterbox | Fitting a picture into a target rectangle at its display aspect ratio with black bars on the top/bottom or left/right (`koma-render::layout`) |
 | Chroma siting | Where subsampled chroma samples sit relative to the luma samples they cover (`koma_core::ChromaLocation`, `koma_render::colour::Siting`) |
+| Semi-planar YUV | `NV12` / `P010` two-plane 4:2:0 hardware decoder layout: full-size luma plane plus half-width, half-height interleaved CbCr plane |

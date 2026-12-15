@@ -1,13 +1,18 @@
 # Phase 1 step 5: `koma-render` and hardware decoding — design
 
-- **Date:** 2026-12-13
-- **Status:** draft for the owner's approval; owner decisions of 2026-12-13: option A (section 2), the window in a
-  development program (5.6), HDR as bright as SDR (5.3)
+- **Date:** 2026-12-13 (amended 2026-12-15: section 6, step 5b Linux zero-copy hardware decoding, designed in full)
+- **Status:** approved; owner decisions of 2026-12-13: option A (section 2), the window in a development program (5.6),
+  HDR as bright as SDR (5.3); owner direction of 2026-12-15: implement the highest-performance, zero-late-refactoring
+  step 5b architecture now ([ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md))
 - **Roadmap:** [phase 1 step 5](../../roadmap.md#phase-1--core-player-and-library-local--smb)
 - **Builds on:** [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md) (hardware decode and the frame hand-off;
   Proposed, Linux part met), [ADR-0025](../../adr/0025-video-and-ui-composition.md) (one layer in phase 1, the six
   rules for later HDR output), [ADR-0003](../../adr/0003-slint-ui-with-skia-wgpu.md) (Slint with Skia on wgpu),
-  [ADR-0019](../../adr/0019-workspace-and-crate-boundaries.md) (crate edges, `unsafe`), [design doc §7.3–7.4](2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005),
+  [ADR-0019](../../adr/0019-workspace-and-crate-boundaries.md) and
+  [ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md) (crate edges, `unsafe`, hardware capability tokens,
+  shared GPU setup), [ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md) (GPU reference tests),
+  [ADR-0046](../../adr/0046-development-viewer-crate.md) (`koma-viewer`),
+  [design doc §7.3–7.4](2026-12-01-koma-design.md#73-hardware-decode-and-zero-copy--adr-0005),
   [step 4 design](2026-12-12-koma-player-step4-design.md)
 
 ## 1. Intent
@@ -230,16 +235,217 @@ known, so nothing is allocated per frame. The measurement and the outcome are re
 - New dependencies (Slint, wgpu and their trees) pass `cargo deny`; Slint's Royalty-free 2.0 exception (ADR-0010)
   already covers Slint. The About-screen requirement applies to the shipped app, from step 7.
 
-## 6. Outline of 5b (designed in full before its plan)
-- `GpuFrame` per ADR-0005; the hardware frame type in `koma-ffmpeg` returns its surface to the pool on drop.
-- Linux NVIDIA: Vulkan Video on the shared device (FFmpeg's Vulkan device context over Koma's device, frames context
-  made by Koma); Linux AMD: VA-API with DMA-BUF import (Vulkan Video on AMD once FFmpeg's DPB images pass validation).
-  Software decoding remains the fallback, and on Windows and macOS until their S1 parts run.
-- `koma-app`'s GPU-setup module opens the device with `wgpu-hal`'s `open_with_callback` and the extensions S1 listed;
-  `koma-render`'s interop module (the only `unsafe` in the crate) imports each decoder surface once.
-- `koma-player` keeps each hardware frame until the GPU work that samples it has completed (submission index).
-- NV12 and P010 enter the same convert pass. The seeks of [performance](../../testing/performance.md) are measured
-  again against their budgets.
+## 6. Design of 5b — Zero-copy hardware decoding on Linux
+
+### 6.1 Goals, non-goals, anti-goals (5b)
+**Goals**
+- **Zero-copy hardware decode on Linux:** H.264, HEVC, VP9 and AV1 in 8-bit (`NV12`) and 10-bit (`P010`) decode on the
+  GPU and reach `koma-render` without copying pixel data through CPU memory: Vulkan Video on the shared `VkDevice` on
+  NVIDIA, and VA-API on the adapter's matching DRM render node (`/dev/dri/renderD*`) with `DRM_PRIME` DMA-BUF import on
+  AMD and Intel ([ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md)).
+- **Transparent software fallback + staged software upload:** any stream or profile the hardware decoder does not handle
+  (12-bit, 4:2:2, 4:4:4, H.264 High 10, unsupported dimensions, non-Linux hosts until their S1 spikes run, or a CPU
+  software GPU) falls back seamlessly to software decoding (`libdav1d` for AV1, multithreaded software for others) —
+  including packet-1 fallback when a container lacked extradata at open time. Software-decoded frames in `koma-player`
+  stage into `koma-render::Staging` on the video decode thread so the UI thread stays within its ≤ 2 ms p99 budget for
+  both hardware and software playback.
+- **4K seek budgets met (≤ 150 ms keyframe, ≤ 500 ms accurate):** hardware decoding combines with non-reference frame
+  skipping (`AVCodecContext.skip_frame = AVDISCARD_NONREF`) while more than 1 s ahead of an accurate-seek target `from`
+  (restoring `AVDISCARD_DEFAULT` for the final 1 s so leaf B-frames at the target are decoded identically). Even at
+  193.5 fps (AMD VA-API) and 272.7 fps (NVIDIA Vulkan Video), decoding all 240 frames of an 8 s 4K GOP would otherwise
+  take 0.88–1.24 s.
+- **Zero late-stage refactoring ([ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md)):** shared GPU setup
+  (`koma_render::open_device`, with `wgpu-hal` `open_with_callback`, DRM render-node resolution via
+  `VK_EXT_physical_device_drm`, and automatic fallback to `wgpu::DeviceType::Cpu` software adapters such as `lavapipe`
+  and `WARP`) lives in `koma-render`, ready for `koma-app` in step 11 with zero `unsafe` in `koma-player`,
+  `koma-viewer`, `koma-ui` or `koma-app`.
+- **Cropping and coded-padding accuracy:** hardware surfaces carry coded dimensions (for example `1920 × 1088` for
+  `1920 × 1080`) and unapplied `crop_left` / `crop_top` offsets (`libavutil/frame.c:784-791`, FFmpeg 9.1, checked
+  2026-12-15). `koma-render`'s convert pass samples from `crop_origin` and clamps chroma interpolation to the visible
+  crop bounds so coded padding never bleeds into the picture edges.
+
+**Non-goals (5b)**: Windows (`D3D11VA`/`D3D12VA`) and macOS (`VideoToolbox`) hardware-decode hand-offs (wait for their
+deferred S1 spikes); live mid-process `wgpu::Device` hot-swap when moving a window between GPUs (impossible in stock
+Slint 1.19.1 single-layer composition, `i-slint-core-1.19.1/platform.rs:235-254` `SetPlatformError::AlreadySet`,
+checked 2026-12-15; Wayland PRIME composites across displays); dynamic peak / HDR10+ / Dolby Vision / glass blur (5c).
+
+**Anti-goals**: per-frame heap allocation in Koma's hand-off or import cache; dropping a hardware `VideoFrame` before
+the GPU submission sampling it has completed (use-after-free); import-cache key collisions across films or resolution
+changes; `Box::leak` in device-context setup; `unsafe` outside `koma-core::hw` (seal constructors only),
+`koma-ffmpeg::ffi` and `koma-render::interop`.
+
+### 6.2 Approaches considered for `koma-render` interop
+1. **`wgpu-hal` zero-copy import into `koma-render`'s existing wgpu three-pass pipeline (chosen).** Verified in
+   `wgpu-30.0.2` and `wgpu-hal-30.0.2` (checked 2026-12-15): `Device::create_texture_from_hal` accepts an explicit
+   `TextureUses::RESOURCE` initial state; `TextureFormat::NV12` and `TextureFormat::P010` expose `Plane0`/`Plane1` views
+   as `R8Unorm`/`Rg8Unorm` and `R16Unorm`/`Rg16Unorm` (`wgpu-types-30.0.2/src/texture/format.rs:487-490`);
+   `CommandEncoder::as_hal_mut` records raw Vulkan image barriers (`AVVkFrame` layout transition and VA-API
+   `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire/release); and `wgpu_hal::vulkan::Queue::add_wait_semaphore` /
+   `add_signal_semaphore` bind FFmpeg's `AVVkFrame` timeline semaphores directly to `wgpu::Queue::submit`. Hardware
+   surfaces enter one semi-planar convert variant in the same command encoder, feeding the exact same linear
+   `Rgba16Float` intermediate, Catmull-Rom/bilinear scale pass and dithered sRGB output pass as 5a, and the semi-planar
+   shader is tested on `lavapipe`, `WARP` and `Metal` in CI against the `f64` CPU reference ([ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md)).
+2. **Separate raw-Vulkan conversion pass outside wgpu (as in spike S1).** Rejected: duplicates colour, transfer,
+   tone-mapping, gamut, scaling and dithering shaders, requires two queue submissions per frame, and will not extend to
+   Windows D3D12 or macOS Metal.
+3. **GPU-to-GPU blit from imported `VkImage` into pooled `R8Uint`/`R16Uint` planar textures.** Rejected: wastes 4K
+   memory bandwidth every frame when direct sampling in the convert pass is zero-copy.
+
+### 6.3 Capability tokens and descriptors (`koma-core::hw` and `koma-render::frame`)
+Per [ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md), `koma-core::hw` defines:
+- `SemiPlanarFormat` (`Nv12`, `P010`) and `CropRect { left: u32, top: u32, width: u32, height: u32 }` (validated against
+  `(coded_width, coded_height)` with checked arithmetic and non-zero visible dimensions).
+- `VulkanDevice` (`pub unsafe fn new(...)`): sealed raw Vulkan proc-address loader, `VkInstance`, `VkPhysicalDevice`,
+  `VkDevice`, enabled instance and device extension `&'static CStr` lists, `VulkanQueueFamily` descriptors (graphics,
+  compute and optional video-decode queue family with `video_ops`), and feature booleans (`has_video_maintenance1`,
+  `has_video_maintenance2`, `has_vp9_decode`).
+- `VulkanSurface<'a>` (`pub unsafe fn new(...)`): borrows `&'a VideoFrame`, carries `(pool_id: u64, surface_id: u64)`,
+  `device: u64`, `format: SemiPlanarFormat`, `(coded_width, coded_height)`, `crop: CropRect`, and a frame-lock callback
+  closure/vtable implemented by `koma-ffmpeg` (`with_locked`) that acquires `AVVulkanFramesContext.lock_frame`, yields
+  `VulkanLockedFrame { images, vk_format, layouts, semaphores, wait_values }` (supporting single multiplanar or per-plane
+  `AVVkFrame` layouts), writes back `VulkanCommit { new_layout, new_access, signal_values }` on success, and always
+  calls `unlock_frame` in a drop guard.
+- `#[cfg(unix)] DmaBufSurface<'a>`: safe struct holding `(pool_id: u64, surface_id: u64)`, `format: SemiPlanarFormat`,
+  `(coded_width, coded_height)`, `crop: CropRect`, and `layers: [DmaBufLayer<'a>; 2]` (`BorrowedFd<'a>`, `drm_fourcc`,
+  `modifier`, `offset`, `pitch`, `object_size`).
+- `HwSurface<'a>`: `Vulkan(VulkanSurface<'a>)` or `#[cfg(unix)] DmaBuf(DmaBufSurface<'a>)`.
+- In `koma-render::frame`: `GpuFrame<'a> { pub surface: HwSurface<'a>, pub sample_aspect: (u32, u32), pub colour: ColourDescription, pub hdr: HdrMetadata }`.
+
+### 6.4 FFmpeg Linux hardware build (`xtask`) and `koma-ffmpeg`
+- **Pinned `Vulkan-Headers` 1.4.341.0:** FFmpeg 9.1's `configure` (`configure:7714,7758,3517`, checked 2026-12-15)
+  requires `vulkan >= 1.3.277` for `--enable-vulkan` and `vulkan >= 1.4.317` (`CONFIG_VULKAN_1_4`) for
+  `vp9_vulkan_hwaccel`, whereas Ubuntu 24.04 (`ubuntu-latest` in CI) ships `libvulkan-dev` 1.3.275. `xtask/ffmpeg.toml`
+  pins Khronos `Vulkan-Headers` `vulkan-sdk-1.4.341.0.tar.gz` (Apache-2.0, SHA-256 verified 2026-12-15; `xtask` gains
+  `.tar.gz` unpacking alongside `.tar.xz`), installs `include/vulkan` and `include/vk_video` into
+  `.ffmpeg/install/include` on Linux, and writes `.ffmpeg/install/lib/pkgconfig/vulkan.pc` (`Version: 1.4.341`), with
+  zero C compilation and no compile-time `libvulkan.so` link.
+- **Linux FFmpeg configure flags (`revision = 3`):** `configure.linux` adds `"--enable-vulkan"`, `"--enable-vaapi"` and
+  `"--enable-libdrm"`. `xtask` verifies `CONFIG_VULKAN`, `CONFIG_VULKAN_1_4`, `CONFIG_VAAPI` and `CONFIG_LIBDRM` in
+  `config.h`, and `CONFIG_{H264,HEVC,AV1,VP9}_{VULKAN,VAAPI}_HWACCEL` in `config_components.h`. Linux CI
+  (`ci.yml`, `scheduled.yml`) installs `libva-dev` and `libdrm-dev`.
+- **`koma_ffmpeg::HardwareDevice` (`Send + Sync`, cloned via `av_buffer_ref`):**
+  - `HardwareDevice::vulkan(&VulkanDevice)` builds an `AVHWDeviceContext` (`AV_HWDEVICE_TYPE_VULKAN`), storing the
+    extension pointer arrays and `VkPhysicalDeviceFeatures2` `pNext` chain (`Vulkan11`, `Vulkan12`, `Vulkan13`,
+    `VideoMaintenance1`, `VideoMaintenance2`, `VideoDecodeVP9`) in a heap box attached to `ctx->user_opaque` and freed
+    by `ctx->free` when the last FFmpeg reference drops (tracked by `live::{opened, closed}`; zero `Box::leak`).
+  - `#[cfg(target_os = "linux")] HardwareDevice::vaapi(render_node: &Path)` opens `AV_HWDEVICE_TYPE_VAAPI` on the exact
+    DRM render node.
+- **`VideoDecoder::open_with_hardware` and transparent fallback:**
+  - Accepts `hardware: Option<&HardwareDevice>` and `extra_hw_frames: u32` (`VideoDecoder::open` delegates with
+    `None, 0`).
+  - Pure decision helper `hw_decode_plan` enables hardware decoding only for codecs with Linux hwaccels (H.264, HEVC,
+    VP9, AV1, MPEG-2, VC-1) whose probed pixel format is unknown or 8-/10-bit 4:2:0. For AV1 with hardware enabled it
+    selects FFmpeg's native `"av1"` decoder (`avcodec_find_decoder_by_name`); otherwise `avcodec_find_decoder` picks
+    `libdav1d`.
+  - `get_format` callback (under `guard::guarded`): for Vulkan, allocates a custom `AVVulkanFramesContext` via
+    `avcodec_get_hw_frames_parameters`, strips `STORAGE` and `VIDEO_ENCODE_SRC_KHR` from `usage`, sets `img_flags` to
+    `MUTABLE_FORMAT | EXTENDED_USAGE` (avoiding `ALIAS`, which fails NVIDIA validation `VUID-06811`), and attaches a
+    monotonic `AtomicU64` `pool_id` to `AVHWFramesContext.user_opaque`. If the hardware format is not offered on a
+    non-AV1 decoder, `get_format` falls back to a software YUV format.
+  - Because FFmpeg 9.1's native `"av1"` decoder has no software pixel path (`libavcodec/av1dec.c:710-712`),
+    `VideoDecoder` retains the copied `AVCodecParameters`, `time_base` and `threads` until the first frame is decoded:
+    if hardware decoding fails on `send_packet` / `receive_frame` before emitting any frame, `VideoDecoder` swaps to a
+    fresh software decoder (`libdav1d` for AV1) and replays that packet transparently.
+  - `VideoDecoder::set_skip_non_ref(&mut self, skip: bool)` toggles `AVCodecContext.skip_frame` between
+    `AVDISCARD_NONREF` and `AVDISCARD_DEFAULT`.
+- **`VideoFrame::hw_surface(&self) -> Option<HwSurface<'_>>`:**
+  - Returns `None` for software frames (whose `pixel_format()` and `plane(i)` continue to work unchanged).
+  - On `receive_frame` of a VA-API frame, calls `vaSyncSurface` on the decode thread and maps a reusable
+    `AV_PIX_FMT_DRM_PRIME` `AVFrame` owned inside `VideoFrame` (allocated lazily once per `VideoFrame`, unreffed on
+    refill/drop — zero per-frame allocation) with `AV_HWFRAME_MAP_READ`, exposing two `BorrowedFd<'_>` layers as
+    `HwSurface::DmaBuf`. If a driver exports a single multi-plane DRM layer instead of two separate layers, both layers
+    reference its `BorrowedFd<'_>` with their respective plane offsets and pitches, or `koma-render` imports each plane
+    cleanly.
+  - For a Vulkan Video frame (`AV_PIX_FMT_VULKAN`), exposes `HwSurface::Vulkan` borrowing `&self`, reading `(crop_left,
+    crop_top)` and visible `(width - crop_left, height - crop_top)`.
+
+### 6.5 Shared GPU setup, semi-planar convert pass, and zero-copy interop (`koma-render`)
+- **`koma_render::open_device() -> Result<SharedGpu, RenderError>`:**
+  - Enumerates adapters on the OS-native backend (`Vulkan` on Linux/Unix, `Dx12` on Windows, `Metal` on macOS). Pure
+    selection logic filters by `WGPU_ADAPTER_NAME` when set, prefers hardware GPUs (`DiscreteGpu`, `IntegratedGpu`,
+    `VirtualGpu`) in the system's adapter order (preserving `DRI_PRIME` and `VK_LAYER_MESA_device_select`), and falls
+    back to `DeviceType::Cpu` (`lavapipe`, `WARP`) when no hardware GPU is present.
+  - On Linux Vulkan hardware GPUs, opens the device through `wgpu-hal`'s `open_with_callback`, enabling available
+    extensions (`VK_KHR_video_queue`, `VK_KHR_video_decode_queue`, `VK_KHR_video_decode_h264`,
+    `VK_KHR_video_decode_h265`, `VK_KHR_video_decode_av1`, `VK_KHR_video_decode_vp9`, `VK_KHR_video_maintenance1`,
+    `VK_KHR_video_maintenance2`, `VK_KHR_external_memory_fd`, `VK_EXT_external_memory_dma_buf`,
+    `VK_EXT_image_drm_format_modifier`, `VK_KHR_external_semaphore_fd`, `VK_KHR_image_format_list`,
+    `VK_EXT_queue_family_foreign`), dedicated compute and video-decode queues, and `wgpu::Features::TIMESTAMP_QUERY |
+    TEXTURE_FORMAT_NV12 | TEXTURE_FORMAT_P010` where supported. Queries `VkPhysicalDeviceDrmPropertiesEXT` to map
+    `(render_major, render_minor)` to `/dev/dri/renderD*`.
+  - Pure capability rule: NVIDIA (`vendor == 0x10de`) with a Vulkan Video decode queue and compute queue →
+    `HwDecodeCap::Vulkan(VulkanDevice)`; AMD/Intel/other hardware GPU with a resolved DRM render node and DMA-BUF
+    modifier import extensions (or env override `KOMA_HW_DECODE=vulkan|vaapi|off` for testing both paths on AMD) →
+    `HwDecodeCap::Vaapi(PathBuf)`; `Cpu` adapter or missing extensions → `HwDecodeCap::None`.
+- **Semi-planar convert pipeline (`convert_semi.wgsl`) and crop bounds:**
+  - Adds a second convert `RenderPipeline` in `Renderer::new` taking `texture_2d<f32>` luma (`R8Unorm` or `R16Unorm`)
+    and `texture_2d<f32>` interleaved CbCr (`Rg8Unorm` or `Rg16Unorm`), sharing the exact same colour, transfer,
+    tone-map and gamut WGSL logic as `convert.wgsl`.
+  - `ConvertUniforms` adds `crop_origin: vec2<u32>`, `chroma_bounds: vec4<f32>` (`min_x, min_y, max_x, max_y` in chroma
+    texels, clamped to the visible crop rectangle) and a `sample_scale: f32` factor (`255.0` for `R8Unorm`, `65535.0 /
+    64.0` for `R16Unorm` P010 where the 10-bit code sits in bits `15..6`, `1.0` for integer planar textures), feeding
+    the unchanged `normalise(full_range, bits)` scale and offset.
+  - `Renderer::upload_semi_planar` (safe cross-OS entry point uploading synthetic `NV12`/`P010` planes into
+    `R8Unorm`+`Rg8Unorm` / `R16Unorm`+`Rg16Unorm` textures) lets CI on `lavapipe`, `WARP` and `Metal` test every
+    semi-planar branch, P010 bit scaling, crop offset and coded-padding edge clamp against `testing.rs`'s `f64` CPU
+    reference ([ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md)).
+- **Import cache and synchronisation (`Renderer::draw_gpu` / `Renderer::draw_gpu_timed`):**
+  - Cache keyed by `(pool_id, surface_id)`, storing imported `wgpu::Texture`s, plane `wgpu::TextureView`s and bind
+    groups. Whenever a frame arrives with a new `pool_id`, entries from previous pools are evicted so VRAM never grows
+    across streams (caller ensures earlier submissions are retired or kept alive by wgpu's internal `Arc` until the
+    submission completes).
+  - **Vulkan Video:** locks `VulkanSurface`, imports `VkImage` once via `wgpu_hal::vulkan::Device::texture_from_raw`
+    (`TextureMemory::External`) + `create_texture_from_hal(..., TextureUses::RESOURCE)`, records a raw Vulkan image
+    barrier from `AVVkFrame.layout` to `SHADER_READ_ONLY_OPTIMAL` via `encoder.as_hal_mut`, stages
+    `add_wait_semaphore(sem, Some(wait_val), FRAGMENT_SHADER)` and `add_signal_semaphore(sem, Some(wait_val + 1))` on
+    `queue.as_hal`, commits `(SHADER_READ_ONLY_OPTIMAL, SHADER_READ, wait_val + 1)` and unlocks, then runs the wgpu
+    semi-planar convert, scale and output passes in the same `CommandEncoder`.
+  - **VA-API DMA-BUF:** on first sight of `(pool_id, surface_id)`, creates two single-plane `VkImage`s (`R8_UNORM` +
+    `R8G8_UNORM` or `R16_UNORM` + `R16G16_UNORM`) with `ImageTiling::DRM_FORMAT_MODIFIER_EXT`, duplicates each
+    `BorrowedFd` (`libc::dup`), binds imported `VkDeviceMemory` (`ImportMemoryFdInfoKHR` +
+    `MemoryDedicatedAllocateInfo`; owned and destroyed by the `DropCallback` passed to `texture_from_raw`), and caches
+    their `wgpu::Texture`s and bind group. Each frame, records a `VK_QUEUE_FAMILY_FOREIGN_EXT` → `gfx_family` acquire
+    barrier before the convert pass and a `gfx_family` → `VK_QUEUE_FAMILY_FOREIGN_EXT` release barrier after the convert
+    pass in the same `CommandEncoder`.
+
+### 6.6 `koma-player` and `koma-viewer` integration
+- **Hardware frame lifetime (`SubmissionIndex`):** when `Player::frame_at` hands out a hardware `VideoFrame` (or
+  `FrameQueue::take` replaces an earlier shown hardware frame), that `VideoFrame` is not returned to `FrameQueue`'s
+  `spare` list until the GPU submission that sampled it finishes. `koma-player` provides an `InFlight` ring (no
+  per-frame allocation): the UI thread tags the drawn frame with the `wgpu::SubmissionIndex` from `queue.submit` (or a
+  monotonic ticket retired by `queue.on_submitted_work_done`), and completed frames return to `FrameQueue` for decoder
+  reuse. `extra_hw_frames` is set to `12` (`ROOM` 6 + shown 1 + in-flight submissions 3 + safety margin 2).
+- **Staged software fallback in `VideoWorker`:** when `Player` is configured with a `wgpu::Device` for rendering,
+  `VideoWorker` lazily maintains a 8-slot `koma_render::Staging` ring for software-decoded frames (`hw_surface().is_none()`)
+  and writes planes into a `Slot` on the video decode thread, handing the `Slot` through `FrameQueue` alongside the
+  frame metadata so the UI thread calls `Renderer::upload_staged` (~0.28 ms p50 / 0.66 ms p99) instead of copying 25 MB
+  on the UI thread. When `StagingFull` occurs transiently, the UI thread falls back cleanly to `Renderer::upload`.
+- **Accurate-seek non-reference skipping:** in `VideoWorker`, while `from` is `Some(target)` and the last seen frame /
+  packet time lies more than `1 s` before `target`, `VideoWorker` calls `decoder.set_skip_non_ref(true)`. Once within
+  `1 s` of `target` (or once `from` is cleared), it restores `decoder.set_skip_non_ref(false)` so the target frame
+  itself is never skipped even if it is a leaf non-reference B-frame.
+- **`koma-viewer` and `koma-player --example play --hw`:** `koma-viewer` replaces its `wgpu::Adapter::request_device`
+  setup with `koma_render::open_device()`, builds `koma_ffmpeg::HardwareDevice` when `HwDecodeCap` is available, draws
+  hardware frames via `Renderer::draw_gpu` (or `draw_gpu_timed` under `--measure`) and software frames via
+  `upload_staged` + `draw`, and retires hardware frames on GPU submission completion. `play.rs` gains `--hw` to measure
+  4K open, keyframe seek and accurate seek on both AMD VA-API and NVIDIA Vulkan Video.
+
+### 6.7 Testing and measurements (5b)
+- **Unit & mutation tests (all three CI OSes):** `koma-core::hw` token invariants, `CropRect` validation and lock-guard
+  commit/rollback; `xtask` `.tar.gz` pins, `Vulkan-Headers` steps and Linux `config.h`/`config_components.h` checks;
+  `koma-ffmpeg` `hw_decode_plan`, AV1 packet-1 software fallback, `set_skip_non_ref` on a multi-B-frame clip, and
+  VA-API/Vulkan error paths; `koma-render` `device_select` pure rules + GPU `f64` reference tests of semi-planar `NV12`
+  and `P010`, crop offsets, and `1920 × 1080`-in-`1920 × 1088` toxic-padding isolation on `lavapipe`, `WARP` and
+  `Metal`; `koma-player` in-flight frame retirement, `Staging` software fallback, and accurate-seek `skip_non_ref`
+  frame-exactness against unskipped seeks.
+- **Linux GPU integration & performance benchmarks (owner's hybrid laptop, mains power):**
+  - Decode & render H.264, HEVC 10-bit HDR10, VP9 and AV1 clips through VA-API on AMD Radeon 780M (`DRI_PRIME=0`) and
+    Vulkan Video on NVIDIA RTX 4060 (`DRI_PRIME=1`), comparing read-back pixels against software decode within ±2 code
+    values.
+  - Re-measure the 4K HEVC 10-bit 120 Mb/s sample (`play --hw` and `koma-viewer --measure 8`) on both AMD 780M and RTX
+    4060 against the open (≤ 500 ms), keyframe seek (≤ 150 ms), accurate seek (≤ 500 ms) and UI-thread (≤ 2 ms p99)
+    budgets, plus software-GPU (`lavapipe`) fallback, and record all numbers in
+    [performance](../../testing/performance.md).
 
 ## 7. Outline of 5c
 Dynamic peak from a compute histogram of each frame (BT.2390 with a per-scene peak); HDR10+ dynamic metadata; Dolby
