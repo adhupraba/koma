@@ -12,8 +12,11 @@ use crate::decode::{ReceiveOutcome, SendOutcome, receive_outcome, send_outcome, 
 use crate::error::check;
 use crate::ffi::demux::Demuxer;
 use crate::ffi::frame::{AudioFrame, Frame, VideoFrame};
+use crate::ffi::hw_shim::{self, HardwareDevice, HwCallbackState};
 use crate::ffi::packet::Packet;
+use crate::ffi::read_u32;
 use crate::guard::{non_null, present};
+use crate::hw::{self, HwPlan, PoolTracker};
 use crate::live;
 
 const VIDEO: c_int = sys::AVMediaType::AVMEDIA_TYPE_VIDEO as c_int;
@@ -23,21 +26,69 @@ const AUDIO: c_int = sys::AVMediaType::AVMEDIA_TYPE_AUDIO as c_int;
 /// threads (FLAC has them) would only delay the first frame.
 const AUDIO_THREADS: c_int = 1;
 
-/// An open software decoder (FFmpeg's codec context), the part every kind of decoder shares. It holds a copy of its
-/// stream's codec parameters, so it does not borrow the demuxer. Dropping it frees the context.
+/// Owned copy of `AVCodecParameters`, retained while a hardware decoder has not yet emitted its first
+/// frame so a packet-1 hwaccel failure can swap transparently to a software decoder without borrowing the
+/// `Demuxer`.
+struct CodecParameters(NonNull<sys::AVCodecParameters>);
+
+// SAFETY: `CodecParameters` uniquely owns its `AVCodecParameters` allocation and nothing else references it.
+unsafe impl Send for CodecParameters {}
+
+impl CodecParameters {
+    /// Copies `src` into a fresh `AVCodecParameters`.
+    ///
+    /// # Safety
+    /// `src` must be valid for reads.
+    unsafe fn copy(src: *const sys::AVCodecParameters) -> Result<Self, FfmpegError> {
+        // SAFETY: `avcodec_parameters_alloc` takes no arguments and returns a zeroed struct or null.
+        non_null(unsafe { sys::avcodec_parameters_alloc() }).and_then(|ptr| {
+            live::opened();
+            let owned = Self(ptr);
+            // SAFETY: `owned` is freshly allocated and `src` is valid by the caller's contract.
+            check(unsafe { sys::avcodec_parameters_copy(owned.0.as_ptr(), src) }).map(|_| owned)
+        })
+    }
+
+    fn as_ptr(&self) -> *const sys::AVCodecParameters {
+        self.0.as_ptr()
+    }
+}
+
+impl Drop for CodecParameters {
+    fn drop(&mut self) {
+        let mut ptr = self.0.as_ptr();
+        // SAFETY: `ptr` came from `avcodec_parameters_alloc` and is owned solely by `self`.
+        unsafe { sys::avcodec_parameters_free(&raw mut ptr) };
+        live::closed();
+    }
+}
+
+/// Parameters saved to open a software decoder if a hardware decoder fails before emitting frame 1.
+struct SoftwareFallback {
+    parameters: CodecParameters,
+    time_base: sys::AVRational,
+    threads: c_int,
+}
+
+/// An open decoder (FFmpeg's codec context), the part every kind of decoder shares. It holds a copy of its
+/// stream's codec parameters, so it does not borrow the demuxer. Dropping it frees the context before any
+/// attached hardware callback state.
 pub(crate) struct Decoder {
-    context: NonNull<sys::AVCodecContext>,
+    pub(super) context: NonNull<sys::AVCodecContext>,
     /// The decoder's name, such as "h264".
     name: &'static CStr,
     /// The stream's time base, which the decoder's `pkt_timebase` and its frames' timestamps use.
     time_base: Option<TimeBase>,
+    /// State referenced by `AVCodecContext.opaque` while hardware decoding is attached; dropped only after
+    /// `avcodec_free_context` completes.
+    pub(super) hw_state: Option<Box<HwCallbackState>>,
 }
 
 // SAFETY: a `Decoder` owns its codec context and everything it reaches (a copy of the codec parameters, the decoder's
-// private state, its buffer pools and its worker threads, which FFmpeg starts and joins itself), and nothing else holds
-// the pointer. FFmpeg ties none of it to the thread that opened it, so it can move to another thread (the decode
-// thread). `name` is a static string. `Decoder` stays `!Sync` (its raw pointer makes it so, and nothing implements
-// `Sync`): a codec context is not safe for concurrent use.
+// private state, its buffer pools, its boxed `HwCallbackState` and its worker threads, which FFmpeg starts and joins
+// itself), and nothing else holds the pointer. FFmpeg ties none of it to the thread that opened it, so it can move to
+// another thread (the decode thread). `name` is a static string. `Decoder` stays `!Sync` (its raw pointer makes it so,
+// and nothing implements `Sync`): a codec context is not safe for concurrent use.
 unsafe impl Send for Decoder {}
 
 impl Decoder {
@@ -55,28 +106,35 @@ impl Decoder {
         video: bool,
         threads: c_int,
     ) -> Result<Decoder, FfmpegError> {
-        let wanted = if video { VIDEO } else { AUDIO };
-        demuxer
-            .stream_parameters(stream)
-            // SAFETY: the parameters belong to the demuxer, which `demuxer` keeps alive.
-            .filter(|&(parameters, _)| unsafe { media_type(parameters) } == wanted)
-            .ok_or(FfmpegError::Ffmpeg {
-                code: sys::AVERROR(sys::EINVAL),
-            })
-            .and_then(|(parameters, time_base)| {
-                // SAFETY: as above; demuxers set `codec_id` from FFmpeg's own tables, so it is a valid `AVCodecID`.
-                // `avcodec_find_decoder` returns a static decoder (FFmpeg lists `libdav1d` before its native AV1
-                // decoder, which needs hardware, `libavcodec/allcodecs.c`) or null.
-                present(
-                    unsafe { sys::avcodec_find_decoder((*parameters).codec_id) },
-                    FfmpegError::UnsupportedCodec,
-                )
-                .and_then(|codec| Decoder::alloc(codec, time_base))
-                .and_then(|decoder| {
-                    // SAFETY: the decoder was just allocated for `codec` and is not open; `parameters` is valid as
-                    // above.
-                    unsafe { decoder.start(parameters, time_base, threads) }
-                })
+        let (parameters, time_base) = stream_of_kind(demuxer, stream, video)?;
+        // SAFETY: `parameters` belongs to `demuxer`, which stays alive for this call.
+        unsafe { Self::open_from_parameters(parameters, time_base, threads, None, None, 0) }
+    }
+
+    /// Opens a decoder directly from `AVCodecParameters`, optionally naming a decoder (such as `c"av1"`)
+    /// and attaching a [`HardwareDevice`].
+    ///
+    /// # Safety
+    /// `parameters` must be valid for reads.
+    unsafe fn open_from_parameters(
+        parameters: *const sys::AVCodecParameters,
+        time_base: sys::AVRational,
+        threads: c_int,
+        decoder_name: Option<&'static CStr>,
+        hardware: Option<&HardwareDevice>,
+        extra_hw_frames: u32,
+    ) -> Result<Decoder, FfmpegError> {
+        // SAFETY: `parameters` is valid by the caller's contract; `avcodec_find_decoder*` returns a static
+        // decoder or null.
+        let raw_codec = match decoder_name {
+            Some(name) => unsafe { sys::avcodec_find_decoder_by_name(name.as_ptr()) },
+            None => unsafe { sys::avcodec_find_decoder((*parameters).codec_id) },
+        };
+        present(raw_codec, FfmpegError::UnsupportedCodec)
+            .and_then(|codec| Decoder::alloc(codec, time_base))
+            .and_then(|decoder| {
+                // SAFETY: `decoder` was just allocated and is not open; `parameters` is valid as above.
+                unsafe { decoder.start(parameters, time_base, threads, hardware, extra_hw_frames) }
             })
     }
 
@@ -96,27 +154,35 @@ impl Decoder {
                 // SAFETY: a decoder's name is a static NUL-terminated string.
                 name: unsafe { CStr::from_ptr((*codec.as_ptr()).name) },
                 time_base: TimeBase::new(time_base.num, time_base.den),
+                hw_state: None,
             }
         })
     }
 
-    /// Copies the stream's codec parameters into the context, sets the packet time base and the thread count, and
-    /// opens the decoder (`avcodec_open2`, with the codec it was allocated for).
+    /// Copies the stream's codec parameters into the context, sets the packet time base, thread count and
+    /// optional hardware device context, and opens the decoder (`avcodec_open2`).
     ///
     /// # Safety
     /// The decoder was just allocated by [`Decoder::alloc`] and is not open; `parameters` is valid for reads.
     unsafe fn start(
-        self,
+        mut self,
         parameters: *const sys::AVCodecParameters,
         time_base: sys::AVRational,
         threads: c_int,
+        hardware: Option<&HardwareDevice>,
+        extra_hw_frames: u32,
     ) -> Result<Decoder, FfmpegError> {
         let context = self.context.as_ptr();
         // SAFETY: the caller's contract; the copy fails only when an allocation does.
         check(unsafe { sys::avcodec_parameters_to_context(context, parameters) })
             .and_then(|_| {
-                // SAFETY: the caller's contract; the context is not open, so its settings may be written. No options
-                // are given, and the codec is the one the context was allocated for (`ptr::null` would pick it too).
+                // SAFETY: `context` is freshly allocated and unopened; `self.hw_state` outlives `context` in `Drop`.
+                unsafe { hw_shim::maybe_install_hw_context(context, hardware, extra_hw_frames) }
+            })
+            .and_then(|hw_state| {
+                self.hw_state = hw_state;
+                // SAFETY: the caller's contract; the context is not open, so its settings may be written. No
+                // options are given, and the codec is the one the context was allocated for.
                 unsafe {
                     (*context).pkt_timebase = time_base;
                     (*context).thread_count = threads;
@@ -133,6 +199,15 @@ impl Decoder {
     /// The decoder's name, such as "h264" or "libdav1d".
     pub(crate) fn name(&self) -> &str {
         self.name.to_str().unwrap_or_default()
+    }
+
+    /// Sets `AVCodecContext.skip_frame` to skip non-reference frames (`AVDISCARD_NONREF`) or decode all
+    /// frames (`AVDISCARD_DEFAULT`).
+    pub(crate) fn set_skip_non_ref(&mut self, skip: bool) {
+        // SAFETY: the context is open and `&mut self` means nothing else writes `skip_frame`.
+        unsafe {
+            (*self.context.as_ptr()).skip_frame = hw::skip_frame_value(skip);
+        }
     }
 
     /// Sends `packet` (`avcodec_send_packet`); returns FFmpeg's code.
@@ -172,8 +247,27 @@ impl Drop for Decoder {
         // SAFETY: the context came from `avcodec_alloc_context3` and nothing else holds it; `avcodec_free_context`
         // closes it if it is open (joining its worker threads), then frees it.
         unsafe { sys::avcodec_free_context(&raw mut context) };
+        // Drop `hw_state` strictly after `avcodec_free_context` has joined worker threads.
+        let _ = self.hw_state.take();
         live::closed();
     }
+}
+
+/// Validates that `stream` exists in `demuxer` and matches `video` (video vs audio), returning its raw
+/// codec parameters and stream time base.
+fn stream_of_kind(
+    demuxer: &Demuxer,
+    stream: usize,
+    video: bool,
+) -> Result<(*const sys::AVCodecParameters, sys::AVRational), FfmpegError> {
+    let wanted = if video { VIDEO } else { AUDIO };
+    demuxer
+        .stream_parameters(stream)
+        // SAFETY: the parameters belong to the demuxer, which `demuxer` keeps alive.
+        .filter(|&(parameters, _)| unsafe { media_type(parameters) } == wanted)
+        .ok_or(FfmpegError::Ffmpeg {
+            code: sys::AVERROR(sys::EINVAL),
+        })
 }
 
 /// The media type of `parameters`, read as a plain integer like the other enum fields.
@@ -189,8 +283,9 @@ unsafe fn media_type(parameters: *const sys::AVCodecParameters) -> c_int {
     }
 }
 
-/// A software video decoder for one stream. It copies the stream's codec parameters when it is opened, so it does not
-/// borrow the [`Demuxer`] and can move to its own thread; it never uses hardware decoding.
+/// A video decoder for one stream (software, or hardware-accelerated with transparent software fallback). It
+/// copies the stream's codec parameters when opened, so it does not borrow the [`Demuxer`] and can move to
+/// its own thread.
 ///
 /// Decoding follows FFmpeg's send and receive model: send packets with [`send_packet`](VideoDecoder::send_packet)
 /// until it reports [`SendOutcome::Full`], then receive frames with [`receive_frame`](VideoDecoder::receive_frame)
@@ -201,12 +296,17 @@ unsafe fn media_type(parameters: *const sys::AVCodecParameters) -> c_int {
 /// A `VideoDecoder` can move to another thread but cannot be shared between threads.
 pub struct VideoDecoder {
     decoder: Decoder,
+    fallback: Option<SoftwareFallback>,
+    pool_tracker: PoolTracker,
+    hw_requested: bool,
+    emitted_frame: bool,
+    skip_non_ref: bool,
 }
 
 impl VideoDecoder {
-    /// Opens a decoder for the video stream `stream` (an index into [`MediaInfo::streams`](crate::MediaInfo::streams))
-    /// of `demuxer`. `threads` is the number of decoding threads; `None` lets FFmpeg pick one from the number of
-    /// processors. AV1 decodes through `libdav1d`.
+    /// Opens a software decoder for the video stream `stream` (an index into
+    /// [`MediaInfo::streams`](crate::MediaInfo::streams)) of `demuxer`. `threads` is the number of decoding
+    /// threads; `None` lets FFmpeg pick one from the number of processors. AV1 decodes through `libdav1d`.
     ///
     /// # Errors
     /// [`FfmpegError::Ffmpeg`] with `AVERROR(EINVAL)` when the file has no stream `stream` or it is not a video
@@ -217,8 +317,109 @@ impl VideoDecoder {
         stream: usize,
         threads: Option<NonZeroU32>,
     ) -> Result<VideoDecoder, FfmpegError> {
-        Decoder::open(demuxer, stream, true, thread_count(threads))
-            .map(|decoder| VideoDecoder { decoder })
+        Self::open_with_hardware(demuxer, stream, threads, None, 0)
+    }
+
+    /// Opens a video decoder for `stream` of `demuxer`, optionally using `hardware` for hardware decoding
+    /// with `extra_hw_frames` extra surfaces reserved in the decoder pool.
+    ///
+    /// Unsupported codecs or pixel formats (for example 12-bit, 4:2:2, 4:4:4 or cover art) open directly in
+    /// software. If hardware initialisation fails on the first packet (such as an unsupported profile on
+    /// FFmpeg's native `"av1"` decoder), the decoder swaps transparently to software and replays that packet.
+    ///
+    /// # Errors
+    /// [`FfmpegError::Ffmpeg`] with `AVERROR(EINVAL)` when the file has no stream `stream` or it is not a video
+    /// stream; [`FfmpegError::UnsupportedCodec`] when the build has no decoder for its codec;
+    /// [`FfmpegError::OutOfMemory`] or another error when FFmpeg cannot open the decoder.
+    pub fn open_with_hardware(
+        demuxer: &Demuxer,
+        stream: usize,
+        threads: Option<NonZeroU32>,
+        hardware: Option<&HardwareDevice>,
+        extra_hw_frames: u32,
+    ) -> Result<VideoDecoder, FfmpegError> {
+        let (parameters, time_base) = stream_of_kind(demuxer, stream, true)?;
+        // SAFETY: `parameters` belongs to `demuxer`, which stays alive for this call.
+        let (codec_id, probed_pix_fmt) = unsafe {
+            (
+                read_u32(ptr::addr_of!((*parameters).codec_id)),
+                (*parameters).format,
+            )
+        };
+        let plan = hw::hw_decode_plan(codec_id, probed_pix_fmt, hw_shim::device_kind(hardware));
+        // SAFETY: `parameters` is valid as above.
+        unsafe {
+            Self::open_with_plan(
+                parameters,
+                time_base,
+                thread_count(threads),
+                plan,
+                hardware,
+                extra_hw_frames,
+            )
+        }
+    }
+
+    /// Opens a `VideoDecoder` according to a precomputed [`HwPlan`]; also used by unit tests to exercise
+    /// packet-1 software fallback without requiring a hardware GPU.
+    ///
+    /// # Safety
+    /// `parameters` must be valid for reads.
+    unsafe fn open_with_plan(
+        parameters: *const sys::AVCodecParameters,
+        time_base: sys::AVRational,
+        threads: c_int,
+        plan: HwPlan,
+        hardware: Option<&HardwareDevice>,
+        extra_hw_frames: u32,
+    ) -> Result<VideoDecoder, FfmpegError> {
+        let hw_device = if plan.use_hw { hardware } else { None };
+        // SAFETY: caller's contract.
+        unsafe {
+            Decoder::open_from_parameters(
+                parameters,
+                time_base,
+                threads,
+                plan.decoder_name,
+                hw_device,
+                extra_hw_frames,
+            )
+        }
+        .and_then(|decoder| {
+            let fallback = if plan.use_hw {
+                // SAFETY: caller's contract.
+                unsafe { CodecParameters::copy(parameters) }.map(|parameters| {
+                    Some(SoftwareFallback {
+                        parameters,
+                        time_base,
+                        threads,
+                    })
+                })
+            } else {
+                Ok(None)
+            };
+            fallback.map(|fallback| VideoDecoder {
+                decoder,
+                fallback,
+                pool_tracker: PoolTracker::default(),
+                hw_requested: plan.use_hw,
+                emitted_frame: false,
+                skip_non_ref: false,
+            })
+        })
+    }
+
+    /// Whether this decoder is currently configured for hardware-accelerated decoding.
+    #[must_use]
+    pub fn is_hardware(&self) -> bool {
+        self.hw_requested && hw_shim::is_decoder_hw_active(&self.decoder)
+    }
+
+    /// Enables or disables skipping non-reference frames (`AVDISCARD_NONREF` vs `AVDISCARD_DEFAULT`) to
+    /// accelerate accurate seeks across long GOPs.
+    pub fn set_skip_non_ref(&mut self, skip: bool) {
+        self.skip_non_ref = skip;
+        self.decoder.set_skip_non_ref(skip);
     }
 
     /// The name of FFmpeg's decoder, such as "h264", "hevc" or "libdav1d".
@@ -235,7 +436,39 @@ impl VideoDecoder {
     /// [`FfmpegError::InvalidData`] or another error for data the decoder cannot use; `FfmpegError::Ffmpeg` with
     /// `AVERROR_EOF` after the end of the stream was sent, until [`flush`](VideoDecoder::flush).
     pub fn send_packet(&mut self, packet: &Packet) -> Result<SendOutcome, FfmpegError> {
-        send_outcome(self.decoder.send(packet))
+        let code = self.decoder.send(packet);
+        if hw::should_retry_software(
+            self.is_hardware(),
+            self.emitted_frame,
+            self.fallback.is_some(),
+            code,
+        ) && let Some(fb) = self.fallback.take()
+        {
+            return self
+                .swap_to_software(&fb)
+                .and_then(|()| send_outcome(self.decoder.send(packet)));
+        }
+        send_outcome(code)
+    }
+
+    /// Replaces the hardware decoder with a fresh software decoder from `fb`, preserving `skip_non_ref`.
+    fn swap_to_software(&mut self, fb: &SoftwareFallback) -> Result<(), FfmpegError> {
+        // SAFETY: `fb.parameters` is an owned, valid `AVCodecParameters`.
+        unsafe {
+            Decoder::open_from_parameters(
+                fb.parameters.as_ptr(),
+                fb.time_base,
+                fb.threads,
+                None,
+                None,
+                0,
+            )
+        }
+        .map(|mut sw| {
+            sw.set_skip_non_ref(self.skip_non_ref);
+            self.decoder = sw;
+            self.hw_requested = false;
+        })
     }
 
     /// Tells the decoder that no packet follows, so it gives the frames it still holds; receive them until
@@ -254,7 +487,14 @@ impl VideoDecoder {
     /// [`FfmpegError::InvalidData`] or another error when decoding failed; decoding can go on with the next frame or
     /// packet.
     pub fn receive_frame(&mut self, frame: &mut VideoFrame) -> Result<ReceiveOutcome, FfmpegError> {
-        receive_outcome(self.decoder.receive(frame.frame_mut()))
+        hw_shim::clear_frame_hw(frame);
+        receive_outcome(self.decoder.receive(frame.frame_mut())).inspect(|&outcome| {
+            if outcome == ReceiveOutcome::Frame {
+                self.emitted_frame = true;
+                self.fallback = None;
+                hw_shim::attach_frame_hw(&self.decoder, &mut self.pool_tracker, frame);
+            }
+        })
     }
 
     /// Drops every packet and frame the decoder holds, so the next frame comes from the next packet sent. Call it after
@@ -650,5 +890,118 @@ mod tests {
         .unwrap();
         assert_eq!(outcome, Ok(ReceiveOutcome::Frame));
         assert_eq!((frame.width(), frame.pts()), (320, Some(MediaTime::ZERO)));
+    }
+
+    #[test]
+    fn software_open_with_hardware_reports_not_hw_and_skips_non_ref() {
+        let start = live::count();
+        let mut demuxer = open_demuxer(H264_AAC_MP4, 0);
+        let mut decoder = VideoDecoder::open_with_hardware(&demuxer, 0, None, None, 12).unwrap();
+        assert!(!decoder.is_hardware());
+        assert_eq!(decoder.decoder_name(), "h264");
+
+        // Decode with non-reference frames skipped: H.264 clip has B-frames, so fewer than 50 frames emerge.
+        decoder.set_skip_non_ref(true);
+        let skipped = decode(&mut demuxer, &mut decoder, usize::MAX);
+        assert_eq!(skipped.errors, 0);
+        assert!(skipped.frames.len() < 50 && !skipped.frames.is_empty());
+        assert!(increasing(&skipped.frames));
+
+        // Restore full decoding after seeking back to the start.
+        demuxer.seek(MediaTime::ZERO).unwrap();
+        decoder.flush();
+        decoder.set_skip_non_ref(false);
+        let mut packet = Packet::new().unwrap();
+        let mut frame = VideoFrame::new().unwrap();
+        let mut full_count = 0;
+        while demuxer.read_packet(&mut packet).unwrap() {
+            assert_eq!(decoder.send_packet(&packet), Ok(SendOutcome::Accepted));
+            while decoder.receive_frame(&mut frame).unwrap() == ReceiveOutcome::Frame {
+                assert!(frame.hw_surface().is_none());
+                full_count += 1;
+            }
+        }
+        decoder.send_end_of_stream().unwrap();
+        while decoder.receive_frame(&mut frame).unwrap() == ReceiveOutcome::Frame {
+            assert!(frame.hw_surface().is_none());
+            full_count += 1;
+        }
+        assert_eq!(full_count, 50);
+
+        drop((packet, frame, decoder, demuxer));
+        assert_eq!(live::count(), start);
+    }
+
+    #[test]
+    fn av1_packet_one_hw_failure_falls_back_transparently_to_libdav1d() {
+        let start = live::count();
+        let (_, expected) = decode_all(AV1_FLAC_MKV, 0);
+
+        let mut demuxer = open_demuxer(AV1_FLAC_MKV, 0);
+        let (parameters, time_base) = stream_of_kind(&demuxer, 0, true).unwrap();
+        let plan = HwPlan {
+            use_hw: true,
+            decoder_name: Some(c"av1"),
+        };
+        // SAFETY: `parameters` belongs to `demuxer`, which stays alive for this call.
+        let mut decoder =
+            unsafe { VideoDecoder::open_with_plan(parameters, time_base, 0, plan, None, 0) }
+                .unwrap();
+        assert!(decoder.is_hardware());
+        assert_eq!(decoder.decoder_name(), "av1");
+
+        // Receiving `NeedsInput` before any frame is decoded must not clear the software fallback.
+        let mut probe_frame = VideoFrame::new().unwrap();
+        assert_eq!(
+            decoder.receive_frame(&mut probe_frame),
+            Ok(ReceiveOutcome::NeedsInput)
+        );
+        drop(probe_frame);
+
+        // Also test preserving `skip_non_ref` across the transparent software swap (false here so all
+        // 25 frames match `expected`, plus a separate check with `true` below).
+        let actual = decode(&mut demuxer, &mut decoder, usize::MAX);
+        assert!(!decoder.is_hardware());
+        assert_eq!(decoder.decoder_name(), "libdav1d");
+        assert_eq!(actual.errors, 0);
+        assert_eq!(actual.frames, expected.frames);
+
+        // Verify `skip_non_ref` set before fallback is carried onto the replacement software decoder.
+        demuxer.seek(MediaTime::ZERO).unwrap();
+        // SAFETY: `parameters` belongs to `demuxer`.
+        let mut skipping =
+            unsafe { VideoDecoder::open_with_plan(parameters, time_base, 0, plan, None, 0) }
+                .unwrap();
+        skipping.set_skip_non_ref(true);
+        let mut packet = Packet::new().unwrap();
+        assert!(demuxer.read_packet(&mut packet).unwrap());
+        assert_eq!(skipping.send_packet(&packet), Ok(SendOutcome::Accepted));
+        assert!(!skipping.is_hardware());
+        // SAFETY: `skipping.decoder.context` is live; verify `skip_frame` was preserved across fallback.
+        let skip_val = unsafe { (*skipping.decoder.context.as_ptr()).skip_frame };
+        assert_eq!(skip_val, sys::AVDiscard::AVDISCARD_NONREF);
+
+        drop((packet, skipping, decoder, demuxer));
+        assert_eq!(live::count(), start);
+    }
+
+    #[test]
+    fn hardware_device_is_send_and_sync_and_rejects_bad_paths() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<HardwareDevice>();
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::path::Path;
+            let start = live::count();
+            assert!(HardwareDevice::vaapi(Path::new("/dev/null")).is_err());
+            assert_eq!(
+                HardwareDevice::vaapi(Path::new("bad\0node")).err(),
+                Some(FfmpegError::Ffmpeg {
+                    code: sys::AVERROR(sys::EINVAL),
+                })
+            );
+            assert_eq!(live::count(), start);
+        }
     }
 }

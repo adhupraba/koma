@@ -21,7 +21,7 @@ Phase 1 step 5b (Linux zero-copy hardware decoding): carry out the [5b plan](sup
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Branch `feat/step5b-2a-ffmpeg-build` (pull request 5b-2a): Task 3 of the [5b plan](superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md) — Linux FFmpeg 9.1 Vulkan 1.4 (`Vulkan-Headers` 1.4.341.0) and VA-API/libdrm build in `xtask` and CI (split from Task 4 for the 600 s macOS mutation shard budget, [ADR-0041](adr/0041-mutation-gate-shards.md)). Pull request 5b-1 (#49: step 5b design, [ADR-0049](adr/0049-unforgeable-hardware-tokens-in-core.md) and `koma-core::hw`) is merged on `main`.
+Branch `feat/step5b-2b-ffmpeg-hw` (pull request 5b-2b): Task 4 of the [5b plan](superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md) — `koma-ffmpeg` `HardwareDevice` (shared Vulkan and Linux VA-API), `VideoDecoder::open_with_hardware` with transparent packet-1 software fallback, `set_skip_non_ref` and `VideoFrame::hw_surface`. Pull requests 5b-1 (#49: step 5b design, [ADR-0049](adr/0049-unforgeable-hardware-tokens-in-core.md) and `koma-core::hw`) and 5b-2a (#51: Linux FFmpeg 9.1 Vulkan 1.4 and VA-API/libdrm build) are merged on `main`.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

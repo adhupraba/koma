@@ -11,6 +11,7 @@ mod formats;
 #[allow(unsafe_code)]
 mod ffi;
 mod guard;
+mod hw;
 mod info;
 mod io;
 mod live;
@@ -37,6 +38,7 @@ pub use error::FfmpegError;
 pub use ffi::decode::{AudioDecoder, VideoDecoder};
 pub use ffi::demux::Demuxer;
 pub use ffi::frame::{AudioFrame, Plane, VideoFrame};
+pub use ffi::hw_shim::HardwareDevice;
 pub use ffi::packet::Packet;
 pub use ffi::{compiled_versions, runtime_versions};
 pub use formats::{SampleFormat, SampleKind};
