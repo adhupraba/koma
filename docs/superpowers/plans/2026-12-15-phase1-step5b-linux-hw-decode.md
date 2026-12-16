@@ -557,26 +557,26 @@
   ```
   (`Player::new` delegates to `Player::with_video(..., VideoConfig::default(), ...)`.)
 
-- [ ] **Step 1: Write failing unit tests in `picture.rs`, `frames.rs`, `video/tests.rs` and `player/tests.rs`**
+- [x] **Step 1: Write failing unit tests in `picture.rs`, `frames.rs`, `video/tests.rs` and `player/tests.rs`**
   - `picture::gpu_frame` returns `None` for software `VideoFrame`s and `Some(GpuFrame)` when `hw_surface()` is `Some`.
   - `FrameQueue` / `Player::defer_release`: when a shown hardware (or deferred) frame is replaced by a newer frame on the next `frame_at`, the displaced `VideoFrame` is held in `in_flight` (not returned to `spare` yet!) until its `ReleaseTicket::complete()` fires (such as from `wgpu::Queue::on_submitted_work_done`), at which point it returns to `FrameQueue`'s `spare` pool with zero per-frame allocation; dropping an incomplete `ReleaseTicket` on shutdown also releases cleanly without leaking.
   - `VideoWorker` staged software upload: when `staging_device` is `Some`, software frames arrive in `Picture.staged` as `Some(Slot)` matching direct `source_frame` bytes; when the staging ring is momentarily full, `Picture.staged` is `None` and playback continues without error via `source_frame`.
   - `VideoWorker` accurate-seek `skip_non_ref`: seeking accurately (`from = Some(target)`) in a multi-second B-frame clip toggles `skip_non_ref(true)` while > `1 s` before `target`, switches to `skip_non_ref(false)` within `1 s` of `target`, and lands on the exact same `pts` and pixel values as an unskipped decode!
 
-- [ ] **Step 2: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player` to verify failure**
+- [x] **Step 2: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player` to verify failure**
   Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`
   Expected: FAIL on the new interfaces and tests.
 
-- [ ] **Step 3: Implement `VideoConfig`, `gpu_frame`, `defer_release`/`ReleaseTicket`, `VideoWorker` `Staging` + `skip_non_ref`, and `DemuxWorker` `open_with_hardware` (`extra_hw_frames = 12`)**
+- [x] **Step 3: Implement `VideoConfig`, `gpu_frame`, `defer_release`/`ReleaseTicket`, `VideoWorker` `Staging` + `skip_non_ref`, and `DemuxWorker` `open_with_hardware` (`extra_hw_frames = 12`)**
   - Keep `#![forbid(unsafe_code)]` across all of `koma-player`.
   - Pre-allocate the `in_flight` ring buffer capacity (`16`) so `defer_release` and `ReleaseTicket::complete` never allocate in steady state.
   - Size `Staging` in `VideoWorker` with `ROOM + 2` (`8`) slots, rebuilding only when `(format, width, height)` changes.
 
-- [ ] **Step 4: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`**
+- [x] **Step 4: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`**
   Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`
   Expected: all `koma-player` unit, thread and property tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-player/
   git commit -m "feat(player): add HW decode lifetime, staging and seek skip"
@@ -602,22 +602,22 @@
   - `koma-viewer` opens its device via `koma_render::open_device()`, builds `Option<HardwareDevice>` from `SharedGpu.hw_decode` (logging the chosen adapter and hardware decode backend, or software fallback if `--no-hw` / unsupported), configures `Player::with_video`, draws hardware frames via `Renderer::draw_gpu` / `draw_gpu_timed` + `player.defer_release()` wired to `queue.on_submitted_work_done(move || ticket.complete())`, and draws software frames via `Renderer::upload_staged` (falling back to `Renderer::upload` only if `staged.is_none()`).
   - `cargo run --release -p koma-player --example play -- <file> [--hw] [--seek S]... [--scrub S]...` opens `koma_render::open_device()` + `HardwareDevice` when `--hw` is passed so headless open, keyframe-seek and exact-seek timings can be measured on both GPUs.
 
-- [ ] **Step 1: Update `koma-viewer`, `crates/koma-player/examples/play.rs` and `coverage-exclusions.md`**
+- [x] **Step 1: Update `koma-viewer`, `crates/koma-player/examples/play.rs` and `coverage-exclusions.md`**
   - Keep `#![forbid(unsafe_code)]` on every Koma-authored module in `koma-viewer`.
   - Support `--no-hw` in `koma-viewer` (parsed in `viewer.rs` with unit tests!) so software-staged playback and hardware zero-copy playback can both be measured cleanly.
 
-- [ ] **Step 2: Verify Linux end-to-end hardware decode parity and run 4K measurements on both GPUs + software GPU**
-  - Run end-to-end Linux hardware decode check on both `DRI_PRIME=0` (AMD Radeon 780M, VA-API) and `DRI_PRIME=1` (NVIDIA RTX 4060, Vulkan Video) across H.264, HEVC 10-bit (`hdr10-meta.mkv`), VP9 and AV1 (`av1-opus.webm`), plus `WGPU_ADAPTER_NAME=llvmpipe` software-GPU fallback check.
+- [x] **Step 2: Verify Linux end-to-end hardware decode parity and run 4K measurements on both GPUs + software GPU**
+  - Run end-to-end Linux hardware decode check on both `DRI_PRIME=0` (AMD Radeon 780M, VA-API) and `DRI_PRIME=1` (NVIDIA RTX 4060, Vulkan Video) across H.264, HEVC 10-bit (`hdr10-meta.mkv`), VP9 (a synthetic local clip) and AV1 (`av1-flac.mkv`), plus `WGPU_ADAPTER_NAME=llvmpipe` software-GPU fallback check.
   - Measure on mains power (3 runs, median and worst recorded per `docs/testing/performance.md`):
     1. `DRI_PRIME=0 cargo run --release -p koma-player --example play -- <4K sample> --hw --scrub ... --seek ...` (AMD VA-API) and `DRI_PRIME=1 ...` (NVIDIA Vulkan Video): open time (budget ≤ 500 ms), 10 keyframe seeks (budget ≤ 150 ms), and 10 exact seeks across the 7–8 s GOPs (budget ≤ 500 ms).
     2. `DRI_PRIME=0 cargo run --release -p koma-viewer -- <4K sample> --measure 8` (AMD VA-API zero-copy) and `DRI_PRIME=1 ...` (NVIDIA Vulkan Video zero-copy), plus `--no-hw` (staged software fallback): UI-thread p50/p99 (budget ≤ 2 ms p99) and GPU pass timings.
   - Record all measured tables and outcomes in `docs/testing/performance.md`, `docs/progress.md`, `docs/roadmap.md`, and `crates/koma-viewer/README.md`.
 
-- [ ] **Step 3: Run full CI gate against `origin/main`**
+- [x] **Step 3: Run full CI gate against `origin/main`**
   Run: `cargo xtask ci --base origin/main`
   Expected: every gate (`fmt`, `clippy`, `exclusions`, `tokens`, `docs`, `identity`, `deny`, 100% `coverage`, `doctests`, `mutants`) passes `[ok]`.
 
-- [ ] **Step 4: Tick checkboxes for Tasks 7–8 and commit**
+- [x] **Step 4: Tick checkboxes for Tasks 7–8 and commit**
   ```bash
   git add crates/koma-player/ crates/koma-viewer/ docs/
   git commit -m "feat(viewer): wire Linux zero-copy HW decode and measure 4K"

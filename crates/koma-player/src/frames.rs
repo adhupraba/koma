@@ -97,7 +97,12 @@ struct State {
 }
 
 impl State {
-    fn with_capacity(epoch: u32, producer: Wake, in_flight: Vec<InFlightFrame>, next_gen: u64) -> Self {
+    fn with_capacity(
+        epoch: u32,
+        producer: Wake,
+        in_flight: Vec<InFlightFrame>,
+        next_gen: u64,
+    ) -> Self {
         Self {
             epoch,
             waiting: VecDeque::new(),
@@ -206,7 +211,12 @@ impl FrameQueue {
         let due = |picture: &ReadyFrame| picture.media <= heard.media;
         let last_due = state.waiting.iter().rposition(due);
         state.skip(last_due.unwrap_or(0));
-        state.waiting.iter().skip(1).map(|picture| picture.media).min()
+        state
+            .waiting
+            .iter()
+            .skip(1)
+            .map(|picture| picture.media)
+            .min()
     }
 
     /// Takes the pictures of this epoch and those before it from the screen, because their film is closed.
@@ -224,6 +234,12 @@ impl FrameQueue {
     /// How many pictures wait.
     pub(crate) fn len(&self) -> usize {
         lock(&self.state).waiting.len()
+    }
+
+    /// How many spare frames the queue holds, for tests.
+    #[cfg(test)]
+    pub(crate) fn spare_len(&self) -> usize {
+        lock(&self.state).spare.len()
     }
 
     /// Registers an in-flight GPU reference to the currently shown frame, returning a ticket to
@@ -258,16 +274,14 @@ impl FrameQueue {
     /// Safely retires `shown`'s frame on player teardown, keeping it alive in `in_flight` if any
     /// [`ReleaseTicket`] is still outstanding.
     pub(crate) fn release_shown(&self, shown: &mut Shown) {
-        if !shown.deferred {
-            return;
+        if shown.deferred
+            && let Some(old) = shown.frame.take()
+        {
+            let frame_gen = shown.frame_gen;
+            shown.deferred = false;
+            let dropped = lock(&self.state).retire(old, frame_gen, true, false);
+            drop(dropped);
         }
-        let Some(old) = shown.frame.take() else {
-            return;
-        };
-        let frame_gen = shown.frame_gen;
-        shown.deferred = false;
-        let dropped = lock(&self.state).retire(old, frame_gen, true, false);
-        drop(dropped);
     }
 
     fn complete_ticket(&self, frame_gen: u64) {
@@ -319,10 +333,10 @@ impl FrameQueue {
             }
             return;
         };
-        if shown.frame.is_some() && is_old(shown.epoch) {
-            if let Some(old) = shown.frame.take() {
-                dropped = state.retire(old, shown.frame_gen, shown.deferred, false);
-            }
+        if is_old(shown.epoch)
+            && let Some(old) = shown.frame.take()
+        {
+            dropped = state.retire(old, shown.frame_gen, shown.deferred, false);
             *shown = Shown {
                 fresh: true,
                 ..Shown::default()
@@ -425,7 +439,10 @@ mod tests {
         let mut frame = VideoFrame::new().unwrap();
         let mut staged = None;
         for time in times {
-            assert!(queue.push(&mut frame, &mut staged, ms(*time)).unwrap(), "{time}");
+            assert!(
+                queue.push(&mut frame, &mut staged, ms(*time)).unwrap(),
+                "{time}"
+            );
         }
     }
 
@@ -754,6 +771,51 @@ mod tests {
         assert!(shown.frame.is_none());
         assert!(lock(&queue.state).in_flight[0].frame.is_some());
         t3.complete();
+        assert!(lock(&queue.state).in_flight.is_empty());
+    }
+
+    #[test]
+    fn unknown_tickets_and_empty_deferred_shown_are_no_ops() {
+        let queue = FrameQueue::new();
+        queue.complete_ticket(u64::MAX);
+        assert!(lock(&queue.state).in_flight.is_empty());
+
+        let mut shown = Shown {
+            deferred: true,
+            ..Shown::default()
+        };
+        queue.release_shown(&mut shown);
+        assert!(shown.deferred);
+        assert!(shown.frame.is_none());
+    }
+
+    #[test]
+    fn frame_generations_keep_deferred_frames_distinct() {
+        let queue = Arc::new(FrameQueue::new());
+        let mut shown = Shown::default();
+        queue.restart(1);
+        push(&queue, &[0, 40, 80]);
+
+        take(&queue, &mut shown, Some(at(1, 0)));
+        let t1 = queue.defer_release(&mut shown).unwrap();
+        take(&queue, &mut shown, Some(at(1, 40)));
+        let t2 = queue.defer_release(&mut shown).unwrap();
+        assert_eq!(lock(&queue.state).in_flight.len(), 2);
+
+        t1.complete();
+        assert_eq!(lock(&queue.state).spare.len(), 1);
+        assert_eq!(lock(&queue.state).in_flight.len(), 1);
+
+        take(&queue, &mut shown, Some(at(1, 80)));
+        {
+            let state = lock(&queue.state);
+            assert_eq!(state.spare.len(), 1);
+            assert_eq!(state.in_flight.len(), 1);
+            assert!(state.in_flight[0].frame.is_some());
+            assert_eq!(state.in_flight[0].refs, 1);
+        }
+        t2.complete();
+        assert_eq!(lock(&queue.state).spare.len(), 2);
         assert!(lock(&queue.state).in_flight.is_empty());
     }
 }

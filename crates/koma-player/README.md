@@ -68,7 +68,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - A thread that panics, or cannot start, is an `Error`. The next play, seek or open starts it again; the others go on living. What a replaced demux thread
   still says or how it ends counts for nothing. A panic is caught at the thread's entry, and its end is told after the unwinding.
 - A panic of the engine thread gives `on_event` an `Error(Failed)`; the player then takes no more commands, and a new one has to be made.
-- Dropping the `Player` closes every mailbox and waits at most 100 ms in all. A thread that hangs in a call of the system is left to the end of the process.
+- Dropping the `Player` closes every mailbox and waits at most 100 ms for the threads, then up to 2 s for the video thread to release GPU resources
+  (`Staging` buffers and hardware decoders). A thread that hangs in a call of the system is left to the end of the process.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
 - A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is
   lost, and none hits the work that follows.
@@ -85,7 +86,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
   pointers, and one that a panic poisoned still opens.
 - With a hidden window nobody takes pictures. The video thread then drops those that are over with `FrameQueue::trim`, so the sound goes on.
-- A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture, at most 9 in all; a seek lets go of them.
+- A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture: up to 6 waiting,
+  1 shown, 2 on the video thread, and hardware frames held in the in-flight ring until their GPU submission completes; a seek lets go of them.
 - The length a file claims can be wrong, so it only fills the timeline: the last file plays to the end of its data.
 - Chapters are sorted and moved into Playable time. One that starts before the file's first picture starts with it, because many files begin a little after
   zero while their first chapter starts at zero; of several, the last one counts, which is playing there. One at or after the end is left out, and of two at

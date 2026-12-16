@@ -529,6 +529,17 @@ fn accurate_seek_skipping_non_ref_matches_unskipped_frame_and_pts() {
     fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
     end(&bench.queue);
     bench.run();
+    assert_eq!(
+        bench
+            .worker
+            .playing
+            .as_ref()
+            .expect("playing")
+            .decoding
+            .skip_log(),
+        [true, false],
+        "accurate seek enables skipping far ahead, then restores it for the target"
+    );
     bench.frames.take(
         &mut bench.shown,
         Some(Position {
@@ -544,6 +555,7 @@ fn accurate_seek_skipping_non_ref_matches_unskipped_frame_and_pts() {
 
 #[test]
 fn staging_stages_software_frames_rebuilds_on_format_change_and_handles_full_ring() {
+    assert_eq!(STAGING_SLOTS, 8, "ROOM waiting + shown + being written");
     let gpu = koma_render::open_device().expect("test GPU adapter");
     let mut bench = Bench::with_staging(Some(gpu.device.clone()));
     bench.attach(1, None);
@@ -563,11 +575,16 @@ fn staging_stages_software_frames_rebuilds_on_format_change_and_handles_full_rin
             }),
         );
         assert!(bench.shown.fresh, "at {at} ms");
-        assert!(bench.shown.staged.is_some(), "expected staged slot at {at} ms");
+        assert!(
+            bench.shown.staged.is_some(),
+            "expected staged slot at {at} ms"
+        );
         staged_count += 1;
         // Dropping the taken slot returns its buffer to the staging pool after poll.
         bench.shown.staged = None;
-        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
         bench.run();
     }
     assert_eq!(staged_count, 4);
@@ -581,12 +598,77 @@ fn staging_stages_software_frames_rebuilds_on_format_change_and_handles_full_rin
 
     let software = bench.shown.frame.as_ref().expect("software frame shown");
     let mut held = Vec::new();
-    for _ in 0..STAGING_SLOTS {
+    held.push(stage_frame(&gpu.device, &mut ring, software, (1, 1)).expect("free slot"));
+    assert!(
+        ring.is_some(),
+        "staging ring is built for the software frame"
+    );
+    assert!(stage_frame(&gpu.device, &mut ring, &empty, (1, 1)).is_none());
+    let mut fake_hw = VideoFrame::new().unwrap();
+    fake_hw.set_fake_hw_surface();
+    assert!(stage_frame(&gpu.device, &mut ring, &fake_hw, (1, 1)).is_none());
+    assert!(
+        ring.is_some(),
+        "unsupported and hardware frames must not discard the software staging ring"
+    );
+    for _ in 1..STAGING_SLOTS {
         held.push(stage_frame(&gpu.device, &mut ring, software, (1, 1)).expect("free slot"));
     }
     assert!(stage_frame(&gpu.device, &mut ring, software, (1, 1)).is_none());
     assert!(ring.is_some());
     drop(held);
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
     assert!(stage_frame(&gpu.device, &mut ring, software, (1, 1)).is_some());
+}
+
+#[test]
+fn a_full_staging_ring_still_advances_software_pictures_for_direct_upload() {
+    let gpu = koma_render::open_device().expect("test GPU adapter");
+    let mut bench = Bench::with_staging(Some(gpu.device.clone()));
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    end(&bench.queue);
+    bench.worker.staging = Some(
+        koma_render::Staging::new(&gpu.device, koma_core::PixelFormat::Yuv420p, 320, 240, 1)
+            .unwrap(),
+    );
+    bench.run();
+
+    bench.frames.take(
+        &mut bench.shown,
+        Some(Position {
+            epoch: 1,
+            media: ms(0),
+        }),
+    );
+    assert!(bench.shown.fresh);
+    let held = bench
+        .shown
+        .staged
+        .take()
+        .expect("first software frame staged");
+    bench.frames.take(
+        &mut bench.shown,
+        Some(Position {
+            epoch: 1,
+            media: ms(40),
+        }),
+    );
+    assert!(bench.shown.fresh);
+    assert!(
+        bench.shown.staged.is_none(),
+        "a full staging ring degrades to direct upload"
+    );
+    let frame = bench
+        .shown
+        .frame
+        .as_ref()
+        .expect("software picture present");
+    assert_eq!(source_frame(frame, (1, 1)).check(), Ok(()));
+    drop(held);
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
 }

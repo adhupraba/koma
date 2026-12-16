@@ -21,6 +21,8 @@ koma-render = { path = "../koma-render" }
 koma-audio = { path = "../koma-audio", features = ["fakes"] }
 # The in-memory RandomAccess fake for the tests.
 koma-core = { path = "../koma-core", features = ["fakes"] }
+# Fake hardware surfaces for GPU frame mapping tests.
+koma-ffmpeg = { path = "../koma-ffmpeg", features = ["fakes"] }
 # The example opens files with it.
 koma-sources = { path = "../koma-sources" }
 proptest = "1.12.0"

@@ -657,10 +657,40 @@ fn a_source_that_never_returns_holds_nobody_up() {
 fn closing_waits_a_moment_for_the_threads() {
     let (alive, gone) = mpsc::channel::<()>();
     let start = Instant::now();
-    drop(Closing(gone));
+    drop(Closing {
+        all: gone,
+        video: VideoExit::default(),
+    });
     // Windows ends a wait up to a clock tick early.
     assert!((80..400).contains(&start.elapsed().as_millis()));
     drop(alive);
+}
+
+#[test]
+fn video_exit_waits_for_its_threads_and_times_out() {
+    let exit = VideoExit::default();
+    exit.enter();
+    exit.enter();
+    exit.leave();
+    let start = Instant::now();
+    exit.wait(Duration::from_millis(20));
+    assert!(start.elapsed() >= Duration::from_millis(10));
+
+    let worker = exit.clone();
+    let leaving = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        worker.leave();
+    });
+    let start = Instant::now();
+    exit.wait(Duration::from_secs(2));
+    assert!(start.elapsed() < Duration::from_millis(500));
+    leaving.join().unwrap();
+
+    // Leaving an idle tracker must not underflow.
+    exit.leave();
+    let start = Instant::now();
+    exit.wait(Duration::from_secs(2));
+    assert!(start.elapsed() < Duration::from_millis(100));
 }
 
 #[test]
@@ -728,7 +758,14 @@ fn player_with_video_stages_frames_and_defers_release() {
     drop(picture);
 
     // Deferring release keeps the shown frame alive even if the player is dropped before completion.
+    let frames = Arc::clone(&player.frames);
+    let spare_before = frames.spare_len();
     let ticket = player.defer_release().expect("shown frame can be deferred");
     drop(player);
     ticket.complete();
+    assert_eq!(
+        frames.spare_len(),
+        spare_before + 1,
+        "the deferred shown frame returns to the spare pool"
+    );
 }

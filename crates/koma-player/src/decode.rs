@@ -118,6 +118,9 @@ pub(crate) struct Decoding<D: Decoder> {
     since: Option<MediaTime>,
     /// Whether non-reference frames are currently skipped (accurate seeks far ahead of target).
     skip_non_ref: bool,
+    /// State changes requested through [`Self::set_skip_non_ref`], for tests.
+    #[cfg(test)]
+    skip_log: Vec<bool>,
     /// Playable timestamp of the most recently fed packet, if known.
     last_packet_time: Option<MediaTime>,
 }
@@ -139,6 +142,8 @@ impl<D: Decoder> Decoding<D> {
             failures: 0,
             since: None,
             skip_non_ref: false,
+            #[cfg(test)]
+            skip_log: Vec::new(),
             last_packet_time: None,
         })
     }
@@ -147,10 +152,18 @@ impl<D: Decoder> Decoding<D> {
     pub(crate) fn set_skip_non_ref(&mut self, skip: bool) {
         if self.skip_non_ref != skip {
             self.skip_non_ref = skip;
+            #[cfg(test)]
+            self.skip_log.push(skip);
             if let Some(part) = &mut self.part {
                 part.decoder.set_skip_non_ref(skip);
             }
         }
+    }
+
+    /// The `skip_non_ref` state changes made so far, for tests.
+    #[cfg(test)]
+    pub(crate) fn skip_log(&self) -> &[bool] {
+        &self.skip_log
     }
 
     /// Playable time of the most recently sent packet, if known.

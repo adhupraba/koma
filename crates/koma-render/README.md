@@ -104,6 +104,20 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   Vulkan acquire/release barriers in dedicated encoders and submits `[acquire_cb, render_cb(, release_cb)]` in one atomic
   `queue.submit` (inside `VulkanSurface::with_locked` for Vulkan Video so `AVVkFrame`'s timeline semaphore signal is
   never committed without being submitted).
+- In `wgpu-hal 30.0.2`, `vulkan::Device::texture_from_raw` only skips `vkDestroyImage` when `drop_callback` is `Some(...)`;
+  `TextureMemory::External` alone only skips `vkFreeMemory` (`wgpu-hal-30.0.2/src/vulkan/device.rs:290-295, 1232-1235`,
+  checked 2026-12-16). Vulkan Video import therefore passes both `Some(Box::new(|| {}))` and `TextureMemory::External` so
+  FFmpeg's frame pool retains ownership of every `VkImage`.
+- FFmpeg 9.1's Vulkan hwcontext picks its compute/transfer queue from the **first** entry of
+  `AVVulkanDeviceContext.qf` with the matching flag and its decode queue from the first matching video-decode entry
+  (`libavutil/vulkan.c:320-330`, `libavutil/hwcontext_vulkan.c:2150-2151`, checked 2026-12-16), while
+  `wgpu-hal 30.0.2` always creates its queue from family 0 (`wgpu-hal-30.0.2/src/vulkan/adapter.rs:3006-3011`). Sharing
+  that `VkQueue` between wgpu and FFmpeg without a common lock hung or crashed the NVIDIA driver, so
+  `select_vulkan_queues` orders a separate non-wgpu compute family first (with the optional transfer bit
+  synthesized when Vulkan omits it so FFmpeg's transfer lookup cannot fall back to family 0), a non-wgpu
+  video-decode family next, and `graphics_family` last as a sharing-only entry with `flags` and `video_ops` cleared
+  (the entry keeps FFmpeg's frames context sharing images concurrently with wgpu but can never match a submission
+  lookup). Vulkan Video is selected only when a separate compute family and a non-wgpu decode family are available.
 
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160

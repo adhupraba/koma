@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use koma_audio::Position;
-use koma_core::{MediaTime, PlaybackError};
+use koma_core::{MediaTime, PixelFormat, PlaybackError};
 use koma_ffmpeg::{FfmpegError, VideoDecoder, VideoFrame};
 use koma_render::{Slot, Staging, wgpu};
 
@@ -45,12 +45,10 @@ const SKIP_NON_REF_LEAD: i64 = 1_000_000_000;
 const STAGING_SLOTS: usize = ROOM + 2;
 
 /// Whether an accurate seek is still far enough before its target to skip non-reference frames.
-pub(crate) fn should_skip_non_ref(
-    from: Option<MediaTime>,
-    current: Option<MediaTime>,
-) -> bool {
-    from.zip(current)
-        .is_some_and(|(target, at)| target.as_nanos().saturating_sub(at.as_nanos()) > SKIP_NON_REF_LEAD)
+pub(crate) fn should_skip_non_ref(from: Option<MediaTime>, current: Option<MediaTime>) -> bool {
+    from.zip(current).is_some_and(|(target, at)| {
+        target.as_nanos().saturating_sub(at.as_nanos()) > SKIP_NON_REF_LEAD
+    })
 }
 
 /// Copies a software picture into a pre-mapped staging buffer, rebuilding the ring only when the
@@ -62,10 +60,16 @@ fn stage_frame(
     frame: &VideoFrame,
     sample_aspect: (u32, u32),
 ) -> Option<Slot> {
+    if frame.hw_surface().is_some() {
+        return None;
+    }
     let src = source_frame(frame, sample_aspect);
-    let needs_rebuild = staging.as_ref().is_none_or(|ring| {
-        ring.format() != src.format || ring.size() != (src.width, src.height)
-    });
+    if src.format == PixelFormat::Other {
+        return None;
+    }
+    let needs_rebuild = staging
+        .as_ref()
+        .is_none_or(|ring| ring.format() != src.format || ring.size() != (src.width, src.height));
     if needs_rebuild {
         *staging = Staging::new(device, src.format, src.width, src.height, STAGING_SLOTS).ok();
     }
@@ -155,6 +159,7 @@ impl Worker for VideoWorker {
                 // No epoch has this number.
                 self.frames.restart(0);
                 self.playing = None;
+                self.staging = None;
             }
         }
     }

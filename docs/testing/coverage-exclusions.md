@@ -20,6 +20,6 @@ matches no file. Globs are relative to the workspace root: `*` matches within on
 | `crates/koma-audio/src/cpal_output.rs` | Sound device calls that need real hardware: passes values between `cpal` and `device.rs`, which holds the decisions. What stays here is the attempt to reach the sound server before ALSA, and `cfg` attributes that select Linux or the other hosts. | 2026-12-12 |
 | `crates/koma-viewer/build.rs` | Build-time wiring: compiles `ui/viewer.slint` through `slint-build` and creates `OUT_DIR` font symlinks on Linux hosts lacking `-dev` symlinks; runs outside the test binaries. | 2026-12-14 |
 | `crates/koma-viewer/src/ui.rs` | Generated Slint bindings (`slint::include_modules!()`) for `ui/viewer.slint` (ADR-0046). | 2026-12-14 |
-| `crates/koma-viewer/src/main.rs` | Entry-point wiring: reads CLI arguments, opens the film and hands off to `gpu` and `window` (ADR-0046). | 2026-12-14 |
-| `crates/koma-viewer/src/gpu.rs` | GPU-setup wiring: opens the default OS-native wgpu instance, adapter and device for Slint (`WGPUConfiguration::Manual`, ADR-0045, ADR-0046). | 2026-12-14 |
-| `crates/koma-viewer/src/window.rs` | Window-system wiring: binds Slint and winit callbacks to `viewer.rs`, which holds every decision (ADR-0046). | 2026-12-14 |
+| `crates/koma-viewer/src/main.rs` | Entry-point wiring: reads CLI arguments, opens the film, builds the shared GPU/hardware-decode context and hands off to `gpu` and `window` (ADR-0046). | 2026-12-14 |
+| `crates/koma-viewer/src/gpu.rs` | GPU-setup wiring: opens the shared OS-native wgpu adapter/device and optional hardware decode context through `koma_render::open_device()` for Slint (`WGPUConfiguration::Manual`, ADR-0045, ADR-0046). | 2026-12-14 |
+| `crates/koma-viewer/src/window.rs` | Window-system wiring: binds Slint and winit callbacks to `viewer.rs` and wires hardware zero-copy and staged software draws through `koma-render` (ADR-0046). | 2026-12-14 |

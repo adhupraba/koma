@@ -612,4 +612,12 @@ mod tests {
         assert_eq!((side.last, side.next, side.over), (last, None, false));
         assert_eq!((times.next, side.until), (None, MediaTime::ZERO));
     }
+
+    #[test]
+    fn video_sample_aspect_reads_the_video_stream_and_defaults_for_others() {
+        let file = demuxer(H264_AAC_MP4);
+        assert_eq!(video_sample_aspect(&file, 0), (1, 1));
+        assert_eq!(video_sample_aspect(&file, 1), (0, 1));
+        assert_eq!(video_sample_aspect(&file, 99), (0, 1));
+    }
 }
