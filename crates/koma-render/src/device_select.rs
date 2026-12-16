@@ -677,7 +677,7 @@ mod tests {
             QueueFamilyCandidate {
                 index: 4,
                 count: 8,
-                flags: VK_QUEUE_COMPUTE_BIT,
+                flags: VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT,
                 video_ops: 0,
             },
             // Zero-count video decode family must be skipped in favour of the live one.
