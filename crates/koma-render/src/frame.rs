@@ -44,6 +44,24 @@ pub struct GpuFrame<'a> {
     pub hdr: HdrMetadata,
 }
 
+impl<'a> GpuFrame<'a> {
+    /// Wraps an optional borrowed [`HwSurface`] together with its frame metadata.
+    #[must_use]
+    pub fn from_surface(
+        surface: Option<HwSurface<'a>>,
+        sample_aspect: (u32, u32),
+        colour: ColourDescription,
+        hdr: HdrMetadata,
+    ) -> Option<Self> {
+        Some(Self {
+            surface: surface?,
+            sample_aspect,
+            colour,
+            hdr,
+        })
+    }
+}
+
 /// A borrowed semi-planar 4:2:0 (`NV12` or `P010`) picture with explicit coded dimensions and visible crop.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SemiPlanarFrame<'a> {

@@ -200,6 +200,9 @@ pub struct VideoFrame {
     pub(super) frame: Frame,
     /// Process-wide identifier of the hardware frame pool that produced this picture (0 for software).
     pub(super) pool_id: u64,
+    /// Marks a test-only fake hardware surface (enabled by the `fakes` feature).
+    #[cfg(feature = "fakes")]
+    pub(super) fake_hw: bool,
 }
 
 impl VideoFrame {
@@ -212,6 +215,8 @@ impl VideoFrame {
             drm_map: None,
             frame,
             pool_id: 0,
+            #[cfg(feature = "fakes")]
+            fake_hw: false,
         })
     }
 

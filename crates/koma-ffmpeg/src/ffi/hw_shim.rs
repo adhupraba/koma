@@ -164,12 +164,59 @@ pub(crate) fn attach_frame_hw(
 }
 
 impl VideoFrame {
+    /// Marks this frame as carrying a fake hardware surface, for tests in dependent crates.
+    #[cfg(feature = "fakes")]
+    pub fn set_fake_hw_surface(&mut self) {
+        self.fake_hw = true;
+    }
+
     /// Borrows this picture's hardware surface for zero-copy GPU import when it was produced by a hardware
     /// decoder; returns `None` for software pictures and empty frames.
     #[must_use]
     pub fn hw_surface(&self) -> Option<HwSurface<'_>> {
+        #[cfg(feature = "fakes")]
+        if self.fake_hw {
+            return Some(fake_hw_surface());
+        }
         extract_hw_surface(&self.frame, self.drm_map.as_ref(), self.pool_id)
     }
+}
+
+#[cfg(feature = "fakes")]
+fn fake_hw_surface<'a>() -> HwSurface<'a> {
+    use koma_core::hw::{
+        CropRect, SemiPlanarFormat, SurfaceId, VulkanCommit, VulkanLockedFrame, VulkanSurface,
+    };
+
+    fn fake_lock(
+        _context: usize,
+        callback: &mut dyn FnMut(VulkanLockedFrame) -> Option<VulkanCommit>,
+    ) {
+        let _ = callback(VulkanLockedFrame {
+            image: 0,
+            vk_format: 0,
+            layout: 0,
+            semaphore: 0,
+            wait_value: 0,
+        });
+    }
+
+    // SAFETY: test-only surface with dummy driver handles; consumers inspect its metadata only.
+    let surface = unsafe {
+        VulkanSurface::new(
+            SurfaceId {
+                pool_id: 1,
+                handle: 1,
+            },
+            0,
+            SemiPlanarFormat::Nv12,
+            (16, 16),
+            CropRect::full(16, 16),
+            0,
+            fake_lock,
+        )
+    };
+    HwSurface::Vulkan(surface)
 }
 
 /// Attaches `hardware`, `extra_hw_frames` and the `get_format` callback to an unopened `AVCodecContext`
