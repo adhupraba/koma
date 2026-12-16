@@ -306,5 +306,20 @@ mod tests {
         };
         assert_eq!(direct.with_locked(|locked| (locked.image, None)), 0);
         assert_eq!(lock_calls.load(Ordering::Relaxed), 1);
+
+        // Verify `GpuFrame::from_surface` handles both `None` and `Some(HwSurface)`.
+        assert!(
+            GpuFrame::from_surface(None, (1, 1), ColourDescription::default(), HdrMetadata::default())
+                .is_none()
+        );
+        let wrapped = GpuFrame::from_surface(
+            Some(HwSurface::Vulkan(direct)),
+            (4, 3),
+            ColourDescription::default(),
+            HdrMetadata::default(),
+        )
+        .expect("Some surface must produce GpuFrame");
+        assert_eq!(wrapped.sample_aspect, (4, 3));
+        assert_eq!(wrapped.surface.id().handle, 3);
     }
 }

@@ -1,7 +1,19 @@
-//! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] for [`koma_render`].
+//! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] or [`GpuFrame`] for [`koma_render`].
 
 use koma_ffmpeg::VideoFrame;
-use koma_render::frame::{Plane, SourceFrame};
+use koma_render::frame::{GpuFrame, Plane, SourceFrame};
+
+/// Borrows `frame`'s zero-copy hardware surface and colour/HDR metadata as a [`GpuFrame`], or returns
+/// `None` when `frame` is a software picture or empty.
+#[must_use]
+pub fn gpu_frame(frame: &VideoFrame, sample_aspect: (u32, u32)) -> Option<GpuFrame<'_>> {
+    GpuFrame::from_surface(
+        frame.hw_surface(),
+        sample_aspect,
+        frame.colour(),
+        frame.hdr(),
+    )
+}
 
 /// Borrows `frame`'s planes, colour description and HDR metadata as a [`SourceFrame`].
 ///
@@ -136,5 +148,14 @@ mod tests {
             assert_eq!(plane.stride, 0);
         }
         assert_eq!(src.check(), Err(RenderError::UnsupportedFormat));
+    }
+
+    #[test]
+    fn gpu_frame_returns_none_for_software_and_empty_frames() {
+        let (frame, sar) = first_video_frame(H264_AAC_MP4);
+        assert!(gpu_frame(&frame, sar).is_none());
+
+        let empty = VideoFrame::new().unwrap();
+        assert!(gpu_frame(&empty, (1, 1)).is_none());
     }
 }

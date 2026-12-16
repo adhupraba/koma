@@ -171,7 +171,7 @@ impl Bench {
         let tell = move |input| tell.send(input).unwrap();
         let open = opener(clips, Arc::clone(&opened), hook);
         Self {
-            worker: DemuxWorker::new(Arc::new(film), open, interrupt.clone(), limits, tell),
+            worker: DemuxWorker::new(Arc::new(film), open, interrupt.clone(), limits, None, tell),
             interrupt,
             told,
             opened,
@@ -1089,7 +1089,7 @@ fn a_blocked_read_ends_when_a_command_comes() {
         let interrupt = interrupt.clone();
         move |_| {
             let tell = move |input| drop(tell.send(input));
-            DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, tell)
+            DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, None, tell)
         }
     };
     let handle = spawn(&OwnThreads, "demux", interrupt, build, |_| ()).unwrap();

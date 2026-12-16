@@ -20,6 +20,8 @@ pub(crate) struct Part<D> {
     pub(crate) start: MediaTime,
     /// Where the segment ends, unless it plays to the end of its data.
     pub(crate) end: Option<MediaTime>,
+    /// Sample aspect ratio `(num, den)` for video parts (`(1, 1)` for audio or unknown).
+    pub(crate) sample_aspect: (u32, u32),
 }
 
 /// What a decoder finds in its queue.
@@ -205,6 +207,7 @@ mod tests {
             shift: -5,
             start: ms(1),
             end: Some(ms(2)),
+            sample_aspect: (1, 1),
         }))
     }
 

@@ -25,6 +25,7 @@ pub(crate) trait Decoder {
     fn send_packet(&mut self, packet: &Packet) -> Result<SendOutcome, FfmpegError>;
     fn send_end_of_stream(&mut self) -> Result<(), FfmpegError>;
     fn receive_frame(&mut self, frame: &mut Self::Frame) -> Result<ReceiveOutcome, FfmpegError>;
+    fn set_skip_non_ref(&mut self, _skip: bool) {}
 }
 
 impl Decoder for VideoDecoder {
@@ -40,6 +41,10 @@ impl Decoder for VideoDecoder {
 
     fn receive_frame(&mut self, frame: &mut VideoFrame) -> Result<ReceiveOutcome, FfmpegError> {
         self.receive_frame(frame)
+    }
+
+    fn set_skip_non_ref(&mut self, skip: bool) {
+        self.set_skip_non_ref(skip);
     }
 }
 
@@ -84,6 +89,8 @@ pub(crate) struct Place {
     pub(crate) start: MediaTime,
     /// Playable time; `None` for the end of the data.
     pub(crate) end: Option<MediaTime>,
+    /// Sample aspect ratio `(num, den)` of the stream.
+    pub(crate) sample_aspect: (u32, u32),
 }
 
 impl Place {
@@ -109,6 +116,10 @@ pub(crate) struct Decoding<D: Decoder> {
     failures: u32,
     /// The time of the first of them in the file.
     since: Option<MediaTime>,
+    /// Whether non-reference frames are currently skipped (accurate seeks far ahead of target).
+    skip_non_ref: bool,
+    /// Playable timestamp of the most recently fed packet, if known.
+    last_packet_time: Option<MediaTime>,
 }
 
 enum Then<D> {
@@ -127,7 +138,24 @@ impl<D: Decoder> Decoding<D> {
             then: Then::End(MediaTime::ZERO),
             failures: 0,
             since: None,
+            skip_non_ref: false,
+            last_packet_time: None,
         })
+    }
+
+    /// Toggles non-reference frame skipping on the active decoder (and any future part in this epoch).
+    pub(crate) fn set_skip_non_ref(&mut self, skip: bool) {
+        if self.skip_non_ref != skip {
+            self.skip_non_ref = skip;
+            if let Some(part) = &mut self.part {
+                part.decoder.set_skip_non_ref(skip);
+            }
+        }
+    }
+
+    /// Playable time of the most recently sent packet, if known.
+    pub(crate) fn last_packet_time(&self) -> Option<MediaTime> {
+        self.last_packet_time
     }
 
     /// Takes the next frame from the decoder into `frame`, or gives it a packet.
@@ -142,6 +170,7 @@ impl<D: Decoder> Decoding<D> {
                     shift: part.shift,
                     start: part.start,
                     end: part.end,
+                    sample_aspect: part.sample_aspect,
                 })
             }
             Ok(ReceiveOutcome::NeedsInput) => self.feed(),
@@ -169,6 +198,11 @@ impl<D: Decoder> Decoding<D> {
             .part
             .as_mut()
             .filter(|_| !self.packet.data().is_empty());
+        if let Some(part) = &part
+            && let Some(ts) = self.packet.pts().or(self.packet.dts())
+        {
+            self.last_packet_time = Some(plus(ts, part.shift));
+        }
         let sent = part.map(|part| part.decoder.send_packet(&self.packet));
         match sent {
             Some(Err(error)) => self.fail(error),
@@ -189,7 +223,8 @@ impl<D: Decoder> Decoding<D> {
 
     fn follow(&mut self) -> Decoded {
         match mem::replace(&mut self.then, Then::End(MediaTime::ZERO)) {
-            Then::Part(part) => {
+            Then::Part(mut part) => {
+                part.decoder.set_skip_non_ref(self.skip_non_ref);
                 self.part = Some(part);
                 (self.failures, self.since) = (0, None);
                 Decoded::Nothing
