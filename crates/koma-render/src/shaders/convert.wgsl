@@ -6,6 +6,8 @@ struct ConvertUniforms {
     tonemap: vec4<f32>,
     chroma_and_sdr: vec4<f32>,
     flags: vec4<u32>,
+    chroma_bounds: vec4<f32>,
+    crop_origin: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: ConvertUniforms;
@@ -144,20 +146,25 @@ fn soft_clip(rgb: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let coord = vec2<u32>(pos.xy);
+    let coord = vec2<u32>(pos.xy) + u.crop_origin.xy;
     let y_raw = f32(textureLoad(tex_y, coord, 0).x);
 
-    let chroma_dim = textureDimensions(tex_cb);
     let sx = f32(1u << u.flags.y);
     let sy = f32(1u << u.flags.z);
-    let max_x = f32(chroma_dim.x - 1u);
-    let max_y = f32(chroma_dim.y - 1u);
-    let cx = clamp((f32(coord.x) - 0.5 * (sx - 1.0) - u.chroma_and_sdr.x) / sx, 0.0, max_x);
-    let cy = clamp((f32(coord.y) - 0.5 * (sy - 1.0) - u.chroma_and_sdr.y) / sy, 0.0, max_y);
+    let cx = clamp(
+        (f32(coord.x) - 0.5 * (sx - 1.0) - u.chroma_and_sdr.x) / sx,
+        u.chroma_bounds.x,
+        u.chroma_bounds.z,
+    );
+    let cy = clamp(
+        (f32(coord.y) - 0.5 * (sy - 1.0) - u.chroma_and_sdr.y) / sy,
+        u.chroma_bounds.y,
+        u.chroma_bounds.w,
+    );
     let x0 = u32(floor(cx));
     let y0 = u32(floor(cy));
-    let x1 = min(x0 + 1u, chroma_dim.x - 1u);
-    let y1 = min(y0 + 1u, chroma_dim.y - 1u);
+    let x1 = min(x0 + 1u, u32(u.chroma_bounds.z));
+    let y1 = min(y0 + 1u, u32(u.chroma_bounds.w));
     let fx = cx - f32(x0);
     let fy = cy - f32(y0);
 

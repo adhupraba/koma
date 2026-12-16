@@ -4,17 +4,19 @@
 //! address space alignment rules: 16-byte aligned `vec4` rows, 3 × 3 matrices packed column-major as three 16-byte
 //! `vec4<f32>` columns (with `0.0` in the fourth lane), and total sizes rounded to a multiple of 16 bytes.
 //!
-//! ## Convert pass layout (`CONVERT_SIZE` = 176 bytes, 11 × 16 bytes)
+//! ## Convert pass layout (`CONVERT_SIZE` = 208 bytes, 13 × 16 bytes)
 //!
-//! | Offset    | Size | WGSL type     | Contents                                                    |
-//! |-----------|------|---------------|-------------------------------------------------------------|
-//! | `0..48`   | 48   | `mat3x3<f32>` | `yuv_to_rgb`, column-major (`[m[0][c], m[1][c], m[2][c], 0.0]`) |
-//! | `48..96`  | 48   | `mat3x3<f32>` | `gamut` to BT.709, column-major (fourth lane `0.0`)         |
-//! | `96..112` | 16   | `vec4<f32>`   | `norm_scale`: `[scale[0], scale[1], scale[2], 0.0]`         |
-//! | `112..128`| 16   | `vec4<f32>`   | `norm_offset`: `[offset[0], offset[1], offset[2], 0.0]`     |
-//! | `128..144`| 16   | `vec4<f32>`   | `tonemap`: `[ks, em, slope, pq_peak]` or `[1.0; 4]` if none |
-//! | `144..160`| 16   | `vec4<f32>`   | `chroma_and_sdr`: `[chroma.x, chroma.y, SDR_PEAK_NITS, 0.0]`|
-//! | `160..176`| 16   | `vec4<u32>`   | `flags`: `[transfer_id, shift.0, shift.1, compresses]`      |
+//! | Offset    | Size | WGSL type     | Contents                                                          |
+//! |-----------|------|---------------|-------------------------------------------------------------------|
+//! | `0..48`   | 48   | `mat3x3<f32>` | `yuv_to_rgb`, column-major (`[m[0][c], m[1][c], m[2][c], 0.0]`)   |
+//! | `48..96`  | 48   | `mat3x3<f32>` | `gamut` to BT.709, column-major (fourth lane `0.0`)               |
+//! | `96..112` | 16   | `vec4<f32>`   | `norm_scale`: `[scale[0], scale[1], scale[2], 0.0]`               |
+//! | `112..128`| 16   | `vec4<f32>`   | `norm_offset`: `[offset[0], offset[1], offset[2], 0.0]`           |
+//! | `128..144`| 16   | `vec4<f32>`   | `tonemap`: `[ks, em, slope, pq_peak]` or `[1.0; 4]` if none       |
+//! | `144..160`| 16   | `vec4<f32>`   | `chroma_and_sdr`: `[chroma.x, chroma.y, SDR_PEAK_NITS, scale]`    |
+//! | `160..176`| 16   | `vec4<u32>`   | `flags`: `[transfer_id, shift.0, shift.1, compresses]`            |
+//! | `176..192`| 16   | `vec4<f32>`   | `chroma_bounds`: `[min_cx, min_cy, max_cx, max_cy]`               |
+//! | `192..208`| 16   | `vec4<u32>`   | `crop_origin`: `[crop.left, crop.top, 0, 0]`                      |
 //!
 //! `transfer_id` encodes [`crate::colour::Transfer`]: `Bt1886 = 0`, `Srgb = 1`, `Linear = 2`, `Pq = 3`, `Hlg = 4`.
 //!
@@ -33,12 +35,14 @@
 //! | `4..8`  | 4    | `f32`       | `dither_scale` (`1.0 / 255.0` for `Srgb8`)     |
 //! | `8..16` | 8    | `vec2<u32>` | zero padding (`[0, 0]`)                        |
 
+use koma_core::hw::{CropRect, SemiPlanarFormat};
+
 use crate::colour::{self, Resolved, Transfer};
 use crate::layout::Rect;
 use crate::tonemap::{Curve, SDR_PEAK_NITS};
 
-/// Byte size of the convert pass uniform buffer (11 × 16 bytes).
-pub(crate) const CONVERT_SIZE: usize = 176;
+/// Byte size of the convert pass uniform buffer (13 × 16 bytes).
+pub(crate) const CONVERT_SIZE: usize = 208;
 
 /// Byte size of the scale pass uniform buffer (2 × 16 bytes).
 pub(crate) const SCALE_SIZE: usize = 32;
@@ -95,13 +99,43 @@ fn mat3_col(matrix: [[f64; 3]; 3], col: usize) -> [u8; 16] {
     ])
 }
 
-/// Packs the colour conversion, chroma siting, and tone-mapping uniforms for the convert pass.
+/// Scale factor converting normalized GPU texel values (`[0.0, 1.0]`) back into integer sample codes.
+///
+/// - `Nv12` (`R8Unorm` / `Rg8Unorm`): multiplies by `255.0` to recover `[0, 255]`.
+/// - `P010` (`R16Unorm` / `Rg16Unorm`): 10-bit values occupy the upper 10 bits of each 16-bit lane (`code << 6`),
+///   so multiplying by `65535.0 / 64.0` recovers `[0, 1023]`.
+#[must_use]
+pub(crate) const fn sample_scale_for_semi_planar(format: SemiPlanarFormat) -> f32 {
+    match format {
+        SemiPlanarFormat::Nv12 => 255.0,
+        SemiPlanarFormat::P010 => 65535.0 / 64.0,
+    }
+}
+
+/// Inclusive chroma texel bounds `[min_cx, min_cy, max_cx, max_cy]` for a non-empty visible `crop`.
+///
+/// Clamping chroma interpolation to these bounds prevents coded alignment padding outside `crop`
+/// (such as rows `1080..1088` on 1080p surfaces) and cropped-out top/left margins from bleeding into the picture.
+#[must_use]
+pub(crate) fn chroma_bounds(crop: CropRect, chroma_shift: (u32, u32)) -> [f32; 4] {
+    let min_x = crop.left >> chroma_shift.0;
+    let min_y = crop.top >> chroma_shift.1;
+    let max_x = (crop.left + (crop.width - 1)) >> chroma_shift.0;
+    let max_y = (crop.top + (crop.height - 1)) >> chroma_shift.1;
+    // Video dimensions are well within f32's exact 24-bit integer range (<= 16_777_216).
+    #[allow(clippy::cast_precision_loss)]
+    [min_x as f32, min_y as f32, max_x as f32, max_y as f32]
+}
+
+/// Packs the colour conversion, chroma siting, crop clamping, and tone-mapping uniforms for the convert pass.
 #[must_use]
 pub(crate) fn convert_uniforms(
     resolved: &Resolved,
     bits: u32,
     chroma_shift: (u32, u32),
     curve: Option<&Curve>,
+    crop: CropRect,
+    sample_scale: f32,
 ) -> [u8; CONVERT_SIZE] {
     let yuv = colour::yuv_to_rgb(resolved.matrix);
     let gamut = colour::gamut_to_bt709(resolved.primaries);
@@ -123,7 +157,8 @@ pub(crate) fn convert_uniforms(
         Transfer::Hlg => 4,
     };
     let compresses = u32::from(curve.is_some_and(Curve::compresses));
-    let blocks: [[u8; 16]; 11] = [
+    let bounds = chroma_bounds(crop, chroma_shift);
+    let blocks: [[u8; 16]; 13] = [
         mat3_col(yuv, 0),
         mat3_col(yuv, 1),
         mat3_col(yuv, 2),
@@ -137,9 +172,11 @@ pub(crate) fn convert_uniforms(
             resolved.chroma.x,
             resolved.chroma.y,
             to_f32(SDR_PEAK_NITS),
-            0.0,
+            sample_scale,
         ]),
         vec4_u32([transfer_id, chroma_shift.0, chroma_shift.1, compresses]),
+        vec4_f32(bounds),
+        vec4_u32([crop.left, crop.top, 0, 0]),
     ];
     let mut out = [0_u8; CONVERT_SIZE];
     out.copy_from_slice(blocks.as_flattened());
@@ -278,6 +315,8 @@ mod tests {
                 ("tonemap", 128, 16, 16),
                 ("chroma_and_sdr", 144, 16, 16),
                 ("flags", 160, 16, 16),
+                ("chroma_bounds", 176, 16, 16),
+                ("crop_origin", 192, 16, 16),
             ],
         );
         check_layout(
@@ -307,7 +346,14 @@ mod tests {
         };
         let resolved = colour::resolve(&description, PixelFormat::Yuv420p10, 3840, 2160);
         let curve = Curve::new(1000.0);
-        let bytes = convert_uniforms(&resolved, 10, (1, 1), Some(&curve));
+        let bytes = convert_uniforms(
+            &resolved,
+            10,
+            (1, 1),
+            Some(&curve),
+            CropRect::full(3840, 2160),
+            1.0,
+        );
 
         let expected_yuv = colour::yuv_to_rgb(Matrix::Bt2020);
         assert_mat3_col_major(&bytes, 0, expected_yuv, "yuv_to_rgb");
@@ -345,12 +391,17 @@ mod tests {
         assert_eq!(read_f32(&bytes, 148).to_bits(), (-0.5_f32).to_bits());
         assert_packed_f32(read_f32(&bytes, 152), SDR_PEAK_NITS, "sdr_peak_nits");
         assert_eq!(
-            read_u32(&bytes, 156),
-            0,
-            "chroma_and_sdr padding must be zero"
+            read_f32(&bytes, 156).to_bits(),
+            1.0_f32.to_bits(),
+            "planar sample_scale must be 1.0"
         );
 
         assert_eq!(read_vec4_u32(&bytes, 160), [3, 1, 1, 1]);
+        assert_eq!(read_f32(&bytes, 176).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(read_f32(&bytes, 180).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(read_f32(&bytes, 184).to_bits(), 1919.0_f32.to_bits());
+        assert_eq!(read_f32(&bytes, 188).to_bits(), 1079.0_f32.to_bits());
+        assert_eq!(read_vec4_u32(&bytes, 192), [0, 0, 0, 0]);
     }
 
     #[test]
@@ -370,7 +421,7 @@ mod tests {
                 transfer,
                 chroma: Siting { x: -0.5, y: 0.25 },
             };
-            let bytes = convert_uniforms(&resolved, 8, (1, 0), None);
+            let bytes = convert_uniforms(&resolved, 8, (1, 0), None, CropRect::full(16, 16), 1.0);
             assert_eq!(read_vec4_u32(&bytes, 160), [expected_id, 1, 0, 0]);
             assert_eq!(read_f32(&bytes, 144).to_bits(), (-0.5_f32).to_bits());
             assert_eq!(read_f32(&bytes, 148).to_bits(), 0.25_f32.to_bits());
@@ -384,7 +435,7 @@ mod tests {
             transfer: Transfer::Srgb,
             chroma: Siting { x: 0.0, y: 0.5 },
         };
-        let bytes = convert_uniforms(&resolved, 8, (0, 1), None);
+        let bytes = convert_uniforms(&resolved, 8, (0, 1), None, CropRect::full(16, 16), 1.0);
         let (expected_scale, expected_offset) = colour::normalise(true, 8);
         for channel in 0..3 {
             assert_packed_f32(
@@ -413,7 +464,7 @@ mod tests {
             chroma: Siting { x: 0.0, y: 0.0 },
         };
 
-        let absent = convert_uniforms(&resolved, 8, (0, 0), None);
+        let absent = convert_uniforms(&resolved, 8, (0, 0), None, CropRect::full(16, 16), 1.0);
         for lane in 0..4 {
             assert_eq!(
                 read_f32(&absent, 128 + lane * 4).to_bits(),
@@ -423,14 +474,28 @@ mod tests {
         assert_eq!(read_u32(&absent, 172), 0);
 
         let non_compressing = Curve::new(100.0);
-        let flat = convert_uniforms(&resolved, 8, (0, 0), Some(&non_compressing));
+        let flat = convert_uniforms(
+            &resolved,
+            8,
+            (0, 0),
+            Some(&non_compressing),
+            CropRect::full(16, 16),
+            1.0,
+        );
         for lane in 0..4 {
             assert_eq!(read_f32(&flat, 128 + lane * 4).to_bits(), 1.0_f32.to_bits());
         }
         assert_eq!(read_u32(&flat, 172), 0);
 
         let compressing = Curve::new(4000.0);
-        let hdr = convert_uniforms(&resolved, 10, (1, 1), Some(&compressing));
+        let hdr = convert_uniforms(
+            &resolved,
+            10,
+            (1, 1),
+            Some(&compressing),
+            CropRect::full(16, 16),
+            1.0,
+        );
         assert_packed_f32(read_f32(&hdr, 128), compressing.ks(), "4000 nit ks");
         assert_packed_f32(read_f32(&hdr, 132), compressing.em(), "4000 nit em");
         assert_packed_f32(read_f32(&hdr, 136), compressing.slope(), "4000 nit slope");
@@ -472,5 +537,105 @@ mod tests {
         );
         assert_eq!(read_u32(&bytes, 8), 0);
         assert_eq!(read_u32(&bytes, 12), 0);
+    }
+
+    #[test]
+    fn chroma_bounds_and_sample_scale_match_crop_and_semi_planar_formats() {
+        use koma_core::hw::{CropRect, SemiPlanarFormat};
+
+        assert_eq!(
+            sample_scale_for_semi_planar(SemiPlanarFormat::Nv12).to_bits(),
+            255.0_f32.to_bits()
+        );
+        assert_eq!(
+            sample_scale_for_semi_planar(SemiPlanarFormat::P010).to_bits(),
+            (65535.0_f32 / 64.0).to_bits()
+        );
+
+        // 1920x1080 crop inside 1920x1088 coded 4:2:0 clamps max_cy strictly to 539 (excluding rows 540..544).
+        assert_eq!(
+            chroma_bounds(CropRect::full(1920, 1080), (1, 1)).map(f32::to_bits),
+            [0.0_f32, 0.0, 959.0, 539.0].map(f32::to_bits)
+        );
+        // Offset crop (16, 12, 320, 180) in 4:2:0 clamps chroma strictly to [8..=167] x [6..=95].
+        assert_eq!(
+            chroma_bounds(
+                CropRect {
+                    left: 16,
+                    top: 12,
+                    width: 320,
+                    height: 180,
+                },
+                (1, 1),
+            )
+            .map(f32::to_bits),
+            [8.0_f32, 6.0, 167.0, 95.0].map(f32::to_bits)
+        );
+        // Odd size and 4:2:2 / 4:4:4 / 1x1.
+        assert_eq!(
+            chroma_bounds(CropRect::full(1919, 1079), (1, 1)).map(f32::to_bits),
+            [0.0_f32, 0.0, 959.0, 539.0].map(f32::to_bits)
+        );
+        assert_eq!(
+            chroma_bounds(
+                CropRect {
+                    left: 4,
+                    top: 3,
+                    width: 10,
+                    height: 7,
+                },
+                (1, 0),
+            )
+            .map(f32::to_bits),
+            [2.0_f32, 3.0, 6.0, 9.0].map(f32::to_bits)
+        );
+        assert_eq!(
+            chroma_bounds(
+                CropRect {
+                    left: 5,
+                    top: 7,
+                    width: 8,
+                    height: 6,
+                },
+                (0, 0),
+            )
+            .map(f32::to_bits),
+            [5.0_f32, 7.0, 12.0, 12.0].map(f32::to_bits)
+        );
+        assert_eq!(
+            chroma_bounds(CropRect::full(1, 1), (1, 1)).map(f32::to_bits),
+            [0.0_f32, 0.0, 0.0, 0.0].map(f32::to_bits)
+        );
+
+        let resolved = Resolved {
+            matrix: Matrix::Bt709,
+            full_range: false,
+            primaries: Primaries::Bt709,
+            transfer: Transfer::Bt1886,
+            chroma: Siting { x: -0.5, y: 0.0 },
+        };
+        let crop = CropRect {
+            left: 16,
+            top: 12,
+            width: 320,
+            height: 180,
+        };
+        let bytes = convert_uniforms(
+            &resolved,
+            10,
+            (1, 1),
+            None,
+            crop,
+            sample_scale_for_semi_planar(SemiPlanarFormat::P010),
+        );
+        assert_eq!(
+            read_f32(&bytes, 156).to_bits(),
+            (65535.0_f32 / 64.0).to_bits()
+        );
+        assert_eq!(read_f32(&bytes, 176).to_bits(), 8.0_f32.to_bits());
+        assert_eq!(read_f32(&bytes, 180).to_bits(), 6.0_f32.to_bits());
+        assert_eq!(read_f32(&bytes, 184).to_bits(), 167.0_f32.to_bits());
+        assert_eq!(read_f32(&bytes, 188).to_bits(), 95.0_f32.to_bits());
+        assert_eq!(read_vec4_u32(&bytes, 192), [16, 12, 0, 0]);
     }
 }

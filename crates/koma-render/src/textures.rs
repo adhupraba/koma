@@ -4,6 +4,7 @@
 //! (step 5 design, section 5.3).
 
 use koma_core::PixelFormat;
+use koma_core::hw::SemiPlanarFormat;
 
 use crate::layout::{self, Rect};
 use crate::renderer::Scaler;
@@ -69,21 +70,59 @@ pub(crate) struct ActiveFrame {
     pub(crate) sample_aspect: (u32, u32),
 }
 
-/// Pooled Y, Cb, Cr plane textures, the source-sized linear `Rgba16Float` converted texture, and the convert bind group.
-pub(crate) struct SourceTextures {
-    key: SourceKey,
+/// Pooled source-sized linear `Rgba16Float` intermediate texture shared across planar, semi-planar, and GPU paths.
+pub(crate) struct ConvertedTexture {
+    size: (u32, u32),
     pub(crate) generation: u64,
-    pub(crate) active: Option<ActiveFrame>,
+    #[cfg(test)]
+    pub(crate) texture: wgpu::Texture,
+    pub(crate) view: wgpu::TextureView,
+}
+
+impl ConvertedTexture {
+    /// Returns the pooled `Rgba16Float` intermediate for `size`, rebuilding only when `(width, height)` changes.
+    pub(crate) fn ensure<'a>(
+        slot: &'a mut Option<Self>,
+        device: &wgpu::Device,
+        size: (u32, u32),
+    ) -> &'a Self {
+        if slot.as_ref().is_none_or(|existing| existing.size != size) {
+            let generation = slot.as_ref().map_or(1, |existing| existing.generation + 1);
+            let texture = create_2d(
+                device,
+                "koma converted linear",
+                size.0,
+                size.1,
+                wgpu::TextureFormat::Rgba16Float,
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+            );
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            *slot = Some(Self {
+                size,
+                generation,
+                #[cfg(test)]
+                texture,
+                view,
+            });
+        }
+        #[allow(clippy::expect_used)] // invariant: populated above when absent or mismatched
+        slot.as_ref()
+            .expect("invariant: converted texture initialised")
+    }
+}
+
+/// Pooled Y, Cb, Cr plane textures and the planar convert bind group.
+pub(crate) struct PlanarTextures {
+    key: SourceKey,
     pub(crate) plane_sizes: [(u32, u32); 3],
     pub(crate) planes: [wgpu::Texture; 3],
-    #[cfg(test)]
-    pub(crate) converted: wgpu::Texture,
-    pub(crate) converted_view: wgpu::TextureView,
     pub(crate) convert_bind_group: wgpu::BindGroup,
 }
 
-impl SourceTextures {
-    /// Returns the pooled source textures for `key`, rebuilding only when the size or format changed.
+impl PlanarTextures {
+    /// Returns the pooled planar source textures for `key`, rebuilding only when the size or format changed.
     pub(crate) fn ensure<'a>(
         slot: &'a mut Option<Self>,
         device: &wgpu::Device,
@@ -91,14 +130,13 @@ impl SourceTextures {
         uniforms: &wgpu::Buffer,
         key: SourceKey,
         info: PlaneFormat,
-    ) -> &'a mut Self {
+    ) -> &'a Self {
         if slot.as_ref().is_none_or(|existing| existing.key != key) {
-            let generation = slot.as_ref().map_or(1, |existing| existing.generation + 1);
-            *slot = Some(Self::new(device, layout, uniforms, key, info, generation));
+            *slot = Some(Self::new(device, layout, uniforms, key, info));
         }
         #[allow(clippy::expect_used)] // invariant: populated above when absent or mismatched
-        slot.as_mut()
-            .expect("invariant: source textures initialised")
+        slot.as_ref()
+            .expect("invariant: planar textures initialised")
     }
 
     fn new(
@@ -107,7 +145,6 @@ impl SourceTextures {
         uniforms: &wgpu::Buffer,
         key: SourceKey,
         info: PlaneFormat,
-        generation: u64,
     ) -> Self {
         let chroma = info.chroma_size(key.width, key.height);
         let plane_sizes = [(key.width, key.height), chroma, chroma];
@@ -150,29 +187,123 @@ impl SourceTextures {
                 },
             ],
         });
-        let converted = create_2d(
-            device,
-            "koma converted linear",
-            key.width,
-            key.height,
-            wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-        );
-        let converted_view = converted.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             key,
-            generation,
-            active: None,
             plane_sizes,
             planes,
-            #[cfg(test)]
-            converted,
-            converted_view,
             convert_bind_group,
         }
     }
+}
+
+/// Identifies a semi-planar upload texture allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SemiPlanarKey {
+    pub(crate) coded_width: u32,
+    pub(crate) coded_height: u32,
+    pub(crate) format: SemiPlanarFormat,
+}
+
+/// Pooled semi-planar `Y` and interleaved `CbCr` upload textures and bind group.
+pub(crate) struct SemiPlanarTextures {
+    key: SemiPlanarKey,
+    pub(crate) y_size: (u32, u32),
+    pub(crate) uv_size: (u32, u32),
+    pub(crate) y_plane: wgpu::Texture,
+    pub(crate) uv_plane: wgpu::Texture,
+    pub(crate) convert_bind_group: wgpu::BindGroup,
+}
+
+impl SemiPlanarTextures {
+    /// Returns the pooled semi-planar upload textures for `key`, rebuilding only when coded size or format changes.
+    pub(crate) fn ensure<'a>(
+        slot: &'a mut Option<Self>,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniforms: &wgpu::Buffer,
+        key: SemiPlanarKey,
+    ) -> &'a Self {
+        if slot.as_ref().is_none_or(|existing| existing.key != key) {
+            *slot = Some(Self::new(device, layout, uniforms, key));
+        }
+        #[allow(clippy::expect_used)] // invariant: populated above when absent or mismatched
+        slot.as_ref()
+            .expect("invariant: semi-planar textures initialised")
+    }
+
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniforms: &wgpu::Buffer,
+        key: SemiPlanarKey,
+    ) -> Self {
+        let (y_fmt, uv_fmt) = match key.format {
+            SemiPlanarFormat::Nv12 => (wgpu::TextureFormat::R8Unorm, wgpu::TextureFormat::Rg8Unorm),
+            SemiPlanarFormat::P010 => (
+                wgpu::TextureFormat::R16Unorm,
+                wgpu::TextureFormat::Rg16Unorm,
+            ),
+        };
+        let y_size = (key.coded_width, key.coded_height);
+        let uv_size = SemiPlanarFormat::chroma_dimensions(key.coded_width, key.coded_height);
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let y_plane = create_2d(
+            device,
+            "koma semi plane y",
+            y_size.0,
+            y_size.1,
+            y_fmt,
+            usage,
+        );
+        let uv_plane = create_2d(
+            device,
+            "koma semi plane uv",
+            uv_size.0,
+            uv_size.1,
+            uv_fmt,
+            usage,
+        );
+        let y_view = y_plane.create_view(&wgpu::TextureViewDescriptor::default());
+        let uv_view = uv_plane.create_view(&wgpu::TextureViewDescriptor::default());
+        let convert_bind_group =
+            semi_planar_bind_group(device, layout, uniforms, &y_view, &uv_view);
+        Self {
+            key,
+            y_size,
+            uv_size,
+            y_plane,
+            uv_plane,
+            convert_bind_group,
+        }
+    }
+}
+
+/// Builds a bind group for `convert_semi.wgsl` binding `uniforms`, luma `y_view`, and interleaved chroma `uv_view`.
+pub(crate) fn semi_planar_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    y_view: &wgpu::TextureView,
+    uv_view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("koma convert semi bind group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(y_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(uv_view),
+            },
+        ],
+    })
 }
 
 /// Identifies a target-sized scale and output resource allocation.

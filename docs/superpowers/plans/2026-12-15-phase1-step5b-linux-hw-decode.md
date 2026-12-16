@@ -391,26 +391,26 @@
   }
   ```
 
-- [ ] **Step 1: Write failing unit and GPU `f64`-reference tests in `frame.rs`, `uniforms.rs` and `renderer.rs`**
+- [x] **Step 1: Write failing unit and GPU `f64`-reference tests in `frame.rs`, `uniforms.rs` and `renderer.rs`**
   - `SemiPlanarFrame::check` rejects bad `CropRect` (`!crop.fits_in(coded_width, coded_height)` → `RenderError::PlaneMismatch { plane: 0 }`) and short luma or interleaved-UV strides/slices (`PlaneMismatch { plane: 0 | 1 }`).
   - `uniforms` tests verify `crop_origin`, visible `chroma_bounds` (`min_cx, min_cy, max_cx, max_cy` clamped to the crop box inside coded dimensions) and `sample_scale` (`1.0` planar uint, `255.0` `Nv12` `Unorm8`, `65535.0 / 64.0` `P010` `Unorm16`).
   - GPU `f64`-reference tests ([ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md), max error ≤ 1 code value, mean ≤ 0.25):
     - `semi_planar_nv12_and_p010_match_cpu_reference`: 75% EBU colour bars + HDR10 PQ 1000-nit ramp + HLG ramp + Left/Centre chroma siting impulses through `upload_semi_planar` + `draw`.
     - `semi_planar_coded_padding_and_crop_offset_do_not_bleed`: `1920 × 1080` visible crop (and an offset crop `left: 16, top: 12, width: 320, height: 180`) inside a `1920 × 1088` (and `384 × 256`) `P010` frame whose rows outside `crop` are filled with bright magenta (`Y=1023, Cb=1023, Cr=1023`); output matches the `f64` reference of the cropped region alone with zero magenta bleed at the edges!
 
-- [ ] **Step 2: Run `cargo test -p koma-render` to verify failure**
+- [x] **Step 2: Run `cargo test -p koma-render` to verify failure**
   Run: `cargo test -p koma-render`
   Expected: FAIL (new types and shader missing).
 
-- [ ] **Step 3: Implement `SemiPlanarFrame`, `GpuFrame`, extended `ConvertUniforms`, `convert_semi.wgsl`, `convert.wgsl` crop bounds, and `Renderer::upload_semi_planar`**
+- [x] **Step 3: Implement `SemiPlanarFrame`, `GpuFrame`, extended `ConvertUniforms`, `convert_semi.wgsl`, `convert.wgsl` crop bounds, and `Renderer::upload_semi_planar`**
   - `convert_semi.wgsl` binds `@binding(1) var tex_y: texture_2d<f32>` (`R8Unorm` or `R16Unorm`) and `@binding(2) var tex_uv: texture_2d<f32>` (`Rg8Unorm` or `Rg16Unorm`), reads with `textureLoad` at integer texel coordinates offset by `crop_origin`, interpolates `tex_uv.xy` bilinearly clamped to `chroma_bounds`, multiplies by `sample_scale`, and executes the identical YUV→RGB, transfer, tone-map and gamut math as `convert.wgsl`.
   - Linear `Rgba16Float` intermediate size equals `(crop.width, crop.height)`, so downstream `scale` and `output` passes require zero changes.
 
-- [ ] **Step 4: Run `cargo test -p koma-render`**
+- [x] **Step 4: Run `cargo test -p koma-render`**
   Run: `cargo test -p koma-render`
   Expected: all pure and GPU reference tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-render/
   git commit -m "feat(render): add NV12/P010 convert pass and crop bounds"
