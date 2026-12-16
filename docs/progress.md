@@ -23,7 +23,7 @@ Finish Phase 1 step 5b (Linux zero-copy hardware decoding) by landing Tasks 7–
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Branch `feat/step5b-4a2-frame-retire` (Task 7 split): adds `ReleaseTicket` and `Player::defer_release` so hardware frames stay alive in `FrameQueue`'s pre-allocated in-flight ring until their GPU submission completes, including clean teardown when a ticket is dropped.
+Branch `feat/step5b-4a2-player-hw` (Task 7): retires hardware frames through `ReleaseTicket`, `Player::defer_release` and `FrameQueue`'s pre-allocated in-flight ring until their GPU submission completes, and wires hardware decode: `VideoConfig`/`Player::with_video`, hardware decoder opening with extra surfaces, off-UI-thread software staging, accurate-seek `skip_non_ref` toggling, sample-aspect propagation and the staged `Picture`.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

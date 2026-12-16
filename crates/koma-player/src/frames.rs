@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use koma_audio::Position;
 use koma_core::MediaTime;
 use koma_ffmpeg::{FfmpegError, VideoFrame};
+use koma_render::Slot;
 
 use crate::worker::{Wake, lock, try_lock};
 
@@ -22,6 +23,8 @@ const IN_FLIGHT_CAPACITY: usize = 16;
 pub(crate) struct Shown {
     /// The picture, once there was one.
     pub(crate) frame: Option<VideoFrame>,
+    /// Pre-staged GPU upload buffer for a software picture, moved out on the first [`Player::frame_at`] that sees it.
+    pub(crate) staged: Option<Slot>,
     /// The picture's epoch.
     pub(crate) epoch: u32,
     /// The picture's Playable time.
@@ -60,6 +63,12 @@ impl Drop for ReleaseTicket {
     }
 }
 
+struct ReadyFrame {
+    frame: VideoFrame,
+    staged: Option<Slot>,
+    media: MediaTime,
+}
+
 struct InFlightFrame {
     frame_gen: u64,
     epoch: u32,
@@ -77,7 +86,7 @@ pub(crate) struct FrameQueue {
 
 struct State {
     epoch: u32,
-    waiting: VecDeque<(VideoFrame, MediaTime)>,
+    waiting: VecDeque<ReadyFrame>,
     /// Frames for the next pushes. They still hold their last picture.
     spare: Vec<VideoFrame>,
     /// Frames currently referenced by submitted GPU work. Preserved across [`FrameQueue::restart`].
@@ -164,13 +173,15 @@ impl FrameQueue {
         drop(old);
     }
 
-    /// Takes the picture and leaves another frame to decode into. `false` when the queue is full; the picture then stays with the caller.
+    /// Takes the picture (and any pre-staged upload slot) and leaves another frame to decode into.
+    /// `false` when the queue is full; the picture and slot then stay with the caller.
     ///
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when no frame can be made.
     pub(crate) fn push(
         &self,
         frame: &mut VideoFrame,
+        staged: &mut Option<Slot>,
         media: MediaTime,
     ) -> Result<bool, FfmpegError> {
         let mut state = lock(&self.state);
@@ -180,7 +191,12 @@ impl FrameQueue {
         let spare = state.spare.pop().map_or_else(VideoFrame::new, Ok);
         spare.map(|spare| {
             let frame = mem::replace(frame, spare);
-            state.waiting.push_back((frame, media));
+            let staged = staged.take();
+            state.waiting.push_back(ReadyFrame {
+                frame,
+                staged,
+                media,
+            });
             true
         })
     }
@@ -192,10 +208,15 @@ impl FrameQueue {
         if heard.epoch != state.epoch {
             return None;
         }
-        let due = |picture: &(VideoFrame, MediaTime)| picture.1 <= heard.media;
+        let due = |picture: &ReadyFrame| picture.media <= heard.media;
         let last_due = state.waiting.iter().rposition(due);
         state.skip(last_due.unwrap_or(0));
-        state.waiting.iter().skip(1).map(|picture| picture.1).min()
+        state
+            .waiting
+            .iter()
+            .skip(1)
+            .map(|picture| picture.media)
+            .min()
     }
 
     /// Takes the pictures of this epoch and those before it from the screen, because their film is closed.
@@ -327,20 +348,21 @@ impl FrameQueue {
             return;
         }
         let epoch = shown.frame.as_ref().map(|_| shown.epoch);
-        let times = state.waiting.iter().map(|(_, media)| *media);
+        let times = state.waiting.iter().map(|ready| ready.media);
         let count = choose(state.epoch, times, epoch, clock);
         let skipped = count.saturating_sub(1);
         state.skip(skipped);
         if count > 0
-            && let Some((frame, media)) = state.waiting.pop_front()
+            && let Some(ready) = state.waiting.pop_front()
         {
             let old_gen = shown.frame_gen;
             let old_deferred = shown.deferred;
-            if let Some(old) = shown.frame.replace(frame) {
+            if let Some(old) = shown.frame.replace(ready.frame) {
                 dropped = state.retire(old, old_gen, old_deferred, true);
             }
+            shown.staged = ready.staged;
             shown.epoch = state.epoch;
-            shown.media = media;
+            shown.media = ready.media;
             shown.frame_gen = state.next_gen;
             state.next_gen += 1;
             shown.deferred = false;
@@ -356,7 +378,7 @@ impl FrameQueue {
 impl State {
     /// Drops the first `count` pictures, of which there are as many, and keeps their frames.
     fn skip(&mut self, count: usize) {
-        let frames = self.waiting.drain(..count).map(|(frame, _)| frame);
+        let frames = self.waiting.drain(..count).map(|ready| ready.frame);
         self.spare.extend(frames);
     }
 }
@@ -415,8 +437,12 @@ mod tests {
     /// Pushes an empty picture for each time.
     fn push(queue: &FrameQueue, times: &[i64]) {
         let mut frame = VideoFrame::new().unwrap();
+        let mut staged = None;
         for time in times {
-            assert!(queue.push(&mut frame, ms(*time)).unwrap(), "{time}");
+            assert!(
+                queue.push(&mut frame, &mut staged, ms(*time)).unwrap(),
+                "{time}"
+            );
         }
     }
 
@@ -471,10 +497,11 @@ mod tests {
         let queue = FrameQueue::new();
         push(&queue, &[0, 40, 80, 120, 160]);
         let mut frame = picture();
-        assert!(queue.push(&mut frame, ms(200)).unwrap());
+        let mut staged = None;
+        assert!(queue.push(&mut frame, &mut staged, ms(200)).unwrap());
         assert_eq!((queue.len(), frame.width()), (ROOM, 0));
         frame = picture();
-        assert!(!queue.push(&mut frame, ms(240)).unwrap());
+        assert!(!queue.push(&mut frame, &mut staged, ms(240)).unwrap());
         assert_eq!((queue.len(), frame.width()), (ROOM, 320));
     }
 
@@ -485,7 +512,8 @@ mod tests {
         assert_eq!(take(&queue, &mut shown, Some(at(1, 0))), (0, false, 0));
         assert!(shown.frame.is_none());
         let mut frame = picture();
-        queue.push(&mut frame, ms(40)).unwrap();
+        let mut staged = None;
+        queue.push(&mut frame, &mut staged, ms(40)).unwrap();
         push(&queue, &[80, 120, 160]);
         assert_eq!(take(&queue, &mut shown, None), (40, true, 0));
         assert_eq!(shown.frame.as_ref().unwrap().width(), 320);
@@ -638,7 +666,8 @@ mod tests {
         assert!(lock(&queue.state).in_flight.capacity() >= IN_FLIGHT_CAPACITY);
 
         let mut frame1 = picture();
-        queue.push(&mut frame1, ms(0)).unwrap();
+        let mut staged = None;
+        queue.push(&mut frame1, &mut staged, ms(0)).unwrap();
         push(&queue, &[40, 80]);
 
         // Show frame 1 and defer its release twice (e.g. two redraws while paused).
@@ -688,7 +717,8 @@ mod tests {
         let mut shown = Shown::default();
         queue.restart(1);
         let mut frame = picture();
-        queue.push(&mut frame, ms(0)).unwrap();
+        let mut staged = None;
+        queue.push(&mut frame, &mut staged, ms(0)).unwrap();
         take(&queue, &mut shown, Some(at(1, 0)));
         let t1 = queue.defer_release(&mut shown).unwrap();
 

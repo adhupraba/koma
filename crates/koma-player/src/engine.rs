@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use koma_audio::device::{DeviceInfo, Ended, StreamPlan};
 use koma_audio::{Backend, ClockReader, Controls, OutputError, Renderer, Stream};
 use koma_core::{Command, Interrupt, Playable, PlayerEvent};
+use koma_ffmpeg::HardwareDevice;
+use koma_render::wgpu;
 
 use crate::audio::{AudioCommand, AudioWorker};
 use crate::clock::{Clock, LocalClock, SharedClock};
@@ -63,6 +65,8 @@ pub(crate) struct Tools {
     pub(crate) opener: Opener,
     pub(crate) backend: SharedBackend,
     pub(crate) frames: Arc<FrameQueue>,
+    pub(crate) hardware: Option<HardwareDevice>,
+    pub(crate) staging_device: Option<wgpu::Device>,
     pub(crate) clock: Arc<SharedClock>,
     /// The time since `origin`.
     pub(crate) now: TimeSource,
@@ -247,8 +251,9 @@ impl Engine {
         let interrupt = Interrupt::new();
         let build = {
             let (opener, interrupt) = (self.tools.opener.clone(), interrupt.clone());
+            let hardware = self.tools.hardware.clone();
             let tell = self.tell();
-            move |_| DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, tell)
+            move |_| DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, hardware, tell)
         };
         let thread = Thread::Demux(self.number);
         self.demux = self.start(thread, interrupt, build);
@@ -256,8 +261,9 @@ impl Engine {
             let build = {
                 let (frames, now) = (self.tools.frames.clone(), self.tools.now.clone());
                 let clock = LocalClock::new(self.tools.clock.clone());
+                let staging_device = self.tools.staging_device.clone();
                 let tell = self.tell();
-                move |_| VideoWorker::new(frames, clock, now, tell)
+                move |_| VideoWorker::new(frames, clock, now, staging_device, tell)
             };
             self.video = self.start(Thread::Video, Interrupt::new(), build);
             let wake = wake(self.video.as_ref());

@@ -4,12 +4,17 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use koma_core::MediaTime;
-use koma_ffmpeg::{AudioDecoder, FfmpegError, Packet, VideoDecoder};
+use koma_ffmpeg::{
+    AudioDecoder, Demuxer, FfmpegError, HardwareDevice, Packet, StreamKind, VideoDecoder,
+};
 
 use super::file::{File, Streams, time};
 use super::{Feed, Limits};
 use crate::core::{Input, Lane, Level, Then};
 use crate::packets::{Item, Load, PacketQueue, Part};
+
+/// Extra hardware surfaces beyond FFmpeg's DPB size (`FrameQueue::ROOM` + shown + in-flight GPU).
+const EXTRA_HW_FRAMES: u32 = 12;
 
 /// A larger step from one packet to the next is a jump of the times, where the format allows it.
 const JUMP: i64 = 10_000_000_000;
@@ -87,18 +92,24 @@ impl Reading {
         streams: Streams,
         span: Span,
         held: VecDeque<Packet>,
+        hardware: Option<&HardwareDevice>,
     ) -> (Self, Vec<(Lane, FfmpegError)>) {
         let go = feed.go;
         let demuxer = &file.demuxer;
         let mut broken = Vec::new();
         let video = go.video.and_then(|_| {
-            let open = |stream| VideoDecoder::open(demuxer, stream, None);
+            let open = |stream| {
+                let sar = video_sample_aspect(demuxer, stream);
+                VideoDecoder::open_with_hardware(demuxer, stream, None, hardware, EXTRA_HW_FRAMES)
+                    .map(|decoder| (decoder, sar))
+            };
             Side::new(&feed.video, streams.video, span, go.to, open)
                 .map_err(|error| broken.push((Lane::Video, error)))
                 .ok()
         });
         let audio = go.audio.and_then(|_| {
-            let open = |stream| AudioDecoder::open(demuxer, stream);
+            let open =
+                |stream| AudioDecoder::open(demuxer, stream).map(|decoder| (decoder, (1, 1)));
             Side::new(&feed.audio, streams.audio, span, go.to, open)
                 .map_err(|error| broken.push((Lane::Audio, error)))
                 .ok()
@@ -286,23 +297,24 @@ impl Reading {
 }
 
 impl<D> Side<D> {
-    /// The way of `stream`, from the time `to` on, with the decoder that `open` gives.
+    /// The way of `stream`, from the time `to` on, with the decoder and sample aspect ratio that `open` gives.
     fn new(
         queue: &Arc<PacketQueue<D>>,
         stream: Option<usize>,
         span: Span,
         to: MediaTime,
-        open: impl FnOnce(usize) -> Result<D, FfmpegError>,
+        open: impl FnOnce(usize) -> Result<(D, (u32, u32)), FfmpegError>,
     ) -> Result<Self, FfmpegError> {
-        stream.map(open).transpose().map(|decoder| Self {
+        stream.map(open).transpose().map(|opened| Self {
             queue: queue.clone(),
             stream,
-            part: decoder.map(|decoder| {
+            part: opened.map(|(decoder, sample_aspect)| {
                 Box::new(Part {
                     decoder,
                     shift: span.shift,
                     start: span.start,
                     end: span.end,
+                    sample_aspect,
                 })
             }),
             next: None,
@@ -397,6 +409,18 @@ impl Times {
     fn playable(&self, at: i64) -> MediaTime {
         MediaTime::from_nanos(at.saturating_add(self.span.shift))
     }
+}
+
+fn video_sample_aspect(demuxer: &Demuxer, stream: usize) -> (u32, u32) {
+    demuxer
+        .info()
+        .streams
+        .get(stream)
+        .and_then(|info| match &info.kind {
+            StreamKind::Video(video) => video.sample_aspect_ratio,
+            _ => None,
+        })
+        .map_or((0, 1), |ratio| (ratio.num, ratio.den))
 }
 
 #[cfg(test)]
@@ -587,5 +611,13 @@ mod tests {
         assert_eq!(queue.load().unwrap().packets, 1);
         assert_eq!((side.last, side.next, side.over), (last, None, false));
         assert_eq!((times.next, side.until), (None, MediaTime::ZERO));
+    }
+
+    #[test]
+    fn video_sample_aspect_reads_the_video_stream_and_defaults_for_others() {
+        let file = demuxer(H264_AAC_MP4);
+        assert_eq!(video_sample_aspect(&file, 0), (1, 1));
+        assert_eq!(video_sample_aspect(&file, 1), (0, 1));
+        assert_eq!(video_sample_aspect(&file, 99), (0, 1));
     }
 }

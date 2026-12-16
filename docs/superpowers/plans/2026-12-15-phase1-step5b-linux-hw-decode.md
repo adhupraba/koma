@@ -557,26 +557,26 @@
   ```
   (`Player::new` delegates to `Player::with_video(..., VideoConfig::default(), ...)`.)
 
-- [ ] **Step 1: Write failing unit tests in `picture.rs`, `frames.rs`, `video/tests.rs` and `player/tests.rs`**
+- [x] **Step 1: Write failing unit tests in `picture.rs`, `frames.rs`, `video/tests.rs` and `player/tests.rs`**
   - `picture::gpu_frame` returns `None` for software `VideoFrame`s and `Some(GpuFrame)` when `hw_surface()` is `Some`.
   - `FrameQueue` / `Player::defer_release`: when a shown hardware (or deferred) frame is replaced by a newer frame on the next `frame_at`, the displaced `VideoFrame` is held in `in_flight` (not returned to `spare` yet!) until its `ReleaseTicket::complete()` fires (such as from `wgpu::Queue::on_submitted_work_done`), at which point it returns to `FrameQueue`'s `spare` pool with zero per-frame allocation; dropping an incomplete `ReleaseTicket` on shutdown also releases cleanly without leaking.
   - `VideoWorker` staged software upload: when `staging_device` is `Some`, software frames arrive in `Picture.staged` as `Some(Slot)` matching direct `source_frame` bytes; when the staging ring is momentarily full, `Picture.staged` is `None` and playback continues without error via `source_frame`.
   - `VideoWorker` accurate-seek `skip_non_ref`: seeking accurately (`from = Some(target)`) in a multi-second B-frame clip toggles `skip_non_ref(true)` while > `1 s` before `target`, switches to `skip_non_ref(false)` within `1 s` of `target`, and lands on the exact same `pts` and pixel values as an unskipped decode!
 
-- [ ] **Step 2: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player` to verify failure**
+- [x] **Step 2: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player` to verify failure**
   Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`
   Expected: FAIL on the new interfaces and tests.
 
-- [ ] **Step 3: Implement `VideoConfig`, `gpu_frame`, `defer_release`/`ReleaseTicket`, `VideoWorker` `Staging` + `skip_non_ref`, and `DemuxWorker` `open_with_hardware` (`extra_hw_frames = 12`)**
+- [x] **Step 3: Implement `VideoConfig`, `gpu_frame`, `defer_release`/`ReleaseTicket`, `VideoWorker` `Staging` + `skip_non_ref`, and `DemuxWorker` `open_with_hardware` (`extra_hw_frames = 12`)**
   - Keep `#![forbid(unsafe_code)]` across all of `koma-player`.
   - Pre-allocate the `in_flight` ring buffer capacity (`16`) so `defer_release` and `ReleaseTicket::complete` never allocate in steady state.
   - Size `Staging` in `VideoWorker` with `ROOM + 2` (`8`) slots, rebuilding only when `(format, width, height)` changes.
 
-- [ ] **Step 4: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`**
+- [x] **Step 4: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`**
   Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-player`
   Expected: all `koma-player` unit, thread and property tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-player/
   git commit -m "feat(player): add HW decode lifetime, staging and seek skip"

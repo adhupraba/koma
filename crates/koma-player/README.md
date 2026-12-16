@@ -5,11 +5,13 @@ Koma's playback engine ([ADR-0012](../../docs/adr/0012-segment-based-playable-mo
 show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Public API
-- `Player::new(opener, backend, on_event)` — starts the engine. `Player::command(Command)` asks for something and returns at once; the answers are
-  `PlayerEvent`s, given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
+- `Player::new(opener, backend, on_event)` and `Player::with_video(opener, backend, video, on_event)` — start the engine,
+  optionally with a [`HardwareDevice`](../koma-ffmpeg/README.md) and a shared `wgpu::Device` (`VideoConfig`) for off-UI-thread
+  staged software uploads. `Player::command(Command)` asks for something and returns at once; the answers are `PlayerEvent`s,
+  given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
 - `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
-  `busy` that the caller should ask again soon, and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is
-  none until the next one arrives; after a seek the old one stays.
+  `staged` carries a pre-filled [`Slot`](../koma-render/README.md) on the first call for a staged software picture, `busy` that the caller should ask again soon,
+  and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is none until the next one arrives; after a seek the old one stays.
 - `Player::defer_release() -> Option<ReleaseTicket>` — keeps the currently shown `VideoFrame` alive in `FrameQueue`'s pre-allocated
   in-flight ring until `ReleaseTicket::complete()` runs (for example from `wgpu::Queue::on_submitted_work_done`), so hardware surfaces
   never return to the decoder pool while the GPU is still reading them. Dropping an uncompleted ticket on shutdown releases cleanly too.
@@ -46,7 +48,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.
 - `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
-  place. A full queue makes it wait until the next picture is due.
+  place. While an exact seek is more than 1 s ahead of its target, `VideoWorker` enables `VideoDecoder::set_skip_non_ref(true)` and turns it back off within
+  1 s of the target so the seek lands on the exact target frame. When configured with a `wgpu::Device`, it stages software frames into an 8-slot
+  `koma_render::Staging` ring off the UI thread (rebuilding only on format or size changes and falling back cleanly when full). A full queue makes it wait
+  until the next picture is due.
 - `AudioWorker` owns the sound device: it opens it paused, and cuts the sound to its part and to the place of a seek, inside a block too. Silence that the file
   says is there goes out 1 s at a time, so the sound clock runs on. Without a device it closes the packet queue, so the demux thread never waits for it.
 

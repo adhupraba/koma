@@ -111,6 +111,7 @@ impl Bench {
             &shared,
             opener(),
             Box::new(device.clone()),
+            VideoConfig::default(),
             Box::new(move |event| tell.send(event).unwrap()),
             origin,
             now,
@@ -674,6 +675,7 @@ fn an_engine_that_ends_tells_no_error() {
         &shared,
         opener(),
         Box::new(device),
+        VideoConfig::default(),
         on_event,
         Instant::now(),
         now,
@@ -702,10 +704,15 @@ fn a_crash_of_the_engine_is_an_error() {
 }
 
 #[test]
-fn player_defers_release_of_the_shown_frame() {
+fn player_with_video_stages_frames_and_defers_release() {
+    let gpu = koma_render::open_device().expect("test GPU adapter");
     let device = FakeDevice::new(48_000, 2);
     let (tell, events) = mpsc::channel();
-    let mut player = Player::new(opener(), Box::new(device), move |event| {
+    let config = VideoConfig {
+        hardware: None,
+        staging_device: Some(gpu.device.clone()),
+    };
+    let mut player = Player::with_video(opener(), Box::new(device.clone()), config, move |event| {
         let _ = tell.send(event);
     })
     .unwrap();
@@ -717,6 +724,8 @@ fn player_defers_release_of_the_shown_frame() {
     let picture = player.frame_at(Instant::now());
     assert!(picture.frame.is_some());
     assert!(picture.fresh);
+    assert!(picture.staged.is_some());
+    drop(picture);
 
     // Deferring release keeps the shown frame alive even if the player is dropped before completion.
     let frames = Arc::clone(&player.frames);
