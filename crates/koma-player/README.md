@@ -69,7 +69,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - A thread that panics, or cannot start, is an `Error`. The next play, seek or open starts it again; the others go on living. What a replaced demux thread
   still says or how it ends counts for nothing. A panic is caught at the thread's entry, and its end is told after the unwinding.
 - A panic of the engine thread gives `on_event` an `Error(Failed)`; the player then takes no more commands, and a new one has to be made.
-- Dropping the `Player` closes every mailbox and waits at most 100 ms in all. A thread that hangs in a call of the system is left to the end of the process.
+- Dropping the `Player` closes every mailbox and waits at most 100 ms for the threads, then up to 2 s for the video thread to release GPU resources
+  (`Staging` buffers and hardware decoders). A thread that hangs in a call of the system is left to the end of the process.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
 - A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is
   lost, and none hits the work that follows.
@@ -98,8 +99,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - No time a file claims can overflow: sums stop at the last `MediaTime`, and `Playable::new` refuses what is then too long or empty.
 
 ## Trying it by hand
-`cargo run --release -p koma-player --example play -- <file> [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...` plays a file without a window on
-the system's sound device and prints the states, how long opening, seeking and dragging took, and how often playback waited. Results:
+`cargo run --release -p koma-player --example play -- <file> [--hw] [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...` plays a file without a window on
+the system's sound device and prints the states, how long opening, seeking and dragging took, and how often playback waited. Pass `--hw` to open the
+shared GPU hardware decoder (Vulkan Video or VA-API on Linux). Results:
 [performance](../../docs/testing/performance.md#results).
 
 ## Testing

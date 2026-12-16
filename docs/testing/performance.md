@@ -82,3 +82,40 @@ Because direct `upload` exceeded 1 ms at p99 on the AMD 780M (4.26 ms) and pushe
 
 - **UI thread budget (≤ 2 ms p99):** p50 is 8–12 µs when skipping redundant draws on unchanged frames; p99 (3.29 ms AMD, 2.95 ms NVIDIA) misses the 2 ms budget because `koma-viewer` uploads borrowed 25 MB software frames directly on the UI thread via `Renderer::upload` (`Player::frame_at` lends `&VideoFrame`). Staged upload (`Staging` + `upload_staged` above) already fits at 0.66 ms p99 AMD / 0.49 ms p99 NVIDIA, and step 5b replaces the software copy with zero-copy hardware surfaces (`GpuFrame`).
 - **GPU budget (≤ 3 ms p99 `[Call]`):** RTX 4060 meets it at 2.07 ms p99; AMD 780M lands at 5.71 ms p99 on 4K Bicubic (within the 6.06 ms 165 Hz display period and 33.4 ms video frame period).
+
+### Hardware decoding and 4K playback (2026-12-16)
+Linux development laptop (AMD Ryzen 7 7840HS, mains power, release build): AMD Radeon 780M with RADV Mesa 26.2.4 (`DRI_PRIME=0`, VA-API) and NVIDIA GeForce RTX 4060 Laptop GPU with driver 595.112.07 (`DRI_PRIME=1`, Vulkan Video). The 4K clip is the public 4K HEVC 10-bit 29.966 fps 120 Mb/s sample described in [sample media](sample-media.md#public-samples), whose keyframes lie 7 to 8 s apart. These runs opened the hardware decoders with 12 extra surfaces; pull request #60 raised that to 14 (2026-12-18), which only adds surfaces.
+
+**Decode and render parity.** A throwaway local spike decoded the first picture of each generated clip with hardware decoding and with software decoding on one thread, rendered both through `koma-render` into an `Rgba8Unorm` target (`Scaler::Bilinear`, `Encoding::Srgb8`), read the pixels back and took the largest per-channel difference:
+
+| Clip | Codec and size | AMD 780M VA-API max diff | RTX 4060 Vulkan Video max diff |
+|---|---|---|---|
+| `h264-aac.mp4` | H.264 8-bit, 320 × 240 | 1 | 1 |
+| `hdr10-meta.mkv` | HEVC Main 10 HDR10 (PQ), 320 × 240 | 1 | 0 |
+| synthetic VP9 clip | VP9 8-bit, 320 × 240, 2 s (generated locally, not committed) | 1 | 1 |
+| `av1-flac.mkv` | AV1 8-bit, 320 × 240 | 1 | 1 |
+
+All are within ±2 code values. `play --hw` decoded every picture in hardware with 0 stalls across those four codecs on both GPUs; `WGPU_ADAPTER_NAME=llvmpipe` ran the software fallback cleanly.
+
+**`play --hw` 4K seeks (3 runs; median of the three run medians, worst value kept).** Each run does 10 `--scrub` drags (keyframe picture, then an exact seek on release while playing) across the sample.
+
+| GPU & backend | Open to first picture | Keyframe scrub (10 per run) | Exact seek (10 per run) | Pictures / skipped |
+|---|---|---|---|---|
+| AMD 780M, VA-API | 123.4 ms (worst 124.9 ms) — **budget 500 ms met** | 49.8 ms median, 60.5 ms worst — **budget 150 ms met** | 617.8 ms median, 764.1 ms worst — **budget 500 ms missed** | 382–383, all hardware; 1–2 skipped; 0 stalls |
+| RTX 4060, Vulkan Video | 175.7 ms (worst 176.2 ms) — **budget 500 ms met** | 52.1 ms median, 62.7 ms worst — **budget 150 ms met** | 464.2 ms median, 567.1 ms worst — median **met**, longest missed | 381–382, all hardware; 0–3 skipped; 0 stalls |
+
+The remaining exact-seek miss is the cost of decoding from the keyframe to the target: FFmpeg's VA-API and Vulkan decoders do not honour `AVDISCARD_NONREF` (`skip_frame`), so every picture from the 7–8 s GOP start to the target reaches the hardware decoder. NVIDIA's faster decoder meets the median budget; AMD's VA-API decode rate puts its median above 500 ms. Windows and macOS hardware decode is not built yet ([ADR-0005](../adr/0005-zero-copy-hw-decode-into-wgpu.md)).
+
+**`koma-viewer --measure 8` 4K playback (3 runs; median reported, worst p99 in parentheses).** Hardware modes use zero-copy `Renderer::draw_gpu`; `--no-hw` uses the 8-slot `Staging` ring off the UI thread. All 14 runs across the modes below exited cleanly.
+
+| GPU & mode | UI frames (8 s) | UI p50 / p99 (worst p99) | GPU convert p50 / p99 | GPU scale p50 / p99 | GPU output p50 / p99 | GPU sum p50 / p99 (worst p99) |
+|---|---|---|---|---|---|---|
+| AMD 780M, VA-API zero-copy | 1860 | 0.005 / 0.784 ms (0.810) | 2.617 / 2.940 ms | 2.532 / 2.826 ms | 0.201 / 0.237 ms | 5.345 / 5.893 ms (6.414) |
+| AMD 780M, staged software (`--no-hw`) | 1694 | 0.010 / 0.656 ms (0.709) | 3.007 / 3.199 ms | 2.551 / 2.816 ms | 0.232 / 0.264 ms | 5.801 / 6.166 ms (6.196) |
+| RTX 4060, Vulkan Video zero-copy | 1885 | 0.006 / 0.451 ms (0.475) | 0.288 / 0.348 ms | 0.353 / 0.409 ms | 0.018 / 0.019 ms | 0.662 / 0.750 ms (0.787) |
+| RTX 4060, staged software (`--no-hw`) | 1877 | 0.017 / 0.639 ms (0.645) | 0.312 / 0.334 ms | 0.355 / 0.399 ms | 0.017 / 0.018 ms | 0.685 / 0.740 ms (0.861) |
+
+`llvmpipe` software-GPU fallback (`WGPU_ADAPTER_NAME=llvmpipe`, 320 × 240 H.264 clip, `--measure 2`, two runs): 453–456 UI frames, UI p50 0.005 ms / p99 0.248 ms (worst 0.256 ms), GPU sum p50 1.518 ms / p99 2.552 ms (worst 3.023 ms).
+
+- **UI-thread budget (≤ 2 ms p99):** all GPU hardware and staged-software modes meet it with wide margin (worst 0.810 ms AMD zero-copy, 0.645 ms NVIDIA staged software).
+- **GPU budget (≤ 3 ms p99 `[Call]`):** RTX 4060 meets it in both modes (0.787/0.861 ms worst); AMD 780M lands at 6.414 ms worst in zero-copy and 6.196 ms in staged software on 4K Bicubic (within the 6.06 ms 165 Hz display period and 33.4 ms video frame period, as recorded for 5a above). llvmpipe at 320 × 240 lands at 2.552 ms p99 median (3.023 ms worst).

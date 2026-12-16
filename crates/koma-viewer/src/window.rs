@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use koma_core::{Command, MediaTime, PlayerEvent};
-use koma_player::{Player, source_frame};
+use koma_player::{Player, gpu_frame, source_frame};
 use koma_render::frame::RenderError;
 use koma_render::{Encoding, Output, Renderer, Scaler, TIMESTAMP_COUNT};
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -129,7 +129,7 @@ impl MeasureState {
         }
     }
 
-    fn print_report(&mut self, adapter_label: &str) {
+    fn print_report(&mut self, adapter_label: &str, hw_decode_label: &str) {
         if self.printed {
             return;
         }
@@ -140,6 +140,7 @@ impl MeasureState {
         let frames = self.ui_ms.len().saturating_sub(ui_skip);
         tracing::info!(
             adapter = adapter_label,
+            hw_decode = hw_decode_label,
             frames,
             ui_p50_ms = tail_percentile(&mut self.ui_ms, ui_skip, 0.50),
             ui_p99_ms = tail_percentile(&mut self.ui_ms, ui_skip, 0.99),
@@ -185,12 +186,17 @@ fn map_slint_key(text: &str) -> Key {
     }
 }
 
-fn dispatch_actions(actions: &[Action], player: &RefCell<Player>, window: &ViewerWindow) {
+fn dispatch_actions(actions: &[Action], player: &RefCell<Option<Player>>, window: &ViewerWindow) {
     for action in actions {
         match action {
-            Action::Send(cmd) => player.borrow().command(cmd.clone()),
+            Action::Send(cmd) => {
+                if let Some(p) = player.borrow().as_ref() {
+                    p.command(cmd.clone());
+                }
+            }
             Action::Close => {
                 let _ = window.hide();
+                let _ = slint::quit_event_loop();
             }
         }
     }
@@ -231,6 +237,8 @@ pub fn run(
     options: WindowOptions,
 ) -> Result<()> {
     let adapter_label = gpu.adapter_label;
+    let hw_decode_label = gpu.hw_decode_label;
+    let teardown_device = gpu.device;
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name("skia-wgpu".into())
@@ -244,7 +252,7 @@ pub fn run(
     let mut initial_viewer = Viewer::new();
     initial_viewer.set_duration(options.duration);
     let viewer = Rc::new(RefCell::new(initial_viewer));
-    let player = Rc::new(RefCell::new(player));
+    let player = Rc::new(RefCell::new(Some(player)));
     let render_state = Rc::new(RefCell::new(RenderState {
         renderer: None,
         video_texture: None,
@@ -286,7 +294,10 @@ pub fn run(
     {
         let player = Rc::clone(&player);
         window.window().on_close_requested(move || {
-            player.borrow().command(Command::Stop);
+            if let Some(p) = player.borrow().as_ref() {
+                p.command(Command::Stop);
+            }
+            let _ = slint::quit_event_loop();
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -317,16 +328,19 @@ pub fn run(
             let stop_now = if let Some(m) = render_cb.borrow_mut().measure.as_mut()
                 && (ended || m.started.elapsed() >= m.limit)
             {
-                m.print_report(&adapter_for_timer);
+                m.print_report(&adapter_for_timer, hw_decode_label);
                 true
             } else {
                 false
             };
             if stop_now {
-                player.borrow().command(Command::Stop);
+                if let Some(p) = player.borrow().as_ref() {
+                    p.command(Command::Stop);
+                }
                 if let Some(win) = weak.upgrade() {
                     let _ = win.hide();
                 }
+                let _ = slint::quit_event_loop();
                 return;
             }
             if need_redraw && let Some(win) = weak.upgrade() {
@@ -440,71 +454,160 @@ pub fn run(
                         *video_texture = Some((tex, (phys.width, phys.height)));
                     }
 
-                    let mut player_ref = player_cb.borrow_mut();
-                    let picture = player_ref.frame_at(target_time);
+                    let mut player_guard = player_cb.borrow_mut();
+                    let Some(player_ref) = player_guard.as_mut() else {
+                        return;
+                    };
+                    let mut picture = player_ref.frame_at(target_time);
                     let busy = picture.busy;
                     let fresh = picture.fresh;
                     let mut viewer_ref = viewer_cb.borrow_mut();
-                    if fresh && let Some(frame) = picture.frame {
-                        let src = source_frame(frame, sample_aspect);
-                        match renderer.upload(device, queue, &src) {
-                            Ok(()) => viewer_ref.clear_render_error(),
-                            Err(err) => log_render_error(&mut viewer_ref, err),
-                        }
-                    }
-                    drop(player_ref);
 
                     let mut timed = false;
-                    if fresh || need_new_tex || !*has_drawn {
-                        let Some((tex, _)) = video_texture.as_ref() else {
-                            return;
-                        };
-                        let output = Output {
-                            scaler: Scaler::Bicubic,
-                            encoding: Encoding::Srgb8,
-                        };
-                        let mut encoder = device
-                            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                        timed = if let Some(m) = measure.as_ref()
-                            && let Some(ts) = m.timestamps.as_ref()
+                    let is_gpu_frame = picture
+                        .frame
+                        .and_then(|f| gpu_frame(f, sample_aspect))
+                        .is_some();
+
+                    if is_gpu_frame {
+                        let mut submitted_gpu = false;
+                        if (fresh || need_new_tex || !*has_drawn)
+                            && let Some((tex, _)) = video_texture.as_ref()
+                            && let Some(gpu_pic) =
+                                picture.frame.and_then(|f| gpu_frame(f, sample_aspect))
                         {
-                            match renderer.draw_timed(
-                                device,
-                                &mut encoder,
-                                tex,
-                                output,
-                                &ts.query_set,
-                            ) {
-                                Ok(true) => {
-                                    encoder.resolve_query_set(
+                            let output = Output {
+                                scaler: Scaler::Bicubic,
+                                encoding: Encoding::Srgb8,
+                            };
+                            let draw_res = if let Some(m) = measure.as_ref()
+                                && let Some(ts) = m.timestamps.as_ref()
+                            {
+                                renderer
+                                    .draw_gpu_timed(
+                                        device,
+                                        queue,
+                                        &gpu_pic,
+                                        tex,
+                                        output,
                                         &ts.query_set,
-                                        0..TIMESTAMP_COUNT,
-                                        &ts.resolve,
-                                        0,
-                                    );
-                                    encoder.copy_buffer_to_buffer(
-                                        &ts.resolve,
-                                        0,
-                                        &ts.readback,
-                                        0,
-                                        ts.resolve_size,
-                                    );
-                                    true
+                                    )
+                                    .inspect(|_| {
+                                        timed = true;
+                                    })
+                            } else {
+                                renderer.draw_gpu(device, queue, &gpu_pic, tex, output)
+                            };
+                            match draw_res {
+                                Ok(_sub) => {
+                                    viewer_ref.clear_render_error();
+                                    if timed
+                                        && let Some(m) = measure.as_ref()
+                                        && let Some(ts) = m.timestamps.as_ref()
+                                    {
+                                        let mut resolve_enc = device.create_command_encoder(
+                                            &wgpu::CommandEncoderDescriptor::default(),
+                                        );
+                                        resolve_enc.resolve_query_set(
+                                            &ts.query_set,
+                                            0..TIMESTAMP_COUNT,
+                                            &ts.resolve,
+                                            0,
+                                        );
+                                        resolve_enc.copy_buffer_to_buffer(
+                                            &ts.resolve,
+                                            0,
+                                            &ts.readback,
+                                            0,
+                                            ts.resolve_size,
+                                        );
+                                        queue.submit([resolve_enc.finish()]);
+                                    }
+                                    *has_drawn = true;
+                                    submitted_gpu = true;
                                 }
-                                Ok(false) => false,
                                 Err(err) => {
                                     log_render_error(&mut viewer_ref, err);
-                                    false
+                                    *has_drawn = false;
                                 }
                             }
-                        } else {
-                            if let Err(err) = renderer.draw(device, &mut encoder, tex, output) {
-                                log_render_error(&mut viewer_ref, err);
+                        }
+                        drop(picture);
+                        if submitted_gpu && let Some(ticket) = player_ref.defer_release() {
+                            queue.on_submitted_work_done(move || ticket.complete());
+                        }
+                        drop(player_guard);
+                    } else {
+                        let will_draw = fresh || need_new_tex || !*has_drawn;
+                        let mut encoder = will_draw.then(|| {
+                            device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())
+                        });
+                        if fresh {
+                            if let Some(slot) = picture.staged.take() {
+                                if let Some(enc) = encoder.as_mut() {
+                                    renderer.upload_staged(device, queue, enc, slot);
+                                    viewer_ref.clear_render_error();
+                                }
+                            } else if let Some(frame) = picture.frame {
+                                let src = source_frame(frame, sample_aspect);
+                                match renderer.upload(device, queue, &src) {
+                                    Ok(()) => viewer_ref.clear_render_error(),
+                                    Err(err) => log_render_error(&mut viewer_ref, err),
+                                }
                             }
-                            false
-                        };
-                        queue.submit([encoder.finish()]);
-                        *has_drawn = true;
+                        }
+                        drop(picture);
+                        drop(player_guard);
+
+                        if let Some(mut encoder) = encoder
+                            && let Some((tex, _)) = video_texture.as_ref()
+                        {
+                            let output = Output {
+                                scaler: Scaler::Bicubic,
+                                encoding: Encoding::Srgb8,
+                            };
+                            timed = if let Some(m) = measure.as_ref()
+                                && let Some(ts) = m.timestamps.as_ref()
+                            {
+                                match renderer.draw_timed(
+                                    device,
+                                    &mut encoder,
+                                    tex,
+                                    output,
+                                    &ts.query_set,
+                                ) {
+                                    Ok(true) => {
+                                        encoder.resolve_query_set(
+                                            &ts.query_set,
+                                            0..TIMESTAMP_COUNT,
+                                            &ts.resolve,
+                                            0,
+                                        );
+                                        encoder.copy_buffer_to_buffer(
+                                            &ts.resolve,
+                                            0,
+                                            &ts.readback,
+                                            0,
+                                            ts.resolve_size,
+                                        );
+                                        true
+                                    }
+                                    Ok(false) => false,
+                                    Err(err) => {
+                                        log_render_error(&mut viewer_ref, err);
+                                        false
+                                    }
+                                }
+                            } else {
+                                if let Err(err) = renderer.draw(device, &mut encoder, tex, output) {
+                                    log_render_error(&mut viewer_ref, err);
+                                }
+                                false
+                            };
+                            queue.submit([encoder.finish()]);
+                            *has_drawn = true;
+                        }
                     }
                     let ui_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -531,18 +634,27 @@ pub fn run(
                 RenderingState::RenderingTeardown => {
                     let mut rs = render_cb.borrow_mut();
                     if let Some(m) = rs.measure.as_mut() {
-                        m.print_report(&adapter_for_cb);
+                        m.print_report(&adapter_for_cb, hw_decode_label);
                     }
+                    win.set_video_image(Image::default());
                     rs.video_texture = None;
                     rs.renderer = None;
+                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 }
                 _ => {}
             }
         })
         .map_err(|err| anyhow::anyhow!("install rendering notifier: {err}"))?;
 
-    window.run().context("run ViewerWindow")?;
-    player.borrow().command(Command::Stop);
+    let run_result = window.run().context("run ViewerWindow");
     drop(event_timer);
-    Ok(())
+    // Stop and drop `Player` (joining its worker threads and freeing FFmpeg HW frames and staging
+    // buffers) before dropping `window` or the caller's `wgpu::Device`.
+    if let Some(p) = player.borrow_mut().take() {
+        p.command(Command::Stop);
+        drop(p);
+    }
+    let _ = teardown_device.poll(wgpu::PollType::wait_indefinitely());
+    drop(window);
+    run_result
 }

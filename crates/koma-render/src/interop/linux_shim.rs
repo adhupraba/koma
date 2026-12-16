@@ -419,10 +419,12 @@ mod linux {
                 && probed.sync2
                 && selected_queues
                     .iter()
-                    .any(|q| (q.flags & VK_QUEUE_VIDEO_DECODE_BIT) != 0);
-            let has_compute_queue = selected_queues
+                    .any(|q| q.index != 0 && (q.flags & VK_QUEUE_VIDEO_DECODE_BIT) != 0);
+            // FFmpeg's compute/transfer work must not share wgpu's queue family 0, because both libraries
+            // submit to the same `VkQueue` without a common mutex.
+            let has_separate_compute_queue = selected_queues
                 .iter()
-                .any(|q| (q.flags & VK_QUEUE_COMPUTE_BIT) != 0);
+                .any(|q| q.index != 0 && (q.flags & VK_QUEUE_COMPUTE_BIT) != 0);
             let has_dmabuf_import =
                 required_features.contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF);
 
@@ -431,7 +433,7 @@ mod linux {
                     vendor: info.vendor,
                     is_cpu: false,
                     has_vulkan_decode_queue,
-                    has_compute_queue,
+                    has_separate_compute_queue,
                     has_dmabuf_import,
                     has_render_node: render_node.is_some(),
                 },
@@ -737,13 +739,14 @@ mod linux {
                     else {
                         return (Err(RenderError::HardwareImport), None);
                     };
-                    // SAFETY: `raw_image` belongs to `device` and stays alive via FFmpeg's frame pool;
-                    // `TextureMemory::External` prevents wgpu from destroying it.
+                    // SAFETY: `raw_image` belongs to `device` and stays alive via FFmpeg's frame pool.
+                    // Both `Some(drop_callback)` (prevents `vkDestroyImage`) and `TextureMemory::External`
+                    // (prevents `vkFreeMemory`) are required by `wgpu-hal` so FFmpeg retains ownership.
                     unsafe {
                         hal_dev.texture_from_raw(
                             raw_image,
                             &hal_desc,
-                            None,
+                            Some(Box::new(|| {})),
                             wgpu::hal::vulkan::TextureMemory::External,
                         )
                     }

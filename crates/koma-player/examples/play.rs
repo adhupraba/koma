@@ -1,6 +1,6 @@
 //! Plays a file without a window and reports how that went, to check the engine by hand.
 //!
-//! `cargo run --release -p koma-player --example play -- <file> [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...`
+//! `cargo run --release -p koma-player --example play -- <file> [--hw] [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...`
 //!
 //! Each seek follows 1 s after playback began. The last one plays for 2 s, and without any the file plays to its end. `--scrub` is a drag: the keyframe
 //! near the place first, and then a seek. It prints no path.
@@ -17,8 +17,9 @@ use koma_audio::CpalBackend;
 use koma_core::{
     Command, Interrupt, MediaTime, Playable, PlayerEvent, PlayerState, SourceId, Speed, VPath,
 };
-use koma_ffmpeg::Demuxer;
-use koma_player::{Opener, Player, playable};
+use koma_ffmpeg::{Demuxer, HardwareDevice};
+use koma_player::{Opener, Player, VideoConfig, playable};
+use koma_render::{HwDecodeCap, SharedGpu};
 use koma_sources::LocalSource;
 
 /// The time between two pictures of the display that is not there.
@@ -29,6 +30,7 @@ const RECENT: Duration = Duration::from_millis(400);
 
 struct Options {
     file: String,
+    hw: bool,
     speed: Speed,
     /// Where to go, and whether by a drag.
     seeks: Vec<(MediaTime, bool)>,
@@ -38,10 +40,15 @@ impl Options {
     fn parse(mut args: impl Iterator<Item = String>) -> Result<Self, Box<dyn Error>> {
         let mut options = Self {
             file: args.next().ok_or("which file?")?,
+            hw: false,
             speed: Speed::NORMAL,
             seeks: Vec::new(),
         };
         while let Some(option) = args.next() {
+            if option == "--hw" {
+                options.hw = true;
+                continue;
+            }
             let value = args.next().ok_or("an option lacks its value")?;
             match option.as_str() {
                 "--speed" => {
@@ -53,12 +60,29 @@ impl Options {
                     let to = to.ok_or("no such time")?;
                     options.seeks.push((to, option == "--scrub"));
                 }
-                _ => return Err("the options are --speed, --seek and --scrub".into()),
+                _ => return Err("the options are --hw, --speed, --seek and --scrub".into()),
             }
         }
         options.seeks.reverse();
         Ok(options)
     }
+}
+
+fn open_hardware(
+    enable: bool,
+) -> Result<(Option<SharedGpu>, Option<HardwareDevice>), Box<dyn Error>> {
+    if !enable {
+        return Ok((None, None));
+    }
+    let gpu = koma_render::open_device()?;
+    let (hardware, mode) = match &gpu.hw_decode {
+        HwDecodeCap::Vulkan(vk) => (Some(HardwareDevice::vulkan(vk)?), "vulkan"),
+        #[cfg(target_os = "linux")]
+        HwDecodeCap::Vaapi(node) => (Some(HardwareDevice::vaapi(node)?), "vaapi"),
+        HwDecodeCap::None => (None, "software"),
+    };
+    println!("hardware decode: {mode} on {}", gpu.adapter_label);
+    Ok((Some(gpu), hardware))
 }
 
 /// The film of one file, and how to open it.
@@ -83,6 +107,7 @@ fn open(file: &str) -> Result<(Playable, Opener), Box<dyn Error>> {
 #[derive(Default)]
 struct Report {
     pictures: u64,
+    hw_pictures: u64,
     skipped: u64,
     /// How often playback waited for data.
     stalls: u32,
@@ -102,8 +127,8 @@ impl Report {
         print_times("scrubs", self.scrubs);
         let (least, most) = self.behind.unwrap_or_default();
         println!(
-            "{} pictures, {} skipped, {} stalls, picture behind the clock by {least} to {most} us",
-            self.pictures, self.skipped, self.stalls
+            "{} pictures ({} hw), {} skipped, {} stalls, picture behind the clock by {least} to {most} us",
+            self.pictures, self.hw_pictures, self.skipped, self.stalls
         );
     }
 }
@@ -117,29 +142,13 @@ fn print_times(name: &str, mut times: Vec<Duration>) {
     }
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    let mut options = Options::parse(std::env::args().skip(1))?;
-    koma_ffmpeg::init()?;
-    let (film, opener) = open(&options.file)?;
-    let first = film
-        .segments()
-        .first()
-        .map_or(0, |part| part.start.as_nanos());
-
-    let (tell, events) = mpsc::channel();
-    let on_event = move |event| {
-        // At the end nobody listens any longer.
-        let _ = tell.send((Instant::now(), event));
-    };
-    let mut player = Player::new(opener, Box::new(CpalBackend::default()), on_event)?;
-    let begin = Instant::now();
-    player.command(Command::SetSpeed(options.speed));
-    player.command(Command::Open {
-        playable: film,
-        at: MediaTime::ZERO,
-        paused: false,
-    });
-
+fn play(
+    mut player: Player,
+    events: &mpsc::Receiver<(Instant, PlayerEvent)>,
+    mut options: Options,
+    begin: Instant,
+    first: i64,
+) -> Result<Report, Box<dyn Error>> {
     let mut report = Report::default();
     let has_seeks = !options.seeks.is_empty();
     let mut state = PlayerState::Opening;
@@ -180,6 +189,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
         let picture = player.frame_at(next);
         report.pictures += u64::from(picture.fresh);
+        if picture.fresh && picture.frame.is_some_and(|f| f.hw_surface().is_some()) {
+            report.hw_pictures += 1;
+        }
         report.skipped = picture.skipped;
         let time = picture.frame.and_then(koma_ffmpeg::VideoFrame::pts);
         let recent = position.filter(|(at, _)| next.saturating_duration_since(*at) < RECENT);
@@ -215,6 +227,36 @@ fn main() -> Result<(), Box<dyn Error>> {
     let closing = Instant::now();
     drop(player);
     println!("closed after {:.1?}", closing.elapsed());
+    Ok(report)
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let options = Options::parse(std::env::args().skip(1))?;
+    koma_ffmpeg::init()?;
+    let (film, opener) = open(&options.file)?;
+    let first = film
+        .segments()
+        .first()
+        .map_or(0, |part| part.start.as_nanos());
+    let (_gpu, hardware) = open_hardware(options.hw)?;
+    let (tell, events) = mpsc::channel();
+    let on_event = move |event| {
+        // At the end nobody listens any longer.
+        let _ = tell.send((Instant::now(), event));
+    };
+    let video = VideoConfig {
+        hardware,
+        staging_device: None,
+    };
+    let player = Player::with_video(opener, Box::new(CpalBackend::default()), video, on_event)?;
+    let begin = Instant::now();
+    player.command(Command::SetSpeed(options.speed));
+    player.command(Command::Open {
+        playable: film,
+        at: MediaTime::ZERO,
+        paused: false,
+    });
+    let report = play(player, &events, options, begin, first)?;
     report.print();
     Ok(())
 }
