@@ -38,7 +38,8 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   and clamps each dimension to `1..=target`.
 - `frame::{Plane, SourceFrame, SemiPlanarFrame, GpuFrame, RenderError}` — borrowed planar software picture
   (`SourceFrame::check`), borrowed semi-planar 4:2:0 (`NV12`/`P010`) picture with explicit coded size and visible crop
-  (`SemiPlanarFrame::check`), and zero-copy hardware picture (`GpuFrame`), with `RenderError` variants
+  (`SemiPlanarFrame::check`), and zero-copy hardware picture (`GpuFrame::from_surface` wraps an optional surface with its
+  metadata), with `RenderError` variants
   `UnsupportedFormat`, `PlaneMismatch { plane }`, `EmptyTarget`, `StagingFull`, `NoAdapter`, `DeviceOpen`, and
   `HardwareImport`.
 - `interop::{HwDecodeCap, SharedGpu, open_device}` (re-exported at the crate root alongside `pub use wgpu;`) — opens

@@ -19,6 +19,6 @@ mod video;
 mod worker;
 
 pub use demux::Opener;
-pub use picture::source_frame;
+pub use picture::{gpu_frame, source_frame};
 pub use player::{Picture, Player};
 pub use resolve::playable;
