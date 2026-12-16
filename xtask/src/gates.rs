@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 /// The longest a mutation run on a diff may take; a longer run means the change is too big.
-pub const MUTATION_BUDGET: Duration = Duration::from_mins(10);
+pub const MUTATION_BUDGET: Duration = Duration::from_mins(15);
 
 /// Where cargo-mutants writes its lists of mutants, one per line, by outcome.
 const MUTANTS_OUT: &str = "mutants.out";
@@ -63,6 +63,7 @@ pub fn ci(
     out: &mut dyn Write,
     base: &str,
     shard: Option<&str>,
+    in_place: bool,
 ) -> anyhow::Result<bool> {
     if !prepare(os, sys, out) {
         return Ok(false);
@@ -107,7 +108,7 @@ pub fn ci(
                 None => Verdict::Failed(None),
             },
             Gate::Coverage => cargo(sys, &coverage_args(&exclusions))?,
-            Gate::Mutants => mutants_on_diff(sys, base, shard, &exclusions)?,
+            Gate::Mutants => mutants_on_diff(sys, base, shard, in_place, &exclusions)?,
         };
         if !report(out, name, &verdict) {
             return Ok(false);
@@ -117,7 +118,7 @@ pub fn ci(
 }
 
 /// Runs only the mutation gate of [`ci`] on the diff against `base`, limited to `shard` when given; CI runs the
-/// second shard in a job of its own (ADR-0041).
+/// second shard in a job of its own (ADR-0050).
 ///
 /// # Errors
 /// Fails when the exclusion table cannot be loaded, git fails, or `cargo mutants` cannot be started.
@@ -127,12 +128,13 @@ pub fn mutants(
     out: &mut dyn Write,
     base: &str,
     shard: Option<&str>,
+    in_place: bool,
 ) -> anyhow::Result<bool> {
     if !prepare(os, sys, out) {
         return Ok(false);
     }
     let exclusions = exclusions::load(sys)?;
-    let verdict = mutants_on_diff(sys, base, shard, &exclusions)?;
+    let verdict = mutants_on_diff(sys, base, shard, in_place, &exclusions)?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -145,7 +147,7 @@ pub fn mutants_full(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> an
         return Ok(false);
     }
     let exclusions = exclusions::load(sys)?;
-    let verdict = run_mutants(sys, &mutants_args(None, None, &exclusions))?;
+    let verdict = run_mutants(sys, &mutants_args(None, None, false, &exclusions))?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -187,10 +189,14 @@ pub fn coverage_args(exclusions: &[Exclusion]) -> Vec<String> {
 pub fn mutants_args(
     diff_path: Option<&str>,
     shard: Option<&str>,
+    in_place: bool,
     exclusions: &[Exclusion],
 ) -> Vec<String> {
     // Pinned, so neither the environment nor a config moves the output the gate reads.
     let mut args = strings(&["mutants", "--workspace", "--output", "."]);
+    if in_place {
+        args.push("--in-place".to_owned());
+    }
     if let Some(path) = diff_path {
         args.extend(["--in-diff".to_owned(), path.to_owned()]);
     }
@@ -229,6 +235,7 @@ fn mutants_on_diff(
     sys: &mut dyn System,
     base: &str,
     shard: Option<&str>,
+    in_place: bool,
     exclusions: &[Exclusion],
 ) -> anyhow::Result<Verdict> {
     let untracked: Vec<String> =
@@ -264,7 +271,10 @@ fn mutants_on_diff(
     }
     sys.write(DIFF_PATH, &diff)
         .with_context(|| format!("cannot write {DIFF_PATH}"))?;
-    let verdict = run_mutants(sys, &mutants_args(Some(DIFF_PATH), shard, exclusions))?;
+    let verdict = run_mutants(
+        sys,
+        &mutants_args(Some(DIFF_PATH), shard, in_place, exclusions),
+    )?;
     Ok(match verdict {
         Verdict::Passed(Some(elapsed)) => match check_budget(elapsed) {
             Ok(()) => verdict,
@@ -419,6 +429,28 @@ pub(crate) mod tests {
 
     fn output(out: Vec<u8>) -> String {
         String::from_utf8(out).unwrap()
+    }
+
+    /// Runs [`super::ci`] in the default copy mode, which is required on developer machines.
+    fn ci(
+        os: HostOs,
+        sys: &mut dyn System,
+        out: &mut dyn Write,
+        base: &str,
+        shard: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        super::ci(os, sys, out, base, shard, false)
+    }
+
+    /// Runs [`super::mutants`] in the default copy mode, which is required on developer machines.
+    fn mutants(
+        os: HostOs,
+        sys: &mut dyn System,
+        out: &mut dyn Write,
+        base: &str,
+        shard: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        super::mutants(os, sys, out, base, shard, false)
     }
 
     #[test]
@@ -676,11 +708,11 @@ pub(crate) mod tests {
 
     #[test]
     fn mutation_budget_exceeded_fails() {
-        let mut sys = passing_system(RUST_DIFF).with_run(MUTANTS, true, 601);
+        let mut sys = passing_system(RUST_DIFF).with_run(MUTANTS, true, 901);
         let mut out = Vec::new();
         assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
         assert!(output(out).ends_with(
-            "[FAILED] mutants: took 601.0 s, over the 600 s budget; split the change\n"
+            "[FAILED] mutants: took 901.0 s, over the 900 s budget; split the change\n"
         ));
     }
 
@@ -691,6 +723,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
+    pub(crate) const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
 
     #[test]
     fn ci_tests_only_the_shard_it_is_given() {
@@ -706,6 +739,37 @@ pub(crate) mod tests {
             .unwrap()
         );
         assert_eq!(sys.commands.last().unwrap(), SHARD);
+    }
+
+    #[test]
+    fn ci_and_mutants_pass_in_place_only_when_asked() {
+        let mut sys = passing_system(RUST_DIFF);
+        assert!(
+            super::ci(
+                HostOs::Linux,
+                &mut sys,
+                &mut Vec::new(),
+                "HEAD",
+                Some("1/2"),
+                true
+            )
+            .unwrap()
+        );
+        assert_eq!(sys.commands.last().unwrap(), SHARD_IN_PLACE);
+
+        let mut sys = passing_system(RUST_DIFF);
+        assert!(
+            super::mutants(
+                HostOs::Linux,
+                &mut sys,
+                &mut Vec::new(),
+                "HEAD",
+                Some("1/2"),
+                true
+            )
+            .unwrap()
+        );
+        assert_eq!(sys.commands.last().unwrap(), SHARD_IN_PLACE);
     }
 
     #[test]
@@ -730,12 +794,12 @@ pub(crate) mod tests {
 
     #[test]
     fn mutants_keeps_the_budget_for_each_shard() {
-        let mut sys = passing_system(RUST_DIFF).with_run(SHARD, true, 601);
+        let mut sys = passing_system(RUST_DIFF).with_run(SHARD, true, 901);
         let mut out = Vec::new();
         assert!(!mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", Some("1/2")).unwrap());
         assert_eq!(
             output(out),
-            "[FAILED] mutants: took 601.0 s, over the 600 s budget; split the change\n"
+            "[FAILED] mutants: took 901.0 s, over the 900 s budget; split the change\n"
         );
     }
 

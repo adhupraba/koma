@@ -7,8 +7,8 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 ## Commands
 | Command | What it checks |
 |---|---|
-| `ci [--base <rev>] [--shard <k/n>]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, lint-tokens, check-docs, check-identity, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 10 minutes; with `--shard`, only that shard of the mutants (CI, [ADR-0041](../docs/adr/0041-mutation-gate-shards.md)) |
-| `mutants [--base <rev>] [--shard <k/n>]` | The mutation gate of `ci` alone, with the same budget (the second shard in CI) |
+| `ci [--base <rev>] [--shard <k/n>] [--in-place]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, lint-tokens, check-docs, check-identity, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 15 minutes; with `--shard`, only that shard of the mutants; `--in-place` runs cargo-mutants in the source tree (CI only, [ADR-0050](../docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) |
+| `mutants [--base <rev>] [--shard <k/n>] [--in-place]` | The mutation gate of `ci` alone, with the same budget (the second shard in CI); `--in-place` runs cargo-mutants in the source tree |
 | `mutants-full` | Mutation testing of the whole workspace, no time budget (weekly schedule) |
 | `lint-tokens` | No colour (`#rgb`, `rgb(`, `hsv(`, `Colors.x`), length (`px`, `phx`, `pt`, `in`, `mm`, `cm`, `rem`) or duration (`ms`, `s`) literal other than zero in `.slint` files outside `crates/koma-ui/ui/theme/` ([ADR-0007](../docs/adr/0007-centralised-theme-tokens.md)); comments and strings are ignored, `%`, `deg` and plain numbers are allowed |
 | `check-docs` | In every Markdown file git lists: relative targets of inline links, images and reference definitions name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
@@ -36,8 +36,8 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `exclusions::{parse_table, load, validate, coverage_regex, check}`.
 - `docs::{slug, anchors, links, link_problems, missing_readmes, adr_index_problems, check}`, `Link`.
 - `tokens::{lint_source, is_theme_file, check}`, `LiteralKind`, `Violation`.
-- `gates::{ci(os, .., base, shard), mutants(os, .., base, shard), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget, unviable_logs}`, `MUTATION_BUDGET` (600 s, for each shard). Every mutation run passes `--output .`, starts without `mutants.out`, and fails when no line of an unviable mutant's log starts with `error: could not compile` ([ADR-0043](../docs/adr/0043-mutation-gate-checks-unviable-builds.md)).
-- `cli::{parse, Command, USAGE}` — `ci` and `mutants` take `--base <rev>` and `--shard <k/n>` (counted from 0), each at most once, in any order.
+- `gates::{ci(os, .., base, shard, in_place), mutants(os, .., base, shard, in_place), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget, unviable_logs}`, `MUTATION_BUDGET` (900 s, for each shard). Every mutation run passes `--output .`, starts without `mutants.out`, and fails when no line of an unviable mutant's log starts with `error: could not compile` ([ADR-0043](../docs/adr/0043-mutation-gate-checks-unviable-builds.md)).
+- `cli::{parse, Command, USAGE}` — `ci` and `mutants` take `--base <rev>`, `--shard <k/n>` (counted from 0) and `--in-place`, each at most once, in any order.
 
 ## Invariants
 - The gates refuse a stale FFmpeg build: `ci`, `mutants` and `mutants-full` fail with `[FAILED] ffmpeg: ...` unless
@@ -59,6 +59,10 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - The mutation diff is written with fixed `a/` and `b/` prefixes and unquoted paths, whatever the user's git
   config (`diff.mnemonicPrefix`, `diff.noprefix`, `core.quotePath`), because cargo-mutants reads only that form.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
+- `--in-place` is off by default so local runs mutate a copy rather than tracked files. CI passes it only in its
+  throwaway checkout, where cargo-mutants restores each file after its scenario; with in-place mode the shared
+  target folder keeps matching the workspace path, so the baseline does not rebuild workspace crates under a
+  scratch path. No cargo build or test may follow the mutation gate in the same job.
 - The coverage regex uses syntax valid both for the `regex` crate and for LLVM's POSIX-style engine, which
   `llvm-cov` applies to `--ignore-filename-regex` (found 2026-12-03: a `(?:` group silently matched nothing).
 

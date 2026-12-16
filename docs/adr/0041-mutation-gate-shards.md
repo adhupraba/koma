@@ -1,6 +1,6 @@
 # ADR-0041: Mutation gate split in two shards in CI
 
-- **Status:** Accepted
+- **Status:** Accepted (owner, 2026-12-13); superseded in part by [ADR-0050](0050-mutation-budget-900-s-and-in-place-ci.md) (2026-12-17)
 - **Date:** 2026-12-13
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-13
 - **Related:** refines [ADR-0008](0008-testing-and-coverage.md) (the time budget of the mutation gate) and

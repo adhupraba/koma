@@ -1,4 +1,4 @@
-# The commit gate on every tier-1 OS (ADR-0011, ADR-0030). The mutants of a change are split in two shards (ADR-0041):
+# The commit gate on every tier-1 OS (ADR-0011, ADR-0030). The mutants of a change are split in two shards (ADR-0050):
 # `gate` runs every gate with shard 0/2, `mutants` runs shard 1/2 alone. Required checks: gate and mutants on linux,
 # windows and macos. Third-party actions are pinned by commit SHA; the comment names the release.
 name: ci
@@ -95,16 +95,21 @@ jobs:
         env:
           # Pull requests: mutants test the diff from the base branch. Pushes to main: the last commit.
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}
-          # cargo-mutants builds in a temporary copy of the tree. Sharing this target folder spares it compiling every
-          # dependency again. Only for a throwaway checkout: the last mutant's build stays in the folder and a later
-          # cargo command can take it for the real one, so no cargo build or test may follow this step.
+          # The gate and mutants jobs run cargo-mutants in place (ADR-0050), sharing this target folder with the
+          # earlier gates so cached dependency and workspace artifacts stay valid instead of rebuilding under a
+          # scratch path. Only for a throwaway checkout: cargo-mutants mutates and restores source files, and the
+          # last mutant's build stays in the folder, so no cargo build or test may follow this step.
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           # rust-cache turns incremental builds off, but the mutation gate rebuilds one crate hundreds of times.
           CARGO_INCREMENTAL: "1"
           JOB: ${{ matrix.job }}
         run: |
           if [ "$JOB" = gate ]; then
-            cargo xtask ci --base "$BASE" --shard 0/2
+            cargo xtask ci --base "$BASE" --shard 0/2 --in-place
           else
-            cargo xtask mutants --base "$BASE" --shard 1/2
+            cargo xtask mutants --base "$BASE" --shard 1/2 --in-place
           fi
+      - name: Verify --in-place left tracked files unchanged
+        if: success()
+        shell: bash
+        run: git diff --exit-code
