@@ -194,7 +194,12 @@ impl Drop for Frame {
 ///
 /// A `VideoFrame` can move to another thread but cannot be shared between threads.
 pub struct VideoFrame {
-    frame: Frame,
+    /// Lazily allocated reusable `DRM_PRIME` mapping for VA-API frames; declared before `frame` so
+    /// mapped DRM file descriptors close before the underlying VA-API surface returns to its pool.
+    pub(super) drm_map: Option<Frame>,
+    pub(super) frame: Frame,
+    /// Process-wide identifier of the hardware frame pool that produced this picture (0 for software).
+    pub(super) pool_id: u64,
 }
 
 impl VideoFrame {
@@ -203,7 +208,11 @@ impl VideoFrame {
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when the allocation fails.
     pub fn new() -> Result<VideoFrame, FfmpegError> {
-        Frame::new().map(|frame| VideoFrame { frame })
+        Frame::new().map(|frame| VideoFrame {
+            drm_map: None,
+            frame,
+            pool_id: 0,
+        })
     }
 
     /// The width in pixels; 0 for an empty frame.
@@ -517,6 +526,7 @@ mod tests {
             )
         );
         assert!(frame.plane(0).is_none());
+        assert!(frame.hw_surface().is_none());
         assert_eq!(frame.colour(), ColourDescription::default());
         assert_eq!(frame.hdr(), HdrMetadata::default());
     }

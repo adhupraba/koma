@@ -311,7 +311,7 @@
   }
   ```
 
-- [ ] **Step 1: Write failing unit tests in `crates/koma-ffmpeg/src/hw.rs`, `decode.rs` and integration tests**
+- [x] **Step 1: Write failing unit tests in `crates/koma-ffmpeg/src/hw.rs`, `decode.rs` and integration tests**
   - Pure `hw.rs` tests:
     - `hw_decode_plan` enables hardware only when `has_hw` is true, codec is H.264 / HEVC / VP9 / AV1 / MPEG-2 / VC-1, and probed pixel format is unknown (`-1`) or 8-/10-bit 4:2:0 (`YUV420P`, `YUVJ420P`, `YUV420P10LE`); rejects 12-bit, 4:2:2, 4:4:4 and RGB; selects named decoder `"av1"` only for hardware AV1 and default decoder otherwise.
     - `crop_from_raw(coded_w, coded_h, frame_w, frame_h, crop_left, crop_top)` produces `CropRect { left, top, width: frame_w - left, height: frame_h - top }` and returns `None` on negative, zero, overflowing or out-of-coded-bounds values.
@@ -321,22 +321,22 @@
     - Forced packet-1 hardware failure (for example opening `"av1"` on `AV1_OPUS_WEBM` with a failing/bogus VA-API device or simulated hwaccel init failure) transparently falls back to `libdav1d` on packet 1, reports `!is_hardware()`, and decodes all frames identically to software `VideoDecoder::open` with `live::count() == 0`!
     - On Linux, `HardwareDevice::vaapi(Path::new("/dev/null"))` returns `Err` cleanly with zero leaked allocations (`live::count() == 0`).
 
-- [ ] **Step 2: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-ffmpeg` to verify failure**
+- [x] **Step 2: Run `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-ffmpeg` to verify failure**
   Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-ffmpeg`
   Expected: FAIL (new items and tests missing).
 
-- [ ] **Step 3: Implement `src/hw.rs`, `src/ffi/hw.rs`, `src/ffi/decode.rs`, `src/ffi/frame.rs`, `Cargo.toml` (`libc` on Unix) and `README.md`**
+- [x] **Step 3: Implement `src/hw.rs`, `src/ffi/hw.rs`, `src/ffi/decode.rs`, `src/ffi/frame.rs`, `Cargo.toml` (`libc` on Unix) and `README.md`**
   - In `ffi/hw.rs`:
     - `HardwareDevice::vulkan`: allocate `AVHWDeviceContext` (`AV_HWDEVICE_TYPE_VULKAN`), fill `AVVulkanDeviceContext` (`get_proc_addr`, `inst`, `phys_dev`, `act_dev`, `qf` entries, extension pointer arrays and `VkPhysicalDeviceFeatures2` chain for Vulkan 1.1 `samplerYcbcrConversion`, 1.2 `timelineSemaphore` + `hostQueryReset`, 1.3 `synchronization2`, `VideoMaintenance1`, `VideoMaintenance2`, `VideoDecodeVP9`), attach the backing Rust `Box` to `ctx->user_opaque` with a `guard::guarded` `ctx->free` callback, and call `av_hwdevice_ctx_init`. Track with `live::opened()` / `live::closed()`.
     - `HardwareDevice::vaapi`: `av_hwdevice_ctx_create(AV_HWDEVICE_TYPE_VAAPI, c_path, ...)`, tracked with `live`. Link `va` (`#[link(name = "va")]`) on Linux for `vaSyncSurface`.
     - `get_format` callback (under `guard::guarded`): assign a fresh monotonic `AtomicU64` `pool_id` (`>= 1`) stored in `AVHWFramesContext.user_opaque` (or decoder context); for Vulkan, configure custom `AVVulkanFramesContext` (`usage &= !(STORAGE | VIDEO_ENCODE_SRC_KHR)`, `img_flags = MUTABLE_FORMAT | EXTENDED_USAGE`).
     - In `VideoFrame`: hold a reusable lazy `drm_frame: Option<RawFrame>` for VA-API `av_hwframe_map(..., AV_PIX_FMT_DRM_PRIME, AV_HWFRAME_MAP_READ)` after `vaSyncSurface` in `receive_frame`, unreffed whenever the `VideoFrame` is refilled or dropped, so `hw_surface(&self)` lends `BorrowedFd<'_>` without allocating per frame.
 
-- [ ] **Step 4: Run `cargo xtask ci --base origin/main`**
+- [x] **Step 4: Run `cargo xtask ci --base origin/main`**
   Run: `cargo xtask ci --base origin/main`
   Expected: all gates (`fmt`, `clippy`, `docs`, `deny`, 100% `coverage`, `doctests`, `mutants`) pass `[ok]`.
 
-- [ ] **Step 5: Tick checkboxes for Task 4 and commit**
+- [x] **Step 5: Tick checkboxes for Task 4 and commit**
   ```bash
   git add crates/koma-ffmpeg/ docs/superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md
   git commit -m "feat(ffmpeg): add Linux Vulkan and VA-API hardware decode"
