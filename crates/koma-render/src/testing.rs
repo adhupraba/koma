@@ -7,10 +7,11 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Instant;
 
+use koma_core::hw::{CropRect, SemiPlanarFormat};
 use koma_core::{ColourDescription, ColourMatrix, ColourRange, ColourTransfer, PixelFormat};
 
 use crate::colour::{self, Matrix, Resolved, Transfer};
-use crate::frame::{Plane, SourceFrame};
+use crate::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use crate::layout;
 use crate::renderer::{Encoding, Output, Renderer, Scaler};
 use crate::tonemap::{self, Curve};
@@ -54,9 +55,13 @@ pub(crate) fn device() -> &'static (wgpu::Device, wgpu::Queue) {
         );
         let adapter = &adapters[0];
         let info = adapter.get_info();
+        let want = wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
+            | wgpu::Features::TEXTURE_FORMAT_NV12
+            | wgpu::Features::TEXTURE_FORMAT_P010;
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("koma-render test device"),
-            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            required_features: adapter.features() & want,
             ..wgpu::DeviceDescriptor::default()
         }))
         .expect("failed to create wgpu test device");
@@ -225,6 +230,28 @@ pub(crate) fn render_on(
     let target = make_rgba8_target(device, target_size.0, target_size.1);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("test full pipeline encoder"),
+    });
+    renderer
+        .draw(device, &mut encoder, &target, output)
+        .expect("test draw failed");
+    queue.submit([encoder.finish()]);
+    read_rgba8(device, queue, &target)
+}
+
+/// Uploads `frame` to `renderer`, draws into a `target_size` `Rgba8Unorm` target, and reads back 8-bit RGBA.
+pub(crate) fn render_semi_planar_on(
+    renderer: &mut Renderer,
+    frame: &SemiPlanarFrame<'_>,
+    target_size: (u32, u32),
+    output: Output,
+) -> Vec<[u8; 4]> {
+    let (device, queue) = device();
+    renderer
+        .upload_semi_planar(device, queue, frame)
+        .expect("test semi-planar upload failed");
+    let target = make_rgba8_target(device, target_size.0, target_size.1);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("test semi-planar pipeline encoder"),
     });
     renderer
         .draw(device, &mut encoder, &target, output)
@@ -679,6 +706,150 @@ impl OwnedFrame {
             colour: self.colour,
             hdr: self.hdr,
         }
+    }
+}
+
+/// Owns the backing buffers for a synthetic semi-planar (`NV12` or `P010`) frame with optional coded padding.
+pub(crate) struct OwnedSemiPlanarFrame {
+    pub(crate) format: SemiPlanarFormat,
+    pub(crate) coded_width: u32,
+    pub(crate) coded_height: u32,
+    pub(crate) crop: CropRect,
+    pub(crate) y_buf: Vec<u8>,
+    pub(crate) y_stride: usize,
+    pub(crate) uv_buf: Vec<u8>,
+    pub(crate) uv_stride: usize,
+    pub(crate) sample_aspect: (u32, u32),
+    pub(crate) colour: ColourDescription,
+    pub(crate) hdr: koma_core::HdrMetadata,
+}
+
+impl OwnedSemiPlanarFrame {
+    /// Packs `visible` (must be `Yuv420p` for `Nv12` or `Yuv420p10` for `P010`) into `(coded_width, coded_height)`
+    /// at `(crop.left, crop.top)` (even offsets), filling every texel outside `crop` with `padding_codes`.
+    pub(crate) fn from_planar_with_padding(
+        format: SemiPlanarFormat,
+        visible: &OwnedFrame,
+        coded_size: (u32, u32),
+        crop_origin: (u32, u32),
+        padding_codes: [u16; 3],
+        extra_stride: usize,
+    ) -> Self {
+        let (coded_width, coded_height) = coded_size;
+        let (crop_left, crop_top) = crop_origin;
+        let bpc = format.bytes_per_component();
+        let (cw, ch) = SemiPlanarFormat::chroma_dimensions(coded_width, coded_height);
+        let y_stride = (coded_width as usize) * bpc + extra_stride;
+        let uv_stride = (cw as usize) * (2 * bpc) + extra_stride;
+        let mut frame = Self {
+            format,
+            coded_width,
+            coded_height,
+            crop: CropRect {
+                left: crop_left,
+                top: crop_top,
+                width: visible.width,
+                height: visible.height,
+            },
+            y_buf: vec![0_u8; y_stride * (coded_height as usize)],
+            y_stride,
+            uv_buf: vec![0_u8; uv_stride * (ch as usize)],
+            uv_stride,
+            sample_aspect: visible.sample_aspect,
+            colour: visible.colour,
+            hdr: visible.hdr,
+        };
+        for y in 0..coded_height {
+            for x in 0..coded_width {
+                frame.set_y(x, y, padding_codes[0]);
+            }
+        }
+        for cy in 0..ch {
+            for cx in 0..cw {
+                frame.set_uv(cx, cy, padding_codes[1], padding_codes[2]);
+            }
+        }
+        let bits = format.bit_depth();
+        for y in 0..visible.height {
+            for x in 0..visible.width {
+                let code = read_owned_code(visible, 0, bits, x, y);
+                frame.set_y(crop_left + x, crop_top + y, code);
+            }
+        }
+        let (vcw, vch) = SemiPlanarFormat::chroma_dimensions(visible.width, visible.height);
+        let c_left = crop_left / 2;
+        let c_top = crop_top / 2;
+        for cy in 0..vch {
+            for cx in 0..vcw {
+                let cb = read_owned_code(visible, 1, bits, cx, cy);
+                let cr = read_owned_code(visible, 2, bits, cx, cy);
+                frame.set_uv(c_left + cx, c_top + cy, cb, cr);
+            }
+        }
+        frame
+    }
+
+    /// Writes one luma code (`[0, 255]` for `Nv12`, `[0, 1023]` shifted left by 6 for `P010`) at `(x, y)`.
+    pub(crate) fn set_y(&mut self, x: u32, y: u32, code: u16) {
+        let row = y as usize * self.y_stride;
+        match self.format {
+            SemiPlanarFormat::Nv12 => {
+                self.y_buf[row + x as usize] = u8::try_from(code).unwrap();
+            }
+            SemiPlanarFormat::P010 => {
+                let off = row + x as usize * 2;
+                let shifted = code << 6;
+                self.y_buf[off..off + 2].copy_from_slice(&shifted.to_le_bytes());
+            }
+        }
+    }
+
+    /// Writes one interleaved `(Cb, Cr)` pair at chroma coordinate `(cx, cy)`.
+    pub(crate) fn set_uv(&mut self, cx: u32, cy: u32, cb: u16, cr: u16) {
+        let row = cy as usize * self.uv_stride;
+        match self.format {
+            SemiPlanarFormat::Nv12 => {
+                let off = row + cx as usize * 2;
+                self.uv_buf[off] = u8::try_from(cb).unwrap();
+                self.uv_buf[off + 1] = u8::try_from(cr).unwrap();
+            }
+            SemiPlanarFormat::P010 => {
+                let off = row + cx as usize * 4;
+                self.uv_buf[off..off + 2].copy_from_slice(&(cb << 6).to_le_bytes());
+                self.uv_buf[off + 2..off + 4].copy_from_slice(&(cr << 6).to_le_bytes());
+            }
+        }
+    }
+
+    /// Borrows this owned semi-planar frame as a [`SemiPlanarFrame`].
+    pub(crate) fn as_semi_planar(&self) -> SemiPlanarFrame<'_> {
+        SemiPlanarFrame {
+            format: self.format,
+            coded_width: self.coded_width,
+            coded_height: self.coded_height,
+            crop: self.crop,
+            y_plane: Plane {
+                data: &self.y_buf,
+                stride: self.y_stride,
+            },
+            uv_plane: Plane {
+                data: &self.uv_buf,
+                stride: self.uv_stride,
+            },
+            sample_aspect: self.sample_aspect,
+            colour: self.colour,
+            hdr: self.hdr,
+        }
+    }
+}
+
+fn read_owned_code(frame: &OwnedFrame, plane: usize, bits: u32, x: u32, y: u32) -> u16 {
+    let row = y as usize * frame.strides[plane];
+    if bits == 8 {
+        u16::from(frame.buffers[plane][row + x as usize])
+    } else {
+        let off = row + x as usize * 2;
+        u16::from_le_bytes([frame.buffers[plane][off], frame.buffers[plane][off + 1]])
     }
 }
 

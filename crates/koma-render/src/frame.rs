@@ -1,5 +1,6 @@
 //! Software-decoded picture description and validation before GPU upload (step 5 design, sections 5.1 and 5.4).
 
+use koma_core::hw::{CropRect, HwSurface, SemiPlanarFormat};
 use koma_core::{ColourDescription, HdrMetadata, PixelFormat};
 
 /// One plane of a software-decoded frame: borrowed sample bytes and the byte stride between rows.
@@ -30,6 +31,42 @@ pub struct SourceFrame<'a> {
     pub hdr: HdrMetadata,
 }
 
+/// A hardware-decoded surface and the metadata the renderer needs to show it.
+#[derive(Debug)]
+pub struct GpuFrame<'a> {
+    /// Borrowed zero-copy hardware surface from the decoder.
+    pub surface: HwSurface<'a>,
+    /// Sample aspect ratio `(numerator, denominator)`; a zero part counts as `1:1`.
+    pub sample_aspect: (u32, u32),
+    /// The stream's colour description; unstated parts are resolved by [`crate::colour::resolve`].
+    pub colour: ColourDescription,
+    /// Static HDR metadata from the stream or frame, if any.
+    pub hdr: HdrMetadata,
+}
+
+/// A borrowed semi-planar 4:2:0 (`NV12` or `P010`) picture with explicit coded dimensions and visible crop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SemiPlanarFrame<'a> {
+    /// Semi-planar 4:2:0 layout (`Nv12` 8-bit or `P010` 10-bit in the upper bits of 16-bit components).
+    pub format: SemiPlanarFormat,
+    /// Full coded luma width in samples (may exceed `crop.width` due to hardware alignment padding).
+    pub coded_width: u32,
+    /// Full coded luma height in rows (may exceed `crop.height` due to hardware alignment padding).
+    pub coded_height: u32,
+    /// Visible pixel rectangle inside `(coded_width, coded_height)`.
+    pub crop: CropRect,
+    /// Full-size luma (`Y`) plane.
+    pub y_plane: Plane<'a>,
+    /// Half-width, half-height interleaved `CbCr` plane.
+    pub uv_plane: Plane<'a>,
+    /// Sample aspect ratio `(numerator, denominator)`; a zero part counts as `1:1`.
+    pub sample_aspect: (u32, u32),
+    /// The stream's colour description; unstated parts are resolved by [`crate::colour::resolve`].
+    pub colour: ColourDescription,
+    /// Static HDR metadata from the stream or frame, if any.
+    pub hdr: HdrMetadata,
+}
+
 /// Why a frame or target cannot be rendered. Messages carry no user data (ADR-0028).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -49,6 +86,34 @@ pub enum RenderError {
     /// All pre-allocated staging buffers are currently in use.
     #[error("staging ring is full")]
     StagingFull,
+    /// No compatible GPU adapter (hardware or software) was found.
+    #[error("no GPU adapter found")]
+    NoAdapter,
+    /// Opening a logical GPU device on the selected adapter failed.
+    #[error("failed to open GPU device")]
+    DeviceOpen,
+    /// Zero-copy import or synchronisation of a hardware surface failed.
+    #[error("failed to import hardware surface")]
+    HardwareImport,
+}
+
+fn check_plane_bounds(
+    plane: Plane<'_>,
+    row_bytes: usize,
+    rows: u32,
+    index: usize,
+) -> Result<(), RenderError> {
+    if plane.stride < row_bytes {
+        return Err(RenderError::PlaneMismatch { plane: index });
+    }
+    let required = usize::try_from(rows - 1)
+        .ok()
+        .and_then(|extra_rows| extra_rows.checked_mul(plane.stride))
+        .and_then(|offset| offset.checked_add(row_bytes));
+    if required.is_none_or(|needed| plane.data.len() < needed) {
+        return Err(RenderError::PlaneMismatch { plane: index });
+    }
+    Ok(())
 }
 
 impl SourceFrame<'_> {
@@ -75,18 +140,32 @@ impl SourceFrame<'_> {
         if self.width == 0 || self.height == 0 {
             return Err(RenderError::PlaneMismatch { plane: 0 });
         }
-        for (index, (plane, (row_bytes, rows))) in self.planes.iter().zip(shapes).enumerate() {
-            if plane.stride < row_bytes {
-                return Err(RenderError::PlaneMismatch { plane: index });
-            }
-            let required = usize::try_from(rows - 1)
-                .ok()
-                .and_then(|extra_rows| extra_rows.checked_mul(plane.stride))
-                .and_then(|offset| offset.checked_add(row_bytes));
-            if required.is_none_or(|needed| plane.data.len() < needed) {
-                return Err(RenderError::PlaneMismatch { plane: index });
-            }
+        for (index, (&plane, (row_bytes, rows))) in self.planes.iter().zip(shapes).enumerate() {
+            check_plane_bounds(plane, row_bytes, rows, index)?;
         }
+        Ok(())
+    }
+}
+
+impl SemiPlanarFrame<'_> {
+    /// Checks that `self.crop` fits inside `(coded_width, coded_height)` with non-zero visible dimensions and that
+    /// both `y_plane` and `uv_plane` have row strides and byte lengths covering the coded dimensions.
+    ///
+    /// # Errors
+    /// Returns [`RenderError::PlaneMismatch`] on plane `0` when `crop` is empty or outside the coded dimensions or
+    /// when `y_plane` is too narrow/short, and on plane `1` when `uv_plane` is too narrow/short.
+    pub fn check(&self) -> Result<(), RenderError> {
+        if !self.crop.fits_in(self.coded_width, self.coded_height) {
+            return Err(RenderError::PlaneMismatch { plane: 0 });
+        }
+        let bpc = self.format.bytes_per_component();
+        let y_row_bytes = (self.coded_width as usize) * bpc;
+        check_plane_bounds(self.y_plane, y_row_bytes, self.coded_height, 0)?;
+
+        let (chroma_w, chroma_h) =
+            SemiPlanarFormat::chroma_dimensions(self.coded_width, self.coded_height);
+        let uv_row_bytes = (chroma_w as usize) * (2 * bpc);
+        check_plane_bounds(self.uv_plane, uv_row_bytes, chroma_h, 1)?;
         Ok(())
     }
 }
@@ -291,5 +370,204 @@ mod tests {
             "render target is empty"
         );
         assert_eq!(RenderError::StagingFull.to_string(), "staging ring is full");
+        assert_eq!(RenderError::NoAdapter.to_string(), "no GPU adapter found");
+        assert_eq!(
+            RenderError::DeviceOpen.to_string(),
+            "failed to open GPU device"
+        );
+        assert_eq!(
+            RenderError::HardwareImport.to_string(),
+            "failed to import hardware surface"
+        );
+    }
+
+    fn make_semi_buffers(
+        format: SemiPlanarFormat,
+        coded_w: u32,
+        coded_h: u32,
+        extra_y: usize,
+        extra_uv: usize,
+    ) -> (Vec<u8>, Vec<u8>, usize, usize) {
+        let bpc = format.bytes_per_component();
+        let (cw, ch) = SemiPlanarFormat::chroma_dimensions(coded_w, coded_h);
+        let y_stride = (coded_w as usize) * bpc + extra_y;
+        let uv_stride = (cw as usize) * (2 * bpc) + extra_uv;
+        (
+            vec![0_u8; y_stride * (coded_h as usize)],
+            vec![0_u8; uv_stride * (ch as usize)],
+            y_stride,
+            uv_stride,
+        )
+    }
+
+    #[test]
+    fn semi_planar_check_accepts_valid_nv12_and_p010() {
+        for (format, cw, ch, crop) in [
+            (
+                SemiPlanarFormat::P010,
+                1920,
+                1088,
+                CropRect::full(1920, 1080),
+            ),
+            (
+                SemiPlanarFormat::Nv12,
+                384,
+                256,
+                CropRect {
+                    left: 16,
+                    top: 12,
+                    width: 320,
+                    height: 180,
+                },
+            ),
+            (
+                SemiPlanarFormat::Nv12,
+                19,
+                11,
+                CropRect {
+                    left: 1,
+                    top: 1,
+                    width: 17,
+                    height: 9,
+                },
+            ),
+            (SemiPlanarFormat::P010, 1, 1, CropRect::full(1, 1)),
+        ] {
+            let (y_buf, uv_buf, y_stride, uv_stride) = make_semi_buffers(format, cw, ch, 16, 16);
+            let frame = SemiPlanarFrame {
+                format,
+                coded_width: cw,
+                coded_height: ch,
+                crop,
+                y_plane: Plane {
+                    data: &y_buf,
+                    stride: y_stride,
+                },
+                uv_plane: Plane {
+                    data: &uv_buf,
+                    stride: uv_stride,
+                },
+                sample_aspect: (1, 1),
+                colour: ColourDescription::default(),
+                hdr: HdrMetadata::default(),
+            };
+            assert_eq!(frame.check(), Ok(()), "{format:?} {cw}x{ch}");
+        }
+    }
+
+    #[test]
+    fn semi_planar_check_rejects_bad_crop_and_short_planes() {
+        let (y_buf, uv_buf, y_stride, uv_stride) =
+            make_semi_buffers(SemiPlanarFormat::Nv12, 16, 16, 0, 0);
+        let base = SemiPlanarFrame {
+            format: SemiPlanarFormat::Nv12,
+            coded_width: 16,
+            coded_height: 16,
+            crop: CropRect::full(16, 16),
+            y_plane: Plane {
+                data: &y_buf,
+                stride: y_stride,
+            },
+            uv_plane: Plane {
+                data: &uv_buf,
+                stride: uv_stride,
+            },
+            sample_aspect: (1, 1),
+            colour: ColourDescription::default(),
+            hdr: HdrMetadata::default(),
+        };
+        for bad_crop in [
+            CropRect::full(0, 16),
+            CropRect::full(16, 0),
+            CropRect::full(17, 16),
+            CropRect::full(16, 17),
+            CropRect {
+                left: 8,
+                top: 0,
+                width: 9,
+                height: 16,
+            },
+            CropRect {
+                left: u32::MAX,
+                top: 0,
+                width: 1,
+                height: 1,
+            },
+        ] {
+            let mut f = base;
+            f.crop = bad_crop;
+            assert_eq!(f.check(), Err(RenderError::PlaneMismatch { plane: 0 }));
+        }
+
+        let mut short_y_stride = base;
+        short_y_stride.y_plane.stride -= 1;
+        assert_eq!(
+            short_y_stride.check(),
+            Err(RenderError::PlaneMismatch { plane: 0 })
+        );
+
+        let mut short_y_data = base;
+        short_y_data.y_plane.data = &y_buf[..y_buf.len() - 1];
+        assert_eq!(
+            short_y_data.check(),
+            Err(RenderError::PlaneMismatch { plane: 0 })
+        );
+
+        let mut short_uv_stride = base;
+        short_uv_stride.uv_plane.stride -= 1;
+        assert_eq!(
+            short_uv_stride.check(),
+            Err(RenderError::PlaneMismatch { plane: 1 })
+        );
+
+        let mut short_uv_data = base;
+        short_uv_data.uv_plane.data = &uv_buf[..uv_buf.len() - 1];
+        assert_eq!(
+            short_uv_data.check(),
+            Err(RenderError::PlaneMismatch { plane: 1 })
+        );
+
+        let mut uv_overflow = base;
+        uv_overflow.uv_plane.stride = usize::MAX;
+        assert_eq!(
+            uv_overflow.check(),
+            Err(RenderError::PlaneMismatch { plane: 1 })
+        );
+    }
+
+    #[test]
+    fn semi_planar_check_rejects_short_p010_strides() {
+        // P010 has 2 bytes per component (Y row = 32 bytes, UV row = 32 bytes for 16x16); verify exact boundary.
+        let (p010_y, p010_uv, p010_ys, p010_uvs) =
+            make_semi_buffers(SemiPlanarFormat::P010, 16, 16, 0, 0);
+        let p010 = SemiPlanarFrame {
+            format: SemiPlanarFormat::P010,
+            coded_width: 16,
+            coded_height: 16,
+            crop: CropRect::full(16, 16),
+            y_plane: Plane {
+                data: &p010_y,
+                stride: p010_ys,
+            },
+            uv_plane: Plane {
+                data: &p010_uv,
+                stride: p010_uvs,
+            },
+            sample_aspect: (1, 1),
+            colour: ColourDescription::default(),
+            hdr: HdrMetadata::default(),
+        };
+        let mut p010_short_y = p010;
+        p010_short_y.y_plane.stride = 31;
+        assert_eq!(
+            p010_short_y.check(),
+            Err(RenderError::PlaneMismatch { plane: 0 })
+        );
+        let mut p010_short_uv = p010;
+        p010_short_uv.uv_plane.stride = 31;
+        assert_eq!(
+            p010_short_uv.check(),
+            Err(RenderError::PlaneMismatch { plane: 1 })
+        );
     }
 }

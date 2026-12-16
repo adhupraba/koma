@@ -3,15 +3,22 @@
 
 use std::num::NonZeroU64;
 
+use koma_core::hw::{CropRect, SemiPlanarFormat};
+use koma_core::{ColourDescription, HdrMetadata, PixelFormat};
+
 use crate::colour::{self, Transfer};
-use crate::frame::{RenderError, SourceFrame};
+use crate::device_select;
+use crate::frame::{GpuFrame, RenderError, SemiPlanarFrame, SourceFrame};
+use crate::interop::{self, GpuImportCache};
 use crate::staging::{Slot, return_slot};
 use crate::textures::{
-    ActiveFrame, PlaneFormat, ScalePasses, SourceKey, SourceTextures, TargetKey, TargetTextures,
-    mapped_uniform, stride_bytes,
+    ActiveFrame, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses, SemiPlanarKey,
+    SemiPlanarTextures, SourceKey, TargetKey, TargetTextures, mapped_uniform, stride_bytes,
 };
 use crate::tonemap::{self, Curve};
-use crate::uniforms::{self, CONVERT_SIZE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE};
+use crate::uniforms::{
+    self, CONVERT_SIZE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE, sample_scale_for_semi_planar,
+};
 
 /// How the picture is scaled from its source size to the letterbox rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,18 +49,34 @@ pub struct Output {
 /// Number of timestamp query slots written by [`Renderer::draw_timed`] (begin and end for convert, scale, output).
 pub const TIMESTAMP_COUNT: u32 = 6;
 
+#[derive(Clone, Copy)]
+enum ActiveSource {
+    Planar(ActiveFrame),
+    SemiPlanar(ActiveFrame),
+}
+
 /// Owns the GPU pipelines, uniform buffers, and pooled textures for rendering video frames.
 pub struct Renderer {
     convert_pipeline: wgpu::RenderPipeline,
     convert_layout: wgpu::BindGroupLayout,
-    convert_uniforms: wgpu::Buffer,
+    pub(crate) convert_semi_pipeline: wgpu::RenderPipeline,
+    pub(crate) convert_semi_layout: wgpu::BindGroupLayout,
+    pub(crate) convert_uniforms: wgpu::Buffer,
     scale_pipeline: wgpu::RenderPipeline,
     scale_layout: wgpu::BindGroupLayout,
     output_pipeline: wgpu::RenderPipeline,
     output_layout: wgpu::BindGroupLayout,
     output_uniforms: wgpu::Buffer,
-    source: Option<SourceTextures>,
+    active: Option<ActiveSource>,
+    planar: Option<PlanarTextures>,
+    semi_planar: Option<SemiPlanarTextures>,
+    pub(crate) converted: Option<ConvertedTexture>,
     target: Option<TargetTextures>,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code) // GPU surface import cache is read only by Linux Vulkan/DMA-BUF interop in step 5b
+    )]
+    pub(crate) gpu_cache: GpuImportCache,
 }
 
 impl Renderer {
@@ -80,6 +103,22 @@ impl Renderer {
             "koma convert",
             &convert_layout,
             include_str!("shaders/convert.wgsl"),
+            wgpu::TextureFormat::Rgba16Float,
+        );
+        let convert_semi_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("koma convert semi layout"),
+                entries: &[
+                    uniform_entry(0, CONVERT_SIZE),
+                    texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+                    texture_entry(2, wgpu::TextureSampleType::Float { filterable: false }),
+                ],
+            });
+        let convert_semi_pipeline = fullscreen_pipeline(
+            device,
+            "koma convert semi",
+            &convert_semi_layout,
+            include_str!("shaders/convert_semi.wgsl"),
             wgpu::TextureFormat::Rgba16Float,
         );
 
@@ -118,14 +157,20 @@ impl Renderer {
         Self {
             convert_pipeline,
             convert_layout,
+            convert_semi_pipeline,
+            convert_semi_layout,
             convert_uniforms,
             scale_pipeline,
             scale_layout,
             output_pipeline,
             output_layout,
             output_uniforms,
-            source: None,
+            active: None,
+            planar: None,
+            semi_planar: None,
+            converted: None,
             target: None,
+            gpu_cache: GpuImportCache::new(),
         }
     }
 
@@ -141,9 +186,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         frame: &SourceFrame<'_>,
     ) -> Result<(), RenderError> {
-        if let Some(source) = &mut self.source {
-            source.active = None;
-        }
+        self.active = None;
         let info =
             PlaneFormat::from_pixel_format(frame.format).ok_or(RenderError::UnsupportedFormat)?;
         frame.check()?;
@@ -153,14 +196,15 @@ impl Renderer {
             height: frame.height,
             format: frame.format,
         };
-        let textures = SourceTextures::ensure(
-            &mut self.source,
+        let textures = PlanarTextures::ensure(
+            &mut self.planar,
             device,
             &self.convert_layout,
             &self.convert_uniforms,
             key,
             info,
         );
+        let _ = ConvertedTexture::ensure(&mut self.converted, device, (frame.width, frame.height));
         for (index, plane) in frame.planes.iter().enumerate() {
             let (width, height) = textures.plane_sizes[index];
             let bytes_per_row = (height > 1).then(|| stride_bytes(plane.stride));
@@ -182,11 +226,86 @@ impl Renderer {
 
         let bytes = pack_convert_uniforms(frame, info);
         queue.write_buffer(&self.convert_uniforms, 0, &bytes);
-        textures.active = Some(ActiveFrame {
+        self.active = Some(ActiveSource::Planar(ActiveFrame {
             width: frame.width,
             height: frame.height,
             sample_aspect: frame.sample_aspect,
-        });
+        }));
+        Ok(())
+    }
+
+    /// Validates and uploads a semi-planar 4:2:0 (`NV12` or `P010`) frame with explicit coded dimensions and crop.
+    ///
+    /// Uploading [`SemiPlanarFormat::P010`] requires [`wgpu::Features::TEXTURE_FORMAT_16BIT_NORM`] on `device`.
+    /// On validation failure, forgets any previously uploaded frame so the next [`Renderer::draw`] clears to black.
+    ///
+    /// # Errors
+    /// Returns [`RenderError::PlaneMismatch`] when [`SemiPlanarFrame::check`] fails.
+    pub fn upload_semi_planar(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &SemiPlanarFrame<'_>,
+    ) -> Result<(), RenderError> {
+        self.active = None;
+        frame.check()?;
+
+        let key = SemiPlanarKey {
+            coded_width: frame.coded_width,
+            coded_height: frame.coded_height,
+            format: frame.format,
+        };
+        let textures = SemiPlanarTextures::ensure(
+            &mut self.semi_planar,
+            device,
+            &self.convert_semi_layout,
+            &self.convert_uniforms,
+            key,
+        );
+        let _ = ConvertedTexture::ensure(
+            &mut self.converted,
+            device,
+            (frame.crop.width, frame.crop.height),
+        );
+        let y_bpr = (textures.y_size.1 > 1).then(|| stride_bytes(frame.y_plane.stride));
+        queue.write_texture(
+            textures.y_plane.as_image_copy(),
+            frame.y_plane.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: y_bpr,
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: textures.y_size.0,
+                height: textures.y_size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let uv_bpr = (textures.uv_size.1 > 1).then(|| stride_bytes(frame.uv_plane.stride));
+        queue.write_texture(
+            textures.uv_plane.as_image_copy(),
+            frame.uv_plane.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: uv_bpr,
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: textures.uv_size.0,
+                height: textures.uv_size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let bytes =
+            pack_semi_planar_convert_uniforms(frame.format, frame.crop, frame.colour, &frame.hdr);
+        queue.write_buffer(&self.convert_uniforms, 0, &bytes);
+        self.active = Some(ActiveSource::SemiPlanar(ActiveFrame {
+            width: frame.crop.width,
+            height: frame.crop.height,
+            sample_aspect: frame.sample_aspect,
+        }));
         Ok(())
     }
 
@@ -207,14 +326,15 @@ impl Renderer {
             height: meta.height,
             format: meta.format,
         };
-        let textures = SourceTextures::ensure(
-            &mut self.source,
+        let textures = PlanarTextures::ensure(
+            &mut self.planar,
             device,
             &self.convert_layout,
             &self.convert_uniforms,
             key,
             meta.info,
         );
+        let _ = ConvertedTexture::ensure(&mut self.converted, device, (meta.width, meta.height));
         for index in 0..3 {
             let (width, height) = meta.plane_sizes[index];
             encoder.copy_buffer_to_texture(
@@ -239,11 +359,11 @@ impl Renderer {
         encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Write, .., move |result| {
             return_slot(&pool, returned, result.is_ok());
         });
-        textures.active = Some(ActiveFrame {
+        self.active = Some(ActiveSource::Planar(ActiveFrame {
             width: meta.width,
             height: meta.height,
             sample_aspect: meta.sample_aspect,
-        });
+        }));
     }
 
     /// Records the rendering passes for the last uploaded frame into `encoder`, targeting `target`.
@@ -285,6 +405,70 @@ impl Renderer {
         self.draw_inner(device, encoder, target, output, Some(query_set))
     }
 
+    /// Imports (cached by `(pool_id, handle)`), synchronises, renders, and submits a zero-copy hardware
+    /// [`GpuFrame`] into `target`.
+    ///
+    /// Returns the [`wgpu::SubmissionIndex`] of the submitted GPU work; the caller must keep the underlying
+    /// decoder frame alive until that submission completes (for example via `queue.on_submitted_work_done`).
+    ///
+    /// # Errors
+    /// - [`RenderError::UnsupportedFormat`] when `target`'s format does not match `output.encoding`.
+    /// - [`RenderError::PlaneMismatch`] when the surface's visible crop does not fit inside its coded dimensions.
+    /// - [`RenderError::HardwareImport`] when the surface cannot be imported or synchronised on `device`.
+    pub fn draw_gpu(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &GpuFrame<'_>,
+        target: &wgpu::Texture,
+        output: Output,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        self.draw_gpu_inner(device, queue, frame, target, output, None)
+    }
+
+    /// Records and submits the same zero-copy hardware rendering passes as [`Renderer::draw_gpu`], writing
+    /// [`TIMESTAMP_COUNT`] GPU timestamps into `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output).
+    ///
+    /// Requires [`wgpu::Features::TIMESTAMP_QUERY`] on `device`.
+    ///
+    /// # Errors
+    /// Same as [`Renderer::draw_gpu`].
+    pub fn draw_gpu_timed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &GpuFrame<'_>,
+        target: &wgpu::Texture,
+        output: Output,
+        query_set: &wgpu::QuerySet,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        self.draw_gpu_inner(device, queue, frame, target, output, Some(query_set))
+    }
+
+    fn draw_gpu_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &GpuFrame<'_>,
+        target: &wgpu::Texture,
+        output: Output,
+        timestamps: Option<&wgpu::QuerySet>,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        self.active = None;
+        let Encoding::Srgb8 = output.encoding;
+        let crop = frame.surface.crop();
+        device_select::validate_gpu_draw_inputs(target.format(), frame.surface.coded_size(), crop)?;
+        let _ = ConvertedTexture::ensure(&mut self.converted, device, (crop.width, crop.height));
+        let bytes = pack_semi_planar_convert_uniforms(
+            frame.surface.format(),
+            crop,
+            frame.colour,
+            &frame.hdr,
+        );
+        queue.write_buffer(&self.convert_uniforms, 0, &bytes);
+        interop::draw_gpu_surface(self, device, queue, frame, target, output, timestamps)
+    }
+
     fn draw_inner(
         &mut self,
         device: &wgpu::Device,
@@ -297,30 +481,82 @@ impl Renderer {
         if target.format() != wgpu::TextureFormat::Rgba8Unorm {
             return Err(RenderError::UnsupportedFormat);
         }
-        let Some((source, frame)) = self
-            .source
-            .as_ref()
-            .and_then(|source| source.active.map(|active| (source, active)))
-        else {
+        let Some(active) = self.active else {
             clear_black(encoder, target);
             return Ok(false);
+        };
+        #[allow(clippy::expect_used)] // invariant: active is only set alongside self.converted
+        let converted = self
+            .converted
+            .as_ref()
+            .expect("invariant: converted texture exists for active frame");
+
+        let (frame, pipeline, bind_group) = match active {
+            ActiveSource::Planar(frame) => {
+                #[allow(clippy::expect_used)] // invariant: ActiveSource::Planar sets self.planar
+                let planar = self
+                    .planar
+                    .as_ref()
+                    .expect("invariant: planar textures exist");
+                (frame, &self.convert_pipeline, &planar.convert_bind_group)
+            }
+            ActiveSource::SemiPlanar(frame) => {
+                #[allow(clippy::expect_used)]
+                // invariant: ActiveSource::SemiPlanar sets self.semi_planar
+                let semi = self
+                    .semi_planar
+                    .as_ref()
+                    .expect("invariant: semi-planar textures exist");
+                (frame, &self.convert_semi_pipeline, &semi.convert_bind_group)
+            }
         };
 
         run_fullscreen_pass(
             encoder,
             "koma convert",
-            &source.converted_view,
-            &self.convert_pipeline,
-            &source.convert_bind_group,
+            &converted.view,
+            pipeline,
+            bind_group,
             pass_timestamps(timestamps, Some(0), Some(1)),
         );
 
+        let converted_generation = converted.generation;
+        self.scale_and_output(
+            device,
+            encoder,
+            target,
+            output,
+            frame,
+            converted_generation,
+            timestamps,
+        );
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)] // internal pass helper sharing scale + output across draw and draw_gpu
+    pub(crate) fn scale_and_output(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Texture,
+        output: Output,
+        frame: ActiveFrame,
+        source_generation: u64,
+        timestamps: Option<&wgpu::QuerySet>,
+    ) {
+        #[allow(clippy::expect_used)]
+        // invariant: caller ensured self.converted before scale_and_output
+        let converted_view = &self
+            .converted
+            .as_ref()
+            .expect("invariant: converted texture exists")
+            .view;
         let target_key = TargetKey {
             src_size: (frame.width, frame.height),
             sample_aspect: frame.sample_aspect,
             target_size: (target.width(), target.height()),
             scaler: output.scaler,
-            source_generation: source.generation,
+            source_generation,
         };
         let target_tex = TargetTextures::ensure(
             &mut self.target,
@@ -328,7 +564,7 @@ impl Renderer {
             &self.scale_layout,
             &self.output_layout,
             &self.output_uniforms,
-            &source.converted_view,
+            converted_view,
             target_key,
         );
         match &target_tex.passes {
@@ -375,12 +611,21 @@ impl Renderer {
             &target_tex.output_bind_group,
             pass_timestamps(timestamps, Some(4), Some(5)),
         );
-        Ok(true)
     }
 
     #[cfg(test)]
     pub(crate) fn converted_texture(&self) -> Option<&wgpu::Texture> {
-        self.source.as_ref().map(|s| &s.converted)
+        self.converted.as_ref().map(|c| &c.texture)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn planar_y_texture(&self) -> Option<&wgpu::Texture> {
+        self.planar.as_ref().map(|p| &p.planes[0])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn semi_planar_y_texture(&self) -> Option<&wgpu::Texture> {
+        self.semi_planar.as_ref().map(|s| &s.y_plane)
     }
 
     #[cfg(test)]
@@ -399,7 +644,40 @@ pub(crate) fn pack_convert_uniforms(
         Transfer::Hlg => Some(Curve::new(1000.0)),
         Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
     };
-    uniforms::convert_uniforms(&resolved, info.bits, info.chroma_shift, curve.as_ref())
+    uniforms::convert_uniforms(
+        &resolved,
+        info.bits,
+        info.chroma_shift,
+        curve.as_ref(),
+        CropRect::full(frame.width, frame.height),
+        1.0,
+    )
+}
+
+pub(crate) fn pack_semi_planar_convert_uniforms(
+    format: SemiPlanarFormat,
+    crop: CropRect,
+    colour: ColourDescription,
+    hdr: &HdrMetadata,
+) -> [u8; CONVERT_SIZE] {
+    let pixel_format = match format {
+        SemiPlanarFormat::Nv12 => PixelFormat::Yuv420p,
+        SemiPlanarFormat::P010 => PixelFormat::Yuv420p10,
+    };
+    let resolved = colour::resolve(&colour, pixel_format, crop.width, crop.height);
+    let curve = match resolved.transfer {
+        Transfer::Pq => Some(Curve::new(tonemap::source_peak(hdr))),
+        Transfer::Hlg => Some(Curve::new(1000.0)),
+        Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
+    };
+    uniforms::convert_uniforms(
+        &resolved,
+        format.bit_depth(),
+        (1, 1),
+        curve.as_ref(),
+        crop,
+        sample_scale_for_semi_planar(format),
+    )
 }
 
 fn uniform_entry(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
@@ -471,7 +749,7 @@ fn fullscreen_pipeline(
     })
 }
 
-fn pass_timestamps(
+pub(crate) fn pass_timestamps(
     query_set: Option<&wgpu::QuerySet>,
     begin: Option<u32>,
     end: Option<u32>,
@@ -483,7 +761,7 @@ fn pass_timestamps(
     })
 }
 
-fn run_fullscreen_pass(
+pub(crate) fn run_fullscreen_pass(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
     target_view: &wgpu::TextureView,
@@ -544,9 +822,10 @@ mod tests {
     use crate::colour::{self, Matrix};
     use crate::frame::Plane;
     use crate::testing::{
-        OwnedFrame, assert_image_near, assert_pixel_near, device, format_params,
-        linear_bt709_colour, make_rgba8_target, read_rgba8, reference, reference_convert_pixel,
-        reference_linear, render_linear_on, render_on, rgb_to_yuv_codes,
+        OwnedFrame, OwnedSemiPlanarFrame, assert_image_near, assert_pixel_near, device,
+        format_params, linear_bt709_colour, make_rgba8_target, read_rgba8, reference,
+        reference_convert_pixel, reference_linear, render_linear_on, render_on,
+        render_semi_planar_on, rgb_to_yuv_codes,
     };
 
     const LINEAR_TOL: f64 = 1.0 / 1023.0;
@@ -793,8 +1072,8 @@ mod tests {
             let resolved = colour::resolve(&source.colour, source.format, w, h);
             let actual = render_linear_on(renderer, &source);
             let tex = renderer
-                .converted_texture()
-                .expect("converted texture exists after upload")
+                .planar_y_texture()
+                .expect("planar y texture exists after upload")
                 .clone();
             if let (Some(prev_tex), Some(prev)) = (&prev_texture, prev_key) {
                 if prev == (w, h, format) {
@@ -1351,6 +1630,11 @@ mod tests {
         for (p, code) in green10.into_iter().enumerate() {
             f10.fill_plane(p, code);
         }
+        // Upload an intermediate size without drawing, then return to 16x16 so ConvertedTexture's
+        // generation bumps while src_size stays (16, 16), forcing TargetTextures to rebind.
+        let mut mid = OwnedFrame::new(PixelFormat::Yuv420p, 24, 24, colour, 0);
+        mid.fill_plane(0, 128);
+        renderer.upload(device, queue, &mid.as_source()).unwrap();
         renderer.upload(device, queue, &f10.as_source()).unwrap();
         draw_into(&mut renderer, device, queue, &target32, bicubic).unwrap();
         assert_ne!(renderer.scaled_texture().unwrap(), &tex_resized);
@@ -1512,5 +1796,301 @@ mod tests {
         assert_draw_timed_wiring(device, queue);
         #[cfg(not(target_os = "macos"))]
         assert_draw_timed_gpu_queries(device, queue);
+    }
+
+    fn assert_semi_planar_bars(
+        renderer: &mut Renderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        output: Output,
+    ) {
+        for (semi_fmt, planar_fmt, matrix, full_range, transfer) in [
+            (
+                SemiPlanarFormat::Nv12,
+                PixelFormat::Yuv420p,
+                Matrix::Bt709,
+                false,
+                ColourTransfer::Linear,
+            ),
+            (
+                SemiPlanarFormat::Nv12,
+                PixelFormat::Yuv420p,
+                Matrix::Bt709,
+                true,
+                ColourTransfer::Bt709,
+            ),
+            (
+                SemiPlanarFormat::P010,
+                PixelFormat::Yuv420p10,
+                Matrix::Bt709,
+                false,
+                ColourTransfer::Srgb,
+            ),
+            (
+                SemiPlanarFormat::P010,
+                PixelFormat::Yuv420p10,
+                Matrix::Bt2020,
+                false,
+                ColourTransfer::Linear,
+            ),
+        ] {
+            let mut planar = make_ebu_bars(planar_fmt, matrix, full_range, 0);
+            planar.colour.transfer = transfer;
+            let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
+                semi_fmt,
+                &planar,
+                (planar.width, planar.height),
+                (0, 0),
+                [0, 0, 0],
+                16,
+            );
+            let actual = render_semi_planar_on(
+                renderer,
+                &semi.as_semi_planar(),
+                (planar.width, planar.height),
+                output,
+            );
+            let expected = reference(&planar.as_source(), (planar.width, planar.height), output);
+            assert_image_near(
+                &actual,
+                &expected,
+                &format!("semi EBU {semi_fmt:?} {matrix:?} {transfer:?} full={full_range}"),
+            );
+        }
+
+        let y_before = renderer.semi_planar_y_texture().unwrap().clone();
+        let planar_again = make_ebu_bars(PixelFormat::Yuv420p10, Matrix::Bt709, false, 0);
+        let semi_again = OwnedSemiPlanarFrame::from_planar_with_padding(
+            SemiPlanarFormat::P010,
+            &planar_again,
+            (planar_again.width, planar_again.height),
+            (0, 0),
+            [0, 0, 0],
+            0,
+        );
+        renderer
+            .upload_semi_planar(device, queue, &semi_again.as_semi_planar())
+            .unwrap();
+        assert_eq!(
+            renderer.semi_planar_y_texture().unwrap(),
+            &y_before,
+            "unchanged semi-planar size and format must reuse pooled textures"
+        );
+    }
+
+    fn assert_semi_planar_hdr(renderer: &mut Renderer, output: Output) {
+        for (transfer, hdr) in [
+            (
+                ColourTransfer::Pq,
+                HdrMetadata {
+                    content_light: Some(ContentLight {
+                        max_cll: 1000,
+                        max_fall: 400,
+                    }),
+                    mastering: None,
+                },
+            ),
+            (ColourTransfer::Hlg, HdrMetadata::default()),
+        ] {
+            let width = 64_u32;
+            let height = 8_u32;
+            let colour = ColourDescription {
+                matrix: ColourMatrix::Bt2020Ncl,
+                range: ColourRange::Limited,
+                primaries: ColourPrimaries::Bt2020,
+                transfer,
+                chroma: ChromaLocation::Left,
+            };
+            let mut planar = OwnedFrame::new(PixelFormat::Yuv420p10, width, height, colour, 0);
+            planar.hdr = hdr;
+            for x in 0..width {
+                let t = f64::from(x) / f64::from(width - 1);
+                let codes = rgb_to_yuv_codes([t, t * 0.85, t * 0.6], Matrix::Bt2020, false, 10);
+                for y in 0..height {
+                    planar.set_sample(0, x, y, codes[0]);
+                }
+                if x % 2 == 0 {
+                    for cy in 0..height / 2 {
+                        planar.set_sample(1, x / 2, cy, codes[1]);
+                        planar.set_sample(2, x / 2, cy, codes[2]);
+                    }
+                }
+            }
+            let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
+                SemiPlanarFormat::P010,
+                &planar,
+                (width, height),
+                (0, 0),
+                [0, 0, 0],
+                0,
+            );
+            let actual =
+                render_semi_planar_on(renderer, &semi.as_semi_planar(), (width, height), output);
+            let expected = reference(&planar.as_source(), (width, height), output);
+            assert_image_near(&actual, &expected, &format!("semi {transfer:?} ramp"));
+        }
+    }
+
+    fn assert_semi_planar_siting_and_padding(renderer: &mut Renderer, output: Output) {
+        for (semi_fmt, planar_fmt, bits) in [
+            (SemiPlanarFormat::Nv12, PixelFormat::Yuv420p, 8_u32),
+            (SemiPlanarFormat::P010, PixelFormat::Yuv420p10, 10_u32),
+        ] {
+            for siting in [ChromaLocation::Left, ChromaLocation::Centre] {
+                let mut colour = linear_bt709_colour(Matrix::Bt709, true);
+                colour.chroma = siting;
+                let mut planar = OwnedFrame::new(planar_fmt, 16, 16, colour, 0);
+                let mid = 1_u16 << (bits - 1);
+                let hi = (1_u16 << bits) - 1;
+                planar.fill_plane(0, mid);
+                planar.fill_plane(1, mid);
+                planar.fill_plane(2, mid);
+                planar.set_sample(1, 3, 3, hi);
+                planar.set_sample(2, 5, 4, hi);
+                let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
+                    semi_fmt,
+                    &planar,
+                    (16, 16),
+                    (0, 0),
+                    [0, 0, 0],
+                    0,
+                );
+                let actual =
+                    render_semi_planar_on(renderer, &semi.as_semi_planar(), (16, 16), output);
+                let expected = reference(&planar.as_source(), (16, 16), output);
+                assert_image_near(
+                    &actual,
+                    &expected,
+                    &format!("semi siting {semi_fmt:?} {siting:?}"),
+                );
+            }
+        }
+
+        // 1920x1080 visible crop inside 1920x1088 coded P010 with toxic bright magenta in rows 1080..1088.
+        for siting in [ChromaLocation::Left, ChromaLocation::TopLeft] {
+            let mut colour = linear_bt709_colour(Matrix::Bt709, false);
+            colour.chroma = siting;
+            let mut planar = OwnedFrame::new(PixelFormat::Yuv420p10, 1920, 1080, colour, 0);
+            let green = rgb_to_yuv_codes([0.1, 0.7, 0.1], Matrix::Bt709, false, 10);
+            for (p, code) in green.into_iter().enumerate() {
+                planar.fill_plane(p, code);
+            }
+            let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
+                SemiPlanarFormat::P010,
+                &planar,
+                (1920, 1088),
+                (0, 0),
+                [1023, 1023, 1023],
+                0,
+            );
+            let actual =
+                render_semi_planar_on(renderer, &semi.as_semi_planar(), (1920, 1080), output);
+            let expected = reference(&planar.as_source(), (1920, 1080), output);
+            assert_image_near(
+                &actual,
+                &expected,
+                &format!("1920x1080 in 1920x1088 toxic padding ({siting:?})"),
+            );
+        }
+
+        // Offset crop (16, 12, 320, 180) inside 384x256 coded P010 & NV12 surrounded by toxic magenta.
+        for (semi_fmt, planar_fmt, toxic) in [
+            (
+                SemiPlanarFormat::P010,
+                PixelFormat::Yuv420p10,
+                [1023, 1023, 1023],
+            ),
+            (
+                SemiPlanarFormat::Nv12,
+                PixelFormat::Yuv420p,
+                [255, 255, 255],
+            ),
+        ] {
+            let mut colour = linear_bt709_colour(Matrix::Bt709, false);
+            colour.chroma = ChromaLocation::Centre;
+            let mut planar = OwnedFrame::new(planar_fmt, 320, 180, colour, 0);
+            let (bits, _) = format_params(planar_fmt);
+            let teal = rgb_to_yuv_codes([0.05, 0.55, 0.65], Matrix::Bt709, false, bits);
+            for (p, code) in teal.into_iter().enumerate() {
+                planar.fill_plane(p, code);
+            }
+            let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
+                semi_fmt,
+                &planar,
+                (384, 256),
+                (16, 12),
+                toxic,
+                0,
+            );
+            let actual =
+                render_semi_planar_on(renderer, &semi.as_semi_planar(), (320, 180), output);
+            let expected = reference(&planar.as_source(), (320, 180), output);
+            assert_image_near(
+                &actual,
+                &expected,
+                &format!("offset crop 16,12 320x180 in 384x256 ({semi_fmt:?})"),
+            );
+        }
+    }
+
+    #[test]
+    fn semi_planar_nv12_and_p010_and_coded_padding_match_cpu_reference() {
+        let (device, queue) = device();
+        let mut renderer = Renderer::new(device);
+        let output = Output {
+            scaler: Scaler::Bilinear,
+            encoding: Encoding::Srgb8,
+        };
+        assert_semi_planar_bars(&mut renderer, device, queue, output);
+        assert_semi_planar_hdr(&mut renderer, output);
+        assert_semi_planar_siting_and_padding(&mut renderer, output);
+
+        let colour = linear_bt709_colour(Matrix::Bt709, true);
+        let mut tiny_planar = OwnedFrame::new(PixelFormat::Yuv420p, 1, 1, colour, 0);
+        let orange = rgb_to_yuv_codes([0.8, 0.4, 0.1], Matrix::Bt709, true, 8);
+        for (p, code) in orange.into_iter().enumerate() {
+            tiny_planar.fill_plane(p, code);
+        }
+        let mut tiny_semi = OwnedSemiPlanarFrame::from_planar_with_padding(
+            SemiPlanarFormat::Nv12,
+            &tiny_planar,
+            (1, 1),
+            (0, 0),
+            [0, 0, 0],
+            0,
+        );
+        // Single-row frames permit arbitrarily large strides (`usize::MAX`) without overflowing `u32`.
+        tiny_semi.y_stride = usize::MAX;
+        tiny_semi.uv_stride = usize::MAX;
+        let tiny_actual =
+            render_semi_planar_on(&mut renderer, &tiny_semi.as_semi_planar(), (1, 1), output);
+        let tiny_expected = reference(&tiny_planar.as_source(), (1, 1), output);
+        assert_image_near(&tiny_actual, &tiny_expected, "semi 1x1");
+
+        let bad = SemiPlanarFrame {
+            format: SemiPlanarFormat::Nv12,
+            coded_width: 16,
+            coded_height: 16,
+            crop: CropRect::full(0, 16),
+            y_plane: Plane {
+                data: &[],
+                stride: 0,
+            },
+            uv_plane: Plane {
+                data: &[],
+                stride: 0,
+            },
+            sample_aspect: (1, 1),
+            colour: ColourDescription::default(),
+            hdr: HdrMetadata::default(),
+        };
+        assert_eq!(
+            renderer.upload_semi_planar(device, queue, &bad),
+            Err(RenderError::PlaneMismatch { plane: 0 })
+        );
+        let target = make_rgba8_target(device, 4, 4);
+        draw_into(&mut renderer, device, queue, &target, output).unwrap();
+        let black = read_rgba8(device, queue, &target);
+        assert!(black.iter().all(|&p| p == [0, 0, 0, 255]));
     }
 }

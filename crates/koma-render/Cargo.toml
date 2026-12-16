@@ -15,3 +15,7 @@ workspace = true
 koma-core = { path = "../koma-core" }
 thiserror = "2.0.21"
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = "0.38"
+libc = "0.2"
