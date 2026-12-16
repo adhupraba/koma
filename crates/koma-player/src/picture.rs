@@ -1,7 +1,19 @@
-//! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] for [`koma_render`].
+//! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] or [`GpuFrame`] for [`koma_render`].
 
 use koma_ffmpeg::VideoFrame;
-use koma_render::frame::{Plane, SourceFrame};
+use koma_render::frame::{GpuFrame, Plane, SourceFrame};
+
+/// Borrows `frame`'s zero-copy hardware surface and colour/HDR metadata as a [`GpuFrame`], or returns
+/// `None` when `frame` is a software picture or empty.
+#[must_use]
+pub fn gpu_frame(frame: &VideoFrame, sample_aspect: (u32, u32)) -> Option<GpuFrame<'_>> {
+    GpuFrame::from_surface(
+        frame.hw_surface(),
+        sample_aspect,
+        frame.colour(),
+        frame.hdr(),
+    )
+}
 
 /// Borrows `frame`'s planes, colour description and HDR metadata as a [`SourceFrame`].
 ///
@@ -33,6 +45,7 @@ pub fn source_frame(frame: &VideoFrame, sample_aspect: (u32, u32)) -> SourceFram
 mod tests {
     use koma_core::{
         ColourMatrix, ColourPrimaries, ColourTransfer, ContentLight, HdrMetadata, PixelFormat,
+        hw::{CropRect, SemiPlanarFormat},
     };
     use koma_ffmpeg::{Packet, ReceiveOutcome, StreamKind, VideoDecoder, VideoFrame};
     use koma_render::frame::RenderError;
@@ -136,5 +149,29 @@ mod tests {
             assert_eq!(plane.stride, 0);
         }
         assert_eq!(src.check(), Err(RenderError::UnsupportedFormat));
+    }
+
+    #[test]
+    fn gpu_frame_returns_none_for_software_and_empty_frames() {
+        let (frame, sar) = first_video_frame(H264_AAC_MP4);
+        assert!(gpu_frame(&frame, sar).is_none());
+
+        let empty = VideoFrame::new().unwrap();
+        assert!(gpu_frame(&empty, (1, 1)).is_none());
+    }
+
+    #[test]
+    fn gpu_frame_borrows_a_hardware_surface_and_the_frame_metadata() {
+        let (mut frame, sar) = first_video_frame(HDR10_META_MKV);
+        let (colour, hdr) = (frame.colour(), frame.hdr());
+        frame.set_fake_hw_surface();
+
+        let gpu = gpu_frame(&frame, sar).expect("fake hardware frame yields a GpuFrame");
+        assert_eq!(gpu.sample_aspect, sar);
+        assert_eq!(gpu.colour, colour);
+        assert_eq!(gpu.hdr, hdr);
+        assert_eq!(gpu.surface.format(), SemiPlanarFormat::Nv12);
+        assert_eq!(gpu.surface.coded_size(), (16, 16));
+        assert_eq!(gpu.surface.crop(), CropRect::full(16, 16));
     }
 }

@@ -5,17 +5,24 @@ Koma's playback engine ([ADR-0012](../../docs/adr/0012-segment-based-playable-mo
 show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Public API
-- `Player::new(opener, backend, on_event)` — starts the engine. `Player::command(Command)` asks for something and returns at once; the answers are
-  `PlayerEvent`s, given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
+- `Player::new(opener, backend, on_event)` and `Player::with_video(opener, backend, video, on_event)` — start the engine,
+  optionally with a [`HardwareDevice`](../koma-ffmpeg/README.md) and a shared `wgpu::Device` (`VideoConfig`) for off-UI-thread
+  staged software uploads. `Player::command(Command)` asks for something and returns at once; the answers are `PlayerEvent`s,
+  given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
 - `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
-  `busy` that the caller should ask again soon, and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is
-  none until the next one arrives; after a seek the old one stays.
+  `staged` carries a pre-filled [`Slot`](../koma-render/README.md) on the first call for a staged software picture, `busy` that the caller should ask again soon,
+  and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is none until the next one arrives; after a seek the old one stays.
+- `Player::defer_release() -> Option<ReleaseTicket>` — keeps the currently shown `VideoFrame` alive in `FrameQueue`'s pre-allocated
+  in-flight ring until `ReleaseTicket::complete()` runs (for example from `wgpu::Queue::on_submitted_work_done`), so hardware surfaces
+  never return to the decoder pool while the GPU is still reading them. Dropping an uncompleted ticket on shutdown releases cleanly too.
 - `Opener` — turns a `VPath` and an `Interrupt` into a `RandomAccess`. It runs on the demux thread and may wait, but its reads should end when the interrupt
   is triggered.
 - `playable(&[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>` — one film from its files, played one after another. Each file plays whole: from its
   start time (a negative one counts as 0) for the length it claims, else for its longest stream, else for a day. Video, sound and subtitles
   give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
   file continues the n-th of the first, or that part lacks the track.
+- `gpu_frame(frame, sample_aspect) -> Option<GpuFrame<'_>>` — borrows a zero-copy hardware surface and its colour/HDR metadata for
+  [`koma-render`](../koma-render/README.md) (`None` for software or empty frames).
 - `source_frame(frame, sample_aspect) -> SourceFrame<'_>` — borrows a decoded [`VideoFrame`](../koma-ffmpeg/README.md)'s planes, colour description and
   HDR metadata for [`koma-render`](../koma-render/README.md) without copying; missing planes become empty slices with stride 0 so `SourceFrame::check`
   reports them. The video stream's `VideoInfo::sample_aspect_ratio` gives the sample aspect ratio (`(0, 1)` when unknown).
@@ -41,7 +48,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.
 - `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
-  place. A full queue makes it wait until the next picture is due.
+  place. While an exact seek is more than 1 s ahead of its target, `VideoWorker` enables `VideoDecoder::set_skip_non_ref(true)` and turns it back off within
+  1 s of the target so the seek lands on the exact target frame. When configured with a `wgpu::Device`, it stages software frames into an 8-slot
+  `koma_render::Staging` ring off the UI thread (rebuilding only on format or size changes and falling back cleanly when full). A full queue makes it wait
+  until the next picture is due.
 - `AudioWorker` owns the sound device: it opens it paused, and cuts the sound to its part and to the place of a seek, inside a block too. Silence that the file
   says is there goes out 1 s at a time, so the sound clock runs on. Without a device it closes the packet queue, so the demux thread never waits for it.
 
@@ -83,8 +93,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - No time a file claims can overflow: sums stop at the last `MediaTime`, and `Playable::new` refuses what is then too long or empty.
 
 ## Trying it by hand
-`cargo run --release -p koma-player --example play -- <file> [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...` plays a file without a window on
-the system's sound device and prints the states, how long opening, seeking and dragging took, and how often playback waited. Results:
+`cargo run --release -p koma-player --example play -- <file> [--hw] [--speed THOUSANDTHS] [--seek SECONDS]... [--scrub SECONDS]...` plays a file without a window on
+the system's sound device and prints the states, how long opening, seeking and dragging took, and how often playback waited. Pass `--hw` to open the
+shared GPU hardware decoder (Vulkan Video or VA-API on Linux). Results:
 [performance](../../docs/testing/performance.md#results).
 
 ## Testing

@@ -14,6 +14,8 @@ workspace = true
 [features]
 # Makes the probe mapping public for the fuzz targets in `fuzz/` (ADR-0026); not part of Koma's API.
 fuzz = []
+# Exposes test-only frame fakes to dependent crates' tests.
+fakes = []
 
 [dependencies]
 koma-core = { path = "../koma-core" }

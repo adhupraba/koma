@@ -16,6 +16,7 @@ fn sound_comes_through_to_its_last_frame() {
         shift: 5_000_000_000,
         start: MediaTime::ZERO,
         end: None,
+        sample_aspect: (1, 1),
     })));
     let mut packet = Packet::new().unwrap();
     let mut sent = Vec::new();
@@ -56,6 +57,7 @@ fn fill(queue: &PacketQueue<AudioDecoder>, good: &[bool], apart: usize) {
         shift: 0,
         start: MediaTime::ZERO,
         end: None,
+        sample_aspect: (1, 1),
     })));
     let at = |n: usize| i64::try_from(n * apart).unwrap() * 1_000_000;
     let (mut sound, mut other) = (Packet::new().unwrap(), Packet::new().unwrap());
@@ -122,6 +124,7 @@ fn failures_among_the_last_frames_do_not_stop_the_next_part() {
             shift: 0,
             start: MediaTime::ZERO,
             end: None,
+            sample_aspect: (1, 1),
         })));
         let mut packet = Packet::new().unwrap();
         while file.read_packet(&mut packet).unwrap() {
@@ -165,4 +168,87 @@ fn errors_keep_what_the_viewer_can_act_on() {
     for (error, expected) in cases {
         assert_eq!(playback_error(error), expected);
     }
+}
+
+#[test]
+fn skip_non_ref_applies_to_active_and_subsequent_parts_and_reduces_decoded_frames() {
+    let decode_count = |skip_before_part: bool| {
+        let mut file = demuxer(H264_AAC_MP4);
+        file.set_active_streams(&[0]);
+        let queue = Arc::new(PacketQueue::new(Wake::default(), Wake::default()));
+        queue.push_item(Item::Part(Box::new(Part {
+            decoder: VideoDecoder::open(&file, 0, NonZeroU32::new(1)).unwrap(),
+            shift: 0,
+            start: MediaTime::ZERO,
+            end: None,
+            sample_aspect: (1, 1),
+        })));
+        let mut packet = Packet::new().unwrap();
+        while file.read_packet(&mut packet).unwrap() {
+            queue.push(&mut packet, MediaTime::ZERO).unwrap();
+        }
+        queue.push_item(Item::End {
+            until: MediaTime::ZERO,
+        });
+
+        let mut decoding = Decoding::new(queue).unwrap();
+        if skip_before_part {
+            decoding.set_skip_non_ref(true);
+        }
+        let mut frame = VideoFrame::new().unwrap();
+        let mut count = 0;
+        for _ in 0..500 {
+            match decoding.next(&mut frame) {
+                Decoded::Frame(place) => {
+                    assert_eq!(place.sample_aspect, (1, 1));
+                    count += 1;
+                }
+                Decoded::End(_) => {
+                    assert!(decoding.last_packet_time().is_some());
+                    return count;
+                }
+                _ => {}
+            }
+        }
+        panic!("no end");
+    };
+
+    let full = decode_count(false);
+    let skipped = decode_count(true);
+    assert_eq!(full, 50);
+    assert!(
+        skipped < full,
+        "skip_non_ref should drop non-reference B-frames ({skipped} vs {full})"
+    );
+}
+
+#[test]
+fn last_packet_time_is_none_until_a_packet_is_sent_and_uses_playable_time() {
+    let mut file = demuxer(H264_AAC_MP4);
+    file.set_active_streams(&[0]);
+    let queue = Arc::new(PacketQueue::new(Wake::default(), Wake::default()));
+    let mut decoding = Decoding::new(queue.clone()).unwrap();
+    assert_eq!(decoding.last_packet_time(), None);
+
+    let shift = 5_000_000_000;
+    queue.push_item(Item::Part(Box::new(Part {
+        decoder: VideoDecoder::open(&file, 0, NonZeroU32::new(1)).unwrap(),
+        shift,
+        start: MediaTime::ZERO,
+        end: None,
+        sample_aspect: (1, 1),
+    })));
+    let mut packet = Packet::new().unwrap();
+    assert!(file.read_packet(&mut packet).unwrap());
+    let stamp = packet.pts().or(packet.dts()).expect("packet time");
+    queue.push(&mut packet, MediaTime::ZERO).unwrap();
+
+    let mut frame = VideoFrame::new().unwrap();
+    for _ in 0..4 {
+        if decoding.last_packet_time().is_some() {
+            break;
+        }
+        let _ = decoding.next(&mut frame);
+    }
+    assert_eq!(decoding.last_packet_time(), Some(plus(stamp, shift)));
 }

@@ -32,6 +32,10 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
+        Self::with_staging(None)
+    }
+
+    fn with_staging(staging_device: Option<wgpu::Device>) -> Self {
         let frames = Arc::new(FrameQueue::new());
         let stands = Clock::System(SystemClock::new(1, ms(-1), Speed::NORMAL));
         let clock = Arc::new(SharedClock::new(stands));
@@ -44,7 +48,7 @@ impl Bench {
         let tell = move |input| tell.send(input).unwrap();
         let local = LocalClock::new(clock.clone());
         Self {
-            worker: VideoWorker::new(frames.clone(), local, now, tell),
+            worker: VideoWorker::new(frames.clone(), local, now, staging_device, tell),
             frames,
             clock,
             at,
@@ -134,6 +138,7 @@ fn fill(queue: &Queue, clip: &[u8], shift: i64, end: Option<i64>, numbers: Range
         shift: ms(shift).as_nanos(),
         start: ms(shift),
         end: end.map(ms),
+        sample_aspect: (1, 1),
     };
     queue.push_item(Item::Part(Box::new(part)));
     let mut packet = Packet::new().unwrap();
@@ -226,6 +231,7 @@ fn pictures_outside_the_part_are_dropped() {
         // A picture that reaches into the part belongs to it: where a part starts, is rounded.
         start: MediaTime::from_nanos(ms(400).as_nanos() + 1_000),
         end: Some(ms(800)),
+        sample_aspect: (1, 1),
     };
     bench.queue.push_item(Item::Part(Box::new(part)));
     let mut packet = Packet::new().unwrap();
@@ -360,6 +366,7 @@ fn it_says_when_it_runs_dry() {
         shift: 0,
         start: ms(0),
         end: None,
+        sample_aspect: (1, 1),
     };
     bench.queue.push_item(Item::Part(Box::new(part)));
     let mut packet = Packet::new().unwrap();
@@ -443,6 +450,7 @@ fn a_track_that_does_not_decode_is_broken() {
         shift: 0,
         start: ms(0),
         end: None,
+        sample_aspect: (1, 1),
     })));
     let mut packet = Packet::new().unwrap();
     for n in 0..100 {
@@ -469,4 +477,198 @@ fn a_track_without_data_ends_at_once() {
     end(&bench.queue);
     assert_eq!(bench.run(), REST);
     assert_eq!(bench.told(), [Level::Ended]);
+}
+
+#[test]
+fn should_skip_non_ref_only_when_more_than_one_second_before_target() {
+    assert!(!should_skip_non_ref(None, None));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), None));
+    assert!(!should_skip_non_ref(None, Some(ms(0))));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(2_000))));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(2_500))));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(1_000))));
+    assert!(should_skip_non_ref(
+        Some(ms(2_000)),
+        Some(MediaTime::from_nanos(999_999_999))
+    ));
+    assert!(should_skip_non_ref(Some(ms(5_000)), Some(ms(0))));
+}
+
+/// Copies all three planes of a software `VideoFrame` for exact pixel comparison.
+fn copy_planes(frame: &VideoFrame) -> [Vec<u8>; 3] {
+    std::array::from_fn(|i| frame.plane(i).unwrap().data.to_vec())
+}
+
+#[test]
+fn accurate_seek_skipping_non_ref_matches_unskipped_frame_and_pts() {
+    // Decode H264_AAC_MP4 without skipping and capture the exact frame at 1520 ms.
+    let mut file = demuxer(H264_AAC_MP4);
+    file.set_active_streams(&[0]);
+    let mut decoder = VideoDecoder::open(&file, 0, None).unwrap();
+    let mut packet = Packet::new().unwrap();
+    let mut raw = VideoFrame::new().unwrap();
+    let mut expected_planes = None;
+    let mut push_and_drain = |decoder: &mut VideoDecoder, raw: &mut VideoFrame| {
+        while decoder.receive_frame(raw).unwrap() == koma_ffmpeg::ReceiveOutcome::Frame {
+            if raw.pts() == Some(ms(1_520)) {
+                expected_planes = Some(copy_planes(raw));
+            }
+        }
+    };
+    while file.read_packet(&mut packet).unwrap() {
+        decoder.send_packet(&packet).unwrap();
+        push_and_drain(&mut decoder, &mut raw);
+    }
+    decoder.send_end_of_stream().unwrap();
+    push_and_drain(&mut decoder, &mut raw);
+    let expected_planes = expected_planes.expect("reference 1520 ms frame present");
+
+    // Accurate seek to 1520 ms from packet 0 crosses the > 1 s skip threshold and disables skipping within 1 s.
+    let mut bench = Bench::new();
+    bench.attach(1, Some(1_520));
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    end(&bench.queue);
+    bench.run();
+    assert_eq!(
+        bench
+            .worker
+            .playing
+            .as_ref()
+            .expect("playing")
+            .decoding
+            .skip_log(),
+        [true, false],
+        "accurate seek enables skipping far ahead, then restores it for the target"
+    );
+    bench.frames.take(
+        &mut bench.shown,
+        Some(Position {
+            epoch: 1,
+            media: ms(1_520),
+        }),
+    );
+    assert_eq!(bench.shown.media, ms(1_520));
+    let actual = bench.shown.frame.as_ref().expect("seeked frame present");
+    assert_eq!(actual.pts(), Some(ms(1_520)));
+    assert_eq!(copy_planes(actual), expected_planes);
+}
+
+#[test]
+fn staging_stages_software_frames_rebuilds_on_format_change_and_handles_full_ring() {
+    assert_eq!(STAGING_SLOTS, 8, "ROOM waiting + shown + being written");
+    let gpu = koma_render::open_device().expect("test GPU adapter");
+    let mut bench = Bench::with_staging(Some(gpu.device.clone()));
+    bench.attach(1, None);
+    // Switch from 8-bit Yuv420p to 10-bit Yuv420p10 across two parts to exercise staging rebuild.
+    fill(&bench.queue, H264_AAC_MP4, 0, Some(80), 0..10);
+    fill(&bench.queue, HEVC10_FEATURES_MKV, 80, Some(160), 0..10);
+    end(&bench.queue);
+    bench.run();
+
+    let mut staged_count = 0;
+    for at in [0, 40, 80, 120] {
+        bench.frames.take(
+            &mut bench.shown,
+            Some(Position {
+                epoch: 1,
+                media: ms(at),
+            }),
+        );
+        assert!(bench.shown.fresh, "at {at} ms");
+        assert!(
+            bench.shown.staged.is_some(),
+            "expected staged slot at {at} ms"
+        );
+        staged_count += 1;
+        // Dropping the taken slot returns its buffer to the staging pool after poll.
+        bench.shown.staged = None;
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        bench.run();
+    }
+    assert_eq!(staged_count, 4);
+
+    // Direct `stage_frame` check: empty frame (`PixelFormat::Other`) yields `None`, and filling all
+    // slots degrades cleanly to `None` (`StagingFull`) without discarding the ring.
+    let mut ring = None;
+    let empty = VideoFrame::new().unwrap();
+    assert!(stage_frame(&gpu.device, &mut ring, &empty, (1, 1)).is_none());
+    assert!(ring.is_none());
+
+    let software = bench.shown.frame.as_ref().expect("software frame shown");
+    let mut held = Vec::new();
+    held.push(stage_frame(&gpu.device, &mut ring, software, (1, 1)).expect("free slot"));
+    assert!(
+        ring.is_some(),
+        "staging ring is built for the software frame"
+    );
+    assert!(stage_frame(&gpu.device, &mut ring, &empty, (1, 1)).is_none());
+    let mut fake_hw = VideoFrame::new().unwrap();
+    fake_hw.set_fake_hw_surface();
+    assert!(stage_frame(&gpu.device, &mut ring, &fake_hw, (1, 1)).is_none());
+    assert!(
+        ring.is_some(),
+        "unsupported and hardware frames must not discard the software staging ring"
+    );
+    for _ in 1..STAGING_SLOTS {
+        held.push(stage_frame(&gpu.device, &mut ring, software, (1, 1)).expect("free slot"));
+    }
+    assert!(stage_frame(&gpu.device, &mut ring, software, (1, 1)).is_none());
+    assert!(ring.is_some());
+    drop(held);
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    assert!(stage_frame(&gpu.device, &mut ring, software, (1, 1)).is_some());
+}
+
+#[test]
+fn a_full_staging_ring_still_advances_software_pictures_for_direct_upload() {
+    let gpu = koma_render::open_device().expect("test GPU adapter");
+    let mut bench = Bench::with_staging(Some(gpu.device.clone()));
+    bench.attach(1, None);
+    fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);
+    end(&bench.queue);
+    bench.worker.staging = Some(
+        koma_render::Staging::new(&gpu.device, koma_core::PixelFormat::Yuv420p, 320, 240, 1)
+            .unwrap(),
+    );
+    bench.run();
+
+    bench.frames.take(
+        &mut bench.shown,
+        Some(Position {
+            epoch: 1,
+            media: ms(0),
+        }),
+    );
+    assert!(bench.shown.fresh);
+    let held = bench
+        .shown
+        .staged
+        .take()
+        .expect("first software frame staged");
+    bench.frames.take(
+        &mut bench.shown,
+        Some(Position {
+            epoch: 1,
+            media: ms(40),
+        }),
+    );
+    assert!(bench.shown.fresh);
+    assert!(
+        bench.shown.staged.is_none(),
+        "a full staging ring degrades to direct upload"
+    );
+    let frame = bench
+        .shown
+        .frame
+        .as_ref()
+        .expect("software picture present");
+    assert_eq!(source_frame(frame, (1, 1)).check(), Ok(()));
+    drop(held);
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
 }
