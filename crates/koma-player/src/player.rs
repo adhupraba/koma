@@ -16,7 +16,7 @@ use crate::clock::{Clock, LocalClock, SharedClock, SystemClock};
 use crate::core::Input;
 use crate::demux::Opener;
 use crate::engine::{Engine, Events, Message, SharedBackend, Tools};
-use crate::frames::{FrameQueue, Shown};
+use crate::frames::{FrameQueue, ReleaseTicket, Shown};
 use crate::video::TimeSource;
 use crate::worker::{Handle, OwnThreads, Threads, lock, spawn};
 
@@ -129,6 +129,19 @@ impl Player {
             busy: self.shown.busy,
             skipped: self.shown.skipped,
         }
+    }
+
+    /// Keeps the currently shown [`VideoFrame`] alive until the returned [`ReleaseTicket`] completes,
+    /// so GPU work referencing its hardware surface finishes before the surface returns to the decoder pool.
+    /// Returns `None` when no picture is currently shown.
+    pub fn defer_release(&mut self) -> Option<ReleaseTicket> {
+        self.frames.defer_release(&mut self.shown)
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.frames.release_shown(&mut self.shown);
     }
 }
 

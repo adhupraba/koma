@@ -700,3 +700,33 @@ fn a_crash_of_the_engine_is_an_error() {
     player.command(open("mp4", 0, false));
     wait_for(&events, FAILED);
 }
+
+#[test]
+fn player_defers_release_of_the_shown_frame() {
+    let device = FakeDevice::new(48_000, 2);
+    let (tell, events) = mpsc::channel();
+    let mut player = Player::new(opener(), Box::new(device), move |event| {
+        let _ = tell.send(event);
+    })
+    .unwrap();
+    assert!(player.defer_release().is_none());
+
+    player.command(open("mp4", 0, true));
+    wait_for(&events, Paused);
+
+    let picture = player.frame_at(Instant::now());
+    assert!(picture.frame.is_some());
+    assert!(picture.fresh);
+
+    // Deferring release keeps the shown frame alive even if the player is dropped before completion.
+    let frames = Arc::clone(&player.frames);
+    let spare_before = frames.spare_len();
+    let ticket = player.defer_release().expect("shown frame can be deferred");
+    drop(player);
+    ticket.complete();
+    assert_eq!(
+        frames.spare_len(),
+        spare_before + 1,
+        "the deferred shown frame returns to the spare pool"
+    );
+}

@@ -10,6 +10,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
   `busy` that the caller should ask again soon, and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is
   none until the next one arrives; after a seek the old one stays.
+- `Player::defer_release() -> Option<ReleaseTicket>` — keeps the currently shown `VideoFrame` alive in `FrameQueue`'s pre-allocated
+  in-flight ring until `ReleaseTicket::complete()` runs (for example from `wgpu::Queue::on_submitted_work_done`), so hardware surfaces
+  never return to the decoder pool while the GPU is still reading them. Dropping an uncompleted ticket on shutdown releases cleanly too.
 - `Opener` — turns a `VPath` and an `Interrupt` into a `RandomAccess`. It runs on the demux thread and may wait, but its reads should end when the interrupt
   is triggered.
 - `playable(&[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>` — one film from its files, played one after another. Each file plays whole: from its
@@ -77,7 +80,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
   pointers, and one that a panic poisoned still opens.
 - With a hidden window nobody takes pictures. The video thread then drops those that are over with `FrameQueue::trim`, so the sound goes on.
-- A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture, at most 9 in all; a seek lets go of them.
+- A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture: up to 6 waiting,
+  1 shown, 2 on the video thread, and hardware frames held in the in-flight ring until their GPU submission completes; a seek lets go of them.
 - The length a file claims can be wrong, so it only fills the timeline: the last file plays to the end of its data.
 - Chapters are sorted and moved into Playable time. One that starts before the file's first picture starts with it, because many files begin a little after
   zero while their first chapter starts at zero; of several, the last one counts, which is playing there. One at or after the end is left out, and of two at

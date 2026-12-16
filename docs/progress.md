@@ -23,7 +23,7 @@ Finish Phase 1 step 5b (Linux zero-copy hardware decoding) by landing Tasks 7–
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Branch `feat/mutants-900-inplace`: raises the per-shard mutation budget to 900 s ([ADR-0050](adr/0050-mutation-budget-900-s-and-in-place-ci.md)), adds `--in-place` to `cargo xtask ci` and `cargo xtask mutants`, and makes both CI mutation jobs run in place so the shared target cache keeps matching the workspace path.
+Branch `feat/step5b-4a2-frame-retire` (Task 7 split): adds `ReleaseTicket` and `Player::defer_release` so hardware frames stay alive in `FrameQueue`'s pre-allocated in-flight ring until their GPU submission completes, including clean teardown when a ticket is dropped.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
