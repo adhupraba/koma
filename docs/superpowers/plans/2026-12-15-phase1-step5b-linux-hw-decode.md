@@ -477,7 +477,7 @@
   ```
   (`RenderError` gains `NoAdapter`, `DeviceOpen` and `HardwareImport`, carrying no user paths or secrets.)
 
-- [ ] **Step 1: Write failing unit tests in `device_select.rs` and GPU / Linux interop tests in `interop.rs`**
+- [x] **Step 1: Write failing unit tests in `device_select.rs` and GPU / Linux interop tests in `interop.rs`**
   - Pure `device_select.rs` tests (run on every OS):
     - `pick_adapter_index` filters case-insensitively by `adapter_filter` (`WGPU_ADAPTER_NAME`), prefers non-`Cpu` adapters in enumeration order (preserving `DRI_PRIME`), falls back to `DeviceType::Cpu` (`lavapipe` / `WARP`) when only a CPU adapter exists, and returns `None` on an empty/unmatched list.
     - `choose_linux_decode_mode` picks `Vulkan` on NVIDIA (`0x10de`) when decode + compute queues exist, `Vaapi` on AMD (`0x1002`) and Intel (`0x8086`) when DMA-BUF modifier extensions and a DRM render node exist, honours optional override (`vulkan`, `vaapi`, `off`), and returns `None` for `DeviceType::Cpu` or missing capabilities.
@@ -487,21 +487,21 @@
     - `open_device_succeeds_on_host_or_software_adapter`: calls `koma_render::open_device()` (succeeds on `lavapipe` in Linux CI, `WARP` in Windows CI, `Metal` in macOS CI, and real GPUs locally) and renders a `SemiPlanarFrame` on the returned `SharedGpu`.
     - `#[cfg(target_os = "linux")]` `draw_gpu_rejects_mismatched_device_or_invalid_crop_cleanly`: tests error handling without crashing or leaking locks.
 
-- [ ] **Step 2: Run `cargo test -p koma-render` to verify failure**
+- [x] **Step 2: Run `cargo test -p koma-render` to verify failure**
   Run: `cargo test -p koma-render`
   Expected: FAIL (modules `device_select` and `interop` missing).
 
-- [ ] **Step 3: Implement `device_select.rs`, `interop.rs` (`#[allow(unsafe_code)]`), `Cargo.toml` (`[target.'cfg(target_os = "linux")'.dependencies]` `ash`, `libc`) and `Renderer::draw_gpu` / `draw_gpu_timed`**
+- [x] **Step 3: Implement `device_select.rs`, `interop.rs` (`#[allow(unsafe_code)]`), `Cargo.toml` (`[target.'cfg(target_os = "linux")'.dependencies]` `ash`, `libc`) and `Renderer::draw_gpu` / `draw_gpu_timed`**
   - In `interop.rs`:
     - `open_device`: on Linux Vulkan non-CPU adapters, open via `wgpu-hal`'s `open_with_callback` enabling available video-decode, compute, external-memory/semaphore, DRM-modifier and foreign-queue extensions plus `sampler_ycbcr_conversion`, `synchronization2`, `timeline_semaphore`, `host_query_reset`, `video_maintenance1`, `video_maintenance2`, `video_decode_vp9`; query `VkPhysicalDeviceDrmPropertiesEXT` to resolve `/dev/dri/renderD*`; fall back cleanly to standard `adapter.request_device` when `Cpu` (`lavapipe`) or non-Linux.
     - Vulkan Video import in `draw_gpu`: verify `surface.device() == raw_vk_device`, call `surface.with_locked(...)`, cache `wgpu::Texture` wrapped via `texture_from_raw(..., TextureMemory::External)` + `create_texture_from_hal(..., TextureUses::RESOURCE)` (`TextureFormat::NV12` or `TextureFormat::P010`, plane views `Plane0` and `Plane1`), record layout transition barrier to `SHADER_READ_ONLY_OPTIMAL` via `encoder.as_hal_mut`, stage `add_wait_semaphore` (`FRAGMENT_SHADER`) + `add_signal_semaphore` (`wait_value + 1`) on `queue.as_hal`, return `Some(VulkanCommit)` to unlock, then record semi-planar convert + scale + output passes!
     - VA-API DMA-BUF import in `draw_gpu`: on cache miss for `(pool_id, handle)`, create two `VkImage`s (`R8_UNORM`+`R8G8_UNORM` or `R16_UNORM`+`R16G16_UNORM`) with `ImageTiling::DRM_FORMAT_MODIFIER_EXT`, duplicate `BorrowedFd` (`libc::dup`), bind `ImportMemoryFdInfoKHR` + `MemoryDedicatedAllocateInfo` (freed in `texture_from_raw`'s `DropCallback`), wrap in `wgpu::Texture` (`TextureUses::RESOURCE`), cache views + bind group; each frame emit `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire barrier before convert pass and release barrier after convert pass!
 
-- [ ] **Step 4: Run `cargo xtask ci --base origin/main`**
+- [x] **Step 4: Run `cargo xtask ci --base origin/main`**
   Run: `cargo xtask ci --base origin/main`
   Expected: all gates (`fmt`, `clippy`, `exclusions`, `docs`, `deny`, 100% `coverage`, `doctests`, `mutants`) pass `[ok]`.
 
-- [ ] **Step 5: Tick checkboxes for Tasks 5–6 and commit**
+- [x] **Step 5: Tick checkboxes for Tasks 5–6 and commit**
   ```bash
   git add Cargo.lock crates/koma-render/ docs/superpowers/plans/2026-12-15-phase1-step5b-linux-hw-decode.md
   git commit -m "feat(render): add shared GPU setup and Linux zero-copy interop"

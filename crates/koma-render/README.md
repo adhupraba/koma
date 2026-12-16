@@ -8,7 +8,10 @@ Phase 1 draws video in the one layer that Slint shows ([ADR-0025](../../docs/adr
 Every decision the renderer takes is a pure Rust function in `f64`; the GPU passes only apply the values these functions
 give, and the GPU output is tested against them ([ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 Step 5a implements both the pure decision modules (`colour`, `transfer`, `tonemap`, `layout`, `frame`, `uniforms`) and
-the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders).
+the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders). Step 5b adds semi-planar `NV12` /
+`P010` conversion with visible-crop chroma clamping (`convert_semi.wgsl`), shared GPU device setup (`open_device`,
+`device_select`), and Linux zero-copy Vulkan Video and VA-API DMA-BUF import (`interop`,
+[ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)).
 
 ## Public API
 - `colour::resolve(colour, format, width, height) -> Resolved` — decides every part of a `ColourDescription`: what the stream leaves
@@ -33,19 +36,32 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - `layout::letterbox(frame, sample_aspect, target) -> Option<Rect>` — the largest centred rectangle in whole physical pixels
   that keeps the display aspect ratio; returns `None` for an empty target or frame, treats a zero sample-aspect part as 1:1,
   and clamps each dimension to `1..=target`.
-- `frame::{Plane, SourceFrame, RenderError}` and `SourceFrame::check(&self)` — borrowed software picture description and
-  pre-upload validation against `koma_core::PixelFormat`'s plane shapes (`UnsupportedFormat`, `PlaneMismatch { plane }`,
-  `EmptyTarget`, `StagingFull`).
+- `frame::{Plane, SourceFrame, SemiPlanarFrame, GpuFrame, RenderError}` — borrowed planar software picture
+  (`SourceFrame::check`), borrowed semi-planar 4:2:0 (`NV12`/`P010`) picture with explicit coded size and visible crop
+  (`SemiPlanarFrame::check`), and zero-copy hardware picture (`GpuFrame`), with `RenderError` variants
+  `UnsupportedFormat`, `PlaneMismatch { plane }`, `EmptyTarget`, `StagingFull`, `NoAdapter`, `DeviceOpen`, and
+  `HardwareImport`.
+- `interop::{HwDecodeCap, SharedGpu, open_device}` (re-exported at the crate root alongside `pub use wgpu;`) — opens
+  Koma's shared OS-native `wgpu` instance, adapter, device and queue (honouring `WGPU_ADAPTER_NAME` and `DRI_PRIME`,
+  falling back to `DeviceType::Cpu` software adapters such as `lavapipe` or `WARP` when no hardware GPU exists) and
+  probes Linux Vulkan Video (`HwDecodeCap::Vulkan`) or VA-API DRM render-node (`HwDecodeCap::Vaapi`, matching
+  `VkPhysicalDeviceDrmPropertiesEXT`'s `(render_major, render_minor)`, overridable with `KOMA_HW_DECODE=vulkan|vaapi|off`).
 - `renderer::{Renderer, Output, Scaler, Encoding, TIMESTAMP_COUNT}` (re-exported at the crate root):
-  - `Renderer::new(device)` builds the convert, scale, and output pipelines once per device.
+  - `Renderer::new(device)` builds the planar convert, semi-planar convert, scale, and output pipelines once per device.
   - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
     `draw` clears to opaque black.
+  - `Renderer::upload_semi_planar(device, queue, frame)` validates and uploads a semi-planar `NV12`/`P010` frame with
+    explicit coded size and visible `CropRect` (`P010` requires `wgpu::Features::TEXTURE_FORMAT_16BIT_NORM`).
   - `Renderer::upload_staged(device, queue, encoder, slot)` records buffer-to-texture copies from a pre-staged [`Slot`] and
     re-maps it back to its [`Staging`] ring once the caller submits `encoder` and the GPU finishes.
   - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
     Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture.
   - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] pass
     timestamps (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared to black).
+  - `Renderer::draw_gpu(device, queue, frame, target, output) -> Result<wgpu::SubmissionIndex, RenderError>` and
+    `Renderer::draw_gpu_timed(..., query_set)` import (cached by `(pool_id, handle)` with stale-pool eviction),
+    synchronise (timeline semaphores + layout barriers for Vulkan Video; `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire/release
+    barriers for VA-API DMA-BUF), convert, scale, dither and submit a zero-copy hardware `GpuFrame`.
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
 
@@ -68,14 +84,26 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - `SourceFrame::check` rejects unsupported formats first, then zero width or height (as `PlaneMismatch { plane: 0 }`),
   then any plane whose stride is below one row of samples or whose slice ends before `(rows - 1) * stride + row_bytes`
   using checked arithmetic. `RenderError` messages carry no user data ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)).
-- GPU planes (`R8Uint` / `R16Uint`), linear `Rgba16Float` intermediates, and bind groups are pooled and rebuilt only when the
-  source size, source format, sample aspect ratio, target size, or scaler changes. No allocation per frame in steady state.
+- GPU planes (`R8Uint`/`R16Uint`, `R8Unorm`/`Rg8Unorm`, `R16Unorm`/`Rg16Unorm`), linear `Rgba16Float` intermediates
+  (sized to the visible crop `(crop.width, crop.height)`), bind groups, and the hardware surface `ImportCache` (evicting
+  all entries from prior `pool_id`s on pool change) are pooled with zero per-frame heap allocation in steady state.
+- Visible cropping clamps chroma interpolation strictly to `[crop.left >> sx ..= (crop.left + crop.width - 1) >> sx]`
+  and `[crop.top >> sy ..= (crop.top + crop.height - 1) >> sy]` so coded alignment padding (for example rows `1080..1088`
+  on 1080p surfaces) and cropped margins never bleed into visible edges. `P010` `R16Unorm`/`Rg16Unorm` texels scale by
+  `65535.0 / 64.0` to recover exact 10-bit code values `[0, 1023]`.
 - `Staging` allocates its ring buffers once when the stream shape is known (`MAP_WRITE | COPY_SRC`, 256-byte row alignment,
   512-byte inter-plane offset alignment for DX12); `Staging::write` refuses writes with `RenderError::StagingFull` when all
   slots are checked out, and dropping an unsubmitted `Slot` re-maps and returns it to the ring.
-- `#![deny(unsafe_code)]` with no `allow` in step 5a; the hardware interop module of step 5b will be the one exception
-  ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). Depends on `koma-core`, `wgpu = "=30.0.2"` (primary
-  desktop backends + WGSL only) and `thiserror`.
+- `#![deny(unsafe_code)]` at crate root with `#[allow(unsafe_code)]` solely on `interop` for `wgpu-hal`/Vulkan setup
+  and zero-copy import ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md),
+  [ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)); all policy decisions live in pure
+  `device_select.rs`. Depends on `koma-core`, `wgpu = "=30.0.2"` (primary desktop backends + WGSL only), `thiserror`,
+  and `ash` + `libc` on Linux only.
+- In `wgpu 30.0.2`, `CommandEncoder::as_hal_mut` marks an encoder `EncodingApi::Raw` and cannot share an encoder with
+  `begin_render_pass` (`wgpu-core-30.0.2/src/command/mod.rs:1141`, checked 2026-12-16). `draw_gpu` therefore records raw
+  Vulkan acquire/release barriers in dedicated encoders and submits `[acquire_cb, render_cb(, release_cb)]` in one atomic
+  `queue.submit` (inside `VulkanSurface::with_locked` for Vulkan Video so `AVVkFrame`'s timeline semaphore signal is
+  never committed without being submitted).
 
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
@@ -88,14 +116,16 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   on NVIDIA RTX 4060 (well within the 2 ms UI-thread budget).
 
 ## How to test
-- `cargo test -p koma-render`: runs all pure unit tests (`colour`, `transfer`, `tonemap`, `layout`, `frame`, `uniforms`) and
-  the GPU reference tests (`renderer`, `staging`) on the first primary-backend adapter (`Backends::PRIMARY`; fails if none
-  exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
+- `cargo test -p koma-render`: runs all pure unit tests (`colour`, `transfer`, `tonemap`, `layout`, `frame`, `uniforms`,
+  `device_select`) and the GPU reference tests (`renderer`, `staging`, `interop`) on the first primary-backend adapter
+  (`Backends::PRIMARY`; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - GPU tests compare read-back output against the `f64` CPU reference in `testing.rs`: 75 % EBU colour bars across every matrix,
-  range, bit depth and subsampling; chroma siting impulses; odd 1919 × 1079 and 1 × 1 frames; mid-stream resizes and pool reuse;
-  `PixelFormat::Other` and `PlaneMismatch` black clears; 64-step transfer ramps (`Bt1886`, `Srgb`, `Linear`, `Pq` at 100/1000/4000
-  cd/m², `Hlg`); BT.2020 soft-clipped primaries and DCI-P3 white; zone-plate scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom);
-  1920 × 1080 into 2560 × 1600 letterboxing and anamorphic SAR; 10-bit anti-banding ramps; pass timestamps; and `Staging` ring
-  capacity, drop reclaim, and byte-for-byte parity with direct uploads.
+  range, bit depth and subsampling; semi-planar `NV12` and `P010` bars, HDR10 PQ / HLG ramps, siting impulses,
+  `1920 × 1080`-in-`1920 × 1088` toxic magenta padding, and offset crops; chroma siting impulses; odd 1919 × 1079 and 1 × 1
+  frames; mid-stream resizes and pool reuse; `PixelFormat::Other` and `PlaneMismatch` black clears; 64-step transfer ramps
+  (`Bt1886`, `Srgb`, `Linear`, `Pq` at 100/1000/4000 cd/m², `Hlg`); BT.2020 soft-clipped primaries and DCI-P3 white; zone-plate
+  scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom); 1920 × 1080 into 2560 × 1600 letterboxing and anamorphic SAR; 10-bit
+  anti-banding ramps; pass timestamps; `open_device()` rendering and `draw_gpu` validation errors; and `Staging` ring capacity,
+  drop reclaim, and byte-for-byte parity with direct uploads.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
   per-pass GPU timings.

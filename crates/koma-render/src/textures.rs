@@ -95,8 +95,8 @@ impl ConvertedTexture {
                 size.1,
                 wgpu::TextureFormat::Rgba16Float,
                 wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
+                    .union(wgpu::TextureUsages::TEXTURE_BINDING)
+                    .union(wgpu::TextureUsages::COPY_SRC),
             );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             *slot = Some(Self {

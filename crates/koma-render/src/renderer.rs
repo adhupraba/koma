@@ -7,7 +7,9 @@ use koma_core::hw::{CropRect, SemiPlanarFormat};
 use koma_core::{ColourDescription, HdrMetadata, PixelFormat};
 
 use crate::colour::{self, Transfer};
-use crate::frame::{RenderError, SemiPlanarFrame, SourceFrame};
+use crate::device_select;
+use crate::frame::{GpuFrame, RenderError, SemiPlanarFrame, SourceFrame};
+use crate::interop::{self, GpuImportCache};
 use crate::staging::{Slot, return_slot};
 use crate::textures::{
     ActiveFrame, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses, SemiPlanarKey,
@@ -57,9 +59,9 @@ enum ActiveSource {
 pub struct Renderer {
     convert_pipeline: wgpu::RenderPipeline,
     convert_layout: wgpu::BindGroupLayout,
-    convert_semi_pipeline: wgpu::RenderPipeline,
-    convert_semi_layout: wgpu::BindGroupLayout,
-    convert_uniforms: wgpu::Buffer,
+    pub(crate) convert_semi_pipeline: wgpu::RenderPipeline,
+    pub(crate) convert_semi_layout: wgpu::BindGroupLayout,
+    pub(crate) convert_uniforms: wgpu::Buffer,
     scale_pipeline: wgpu::RenderPipeline,
     scale_layout: wgpu::BindGroupLayout,
     output_pipeline: wgpu::RenderPipeline,
@@ -68,8 +70,13 @@ pub struct Renderer {
     active: Option<ActiveSource>,
     planar: Option<PlanarTextures>,
     semi_planar: Option<SemiPlanarTextures>,
-    converted: Option<ConvertedTexture>,
+    pub(crate) converted: Option<ConvertedTexture>,
     target: Option<TargetTextures>,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code) // GPU surface import cache is read only by Linux Vulkan/DMA-BUF interop in step 5b
+    )]
+    pub(crate) gpu_cache: GpuImportCache,
 }
 
 impl Renderer {
@@ -163,6 +170,7 @@ impl Renderer {
             semi_planar: None,
             converted: None,
             target: None,
+            gpu_cache: GpuImportCache::new(),
         }
     }
 
@@ -395,6 +403,70 @@ impl Renderer {
         query_set: &wgpu::QuerySet,
     ) -> Result<bool, RenderError> {
         self.draw_inner(device, encoder, target, output, Some(query_set))
+    }
+
+    /// Imports (cached by `(pool_id, handle)`), synchronises, renders, and submits a zero-copy hardware
+    /// [`GpuFrame`] into `target`.
+    ///
+    /// Returns the [`wgpu::SubmissionIndex`] of the submitted GPU work; the caller must keep the underlying
+    /// decoder frame alive until that submission completes (for example via `queue.on_submitted_work_done`).
+    ///
+    /// # Errors
+    /// - [`RenderError::UnsupportedFormat`] when `target`'s format does not match `output.encoding`.
+    /// - [`RenderError::PlaneMismatch`] when the surface's visible crop does not fit inside its coded dimensions.
+    /// - [`RenderError::HardwareImport`] when the surface cannot be imported or synchronised on `device`.
+    pub fn draw_gpu(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &GpuFrame<'_>,
+        target: &wgpu::Texture,
+        output: Output,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        self.draw_gpu_inner(device, queue, frame, target, output, None)
+    }
+
+    /// Records and submits the same zero-copy hardware rendering passes as [`Renderer::draw_gpu`], writing
+    /// [`TIMESTAMP_COUNT`] GPU timestamps into `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output).
+    ///
+    /// Requires [`wgpu::Features::TIMESTAMP_QUERY`] on `device`.
+    ///
+    /// # Errors
+    /// Same as [`Renderer::draw_gpu`].
+    pub fn draw_gpu_timed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &GpuFrame<'_>,
+        target: &wgpu::Texture,
+        output: Output,
+        query_set: &wgpu::QuerySet,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        self.draw_gpu_inner(device, queue, frame, target, output, Some(query_set))
+    }
+
+    fn draw_gpu_inner(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &GpuFrame<'_>,
+        target: &wgpu::Texture,
+        output: Output,
+        timestamps: Option<&wgpu::QuerySet>,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        self.active = None;
+        let Encoding::Srgb8 = output.encoding;
+        let crop = frame.surface.crop();
+        device_select::validate_gpu_draw_inputs(target.format(), frame.surface.coded_size(), crop)?;
+        let _ = ConvertedTexture::ensure(&mut self.converted, device, (crop.width, crop.height));
+        let bytes = pack_semi_planar_convert_uniforms(
+            frame.surface.format(),
+            crop,
+            frame.colour,
+            &frame.hdr,
+        );
+        queue.write_buffer(&self.convert_uniforms, 0, &bytes);
+        interop::draw_gpu_surface(self, device, queue, frame, target, output, timestamps)
     }
 
     fn draw_inner(
@@ -677,7 +749,7 @@ fn fullscreen_pipeline(
     })
 }
 
-fn pass_timestamps(
+pub(crate) fn pass_timestamps(
     query_set: Option<&wgpu::QuerySet>,
     begin: Option<u32>,
     end: Option<u32>,
@@ -689,7 +761,7 @@ fn pass_timestamps(
     })
 }
 
-fn run_fullscreen_pass(
+pub(crate) fn run_fullscreen_pass(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
     target_view: &wgpu::TextureView,
@@ -1732,33 +1804,38 @@ mod tests {
         queue: &wgpu::Queue,
         output: Output,
     ) {
-        for (semi_fmt, planar_fmt, matrix, full_range) in [
+        for (semi_fmt, planar_fmt, matrix, full_range, transfer) in [
             (
                 SemiPlanarFormat::Nv12,
                 PixelFormat::Yuv420p,
                 Matrix::Bt709,
                 false,
+                ColourTransfer::Linear,
             ),
             (
                 SemiPlanarFormat::Nv12,
                 PixelFormat::Yuv420p,
                 Matrix::Bt709,
                 true,
+                ColourTransfer::Bt709,
             ),
             (
                 SemiPlanarFormat::P010,
                 PixelFormat::Yuv420p10,
                 Matrix::Bt709,
                 false,
+                ColourTransfer::Srgb,
             ),
             (
                 SemiPlanarFormat::P010,
                 PixelFormat::Yuv420p10,
                 Matrix::Bt2020,
                 false,
+                ColourTransfer::Linear,
             ),
         ] {
-            let planar = make_ebu_bars(planar_fmt, matrix, full_range, 0);
+            let mut planar = make_ebu_bars(planar_fmt, matrix, full_range, 0);
+            planar.colour.transfer = transfer;
             let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
                 semi_fmt,
                 &planar,
@@ -1777,7 +1854,7 @@ mod tests {
             assert_image_near(
                 &actual,
                 &expected,
-                &format!("semi EBU {semi_fmt:?} {matrix:?} full={full_range}"),
+                &format!("semi EBU {semi_fmt:?} {matrix:?} {transfer:?} full={full_range}"),
             );
         }
 
@@ -1974,7 +2051,7 @@ mod tests {
         for (p, code) in orange.into_iter().enumerate() {
             tiny_planar.fill_plane(p, code);
         }
-        let tiny_semi = OwnedSemiPlanarFrame::from_planar_with_padding(
+        let mut tiny_semi = OwnedSemiPlanarFrame::from_planar_with_padding(
             SemiPlanarFormat::Nv12,
             &tiny_planar,
             (1, 1),
@@ -1982,6 +2059,9 @@ mod tests {
             [0, 0, 0],
             0,
         );
+        // Single-row frames permit arbitrarily large strides (`usize::MAX`) without overflowing `u32`.
+        tiny_semi.y_stride = usize::MAX;
+        tiny_semi.uv_stride = usize::MAX;
         let tiny_actual =
             render_semi_planar_on(&mut renderer, &tiny_semi.as_semi_planar(), (1, 1), output);
         let tiny_expected = reference(&tiny_planar.as_source(), (1, 1), output);

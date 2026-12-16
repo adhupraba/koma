@@ -86,6 +86,15 @@ pub enum RenderError {
     /// All pre-allocated staging buffers are currently in use.
     #[error("staging ring is full")]
     StagingFull,
+    /// No compatible GPU adapter (hardware or software) was found.
+    #[error("no GPU adapter found")]
+    NoAdapter,
+    /// Opening a logical GPU device on the selected adapter failed.
+    #[error("failed to open GPU device")]
+    DeviceOpen,
+    /// Zero-copy import or synchronisation of a hardware surface failed.
+    #[error("failed to import hardware surface")]
+    HardwareImport,
 }
 
 fn check_plane_bounds(
@@ -361,6 +370,15 @@ mod tests {
             "render target is empty"
         );
         assert_eq!(RenderError::StagingFull.to_string(), "staging ring is full");
+        assert_eq!(RenderError::NoAdapter.to_string(), "no GPU adapter found");
+        assert_eq!(
+            RenderError::DeviceOpen.to_string(),
+            "failed to open GPU device"
+        );
+        assert_eq!(
+            RenderError::HardwareImport.to_string(),
+            "failed to import hardware surface"
+        );
     }
 
     fn make_semi_buffers(
@@ -513,6 +531,42 @@ mod tests {
         uv_overflow.uv_plane.stride = usize::MAX;
         assert_eq!(
             uv_overflow.check(),
+            Err(RenderError::PlaneMismatch { plane: 1 })
+        );
+    }
+
+    #[test]
+    fn semi_planar_check_rejects_short_p010_strides() {
+        // P010 has 2 bytes per component (Y row = 32 bytes, UV row = 32 bytes for 16x16); verify exact boundary.
+        let (p010_y, p010_uv, p010_ys, p010_uvs) =
+            make_semi_buffers(SemiPlanarFormat::P010, 16, 16, 0, 0);
+        let p010 = SemiPlanarFrame {
+            format: SemiPlanarFormat::P010,
+            coded_width: 16,
+            coded_height: 16,
+            crop: CropRect::full(16, 16),
+            y_plane: Plane {
+                data: &p010_y,
+                stride: p010_ys,
+            },
+            uv_plane: Plane {
+                data: &p010_uv,
+                stride: p010_uvs,
+            },
+            sample_aspect: (1, 1),
+            colour: ColourDescription::default(),
+            hdr: HdrMetadata::default(),
+        };
+        let mut p010_short_y = p010;
+        p010_short_y.y_plane.stride = 31;
+        assert_eq!(
+            p010_short_y.check(),
+            Err(RenderError::PlaneMismatch { plane: 0 })
+        );
+        let mut p010_short_uv = p010;
+        p010_short_uv.uv_plane.stride = 31;
+        assert_eq!(
+            p010_short_uv.check(),
             Err(RenderError::PlaneMismatch { plane: 1 })
         );
     }
