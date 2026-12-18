@@ -1,12 +1,64 @@
 //! Pure viewer view-model: key handling, player event tracking, initial window sizing, and display timing.
 #![forbid(unsafe_code)]
 
+use std::ffi::OsString;
 use std::mem::{Discriminant, discriminant};
 use std::time::{Duration, Instant};
 
 use koma_core::{Command, MediaTime, PlayerEvent, PlayerState};
 use koma_render::frame::RenderError;
 use koma_render::layout::{Rect, letterbox};
+
+/// Parsed command-line options for `koma-viewer`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CliArgs {
+    /// Path to the media file to play.
+    pub file: OsString,
+    /// Optional measurement duration in seconds (`--measure <seconds>`).
+    pub measure_secs: Option<u64>,
+    /// Whether hardware decoding is disabled via `--no-hw`.
+    pub no_hw: bool,
+}
+
+/// Errors from parsing `koma-viewer` command-line arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliError {
+    /// No file path was given.
+    MissingFile,
+    /// `--measure` lacked a valid unsigned integer argument.
+    InvalidMeasure,
+    /// An unrecognised flag was passed.
+    UnknownOption,
+}
+
+/// Parses `koma-viewer` CLI arguments (excluding argv\[0\]).
+///
+/// # Errors
+/// Returns [`CliError::MissingFile`] when no file argument is present, [`CliError::InvalidMeasure`]
+/// when `--measure` lacks a valid `u64`, or [`CliError::UnknownOption`] on unrecognised flags.
+pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, CliError> {
+    let file = args.next().ok_or(CliError::MissingFile)?;
+    let mut measure_secs = None;
+    let mut no_hw = false;
+    while let Some(arg) = args.next() {
+        if arg == "--measure" {
+            let secs = args
+                .next()
+                .and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok()))
+                .ok_or(CliError::InvalidMeasure)?;
+            measure_secs = Some(secs);
+        } else if arg == "--no-hw" {
+            no_hw = true;
+        } else {
+            return Err(CliError::UnknownOption);
+        }
+    }
+    Ok(CliArgs {
+        file,
+        measure_secs,
+        no_hw,
+    })
+}
 
 /// Seek step per Left/Right press or repeat (10 seconds).
 const SEEK_STEP_NANOS: i64 = 10_000_000_000;
@@ -246,6 +298,12 @@ impl Viewer {
             .unwrap_or(DEFAULT_REFRESH_MHZ);
         now + Duration::from_nanos(1_000_000_000_000_u64 / u64::from(mhz))
     }
+}
+
+/// Whether the video texture must be drawn: a new picture, a new texture, or no successful draw yet.
+#[must_use]
+pub fn needs_draw(fresh: bool, new_texture: bool, has_drawn: bool) -> bool {
+    fresh || new_texture || !has_drawn
 }
 
 fn is_active_state(state: PlayerState) -> bool {
@@ -668,5 +726,56 @@ mod tests {
         assert!((tail_percentile(&mut samples, 2, 0.75) - 4.0).abs() < f64::EPSILON);
         assert!((tail_percentile(&mut samples, 2, 1.0) - 5.0).abs() < f64::EPSILON);
         assert!((tail_percentile(&mut samples, 2, 1.5) - 5.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn parse_args_handles_file_measure_no_hw_and_errors() {
+        let parse = |raw: &[&str]| parse_args(raw.iter().map(OsString::from));
+
+        assert_eq!(parse(&[]), Err(CliError::MissingFile));
+        assert_eq!(
+            parse(&["clip.mkv"]),
+            Ok(CliArgs {
+                file: OsString::from("clip.mkv"),
+                measure_secs: None,
+                no_hw: false,
+            })
+        );
+        assert_eq!(
+            parse(&["clip.mkv", "--no-hw", "--measure", "8"]),
+            Ok(CliArgs {
+                file: OsString::from("clip.mkv"),
+                measure_secs: Some(8),
+                no_hw: true,
+            })
+        );
+        assert_eq!(
+            parse(&["clip.mkv", "--measure", "12", "--no-hw"]),
+            Ok(CliArgs {
+                file: OsString::from("clip.mkv"),
+                measure_secs: Some(12),
+                no_hw: true,
+            })
+        );
+        assert_eq!(
+            parse(&["clip.mkv", "--measure"]),
+            Err(CliError::InvalidMeasure)
+        );
+        assert_eq!(
+            parse(&["clip.mkv", "--measure", "nope"]),
+            Err(CliError::InvalidMeasure)
+        );
+        assert_eq!(
+            parse(&["clip.mkv", "--bogus"]),
+            Err(CliError::UnknownOption)
+        );
+    }
+
+    #[test]
+    fn the_video_texture_is_drawn_for_a_new_picture_texture_or_failed_draw() {
+        assert!(!needs_draw(false, false, true));
+        assert!(needs_draw(true, false, true));
+        assert!(needs_draw(false, true, true));
+        assert!(needs_draw(false, false, false));
     }
 }

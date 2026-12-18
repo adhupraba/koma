@@ -101,9 +101,10 @@ pub struct VulkanQueueFamily {
     pub index: u32,
     /// Number of queues enabled in this family.
     pub count: u32,
-    /// `VkQueueFlags` bitmask for this queue family.
+    /// `VkQueueFlags` bitmask for this queue family as exposed to FFmpeg (zero for a sharing-only graphics entry).
     pub flags: u32,
-    /// `VkVideoCodecOperationFlagsKHR` bitmask supported by this queue family.
+    /// `VkVideoCodecOperationFlagsKHR` bitmask supported by this queue family as exposed to FFmpeg (zero for a
+    /// sharing-only graphics entry).
     pub video_ops: u32,
 }
 
@@ -122,7 +123,8 @@ pub struct VulkanDeviceParts {
     pub instance_extensions: Vec<&'static CStr>,
     /// Enabled Vulkan device extension names.
     pub device_extensions: Vec<&'static CStr>,
-    /// Queue families enabled on the device.
+    /// Ordered queue families enabled on the device and exposed to FFmpeg; a trailing sharing-only graphics entry
+    /// may have its `flags` and `video_ops` zeroed.
     pub queues: Vec<VulkanQueueFamily>,
     /// Whether `VK_KHR_video_maintenance1` is enabled on the device.
     pub has_video_maintenance1: bool,

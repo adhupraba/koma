@@ -1,4 +1,4 @@
-//! Development video viewer (`koma-viewer <file> [--measure <secs>]`, ADR-0046).
+//! Development video viewer (`koma-viewer <file> [--measure <secs>] [--no-hw]`, ADR-0046).
 // Slint's generated `ItemTreeVTable_static!` macro emits `#[allow(unsafe_code)]`, which
 // conflicts with crate-level `#![forbid(unsafe_code)]`; every Koma module enforces `forbid`.
 #![deny(unsafe_code)]
@@ -16,8 +16,10 @@ use anyhow::{Context, Result, anyhow};
 use koma_audio::CpalBackend;
 use koma_core::{Command, Interrupt, MediaTime, Playable, SourceId, VPath};
 use koma_ffmpeg::{Demuxer, StreamKind};
-use koma_player::{Opener, Player, playable};
+use koma_player::{Opener, Player, VideoConfig, playable};
 use koma_sources::LocalSource;
+
+use crate::viewer::{CliError, parse_args};
 
 struct FilmInfo {
     title: String,
@@ -84,37 +86,44 @@ fn run() -> Result<ExitCode> {
         .without_time()
         .init();
 
-    let mut args = std::env::args_os().skip(1);
-    let Some(path_arg) = args.next() else {
-        tracing::error!("usage: koma-viewer <file> [--measure <seconds>]");
-        return Ok(ExitCode::from(2));
-    };
-    let mut measure_secs = None;
-    while let Some(arg) = args.next() {
-        if arg == "--measure" {
-            let secs_arg = args
-                .next()
-                .ok_or_else(|| anyhow!("--measure requires seconds"))?;
-            let secs: u64 = secs_arg
-                .to_str()
-                .ok_or_else(|| anyhow!("--measure value must be UTF-8"))?
-                .parse()
-                .context("parse --measure seconds")?;
-            measure_secs = Some(secs);
-        } else {
-            return Err(anyhow!("unknown option"));
+    let cli = match parse_args(std::env::args_os().skip(1)) {
+        Ok(cli) => cli,
+        Err(CliError::MissingFile) => {
+            tracing::error!("usage: koma-viewer <file> [--measure <seconds>] [--no-hw]");
+            return Ok(ExitCode::from(2));
         }
-    }
+        Err(CliError::InvalidMeasure) => {
+            return Err(anyhow!("--measure requires an integer number of seconds"));
+        }
+        Err(CliError::UnknownOption) => return Err(anyhow!("unknown option")),
+    };
 
     koma_ffmpeg::init().context("initialise FFmpeg")?;
-    let film = open_film(Path::new(&path_arg))?;
-    let gpu = gpu::init()?;
-    tracing::info!(adapter = %gpu.adapter_label, "opened GPU device");
+    let film = open_film(Path::new(&cli.file))?;
+    let mut gpu = gpu::init(cli.no_hw)?;
+    // Keep the wgpu instance/device/queue alive until AFTER `window::run` and `Player` drop, so
+    // FFmpeg's Vulkan Video context (`HardwareDevice` + `VideoFrame`s) and `VideoWorker`'s staging
+    // buffers finish tearing down before `vkDestroyDevice`.
+    let gpu_keepalive = (gpu.instance.clone(), gpu.device.clone(), gpu.queue.clone());
+    tracing::info!(
+        adapter = %gpu.adapter_label,
+        hw_decode = gpu.hw_decode_label,
+        "opened GPU device"
+    );
 
+    let video_config = VideoConfig {
+        hardware: gpu.hardware.take(),
+        staging_device: Some(gpu.device.clone()),
+    };
     let (tx, rx) = mpsc::channel();
-    let player = Player::new(film.opener, Box::new(CpalBackend::default()), move |ev| {
-        let _ = tx.send(ev);
-    })
+    let player = Player::with_video(
+        film.opener,
+        Box::new(CpalBackend::default()),
+        video_config,
+        move |ev| {
+            let _ = tx.send(ev);
+        },
+    )
     .context("start Player")?;
     player.command(Command::Open {
         playable: film.playable,
@@ -122,7 +131,7 @@ fn run() -> Result<ExitCode> {
         paused: false,
     });
 
-    window::run(
+    let result = window::run(
         gpu,
         player,
         rx,
@@ -131,9 +140,12 @@ fn run() -> Result<ExitCode> {
             film_size: film.film_size,
             sample_aspect: film.sample_aspect,
             duration: film.duration,
-            measure_secs,
+            measure_secs: cli.measure_secs,
         },
-    )?;
+    );
+    let _ = gpu_keepalive.1.poll(wgpu::PollType::wait_indefinitely());
+    drop(gpu_keepalive);
+    result?;
     Ok(ExitCode::SUCCESS)
 }
 

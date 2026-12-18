@@ -22,6 +22,8 @@ pub(crate) const VENDOR_NVIDIA: u32 = 0x10de;
 pub(crate) const VK_QUEUE_GRAPHICS_BIT: u32 = 0x0000_0001;
 /// `VkQueueFlags` bit for compute queues (`VK_QUEUE_COMPUTE_BIT`).
 pub(crate) const VK_QUEUE_COMPUTE_BIT: u32 = 0x0000_0002;
+/// `VkQueueFlags` bit for transfer queues (`VK_QUEUE_TRANSFER_BIT`).
+pub(crate) const VK_QUEUE_TRANSFER_BIT: u32 = 0x0000_0004;
 /// `VkQueueFlags` bit for video-decode queues (`VK_QUEUE_VIDEO_DECODE_BIT_KHR`).
 pub(crate) const VK_QUEUE_VIDEO_DECODE_BIT: u32 = 0x0000_0020;
 
@@ -48,7 +50,7 @@ pub(crate) struct LinuxDecodeProbes {
     pub(crate) vendor: u32,
     pub(crate) is_cpu: bool,
     pub(crate) has_vulkan_decode_queue: bool,
-    pub(crate) has_compute_queue: bool,
+    pub(crate) has_separate_compute_queue: bool,
     pub(crate) has_dmabuf_import: bool,
     pub(crate) has_render_node: bool,
 }
@@ -208,7 +210,7 @@ pub(crate) const fn choose_linux_decode_mode(
     if probes.is_cpu {
         return LinuxDecodeChoice::None;
     }
-    let can_vulkan = probes.has_vulkan_decode_queue && probes.has_compute_queue;
+    let can_vulkan = probes.has_vulkan_decode_queue && probes.has_separate_compute_queue;
     let can_vaapi = probes.has_dmabuf_import && probes.has_render_node;
     match override_mode {
         LinuxDecodeOverride::Off => LinuxDecodeChoice::None,
@@ -255,46 +257,49 @@ pub(crate) fn match_render_node(
         .map(|entry| entry.path.clone())
 }
 
-/// Builds the deduplicated list of Vulkan queue families to request on `vkCreateDevice` and pass to FFmpeg:
-/// the graphics family (`graphics_family`), plus an optional dedicated compute family and video-decode family.
+/// Builds the deduplicated, ordered list of Vulkan queue families to request on `vkCreateDevice` and pass to
+/// FFmpeg.
+///
+/// `wgpu-hal` always creates its queue from `graphics_family`, and FFmpeg picks its compute, transfer and
+/// video-decode queues by taking the first entry of this list that matches. FFmpeg must therefore never submit
+/// to `graphics_family`: a non-graphics compute family (transfer capability synthesized when Vulkan omits the
+/// optional bit; preferred without graphics) comes first, a non-graphics video-decode family follows, and
+/// `graphics_family` is appended last as a sharing-only entry with `flags` and `video_ops` cleared so FFmpeg's
+/// frames context can share images concurrently with the wgpu queue without selecting it for submission.
 #[must_use]
 pub(crate) fn select_vulkan_queues(
     graphics_family: u32,
     families: &[QueueFamilyCandidate],
 ) -> Vec<VulkanQueueFamily> {
     let mut selected = Vec::with_capacity(3);
-    if let Some(gfx) = families
-        .iter()
-        .find(|f| f.index == graphics_family && f.count > 0)
-    {
-        selected.push(VulkanQueueFamily {
-            index: gfx.index,
-            count: 1,
-            flags: gfx.flags,
-            video_ops: gfx.video_ops,
-        });
-    }
-    // Prefer a dedicated compute queue family (compute without graphics) so FFmpeg avoids graphics contention.
-    let eligible_compute = |f: &&QueueFamilyCandidate| {
-        f.index != graphics_family && f.count > 0 && (f.flags & VK_QUEUE_COMPUTE_BIT) != 0
+    let is_compute = |family: &&QueueFamilyCandidate| {
+        family.count > 0 && (family.flags & VK_QUEUE_COMPUTE_BIT) != 0
     };
+    // Prefer a compute family without graphics, then any other separate compute family.
     let compute = families
         .iter()
-        .filter(eligible_compute)
-        .find(|f| (f.flags & VK_QUEUE_GRAPHICS_BIT) == 0)
-        .or_else(|| families.iter().find(eligible_compute));
+        .filter(|family| family.index != graphics_family)
+        .filter(is_compute)
+        .find(|family| (family.flags & VK_QUEUE_GRAPHICS_BIT) == 0)
+        .or_else(|| {
+            families
+                .iter()
+                .filter(|family| family.index != graphics_family)
+                .find(is_compute)
+        });
     if let Some(comp) = compute {
         selected.push(VulkanQueueFamily {
             index: comp.index,
             count: 1,
-            flags: comp.flags,
+            // Vulkan reporting of transfer capability on compute queues is optional; FFmpeg's first-match
+            // transfer lookup needs the bit to avoid checking the graphics family.
+            flags: comp.flags | VK_QUEUE_TRANSFER_BIT,
             video_ops: comp.video_ops,
         });
     }
-    if let Some(decode) = families
-        .iter()
-        .find(|f| f.count > 0 && (f.flags & VK_QUEUE_VIDEO_DECODE_BIT) != 0)
-        && !selected.iter().any(|q| q.index == decode.index)
+    if let Some(decode) = families.iter().find(|f| {
+        f.count > 0 && f.index != graphics_family && (f.flags & VK_QUEUE_VIDEO_DECODE_BIT) != 0
+    }) && !selected.iter().any(|q| q.index == decode.index)
     {
         selected.push(VulkanQueueFamily {
             index: decode.index,
@@ -303,7 +308,51 @@ pub(crate) fn select_vulkan_queues(
             video_ops: decode.video_ops,
         });
     }
+    // Keep the wgpu family for shared-image compatibility, with no submission capability that FFmpeg can match.
+    if let Some(gfx) = families
+        .iter()
+        .find(|f| f.index == graphics_family && f.count > 0)
+    {
+        selected.push(VulkanQueueFamily {
+            index: gfx.index,
+            count: 1,
+            flags: 0,
+            video_ops: 0,
+        });
+    }
     selected
+}
+
+/// The queue family `wgpu-hal` 30 always creates its queue from (`family_index = 0` in its `adapter.rs`).
+pub(crate) const WGPU_QUEUE_FAMILY: u32 = 0;
+
+/// Whether `selected` gives FFmpeg a video-decode family and a compute family other than `graphics_family`,
+/// as `(decode, compute)`. FFmpeg and wgpu submit without a common lock, so they must not share a family.
+#[must_use]
+pub(crate) fn separate_queue_support(
+    graphics_family: u32,
+    selected: &[VulkanQueueFamily],
+) -> (bool, bool) {
+    let separate = |bit: u32| {
+        selected
+            .iter()
+            .any(|q| q.index != graphics_family && (q.flags & bit) != 0)
+    };
+    (
+        separate(VK_QUEUE_VIDEO_DECODE_BIT),
+        separate(VK_QUEUE_COMPUTE_BIT),
+    )
+}
+
+/// The queue families of `selected` to create beside wgpu's own `graphics_family`.
+pub(crate) fn extra_queue_families(
+    graphics_family: u32,
+    selected: &[VulkanQueueFamily],
+) -> impl Iterator<Item = u32> + '_ {
+    selected
+        .iter()
+        .map(|q| q.index)
+        .filter(move |&index| index != graphics_family)
 }
 
 /// Returns the subset of `wanted` Vulkan extensions that are advertised in `available` and not already in `existing`.
@@ -480,7 +529,7 @@ mod tests {
             vendor: VENDOR_NVIDIA,
             is_cpu: false,
             has_vulkan_decode_queue: true,
-            has_compute_queue: true,
+            has_separate_compute_queue: true,
             has_dmabuf_import: true,
             has_render_node: true,
         };
@@ -500,7 +549,7 @@ mod tests {
         assert_eq!(
             choose_linux_decode_mode(
                 LinuxDecodeProbes {
-                    has_compute_queue: false,
+                    has_separate_compute_queue: false,
                     ..nvidia
                 },
                 LinuxDecodeOverride::Auto
@@ -628,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn select_vulkan_queues_picks_graphics_dedicated_compute_and_decode_without_duplicates() {
+    fn select_vulkan_queues_orders_dedicated_compute_decode_then_graphics_without_duplicates() {
         let families = [
             QueueFamilyCandidate {
                 index: 0,
@@ -660,7 +709,7 @@ mod tests {
             QueueFamilyCandidate {
                 index: 4,
                 count: 8,
-                flags: VK_QUEUE_COMPUTE_BIT,
+                flags: VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT,
                 video_ops: 0,
             },
             // Zero-count video decode family must be skipped in favour of the live one.
@@ -682,15 +731,9 @@ mod tests {
             picked,
             vec![
                 VulkanQueueFamily {
-                    index: 0,
-                    count: 1,
-                    flags: VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT,
-                    video_ops: 0,
-                },
-                VulkanQueueFamily {
                     index: 4,
                     count: 1,
-                    flags: VK_QUEUE_COMPUTE_BIT,
+                    flags: VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT,
                     video_ops: 0,
                 },
                 VulkanQueueFamily {
@@ -699,15 +742,18 @@ mod tests {
                     flags: VK_QUEUE_VIDEO_DECODE_BIT,
                     video_ops: 0x0f,
                 },
+                VulkanQueueFamily {
+                    index: 0,
+                    count: 1,
+                    flags: 0,
+                    video_ops: 0,
+                },
             ]
         );
-
-        // Fallback to non-dedicated compute family skips zero-count, zero-flag, and non-compute families,
-        // and avoids duplicating decode if decode shares the graphics family.
     }
 
     #[test]
-    fn select_vulkan_queues_falls_back_to_shared_compute_and_skips_empty() {
+    fn select_vulkan_queues_falls_back_to_a_separate_compute_family_and_skips_empty() {
         let shared = [
             QueueFamilyCandidate {
                 index: 0,
@@ -736,10 +782,15 @@ mod tests {
         ];
         let picked_shared = select_vulkan_queues(0, &shared);
         assert_eq!(picked_shared.len(), 2);
-        assert_eq!(picked_shared[0].index, 0);
-        assert_eq!(picked_shared[1].index, 3);
+        assert_eq!(picked_shared[0].index, 3);
+        assert_eq!(
+            picked_shared[0].flags,
+            VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT
+        );
+        assert_eq!(picked_shared[1].index, 0);
+        assert_eq!((picked_shared[1].flags, picked_shared[1].video_ops), (0, 0));
 
-        // When only graphics_family has COMPUTE, fallback must not select graphics_family a second time.
+        // When only graphics_family has COMPUTE, it is kept as a sharing-only entry with no submission flags.
         let gfx_only = [
             QueueFamilyCandidate {
                 index: 0,
@@ -757,6 +808,10 @@ mod tests {
         let picked_gfx_only = select_vulkan_queues(0, &gfx_only);
         assert_eq!(picked_gfx_only.len(), 1);
         assert_eq!(picked_gfx_only[0].index, 0);
+        assert_eq!(
+            (picked_gfx_only[0].flags, picked_gfx_only[0].video_ops),
+            (0, 0)
+        );
 
         // Zero-count graphics family yields empty when no other families qualify.
         let empty = [QueueFamilyCandidate {
@@ -766,6 +821,123 @@ mod tests {
             video_ops: 0,
         }];
         assert!(select_vulkan_queues(0, &empty).is_empty());
+    }
+
+    #[test]
+    fn select_vulkan_queues_keeps_a_compute_decode_family_once() {
+        let families = [
+            QueueFamilyCandidate {
+                index: 0,
+                count: 1,
+                flags: VK_QUEUE_GRAPHICS_BIT,
+                video_ops: 0,
+            },
+            QueueFamilyCandidate {
+                index: 1,
+                count: 1,
+                flags: VK_QUEUE_COMPUTE_BIT | VK_QUEUE_VIDEO_DECODE_BIT,
+                video_ops: 0x0f,
+            },
+        ];
+        let picked = select_vulkan_queues(0, &families);
+        assert_eq!(
+            picked,
+            vec![
+                VulkanQueueFamily {
+                    index: 1,
+                    count: 1,
+                    flags: VK_QUEUE_COMPUTE_BIT | VK_QUEUE_VIDEO_DECODE_BIT | VK_QUEUE_TRANSFER_BIT,
+                    video_ops: 0x0f,
+                },
+                VulkanQueueFamily {
+                    index: 0,
+                    count: 1,
+                    flags: 0,
+                    video_ops: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn select_vulkan_queues_never_selects_wgpu_family_for_decode_or_submission() {
+        let families = [
+            QueueFamilyCandidate {
+                index: 0,
+                count: 1,
+                flags: VK_QUEUE_GRAPHICS_BIT
+                    | VK_QUEUE_COMPUTE_BIT
+                    | VK_QUEUE_TRANSFER_BIT
+                    | VK_QUEUE_VIDEO_DECODE_BIT,
+                video_ops: 0x0f,
+            },
+            QueueFamilyCandidate {
+                index: 3,
+                count: 1,
+                flags: VK_QUEUE_VIDEO_DECODE_BIT,
+                video_ops: 0x0f,
+            },
+        ];
+        let picked = select_vulkan_queues(0, &families);
+        assert_eq!(
+            picked,
+            vec![
+                VulkanQueueFamily {
+                    index: 3,
+                    count: 1,
+                    flags: VK_QUEUE_VIDEO_DECODE_BIT,
+                    video_ops: 0x0f,
+                },
+                VulkanQueueFamily {
+                    index: 0,
+                    count: 1,
+                    flags: 0,
+                    video_ops: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn select_vulkan_queues_does_not_offer_decode_on_the_wgpu_family() {
+        let families = [
+            QueueFamilyCandidate {
+                index: 0,
+                count: 1,
+                flags: VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_VIDEO_DECODE_BIT,
+                video_ops: 0x0f,
+            },
+            QueueFamilyCandidate {
+                index: 2,
+                count: 1,
+                flags: VK_QUEUE_COMPUTE_BIT,
+                video_ops: 0,
+            },
+        ];
+        let picked = select_vulkan_queues(0, &families);
+        assert_eq!(
+            picked,
+            vec![
+                VulkanQueueFamily {
+                    index: 2,
+                    count: 1,
+                    flags: VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT,
+                    video_ops: 0,
+                },
+                VulkanQueueFamily {
+                    index: 0,
+                    count: 1,
+                    flags: 0,
+                    video_ops: 0,
+                },
+            ]
+        );
+        assert!(
+            picked
+                .iter()
+                .all(|q| (q.flags & VK_QUEUE_VIDEO_DECODE_BIT) == 0),
+            "decode on the wgpu family must not be offered to FFmpeg"
+        );
     }
 
     #[test]
@@ -902,5 +1074,56 @@ mod tests {
             true,
             SemiPlanarFormat::P010
         ));
+    }
+
+    #[test]
+    fn separate_queue_support_ignores_the_wgpu_family() {
+        let family = |index, flags| VulkanQueueFamily {
+            index,
+            count: 1,
+            flags,
+            video_ops: 0,
+        };
+        let all = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_VIDEO_DECODE_BIT;
+        // Only wgpu's family can decode and compute: nothing is separate.
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[family(WGPU_QUEUE_FAMILY, all)]),
+            (false, false)
+        );
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[family(2, VK_QUEUE_VIDEO_DECODE_BIT)]),
+            (true, false)
+        );
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[family(1, VK_QUEUE_COMPUTE_BIT)]),
+            (false, true)
+        );
+        assert_eq!(
+            separate_queue_support(3, &[family(3, all), family(0, all)]),
+            (true, true)
+        );
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[]),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn extra_queue_families_leave_out_the_wgpu_family() {
+        let family = |index| VulkanQueueFamily {
+            index,
+            count: 1,
+            flags: 0,
+            video_ops: 0,
+        };
+        let selected = [family(1), family(2), family(WGPU_QUEUE_FAMILY)];
+        assert_eq!(
+            extra_queue_families(WGPU_QUEUE_FAMILY, &selected).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(
+            extra_queue_families(2, &selected).collect::<Vec<_>>(),
+            [1, 0]
+        );
     }
 }

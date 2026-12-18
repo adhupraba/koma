@@ -2,7 +2,7 @@
 
 use std::mem;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use koma_audio::device::{DeviceInfo, Ended, StreamPlan};
@@ -59,6 +59,49 @@ impl Thread {
     }
 }
 
+/// Tracks active video worker threads so `Player::drop` waits for GPU resources (`Staging` buffers,
+/// `wgpu::Device`, hardware decoders) to finish dropping without blocking on a hung demux source.
+#[derive(Clone, Default)]
+pub(crate) struct VideoExit(Arc<(Mutex<usize>, Condvar)>);
+
+impl VideoExit {
+    pub(crate) fn enter(&self) {
+        *lock(&self.0.0) += 1;
+    }
+
+    pub(crate) fn leave(&self) {
+        let mut count = lock(&self.0.0);
+        *count = count.saturating_sub(1);
+        self.0.1.notify_all();
+    }
+
+    pub(crate) fn wait(&self, timeout: Duration) {
+        let guard = lock(&self.0.0);
+        let _ = self
+            .0
+            .1
+            .wait_timeout_while(guard, timeout, |count| *count > 0);
+    }
+}
+
+/// Tracks a video worker thread's lifetime; other worker kinds track nothing.
+fn track_video_thread(thread: Thread, video_exit: &VideoExit) -> Option<VideoExit> {
+    if matches!(thread, Thread::Video) {
+        let exit = video_exit.clone();
+        exit.enter();
+        Some(exit)
+    } else {
+        None
+    }
+}
+
+/// Releases a tracked video worker thread, if this worker was one.
+fn finish_video_thread(video_exit: Option<&VideoExit>) {
+    if let Some(exit) = video_exit {
+        exit.leave();
+    }
+}
+
 /// What the engine works with.
 pub(crate) struct Tools {
     pub(crate) threads: Arc<dyn Threads>,
@@ -74,6 +117,8 @@ pub(crate) struct Tools {
     pub(crate) on_event: Events,
     /// Each thread holds one until it has ended.
     pub(crate) alive: Sender<()>,
+    /// Counts running video worker threads for safe GPU teardown.
+    pub(crate) video_exit: VideoExit,
 }
 
 /// Takes the events. The player shares it with the engine, to tell the engine's own crash.
@@ -288,7 +333,9 @@ impl Engine {
         build: impl FnOnce(Address<W::Command>) -> W + Send + 'static,
     ) -> Option<Handle<W::Command>> {
         let (address, alive) = (self.address.clone(), self.tools.alive.clone());
+        let video_exit = track_video_thread(thread, &self.tools.video_exit);
         let gone = move |crashed| {
+            finish_video_thread(video_exit.as_ref());
             // The thread keeps it until here.
             let _alive = &alive;
             if crashed {
@@ -342,4 +389,24 @@ fn send<C>(thread: Option<&Handle<C>>, command: C) {
 
 fn wake<C>(thread: Option<&Handle<C>>) -> Wake {
     thread.map(Handle::wake).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_video_threads_are_tracked() {
+        let exit = VideoExit::default();
+        assert!(track_video_thread(Thread::Demux(1), &exit).is_none());
+        assert!(track_video_thread(Thread::Audio, &exit).is_none());
+        assert_eq!(*lock(&exit.0.0), 0);
+
+        let tracked = track_video_thread(Thread::Video, &exit).expect("video thread is tracked");
+        assert_eq!(*lock(&exit.0.0), 1);
+        finish_video_thread(None);
+        assert_eq!(*lock(&exit.0.0), 1);
+        finish_video_thread(Some(&tracked));
+        assert_eq!(*lock(&exit.0.0), 0);
+    }
 }

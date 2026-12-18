@@ -7,19 +7,20 @@ answers a minimal set of keys. No package format builds it, and step 11 removes 
 ## Usage
 ```
 eval "$(cargo xtask ffmpeg env)"
-cargo run --release -p koma-viewer -- <file> [--measure <seconds>]
+cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw]
 ```
 - Without a file argument, exits with code `2`.
 - `Space` toggles play/pause; `Left` and `Right` scrub by ±10 s while held and send an exact seek on release; `Escape`
   or closing the window stops playback and exits.
 - `--measure <seconds>` records UI-thread wall time and per-pass GPU timestamps (when supported by the adapter) for the
   given duration and logs p50/p99 summaries via `tracing`.
+- `--no-hw` disables hardware video decoding so staged software playback can be exercised and measured directly.
 
 ## Structure
-- `src/viewer.rs` — pure view-model (`Viewer`, `Key`, `Action`, `warmup_skip`, `tail_percentile`): key-to-command logic,
-  seek target accumulation and clamping, initial window sizing (80 % of work area at display aspect ratio), monitor
-  refresh timing, redraw decision, render-error deduplication, and measurement percentile maths. Unit-tested with 100 %
-  coverage and mutation testing.
+- `src/viewer.rs` — pure view-model (`Viewer`, `CliArgs`, `CliError`, `parse_args`, `Key`, `Action`, `warmup_skip`,
+  `tail_percentile`): CLI flag parsing, key-to-command logic, seek target accumulation and clamping, initial window
+  sizing (80 % of work area at display aspect ratio), monitor refresh timing, redraw decision, render-error
+  deduplication, and measurement percentile maths. Unit-tested with 100 % coverage and mutation testing.
 - `src/ui.rs`, `src/gpu.rs`, `src/window.rs`, `src/main.rs`, `build.rs` — generated Slint bindings and humble wiring
   files listed in [coverage-exclusions.md](../../docs/testing/coverage-exclusions.md).
 - `ui/viewer.slint` — bare `Window` with one full-bleed `Image` and `FocusScope`; holds no colour, length or duration
@@ -30,8 +31,13 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>]
   Koma-authored module (`viewer`, `gpu`, `window`, `build.rs`), with `#[allow(unsafe_code)]` isolated to `src/ui.rs`
   (`slint::include_modules!()`) because Slint 1.19.1's `ItemTreeVTable_static!` macro emits `#[allow(unsafe_code)]`
   (checked 2026-12-14; [ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)).
-- `gpu.rs` selects the OS-native wgpu backend compiled into `i-slint-renderer-skia` (`DX12` on Windows, `METAL` on
-  macOS, `VULKAN` on Linux/Unix).
+- `gpu.rs` opens the shared OS-native adapter, wgpu device and Linux hardware decode context (VA-API on AMD/Intel,
+  Vulkan Video on NVIDIA, or software fallback) through `koma_render::open_device()`.
+- Hardware frames draw zero-copy via `Renderer::draw_gpu` / `draw_gpu_timed` with `Player::defer_release()` wired to
+  `wgpu::Queue::on_submitted_work_done`; software frames upload from `Picture.staged` via `Renderer::upload_staged`
+  (falling back to `Renderer::upload` only when the staging ring was momentarily full).
+- Closing the window (or finishing `--measure`) quits the Slint event loop, stops and drops `Player` before dropping the window, and polls the shared
+  device so FFmpeg hardware frames and staging buffers finish tearing down while the Vulkan device is still alive.
 - Uses `anyhow` as the temporary binary stand-in for `koma-app` until step 11 removes `koma-viewer` ([ADR-0046](../../docs/adr/0046-development-viewer-crate.md)).
 - Logs never contain file paths or user data beyond the window title ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)).
 - Video textures (`Rgba8Unorm`) are recreated only when the window's physical size changes and imported into Slint once

@@ -16,7 +16,7 @@ use koma_render::{Slot, wgpu};
 use crate::clock::{Clock, LocalClock, SharedClock, SystemClock};
 use crate::core::Input;
 use crate::demux::Opener;
-use crate::engine::{Engine, Events, Message, SharedBackend, Tools};
+use crate::engine::{Engine, Events, Message, SharedBackend, Tools, VideoExit};
 use crate::frames::{FrameQueue, ReleaseTicket, Shown};
 use crate::video::TimeSource;
 use crate::worker::{Handle, OwnThreads, Threads, lock, spawn};
@@ -24,7 +24,12 @@ use crate::worker::{Handle, OwnThreads, Threads, lock, spawn};
 /// How long closing waits for the threads. One that hangs in a call of the system is left to the end of the process (ADR-0031).
 const CLOSING: Duration = Duration::from_millis(100);
 
-/// Plays one film at a time. Its work happens on threads of its own, so no call waits, except that dropping it takes up to 100 ms.
+/// Extra teardown grace for the video thread (which never blocks on network IO, but may join
+/// multi-threaded 4K decoders and release mapped GPU staging buffers before `VkDevice` drops).
+const VIDEO_CLOSING: Duration = Duration::from_secs(2);
+
+/// Plays one film at a time. Its work happens on threads of its own, so no call waits; dropping it waits up to
+/// 100 ms for the threads, plus up to 2 s for the video thread to release GPU resources.
 pub struct Player {
     // Dropped first: it ends the engine, and the engine the others.
     engine: Handle<Message>,
@@ -111,6 +116,7 @@ impl Player {
         let stands = SystemClock::new(0, MediaTime::ZERO, Speed::NORMAL);
         let clock = Arc::new(SharedClock::new(Clock::System(stands)));
         let (alive, gone) = mpsc::channel();
+        let video_exit = VideoExit::default();
         let on_event: Events = Arc::new(Mutex::new(on_event));
         // A crash of the engine is an error too (ADR-0031). It is told after the unwinding, so a panic in `on_event` cannot end the process.
         let crashed = {
@@ -135,6 +141,7 @@ impl Player {
             origin,
             on_event,
             alive,
+            video_exit: video_exit.clone(),
         };
         let build = move |address| Engine::new(tools, address);
         let engine = spawn(&**threads, "koma-engine", Interrupt::new(), build, crashed)?;
@@ -144,7 +151,10 @@ impl Player {
             clock: LocalClock::new(clock),
             shown: Shown::default(),
             origin,
-            _closing: Closing(gone),
+            _closing: Closing {
+                all: gone,
+                video: video_exit,
+            },
         })
     }
 
@@ -187,11 +197,17 @@ fn nanos(time: Duration) -> i64 {
 }
 
 /// Waits when it is dropped, until every thread has dropped its end of the channel.
-struct Closing(Receiver<()>);
+struct Closing {
+    all: Receiver<()>,
+    video: VideoExit,
+}
 
 impl Drop for Closing {
     fn drop(&mut self) {
         // Nobody sends anything, so this ends with the last thread or with the time.
-        let _ = self.0.recv_timeout(CLOSING);
+        let _ = self.all.recv_timeout(CLOSING);
+        // If the video thread is still dropping GPU staging buffers or a multi-threaded decoder,
+        // wait for it so no background thread touches `wgpu::Device` after `Player` drops.
+        self.video.wait(VIDEO_CLOSING);
     }
 }
