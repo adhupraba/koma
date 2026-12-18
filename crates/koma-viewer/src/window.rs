@@ -16,7 +16,7 @@ use slint::{ComponentHandle, GraphicsAPI, Image, LogicalSize, RenderingState, Ti
 
 use crate::gpu::GpuContext;
 use crate::ui::ViewerWindow;
-use crate::viewer::{Action, Key, Viewer, tail_percentile, warmup_skip};
+use crate::viewer::{Action, Key, Viewer, needs_draw, tail_percentile, warmup_skip};
 
 /// Options for running the viewer window.
 pub struct WindowOptions {
@@ -471,7 +471,7 @@ pub fn run(
 
                     if is_gpu_frame {
                         let mut submitted_gpu = false;
-                        if (fresh || need_new_tex || !*has_drawn)
+                        if needs_draw(fresh, need_new_tex, *has_drawn)
                             && let Some((tex, _)) = video_texture.as_ref()
                             && let Some(gpu_pic) =
                                 picture.frame.and_then(|f| gpu_frame(f, sample_aspect))
@@ -538,7 +538,7 @@ pub fn run(
                         }
                         drop(player_guard);
                     } else {
-                        let will_draw = fresh || need_new_tex || !*has_drawn;
+                        let will_draw = needs_draw(fresh, need_new_tex, *has_drawn);
                         let mut encoder = will_draw.then(|| {
                             device
                                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())

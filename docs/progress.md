@@ -2,7 +2,7 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-17
+Last updated: 2026-12-19
 
 ## Now
 - Phase 1 step 5b (Linux zero-copy hardware decoding) is complete after pull requests 5b-1 (#49: `koma-core::hw` hardware tokens and [ADR-0049](adr/0049-unforgeable-hardware-tokens-in-core.md)), 5b-2a (#51: FFmpeg 9.1 Vulkan 1.4 and VA-API/libdrm build), 5b-2b (#52: `koma-ffmpeg` Linux Vulkan Video and VA-API decode), 5b-3 (#53: `koma-render` NV12/P010 convert, shared GPU setup and zero-copy Linux import) and the split Task 7–8 pull requests merged on `main`. They add `koma-player` hardware frame retirement (`ReleaseTicket`/`defer_release`), off-UI-thread `Staging`, accurate-seek `skip_non_ref`, Vulkan queue isolation, `koma-viewer`/`play --hw` wiring and the 4K measurements in [performance](testing/performance.md#hardware-decoding-and-4k-playback-2026-12-16): decode/render parity is within ±1 code value on H.264, HEVC 10-bit HDR10, VP9 and AV1 on both GPUs; open, keyframe seek and viewer UI p99 meet their budgets. NVIDIA Vulkan Video meets the exact-seek median (454–470 ms) but its longest is 558–567 ms, and AMD VA-API exact seeks remain above the 500 ms budget because FFmpeg's hardware decoders ignore `skip_frame` (see [Deferred findings](#deferred-findings)).
@@ -45,6 +45,11 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 5b, Task 8 (whole-branch review, 2026-12-19):
+- The Vulkan import cache drops a pool's textures only when the next pool's first frame arrives, so after a film closes it can hold textures whose images FFmpeg has freed. `koma-viewer` drops its renderer before the `Player`; `koma-app` must do the same, or the cache must evict when the pool is freed.
+- `koma-viewer`'s `window.rs` calls `Player::defer_release` after every submitted hardware draw; the rule is wiring in a coverage-excluded file, so no test fails if it goes. `koma-app` should put draw and release behind one tested call.
+- AMD 780M misses the 3 ms GPU budget on 4K Bicubic (p99 about 6 ms, at the 165 Hz period); revisit with the 5c scalers.
+
 Phase 1 step 5b, Task 7 (whole-branch review, 2026-12-18):
 - `koma-player`'s tests check that a staged `Slot` is there, not that its bytes match `source_frame` (plan Task 7 Step 1); `koma-render`'s staging tests cover the bytes.
 - The in-flight ring holds up to 16 frames while `EXTRA_HW_FRAMES` counts 3 in flight; a renderer that keeps more submissions open can run the decoder's surface pool dry.

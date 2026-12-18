@@ -300,6 +300,12 @@ impl Viewer {
     }
 }
 
+/// Whether the video texture must be drawn: a new picture, a new texture, or no successful draw yet.
+#[must_use]
+pub fn needs_draw(fresh: bool, new_texture: bool, has_drawn: bool) -> bool {
+    fresh || new_texture || !has_drawn
+}
+
 fn is_active_state(state: PlayerState) -> bool {
     matches!(
         state,
@@ -763,5 +769,13 @@ mod tests {
             parse(&["clip.mkv", "--bogus"]),
             Err(CliError::UnknownOption)
         );
+    }
+
+    #[test]
+    fn the_video_texture_is_drawn_for_a_new_picture_texture_or_failed_draw() {
+        assert!(!needs_draw(false, false, true));
+        assert!(needs_draw(true, false, true));
+        assert!(needs_draw(false, true, true));
+        assert!(needs_draw(false, false, false));
     }
 }

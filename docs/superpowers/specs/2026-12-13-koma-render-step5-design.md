@@ -373,7 +373,9 @@ Per [ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md), `koma-cor
     `VK_EXT_queue_family_foreign`), dedicated compute and video-decode queues, and `wgpu::Features::TIMESTAMP_QUERY |
     TEXTURE_FORMAT_NV12 | TEXTURE_FORMAT_P010` where supported. Queries `VkPhysicalDeviceDrmPropertiesEXT` to map
     `(render_major, render_minor)` to `/dev/dri/renderD*`.
-  - Pure capability rule: NVIDIA (`vendor == 0x10de`) with a Vulkan Video decode queue and compute queue →
+  - Pure capability rule: NVIDIA (`vendor == 0x10de`) with a Vulkan Video decode queue family and a compute queue family,
+    both other than the family `wgpu-hal` creates its queue from (family 0; FFmpeg and wgpu submit without a common
+    lock, 2026-12-18) →
     `HwDecodeCap::Vulkan(VulkanDevice)`; AMD/Intel/other hardware GPU with a resolved DRM render node and DMA-BUF
     modifier import extensions (or env override `KOMA_HW_DECODE=vulkan|vaapi|off` for testing both paths on AMD) →
     `HwDecodeCap::Vaapi(PathBuf)`; `Cpu` adapter or missing extensions → `HwDecodeCap::None`.
@@ -395,7 +397,8 @@ Per [ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md), `koma-cor
     across streams (caller ensures earlier submissions are retired or kept alive by wgpu's internal `Arc` until the
     submission completes).
   - **Vulkan Video:** locks `VulkanSurface`, imports `VkImage` once via `wgpu_hal::vulkan::Device::texture_from_raw`
-    (`TextureMemory::External`) + `create_texture_from_hal(..., TextureUses::RESOURCE)`, records a raw Vulkan image
+    (`TextureMemory::External` and a no-op drop callback, so wgpu frees neither the memory nor the image, which FFmpeg's
+    frame pool owns) + `create_texture_from_hal(..., TextureUses::RESOURCE)`, records a raw Vulkan image
     barrier from `AVVkFrame.layout` to `SHADER_READ_ONLY_OPTIMAL` via `encoder.as_hal_mut`, stages
     `add_wait_semaphore(sem, Some(wait_val), FRAGMENT_SHADER)` and `add_signal_semaphore(sem, Some(wait_val + 1))` on
     `queue.as_hal`, commits `(SHADER_READ_ONLY_OPTIMAL, SHADER_READ, wait_val + 1)` and unlocks, then runs the wgpu

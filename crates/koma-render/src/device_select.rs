@@ -323,6 +323,38 @@ pub(crate) fn select_vulkan_queues(
     selected
 }
 
+/// The queue family `wgpu-hal` 30 always creates its queue from (`family_index = 0` in its `adapter.rs`).
+pub(crate) const WGPU_QUEUE_FAMILY: u32 = 0;
+
+/// Whether `selected` gives FFmpeg a video-decode family and a compute family other than `graphics_family`,
+/// as `(decode, compute)`. FFmpeg and wgpu submit without a common lock, so they must not share a family.
+#[must_use]
+pub(crate) fn separate_queue_support(
+    graphics_family: u32,
+    selected: &[VulkanQueueFamily],
+) -> (bool, bool) {
+    let separate = |bit: u32| {
+        selected
+            .iter()
+            .any(|q| q.index != graphics_family && (q.flags & bit) != 0)
+    };
+    (
+        separate(VK_QUEUE_VIDEO_DECODE_BIT),
+        separate(VK_QUEUE_COMPUTE_BIT),
+    )
+}
+
+/// The queue families of `selected` to create beside wgpu's own `graphics_family`.
+pub(crate) fn extra_queue_families(
+    graphics_family: u32,
+    selected: &[VulkanQueueFamily],
+) -> impl Iterator<Item = u32> + '_ {
+    selected
+        .iter()
+        .map(|q| q.index)
+        .filter(move |&index| index != graphics_family)
+}
+
 /// Returns the subset of `wanted` Vulkan extensions that are advertised in `available` and not already in `existing`.
 #[must_use]
 pub(crate) fn filter_optional_extensions(
@@ -1042,5 +1074,56 @@ mod tests {
             true,
             SemiPlanarFormat::P010
         ));
+    }
+
+    #[test]
+    fn separate_queue_support_ignores_the_wgpu_family() {
+        let family = |index, flags| VulkanQueueFamily {
+            index,
+            count: 1,
+            flags,
+            video_ops: 0,
+        };
+        let all = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_VIDEO_DECODE_BIT;
+        // Only wgpu's family can decode and compute: nothing is separate.
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[family(WGPU_QUEUE_FAMILY, all)]),
+            (false, false)
+        );
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[family(2, VK_QUEUE_VIDEO_DECODE_BIT)]),
+            (true, false)
+        );
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[family(1, VK_QUEUE_COMPUTE_BIT)]),
+            (false, true)
+        );
+        assert_eq!(
+            separate_queue_support(3, &[family(3, all), family(0, all)]),
+            (true, true)
+        );
+        assert_eq!(
+            separate_queue_support(WGPU_QUEUE_FAMILY, &[]),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn extra_queue_families_leave_out_the_wgpu_family() {
+        let family = |index| VulkanQueueFamily {
+            index,
+            count: 1,
+            flags: 0,
+            video_ops: 0,
+        };
+        let selected = [family(1), family(2), family(WGPU_QUEUE_FAMILY)];
+        assert_eq!(
+            extra_queue_families(WGPU_QUEUE_FAMILY, &selected).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(
+            extra_queue_families(2, &selected).collect::<Vec<_>>(),
+            [1, 0]
+        );
     }
 }

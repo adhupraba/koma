@@ -148,7 +148,7 @@ mod linux {
 
     use crate::device_select::{
         self, LinuxDecodeChoice, LinuxDecodeProbes, QueueFamilyCandidate, RenderNodeEntry,
-        VK_QUEUE_COMPUTE_BIT, VK_QUEUE_VIDEO_DECODE_BIT,
+        WGPU_QUEUE_FAMILY,
     };
     use crate::frame::{GpuFrame, RenderError};
     use crate::interop::{HwDecodeCap, SharedGpu};
@@ -402,7 +402,12 @@ mod linux {
             let api_version = unsafe { raw_inst.get_physical_device_properties(phd) }.api_version;
             let has_video_queue = has_ext(EXT_VIDEO_QUEUE) && has_ext(EXT_VIDEO_DECODE_QUEUE);
             let queue_candidates = query_queue_candidates(raw_inst, phd, has_video_queue);
-            let selected_queues = device_select::select_vulkan_queues(0, &queue_candidates);
+            let selected_queues =
+                device_select::select_vulkan_queues(WGPU_QUEUE_FAMILY, &queue_candidates);
+            // FFmpeg's decode, compute and transfer work must not share wgpu's queue family, because both
+            // libraries submit to the same `VkQueue` without a common mutex.
+            let (has_separate_decode_queue, has_separate_compute_queue) =
+                device_select::separate_queue_support(WGPU_QUEUE_FAMILY, &selected_queues);
             let render_node = probe_render_node(raw_inst, phd, has_ext(EXT_PHYSICAL_DEVICE_DRM));
             let probed = probe_vulkan_features(
                 raw_inst,
@@ -417,14 +422,7 @@ mod linux {
                 && probed.sampler_ycbcr
                 && probed.host_query_reset
                 && probed.sync2
-                && selected_queues
-                    .iter()
-                    .any(|q| q.index != 0 && (q.flags & VK_QUEUE_VIDEO_DECODE_BIT) != 0);
-            // FFmpeg's compute/transfer work must not share wgpu's queue family 0, because both libraries
-            // submit to the same `VkQueue` without a common mutex.
-            let has_separate_compute_queue = selected_queues
-                .iter()
-                .any(|q| q.index != 0 && (q.flags & VK_QUEUE_COMPUTE_BIT) != 0);
+                && has_separate_decode_queue;
             let has_dmabuf_import =
                 required_features.contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF);
 
@@ -472,14 +470,14 @@ mod linux {
                     args.extensions.extend(extras);
                     enabled_dev_exts.clone_from(args.extensions);
 
-                    for q in &extra_queues {
-                        if q.index != 0 {
-                            args.queue_create_infos.push(
-                                vk::DeviceQueueCreateInfo::default()
-                                    .queue_family_index(q.index)
-                                    .queue_priorities(&QUEUE_PRIORITY),
-                            );
-                        }
+                    for index in
+                        device_select::extra_queue_families(WGPU_QUEUE_FAMILY, &extra_queues)
+                    {
+                        args.queue_create_infos.push(
+                            vk::DeviceQueueCreateInfo::default()
+                                .queue_family_index(index)
+                                .queue_priorities(&QUEUE_PRIORITY),
+                        );
                     }
 
                     if probed.sampler_ycbcr {
@@ -739,7 +737,11 @@ mod linux {
                     else {
                         return (Err(RenderError::HardwareImport), None);
                     };
-                    // SAFETY: `raw_image` belongs to `device` and stays alive via FFmpeg's frame pool.
+                    // SAFETY: `raw_image` belongs to `device`. `wgpu-hal` needs it valid until the drop callback
+                    // runs, that is until this texture is dropped. FFmpeg's frame pool keeps it alive while the
+                    // pool lives; the import cache drops a pool's textures when the next pool's first frame
+                    // arrives, so the caller must drop the `Renderer` (or draw the next pool) before the old pool
+                    // is freed. `koma-viewer` drops its renderer before the `Player`.
                     // Both `Some(drop_callback)` (prevents `vkDestroyImage`) and `TextureMemory::External`
                     // (prevents `vkFreeMemory`) are required by `wgpu-hal` so FFmpeg retains ownership.
                     unsafe {
