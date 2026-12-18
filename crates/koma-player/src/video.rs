@@ -8,14 +8,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use koma_audio::Position;
-use koma_core::{MediaTime, PlaybackError};
+use koma_core::{MediaTime, PixelFormat, PlaybackError};
 use koma_ffmpeg::{FfmpegError, VideoDecoder, VideoFrame};
+use koma_render::{Slot, Staging, wgpu};
 
 use crate::clock::LocalClock;
 use crate::core::{Input, Lane, Level};
 use crate::decode::{Decoded, Decoding, Place, plus};
 use crate::frames::{FrameQueue, ROOM};
 use crate::packets::PacketQueue;
+use crate::picture::source_frame;
 use crate::worker::{Step, Worker};
 
 /// Gives the instant: nanoseconds of the player's clock.
@@ -36,6 +38,34 @@ const LENGTH: MediaTime = MediaTime::from_nanos(40_000_000);
 /// After so many pictures playback can begin.
 const READY: u64 = 2;
 
+/// Staging slots in the software upload ring (`ROOM` waiting + 1 shown + 1 being written).
+const STAGING_SLOTS: usize = ROOM + 2;
+
+/// Copies a software picture into a pre-mapped staging buffer, rebuilding the ring only when the
+/// picture's format or size changes. Returns `None` for hardware or unsupported formats and when
+/// every staging slot is momentarily in use.
+fn stage_frame(
+    device: &wgpu::Device,
+    staging: &mut Option<Staging>,
+    frame: &VideoFrame,
+    sample_aspect: (u32, u32),
+) -> Option<Slot> {
+    if frame.hw_surface().is_some() {
+        return None;
+    }
+    let src = source_frame(frame, sample_aspect);
+    if src.format == PixelFormat::Other {
+        return None;
+    }
+    let needs_rebuild = staging
+        .as_ref()
+        .is_none_or(|ring| ring.format() != src.format || ring.size() != (src.width, src.height));
+    if needs_rebuild {
+        *staging = Staging::new(device, src.format, src.width, src.height, STAGING_SLOTS).ok();
+    }
+    staging.as_ref().and_then(|ring| ring.write(&src).ok())
+}
+
 /// What the engine asks for.
 pub(crate) enum VideoCommand {
     /// Drops everything, and plays `queue` as `epoch`.
@@ -55,6 +85,8 @@ pub(crate) struct VideoWorker {
     clock: LocalClock,
     now: TimeSource,
     tell: Box<dyn Fn(Input) + Send>,
+    staging_device: Option<wgpu::Device>,
+    staging: Option<Staging>,
     playing: Option<Playing>,
     /// Where the clock was at the last wait, to see whether it stands.
     heard: Option<MediaTime>,
@@ -68,12 +100,16 @@ struct Playing {
     over: bool,
     /// The time to begin at, until the picture for it is found.
     from: Option<MediaTime>,
-    /// The picture decoded last, and its time while it waits for room.
+    /// The picture decoded last, its sample aspect ratio, any staged slot, and its time while it waits for room.
     frame: VideoFrame,
     frame_at: Option<MediaTime>,
+    frame_sar: (u32, u32),
+    frame_staged: Option<Slot>,
     /// The last picture before `from`. It is shown unless the next one begins in time.
     kept: VideoFrame,
     kept_at: Option<MediaTime>,
+    kept_sar: (u32, u32),
+    kept_staged: Option<Slot>,
     /// Where the last picture ends.
     end: MediaTime,
     /// How many pictures have gone to the queue since the beginning, or since it ran dry.
@@ -113,6 +149,7 @@ impl Worker for VideoWorker {
                 // No epoch has this number.
                 self.frames.restart(0);
                 self.playing = None;
+                self.staging = None;
             }
         }
     }
@@ -123,7 +160,13 @@ impl Worker for VideoWorker {
         };
         let epoch = playing.epoch;
         let outcome = match playing.waiting() {
-            Some((is_kept, at)) => playing.send(&self.frames, is_kept, at),
+            Some((is_kept, at)) => playing.send(
+                &self.frames,
+                self.staging_device.as_ref(),
+                &mut self.staging,
+                is_kept,
+                at,
+            ),
             None => playing.decode(),
         };
         let level = match outcome {
@@ -162,6 +205,7 @@ impl VideoWorker {
         frames: Arc<FrameQueue>,
         clock: LocalClock,
         now: TimeSource,
+        staging_device: Option<wgpu::Device>,
         tell: impl Fn(Input) + Send + 'static,
     ) -> Self {
         Self {
@@ -169,6 +213,8 @@ impl VideoWorker {
             clock,
             now,
             tell: Box::new(tell),
+            staging_device,
+            staging: None,
             playing: None,
             heard: None,
         }
@@ -224,8 +270,12 @@ impl Playing {
                 from,
                 frame,
                 frame_at: None,
+                frame_sar: (0, 1),
+                frame_staged: None,
                 kept,
                 kept_at: None,
+                kept_sar: (0, 1),
+                kept_staged: None,
                 end: from.unwrap_or_default(),
                 sent: 0,
                 has_arrived: false,
@@ -241,14 +291,36 @@ impl Playing {
     }
 
     /// Puts the picture that waits into the queue.
-    fn send(&mut self, frames: &FrameQueue, is_kept: bool, at: MediaTime) -> Outcome {
-        let (frame, frame_at) = if is_kept {
-            (&mut self.kept, &mut self.kept_at)
+    fn send(
+        &mut self,
+        frames: &FrameQueue,
+        staging_device: Option<&wgpu::Device>,
+        staging: &mut Option<Staging>,
+        is_kept: bool,
+        at: MediaTime,
+    ) -> Outcome {
+        let (frame, frame_at, sar, staged) = if is_kept {
+            (
+                &mut self.kept,
+                &mut self.kept_at,
+                self.kept_sar,
+                &mut self.kept_staged,
+            )
         } else {
-            (&mut self.frame, &mut self.frame_at)
+            (
+                &mut self.frame,
+                &mut self.frame_at,
+                self.frame_sar,
+                &mut self.frame_staged,
+            )
         };
+        if staged.is_none()
+            && let Some(device) = staging_device
+        {
+            *staged = stage_frame(device, staging, frame, sar);
+        }
         // Without memory the picture is skipped.
-        if frames.push(frame, at) == Ok(false) {
+        if frames.push(frame, staged, at) == Ok(false) {
             return Outcome::Full(at);
         }
         *frame_at = None;
@@ -267,6 +339,7 @@ impl Playing {
         if self.over {
             return Outcome::Ended;
         }
+        self.decoding.skip_until(self.from);
         match self.decoding.next(&mut self.frame) {
             Decoded::Frame(place) => self.sort(place),
             Decoded::End(_) => self.over = true,
@@ -289,11 +362,15 @@ impl Playing {
         if self.from.is_some_and(|from| nearly <= from) {
             mem::swap(&mut self.frame, &mut self.kept);
             self.kept_at = Some(at);
+            self.kept_sar = place.sample_aspect;
+            self.kept_staged = None;
             return;
         }
         // A picture that begins behind the place leaves it to the one before.
         self.kept_at = self.kept_at.filter(|_| self.from < Some(at));
         self.from = None;
         self.frame_at = Some(at);
+        self.frame_sar = place.sample_aspect;
+        self.frame_staged = None;
     }
 }
