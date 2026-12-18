@@ -5,8 +5,8 @@
 - **Status:** approved; owner decisions of 2026-12-13: option A (section 2), the window in a development program (5.6),
   HDR as bright as SDR (5.3); owner direction of 2026-12-15: implement the highest-performance, zero-late-refactoring
   step 5b architecture now ([ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md)); owner decisions of 2026-12-19:
-  5c keeps the roadmap's phases (7.1, option A) and dynamic peak is decided in Rust from a read-back histogram (7.3,
-  option 1)
+  5c keeps the roadmap's phases (7.1, option A) and dynamic peak is counted inside the convert pass and decided in Rust from a read-back histogram (7.3,
+  option 1b)
 - **Roadmap:** [phase 1 step 5](../../roadmap.md#phase-1--core-player-and-library-local--smb)
 - **Builds on:** [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md) (hardware decode and the frame hand-off;
   Proposed, Linux part met), [ADR-0025](../../adr/0025-video-and-ui-composition.md) (one layer in phase 1, the six
@@ -505,44 +505,65 @@ the GPU on the UI thread; per-frame allocation in Koma's code; banding in the gl
 whose blur visibly differs from Slint's `backdrop-blur` over the interface; a glow that bleeds over the picture; any of
 the three adding GPU work when it is switched off; a switch in `koma-viewer` that only takes effect at the next frame.
 
-### 7.3 Approaches considered for dynamic peak (owner decision, 2026-12-19: option 1)
-Both options add one pass that reads every pixel; they differ in where the decision is made and whether it is late.
+### 7.3 Approaches considered for dynamic peak (owner decisions, 2026-12-19: option 1, then 1b after review)
+The options differ in what the GPU reads in addition to today's passes, where the decision is made, and whether it is
+late. Costs are for a 4K PQ frame on the AMD 780M; the times are estimates from the rates measured in 5a, not
+measurements.
 
-1. **The GPU counts, Rust decides (chosen).** The convert pass leaves each pixel's tone-mapping signal in the
+| | Extra reading per frame | Estimated time | Peak delay | Decision tested by |
+|---|---|---|---|---|
+| **1b** (chosen) | about 0 MB: counted inside the convert pass | 0.1 to 0.2 ms | 1 to 2 frames, +1 at an upward cut | Rust unit and mutation tests |
+| 1 | 66 MB: a separate pass over the converted picture | 0.4 to 0.9 ms | the same | the same |
+| 2 | 25 MB pre-pass over the decoded planes, +66 MB with the glow on | 0.2 to 0.4 ms, +0.4 to 0.9 ms with the glow | none | only reference tests of WGSL |
+
+1. **The GPU counts in a separate pass, Rust decides.** The convert pass leaves each pixel's tone-mapping signal in the
    intermediate's alpha; one compute pass, shared with the ambient copy, reads the 4K `Rgba16Float` intermediate
    (3840 × 2160 × 8 bytes, about 66 MB) and counts the signal into a histogram; the histogram is read back without
    waiting; a pure Rust tracker turns it into the scene's peak, and later frames' curve uses it. Every decision stays in
    tested Rust. Cost: the peak arrives one to two frames late (41.7 to 83.3 ms at 24 frames per second), and the
    flash rule of 7.4 adds one more frame at an upward cut, so on a hard cut from a dark scene to a bright one the first
    two to three frames are mapped with the previous scene's peak and their brightest highlights clip; light below the
-   knee is not affected.
-2. **All on the GPU.** A pre-pass reads the decoded planes before convert (about 25 MB for a 4K `P010` frame) and
-   WGSL code holds the scene and smoothing state. No delay, and less to read, but the scene logic sits in shader code
-   that coverage and mutation testing cannot measure, against the crate's rule that every decision is a tested Rust
-   function; only reference tests would check it. Rejected.
+   knee is not affected. Chosen by the owner on 2026-12-19, then kept as 1b's fallback.
+2. **1b: the GPU counts inside the convert pass, Rust decides (chosen, owner, 2026-12-19).** As option 1, but the
+   convert pass becomes a compute shader that writes the intermediate as a storage texture and counts the histogram and
+   the ambient sums while it converts each pixel, so nothing is read twice; only the counting (in workgroup memory) is
+   added. Its risk: on AMD, writing a texture from a compute shader may leave it without the GPU's colour compression,
+   which could slow the scale pass that reads it **[Verify]** (V-89). The plan's first GPU task measures 1b against
+   option 1 on both GPUs, and the faster is kept; the Rust side is the same for both.
+3. **All on the GPU.** A pre-pass reads the decoded planes before convert (about 25 MB for a 4K `P010` frame) and
+   WGSL code holds the scene and smoothing state. No delay, but more to read once the glow is on, and the scene logic
+   sits in shader code that coverage and mutation testing cannot measure, against the crate's rule that every decision
+   is a tested Rust function; only reference tests would check it. Rejected.
 
-Moving option 1's histogram ahead of the convert pass would not remove the delay: Rust still sees the counts only
-after the GPU has finished the frame. Removing it would take either a decision on the GPU (option 2) or counting
+Moving the counting ahead of the convert pass would not remove the delay of 1 and 1b: Rust still sees the counts only
+after the GPU has finished the frame. Removing it would take either a decision on the GPU (option 3) or counting
 frames ahead of their display time, which the player's queue would have to offer; neither is in 5c.
 
 ### 7.4 Dynamic peak
-**Signal.** For PQ frames both convert shaders (planar and semi-planar) write `clamp(max(R', G', B'), 0, 1)` of the
-PQ-encoded BT.2020 values into the alpha channel of the `Rgba16Float` intermediate. PQ is monotonic and the tone map
-works on the largest linear BT.2020 channel before the gamut matrix (5.3), so this is exactly `pq(m)` of 5.3, needs no
-second transfer, and keeps the histogram tests exact. The alpha is unused today: the scale and output shaders read
-only `.rgb`, every pipeline has `blend: None`, and the output writes alpha 1 (checked 2026-12-19). A 16-bit float
-keeps 11 significant bits, at least two values per bin in the upper half of the signal. SDR and HLG frames write 1.0 as
-today.
+**Signal.** For PQ frames the convert shaders (planar and semi-planar) count `clamp(max(R', G', B'), 0, 1)` of the
+PQ-encoded BT.2020 values. PQ is monotonic and the tone map works on the largest linear BT.2020 channel before the
+gamut matrix (5.3), so this is exactly `pq(m)` of 5.3, needs no second transfer, and keeps the histogram tests exact.
+SDR and HLG frames count nothing.
 
-**One pass for statistics.** A compute pass reads the intermediate once per new frame (7.7) and does two jobs: it
-counts the alpha into 1024 bins uniform in the PQ signal **[Call]** (one bin is about 0.9 % of light around
-1000 cd/m², under 1 % from 100 cd/m² up) when the frame is PQ and dynamic peak is on, and it sums the colour into the
-48 × 24 cells of the ambient copy (7.5) when the glow is on; it does not run when neither is needed. It reads every
-pixel for the box sums and every second column and row for the histogram **[Call]**; subsampling saves atomics, not
-memory traffic, since the texture's cache lines hold 2-D blocks. Each workgroup loops over a large tile (at least
-64 × 64 histogram samples **[Call]**) into a shared-memory histogram and adds it to the global one once, so global
-atomics are about 1024 per tile rather than one per sample. The box sums use the same tiling with partial sums per
-cell, finished by a second, tiny pass.
+**Counting in the convert pass (1b).** Both convert shaders become compute shaders that write the `Rgba16Float`
+intermediate as a write-only storage texture (`rgba16float` is a core WebGPU storage format, so lavapipe, WARP and
+Metal take it; the intermediate gains `STORAGE_BINDING`). While converting, each workgroup:
+- counts the signal into a workgroup-memory histogram of 1024 bins uniform in the PQ signal **[Call]** (one bin is
+  about 0.9 % of light around 1000 cd/m², under 1 % from 100 cd/m² up), when the frame is PQ and dynamic peak is on;
+- sums the tone-mapped linear colour of its pixels per cell of the 48 × 24 ambient copy (7.5), when the glow is on;
+- converts a large tile (at least 64 × 64 pixels, each invocation several pixels **[Call]**) so that adding its
+  histogram to the global one (only the non-zero bins) and writing its partial sums happen once per tile, not per
+  pixel.
+WGSL has no floating-point atomics, so the partial sums go per tile and cell into a buffer, and a second, tiny pass
+adds them up (7.5). Counting runs once per new frame (7.7); a repeated draw of the same frame converts without counting.
+Every pixel is counted **[Call]**; counting a subsampled grid saves only workgroup atomics.
+
+**Fallback (option 1).** If the first measurement shows the compute convert slower than a fragment convert plus a
+separate pass, the convert shaders stay fragment shaders, write the signal into the intermediate's alpha (unused today:
+the scale and output shaders read only `.rgb`, every pipeline has `blend: None`, and the output writes alpha 1; a
+16-bit float keeps 11 significant bits, at least two values per bin in the upper half of the signal; checked
+2026-12-19), and one compute pass reads the intermediate once per new frame and does both jobs with the same tiling.
+The histogram, readback and tracker below are the same either way.
 
 **Readback.** The 4 KiB histogram is copied into the next free buffer of a ring of three mappable buffers **[Call]**,
 created once with the renderer, and mapped with `CommandEncoder::map_buffer_on_submit`
@@ -595,8 +616,8 @@ All thresholds, the percentile, the periods and the confirmation rule are named 
 owner's check (7.8) and recorded in 9.
 
 ### 7.5 Ambient light
-**Copy.** When the glow is on, the statistics pass of 7.4 sums the tone-mapped linear intermediate (the visible crop
-at source size) into 48 × 24 cells, and its second, tiny pass divides them into a 48 × 24 `Rgba16Float` texture, each
+**Copy.** When the glow is on, the convert pass of 7.4 sums the tone-mapped linear picture (the visible crop at
+source size) into 48 × 24 cells, and a second, tiny pass adds the partial sums and divides them into a 48 × 24 `Rgba16Float` texture, each
 texel the exact box average of the pixels it covers, so it does not shimmer as the picture moves **[Call]**. The whole
 frame is squeezed into 48 × 24, as the mock-up's `drawImage` does. The copy is remade whenever it is out of date: on
 a new frame, and on the first draw after the glow is switched on, so a paused picture gets its glow at once.
@@ -671,7 +692,8 @@ keep their signatures. A glass texture of the wrong size, format or usage return
 checked before anything is recorded, so nothing is drawn or submitted, as `draw` already does for a wrong target
 **[Call]**: a frame is never submitted without its `SubmissionIndex` reaching the caller, which `koma-viewer` needs to
 retire hardware frames (`window.rs:536-537`). The caller recreates the picture and glass textures together on a
-resize. `TIMESTAMP_COUNT` grows by the statistics and glass passes; skipped passes still write their timestamps, so
+resize. `TIMESTAMP_COUNT` grows by the sum pass of the ambient copy (and option 1's separate pass if it is kept) and the glass
+passes; skipped passes still write their timestamps, so
 `draw_timed`'s result stays meaningful. The exact shapes are the builder's (7.10).
 
 **`koma-viewer`.** `A` cycles the ambient level (Off, Subtle, Balanced, Vivid, Max), starting at Off so the colour
@@ -681,7 +703,7 @@ the part of the picture it blurs (within two physical pixels, since `source-clip
 invisible under the blur), without tint, hairline or shades. The full glass look comes with `koma-ui`. The ambient
 levels and the 24-pixel blur are theme tokens, and `crates/koma-ui/ui/theme/` does not exist before step 7; until it
 does, the viewer keeps a copy of the four levels and the blur in Rust, each with a comment naming its token, as an
-exception to AGENTS.md §1.7 that the owner approves with this design and that ends when the viewer reads the tokens
+exception to AGENTS.md §1.7 that the owner approved on 2026-12-19 and that ends when the viewer reads the tokens
 from `koma-ui` or is retired ([ADR-0046](../../adr/0046-development-viewer-crate.md)). `--measure` reports the new passes.
 
 **Media.** The only 4K sample is SDR (the Jellyfish clip, [sample media](../../testing/sample-media.md)), and the HDR
@@ -692,12 +714,13 @@ clips are short and have no cuts. So:
   cuts, a highlight that enters slowly, and single-frame flashes, for the tests and the owner's check;
 - the owner may also judge with their own HDR films; their names stay out of the repository (AGENTS.md §1.10).
 
-**Budgets.** On the AMD 780M the statistics pass reads about 66 MB and the glass reduction about 33 MB (2560 × 1600
+**Budgets.** On the AMD 780M, counting inside the convert pass adds no reading, only workgroup atomics (estimated 0.1
+to 0.2 ms; option 1's separate pass would read about 66 MB), and the glass reduction reads about 33 MB (2560 × 1600
 `Rgba16Float`). The rates measured there in 5a (output pass 0.29 ms for about 49 MB,
-[performance](../../testing/performance.md)) suggest roughly 0.4 to 0.9 ms for the statistics pass and 0.3 to 0.6 ms for
-the glass backdrop, an estimate, not a measurement. The 780M already draws 4K bicubic at about 5.9 ms at p99 against
-the 3 ms budget. The plan's first GPU task measures the new passes on both GPUs and sets their budgets from that
-measurement **[Call]**; the UI thread stays within 2 ms at p99 (polling never waits). If the exact box average is too
+[performance](../../testing/performance.md)) suggest roughly 0.3 to 0.6 ms for the glass backdrop. These are estimates,
+not measurements. The 780M already draws 4K bicubic at about 5.9 ms at p99 against
+the 3 ms budget. The plan's first GPU task measures the compute convert against a fragment convert plus a separate pass
+(7.3, V-89) and the new passes on both GPUs, keeps the faster, and sets the budgets from that measurement **[Call]**; the UI thread stays within 2 ms at p99 (polling never waits). If the exact box average is too
 slow, quality comes first: a cheaper reduction is chosen only if it shows no shimmer, and the outcome is recorded in 9.
 
 ### 7.8 Testing (5c)
@@ -727,10 +750,10 @@ slow, quality comes first: a cheaper reduction is chosen only if it shows no shi
 About five pull requests are expected, each well under the macOS mutation budget (at #61's rate of 13 to 16 s per
 mutant, under about 70 mutants; [progress](../../progress.md#now)); the plan sets the exact split:
 1. the `peak` tracker and the readback ring's state machine (pure Rust);
-2. the alpha signal, the statistics pass with the histogram, the readback ring's GPU part, per-draw uniforms through
-   `StagingBelt`, the `Output` timing fields and the `koma-player` epoch flag, and the first measurement of the new
-   passes;
-3. ambient light: the box sums, the copy, the glow and `ambient`;
+2. the compute convert with the histogram counted inside it (or option 1's fallback, after the first measurement),
+   the readback ring's GPU part, per-draw uniforms through `StagingBelt`, the `Output` timing fields and the
+   `koma-player` epoch flag, and the first measurement of the new passes;
+3. ambient light: the partial sums in the convert pass, the copy, the glow and `ambient`;
 4. the glass backdrop: `blur`, `glass_size`, the reduction, the Gaussian passes and `GlassTarget`;
 5. `koma-viewer`: the keys, the test panel, `--measure`, the generated HDR clip, the budgets and docs; then the
    owner's check.
@@ -750,10 +773,13 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
 - **[Call]** the default GPU (5.6), the window without a colour (5.6), uniform-driven shaders (5.3), the tone-map
   reference white and knee (5.3), the gamut soft clip, the GPU-test tolerance, the GPU budget; each can change after measurement, with the
   change recorded here.
-- **[Call]** 5c (section 7): the histogram's bins, grid and tile size, the readback ring's size, the percentile, both
+- **[Call]** 5c (section 7): the compute convert or its fallback, chosen by measurement (7.3); the histogram's bins,
+  grid and tile size, the readback ring's size, the percentile, both
   cut thresholds, the confirmed upward cut, the rise and fall periods (7.4); the exact box average, the B-spline glow
   and the mock-up's encoded blend (7.5); the comparison switch, refusing the whole draw on a wrong glass texture, the
   viewer's ambient level at start, and the 5c GPU budgets set by the first measurement (7.7). Each is tuned with the
   owner's check (7.8) and the change recorded here.
+- **[Verify]** V-89: writing the intermediate from a compute shader does not make the scale pass slower on AMD, for
+  example through lost colour compression (7.3).
 - **[Verify]** V-88: every tier-1 surface Slint picks is `UNORM`, so Skia blurs sRGB-encoded values, and Skia's default
   backdrop tile mode clamps (7.6).
