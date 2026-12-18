@@ -2587,7 +2587,7 @@ name = "koma-viewer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "fontique",
+ "i-slint-common",
  "koma-audio",
  "koma-core",
  "koma-ffmpeg",
