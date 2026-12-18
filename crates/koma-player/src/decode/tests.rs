@@ -275,16 +275,32 @@ fn skips_by_packet(times: &[i64], target: Option<i64>) -> Vec<(i64, bool)> {
 }
 
 #[test]
-fn each_packet_is_skipped_by_its_own_time_so_the_target_never_is() {
-    // Two pictures a second with B-pictures, sought to 2.3 s: B3 at 1.8 s shows at the target and follows B2 at 1.2 s.
+fn skipping_follows_the_latest_packet_so_the_target_is_kept() {
+    // Two pictures a second with B-pictures, sought to 2.3 s: B3 at 1.8 s shows at the target.
     assert_eq!(
         skips_by_packet(&[0, 2_400, 600, 1_200, 1_800], Some(2_300)),
         [
             (0, true),
             (2_400, false),
-            (600, true),
-            (1_200, true),
+            (600, false),
+            (1_200, false),
             (1_800, false)
+        ]
+    );
+    // A picture every 2 s, sought to 3.5 s: B2 at 2 s shows at the target, after P4 in decode order.
+    assert_eq!(
+        skips_by_packet(&[0, 4_000, 2_000], Some(3_500)),
+        [(0, true), (4_000, false), (2_000, false)]
+    );
+    // Far from the target everything skips; once a packet comes near, an earlier time does not start it again.
+    assert_eq!(
+        skips_by_packet(&[0, 800, 400, 4_200, 3_000], Some(5_000)),
+        [
+            (0, true),
+            (800, true),
+            (400, true),
+            (4_200, false),
+            (3_000, false)
         ]
     );
     // Without a target the decoder is left as it is.

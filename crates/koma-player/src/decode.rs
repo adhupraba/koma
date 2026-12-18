@@ -131,8 +131,11 @@ pub(crate) struct Decoding<D: Decoder> {
     /// State changes requested through [`Self::set_skip_non_ref`], for tests.
     #[cfg(test)]
     skip_log: Vec<bool>,
-    /// The target of an accurate seek: each packet sent more than [`SKIP_NON_REF_LEAD`] before it skips its non-reference frame.
+    /// The target of an accurate seek: packets sent while every packet so far lies more than [`SKIP_NON_REF_LEAD`] before it
+    /// skip their non-reference frames.
     skip_target: Option<MediaTime>,
+    /// The latest Playable time of the packets sent in this epoch, the one being sent included.
+    skip_seen: Option<MediaTime>,
 }
 
 enum Then<D> {
@@ -155,6 +158,7 @@ impl<D: Decoder> Decoding<D> {
             #[cfg(test)]
             skip_log: Vec::new(),
             skip_target: None,
+            skip_seen: None,
         })
     }
 
@@ -176,8 +180,9 @@ impl<D: Decoder> Decoding<D> {
         &self.skip_log
     }
 
-    /// Skips the non-reference frames of packets far before `target`, decided for each packet by its own time so that
-    /// the frame shown at the target is never skipped; `None` stops skipping at once.
+    /// Skips non-reference frames while the latest packet time sent, the packet being sent included, lies far before
+    /// `target`. A picture that follows the target in time and is decoded before it (a B-picture's reference) ends
+    /// skipping, so the picture shown at the target is kept; `None` stops skipping at once.
     pub(crate) fn skip_until(&mut self, target: Option<MediaTime>) {
         self.skip_target = target;
         if target.is_none() {
@@ -223,8 +228,8 @@ impl<D: Decoder> Decoding<D> {
         if self.skip_target.is_some() {
             let shift = self.part.as_ref().map_or(0, |part| part.shift);
             let at = self.packet.pts().or(self.packet.dts());
-            let skip = should_skip_non_ref(self.skip_target, at.map(|at| plus(at, shift)));
-            self.set_skip_non_ref(skip);
+            self.skip_seen = self.skip_seen.max(at.map(|at| plus(at, shift)));
+            self.set_skip_non_ref(should_skip_non_ref(self.skip_target, self.skip_seen));
         }
         // An empty packet would end the stream.
         let part = self

@@ -48,8 +48,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.
 - `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
-  place. During an exact seek the decoding decides for each packet, by its own time, whether its non-reference frame is skipped
-  (`VideoDecoder::set_skip_non_ref`): only more than 1 s before the target, so the seek lands on the exact target frame. When configured with a `wgpu::Device`, it stages software frames into an 8-slot
+  place. During an exact seek the decoding skips non-reference frames (`VideoDecoder::set_skip_non_ref`) while every packet sent so far, the
+  current one included, lies more than 1 s before the target; the reference that follows a B-picture is decoded first and ends skipping, so the seek
+  lands on the exact target frame. When configured with a `wgpu::Device`, it stages software frames into an 8-slot
   `koma_render::Staging` ring off the UI thread (rebuilding only on format or size changes and falling back cleanly when full). A full queue makes it wait
   until the next picture is due.
 - `AudioWorker` owns the sound device: it opens it paused, and cuts the sound to its part and to the place of a seek, inside a block too. Silence that the file
@@ -82,8 +83,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - A queue that is full waits only while the other one has something. Otherwise it grows to 128 MiB, and then playback goes on without the empty lane: silence
   for the sound, and `Level::Absent` for the picture, after which running dry does not stop playback until there are pictures again.
 - The thread that shows pictures never waits for a picture: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock
-  stays when another thread holds it. Only `Player::defer_release` and the completion of a `ReleaseTicket` wait for the lock, briefly. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
-  pointers, and one that a panic poisoned still opens.
+  stays when another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Only
+  `Player::defer_release` and the completion of a `ReleaseTicket` wait for the lock, briefly. Locks guard moves of a few pointers, and one that a panic
+  poisoned still opens.
 - With a hidden window nobody takes pictures. The video thread then drops those that are over with `FrameQueue::trim`, so the sound goes on.
 - A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture: up to 6 waiting,
   1 shown, 2 on the video thread, and hardware frames held in the in-flight ring until their GPU submission completes; a seek lets go of them. A spare frame

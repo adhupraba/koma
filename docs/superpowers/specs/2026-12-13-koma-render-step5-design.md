@@ -421,12 +421,13 @@ Per [ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md), `koma-cor
   and writes planes into a `Slot` on the video decode thread, handing the `Slot` through `FrameQueue` alongside the
   frame metadata so the UI thread calls `Renderer::upload_staged` (~0.28 ms p50 / 0.66 ms p99) instead of copying 25 MB
   on the UI thread. When `StagingFull` occurs transiently, the UI thread falls back cleanly to `Renderer::upload`.
-- **Accurate-seek non-reference skipping:** while `VideoWorker`'s `from` is `Some(target)`, the decoding decides for
-  each packet, by that packet's own time, before sending it: more than `1 s` before `target` it calls
-  `decoder.set_skip_non_ref(true)`, otherwise `set_skip_non_ref(false)`; once `from` is cleared skipping stops at once.
-  The target frame itself is therefore never skipped even if it is a leaf non-reference B-frame that follows, in decode
-  order, a packet more than `1 s` before the target (2026-12-18: the first version decided by the previous packet's
-  time, which could skip the target in a stream with fewer than two pictures a second).
+- **Accurate-seek non-reference skipping:** while `VideoWorker`'s `from` is `Some(target)`, the decoding decides before
+  sending each packet: while the latest packet time sent in the epoch, that packet included, lies more than `1 s` before
+  `target` it calls `decoder.set_skip_non_ref(true)`, otherwise `set_skip_non_ref(false)`; once `from` is cleared
+  skipping stops at once. A non-reference B-frame shown at the target is decoded after the later reference it depends
+  on, whose time lies past the target, so it is never skipped however far apart the pictures are (2026-12-18: the first
+  version decided by the previous packet's time, which could skip the target in a stream with fewer than two pictures a
+  second). A non-reference P-frame shown at the target is still skipped if the pictures are more than `1 s` apart.
 - **`koma-viewer` and `koma-player --example play --hw`:** `koma-viewer` replaces its `wgpu::Adapter::request_device`
   setup with `koma_render::open_device()`, builds `koma_ffmpeg::HardwareDevice` when `HwDecodeCap` is available, draws
   hardware frames via `Renderer::draw_gpu` (or `draw_gpu_timed` under `--measure`) and software frames via
