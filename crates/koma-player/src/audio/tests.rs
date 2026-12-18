@@ -175,6 +175,7 @@ fn fill(queue: &Queue, clip: &[u8], to: To, numbers: Range<usize>) {
         shift: ms(to.shift).as_nanos(),
         start: ms(to.start),
         end: to.end.map(ms),
+        sample_aspect: (1, 1),
     };
     queue.push_item(Item::Part(Box::new(part)));
     let mut packet = Packet::new().unwrap();

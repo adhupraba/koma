@@ -2,23 +2,29 @@
 
 use std::collections::VecDeque;
 use std::mem;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use koma_audio::Position;
 use koma_core::MediaTime;
 use koma_ffmpeg::{FfmpegError, VideoFrame};
+use koma_render::Slot;
 
 use crate::worker::{Wake, lock, try_lock};
 
 /// How many pictures wait at most.
 pub(crate) const ROOM: usize = 6;
 
+/// Pre-allocated capacity for hardware frames still being read by the GPU after replacement.
+const IN_FLIGHT_CAPACITY: usize = 16;
+
 /// The picture on the screen.
 #[derive(Default)]
 pub(crate) struct Shown {
     /// The picture, once there was one.
     pub(crate) frame: Option<VideoFrame>,
+    /// Pre-staged GPU upload buffer for a software picture, moved out on the first [`Player::frame_at`] that sees it.
+    pub(crate) staged: Option<Slot>,
     /// The picture's epoch.
     pub(crate) epoch: u32,
     /// The picture's Playable time.
@@ -29,30 +35,125 @@ pub(crate) struct Shown {
     pub(crate) fresh: bool,
     /// Whether the last [`FrameQueue::take`] found the queue in use. There may be a newer picture, so ask again soon, also while paused.
     pub(crate) busy: bool,
+    /// Monotonic identifier of the currently shown picture (`0` when none).
+    frame_gen: u64,
+    /// Whether [`FrameQueue::defer_release`] has been called for the currently shown picture.
+    deferred: bool,
 }
 
-/// Pictures of one epoch, in the order of their times. The video thread fills it, and the thread that shows them never waits for it. The
-/// pictures travel by swapping, so no frame is made once enough are in use.
+/// Keeps a shown [`VideoFrame`] alive until the GPU finishes reading it.
+///
+/// Call [`Self::complete`] from `wgpu::Queue::on_submitted_work_done`. Dropping an uncompleted
+/// ticket (for example on shutdown or device loss) releases the reference cleanly too.
+#[must_use = "dropping the ticket releases the frame at once, while the GPU may still read it"]
+pub struct ReleaseTicket {
+    queue: Arc<FrameQueue>,
+    frame_gen: u64,
+}
+
+impl ReleaseTicket {
+    /// Marks the GPU submission as finished and returns the frame to the pool if it was already replaced.
+    pub fn complete(self) {
+        // Dropping `self` invokes `Drop`, which releases the in-flight reference.
+    }
+}
+
+impl Drop for ReleaseTicket {
+    fn drop(&mut self) {
+        self.queue.complete_ticket(self.frame_gen);
+    }
+}
+
+struct ReadyFrame {
+    frame: VideoFrame,
+    staged: Option<Slot>,
+    media: MediaTime,
+}
+
+struct InFlightFrame {
+    frame_gen: u64,
+    epoch: u32,
+    refs: u32,
+    frame: Option<VideoFrame>,
+}
+
+/// Pictures of one epoch, in the order of their times. The video thread fills it, and the thread that shows them never waits for it to
+/// take a picture; only [`FrameQueue::defer_release`] and the completion of a [`ReleaseTicket`] wait for the lock, which every user holds
+/// for a few pointer moves. The pictures travel by swapping, so no frame is made once enough are in use.
 pub(crate) struct FrameQueue {
     state: Mutex<State>,
     /// The first epoch of the open film.
     first: AtomicU32,
 }
 
-#[derive(Default)]
 struct State {
     epoch: u32,
-    waiting: VecDeque<(VideoFrame, MediaTime)>,
+    waiting: VecDeque<ReadyFrame>,
     /// Frames for the next pushes. They still hold their last picture.
     spare: Vec<VideoFrame>,
+    /// Frames currently referenced by submitted GPU work. Preserved across [`FrameQueue::restart`].
+    in_flight: Vec<InFlightFrame>,
+    /// Next generation number to assign to a newly shown picture.
+    next_gen: u64,
     producer: Wake,
+}
+
+impl State {
+    fn with_capacity(
+        epoch: u32,
+        producer: Wake,
+        in_flight: Vec<InFlightFrame>,
+        next_gen: u64,
+    ) -> Self {
+        Self {
+            epoch,
+            waiting: VecDeque::new(),
+            spare: Vec::new(),
+            in_flight,
+            next_gen,
+            producer,
+        }
+    }
+
+    /// Retires `old` (which belonged to `epoch` and `frame_gen`): parks it in `in_flight` while the
+    /// GPU still holds a reference, otherwise pushes it to `spare` when `keep_spare` is true or
+    /// returns it to be dropped outside the lock.
+    fn retire(
+        &mut self,
+        old: VideoFrame,
+        frame_gen: u64,
+        deferred: bool,
+        keep_spare: bool,
+    ) -> Option<VideoFrame> {
+        if deferred
+            && let Some(entry) = self
+                .in_flight
+                .iter_mut()
+                .find(|entry| entry.frame_gen == frame_gen)
+        {
+            entry.frame = Some(old);
+            return None;
+        }
+        if keep_spare {
+            self.spare.push(old);
+            None
+        } else {
+            Some(old)
+        }
+    }
 }
 
 impl FrameQueue {
     /// An empty queue of epoch 0.
     pub(crate) fn new() -> Self {
+        let state = State::with_capacity(
+            0,
+            Wake::default(),
+            Vec::with_capacity(IN_FLIGHT_CAPACITY),
+            1,
+        );
         Self {
-            state: Mutex::default(),
+            state: Mutex::new(state),
             first: AtomicU32::new(0),
         }
     }
@@ -63,27 +164,26 @@ impl FrameQueue {
     }
 
     /// Drops what waits and begins `epoch`. Only the video thread calls it: a picture says nothing about its epoch, so one pushed afterwards
-    /// counts as of this one.
+    /// counts as of this one. Hardware frames still referenced by GPU submissions stay alive in `in_flight`.
     pub(crate) fn restart(&self, epoch: u32) {
         let mut state = lock(&self.state);
-        let next = State {
-            epoch,
-            producer: state.producer.clone(),
-            ..State::default()
-        };
+        let in_flight = mem::take(&mut state.in_flight);
+        let next = State::with_capacity(epoch, state.producer.clone(), in_flight, state.next_gen);
         let old = mem::replace(&mut *state, next);
         // Pictures are large: they go after the lock, and no spare keeps one.
         drop(state);
         drop(old);
     }
 
-    /// Takes the picture and leaves another frame to decode into. `false` when the queue is full; the picture then stays with the caller.
+    /// Takes the picture (and any pre-staged upload slot) and leaves another frame to decode into.
+    /// `false` when the queue is full; the picture and slot then stay with the caller.
     ///
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when no frame can be made.
     pub(crate) fn push(
         &self,
         frame: &mut VideoFrame,
+        staged: &mut Option<Slot>,
         media: MediaTime,
     ) -> Result<bool, FfmpegError> {
         let mut state = lock(&self.state);
@@ -93,7 +193,12 @@ impl FrameQueue {
         let spare = state.spare.pop().map_or_else(VideoFrame::new, Ok);
         spare.map(|spare| {
             let frame = mem::replace(frame, spare);
-            state.waiting.push_back((frame, media));
+            let staged = staged.take();
+            state.waiting.push_back(ReadyFrame {
+                frame,
+                staged,
+                media,
+            });
             true
         })
     }
@@ -105,10 +210,15 @@ impl FrameQueue {
         if heard.epoch != state.epoch {
             return None;
         }
-        let due = |picture: &(VideoFrame, MediaTime)| picture.1 <= heard.media;
+        let due = |picture: &ReadyFrame| picture.media <= heard.media;
         let last_due = state.waiting.iter().rposition(due);
         state.skip(last_due.unwrap_or(0));
-        state.waiting.iter().skip(1).map(|picture| picture.1).min()
+        state
+            .waiting
+            .iter()
+            .skip(1)
+            .map(|picture| picture.media)
+            .min()
     }
 
     /// Takes the pictures of this epoch and those before it from the screen, because their film is closed.
@@ -128,44 +238,149 @@ impl FrameQueue {
         lock(&self.state).waiting.len()
     }
 
+    /// How many spare frames the queue holds, for tests.
+    #[cfg(test)]
+    pub(crate) fn spare_len(&self) -> usize {
+        lock(&self.state).spare.len()
+    }
+
+    /// Registers an in-flight GPU reference to the currently shown frame, returning a ticket to
+    /// complete once the GPU finishes reading it. Returns `None` when no picture is shown.
+    pub(crate) fn defer_release(self: &Arc<Self>, shown: &mut Shown) -> Option<ReleaseTicket> {
+        shown.frame.as_ref()?;
+        let frame_gen = shown.frame_gen;
+        let epoch = shown.epoch;
+        let mut state = lock(&self.state);
+        if let Some(entry) = state
+            .in_flight
+            .iter_mut()
+            .find(|entry| entry.frame_gen == frame_gen)
+        {
+            entry.refs += 1;
+        } else {
+            state.in_flight.push(InFlightFrame {
+                frame_gen,
+                epoch,
+                refs: 1,
+                frame: None,
+            });
+        }
+        drop(state);
+        shown.deferred = true;
+        Some(ReleaseTicket {
+            queue: Arc::clone(self),
+            frame_gen,
+        })
+    }
+
+    /// Safely retires `shown`'s frame on player teardown, keeping it alive in `in_flight` if any
+    /// [`ReleaseTicket`] is still outstanding.
+    pub(crate) fn release_shown(&self, shown: &mut Shown) {
+        if shown.deferred
+            && let Some(old) = shown.frame.take()
+        {
+            let frame_gen = shown.frame_gen;
+            shown.deferred = false;
+            let dropped = lock(&self.state).retire(old, frame_gen, true, false);
+            drop(dropped);
+        }
+    }
+
+    fn complete_ticket(&self, frame_gen: u64) {
+        let dropped = {
+            let mut state = lock(&self.state);
+            let pos = state
+                .in_flight
+                .iter()
+                .position(|entry| entry.frame_gen == frame_gen);
+            if let Some(pos) = pos {
+                state.in_flight[pos].refs -= 1;
+                if state.in_flight[pos].refs == 0 {
+                    let entry = state.in_flight.swap_remove(pos);
+                    let keep = entry.epoch == state.epoch
+                        && entry.epoch >= self.first.load(Ordering::Relaxed);
+                    match entry.frame {
+                        Some(frame) if keep => {
+                            state.spare.push(frame);
+                            None
+                        }
+                        other => other,
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        drop(dropped);
+    }
+
     /// Puts the picture for the time `clock` on the screen, if it is another one. Never waits: while the video thread holds the lock, the
     /// picture stays.
     pub(crate) fn take(&self, shown: &mut Shown, clock: Option<Position>) {
         shown.fresh = false;
         let is_old = |epoch| epoch < self.first.load(Ordering::Relaxed);
-        if shown.frame.is_some() && is_old(shown.epoch) {
+        let state = try_lock(&self.state);
+        shown.busy = state.is_none();
+        let mut dropped = None;
+        let Some(mut state) = state else {
+            // An un-deferred old picture has no GPU reader and can disappear immediately.
+            if shown.frame.is_some() && is_old(shown.epoch) && !shown.deferred {
+                *shown = Shown {
+                    fresh: true,
+                    busy: true,
+                    ..Shown::default()
+                };
+            }
+            return;
+        };
+        if is_old(shown.epoch)
+            && let Some(old) = shown.frame.take()
+        {
+            dropped = state.retire(old, shown.frame_gen, shown.deferred, false);
             *shown = Shown {
                 fresh: true,
                 ..Shown::default()
             };
         }
-        let state = try_lock(&self.state);
-        shown.busy = state.is_none();
-        let Some(mut state) = state.filter(|state| !is_old(state.epoch)) else {
+        if is_old(state.epoch) {
+            drop(state);
+            drop(dropped);
             return;
-        };
+        }
         let epoch = shown.frame.as_ref().map(|_| shown.epoch);
-        let times = state.waiting.iter().map(|(_, media)| *media);
+        let times = state.waiting.iter().map(|ready| ready.media);
         let count = choose(state.epoch, times, epoch, clock);
         let skipped = count.saturating_sub(1);
         state.skip(skipped);
         if count > 0
-            && let Some((frame, media)) = state.waiting.pop_front()
+            && let Some(ready) = state.waiting.pop_front()
         {
-            state.spare.extend(shown.frame.replace(frame));
+            let old_gen = shown.frame_gen;
+            let old_deferred = shown.deferred;
+            if let Some(old) = shown.frame.replace(ready.frame) {
+                dropped = state.retire(old, old_gen, old_deferred, true);
+            }
+            shown.staged = ready.staged;
             shown.epoch = state.epoch;
-            shown.media = media;
+            shown.media = ready.media;
+            shown.frame_gen = state.next_gen;
+            state.next_gen += 1;
+            shown.deferred = false;
             shown.fresh = true;
             state.producer.notify();
         }
         shown.skipped += skipped as u64;
+        drop(state);
+        drop(dropped);
     }
 }
 
 impl State {
     /// Drops the first `count` pictures, of which there are as many, and keeps their frames.
     fn skip(&mut self, count: usize) {
-        let frames = self.waiting.drain(..count).map(|(frame, _)| frame);
+        let frames = self.waiting.drain(..count).map(|ready| ready.frame);
         self.spare.extend(frames);
     }
 }
@@ -224,8 +439,12 @@ mod tests {
     /// Pushes an empty picture for each time.
     fn push(queue: &FrameQueue, times: &[i64]) {
         let mut frame = VideoFrame::new().unwrap();
+        let mut staged = None;
         for time in times {
-            assert!(queue.push(&mut frame, ms(*time)).unwrap(), "{time}");
+            assert!(
+                queue.push(&mut frame, &mut staged, ms(*time)).unwrap(),
+                "{time}"
+            );
         }
     }
 
@@ -280,10 +499,11 @@ mod tests {
         let queue = FrameQueue::new();
         push(&queue, &[0, 40, 80, 120, 160]);
         let mut frame = picture();
-        assert!(queue.push(&mut frame, ms(200)).unwrap());
+        let mut staged = None;
+        assert!(queue.push(&mut frame, &mut staged, ms(200)).unwrap());
         assert_eq!((queue.len(), frame.width()), (ROOM, 0));
         frame = picture();
-        assert!(!queue.push(&mut frame, ms(240)).unwrap());
+        assert!(!queue.push(&mut frame, &mut staged, ms(240)).unwrap());
         assert_eq!((queue.len(), frame.width()), (ROOM, 320));
     }
 
@@ -294,7 +514,8 @@ mod tests {
         assert_eq!(take(&queue, &mut shown, Some(at(1, 0))), (0, false, 0));
         assert!(shown.frame.is_none());
         let mut frame = picture();
-        queue.push(&mut frame, ms(40)).unwrap();
+        let mut staged = None;
+        queue.push(&mut frame, &mut staged, ms(40)).unwrap();
         push(&queue, &[80, 120, 160]);
         assert_eq!(take(&queue, &mut shown, None), (40, true, 0));
         assert_eq!(shown.frame.as_ref().unwrap().width(), 320);
@@ -436,5 +657,167 @@ mod tests {
         assert_eq!(queue.len(), 1);
         let mut shown = Shown::default();
         assert_eq!(take(&queue, &mut shown, Some(at(1, 900))), (160, true, 0));
+    }
+
+    #[test]
+    fn defer_release_holds_displaced_frame_until_ticket_completes() {
+        let queue = Arc::new(FrameQueue::new());
+        let mut shown = Shown::default();
+        assert!(queue.defer_release(&mut shown).is_none());
+        // Pre-allocated capacity avoids heap allocation in steady state.
+        assert!(lock(&queue.state).in_flight.capacity() >= IN_FLIGHT_CAPACITY);
+
+        let mut frame1 = picture();
+        let mut staged = None;
+        queue.push(&mut frame1, &mut staged, ms(0)).unwrap();
+        push(&queue, &[40, 80]);
+
+        // Show frame 1 and defer its release twice (e.g. two redraws while paused).
+        assert_eq!(take(&queue, &mut shown, Some(at(0, 0))), (0, true, 0));
+        let t1 = queue.defer_release(&mut shown).unwrap();
+        let t2 = queue.defer_release(&mut shown).unwrap();
+
+        // Advancing to frame 2 parks frame 1 in `in_flight` instead of `spare`.
+        assert_eq!(take(&queue, &mut shown, Some(at(0, 40))), (40, true, 0));
+        {
+            let state = lock(&queue.state);
+            assert!(state.spare.is_empty());
+            assert_eq!(state.in_flight.len(), 1);
+            assert_eq!(state.in_flight[0].refs, 2);
+            assert_eq!(state.in_flight[0].frame.as_ref().unwrap().width(), 320);
+        }
+
+        // First ticket completes: frame 1 stays in flight because second ticket is still live.
+        t1.complete();
+        {
+            let state = lock(&queue.state);
+            assert!(state.spare.is_empty());
+            assert_eq!(state.in_flight.len(), 1);
+            assert_eq!(state.in_flight[0].refs, 1);
+        }
+
+        // Second ticket completes: frame 1 recycles into `spare` with its pixel buffer intact.
+        t2.complete();
+        {
+            let state = lock(&queue.state);
+            assert!(state.in_flight.is_empty());
+            assert_eq!(state.spare.len(), 1);
+            assert_eq!(state.spare[0].width(), 320);
+        }
+
+        // Early completion (before replacement) removes the in-flight slot and recycles on take.
+        let t3 = queue.defer_release(&mut shown).unwrap();
+        t3.complete();
+        assert!(lock(&queue.state).in_flight.is_empty());
+        assert_eq!(take(&queue, &mut shown, Some(at(0, 80))), (80, true, 0));
+        assert_eq!(lock(&queue.state).spare.len(), 2);
+    }
+
+    #[test]
+    fn restart_forget_and_teardown_keep_in_flight_frames_alive() {
+        let queue = Arc::new(FrameQueue::new());
+        let mut shown = Shown::default();
+        queue.restart(1);
+        let mut frame = picture();
+        let mut staged = None;
+        queue.push(&mut frame, &mut staged, ms(0)).unwrap();
+        take(&queue, &mut shown, Some(at(1, 0)));
+        let t1 = queue.defer_release(&mut shown).unwrap();
+
+        // Restart preserves in-flight entries across epochs.
+        queue.restart(2);
+        push(&queue, &[500]);
+        take(&queue, &mut shown, Some(at(2, 500)));
+        assert_eq!(lock(&queue.state).in_flight.len(), 1);
+        assert!(lock(&queue.state).spare.is_empty());
+        // Dropping an old-epoch ticket drops the frame without polluting the new epoch's `spare`.
+        drop(t1);
+        assert!(lock(&queue.state).in_flight.is_empty());
+        assert!(lock(&queue.state).spare.is_empty());
+
+        // Forget while deferred keeps the frame in flight when lock is held, then parks it once free.
+        let t2 = queue.defer_release(&mut shown).unwrap();
+        queue.forget(2);
+        {
+            let _held = lock(&queue.state);
+            take(&queue, &mut shown, Some(at(2, 500)));
+            assert!(shown.busy);
+            assert!(shown.frame.is_some());
+        }
+        take(&queue, &mut shown, Some(at(2, 500)));
+        assert!(!shown.busy && shown.fresh && shown.frame.is_none());
+        assert_eq!(lock(&queue.state).in_flight.len(), 1);
+        assert!(lock(&queue.state).in_flight[0].frame.is_some());
+        t2.complete();
+        assert!(lock(&queue.state).in_flight.is_empty());
+        assert!(lock(&queue.state).spare.is_empty());
+
+        // Non-deferred old picture disappears immediately even when lock is held.
+        queue.restart(3);
+        push(&queue, &[100]);
+        take(&queue, &mut shown, Some(at(3, 100)));
+        queue.forget(3);
+        {
+            let _held = lock(&queue.state);
+            take(&queue, &mut shown, Some(at(3, 100)));
+            assert!(shown.busy && shown.fresh && shown.frame.is_none());
+        }
+
+        // Teardown via `release_shown` parks a deferred frame and is a no-op when not deferred.
+        queue.release_shown(&mut shown);
+        queue.restart(4);
+        push(&queue, &[200]);
+        take(&queue, &mut shown, Some(at(4, 200)));
+        let t3 = queue.defer_release(&mut shown).unwrap();
+        queue.release_shown(&mut shown);
+        assert!(shown.frame.is_none());
+        assert!(lock(&queue.state).in_flight[0].frame.is_some());
+        t3.complete();
+        assert!(lock(&queue.state).in_flight.is_empty());
+    }
+
+    #[test]
+    fn unknown_tickets_and_empty_deferred_shown_are_no_ops() {
+        let queue = FrameQueue::new();
+        queue.complete_ticket(u64::MAX);
+        assert!(lock(&queue.state).in_flight.is_empty());
+
+        let mut shown = Shown {
+            deferred: true,
+            ..Shown::default()
+        };
+        queue.release_shown(&mut shown);
+        assert!(shown.deferred);
+        assert!(shown.frame.is_none());
+    }
+
+    #[test]
+    fn frame_generations_keep_deferred_frames_distinct() {
+        let queue = Arc::new(FrameQueue::new());
+        let mut shown = Shown::default();
+        queue.restart(1);
+        push(&queue, &[0, 40, 80]);
+
+        take(&queue, &mut shown, Some(at(1, 0)));
+        let t1 = queue.defer_release(&mut shown).unwrap();
+        take(&queue, &mut shown, Some(at(1, 40)));
+        let t2 = queue.defer_release(&mut shown).unwrap();
+        assert_eq!(lock(&queue.state).in_flight.len(), 2);
+
+        t1.complete();
+        assert_eq!(lock(&queue.state).spare.len(), 1);
+        assert_eq!(lock(&queue.state).in_flight.len(), 1);
+
+        take(&queue, &mut shown, Some(at(1, 80)));
+        {
+            let state = lock(&queue.state);
+            assert_eq!(state.spare.len(), 1);
+            assert_eq!(state.in_flight.len(), 1);
+            assert!(state.in_flight[0].frame.is_some());
+            assert_eq!(state.in_flight[0].refs, 1);
+        }
+        t2.complete();
+        assert_eq!(lock(&queue.state).spare.len(), 2);
+        assert!(lock(&queue.state).in_flight.is_empty());
     }
 }

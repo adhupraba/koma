@@ -23,7 +23,7 @@ Finish Phase 1 step 5b (Linux zero-copy hardware decoding) by landing Tasks 7–
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-Branch `feat/mutants-900-inplace`: raises the per-shard mutation budget to 900 s ([ADR-0050](adr/0050-mutation-budget-900-s-and-in-place-ci.md)), adds `--in-place` to `cargo xtask ci` and `cargo xtask mutants`, and makes both CI mutation jobs run in place so the shared target cache keeps matching the workspace path.
+Branch `feat/step5b-4a2-player-hw` (Task 7): retires hardware frames through `ReleaseTicket`, `Player::defer_release` and `FrameQueue`'s pre-allocated in-flight ring until their GPU submission completes, and wires hardware decode: `VideoConfig`/`Player::with_video`, hardware decoder opening with extra surfaces, off-UI-thread software staging, accurate-seek `skip_non_ref` toggling, sample-aspect propagation and the staged `Picture`.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -45,6 +45,10 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 5b, Task 7 (whole-branch review, 2026-12-18):
+- `koma-player`'s tests check that a staged `Slot` is there, not that its bytes match `source_frame` (plan Task 7 Step 1); `koma-render`'s staging tests cover the bytes.
+- The in-flight ring holds up to 16 frames while `EXTRA_HW_FRAMES` counts 3 in flight; a renderer that keeps more submissions open can run the decoder's surface pool dry.
+
 - **Rendering without a GPU (owner, 2026-12-13):** when no hardware GPU API is available, Koma must still play by rendering on the
   CPU, through a software GPU (WARP on Windows, lavapipe on Linux; every supported Mac has Metal) instead of only showing the message box
   of [platforms](platforms.md#when-a-requirement-is-not-met). Not in step 5a; designed with the GPU selection of 5b or with safe mode in

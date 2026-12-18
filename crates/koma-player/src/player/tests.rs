@@ -111,6 +111,7 @@ impl Bench {
             &shared,
             opener(),
             Box::new(device.clone()),
+            VideoConfig::default(),
             Box::new(move |event| tell.send(event).unwrap()),
             origin,
             now,
@@ -674,6 +675,7 @@ fn an_engine_that_ends_tells_no_error() {
         &shared,
         opener(),
         Box::new(device),
+        VideoConfig::default(),
         on_event,
         Instant::now(),
         now,
@@ -699,4 +701,41 @@ fn a_crash_of_the_engine_is_an_error() {
     let player = Player::new(opener(), Box::new(device), on_event).unwrap();
     player.command(open("mp4", 0, false));
     wait_for(&events, FAILED);
+}
+
+#[test]
+fn player_with_video_stages_frames_and_defers_release() {
+    let gpu = koma_render::open_device().expect("test GPU adapter");
+    let device = FakeDevice::new(48_000, 2);
+    let (tell, events) = mpsc::channel();
+    let config = VideoConfig {
+        hardware: None,
+        staging_device: Some(gpu.device.clone()),
+    };
+    let mut player = Player::with_video(opener(), Box::new(device.clone()), config, move |event| {
+        let _ = tell.send(event);
+    })
+    .unwrap();
+    assert!(player.defer_release().is_none());
+
+    player.command(open("mp4", 0, true));
+    wait_for(&events, Paused);
+
+    let picture = player.frame_at(Instant::now());
+    assert!(picture.frame.is_some());
+    assert!(picture.fresh);
+    assert!(picture.staged.is_some());
+    drop(picture);
+
+    // Deferring release keeps the shown frame alive even if the player is dropped before completion.
+    let frames = Arc::clone(&player.frames);
+    let spare_before = frames.spare_len();
+    let ticket = player.defer_release().expect("shown frame can be deferred");
+    drop(player);
+    ticket.complete();
+    assert_eq!(
+        frames.spare_len(),
+        spare_before + 1,
+        "the deferred shown frame returns to the spare pool"
+    );
 }
