@@ -19,11 +19,11 @@ Last updated: 2026-12-19
 - CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md), budget and in-place mode in [ADR-0050](adr/0050-mutation-budget-900-s-and-in-place-ci.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 900 s budget, both with cargo-mutants `--in-place` in the throwaway checkout, so a pull request may hold more mutants. Since ADR-0042 the mutants' tests run with cargo-nextest and stop at the first failure, which saves 40 to 46 % on Linux, 14 to 29 % on Windows and less on macOS, which now sets the limit.
 
 ## Next action
-Phase 1 step 5b (Linux zero-copy hardware decoding) is complete; the 4K hardware measurements for AMD 780M (VA-API), RTX 4060 (Vulkan Video) and `llvmpipe` software-GPU fallback are recorded in [performance](testing/performance.md#hardware-decoding-and-4k-playback-2026-12-16). Next is the design of 5c (dynamic peak, HDR10+, Dolby Vision, advanced scalers, ambient light and the blurred frame for glass), against the [step 5 design](superpowers/specs/2026-12-13-koma-render-step5-design.md#7-outline-of-5c). Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 5c is designed ([step 5 design §7](superpowers/specs/2026-12-13-koma-render-step5-design.md#7-design-of-5c--dynamic-peak-ambient-light-and-the-glass-backdrop), 2026-12-19): dynamic peak (the GPU counts a histogram, Rust decides the scene's peak from its readback), the ambient-light copy and glow, and the blurred glass backdrop over video. The owner chose on 2026-12-19 to keep the roadmap's phases: HDR10+ and Dolby Vision stay in phase 2, EWA-Lanczos and FSR 1 in phase 3. Next is the 5c plan (`docs/superpowers/plans/`), batched into the three pull requests of §7.9, then its test-driven implementation. Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-None. The next work is the design of step 5c (see Next action).
+- The step 5c design pull request (`docs/step5c-design`). The plan follows once it is merged.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -38,7 +38,7 @@ Open owner rows of the [verify register](verify-register.md):
 - V-84: a Mac with only the Xcode command line tools lets bindgen find libclang.
 - Say whether the tone example (`cargo run -p koma-audio --example tone`), played on the laptop's speakers on 2026-12-12, came from the left before the right.
 - V-87: listen to speech and music on real speakers at 0.25× to 2× (`cargo run --release -p koma-player --example play -- <file> --speed 250`, up to `--speed 2000`), and run the same example once on battery power. Plan 4b's last two checks wait for this.
-- Step 5a visual check (Task 15): run `koma-viewer` on the 4K sample, an SDR film and `crates/koma-ffmpeg/tests/media/hdr10-meta.mkv` on both displays (AMD 165 Hz panel and NVIDIA 240 Hz Odyssey) and judge colour, highlights, banding, motion and whether `REFERENCE_WHITE` (0.9) or `KNEE` (0.75) need adjustment.
+- Step 5a visual check (Task 15), moved after step 5c so it is done once with dynamic peak on (step 5 design §7.8): run `koma-viewer` on the 4K sample, an SDR film and `crates/koma-ffmpeg/tests/media/hdr10-meta.mkv` on both displays (AMD 165 Hz panel and NVIDIA 240 Hz Odyssey) and judge colour, highlights, banding, motion and whether `REFERENCE_WHITE` (0.9) or `KNEE` (0.75) need adjustment.
 - Run the Windows and macOS parts of spikes S1 and S4 on the owner's machines ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)):
   deferred by the owner on 2026-12-09 until they have access to the machines again. They come before ADR-0005 is
   accepted, before the Windows and macOS hardware-decode paths are built and before Windows and macOS multichannel

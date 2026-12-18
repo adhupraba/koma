@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-15.
+2026-12-19.
 
 ## Open
 
@@ -20,6 +20,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-07 | Wayland compositors (GNOME, KDE) offer the colour management needed for HDR | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); GNOME 50.1 does (S7, 2026-12-02), KDE unchecked | Claude | Open, deferred to phase 2 |
 | | **Video and UI composition** | | | | |
 | V-70 | Glass over playing video (the blurred video frame with the player shades redrawn) matches the mock-up's glass over video | [ADR-0025](adr/0025-video-and-ui-composition.md) | Claude's side-by-side check against the mock-up when the player UI is built (owner delegated, 2026-12-06), phase 1 step 11 | Claude | Open |
+| V-88 | Skia's `backdrop-blur` on Slint's `Rgba8Unorm` wgpu surface blurs sRGB-encoded values, not linear light, so `koma-render`'s glass backdrop blurs encoded values to match | [step 5 design §7.6](superpowers/specs/2026-12-13-koma-render-step5-design.md#76-glass-backdrop) | phase 1 step 5c: render a hard edge under a Slint `backdrop-blur` and compare with encoded and linear references | Claude | Open |
 | V-08 | Which wgpu 30 backends implement the HDR surface colour spaces | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8); Linux Vulkan: PQ in `Rgb10a2Unorm`, no scRGB (S7, 2026-12-02) | Claude | Open, deferred to phase 2 |
 | V-09 | Windows: scRGB or HDR10 swap chain; for two layers, a DirectComposition video visual under the UI swap chain in one window | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |
 | V-10 | macOS: EDR with a float, extended-range layer; for two layers, a `CAMetalLayer` under Slint's layer | [ADR-0025](adr/0025-video-and-ui-composition.md) | phase 2 (S7 or S8) | Claude | Open, deferred to phase 2 |

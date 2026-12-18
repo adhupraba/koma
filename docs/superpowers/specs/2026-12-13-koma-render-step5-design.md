@@ -1,9 +1,12 @@
 # Phase 1 step 5: `koma-render` and hardware decoding — design
 
-- **Date:** 2026-12-13 (amended 2026-12-15: section 6, step 5b Linux zero-copy hardware decoding, designed in full)
+- **Date:** 2026-12-13 (amended 2026-12-15: section 6, step 5b Linux zero-copy hardware decoding, designed in full;
+  amended 2026-12-19: section 7, step 5c dynamic peak, ambient light and the glass backdrop, designed in full)
 - **Status:** approved; owner decisions of 2026-12-13: option A (section 2), the window in a development program (5.6),
   HDR as bright as SDR (5.3); owner direction of 2026-12-15: implement the highest-performance, zero-late-refactoring
-  step 5b architecture now ([ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md))
+  step 5b architecture now ([ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md)); owner decisions of 2026-12-19:
+  5c keeps the roadmap's phases (7.1, option A) and dynamic peak is decided in Rust from a read-back histogram (7.3,
+  option 1)
 - **Roadmap:** [phase 1 step 5](../../roadmap.md#phase-1--core-player-and-library-local--smb)
 - **Builds on:** [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md) (hardware decode and the frame hand-off;
   Proposed, Linux part met), [ADR-0025](../../adr/0025-video-and-ui-composition.md) (one layer in phase 1, the six
@@ -30,13 +33,13 @@ Step 5 is too large for one plan. It is built in three parts, each with its own 
 |---|---|---|
 | **5a** | The render core on software frames: colour conversion, linear light, HDR-to-SDR tone mapping, gamut mapping, bilinear and bicubic scaling, the 8-bit output pass. A bare window in the development program `koma-viewer` shows it. | Everything later draws through this pipeline, and the owner can judge the picture from the first part. |
 | **5b** | Zero-copy hardware decoding on Linux: Vulkan Video on NVIDIA, VA-API on AMD, the `GpuFrame` hand-off, import cache and synchronisation per ADR-0005. | Fixes the 4K seek budgets; feeds the same conversion pass. |
-| **5c** | Dynamic peak detection, HDR10+, Dolby Vision, the advanced scalers, ambient light and the blurred frame for glass. | Refinements on a pipeline that already works end to end. |
+| **5c** | Dynamic peak detection, ambient light and the blurred frame for glass (owner, 2026-12-19: HDR10+ and Dolby Vision stay in phase 2, the advanced scalers in phase 3; section 7.1). | Refinements on a pipeline that already works end to end. |
 
 Approaches considered: **B** (hardware decoding first) gives fast 4K seeks sooner, but decoded frames would have no
 correct way to the screen until the render core exists; **C** (render core without a window until step 11) is less
 code now, but the owner could not see the picture for many steps, and the composition with Slint (shared device,
-texture import, rendering notifier) would stay unproven until integration. This document designs 5a in full and
-outlines 5b and 5c; each of those gets its own design section update before its plan.
+texture import, rendering notifier) would stay unproven until integration. This document designs 5a in full; 5b
+(section 6) and 5c (section 7) were designed in full before their plans.
 
 ## 3. Goals, non-goals, anti-goals (5a)
 **Goals**
@@ -454,10 +457,217 @@ Per [ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md), `koma-cor
     budgets, plus software-GPU (`lavapipe`) fallback, and record all numbers in
     [performance](../../testing/performance.md).
 
-## 7. Outline of 5c
-Dynamic peak from a compute histogram of each frame (BT.2390 with a per-scene peak); HDR10+ dynamic metadata; Dolby
-Vision profiles 5 and 8 (RPU parsed by `dolby_vision`, reshaping in Koma's shaders); EWA-Lanczos and FSR 1 for
-"Advanced Upscaling"; the 48 × 24 ambient-light copy; the quarter-size blurred frame for glass over video (ADR-0025).
+## 7. Design of 5c — Dynamic peak, ambient light and the glass backdrop
+
+### 7.1 Scope (owner decision, 2026-12-19: option A)
+The outline of 5c listed six refinements. The roadmap puts Dolby Vision and HDR10+ in phase 2, beside HDR output, and
+Advanced Upscaling (EWA-Lanczos, FSR 1) and Ambient Mode in phase 3. The owner chose on 2026-12-19 to keep the
+roadmap: 5c builds what phase 1 needs, and the rest waits for its phase.
+
+| Option | What 5c builds | Outcome |
+|---|---|---|
+| **A** | dynamic peak, the ambient-light copy and glow, the blurred glass backdrop | **chosen** |
+| B | all six, Dolby Vision, HDR10+ and the two scalers included | rejected: pulls phase-2 and phase-3 work into phase 1 and delays steps 6 to 11 |
+| C | the glass backdrop only, dynamic peak after the owner's tone-map check | rejected: the tone-map check is better done once, with dynamic peak on |
+
+Ambient light is in 5c although the roadmap names Ambient Mode in phase 3: the player of the UI spec (§2.9) and the
+mock-up already show it in phase 1, it is drawn into the same picture as the glass backdrop, and it costs one small
+pass. The roadmap's phase-3 entry keeps what is left of Ambient Mode beyond the player's glow.
+
+### 7.2 Goals, non-goals, anti-goals (5c)
+**Goals**
+- **Dynamic peak for PQ content.** The tone curve of 5.3 takes its source peak from the picture itself, scene by
+  scene, instead of only from `MaxCLL` or the mastering display, so dark scenes keep their highlights uncompressed and
+  bright scenes are compressed only as much as they need. Values below the knee (`KNEE` × SDR peak, about 169 cd/m²)
+  pass unchanged whatever the peak, so faces and mid-tones never change brightness with the scene; only highlights do.
+- **Ambient light.** The bars around a letterboxed picture glow with the colours of the current frame, from a 48 × 24
+  copy of it, smoothly enlarged to the whole target under the picture, at the level the caller gives (Off, Subtle,
+  Balanced, Vivid, Max in the UI spec), and looking as the mock-up does.
+- **Glass backdrop over video (ADR-0025).** On request, the finished picture (video, bars and glow) is reduced to a
+  quarter of its width and height and blurred with a separable Gaussian of the mock-up's blur, into a second
+  `Rgba8Unorm` texture the caller gives, which the glass component of `koma-ui` draws under its panels.
+- **The owner can judge all three in `koma-viewer`** (7.7), and the tone-map check of 5.7 (`REFERENCE_WHITE`, `KNEE`)
+  is done once, after 5c, with dynamic peak on.
+- Every decision stays a pure Rust `f64` function, unit- and mutation-tested; the GPU passes only count, average,
+  filter and apply, and are tested against an `f64` reference ([ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md)).
+
+**Non-goals (5c)**: Dolby Vision and HDR10+ (phase 2); EWA-Lanczos and FSR 1 (phase 3); dynamic peak for HLG (HLG is
+scene-referred and keeps its fixed 1000 cd/m² curve); a user setting for dynamic peak (the UI spec has none); the glass
+component itself, its tint, hairline and the player shades over the backdrop (`koma-ui`, steps 7 and 11; V-70 stays
+open); the default ambient level of the player (step 11, from the UI spec); fixing AMD's 4K bicubic GPU budget (see
+[progress](../../progress.md#deferred-findings)).
+
+**Anti-goals** (failure even if it works): mid-tones or faces visibly changing brightness between scenes; the
+highlights pumping within a scene; a wait on the GPU on the UI thread; per-frame allocation in Koma's code; banding in
+the glow or in the glass backdrop; glass whose blur visibly differs from Slint's `backdrop-blur` over the interface; a
+glow that bleeds over the picture; any of the three adding work when it is switched off.
+
+### 7.3 Approaches considered for dynamic peak (owner decision, 2026-12-19: option 1)
+1. **The GPU counts, Rust decides (chosen).** The convert pass leaves each pixel's tone-mapping signal beside the
+   picture; a compute pass counts it into a histogram; the histogram is copied into a small ring of mappable buffers
+   and read back without waiting; a pure Rust tracker turns it into the scene's peak, and the next frames' curve uses
+   it. Every decision stays in tested Rust. Cost: the peak arrives one to two frames late, so on a hard cut from a dark
+   scene to a bright one the first one or two frames (about 40 to 80 ms at 24 frames per second) are mapped with the
+   previous scene's peak and their brightest highlights clip; mid-tones are not affected (7.2). The tracker jumps at a
+   cut instead of easing, which keeps it to those frames.
+2. **All on the GPU.** A pre-pass measures each frame before it is converted, and the scene and smoothing state lives
+   in WGSL. No delay, but one more pass over the 4K source on the AMD 780M, which already misses its 4K bicubic budget,
+   and the scene logic would sit in shader code that coverage and mutation testing cannot measure, against the crate's
+   rule that every decision is a tested Rust function. Rejected.
+
+If the owner's check (7.8) shows the cut, the histogram can later move ahead of the convert pass with the Rust tracker
+unchanged.
+
+### 7.4 Dynamic peak
+**Signal.** For PQ frames both convert shaders (planar and semi-planar) write the frame's PQ signal of the largest
+linear channel (`pq(m)` of 5.3, before tone mapping, 0 to 1) into the alpha channel of the `Rgba16Float` intermediate,
+which is unused today (16-bit float keeps about 11 bits there, finer than the histogram's bins). The scale and output
+passes ignore alpha and write opaque pixels. SDR and HLG frames write 1.0 as today.
+
+**Histogram.** A compute pass reads the alpha of the intermediate on a grid of every second column and row **[Call]**
+and counts it into 1024 bins uniform in the PQ signal **[Call]** (one bin is about 0.1 % of the signal, under 2.5 % of
+light at 1000 cd/m²). Each workgroup counts into its own shared-memory histogram and adds it to the global one once,
+so the global atomics stay few. The pass runs once per uploaded frame, not on repeated draws of the same frame (a
+resize or a UI repaint), so a paused picture is not counted again. It does not run for SDR or HLG.
+
+**Readback.** The 4 KiB histogram is copied into the next free buffer of a ring of three mappable buffers **[Call]**,
+created once with the renderer, and mapped with `CommandEncoder::map_buffer_on_submit`, which wgpu 30.0.2 provides
+(`wgpu-30.0.2/src/api/command_buffer_actions.rs:103`, checked 2026-12-19), so the mapping starts when the caller
+submits and works the same for `draw` (the caller's encoder) and `draw_gpu` (which submits itself). At the start of
+each draw the renderer polls the device without waiting (`Device::poll` with `PollType::Poll`), takes every buffer
+whose callback has fired, oldest first, hands its counts to the tracker and unmaps it. If all three buffers are still
+in flight, the frame is not counted; the renderer never waits and never allocates. (The callback closure is boxed by
+wgpu; that allocation is inside wgpu, not Koma's code.)
+
+**Tracker (pure Rust, new module `peak`).**
+- `FrameStats::from_histogram(counts) -> Option<FrameStats>` gives the frame's peak, the light below which
+  99.99 % of the counted pixels lie **[Call]** (so a few specular pixels do not set the curve), and its mean PQ
+  signal; an empty histogram gives `None`.
+- `PeakTracker` starts from the static peak (`tonemap::source_peak`, 5a) and, for each frame's stats, detects a scene
+  cut when the mean PQ signal moves from the running mean by more than a threshold **[Call]**, and then jumps to the
+  new frame's peak; within a scene it eases toward each frame's peak with an exponential average over about 20 frames
+  **[Call]**, faster when the peak rises than when it falls **[Call]**, so a highlight that appears clips for as short
+  a time as possible and the picture does not brighten while one leaves.
+- The tracked peak is clamped to the curve's range (above `SDR_PEAK_NITS` the curve compresses; at or below it the
+  curve only scales, as today) and to at most 10 000 cd/m². It is not capped by the static peak, so a stream whose
+  `MaxCLL` is too low still gets its highlights back.
+- The tracker resets to the static peak when the stream changes: transfer, static HDR metadata or frame size differ
+  from the last frame's. A seek needs no signal: its first frames are a cut.
+- Until the first readback arrives (one or two frames after a reset), the curve uses the static peak, which is usually
+  at or above the real peak, so the first frames are at most slightly dim, never clipped by the tracker.
+- The curve of each draw is `Curve::new(tracker.peak())`, built in Rust and passed as uniforms as in 5a; the shaders
+  do not change. `draw` has no queue, so the renderer polls and writes the tracked curve where a queue is at hand:
+  in `upload`, `upload_staged` and `draw_gpu`. For a playing film the delay is the same.
+- `draw_gpu` has no separate upload, so it tells a new frame from a repeated draw by the surface's identity against
+  the last call **[Call]**.
+- Every readback carries the tracker's generation; a readback from before a reset is dropped.
+
+All thresholds, the percentile, the averaging period and the rise and fall rates are named constants in `peak`, tuned
+with the owner's check (7.8) and recorded in 9.
+
+**Comparison switch [Call].** So the owner can compare dynamic and static peak during the check (7.8), `Output`
+gains `dynamic_peak: bool`; with `false` the curve uses the static peak, and no histogram is counted. It is a
+development switch for `koma-viewer`; the player of step 11 always passes `true`, and the UI gets no setting (7.2).
+
+### 7.5 Ambient light
+**Copy.** When the glow is on, a compute pass reduces the tone-mapped linear intermediate (the visible crop at source
+size) to a 48 × 24 `Rgba16Float` texture, each texel the exact box average of the source pixels it covers, so it does
+not shimmer as the picture moves **[Call]**. The whole frame is squeezed into 48 × 24, as the mock-up's `drawImage`
+does. It runs once per uploaded frame.
+
+**Glow.** The scale pass fills the whole target with the copy, enlarged with a cubic B-spline (smooth, no ringing, so
+no banding before the dithered output) **[Call]**, at the caller's level, and draws the picture over it in the letterbox
+rectangle; when the glow is off the bars stay black as in 5a. The mock-up draws the canvas at the level's opacity over
+black in sRGB-encoded values, so the glow's linear light is `decode(level · encode(c))` with `c` the enlarged copy and
+`encode`, `decode` the sRGB curves, which matches the mock-up's look in linear light **[Call]**. A pure function
+`ambient::glow(level, rgb)` is the reference.
+
+**Level.** The caller gives the level as a number from 0 (off) to 1. The mock-up's levels (Off 0, Subtle 0.3,
+Balanced 0.5, Vivid 0.75, Max 1) become theme tokens (`ambient-subtle`, `ambient-balanced`, `ambient-vivid`,
+`ambient-max`) in [theme tokens](../../design/theme-tokens.md), in the same change as this design; `koma-render` holds
+no level values.
+
+### 7.6 Glass backdrop
+**What.** When the caller asks for it, after the scale pass the renderer reduces the target-size linear picture (with
+its bars and glow, before the output pass) to a quarter of the target's width and height, rounded up, by 4 × 4 box
+averages, blurs it with two separable Gaussian passes through one more quarter-size `Rgba16Float` texture, and encodes
+it to 8-bit sRGB with the output pass's dither into the caller's `Rgba8Unorm` texture of that size (ADR-0025 rule 2:
+the caller owns the texture). Dither matters here: Slint enlarges the backdrop four times, which would show banding in
+dark gradients.
+
+**Blur.** The caller gives the standard deviation in physical pixels of the target (the token's 24 logical pixels times
+the window's scale factor, which is how Slint 1.19.1's Skia renderer turns `backdrop-blur` into a Gaussian standard
+deviation: `i-slint-renderer-skia-1.19.1/itemrenderer.rs:949-955`, checked 2026-12-19); the renderer divides it by 4 for the quarter-size texture. The kernel is a pure function
+`blur::kernel(sigma) -> Kernel` of normalised weights out to 3 σ, folded into pairs of taps that the bilinear sampler
+reads in one fetch, with a fixed maximum length so the uniform buffer is created once **[Call]**; a sigma beyond it is
+clamped and the clamp is tested. Edges are treated as Skia treats them for `backdrop-blur`, read from its source with
+V-88. At scale factor 2 the quarter-size sigma is 12 pixels and the kernel 36 taps per side.
+
+**Colour space.** Glass over the interface is Slint's `backdrop-blur`, drawn by Skia into the `Rgba8Unorm` window
+surface, which appears to blur sRGB-encoded values **[Verify]** (V-88). Glass over video must look the same, so the
+backdrop is blurred in sRGB-encoded values too: the reduction to a quarter is done in linear light (it is an average
+of light), the result is encoded, blurred, and dithered to 8 bits. If V-88 finds that Skia blurs linear light, the
+blur moves before the encoding, and only the order of two passes changes.
+
+**When.** Only when asked, so no glass costs nothing. It is computed on every draw that asks for it, since the picture
+under it may change with a resize or a new frame.
+
+### 7.7 API, `koma-viewer` and measurements
+**`koma-render` API.** `Output` gains `ambient: f32` (0 is off) and `glass: Option<Glass<'_>>` with
+`Glass { target: &wgpu::Texture, sigma_px: f32 }`; `Renderer::draw`, `draw_timed`, `draw_gpu` and `draw_gpu_timed` keep
+their signatures. Dynamic peak needs no API: the renderer tracks it. `TIMESTAMP_COUNT` grows by the histogram, ambient
+and glass passes. A wrong glass texture size or format returns a new `RenderError::GlassTarget`, checked before anything is recorded,
+so nothing is drawn or submitted, as `draw` already does for a wrong target **[Call]**: a frame is never submitted
+without its `SubmissionIndex` reaching the caller, which `koma-viewer` needs to retire hardware frames. The caller
+recreates the picture and glass textures together on a resize.
+The exact shape is the builder's (7.10).
+
+**`koma-viewer`.** `A` cycles the ambient level (Off, Subtle, Balanced, Vivid, Max), starting at Off so the colour
+check sees the plain picture **[Call]**; `D` switches dynamic peak off and on (7.4), shown in the window title; `G` shows or hides a test panel, an `Image` of the glass texture over the
+right third of the window, placed with percentages so it lies exactly over the part of the picture it blurs, without
+tint, hairline or shades. The full glass look comes with `koma-ui`. Until `koma-ui` holds the tokens, the viewer keeps
+a copy of the four ambient levels and the 24-pixel blur in Rust, each with a comment naming its token
+([ADR-0046](../../adr/0046-development-viewer-crate.md): a development tool outside the installers). `--measure`
+reports the new passes.
+
+**Budgets [Call].** Measured on the 4K HEVC 10-bit HDR10 sample into 2560 × 1600 on AMD 780M and RTX 4060: histogram
+at most 0.25 ms, ambient copy and glow at most 0.15 ms, glass backdrop at most 0.5 ms on the 780M, and the UI thread
+still within 2 ms at p99 (polling never waits). The exact box average reads the whole 4K `Rgba16Float` intermediate
+and may exceed its budget on the 780M (an estimate, not measured); if so, quality comes first, a cheaper reduction is
+chosen only if it shows no shimmer, and the result is recorded in 9. Skipped passes still write their timestamps, so
+`TIMESTAMP_COUNT` and `draw_timed`'s result stay meaningful. The numbers go into [performance](../../testing/performance.md).
+
+### 7.8 Testing (5c)
+- **Pure unit and mutation tests:** `peak` (percentile on synthetic histograms, empty and one-bin histograms, the cut
+  threshold on both sides, rise and fall rates, clamps at the SDR peak and at 10 000 cd/m², reset on each stream
+  change, the static peak until the first stats); `blur` (weights sum to 1, symmetry, folded taps equal the unfolded
+  kernel, the sigma clamp); `ambient` (`glow` at each level against the mock-up's encoded blend); the readback ring's
+  bookkeeping (oldest first, full ring skips, unmap on take) as a pure state machine beside its thin GPU part.
+- **GPU reference tests** on the first primary adapter, as in 5a and 5b: the histogram of PQ ramps and impulses whose
+  values sit at bin centres matches the `f64` count exactly, for planar and semi-planar frames; a sequence of dark and
+  bright frames driven through `draw` with polling ends at the curve the `peak` reference gives after its latency; no
+  histogram for SDR and HLG, and none on a repeated draw; the 48 × 24 copy against the `f64` box average; the glow in
+  the bars against `ambient::glow` of the B-spline-enlarged reference, and black bars at level 0; the glass texture
+  against an `f64` reference (box reduction, encoding, Gaussian, dither tolerance) including odd target sizes; output
+  with glow off and no glass unchanged from 5a.
+- **Owner's check (after 5c, on both displays):** the 5.7 visual check with dynamic peak on (`REFERENCE_WHITE`,
+  `KNEE`, highlights at scene cuts, no pumping), the glow at each level against the mock-up, and the glass test panel's
+  blur against the mock-up's.
+
+### 7.9 Order of work and pull requests
+Three pull requests are expected, each within the macOS mutation budget (at #61's rate of 13 to 16 s per mutant,
+plan well under 70 mutants; [progress](../../progress.md#now)); the plan sets the exact split:
+1. **5c-1 dynamic peak:** `peak`, the alpha signal in both convert shaders, the histogram pass, the readback ring.
+2. **5c-2 ambient light and glass:** `ambient`, `blur`, the copy, the glow in the scale pass, the glass passes, the
+   `Output` fields.
+3. **5c-3 `koma-viewer` and measurements:** the keys, the test panel, `--measure`, the budgets, docs; then the owner's
+   check.
+
+### 7.10 Left to the builder (5c)
+Module and file names; the exact uniform and storage layouts; the workgroup size; whether the ambient copy is one
+compute pass or a chain of reductions, if measurements favour one; whether the glass reduction is one pass or two;
+how the readback ring's pure state and its GPU buffers are split; the exact `Output` and `Glass` shapes, as long as
+the renderer keeps no Slint calls and the caller owns every target.
 
 ## 8. Left to the builder (5a)
 Module and file names; the exact uniform layouts; the bicubic kernel's implementation detail as long as it is
@@ -468,3 +678,9 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
 - **[Call]** the default GPU (5.6), the window without a colour (5.6), uniform-driven shaders (5.3), the tone-map
   reference white and knee (5.3), the gamut soft clip, the GPU-test tolerance, the GPU budget; each can change after measurement, with the
   change recorded here.
+- **[Call]** 5c (section 7): the comparison switch and the new-frame test of `draw_gpu` (7.4); refusing the whole
+  draw on a wrong glass texture (7.7); the histogram grid, bin count and readback ring size (7.4); the peak percentile, scene-cut
+  threshold, averaging period and rise and fall rates (7.4); the ambient copy's box average, the B-spline glow and the
+  mock-up's encoded blend (7.5); the blur kernel's folded taps and maximum length (7.6); the viewer's ambient level at
+  start (7.7); the 5c GPU budgets (7.7). Each is tuned with the owner's check (7.8) and the change recorded here.
+- **[Verify]** V-88: Skia's `backdrop-blur` on Slint's `Rgba8Unorm` wgpu surface blurs sRGB-encoded values (7.6).

@@ -64,7 +64,9 @@
 | EDR | macOS Extended Dynamic Range (HDR headroom on Apple displays) |
 | RPU | Dolby Vision per-frame metadata used for reshaping/tone mapping |
 | VRR | Variable refresh rate (display refreshes when a frame is ready) |
+| Dynamic peak | The tone curve's source peak measured from the picture, scene by scene, instead of only from static HDR metadata (`koma-render::peak`) |
 | Tone mapping | Compressing high-dynamic-range light above the knee into SDR display range while keeping reference white and hue (`koma-render::tonemap`) |
+| Ambient light | A soft glow in the bars around a letterboxed picture, from a 48 × 24 copy of the current frame, drawn by `koma-render` under the picture ([UI spec §2.9](design/ui-spec.md#29-player)) |
 | Letterbox | Fitting a picture into a target rectangle at its display aspect ratio with black bars on the top/bottom or left/right (`koma-render::layout`) |
 | Chroma siting | Where subsampled chroma samples sit relative to the luma samples they cover (`koma_core::ChromaLocation`, `koma_render::colour::Siting`) |
 | Semi-planar YUV | `NV12` / `P010` two-plane 4:2:0 hardware decoder layout: full-size luma plane plus half-width, half-height interleaved CbCr plane |
