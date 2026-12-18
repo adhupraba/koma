@@ -39,8 +39,10 @@ wgpu = { version = "=30.0.2", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Load libfontconfig.so.1 at run time when its pkg-config file is absent (spike S1/S2).
-fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
+# Load libfontconfig.so.1 at run time when its pkg-config file is absent (spike S1/S2). The feature
+# goes through Slint's own crate so it reaches the fontique version Slint uses; a direct fontique
+# dependency of another version would leave Slint's without it.
+i-slint-common = { version = "~1.19.1", features = ["fontconfig-dlopen"] }
 
 [build-dependencies]
 slint-build = "~1.19.1"
