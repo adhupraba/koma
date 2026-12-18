@@ -18,6 +18,16 @@ use crate::packets::{Item, PacketQueue, Part};
 const FAILURES: u32 = 50;
 const STRETCH: i64 = 30_000_000_000;
 
+/// Accurate seeks skip non-reference frames while more than this far ahead of the target.
+const SKIP_NON_REF_LEAD: i64 = 1_000_000_000;
+
+/// Whether a packet at `at` lies far enough before the target of an accurate seek for its non-reference frame to be skipped.
+pub(crate) fn should_skip_non_ref(target: Option<MediaTime>, at: Option<MediaTime>) -> bool {
+    target.zip(at).is_some_and(|(target, at)| {
+        target.as_nanos().saturating_sub(at.as_nanos()) > SKIP_NON_REF_LEAD
+    })
+}
+
 /// A decoder of `koma-ffmpeg`.
 pub(crate) trait Decoder {
     type Frame;
@@ -121,8 +131,8 @@ pub(crate) struct Decoding<D: Decoder> {
     /// State changes requested through [`Self::set_skip_non_ref`], for tests.
     #[cfg(test)]
     skip_log: Vec<bool>,
-    /// Playable timestamp of the most recently fed packet, if known.
-    last_packet_time: Option<MediaTime>,
+    /// The target of an accurate seek: each packet sent more than [`SKIP_NON_REF_LEAD`] before it skips its non-reference frame.
+    skip_target: Option<MediaTime>,
 }
 
 enum Then<D> {
@@ -144,7 +154,7 @@ impl<D: Decoder> Decoding<D> {
             skip_non_ref: false,
             #[cfg(test)]
             skip_log: Vec::new(),
-            last_packet_time: None,
+            skip_target: None,
         })
     }
 
@@ -166,9 +176,13 @@ impl<D: Decoder> Decoding<D> {
         &self.skip_log
     }
 
-    /// Playable time of the most recently sent packet, if known.
-    pub(crate) fn last_packet_time(&self) -> Option<MediaTime> {
-        self.last_packet_time
+    /// Skips the non-reference frames of packets far before `target`, decided for each packet by its own time so that
+    /// the frame shown at the target is never skipped; `None` stops skipping at once.
+    pub(crate) fn skip_until(&mut self, target: Option<MediaTime>) {
+        self.skip_target = target;
+        if target.is_none() {
+            self.set_skip_non_ref(false);
+        }
     }
 
     /// Takes the next frame from the decoder into `frame`, or gives it a packet.
@@ -206,16 +220,17 @@ impl<D: Decoder> Decoding<D> {
 
     /// Gives the decoder the packet. It takes it, because it has just asked for one.
     fn send(&mut self) -> Decoded {
+        if self.skip_target.is_some() {
+            let shift = self.part.as_ref().map_or(0, |part| part.shift);
+            let at = self.packet.pts().or(self.packet.dts());
+            let skip = should_skip_non_ref(self.skip_target, at.map(|at| plus(at, shift)));
+            self.set_skip_non_ref(skip);
+        }
         // An empty packet would end the stream.
         let part = self
             .part
             .as_mut()
             .filter(|_| !self.packet.data().is_empty());
-        if let Some(part) = &part
-            && let Some(ts) = self.packet.pts().or(self.packet.dts())
-        {
-            self.last_packet_time = Some(plus(ts, part.shift));
-        }
         let sent = part.map(|part| part.decoder.send_packet(&self.packet));
         match sent {
             Some(Err(error)) => self.fail(error),

@@ -203,10 +203,7 @@ fn skip_non_ref_applies_to_active_and_subsequent_parts_and_reduces_decoded_frame
                     assert_eq!(place.sample_aspect, (1, 1));
                     count += 1;
                 }
-                Decoded::End(_) => {
-                    assert!(decoding.last_packet_time().is_some());
-                    return count;
-                }
+                Decoded::End(_) => return count,
                 _ => {}
             }
         }
@@ -222,33 +219,113 @@ fn skip_non_ref_applies_to_active_and_subsequent_parts_and_reduces_decoded_frame
     );
 }
 
-#[test]
-fn last_packet_time_is_none_until_a_packet_is_sent_and_uses_playable_time() {
+/// A decoder that only records the skip state each packet was sent with.
+#[derive(Clone, Default)]
+struct SkipRecorder {
+    skip: bool,
+    sent: Arc<std::sync::Mutex<Vec<(i64, bool)>>>,
+}
+
+impl Decoder for SkipRecorder {
+    type Frame = ();
+
+    fn send_packet(&mut self, packet: &Packet) -> Result<SendOutcome, FfmpegError> {
+        let millis = packet.pts().map_or(-1, |pts| pts.as_nanos() / 1_000_000);
+        self.sent.lock().unwrap().push((millis, self.skip));
+        Ok(SendOutcome::Accepted)
+    }
+
+    fn send_end_of_stream(&mut self) -> Result<(), FfmpegError> {
+        Ok(())
+    }
+
+    fn receive_frame(&mut self, (): &mut ()) -> Result<ReceiveOutcome, FfmpegError> {
+        Ok(ReceiveOutcome::NeedsInput)
+    }
+
+    fn set_skip_non_ref(&mut self, skip: bool) {
+        self.skip = skip;
+    }
+}
+
+/// Sends packets with these times (in milliseconds, decode order) to a decoder that skips ahead of `target`.
+fn skips_by_packet(times: &[i64], target: Option<i64>) -> Vec<(i64, bool)> {
     let mut file = demuxer(H264_AAC_MP4);
     file.set_active_streams(&[0]);
+    let recorder = SkipRecorder::default();
     let queue = Arc::new(PacketQueue::new(Wake::default(), Wake::default()));
-    let mut decoding = Decoding::new(queue.clone()).unwrap();
-    assert_eq!(decoding.last_packet_time(), None);
-
-    let shift = 5_000_000_000;
     queue.push_item(Item::Part(Box::new(Part {
-        decoder: VideoDecoder::open(&file, 0, NonZeroU32::new(1)).unwrap(),
-        shift,
+        decoder: recorder.clone(),
+        shift: 0,
+        start: MediaTime::ZERO,
+        end: None,
+        sample_aspect: (1, 1),
+    })));
+    let mut packet = Packet::new().unwrap();
+    for &millis in times {
+        assert!(file.read_packet(&mut packet).unwrap());
+        let pts = packet.pts().unwrap().as_nanos();
+        packet.shift(MediaTime::from_nanos(millis * 1_000_000 - pts));
+        queue.push(&mut packet, MediaTime::ZERO).unwrap();
+    }
+    let mut decoding = Decoding::new(queue).unwrap();
+    decoding.skip_until(target.map(|millis| MediaTime::from_nanos(millis * 1_000_000)));
+    while decoding.next(&mut ()) != Decoded::Dry {}
+    recorder.sent.lock().unwrap().clone()
+}
+
+#[test]
+fn each_packet_is_skipped_by_its_own_time_so_the_target_never_is() {
+    // Two pictures a second with B-pictures, sought to 2.3 s: B3 at 1.8 s shows at the target and follows B2 at 1.2 s.
+    assert_eq!(
+        skips_by_packet(&[0, 2_400, 600, 1_200, 1_800], Some(2_300)),
+        [
+            (0, true),
+            (2_400, false),
+            (600, true),
+            (1_200, true),
+            (1_800, false)
+        ]
+    );
+    // Without a target the decoder is left as it is.
+    assert_eq!(skips_by_packet(&[0, 600], None), [(0, false), (600, false)]);
+}
+
+#[test]
+fn reaching_the_target_stops_skipping_at_once() {
+    let mut file = demuxer(H264_AAC_MP4);
+    file.set_active_streams(&[0]);
+    let recorder = SkipRecorder::default();
+    let queue = Arc::new(PacketQueue::new(Wake::default(), Wake::default()));
+    queue.push_item(Item::Part(Box::new(Part {
+        decoder: recorder.clone(),
+        shift: 0,
         start: MediaTime::ZERO,
         end: None,
         sample_aspect: (1, 1),
     })));
     let mut packet = Packet::new().unwrap();
     assert!(file.read_packet(&mut packet).unwrap());
-    let stamp = packet.pts().or(packet.dts()).expect("packet time");
     queue.push(&mut packet, MediaTime::ZERO).unwrap();
+    let mut decoding = Decoding::new(queue).unwrap();
+    decoding.skip_until(Some(MediaTime::from_nanos(5_000_000_000)));
+    while decoding.next(&mut ()) != Decoded::Dry {}
+    decoding.skip_until(None);
+    assert_eq!(decoding.skip_log(), [true, false]);
+}
 
-    let mut frame = VideoFrame::new().unwrap();
-    for _ in 0..4 {
-        if decoding.last_packet_time().is_some() {
-            break;
-        }
-        let _ = decoding.next(&mut frame);
-    }
-    assert_eq!(decoding.last_packet_time(), Some(plus(stamp, shift)));
+#[test]
+fn should_skip_non_ref_only_when_more_than_one_second_before_target() {
+    let ms = |millis: i64| MediaTime::from_nanos(millis * 1_000_000);
+    assert!(!should_skip_non_ref(None, None));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), None));
+    assert!(!should_skip_non_ref(None, Some(ms(0))));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(2_000))));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(2_500))));
+    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(1_000))));
+    assert!(should_skip_non_ref(
+        Some(ms(2_000)),
+        Some(MediaTime::from_nanos(999_999_999))
+    ));
+    assert!(should_skip_non_ref(Some(ms(5_000)), Some(ms(0))));
 }

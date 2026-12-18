@@ -479,21 +479,6 @@ fn a_track_without_data_ends_at_once() {
     assert_eq!(bench.told(), [Level::Ended]);
 }
 
-#[test]
-fn should_skip_non_ref_only_when_more_than_one_second_before_target() {
-    assert!(!should_skip_non_ref(None, None));
-    assert!(!should_skip_non_ref(Some(ms(2_000)), None));
-    assert!(!should_skip_non_ref(None, Some(ms(0))));
-    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(2_000))));
-    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(2_500))));
-    assert!(!should_skip_non_ref(Some(ms(2_000)), Some(ms(1_000))));
-    assert!(should_skip_non_ref(
-        Some(ms(2_000)),
-        Some(MediaTime::from_nanos(999_999_999))
-    ));
-    assert!(should_skip_non_ref(Some(ms(5_000)), Some(ms(0))));
-}
-
 /// Copies all three planes of a software `VideoFrame` for exact pixel comparison.
 fn copy_planes(frame: &VideoFrame) -> [Vec<u8>; 3] {
     std::array::from_fn(|i| frame.plane(i).unwrap().data.to_vec())

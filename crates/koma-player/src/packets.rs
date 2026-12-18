@@ -20,7 +20,7 @@ pub(crate) struct Part<D> {
     pub(crate) start: MediaTime,
     /// Where the segment ends, unless it plays to the end of its data.
     pub(crate) end: Option<MediaTime>,
-    /// Sample aspect ratio `(num, den)` for video parts (`(1, 1)` for audio or unknown).
+    /// Sample aspect ratio `(num, den)` of a video part, `(0, 1)` when the stream does not say; audio parts carry `(1, 1)`.
     pub(crate) sample_aspect: (u32, u32),
 }
 

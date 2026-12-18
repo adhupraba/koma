@@ -45,6 +45,10 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 5b, Task 7 (whole-branch review, 2026-12-18):
+- `koma-player`'s tests check that a staged `Slot` is there, not that its bytes match `source_frame` (plan Task 7 Step 1); `koma-render`'s staging tests cover the bytes.
+- The in-flight ring holds up to 16 frames while `EXTRA_HW_FRAMES` counts 3 in flight; a renderer that keeps more submissions open can run the decoder's surface pool dry.
+
 - **Rendering without a GPU (owner, 2026-12-13):** when no hardware GPU API is available, Koma must still play by rendering on the
   CPU, through a software GPU (WARP on Windows, lavapipe on Linux; every supported Mac has Metal) instead of only showing the message box
   of [platforms](platforms.md#when-a-requirement-is-not-met). Not in step 5a; designed with the GPU selection of 5b or with safe mode in

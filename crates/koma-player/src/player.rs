@@ -170,6 +170,7 @@ impl Player {
     /// Keeps the currently shown [`VideoFrame`] alive until the returned [`ReleaseTicket`] completes,
     /// so GPU work referencing its hardware surface finishes before the surface returns to the decoder pool.
     /// Returns `None` when no picture is currently shown.
+    #[must_use = "dropping the ticket releases the frame at once, while the GPU may still read it"]
     pub fn defer_release(&mut self) -> Option<ReleaseTicket> {
         self.frames.defer_release(&mut self.shown)
     }

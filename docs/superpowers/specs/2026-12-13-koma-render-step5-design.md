@@ -414,16 +414,19 @@ Per [ADR-0049](../../adr/0049-unforgeable-hardware-tokens-in-core.md), `koma-cor
   `spare` list until the GPU submission that sampled it finishes. `koma-player` provides an `InFlight` ring (no
   per-frame allocation): the UI thread tags the drawn frame with the `wgpu::SubmissionIndex` from `queue.submit` (or a
   monotonic ticket retired by `queue.on_submitted_work_done`), and completed frames return to `FrameQueue` for decoder
-  reuse. `extra_hw_frames` is set to `12` (`ROOM` 6 + shown 1 + in-flight submissions 3 + safety margin 2).
+  reuse. `extra_hw_frames` is set to `14` (`ROOM` 6 + shown 1 + in-flight submissions 3 + the video thread's `frame` and
+  `kept` 2 + safety margin 2; 2026-12-18, raised from 12, which left the video thread's two frames out).
 - **Staged software fallback in `VideoWorker`:** when `Player` is configured with a `wgpu::Device` for rendering,
   `VideoWorker` lazily maintains a 8-slot `koma_render::Staging` ring for software-decoded frames (`hw_surface().is_none()`)
   and writes planes into a `Slot` on the video decode thread, handing the `Slot` through `FrameQueue` alongside the
   frame metadata so the UI thread calls `Renderer::upload_staged` (~0.28 ms p50 / 0.66 ms p99) instead of copying 25 MB
   on the UI thread. When `StagingFull` occurs transiently, the UI thread falls back cleanly to `Renderer::upload`.
-- **Accurate-seek non-reference skipping:** in `VideoWorker`, while `from` is `Some(target)` and the last seen frame /
-  packet time lies more than `1 s` before `target`, `VideoWorker` calls `decoder.set_skip_non_ref(true)`. Once within
-  `1 s` of `target` (or once `from` is cleared), it restores `decoder.set_skip_non_ref(false)` so the target frame
-  itself is never skipped even if it is a leaf non-reference B-frame.
+- **Accurate-seek non-reference skipping:** while `VideoWorker`'s `from` is `Some(target)`, the decoding decides for
+  each packet, by that packet's own time, before sending it: more than `1 s` before `target` it calls
+  `decoder.set_skip_non_ref(true)`, otherwise `set_skip_non_ref(false)`; once `from` is cleared skipping stops at once.
+  The target frame itself is therefore never skipped even if it is a leaf non-reference B-frame that follows, in decode
+  order, a packet more than `1 s` before the target (2026-12-18: the first version decided by the previous packet's
+  time, which could skip the target in a stream with fewer than two pictures a second).
 - **`koma-viewer` and `koma-player --example play --hw`:** `koma-viewer` replaces its `wgpu::Adapter::request_device`
   setup with `koma_render::open_device()`, builds `koma_ffmpeg::HardwareDevice` when `HwDecodeCap` is available, draws
   hardware frames via `Renderer::draw_gpu` (or `draw_gpu_timed` under `--measure`) and software frames via

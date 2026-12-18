@@ -13,8 +13,10 @@ use super::{Feed, Limits};
 use crate::core::{Input, Lane, Level, Then};
 use crate::packets::{Item, Load, PacketQueue, Part};
 
-/// Extra hardware surfaces beyond FFmpeg's DPB size (`FrameQueue::ROOM` + shown + in-flight GPU).
-const EXTRA_HW_FRAMES: u32 = 12;
+/// Extra hardware surfaces beyond FFmpeg's DPB size: `FrameQueue::ROOM` 6 waiting + 1 shown + 3 in-flight GPU
+/// submissions + the video thread's `frame` and `kept` + a margin of 2. A spare frame keeps its last surface until it
+/// is used again, so the pool must cover every frame in use at the same time.
+const EXTRA_HW_FRAMES: u32 = 14;
 
 /// A larger step from one packet to the next is a jump of the times, where the format allows it.
 const JUMP: i64 = 10_000_000_000;

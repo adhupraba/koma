@@ -38,18 +38,8 @@ const LENGTH: MediaTime = MediaTime::from_nanos(40_000_000);
 /// After so many pictures playback can begin.
 const READY: u64 = 2;
 
-/// Accurate seeks skip non-reference frames while more than this far ahead of the target.
-const SKIP_NON_REF_LEAD: i64 = 1_000_000_000;
-
 /// Staging slots in the software upload ring (`ROOM` waiting + 1 shown + 1 being written).
 const STAGING_SLOTS: usize = ROOM + 2;
-
-/// Whether an accurate seek is still far enough before its target to skip non-reference frames.
-pub(crate) fn should_skip_non_ref(from: Option<MediaTime>, current: Option<MediaTime>) -> bool {
-    from.zip(current).is_some_and(|(target, at)| {
-        target.as_nanos().saturating_sub(at.as_nanos()) > SKIP_NON_REF_LEAD
-    })
-}
 
 /// Copies a software picture into a pre-mapped staging buffer, rebuilding the ring only when the
 /// picture's format or size changes. Returns `None` for hardware or unsupported formats and when
@@ -349,9 +339,7 @@ impl Playing {
         if self.over {
             return Outcome::Ended;
         }
-        let cursor = self.kept_at.max(self.decoding.last_packet_time());
-        self.decoding
-            .set_skip_non_ref(should_skip_non_ref(self.from, cursor));
+        self.decoding.skip_until(self.from);
         match self.decoding.next(&mut self.frame) {
             Decoded::Frame(place) => self.sort(place),
             Decoded::End(_) => self.over = true,

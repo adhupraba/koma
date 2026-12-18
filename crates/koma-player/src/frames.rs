@@ -45,6 +45,7 @@ pub(crate) struct Shown {
 ///
 /// Call [`Self::complete`] from `wgpu::Queue::on_submitted_work_done`. Dropping an uncompleted
 /// ticket (for example on shutdown or device loss) releases the reference cleanly too.
+#[must_use = "dropping the ticket releases the frame at once, while the GPU may still read it"]
 pub struct ReleaseTicket {
     queue: Arc<FrameQueue>,
     frame_gen: u64,
@@ -76,8 +77,9 @@ struct InFlightFrame {
     frame: Option<VideoFrame>,
 }
 
-/// Pictures of one epoch, in the order of their times. The video thread fills it, and the thread that shows them never waits for it. The
-/// pictures travel by swapping, so no frame is made once enough are in use.
+/// Pictures of one epoch, in the order of their times. The video thread fills it, and the thread that shows them never waits for it to
+/// take a picture; only [`FrameQueue::defer_release`] and the completion of a [`ReleaseTicket`] wait for the lock, which every user holds
+/// for a few pointer moves. The pictures travel by swapping, so no frame is made once enough are in use.
 pub(crate) struct FrameQueue {
     state: Mutex<State>,
     /// The first epoch of the open film.
