@@ -516,7 +516,7 @@ measurements.
 | 1 | 66 MB: a separate pass over the converted picture | 0.4 to 0.9 ms | the same | the same |
 | 2 | 25 MB pre-pass over the decoded planes, +66 MB with the glow on | 0.2 to 0.4 ms, +0.4 to 0.9 ms with the glow | none | only reference tests of WGSL |
 
-1. **The GPU counts in a separate pass, Rust decides.** The convert pass leaves each pixel's tone-mapping signal in the
+**Option 1: the GPU counts in a separate pass, Rust decides.** The convert pass leaves each pixel's tone-mapping signal in the
    intermediate's alpha; one compute pass, shared with the ambient copy, reads the 4K `Rgba16Float` intermediate
    (3840 × 2160 × 8 bytes, about 66 MB) and counts the signal into a histogram; the histogram is read back without
    waiting; a pure Rust tracker turns it into the scene's peak, and later frames' curve uses it. Every decision stays in
@@ -524,19 +524,24 @@ measurements.
    flash rule of 7.4 adds one more frame at an upward cut, so on a hard cut from a dark scene to a bright one the first
    two to three frames are mapped with the previous scene's peak and their brightest highlights clip; light below the
    knee is not affected. Chosen by the owner on 2026-12-19, then kept as 1b's fallback.
-2. **1b: the GPU counts inside the convert pass, Rust decides (chosen, owner, 2026-12-19).** As option 1, but the
+
+**Option 1b: the GPU counts inside the convert pass, Rust decides (chosen, owner, 2026-12-19).** As option 1, but the
    convert pass becomes a compute shader that writes the intermediate as a storage texture and counts the histogram and
    the ambient sums while it converts each pixel, so nothing is read twice; only the counting (in workgroup memory) is
    added. Its risk: on AMD, writing a texture from a compute shader may leave it without the GPU's colour compression,
    which could slow the scale pass that reads it **[Verify]** (V-89). The plan's first GPU task measures 1b against
-   option 1 on both GPUs, and the faster is kept; the Rust side is the same for both.
-3. **All on the GPU.** A pre-pass reads the decoded planes before convert (about 25 MB for a 4K `P010` frame) and
+   option 1 on both GPUs, and the faster is kept; the Rust side is the same for both. It also measures the compute
+   convert with counting off against today's fragment convert: if that is slower, draws that count nothing (SDR or
+   HLG with the glow off, or dynamic peak off with the glow off) keep the fragment convert, so the three features cost
+   nothing when they are off (7.2).
+
+**Option 2: all on the GPU.** A pre-pass reads the decoded planes before convert (about 25 MB for a 4K `P010` frame) and
    WGSL code holds the scene and smoothing state. No delay, but more to read once the glow is on, and the scene logic
    sits in shader code that coverage and mutation testing cannot measure, against the crate's rule that every decision
    is a tested Rust function; only reference tests would check it. Rejected.
 
 Moving the counting ahead of the convert pass would not remove the delay of 1 and 1b: Rust still sees the counts only
-after the GPU has finished the frame. Removing it would take either a decision on the GPU (option 3) or counting
+after the GPU has finished the frame. Removing it would take either a decision on the GPU (option 2) or counting
 frames ahead of their display time, which the player's queue would have to offer; neither is in 5c.
 
 ### 7.4 Dynamic peak
@@ -554,9 +559,26 @@ Metal take it; the intermediate gains `STORAGE_BINDING`). While converting, each
 - converts a large tile (at least 64 × 64 pixels, each invocation several pixels **[Call]**) so that adding its
   histogram to the global one (only the non-zero bins) and writing its partial sums happen once per tile, not per
   pixel.
-WGSL has no floating-point atomics, so the partial sums go per tile and cell into a buffer, and a second, tiny pass
-adds them up (7.5). Counting runs once per new frame (7.7); a repeated draw of the same frame converts without counting.
+WGSL has no floating-point atomics, in workgroup memory either, so each workgroup adds its pixels' colour per cell
+into fixed-point `u32` workgroup atomics at 2⁻¹⁶ per unit of light (a 64 × 64 tile of light up to about 1.02 stays
+below 2³²), writes one partial sum per overlapped cell into a buffer, and a second, tiny pass adds the partial sums
+per cell (7.5). The error of an average is at most 2⁻¹⁶. Each pixel belongs to exactly one cell, the cell
+`floor(x · 48 / width)`, `floor(y · 24 / height)`, so a crop that is not a multiple of 48 × 24 needs no area weights.
+The in-convert sums are used when every cell is at least 16 pixels in each direction (crops of at least 768 × 384), so
+a tile overlaps at most 5 × 5 cells; for smaller crops the sum pass reads the intermediate itself, one invocation per
+cell, which is cheap at that size, and a cell with no pixel of its own (crops below 48 × 24) takes the pixel at its
+centre. Counting runs on a new frame and on the first draw after any reset of the tracker (a discontinuity, a stream change,
+dynamic peak switched on), so a paused picture also converges; other repeated draws of the same frame convert without
+counting. While a counted readback has not yet been applied, `Renderer::wants_redraw()` returns `true`, and the caller
+draws once more when it lands, so a paused picture shows the tracked curve without waiting for the next frame.
 Every pixel is counted **[Call]**; counting a subsampled grid saves only workgroup atomics.
+
+**Hardware import.** The Linux import path records its own Vulkan acquire and release barriers for the decoded
+images (`interop/linux_shim.rs:818`, `1058`, `1105`, checked 2026-12-19) with the fragment stage, and the semi-planar
+bind-group layout is visible to the fragment stage only (`renderer.rs:686`, `699`). With a compute convert both move
+to the compute stage (`COMPUTE_SHADER`, `ShaderStages::COMPUTE`), in the module allowed to hold `unsafe` code; without
+that the convert would read a decoded image with no dependency on the decoder's write. The hardware tests run under the
+Vulkan synchronisation validation layer.
 
 **Fallback (option 1).** If the first measurement shows the compute convert slower than a fragment convert plus a
 separate pass, the convert shaders stay fragment shaders, write the signal into the intermediate's alpha (unused today:
@@ -594,8 +616,8 @@ GPU part.
   highlights instead of flickering.
 - **Within a scene** the peak eases toward each frame's peak with an exponential average, faster when it rises (about
   0.2 s) than when it falls (about 1 s) **[Call]**, so a highlight that appears clips briefly and the picture brightens
-  only slowly after one leaves. The periods are in seconds: the caller passes the shown frame's duration (7.7), so the
-  behaviour is the same at 24 and 120 frames per second and when a frame is not counted.
+  only slowly after one leaves. The periods are in seconds of media time: the caller passes the media time elapsed since the previous
+  shown picture (7.7), so the behaviour is the same at 24 and 120 frames per second and when a frame is not counted.
 - The tracked peak is clamped to `SDR_PEAK_NITS` below (where `Curve::new` stops compressing, and the curve stays
   continuous there) and to 10 000 cd/m² above. It is not capped by the static peak, so a stream whose `MaxCLL` is too
   low still gets its highlights back. Light above the tracked peak keeps rising through the shoulder past 1.0 (at twice
@@ -618,7 +640,7 @@ owner's check (7.8) and recorded in 9.
 ### 7.5 Ambient light
 **Copy.** When the glow is on, the convert pass of 7.4 sums the tone-mapped linear picture (the visible crop at
 source size) into 48 × 24 cells, and a second, tiny pass adds the partial sums and divides them into a 48 × 24 `Rgba16Float` texture, each
-texel the exact box average of the pixels it covers, so it does not shimmer as the picture moves **[Call]**. The whole
+texel the exact average of the pixels that belong to it (7.4), so it does not shimmer as the picture moves **[Call]**. The whole
 frame is squeezed into 48 × 24, as the mock-up's `drawImage` does. The copy is remade whenever it is out of date: on
 a new frame, and on the first draw after the glow is switched on, so a paused picture gets its glow at once.
 
@@ -652,7 +674,7 @@ deviation: `i-slint-renderer-skia-1.19.1/itemrenderer.rs:949-955`, checked 2026-
 for the quarter-size texture. The kernel is a pure function `blur::kernel(sigma) -> Kernel` of normalised weights out to
 3 σ, folded into pairs of taps that the bilinear sampler reads in one fetch, with a fixed maximum length so the
 uniform buffer is created once. The maximum is sized for scale factor 4 (quarter-size sigma 24, 72 taps per side,
-37 fetches with the centre) so glass over video is never blurred less than Skia's glass over the interface; a larger
+37 weight and offset entries, 73 fetches per pass) so glass over video is never blurred less than Skia's glass over the interface; a larger
 sigma is clamped and the clamp is tested. Edges clamp to the edge texel, as Slint leaves Skia's `backdrop_tile_mode` at its default, believed to be
 clamp **[Verify]** (V-88; `skia-safe-0.157.0/src/core/canvas.rs:121-128`), which matters only at
 the window's edges since the backdrop covers the whole window.
@@ -674,8 +696,10 @@ under it may change with a resize or a new frame.
 **Uniforms written per draw.** The curve (7.4), the ambient level and the glass kernel change while a frame stays on
 screen, and `draw` has no queue. Each draw therefore writes the uniforms that changed through its own encoder with
 `wgpu::util::StagingBelt` (`write_buffer`, then `finish_and_recall_on_submit`;
-`wgpu-30.0.2/src/util/belt.rs:136,295`, checked 2026-12-19), whose chunks are reused in steady state; the uniform
-buffers become `UNIFORM | COPY_DST` instead of today's mapped-at-creation buffers. A switch in `koma-viewer` thus
+`wgpu-30.0.2/src/util/belt.rs:136,295`, checked 2026-12-19), whose chunks are reused in steady state; the output
+and scale uniform buffers become `UNIFORM | COPY_DST` instead of mapped-at-creation buffers (the convert buffer already
+is). The uniforms are written after validation; chunks return only when the encoder is submitted, so a dropped encoder
+costs one chunk allocation. A switch in `koma-viewer` thus
 shows on the next draw, also on a paused picture.
 
 **`koma-render` API.** `Output` gains:
@@ -683,15 +707,16 @@ shows on the next draw, also on a paused picture.
 - `glass: Option<Glass<'_>>` with `Glass { target: &wgpu::Texture, sigma_px: f32 }`;
 - `dynamic_peak: bool`, a development switch so the owner can compare dynamic and static peak (7.8); the player of
   step 11 always passes `true`, and the UI gets no setting (7.2) **[Call]**;
-- `frame: FrameTiming { new: bool, discontinuity: bool, duration: Duration }`: whether this draw shows a new frame
+- `frame: FrameTiming { new: bool, discontinuity: bool, elapsed: Duration }`: whether this draw shows a new frame
   (from `Picture::fresh`, so `draw_gpu` does not have to guess from a reused surface), whether the player's epoch moved
-  since the last frame (a new `Picture` field in `koma-player`), and the frame's duration (7.4).
+  since the last frame, and the media time elapsed since the previous shown picture (7.4); both are new
+  `Picture` fields in `koma-player`.
 
-`Output` loses its `Eq` derive (it holds an `f32`). `Renderer::draw`, `draw_timed`, `draw_gpu` and `draw_gpu_timed`
+`Renderer::wants_redraw() -> bool` (above) tells the caller to draw once more. `Output` loses its `Eq` derive (it holds an `f32`). `Renderer::draw`, `draw_timed`, `draw_gpu` and `draw_gpu_timed`
 keep their signatures. A glass texture of the wrong size, format or usage returns a new `RenderError::GlassTarget`,
 checked before anything is recorded, so nothing is drawn or submitted, as `draw` already does for a wrong target
-**[Call]**: a frame is never submitted without its `SubmissionIndex` reaching the caller, which `koma-viewer` needs to
-retire hardware frames (`window.rs:536-537`). The caller recreates the picture and glass textures together on a
+**[Call]**: an `Err` means nothing was submitted, and `koma-viewer` retires a hardware frame only after a successful
+`draw_gpu` (`window.rs:536-537`). The caller recreates the picture and glass textures together on a
 resize. `TIMESTAMP_COUNT` grows by the sum pass of the ambient copy (and option 1's separate pass if it is kept) and the glass
 passes; skipped passes still write their timestamps, so
 `draw_timed`'s result stays meaningful. The exact shapes are the builder's (7.10).
@@ -733,10 +758,12 @@ slow, quality comes first: a cheaper reduction is chosen only if it shows no shi
   mock-up's encoded blend, clamping and NaN); `glass_size`.
 - **GPU reference tests** on the first primary adapter, as in 5a and 5b. Each test waits for the GPU after every
   submit (`PollType::Wait`), so the readback delay is exactly one frame. The histogram of PQ ramps and impulses whose
-  codes lie at least one 16-bit float step (2⁻¹¹) from a bin edge matches the `f64` count exactly, for planar and
+  codes lie at least 10⁻⁴ from a bin edge (well above the `f32` error of the matrix; 2⁻¹¹, one 16-bit float step, with
+  option 1's fallback) matches the `f64` count exactly, for planar and
   semi-planar frames; a sequence of dark, bright and flash frames through `draw` ends at the curve the `peak`
   reference gives; no histogram for SDR, HLG or with dynamic peak off, and none on a repeated draw; the 48 × 24 copy
-  against the `f64` box average, also when the glow is switched on while paused; the glow in the bars against
+  against the `f64` box average, also when the glow is switched on while paused; a paused frame converging after dynamic
+  peak is switched on, with `wants_redraw()` true until the readback lands; the glow in the bars against
   `ambient::glow` of the B-spline-enlarged reference, and black bars at level 0; the glass texture against an `f64`
   reference (box reduction, encoding, Gaussian, dither tolerance, plus the 8-bit sub-texel precision of bilinear
   sampling on lavapipe, D3D12 and Apple GPUs for the folded taps), including odd target sizes and the black clear with
@@ -773,7 +800,8 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
 - **[Call]** the default GPU (5.6), the window without a colour (5.6), uniform-driven shaders (5.3), the tone-map
   reference white and knee (5.3), the gamut soft clip, the GPU-test tolerance, the GPU budget; each can change after measurement, with the
   change recorded here.
-- **[Call]** 5c (section 7): the compute convert or its fallback, chosen by measurement (7.3); the histogram's bins,
+- **[Call]** 5c (section 7): the compute convert or its fallback, and the fragment convert for draws that count
+  nothing, chosen by measurement (7.3); the fixed-point ambient sums and the 768 × 384 threshold (7.4); the histogram's bins,
   grid and tile size, the readback ring's size, the percentile, both
   cut thresholds, the confirmed upward cut, the rise and fall periods (7.4); the exact box average, the B-spline glow
   and the mock-up's encoded blend (7.5); the comparison switch, refusing the whole draw on a wrong glass texture, the
