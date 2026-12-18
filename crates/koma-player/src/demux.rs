@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use koma_core::{Interrupt, MediaTime, Playable, RandomAccess, SourceError, TrackId, VPath};
-use koma_ffmpeg::{AudioDecoder, FfmpegError, Packet, VideoDecoder};
+use koma_ffmpeg::{AudioDecoder, FfmpegError, HardwareDevice, Packet, VideoDecoder};
 
 use self::file::{File, Streams};
 use self::reading::{Reading, Span};
@@ -66,6 +66,7 @@ pub(crate) struct DemuxWorker {
     opener: Opener,
     interrupt: Interrupt,
     limits: Limits,
+    hardware: Option<HardwareDevice>,
     tell: Box<dyn Fn(Input) + Send>,
     /// The file used last, for the next [`Go`].
     file: Option<File>,
@@ -115,6 +116,7 @@ impl DemuxWorker {
         opener: Opener,
         interrupt: Interrupt,
         limits: Limits,
+        hardware: Option<HardwareDevice>,
         tell: impl Fn(Input) + Send + 'static,
     ) -> Self {
         Self {
@@ -122,6 +124,7 @@ impl DemuxWorker {
             opener,
             interrupt,
             limits,
+            hardware,
             tell: Box::new(tell),
             file: None,
             has_answered: false,
@@ -135,7 +138,8 @@ impl DemuxWorker {
         match self.place(&go) {
             Ok((file, streams, held)) => {
                 let span = self.span(&file);
-                let (mut reading, broken) = Reading::new(feed, file, streams, span, held);
+                let (mut reading, broken) =
+                    Reading::new(feed, file, streams, span, held, self.hardware.as_ref());
                 for (lane, error) in broken {
                     let level = Level::Broken(playback_error(error));
                     let epoch = go.epoch;
@@ -231,7 +235,8 @@ impl DemuxWorker {
             feed.go.to = start;
             if let Ok((file, streams, held)) = self.place(&feed.go) {
                 let span = self.span(&file);
-                let (mut next, _) = Reading::new(feed, file, streams, span, held);
+                let (mut next, _) =
+                    Reading::new(feed, file, streams, span, held, self.hardware.as_ref());
                 if next.is_complete() {
                     next.begin();
                     self.work = Work::Read(Box::new(next));

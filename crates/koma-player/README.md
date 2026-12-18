@@ -5,11 +5,16 @@ Koma's playback engine ([ADR-0012](../../docs/adr/0012-segment-based-playable-mo
 show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Public API
-- `Player::new(opener, backend, on_event)` — starts the engine. `Player::command(Command)` asks for something and returns at once; the answers are
-  `PlayerEvent`s, given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
+- `Player::new(opener, backend, on_event)` and `Player::with_video(opener, backend, video, on_event)` — start the engine,
+  optionally with a [`HardwareDevice`](../koma-ffmpeg/README.md) and a shared `wgpu::Device` (`VideoConfig`) for off-UI-thread
+  staged software uploads. `Player::command(Command)` asks for something and returns at once; the answers are `PlayerEvent`s,
+  given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
 - `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
-  `busy` that the caller should ask again soon, and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is
-  none until the next one arrives; after a seek the old one stays.
+  `staged` carries a pre-filled [`Slot`](../koma-render/README.md) on the first call for a staged software picture, `busy` that the caller should ask again soon,
+  and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is none until the next one arrives; after a seek the old one stays.
+- `Player::defer_release() -> Option<ReleaseTicket>` — keeps the currently shown `VideoFrame` alive in `FrameQueue`'s pre-allocated
+  in-flight ring until `ReleaseTicket::complete()` runs (for example from `wgpu::Queue::on_submitted_work_done`), so hardware surfaces
+  never return to the decoder pool while the GPU is still reading them. Dropping an uncompleted ticket on shutdown releases cleanly too.
 - `Opener` — turns a `VPath` and an `Interrupt` into a `RandomAccess`. It runs on the demux thread and may wait, but its reads should end when the interrupt
   is triggered.
 - `playable(&[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>` — one film from its files, played one after another. Each file plays whole: from its
@@ -43,7 +48,11 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.
 - `VideoWorker` sorts the pictures: those outside their part go, and after an exact seek the first one shown is the last one that begins at or before the
-  place. A full queue makes it wait until the next picture is due.
+  place. During an exact seek the decoding skips non-reference frames (`VideoDecoder::set_skip_non_ref`) while every packet sent so far, the
+  current one included, lies more than 1 s before the target; the reference that follows a B-picture is decoded first and ends skipping, so the seek
+  lands on the exact target frame. When configured with a `wgpu::Device`, it stages software frames into an 8-slot
+  `koma_render::Staging` ring off the UI thread (rebuilding only on format or size changes and falling back cleanly when full). A full queue makes it wait
+  until the next picture is due.
 - `AudioWorker` owns the sound device: it opens it paused, and cuts the sound to its part and to the place of a seek, inside a block too. Silence that the file
   says is there goes out 1 s at a time, so the sound clock runs on. Without a device it closes the packet queue, so the demux thread never waits for it.
 
@@ -73,11 +82,15 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   past the end of a part.
 - A queue that is full waits only while the other one has something. Otherwise it grows to 128 MiB, and then playback goes on without the empty lane: silence
   for the sound, and `Level::Absent` for the picture, after which running dry does not stop playback until there are pictures again.
-- The thread that shows pictures never waits: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock stays when
-  another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Locks guard moves of a few
-  pointers, and one that a panic poisoned still opens.
+- The thread that shows pictures never waits for a picture: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock
+  stays when another thread holds it. `Shown::busy` then says to ask again, because a paused player draws a new picture only once. Only
+  `Player::defer_release` and the completion of a `ReleaseTicket` wait for the lock, briefly. Locks guard moves of a few pointers, and one that a panic
+  poisoned still opens.
 - With a hidden window nobody takes pictures. The video thread then drops those that are over with `FrameQueue::trim`, so the sound goes on.
-- A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture, at most 9 in all; a seek lets go of them.
+- A spare packet holds no data, and `Load` counts side data too, so a queue's memory is what its `Load` says. Frames may hold their last picture: up to 6 waiting,
+  1 shown, 2 on the video thread, and hardware frames held in the in-flight ring until their GPU submission completes; a seek lets go of them. A spare frame
+  keeps its last hardware surface until it is used again, so the decoder's pool counts every frame ever in use at once: `EXTRA_HW_FRAMES` is 14 (6 waiting,
+  1 shown, 3 in flight, 2 on the video thread and a margin of 2).
 - The length a file claims can be wrong, so it only fills the timeline: the last file plays to the end of its data.
 - Chapters are sorted and moved into Playable time. One that starts before the file's first picture starts with it, because many files begin a little after
   zero while their first chapter starts at zero; of several, the last one counts, which is playing there. One at or after the end is left out, and of two at

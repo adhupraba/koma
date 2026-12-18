@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 
 use koma_audio::Backend;
 use koma_core::{Command, Interrupt, MediaTime, PlaybackError, PlayerEvent, PlayerState, Speed};
-use koma_ffmpeg::VideoFrame;
+use koma_ffmpeg::{HardwareDevice, VideoFrame};
+use koma_render::{Slot, wgpu};
 
 use crate::clock::{Clock, LocalClock, SharedClock, SystemClock};
 use crate::core::Input;
 use crate::demux::Opener;
 use crate::engine::{Engine, Events, Message, SharedBackend, Tools};
-use crate::frames::{FrameQueue, Shown};
+use crate::frames::{FrameQueue, ReleaseTicket, Shown};
 use crate::video::TimeSource;
 use crate::worker::{Handle, OwnThreads, Threads, lock, spawn};
 
@@ -35,11 +36,21 @@ pub struct Player {
     _closing: Closing,
 }
 
+/// Optional GPU configuration for video decoding and staged software uploads.
+#[derive(Clone, Default)]
+pub struct VideoConfig {
+    /// Hardware decode device (Vulkan Video or VA-API); `None` uses software decoding.
+    pub hardware: Option<HardwareDevice>,
+    /// Shared GPU device for off-UI-thread software staging; `None` skips staging.
+    pub staging_device: Option<wgpu::Device>,
+}
+
 /// What [`Player::frame_at`] gives.
-#[derive(Clone, Copy)]
 pub struct Picture<'a> {
     /// The picture to show; `None` when no film has shown one yet.
     pub frame: Option<&'a VideoFrame>,
+    /// Pre-staged GPU upload buffer for a software picture, present on the first call that sees it.
+    pub staged: Option<Slot>,
     /// Whether it is another one than the last time.
     pub fresh: bool,
     /// Whether the next picture could not be looked for at this moment. Ask again soon, also while paused.
@@ -59,10 +70,31 @@ impl Player {
         backend: Box<dyn Backend>,
         on_event: impl FnMut(PlayerEvent) + Send + 'static,
     ) -> io::Result<Player> {
+        Self::with_video(opener, backend, VideoConfig::default(), on_event)
+    }
+
+    /// Like [`Player::new`], with optional hardware decode and GPU staging configuration.
+    ///
+    /// # Errors
+    /// When the system cannot start a thread.
+    pub fn with_video(
+        opener: Opener,
+        backend: Box<dyn Backend>,
+        video: VideoConfig,
+        on_event: impl FnMut(PlayerEvent) + Send + 'static,
+    ) -> io::Result<Player> {
         let origin = Instant::now();
         let now = Arc::new(move || nanos(origin.elapsed()));
         let threads: Arc<dyn Threads> = Arc::new(OwnThreads);
-        Self::start(&threads, opener, backend, Box::new(on_event), origin, now)
+        Self::start(
+            &threads,
+            opener,
+            backend,
+            video,
+            Box::new(on_event),
+            origin,
+            now,
+        )
     }
 
     /// `now` gives the time since `origin`.
@@ -70,6 +102,7 @@ impl Player {
         threads: &Arc<dyn Threads>,
         opener: Opener,
         backend: Box<dyn Backend>,
+        video: VideoConfig,
         on_event: Box<dyn FnMut(PlayerEvent) + Send>,
         origin: Instant,
         now: TimeSource,
@@ -95,6 +128,8 @@ impl Player {
             opener,
             backend: SharedBackend::new(backend),
             frames: frames.clone(),
+            hardware: video.hardware,
+            staging_device: video.staging_device,
             clock: clock.clone(),
             now,
             origin,
@@ -125,10 +160,25 @@ impl Player {
         self.frames.take(&mut self.shown, clock);
         Picture {
             frame: self.shown.frame.as_ref(),
+            staged: self.shown.staged.take(),
             fresh: self.shown.fresh,
             busy: self.shown.busy,
             skipped: self.shown.skipped,
         }
+    }
+
+    /// Keeps the currently shown [`VideoFrame`] alive until the returned [`ReleaseTicket`] completes,
+    /// so GPU work referencing its hardware surface finishes before the surface returns to the decoder pool.
+    /// Returns `None` when no picture is currently shown.
+    #[must_use = "dropping the ticket releases the frame at once, while the GPU may still read it"]
+    pub fn defer_release(&mut self) -> Option<ReleaseTicket> {
+        self.frames.defer_release(&mut self.shown)
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.frames.release_shown(&mut self.shown);
     }
 }
 
