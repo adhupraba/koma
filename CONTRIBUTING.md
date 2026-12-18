@@ -67,7 +67,7 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 ## Continuous integration
 - `.github/workflows/ci.yml` runs `cargo xtask ci` on Linux, Windows and macOS for every pull request (mutation
   testing covers the diff from the base branch) and for every push to `main` (the last commit). The mutants are
-  split in two shards ([ADR-0041](docs/adr/0041-mutation-gate-shards.md)): `gate / <os>` runs every gate with the
+  split in two shards ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)): `gate / <os>` runs every gate with the
   first, `mutants / <os>` runs `cargo xtask mutants` with the second. The checks `gate` and `mutants` on
   `linux`, `windows` and `macos` must pass before a merge.
 - `.github/workflows/package.yml` runs `cargo xtask package` on Linux, Windows and macOS (setup in
@@ -89,7 +89,7 @@ Two rulesets protect `main` ([ADR-0047](docs/adr/0047-pr-branch-workflow.md), su
 - `main-protection.json`: no bypass; no deletion or force push, linear history, changes only through pull requests
   merged by squash (so every commit on `main` passed the gate on all three OSes) with resolved review threads, and ten checks from GitHub Actions
   (app 15368), run on the latest base: `gate`, `mutants` and `package` on each OS, and `flatpak`. The package checks are live
-  (applied 2026-12-06); the `mutants` checks ([ADR-0041](docs/adr/0041-mutation-gate-shards.md)) and `flatpak`
+  (applied 2026-12-06); the `mutants` checks ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) and `flatpak`
   ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md)) since 2026-12-13.
 - `code-owner-review.json`: one approval on every pull request, from a code owner when it touches a path in
   `.github/CODEOWNERS`, dismissed by new pushes; repository admins (role 5) may bypass it on pull requests only; the

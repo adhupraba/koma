@@ -37,11 +37,18 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         }
     };
     let result = match command {
-        cli::Command::Ci { base, shard } => {
-            tools::HostOs::current().and_then(|os| gates::ci(os, sys, out, &base, shard.as_deref()))
-        }
-        cli::Command::Mutants { base, shard } => tools::HostOs::current()
-            .and_then(|os| gates::mutants(os, sys, out, &base, shard.as_deref())),
+        cli::Command::Ci {
+            base,
+            shard,
+            in_place,
+        } => tools::HostOs::current()
+            .and_then(|os| gates::ci(os, sys, out, &base, shard.as_deref(), in_place)),
+        cli::Command::Mutants {
+            base,
+            shard,
+            in_place,
+        } => tools::HostOs::current()
+            .and_then(|os| gates::mutants(os, sys, out, &base, shard.as_deref(), in_place)),
         cli::Command::CheckExclusions => {
             exclusions::check(sys, out).map(|exclusions| exclusions.is_some())
         }
@@ -230,7 +237,7 @@ mod tests {
 
     #[test]
     fn run_passes_the_shard_on() {
-        use crate::gates::tests::{RUST_DIFF, SHARD, passing_system};
+        use crate::gates::tests::{RUST_DIFF, SHARD, SHARD_IN_PLACE, passing_system};
         for command in ["ci", "mutants"] {
             let mut sys = passing_system(RUST_DIFF);
             let code = run(
@@ -240,6 +247,15 @@ mod tests {
             );
             assert_eq!(code, ExitCode::SUCCESS, "{command}");
             assert_eq!(sys.commands.last().unwrap(), SHARD, "{command}");
+
+            let mut sys = passing_system(RUST_DIFF);
+            let code = run(
+                &args(&[command, "--in-place", "--shard", "1/2"]),
+                &mut sys,
+                &mut Vec::new(),
+            );
+            assert_eq!(code, ExitCode::SUCCESS, "{command}");
+            assert_eq!(sys.commands.last().unwrap(), SHARD_IN_PLACE, "{command}");
         }
     }
 

@@ -9,6 +9,8 @@ pub enum Command {
         base: String,
         /// Only this shard of the mutants, such as `1/2` (counted from 0), when given.
         shard: Option<String>,
+        /// Run cargo-mutants in place; only safe in a throwaway CI checkout.
+        in_place: bool,
     },
     /// Runs only the mutation gate of `ci`, as CI does for the second shard.
     Mutants {
@@ -16,6 +18,8 @@ pub enum Command {
         base: String,
         /// Only this shard of the mutants, such as `1/2` (counted from 0), when given.
         shard: Option<String>,
+        /// Run cargo-mutants in place; only safe in a throwaway CI checkout.
+        in_place: bool,
     },
     /// Checks links, anchors, crate READMEs and the ADR index.
     CheckDocs,
@@ -49,16 +53,17 @@ pub enum Command {
 pub const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
-  ci [--base <rev>] [--shard <k/n>]
+  ci [--base <rev>] [--shard <k/n>] [--in-place]
                      run every gate; mutants test the diff against <rev> (default HEAD),
-                     only shard k of n (counted from 0) when given
+                     only shard k of n (counted from 0) when given; --in-place mutates
+                     the source tree, so use it only in a throwaway CI checkout
   check-docs         check links, anchors, crate READMEs and the ADR index
   check-identity     check that the Flatpak files, authors and Windows metadata match the identity
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
   ffmpeg build       build FFmpeg from the pinned sources into .ffmpeg/install
   ffmpeg env         print the environment that makes the built FFmpeg usable
-  mutants [--base <rev>] [--shard <k/n>]
+  mutants [--base <rev>] [--shard <k/n>] [--in-place]
                      run only the mutation gate of ci
   mutants-full       mutation-test the whole workspace
   package            build and check the installable packages for this OS
@@ -76,9 +81,17 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["ci", rest @ ..] => diff_options(rest).map(|(base, shard)| Command::Ci { base, shard }),
+        ["ci", rest @ ..] => diff_options(rest).map(|(base, shard, in_place)| Command::Ci {
+            base,
+            shard,
+            in_place,
+        }),
         ["mutants", rest @ ..] => {
-            diff_options(rest).map(|(base, shard)| Command::Mutants { base, shard })
+            diff_options(rest).map(|(base, shard, in_place)| Command::Mutants {
+                base,
+                shard,
+                in_place,
+            })
         }
         ["check-docs"] => Ok(Command::CheckDocs),
         ["check-identity"] => Ok(Command::CheckIdentity),
@@ -98,24 +111,39 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     }
 }
 
-/// Reads `--base <rev>` and `--shard <k/n>`, each at most once and in any order; the base defaults to `HEAD`.
-fn diff_options(mut rest: &[&str]) -> Result<(String, Option<String>), String> {
-    let (mut base, mut shard) = (None, None);
-    while let [flag, value, tail @ ..] = rest {
-        let slot = match *flag {
-            "--base" => &mut base,
-            "--shard" => &mut shard,
+/// Reads `--base <rev>`, `--shard <k/n>` and `--in-place`, each at most once and in any order; the base defaults to `HEAD`.
+fn diff_options(mut rest: &[&str]) -> Result<(String, Option<String>, bool), String> {
+    let (mut base, mut shard, mut in_place) = (None, None, false);
+    while let Some((flag, tail)) = rest.split_first() {
+        match *flag {
+            "--in-place" => {
+                if in_place {
+                    return Err(USAGE.to_owned());
+                }
+                in_place = true;
+                rest = tail;
+            }
+            "--base" | "--shard" => {
+                let Some((value, tail)) = tail.split_first() else {
+                    return Err(USAGE.to_owned());
+                };
+                if value.starts_with('-') {
+                    return Err(USAGE.to_owned());
+                }
+                let slot = if *flag == "--base" {
+                    &mut base
+                } else {
+                    &mut shard
+                };
+                if slot.replace((*value).to_owned()).is_some() {
+                    return Err(USAGE.to_owned());
+                }
+                rest = tail;
+            }
             _ => return Err(USAGE.to_owned()),
-        };
-        if slot.replace((*value).to_owned()).is_some() {
-            return Err(USAGE.to_owned());
         }
-        rest = tail;
     }
-    if !rest.is_empty() {
-        return Err(USAGE.to_owned());
-    }
-    Ok((base.unwrap_or_else(|| "HEAD".to_owned()), shard))
+    Ok((base.unwrap_or_else(|| "HEAD".to_owned()), shard, in_place))
 }
 
 #[cfg(test)]
@@ -141,6 +169,7 @@ mod tests {
             Ok(Command::Ci {
                 base: "HEAD".to_owned(),
                 shard: None,
+                in_place: false,
             })
         );
     }
@@ -152,6 +181,7 @@ mod tests {
             Ok(Command::Ci {
                 base: "origin/main".to_owned(),
                 shard: None,
+                in_place: false,
             })
         );
     }
@@ -161,6 +191,7 @@ mod tests {
         let expected = Ok(Command::Ci {
             base: "origin/main".to_owned(),
             shard: Some("1/2".to_owned()),
+            in_place: false,
         });
         assert_eq!(
             parse(&args(&["ci", "--base", "origin/main", "--shard", "1/2"])),
@@ -179,6 +210,7 @@ mod tests {
             Ok(Command::Ci {
                 base: "HEAD".to_owned(),
                 shard: Some("0/2".to_owned()),
+                in_place: false,
             })
         );
     }
@@ -189,6 +221,9 @@ mod tests {
         assert!(parse(&args(&["ci", "--shard", "0/2", "--shard", "1/2"])).is_err());
         assert!(parse(&args(&["ci", "--jobs", "2"])).is_err());
         assert!(parse(&args(&["ci", "--shard"])).is_err());
+        assert!(parse(&args(&["ci", "--in-place", "--in-place"])).is_err());
+        assert!(parse(&args(&["ci", "--base", "--in-place"])).is_err());
+        assert!(parse(&args(&["ci", "--shard", "--in-place"])).is_err());
     }
 
     #[test]
@@ -198,6 +233,7 @@ mod tests {
             Ok(Command::Mutants {
                 base: "HEAD".to_owned(),
                 shard: None,
+                in_place: false,
             })
         );
         assert_eq!(
@@ -211,9 +247,65 @@ mod tests {
             Ok(Command::Mutants {
                 base: "origin/main".to_owned(),
                 shard: Some("1/2".to_owned()),
+                in_place: false,
             })
         );
         assert!(parse(&args(&["mutants", "--base"])).is_err());
+        assert!(parse(&args(&["mutants", "--in-place", "--in-place"])).is_err());
+        assert!(parse(&args(&["mutants", "--base", "--in-place"])).is_err());
+        assert!(parse(&args(&["mutants", "--shard", "--in-place"])).is_err());
+    }
+
+    #[test]
+    fn ci_and_mutants_accept_in_place_in_any_position() {
+        let expected = Ok(Command::Ci {
+            base: "origin/main".to_owned(),
+            shard: Some("0/2".to_owned()),
+            in_place: true,
+        });
+        assert_eq!(
+            parse(&args(&[
+                "ci",
+                "--in-place",
+                "--base",
+                "origin/main",
+                "--shard",
+                "0/2"
+            ])),
+            expected
+        );
+        assert_eq!(
+            parse(&args(&[
+                "ci",
+                "--base",
+                "origin/main",
+                "--in-place",
+                "--shard",
+                "0/2"
+            ])),
+            expected
+        );
+        assert_eq!(
+            parse(&args(&[
+                "ci",
+                "--base",
+                "origin/main",
+                "--shard",
+                "0/2",
+                "--in-place"
+            ])),
+            expected
+        );
+
+        let mutants = Ok(Command::Mutants {
+            base: "HEAD".to_owned(),
+            shard: Some("1/2".to_owned()),
+            in_place: true,
+        });
+        assert_eq!(
+            parse(&args(&["mutants", "--shard", "1/2", "--in-place"])),
+            mutants
+        );
     }
 
     #[test]

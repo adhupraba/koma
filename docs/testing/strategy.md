@@ -21,7 +21,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 | Lint | `cargo clippy --all-targets -- -D warnings` | clean (workspace lint config) |
 | Unit tests | run by the coverage gate (`cargo llvm-cov`); doc tests by `cargo test --workspace --doc` | all pass |
 | Coverage | `cargo llvm-cov` | 100% lines and regions of the code compiled on each OS, excluding only listed files |
-| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (10 min **[Call]**, per shard in CI); full run scheduled | 0 missed and 0 timed-out mutants; every unviable mutant rejected by rustc ([ADR-0043](../adr/0043-mutation-gate-checks-unviable-builds.md)) |
+| Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (15 min **[Call]**, per shard in CI; [ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md)); full run scheduled | 0 missed and 0 timed-out mutants; every unviable mutant rejected by rustc ([ADR-0043](../adr/0043-mutation-gate-checks-unviable-builds.md)) |
 | Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
 | Tokens | `cargo xtask lint-tokens` | no colour/length/duration literals outside `ui/theme/` |
 | Licenses/advisories | `cargo deny check` | pass ([ADR-0010](../adr/0010-licensing-policy.md)) |
@@ -32,15 +32,21 @@ but the blocking gates run on the pinned stable toolchain.
 
 `cargo xtask ci` runs the gates in this order and stops at the first failure: fmt, clippy, check-exclusions,
 lint-tokens, check-docs, deny, coverage, doc tests, mutants. Doc tests run on their own because `cargo llvm-cov`
-measures them only on nightly. cargo-mutants copies only files git does not ignore (`.cargo/mutants.toml`), so
-`spikes/` and its build output stay out of its scratch tree. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
+measures them only on nightly. In its default copy mode (local runs), cargo-mutants copies only files git does not
+ignore (`.cargo/mutants.toml`), so `spikes/` and its build output stay out of its scratch tree; CI runs in place in a
+checkout that contains only tracked files. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
 CI passes the pull request's base branch) to the working tree: untracked `.rs` files fail the gate, so stage new
-files first; a diff without Rust files skips it; a run over 10 minutes fails, meaning the change should be split.
-In CI the mutants are split in two shards ([ADR-0041](../adr/0041-mutation-gate-shards.md)): `gate / <os>` runs
+files first; a diff without Rust files skips it; a run over 15 minutes fails, meaning the change should be split.
+In CI the mutants are split in two shards ([ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md),
+keeping the shards of [ADR-0041](../adr/0041-mutation-gate-shards.md)): `gate / <os>` runs
 `cargo xtask ci --shard 0/2` and `mutants / <os>` runs `cargo xtask mutants --shard 1/2` (the mutation gate alone);
 the budget holds for each shard. Shards take every second mutant (`--sharding round-robin`), and an empty shard passes.
 A change that fits CI may exceed the budget locally on a slower machine; `cargo xtask ci --shard 0/2` followed by
 `cargo xtask mutants --shard 1/2` then passes the gate as well.
+CI passes `--in-place` to both shards ([ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md)), so
+cargo-mutants tests mutants directly in the checkout and restores each file after its scenario. Local runs keep the
+default copy mode, because a forced interruption in-place could leave tracked files mutated. In-place runs must not be
+followed by a cargo build or test in the same job: the last mutant's build stays in the shared target folder.
 cargo-mutants runs each mutant's tests with cargo-nextest and its `mutants` profile in `.config/nextest.toml`
 ([ADR-0042](../adr/0042-mutation-tests-with-nextest.md)): the run stops at the first failing test and stops the tests
 still running; doc tests and examples are not built per mutant (the gate builds them once). A mutant that only a
@@ -50,15 +56,15 @@ cargo-mutants settings, which would otherwise pass without testing anything.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 
-Four settings keep the mutation gate inside its budget on the slower runners (measured 2026-12-12):
+Settings that keep the mutation gate inside its budget on the slower runners:
 - `CARGO_INCREMENTAL=1` in `ci.yml` and `scheduled.yml`: `rust-cache` turns incremental builds off, which made the
   gate take 53 s instead of 29 s for 52 mutants of `koma-ffmpeg` (Linux, three cores).
-- `CARGO_TARGET_DIR` in `ci.yml`: cargo-mutants builds in a temporary copy of the tree; with the checkout's `target/`
-  it reuses the dependencies the earlier gates compiled. On macOS the baseline build took 55 to 340 s without
-  this, and 82 s with it (2 s on Linux, 1 s on Windows), although the earlier gates compiled the same crates in 7 to
-  21 s; what else slows it there is unknown **[Verify]** (V-86). The last mutant's build stays in the folder, and a
-  later `cargo` command can take it for the real one. So never set this on a development machine, and run no build or
-  test after the mutation gate.
+- `CARGO_TARGET_DIR` in `ci.yml` and `--in-place` for CI's mutation jobs: cargo-mutants runs in the checkout's real
+  path, so the shared `target/` artifacts match instead of being rebuilt under a scratch path. On macOS the baseline
+  build took 55 to 340 s before the shared folder and 82 s with it (2 s on Linux, 1 s on Windows); what else slows it
+  there is tracked by V-86 and is being re-measured with in-place runs. The last mutant's build stays in the folder,
+  and a later `cargo` command can take it for the real one. So use it only in CI's throwaway checkout with
+  `--in-place`, and run no build or test after the mutation gate.
 - `[profile.dev.build-override] debug = false` in the root `Cargo.toml`: `--workspace` and `--package` builds share
   one build of bindgen and the FFmpeg bindings.
 - `opt-level = 1` for `koma-audio` with `lto = "off"` in the dev profile, also in the root `Cargo.toml`: its sample loops are slow

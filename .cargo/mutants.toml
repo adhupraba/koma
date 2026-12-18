@@ -1,5 +1,6 @@
-# cargo-mutants settings (ADR-0008). Copy only tracked and unignored files into the scratch build tree, so git-ignored
-# folders such as spikes/ and their build output never fill the temporary disk.
+# cargo-mutants settings (ADR-0008). In copy mode (the default outside CI), copy only tracked and unignored files into
+# the scratch build tree, so git-ignored folders such as spikes/ and their build output never fill the temporary disk.
+# CI runs with --in-place directly in a checkout that contains only tracked files (ADR-0050).
 gitignore = true
 
 # Run each mutant's tests with nextest and its `mutants` profile (ADR-0042): no doc tests per mutant (the gate runs them
