@@ -160,7 +160,7 @@ re-verified before it is built. Phases: [roadmap](../../roadmap.md).
 | Casting | AirPlay and Google Cast sending from desktop (protocol feasibility and terms **[Verify]**) | 4 |
 | Video quality | HW decode on all OSes, SDR, HDR10/HLG tone mapping | 1 |
 | | Dolby Vision (P5/P8 first, then P7), HDR10+, HDR output, display refresh switching / VRR | 2 |
-| | Advanced Upscaling (scaler choice + FSR 1), Ambient Mode | 3 |
+| | Advanced Upscaling (scaler choice + FSR 1), Ambient Mode beyond the player's ambient light (phase 1 step 5c) | 3 |
 | | AI Upscaling (CNN compute shader; MIT-licensed model chosen later) | 4 |
 | Audio | All codecs decoded to PCM, multichannel output, downmix, volume boost, delay | 1 |
 | | Passthrough (experimental) | 3 |

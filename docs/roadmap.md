@@ -77,7 +77,7 @@ data.
 
 ## Phase 3 — Premium-tier polish
 Cloud sources (Google Drive, Dropbox, OneDrive, Box, pCloud, Yandex.Disk), offline downloads ("Synced"),
-Advanced Upscaling (FSR 1 etc.), Ambient Mode, audio passthrough (experimental), parental controls,
+Advanced Upscaling (FSR 1 etc.), Ambient Mode beyond the player's ambient light (built in phase 1 step 5c), audio passthrough (experimental), parental controls,
 trailers, skip intro/credits, self-update.
 
 ## Phase 4 — Beyond

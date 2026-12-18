@@ -48,7 +48,7 @@ Open owner rows of the [verify register](verify-register.md):
 Phase 1 step 5b, Task 8 (whole-branch review, 2026-12-19):
 - The Vulkan import cache drops a pool's textures only when the next pool's first frame arrives, so after a film closes it can hold textures whose images FFmpeg has freed. `koma-viewer` drops its renderer before the `Player`; `koma-app` must do the same, or the cache must evict when the pool is freed.
 - `koma-viewer`'s `window.rs` calls `Player::defer_release` after every submitted hardware draw; the rule is wiring in a coverage-excluded file, so no test fails if it goes. `koma-app` should put draw and release behind one tested call.
-- AMD 780M misses the 3 ms GPU budget on 4K Bicubic (p99 about 6 ms, at the 165 Hz period); revisit with the 5c scalers.
+- AMD 780M misses the 3 ms GPU budget on 4K Bicubic (p99 about 6 ms, at the 165 Hz period); measure again with the 5c passes (step 5 design §7.7) and revisit with the phase-3 scalers.
 
 Phase 1 step 5b, Task 7 (whole-branch review, 2026-12-18):
 - `koma-player`'s tests check that a staged `Slot` is there, not that its bytes match `source_frame` (plan Task 7 Step 1); `koma-render`'s staging tests cover the bytes.
