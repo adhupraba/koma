@@ -249,11 +249,11 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   and `stats` (`Backends::PRIMARY`; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - GPU tests compare read-back output against the `f64` CPU reference in `testing.rs`: 75 % EBU colour bars across every matrix,
   range, bit depth and subsampling; semi-planar `NV12` and `P010` bars, HDR10 PQ / HLG ramps, siting impulses,
-  `1920 × 1080`-in-`1920 × 1088` toxic magenta padding, and offset crops; chroma siting impulses; odd 1919 × 1079 and 1 × 1
+  `192 × 120`-in-`192 × 128` toxic magenta padding, and offset crops; chroma siting impulses; odd 199 × 135 and 1 × 1
   frames; mid-stream resizes and pool reuse; `PixelFormat::Other` and `PlaneMismatch` black clears; 64-step transfer ramps
   (`Bt1886`, `Srgb`, `Linear`, `Pq` at 100/1000/4000 cd/m², `Hlg`); BT.2020 soft-clipped primaries and DCI-P3 white; zone-plate
-  scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom); 1920 × 1080 into 2560 × 1600 letterboxing and anamorphic SAR; 10-bit
-  anti-banding ramps; the ambient copy against the `f64` box average (3840 × 2160 and 1920 × 800 summed in the convert
+  scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom); 480 × 270 into 640 × 400 letterboxing and anamorphic SAR; 10-bit
+  anti-banding ramps; the ambient copy against the `f64` box average (776 × 392 and 1000 × 420 summed in the convert
   pass, 700 × 300 and 40 × 20 read directly, and a `P010` crop), the glow in the bars against `ambient::glow` of the
   B-spline-enlarged reference for both scalers, black bars and a picture unchanged by the glow when it is off, and the glow switched
   on while paused; the convert pass histogram (exactly the reference counts for planar and offset-crop `P010` frames,
@@ -268,6 +268,9 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   black glass with no frame, refused glass textures of the wrong size, format or usage that leave the picture, the
   glass texture and the readback ring untouched (and `draw_gpu` keeping the uploaded frame), and the picture unchanged
   by glass.
+- GPU test pictures are kept small (2026-12-20): CI runs these tests on CPU rasterisers (WARP on Windows, lavapipe on
+  Linux) and every mutant re-runs them, so each case uses the fewest pixels that still reach its code path (partial
+  convert tiles, both ambient sum paths, bars on both axes, odd sizes); no code path depends on 4K sizes.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
   per-pass GPU timings (all ten timestamps, plus convert + scale) for a PQ frame with the histogram counted, the same frame
   with nothing counted, and an SDR frame. `... --example measure <case> [bicubic|bilinear]`, with `<case>` one of

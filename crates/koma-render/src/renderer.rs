@@ -1612,38 +1612,41 @@ mod tests {
 
     fn assert_odd_and_single_row(renderer: &mut Renderer) {
         let colour = linear_bt709_colour(Matrix::Bt709, false);
-        let mut owned = OwnedFrame::new(PixelFormat::Yuv420p, 1919, 1079, colour, 32);
+        // Odd in both directions and not a multiple of the 64 × 64 convert tile: 4 × 3 tiles, the last ones partial.
+        let (w, h) = (199_u32, 135_u32);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let mut owned = OwnedFrame::new(PixelFormat::Yuv420p, w, h, colour, 32);
         owned.fill_plane(0, 64);
         owned.fill_plane(1, 128);
         owned.fill_plane(2, 128);
         let cyan = rgb_to_yuv_codes([0.0, 0.75, 0.75], Matrix::Bt709, false, 8);
         let yellow = rgb_to_yuv_codes([0.75, 0.75, 0.0], Matrix::Bt709, false, 8);
-        for y in 0..1079 {
-            owned.set_sample(0, 1918, y, cyan[0]);
+        for y in 0..h {
+            owned.set_sample(0, w - 1, y, cyan[0]);
         }
-        for x in 0..1919 {
-            owned.set_sample(0, x, 1078, yellow[0]);
+        for x in 0..w {
+            owned.set_sample(0, x, h - 1, yellow[0]);
         }
-        for cy in 0..540 {
-            owned.set_sample(1, 959, cy, cyan[1]);
-            owned.set_sample(2, 959, cy, cyan[2]);
+        for cy in 0..ch {
+            owned.set_sample(1, cw - 1, cy, cyan[1]);
+            owned.set_sample(2, cw - 1, cy, cyan[2]);
         }
-        for cx in 0..960 {
-            owned.set_sample(1, cx, 539, yellow[1]);
-            owned.set_sample(2, cx, 539, yellow[2]);
+        for cx in 0..cw {
+            owned.set_sample(1, cx, ch - 1, yellow[1]);
+            owned.set_sample(2, cx, ch - 1, yellow[2]);
         }
 
         let source = owned.as_source();
         let resolved = colour::resolve(&source.colour, source.format, source.width, source.height);
         let actual = render_linear_on(renderer, &source);
-        for y in 0..1079 {
-            let gpu = actual[(y * 1919 + 1918) as usize];
-            let cpu = reference_convert_pixel(&source, &resolved, 1918, y);
+        for y in 0..h {
+            let gpu = actual[(y * w + w - 1) as usize];
+            let cpu = reference_convert_pixel(&source, &resolved, w - 1, y);
             assert_pixel_near(gpu, cpu, LINEAR_TOL, &format!("odd last col y={y}"));
         }
-        for x in 0..1919 {
-            let gpu = actual[(1078 * 1919 + x) as usize];
-            let cpu = reference_convert_pixel(&source, &resolved, x, 1078);
+        for x in 0..w {
+            let gpu = actual[((h - 1) * w + x) as usize];
+            let cpu = reference_convert_pixel(&source, &resolved, x, h - 1);
             assert_pixel_near(gpu, cpu, LINEAR_TOL, &format!("odd last row x={x}"));
         }
         assert_pixel_near(
@@ -1685,11 +1688,11 @@ mod tests {
     fn assert_mid_stream_resize(renderer: &mut Renderer) {
         let colour = linear_bt709_colour(Matrix::Bt709, false);
         let steps = [
-            (1920_u32, 1080_u32, PixelFormat::Yuv420p, [0.75, 0.1, 0.1]),
-            (1920, 1080, PixelFormat::Yuv420p, [0.2, 0.2, 0.75]),
-            (720, 576, PixelFormat::Yuv420p, [0.1, 0.75, 0.1]),
-            (720, 576, PixelFormat::Yuv420p10, [0.75, 0.2, 0.75]),
-            (1920, 1080, PixelFormat::Yuv420p, [0.75, 0.75, 0.1]),
+            (320_u32, 180_u32, PixelFormat::Yuv420p, [0.75, 0.1, 0.1]),
+            (320, 180, PixelFormat::Yuv420p, [0.2, 0.2, 0.75]),
+            (176, 144, PixelFormat::Yuv420p, [0.1, 0.75, 0.1]),
+            (176, 144, PixelFormat::Yuv420p10, [0.75, 0.2, 0.75]),
+            (320, 180, PixelFormat::Yuv420p, [0.75, 0.75, 0.1]),
         ];
         let mut prev_texture: Option<wgpu::Texture> = None;
         let mut prev_key: Option<(u32, u32, PixelFormat)> = None;
@@ -2097,21 +2100,22 @@ mod tests {
             chroma: ChromaLocation::Left,
         };
         let codes = rgb_to_yuv_codes([0.6, 0.4, 0.8], Matrix::Bt709, true, 8);
-        let mut hd = OwnedFrame::new(PixelFormat::Yuv420p, 1920, 1080, colour, 0);
+        // 16:9 into 16:10: a 640 × 360 picture between bars of 20 rows.
+        let mut hd = OwnedFrame::new(PixelFormat::Yuv420p, 480, 270, colour, 0);
         for (plane, code) in codes.into_iter().enumerate() {
             hd.fill_plane(plane, code);
         }
         let out_cfg = Output::new(Scaler::Bicubic, Encoding::Srgb8);
-        let pixels = render_on(renderer, &hd.as_source(), (2560, 1600), out_cfg);
-        for y in (0..80_usize).chain(1520..1600) {
-            let row = &pixels[y * 2560..(y + 1) * 2560];
+        let pixels = render_on(renderer, &hd.as_source(), (640, 400), out_cfg);
+        for y in (0..20_usize).chain(380..400) {
+            let row = &pixels[y * 640..(y + 1) * 640];
             assert!(
                 row.iter().all(|&p| p == [0, 0, 0, 255]),
                 "bar row {y} must be solid opaque black"
             );
         }
-        for y in [80_usize, 800, 1519] {
-            let p = pixels[y * 2560 + 1280];
+        for y in [20_usize, 200, 379] {
+            let p = pixels[y * 640 + 320];
             assert!(p[0].abs_diff(153) <= 2 && p[1].abs_diff(102) <= 2 && p[2].abs_diff(204) <= 2);
             assert_eq!(p[3], 255);
         }
@@ -2622,11 +2626,12 @@ mod tests {
             }
         }
 
-        // 1920x1080 visible crop inside 1920x1088 coded P010 with toxic bright magenta in rows 1080..1088.
+        // 192x120 visible crop inside 192x128 coded P010 with toxic bright magenta in rows 120..128 (chroma rows
+        // 60..64), as 1080p surfaces are coded 1088 rows high.
         for siting in [ChromaLocation::Left, ChromaLocation::TopLeft] {
             let mut colour = linear_bt709_colour(Matrix::Bt709, false);
             colour.chroma = siting;
-            let mut planar = OwnedFrame::new(PixelFormat::Yuv420p10, 1920, 1080, colour, 0);
+            let mut planar = OwnedFrame::new(PixelFormat::Yuv420p10, 192, 120, colour, 0);
             let green = rgb_to_yuv_codes([0.1, 0.7, 0.1], Matrix::Bt709, false, 10);
             for (p, code) in green.into_iter().enumerate() {
                 planar.fill_plane(p, code);
@@ -2634,18 +2639,18 @@ mod tests {
             let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
                 SemiPlanarFormat::P010,
                 &planar,
-                (1920, 1088),
+                (192, 128),
                 (0, 0),
                 [1023, 1023, 1023],
                 0,
             );
             let actual =
-                render_semi_planar_on(renderer, &semi.as_semi_planar(), (1920, 1080), output);
-            let expected = reference(&planar.as_source(), (1920, 1080), output);
+                render_semi_planar_on(renderer, &semi.as_semi_planar(), (192, 120), output);
+            let expected = reference(&planar.as_source(), (192, 120), output);
             assert_image_near(
                 &actual,
                 &expected,
-                &format!("1920x1080 in 1920x1088 toxic padding ({siting:?})"),
+                &format!("192x120 in 192x128 toxic padding ({siting:?})"),
             );
         }
 

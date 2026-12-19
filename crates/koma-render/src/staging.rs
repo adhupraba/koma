@@ -460,18 +460,18 @@ mod tests {
             "10-bit PQ HDR10 staged != direct"
         );
 
-        let mut odd = OwnedFrame::new(PixelFormat::Yuv420p, 1919, 1079, colour, 13);
+        let mut odd = OwnedFrame::new(PixelFormat::Yuv420p, 199, 135, colour, 13);
         let cyan = rgb_to_yuv_codes([0.2, 0.8, 0.8], Matrix::Bt709, true, 8);
         for (p, code) in cyan.into_iter().enumerate() {
             odd.fill_plane(p, code);
         }
-        for y in 0..1079_u32 {
-            let luma = u16::try_from(16 + (y * 219) / 1078).unwrap();
-            for x in 0..1919_u32 {
+        for y in 0..135_u32 {
+            let luma = u16::try_from(16 + (y * 219) / 134).unwrap();
+            for x in 0..199_u32 {
                 odd.set_sample(0, x, y, luma);
             }
         }
-        let odd_staging = Staging::new(device, PixelFormat::Yuv420p, 1919, 1079, 1).unwrap();
+        let odd_staging = Staging::new(device, PixelFormat::Yuv420p, 199, 135, 1).unwrap();
         let odd_src = odd.as_source();
         assert_eq!(
             render_staged_on(
@@ -482,7 +482,7 @@ mod tests {
                 output
             ),
             render_on(&mut direct_renderer, &odd_src, (320, 180), output),
-            "odd 1919x1079 staged != direct"
+            "odd 199x135 staged != direct"
         );
 
         assert_trimmed_slice_parity(

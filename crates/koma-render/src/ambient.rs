@@ -354,11 +354,12 @@ mod tests {
         let mut renderer = Renderer::new(device);
         let target = make_rgba8_target(device, 64, 32);
         let on = glow_output(Scaler::Bilinear, 0.5, NEW);
-        // The two large crops are summed in the convert pass, the small ones by the sum pass from the converted
-        // picture, whose 16-bit floats hold each summed pixel within one step, at most 2^-10 of light.
+        // The two crops at or above 768 × 384 are summed in the convert pass (cells just over 16 pixels, so a tile
+        // overlaps five cells each way, and cells of about 21 × 18 pixels), the small ones by the sum pass from the
+        // converted picture, whose 16-bit floats hold each summed pixel within one step, at most 2^-10 of light.
         for (size, inputs) in [
-            ((3840, 2160), 0.0),
-            ((1920, 800), 0.0),
+            ((776, 392), 0.0),
+            ((1000, 420), 0.0),
             ((700, 300), 1.0 / 1024.0),
             ((40, 20), 1.0 / 1024.0),
         ] {
@@ -369,11 +370,11 @@ mod tests {
             assert_copy_near(&copy_of(&renderer), &expected, inputs, &format!("{size:?}"));
         }
         // The semi-planar convert sums its visible crop only, not the coded padding around it.
-        let planar = busy_frame(1920, 800);
+        let planar = busy_frame(800, 400);
         let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
             SemiPlanarFormat::P010,
             &planar,
-            (1936, 816),
+            (816, 416),
             (8, 8),
             [1023, 1023, 1023],
             0,
@@ -422,9 +423,9 @@ mod tests {
     fn glow_in_the_bars_matches_reference() {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
-        let frame = busy_frame(1920, 1080);
+        let frame = busy_frame(800, 450);
         let source = frame.as_source();
-        let size = (2560, 1600);
+        let size = (640, 400);
         let target = make_rgba8_target(device, size.0, size.1);
         renderer.upload(device, queue, &source).unwrap();
         for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
@@ -438,11 +439,11 @@ mod tests {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
         let frame = busy_frame(768, 384);
-        let size = (2560, 1600);
+        let size = (640, 400);
         let target = make_rgba8_target(device, size.0, size.1);
         renderer.upload(device, queue, &frame.as_source()).unwrap();
-        // The picture is 1280 rows high, between bars of 160 rows.
-        let picture = 160 * 2560..1440 * 2560;
+        // The picture is 320 rows high, between bars of 40 rows.
+        let picture = 40 * 640..360 * 640;
         let plain = draw(
             &mut renderer,
             &target,
@@ -487,7 +488,7 @@ mod tests {
     fn glow_switched_on_while_paused_appears_on_the_next_draw() {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
-        let size = (2560, 1600);
+        let size = (640, 400);
         let target = make_rgba8_target(device, size.0, size.1);
         let first = busy_frame(960, 400);
         renderer.upload(device, queue, &first.as_source()).unwrap();
