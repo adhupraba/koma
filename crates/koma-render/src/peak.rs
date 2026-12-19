@@ -331,7 +331,7 @@ mod tests {
         t.update(stats(2000.0, 0.5), ms(41));
         t.update(stats(300.0, 0.3), ms(41));
         near(t.peak(), 300.0);
-        // The mean is still 0.3 and the flash is forgotten: 0.35 is no cut candidate and 0.39 is.
+        // The mean is still 0.3 and the flash is forgotten: a 0.35 frame is no cut candidate, so two of them never jump.
         t.update(stats(2000.0, 0.35), ms(41));
         t.update(stats(2000.0, 0.35), ms(41));
         assert!(t.peak() < 2000.0 - 1.0);
@@ -366,16 +366,15 @@ mod tests {
         near(fall.peak(), 600.0 - 300.0 * k);
 
         let mut fine = scene(300.0, 0.3);
-        for _ in 0..24 {
-            fine.update(stats(600.0, 0.3), secs(1.0 / 120.0));
+        for _ in 0..25 {
+            fine.update(stats(600.0, 0.3), ms(8));
         }
         let mut coarse = scene(300.0, 0.3);
         for _ in 0..5 {
             coarse.update(stats(600.0, 0.3), secs(0.04));
         }
-        // Durations are whole nanoseconds, so the two sums differ by rounding only (about 5e-6).
-        assert!((fine.peak() - coarse.peak()).abs() < 1e-4);
-        assert!((fine.peak() - (300.0 + 300.0 * k)).abs() < 1e-4);
+        assert!((fine.peak() - coarse.peak()).abs() < EPS);
+        assert!((fine.peak() - (300.0 + 300.0 * k)).abs() < EPS);
     }
 
     #[test]
