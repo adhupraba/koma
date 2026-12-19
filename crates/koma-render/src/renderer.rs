@@ -2,6 +2,7 @@
 //! target texture (step 5 design, sections 5.3 and 5.4).
 
 use std::num::NonZeroU64;
+use std::time::Duration;
 
 use koma_core::hw::{CropRect, SemiPlanarFormat};
 use koma_core::{ColourDescription, HdrMetadata, PixelFormat};
@@ -10,6 +11,9 @@ use crate::colour::{self, Transfer};
 use crate::device_select;
 use crate::frame::{GpuFrame, RenderError, SemiPlanarFrame, SourceFrame};
 use crate::interop::{self, GpuImportCache};
+#[cfg(test)]
+use crate::peak::FrameStats;
+use crate::peak::PeakTracker;
 use crate::staging::{Slot, return_slot};
 use crate::textures::{
     ActiveFrame, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses, SemiPlanarKey,
@@ -17,8 +21,12 @@ use crate::textures::{
 };
 use crate::tonemap::{self, Curve};
 use crate::uniforms::{
-    self, CONVERT_SIZE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE, sample_scale_for_semi_planar,
+    self, COMPRESSES_OFFSET, CONVERT_SIZE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE, TONEMAP_OFFSET,
+    sample_scale_for_semi_planar,
 };
+
+/// Size of each chunk of the staging belt that writes the uniforms of a draw (step 5 design, section 7.7).
+const BELT_CHUNK_BYTES: u64 = 4096;
 
 /// How the picture is scaled from its source size to the letterbox rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,13 +45,85 @@ pub enum Encoding {
     Srgb8,
 }
 
-/// Parameters controlling how [`Renderer::draw`] produces the target picture.
+/// What a draw shows, as the player saw it (step 5 design, section 7.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Output {
+pub struct FrameTiming {
+    /// Whether this draw shows another frame than the draw before (`koma_player::Picture::fresh`).
+    pub new: bool,
+    /// Whether the player's epoch moved since the frame before (a new film, a seek or a restart).
+    pub discontinuity: bool,
+    /// The media time since the frame shown before, within one epoch.
+    pub elapsed: Duration,
+}
+
+impl FrameTiming {
+    /// A draw that repeats the frame on screen.
+    pub const REPEAT: FrameTiming = FrameTiming {
+        new: false,
+        discontinuity: false,
+        elapsed: Duration::ZERO,
+    };
+}
+
+/// The frosted glass backdrop a draw also renders into a caller texture (step 5 design, section 7.7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass<'a> {
+    /// The texture that receives the blurred backdrop.
+    pub target: &'a wgpu::Texture,
+    /// The blur's standard deviation, in physical pixels.
+    pub sigma_px: f32,
+}
+
+/// Parameters controlling how [`Renderer::draw`] produces the target picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Output<'a> {
     /// Resampling filter for scaling to the letterbox rectangle.
     pub scaler: Scaler,
     /// Transfer encoding of the target texture.
     pub encoding: Encoding,
+    /// The ambient glow level, from 0 (off) to 1.
+    pub ambient: f32,
+    /// The glass backdrop to render as well; not supported yet, so `Some` returns [`RenderError::GlassTarget`].
+    pub glass: Option<Glass<'a>>,
+    /// Whether PQ frames are tone mapped for the measured scene peak instead of the stream's static peak; a
+    /// development switch, the player always passes `true`.
+    pub dynamic_peak: bool,
+    /// What this draw shows, as the player saw it.
+    pub frame: FrameTiming,
+}
+
+impl Output<'static> {
+    /// The plain picture: no ambient glow, no glass, dynamic peak on, and a repeated frame.
+    #[must_use]
+    pub const fn new(scaler: Scaler, encoding: Encoding) -> Self {
+        Self {
+            scaler,
+            encoding,
+            ambient: 0.0,
+            glass: None,
+            dynamic_peak: true,
+            frame: FrameTiming::REPEAT,
+        }
+    }
+}
+
+/// How a frame's light is tone mapped: its transfer and the static peak its metadata states.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tone {
+    pub(crate) transfer: Transfer,
+    pub(crate) static_peak: f64,
+}
+
+impl Tone {
+    /// The tone curve with PQ mapped for a source peak of `pq_peak` cd/m²; HLG keeps its fixed 1000 cd/m² curve and
+    /// SDR transfers have none.
+    pub(crate) fn curve(self, pq_peak: f64) -> Option<Curve> {
+        match self.transfer {
+            Transfer::Pq => Some(Curve::new(pq_peak)),
+            Transfer::Hlg => Some(Curve::new(1000.0)),
+            Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
+        }
+    }
 }
 
 /// Number of timestamp query slots written by [`Renderer::draw_timed`] (begin and end for convert, scale, output).
@@ -51,8 +131,8 @@ pub const TIMESTAMP_COUNT: u32 = 6;
 
 #[derive(Clone, Copy)]
 enum ActiveSource {
-    Planar(ActiveFrame),
-    SemiPlanar(ActiveFrame),
+    Planar(ActiveFrame, Tone),
+    SemiPlanar(ActiveFrame, Tone),
 }
 
 /// Owns the GPU pipelines, uniform buffers, and pooled textures for rendering video frames.
@@ -67,6 +147,9 @@ pub struct Renderer {
     output_pipeline: wgpu::RenderPipeline,
     output_layout: wgpu::BindGroupLayout,
     output_uniforms: wgpu::Buffer,
+    belt: wgpu::util::StagingBelt,
+    /// The scene peak tracker and the static peak it was created at.
+    tracker: Option<(f64, PeakTracker)>,
     active: Option<ActiveSource>,
     planar: Option<PlanarTextures>,
     semi_planar: Option<SemiPlanarTextures>,
@@ -165,6 +248,8 @@ impl Renderer {
             output_pipeline,
             output_layout,
             output_uniforms,
+            belt: wgpu::util::StagingBelt::new(device.clone(), BELT_CHUNK_BYTES),
+            tracker: None,
             active: None,
             planar: None,
             semi_planar: None,
@@ -224,13 +309,17 @@ impl Renderer {
             );
         }
 
-        let bytes = pack_convert_uniforms(frame, info);
+        let (bytes, tone) = pack_convert_uniforms(frame, info);
         queue.write_buffer(&self.convert_uniforms, 0, &bytes);
-        self.active = Some(ActiveSource::Planar(ActiveFrame {
-            width: frame.width,
-            height: frame.height,
-            sample_aspect: frame.sample_aspect,
-        }));
+        self.track(tone.static_peak);
+        self.active = Some(ActiveSource::Planar(
+            ActiveFrame {
+                width: frame.width,
+                height: frame.height,
+                sample_aspect: frame.sample_aspect,
+            },
+            tone,
+        ));
         Ok(())
     }
 
@@ -298,14 +387,18 @@ impl Renderer {
             },
         );
 
-        let bytes =
+        let (bytes, tone) =
             pack_semi_planar_convert_uniforms(frame.format, frame.crop, frame.colour, &frame.hdr);
         queue.write_buffer(&self.convert_uniforms, 0, &bytes);
-        self.active = Some(ActiveSource::SemiPlanar(ActiveFrame {
-            width: frame.crop.width,
-            height: frame.crop.height,
-            sample_aspect: frame.sample_aspect,
-        }));
+        self.track(tone.static_peak);
+        self.active = Some(ActiveSource::SemiPlanar(
+            ActiveFrame {
+                width: frame.crop.width,
+                height: frame.crop.height,
+                sample_aspect: frame.sample_aspect,
+            },
+            tone,
+        ));
         Ok(())
     }
 
@@ -359,25 +452,36 @@ impl Renderer {
         encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Write, .., move |result| {
             return_slot(&pool, returned, result.is_ok());
         });
-        self.active = Some(ActiveSource::Planar(ActiveFrame {
-            width: meta.width,
-            height: meta.height,
-            sample_aspect: meta.sample_aspect,
-        }));
+        self.track(meta.static_peak);
+        self.active = Some(ActiveSource::Planar(
+            ActiveFrame {
+                width: meta.width,
+                height: meta.height,
+                sample_aspect: meta.sample_aspect,
+            },
+            Tone {
+                transfer: meta.transfer,
+                static_peak: meta.static_peak,
+            },
+        ));
     }
 
     /// Records the rendering passes for the last uploaded frame into `encoder`, targeting `target`.
     ///
     /// When no frame is uploaded (or the last [`Renderer::upload`] failed), clears `target` to opaque black.
     ///
+    /// The uniforms that change per draw (the tone curve and the scale passes) are written through `encoder`, so a
+    /// paused picture redraws with new settings; their staging chunks return once `encoder` is submitted.
+    ///
     /// # Errors
-    /// Returns [`RenderError::UnsupportedFormat`] when `target`'s format does not match the requested output.
+    /// Returns [`RenderError::UnsupportedFormat`] when `target`'s format does not match the requested output, or
+    /// [`RenderError::GlassTarget`] when `output.glass` is set; nothing is recorded then.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
     ) -> Result<(), RenderError> {
         let _ = self.draw_inner(device, encoder, target, output, None)?;
         Ok(())
@@ -393,13 +497,13 @@ impl Renderer {
     /// Requires [`wgpu::Features::TIMESTAMP_QUERY`] on `device`.
     ///
     /// # Errors
-    /// Returns [`RenderError::UnsupportedFormat`] when `target`'s format does not match the requested output.
+    /// Same as [`Renderer::draw`].
     pub fn draw_timed(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
         query_set: &wgpu::QuerySet,
     ) -> Result<bool, RenderError> {
         self.draw_inner(device, encoder, target, output, Some(query_set))
@@ -413,6 +517,7 @@ impl Renderer {
     ///
     /// # Errors
     /// - [`RenderError::UnsupportedFormat`] when `target`'s format does not match `output.encoding`.
+    /// - [`RenderError::GlassTarget`] when `output.glass` is set.
     /// - [`RenderError::PlaneMismatch`] when the surface's visible crop does not fit inside its coded dimensions.
     /// - [`RenderError::HardwareImport`] when the surface cannot be imported or synchronised on `device`.
     pub fn draw_gpu(
@@ -421,7 +526,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         frame: &GpuFrame<'_>,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         self.draw_gpu_inner(device, queue, frame, target, output, None)
     }
@@ -439,7 +544,7 @@ impl Renderer {
         queue: &wgpu::Queue,
         frame: &GpuFrame<'_>,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
         query_set: &wgpu::QuerySet,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         self.draw_gpu_inner(device, queue, frame, target, output, Some(query_set))
@@ -451,22 +556,29 @@ impl Renderer {
         queue: &wgpu::Queue,
         frame: &GpuFrame<'_>,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         self.active = None;
         let Encoding::Srgb8 = output.encoding;
+        if output.glass.is_some() {
+            return Err(RenderError::GlassTarget);
+        }
         let crop = frame.surface.crop();
         device_select::validate_gpu_draw_inputs(target.format(), frame.surface.coded_size(), crop)?;
         let _ = ConvertedTexture::ensure(&mut self.converted, device, (crop.width, crop.height));
-        let bytes = pack_semi_planar_convert_uniforms(
+        let (bytes, tone) = pack_semi_planar_convert_uniforms(
             frame.surface.format(),
             crop,
             frame.colour,
             &frame.hdr,
         );
-        queue.write_buffer(&self.convert_uniforms, 0, &bytes);
-        interop::draw_gpu_surface(self, device, queue, frame, target, output, timestamps)
+        self.track(tone.static_peak);
+        let curve = self.draw_curve(tone, output.dynamic_peak);
+        let bytes = uniforms::with_tone(bytes, curve.as_ref());
+        interop::draw_gpu_surface(
+            self, device, queue, frame, target, output, &bytes, timestamps,
+        )
     }
 
     fn draw_inner(
@@ -474,17 +586,26 @@ impl Renderer {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<bool, RenderError> {
         let Encoding::Srgb8 = output.encoding;
         if target.format() != wgpu::TextureFormat::Rgba8Unorm {
             return Err(RenderError::UnsupportedFormat);
         }
+        if output.glass.is_some() {
+            return Err(RenderError::GlassTarget);
+        }
         let Some(active) = self.active else {
             clear_black(encoder, target);
             return Ok(false);
         };
+        let (ActiveSource::Planar(_, tone) | ActiveSource::SemiPlanar(_, tone)) = active;
+        let curve = self.draw_curve(tone, output.dynamic_peak);
+        let tonemap = uniforms::tonemap_block(curve.as_ref());
+        self.stage_convert(encoder, TONEMAP_OFFSET, &tonemap);
+        let compresses = uniforms::compresses_word(curve.as_ref());
+        self.stage_convert(encoder, COMPRESSES_OFFSET, &compresses);
         #[allow(clippy::expect_used)] // invariant: active is only set alongside self.converted
         let converted = self
             .converted
@@ -492,7 +613,7 @@ impl Renderer {
             .expect("invariant: converted texture exists for active frame");
 
         let (frame, pipeline, bind_group) = match active {
-            ActiveSource::Planar(frame) => {
+            ActiveSource::Planar(frame, _) => {
                 #[allow(clippy::expect_used)] // invariant: ActiveSource::Planar sets self.planar
                 let planar = self
                     .planar
@@ -500,7 +621,7 @@ impl Renderer {
                     .expect("invariant: planar textures exist");
                 (frame, &self.convert_pipeline, &planar.convert_bind_group)
             }
-            ActiveSource::SemiPlanar(frame) => {
+            ActiveSource::SemiPlanar(frame, _) => {
                 #[allow(clippy::expect_used)]
                 // invariant: ActiveSource::SemiPlanar sets self.semi_planar
                 let semi = self
@@ -539,7 +660,7 @@ impl Renderer {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
         frame: ActiveFrame,
         source_generation: u64,
         timestamps: Option<&wgpu::QuerySet>,
@@ -568,7 +689,17 @@ impl Renderer {
             target_key,
         );
         match &target_tex.passes {
-            ScalePasses::Bilinear { bind_group } => {
+            ScalePasses::Bilinear {
+                bind_group,
+                uniforms,
+            } => {
+                stage(
+                    &mut self.belt,
+                    encoder,
+                    &uniforms.buffer,
+                    0,
+                    &uniforms.bytes,
+                );
                 run_fullscreen_pass(
                     encoder,
                     "koma scale bilinear",
@@ -581,8 +712,24 @@ impl Renderer {
             ScalePasses::Bicubic {
                 intermediate_view,
                 horiz_bind_group,
+                horiz_uniforms,
                 vert_bind_group,
+                vert_uniforms,
             } => {
+                stage(
+                    &mut self.belt,
+                    encoder,
+                    &horiz_uniforms.buffer,
+                    0,
+                    &horiz_uniforms.bytes,
+                );
+                stage(
+                    &mut self.belt,
+                    encoder,
+                    &vert_uniforms.buffer,
+                    0,
+                    &vert_uniforms.bytes,
+                );
                 run_fullscreen_pass(
                     encoder,
                     "koma scale bicubic horiz",
@@ -611,6 +758,50 @@ impl Renderer {
             &target_tex.output_bind_group,
             pass_timestamps(timestamps, Some(4), Some(5)),
         );
+        self.belt.finish_and_recall_on_submit(encoder);
+    }
+
+    /// Creates the scene peak tracker at `static_peak`, and again when the stream's static peak changes.
+    fn track(&mut self, static_peak: f64) {
+        if self
+            .tracker
+            .is_none_or(|(created_at, _)| created_at.to_bits() != static_peak.to_bits())
+        {
+            self.tracker = Some((static_peak, PeakTracker::new(static_peak)));
+        }
+    }
+
+    /// The tone curve of a draw: PQ follows the tracked scene peak when `dynamic_peak` is on (step 5 design,
+    /// section 7.3), otherwise the frame's static peak.
+    fn draw_curve(&self, tone: Tone, dynamic_peak: bool) -> Option<Curve> {
+        let peak = match self.tracker {
+            Some((_, tracker)) if dynamic_peak => tracker.peak(),
+            _ => tone.static_peak,
+        };
+        tone.curve(peak)
+    }
+
+    /// Writes `bytes` into the convert uniforms at `offset` through the staging belt on `encoder`.
+    pub(crate) fn stage_convert(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        offset: usize,
+        bytes: &[u8],
+    ) {
+        stage(
+            &mut self.belt,
+            encoder,
+            &self.convert_uniforms,
+            offset,
+            bytes,
+        );
+    }
+
+    /// Moves the scene peak tracker as the GPU statistics of Task 4 will.
+    #[cfg(test)]
+    pub(crate) fn feed_stats_for_test(&mut self, stats: FrameStats, elapsed: Duration) {
+        let (_, tracker) = self.tracker.as_mut().expect("a frame was uploaded");
+        tracker.update(stats, elapsed);
     }
 
     #[cfg(test)]
@@ -634,24 +825,25 @@ impl Renderer {
     }
 }
 
+/// Packs the convert uniforms of a planar frame with its static tone curve, and returns its [`Tone`].
 pub(crate) fn pack_convert_uniforms(
     frame: &SourceFrame<'_>,
     info: PlaneFormat,
-) -> [u8; CONVERT_SIZE] {
+) -> ([u8; CONVERT_SIZE], Tone) {
     let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
-    let curve = match resolved.transfer {
-        Transfer::Pq => Some(Curve::new(tonemap::source_peak(&frame.hdr))),
-        Transfer::Hlg => Some(Curve::new(1000.0)),
-        Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
+    let tone = Tone {
+        transfer: resolved.transfer,
+        static_peak: tonemap::source_peak(&frame.hdr),
     };
-    uniforms::convert_uniforms(
+    let bytes = uniforms::convert_uniforms(
         &resolved,
         info.bits,
         info.chroma_shift,
-        curve.as_ref(),
+        tone.curve(tone.static_peak).as_ref(),
         CropRect::full(frame.width, frame.height),
         1.0,
-    )
+    );
+    (bytes, tone)
 }
 
 pub(crate) fn pack_semi_planar_convert_uniforms(
@@ -659,25 +851,40 @@ pub(crate) fn pack_semi_planar_convert_uniforms(
     crop: CropRect,
     colour: ColourDescription,
     hdr: &HdrMetadata,
-) -> [u8; CONVERT_SIZE] {
+) -> ([u8; CONVERT_SIZE], Tone) {
     let pixel_format = match format {
         SemiPlanarFormat::Nv12 => PixelFormat::Yuv420p,
         SemiPlanarFormat::P010 => PixelFormat::Yuv420p10,
     };
     let resolved = colour::resolve(&colour, pixel_format, crop.width, crop.height);
-    let curve = match resolved.transfer {
-        Transfer::Pq => Some(Curve::new(tonemap::source_peak(hdr))),
-        Transfer::Hlg => Some(Curve::new(1000.0)),
-        Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => None,
+    let tone = Tone {
+        transfer: resolved.transfer,
+        static_peak: tonemap::source_peak(hdr),
     };
-    uniforms::convert_uniforms(
+    let bytes = uniforms::convert_uniforms(
         &resolved,
         format.bit_depth(),
         (1, 1),
-        curve.as_ref(),
+        tone.curve(tone.static_peak).as_ref(),
         crop,
         sample_scale_for_semi_planar(format),
-    )
+    );
+    (bytes, tone)
+}
+
+/// Writes `bytes` into `buffer` at `offset` through `belt` on `encoder` (step 5 design, section 7.7).
+fn stage(
+    belt: &mut wgpu::util::StagingBelt,
+    encoder: &mut wgpu::CommandEncoder,
+    buffer: &wgpu::Buffer,
+    offset: usize,
+    bytes: &[u8],
+) {
+    #[allow(clippy::expect_used)] // invariant: every staged uniform field holds at least one word
+    let size = wgpu::BufferSize::new(bytes.len() as u64)
+        .expect("invariant: staged uniform bytes are not empty");
+    belt.write_buffer(encoder, buffer, offset as u64, size)
+        .copy_from_slice(bytes);
 }
 
 fn uniform_entry(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
@@ -819,12 +1026,16 @@ mod tests {
         ColourTransfer, ContentLight, HdrMetadata, MasteringDisplay, PixelFormat,
     };
 
+    use std::time::Duration;
+
     use crate::colour::{self, Matrix};
     use crate::frame::Plane;
+    use crate::peak::FrameStats;
+    use crate::staging::Staging;
     use crate::testing::{
         OwnedFrame, OwnedSemiPlanarFrame, assert_image_near, assert_pixel_near, device,
         format_params, linear_bt709_colour, make_rgba8_target, read_rgba8, reference,
-        reference_convert_pixel, reference_linear, render_linear_on, render_on,
+        reference_at_peak, reference_convert_pixel, reference_linear, render_linear_on, render_on,
         render_semi_planar_on, rgb_to_yuv_codes,
     };
 
@@ -1124,10 +1335,7 @@ mod tests {
     fn assert_clear_and_errors(device: &wgpu::Device, queue: &wgpu::Queue) {
         let mut fresh = Renderer::new(device);
         let target = make_rgba8_target(device, 8, 8);
-        let output = Output {
-            scaler: Scaler::Bilinear,
-            encoding: Encoding::Srgb8,
-        };
+        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
 
         draw_into(&mut fresh, device, queue, &target, output).unwrap();
         for px in read_rgba8(device, queue, &target) {
@@ -1432,10 +1640,7 @@ mod tests {
         for &(tw, th, label) in &[(96_u32, 72_u32, "up-1.5x"), (38, 29, "down-0.6x")] {
             let mut outputs = Vec::new();
             for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
-                let out_cfg = Output {
-                    scaler,
-                    encoding: Encoding::Srgb8,
-                };
+                let out_cfg = Output::new(scaler, Encoding::Srgb8);
                 let gpu = render_on(renderer, &source, (tw, th), out_cfg);
                 let cpu = reference(&source, (tw, th), out_cfg);
                 assert_image_near(&gpu, &cpu, &format!("zone {label} {scaler:?}"));
@@ -1450,10 +1655,7 @@ mod tests {
         }
 
         for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
-            let out_cfg = Output {
-                scaler,
-                encoding: Encoding::Srgb8,
-            };
+            let out_cfg = Output::new(scaler, Encoding::Srgb8);
             let gpu = render_on(renderer, &source, (1, 1), out_cfg);
             let cpu = reference(&source, (1, 1), out_cfg);
             assert_eq!(gpu.len(), 1);
@@ -1478,10 +1680,7 @@ mod tests {
         for (plane, code) in codes.into_iter().enumerate() {
             hd.fill_plane(plane, code);
         }
-        let out_cfg = Output {
-            scaler: Scaler::Bicubic,
-            encoding: Encoding::Srgb8,
-        };
+        let out_cfg = Output::new(Scaler::Bicubic, Encoding::Srgb8);
         let pixels = render_on(renderer, &hd.as_source(), (2560, 1600), out_cfg);
         for y in (0..80_usize).chain(1520..1600) {
             let row = &pixels[y * 2560..(y + 1) * 2560];
@@ -1514,10 +1713,7 @@ mod tests {
         }
         let pillar_src = pillar.as_source();
         for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
-            let cfg = Output {
-                scaler,
-                encoding: Encoding::Srgb8,
-            };
+            let cfg = Output::new(scaler, Encoding::Srgb8);
             let actual = render_on(renderer, &pillar_src, (64, 24), cfg);
             let expected = reference(&pillar_src, (64, 24), cfg);
             assert_image_near(&actual, &expected, &format!("pillarbox {scaler:?}"));
@@ -1562,10 +1758,7 @@ mod tests {
                 renderer,
                 &ramp.as_source(),
                 (1920, 4),
-                Output {
-                    scaler: Scaler::Bilinear,
-                    encoding: Encoding::Srgb8,
-                },
+                Output::new(Scaler::Bilinear, Encoding::Srgb8),
             );
             for y in 0..4_usize {
                 let row = &pixels[y * 1920..(y + 1) * 1920];
@@ -1598,14 +1791,8 @@ mod tests {
         renderer.upload(device, queue, &f8.as_source()).unwrap();
 
         let target16 = make_rgba8_target(device, 16, 16);
-        let bilinear = Output {
-            scaler: Scaler::Bilinear,
-            encoding: Encoding::Srgb8,
-        };
-        let bicubic = Output {
-            scaler: Scaler::Bicubic,
-            encoding: Encoding::Srgb8,
-        };
+        let bilinear = Output::new(Scaler::Bilinear, Encoding::Srgb8);
+        let bicubic = Output::new(Scaler::Bicubic, Encoding::Srgb8);
 
         draw_into(&mut renderer, device, queue, &target16, bilinear).unwrap();
         let tex_first = renderer.scaled_texture().unwrap().clone();
@@ -1699,10 +1886,7 @@ mod tests {
                 device,
                 &mut encoder,
                 &target,
-                Output {
-                    scaler: Scaler::Bilinear,
-                    encoding: Encoding::Srgb8,
-                },
+                Output::new(Scaler::Bilinear, Encoding::Srgb8),
                 &query_set,
             )
             .unwrap();
@@ -1761,10 +1945,7 @@ mod tests {
                     device,
                     &mut encoder,
                     &target,
-                    Output {
-                        scaler,
-                        encoding: Encoding::Srgb8,
-                    },
+                    Output::new(scaler, Encoding::Srgb8),
                     &query_set,
                 )
                 .unwrap();
@@ -2037,10 +2218,7 @@ mod tests {
     fn semi_planar_nv12_and_p010_and_coded_padding_match_cpu_reference() {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
-        let output = Output {
-            scaler: Scaler::Bilinear,
-            encoding: Encoding::Srgb8,
-        };
+        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         assert_semi_planar_bars(&mut renderer, device, queue, output);
         assert_semi_planar_hdr(&mut renderer, output);
         assert_semi_planar_siting_and_padding(&mut renderer, output);
@@ -2092,5 +2270,177 @@ mod tests {
         draw_into(&mut renderer, device, queue, &target, output).unwrap();
         let black = read_rgba8(device, queue, &target);
         assert!(black.iter().all(|&p| p == [0, 0, 0, 255]));
+    }
+
+    /// A 64 × 8 HDR10 PQ grey ramp up to 10 000 cd/m² stating `MaxCLL` 1000 cd/m², so its highlights pass the knee.
+    fn make_pq_ramp() -> OwnedFrame {
+        let colour = ColourDescription {
+            matrix: ColourMatrix::Bt2020Ncl,
+            range: ColourRange::Limited,
+            primaries: ColourPrimaries::Bt2020,
+            transfer: ColourTransfer::Pq,
+            chroma: ChromaLocation::Left,
+        };
+        let mut frame = OwnedFrame::new(PixelFormat::Yuv420p10, 64, 8, colour, 0);
+        frame.hdr = HdrMetadata {
+            content_light: Some(ContentLight {
+                max_cll: 1000,
+                max_fall: 400,
+            }),
+            mastering: None,
+        };
+        for x in 0..64 {
+            let t = f64::from(x) / 63.0;
+            let codes = rgb_to_yuv_codes([t, t, t], Matrix::Bt2020, false, 10);
+            for y in 0..8 {
+                frame.set_sample(0, x, y, codes[0]);
+            }
+            for cy in 0..4 {
+                frame.set_sample(1, x / 2, cy, codes[1]);
+                frame.set_sample(2, x / 2, cy, codes[2]);
+            }
+        }
+        frame
+    }
+
+    /// Statistics of a scene whose highlights reach 300 cd/m².
+    const PEAK_300: FrameStats = FrameStats {
+        peak_nits: 300.0,
+        mean_pq: 0.5,
+    };
+
+    fn draw_and_read(
+        renderer: &mut Renderer,
+        target: &wgpu::Texture,
+        output: Output<'_>,
+    ) -> Vec<[u8; 4]> {
+        let (device, queue) = device();
+        draw_into(renderer, device, queue, target, output).unwrap();
+        read_rgba8(device, queue, target)
+    }
+
+    #[test]
+    fn output_new_defaults() {
+        assert_eq!(
+            Output::new(Scaler::Bicubic, Encoding::Srgb8),
+            Output {
+                scaler: Scaler::Bicubic,
+                encoding: Encoding::Srgb8,
+                ambient: 0.0,
+                glass: None,
+                dynamic_peak: true,
+                frame: FrameTiming::REPEAT,
+            }
+        );
+        assert_eq!(
+            FrameTiming::REPEAT,
+            FrameTiming {
+                new: false,
+                discontinuity: false,
+                elapsed: Duration::ZERO,
+            }
+        );
+    }
+
+    #[test]
+    fn only_pq_follows_the_draw_peak() {
+        let tone = |transfer| Tone {
+            transfer,
+            static_peak: 4000.0,
+        };
+        assert_eq!(tone(Transfer::Pq).curve(300.0), Some(Curve::new(300.0)));
+        assert_eq!(tone(Transfer::Hlg).curve(300.0), Some(Curve::new(1000.0)));
+        for transfer in [Transfer::Bt1886, Transfer::Srgb, Transfer::Linear] {
+            assert_eq!(tone(transfer).curve(300.0), None);
+        }
+    }
+
+    #[test]
+    fn paused_frame_redraws_with_new_uniforms() {
+        let (device, queue) = device();
+        let mut renderer = Renderer::new(device);
+        let frame = make_pq_ramp();
+        let source = frame.as_source();
+        let size = (64, 8);
+        let dynamic = Output::new(Scaler::Bilinear, Encoding::Srgb8);
+        let fixed = Output {
+            dynamic_peak: false,
+            ..dynamic
+        };
+        renderer.upload(device, queue, &source).unwrap();
+        let target = make_rgba8_target(device, size.0, size.1);
+
+        let unfed = draw_and_read(&mut renderer, &target, dynamic);
+        assert_image_near(
+            &unfed,
+            &reference(&source, size, dynamic),
+            "before statistics",
+        );
+        renderer.feed_stats_for_test(PEAK_300, Duration::from_millis(42));
+        let dynamic_300 = draw_and_read(&mut renderer, &target, dynamic);
+        assert_image_near(
+            &dynamic_300,
+            &reference_at_peak(&source, size, dynamic, 300.0),
+            "dynamic peak 300",
+        );
+        let fixed_1000 = draw_and_read(&mut renderer, &target, fixed);
+        assert_image_near(&fixed_1000, &reference(&source, size, fixed), "static peak");
+        // The highlights below the 1000 cd/m² clip are brighter under the lower peak.
+        for x in 38..46 {
+            assert!(dynamic_300[x][0] > fixed_1000[x][0], "highlight at {x}");
+        }
+    }
+
+    #[test]
+    fn staged_frame_curve_is_corrected_at_draw() {
+        let (device, queue) = device();
+        let mut renderer = Renderer::new(device);
+        let frame = make_pq_ramp();
+        let source = frame.as_source();
+        let size = (64, 8);
+        let dynamic = Output::new(Scaler::Bilinear, Encoding::Srgb8);
+        let staging = Staging::new(device, PixelFormat::Yuv420p10, size.0, size.1, 1).unwrap();
+        let target = make_rgba8_target(device, size.0, size.1);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.upload_staged(device, queue, &mut encoder, staging.write(&source).unwrap());
+        renderer.feed_stats_for_test(PEAK_300, Duration::from_millis(42));
+        renderer
+            .draw(device, &mut encoder, &target, dynamic)
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        assert_image_near(
+            &read_rgba8(device, queue, &target),
+            &reference_at_peak(&source, size, dynamic, 300.0),
+            "staged dynamic peak",
+        );
+        let fixed = Output {
+            dynamic_peak: false,
+            ..dynamic
+        };
+        let fixed_1000 = draw_and_read(&mut renderer, &target, fixed);
+        assert_image_near(
+            &fixed_1000,
+            &reference(&source, size, fixed),
+            "staged static peak",
+        );
+    }
+
+    #[test]
+    fn glass_is_refused_before_anything_is_recorded() {
+        let (device, queue) = device();
+        let mut renderer = Renderer::new(device);
+        let target = make_rgba8_target(device, 4, 4);
+        let glass_target = make_rgba8_target(device, 1, 1);
+        let output = Output {
+            glass: Some(Glass {
+                target: &glass_target,
+                sigma_px: 24.0,
+            }),
+            ..Output::new(Scaler::Bilinear, Encoding::Srgb8)
+        };
+        assert_eq!(
+            draw_into(&mut renderer, device, queue, &target, output),
+            Err(RenderError::GlassTarget)
+        );
     }
 }

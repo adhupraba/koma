@@ -40,14 +40,21 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   (`SourceFrame::check`), borrowed semi-planar 4:2:0 (`NV12`/`P010`) picture with explicit coded size and visible crop
   (`SemiPlanarFrame::check`), and zero-copy hardware picture (`GpuFrame::from_surface` wraps an optional surface with its
   metadata), with `RenderError` variants
-  `UnsupportedFormat`, `PlaneMismatch { plane }`, `EmptyTarget`, `StagingFull`, `NoAdapter`, `DeviceOpen`, and
-  `HardwareImport`.
+  `UnsupportedFormat`, `PlaneMismatch { plane }`, `EmptyTarget`, `StagingFull`, `NoAdapter`, `DeviceOpen`,
+  `HardwareImport`, and `GlassTarget`.
 - `interop::{HwDecodeCap, SharedGpu, open_device}` (re-exported at the crate root alongside `pub use wgpu;`) — opens
   Koma's shared OS-native `wgpu` instance, adapter, device and queue (honouring `WGPU_ADAPTER_NAME` and `DRI_PRIME`,
   falling back to `DeviceType::Cpu` software adapters such as `lavapipe` or `WARP` when no hardware GPU exists) and
   probes Linux Vulkan Video (`HwDecodeCap::Vulkan`) or VA-API DRM render-node (`HwDecodeCap::Vaapi`, matching
   `VkPhysicalDeviceDrmPropertiesEXT`'s `(render_major, render_minor)`, overridable with `KOMA_HW_DECODE=vulkan|vaapi|off`).
-- `renderer::{Renderer, Output, Scaler, Encoding, TIMESTAMP_COUNT}` (re-exported at the crate root):
+- `renderer::{Renderer, Output, FrameTiming, Glass, Scaler, Encoding, TIMESTAMP_COUNT}` (re-exported at the crate root):
+  - `Output<'a> { scaler, encoding, ambient: f32, glass: Option<Glass<'a>>, dynamic_peak: bool, frame: FrameTiming }`
+    (`Clone, Copy, Debug, PartialEq`); `Output::new(scaler, encoding)` gives ambient `0.0`, no glass, dynamic peak on and
+    `FrameTiming::REPEAT`. `FrameTiming { new, discontinuity, elapsed }` says what a draw shows, filled from
+    `koma_player::Picture`. `Glass { target, sigma_px }` is not rendered yet: a draw with `glass: Some` returns
+    `RenderError::GlassTarget` before recording anything. With `dynamic_peak`, PQ frames use the renderer's
+    `PeakTracker` peak (created at the stream's static peak; until the GPU statistics arrive it stays there); HLG and SDR
+    keep their static curves.
   - `Renderer::new(device)` builds the planar convert, semi-planar convert, scale, and output pipelines once per device.
   - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
     `draw` clears to opaque black.
@@ -56,7 +63,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Renderer::upload_staged(device, queue, encoder, slot)` records buffer-to-texture copies from a pre-staged [`Slot`] and
     re-maps it back to its [`Staging`] ring once the caller submits `encoder` and the GPU finishes.
   - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
-    Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture.
+    Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The uniforms that
+    change per draw (the convert pass tone vector and `flags.w`, and the scale uniforms) are written through a
+    `wgpu::util::StagingBelt` (4 KiB chunks) on the draw's encoder, so a paused picture redraws with new settings.
   - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] pass
     timestamps (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared to black).
   - `Renderer::draw_gpu(device, queue, frame, target, output) -> Result<wgpu::SubmissionIndex, RenderError>` and
@@ -99,6 +108,10 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   and `[crop.top >> sy ..= (crop.top + crop.height - 1) >> sy]` so coded alignment padding (for example rows `1080..1088`
   on 1080p surfaces) and cropped margins never bleed into visible edges. `P010` `R16Unorm`/`Rg16Unorm` texels scale by
   `65535.0 / 64.0` to recover exact 10-bit code values `[0, 1023]`.
+- Each draw writes its changing uniforms with `StagingBelt::write_buffer` and ends with
+  `finish_and_recall_on_submit(encoder)` (`wgpu-30.0.2/src/util/belt.rs:136,295`, checked 2026-12-19); the chunks return
+  only when the encoder is submitted, so a caller that drops an encoder after a successful draw costs one chunk allocation.
+  `draw_gpu` writes the whole convert block through the belt on its own render encoder instead of `queue.write_buffer`.
 - `Staging` allocates its ring buffers once when the stream shape is known (`MAP_WRITE | COPY_SRC`, 256-byte row alignment,
   512-byte inter-plane offset alignment for DX12); `Staging::write` refuses writes with `RenderError::StagingFull` when all
   slots are checked out, and dropping an unsubmitted `Slot` re-maps and returns it to the ring.

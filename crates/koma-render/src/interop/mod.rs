@@ -11,6 +11,7 @@ use koma_core::hw::VulkanDevice;
 
 use crate::frame::{GpuFrame, RenderError};
 use crate::renderer::{Output, Renderer};
+use crate::uniforms::CONVERT_SIZE;
 
 /// Hardware video-decoding capability available on the [`SharedGpu`] returned by [`open_device`].
 #[derive(Clone, Debug)]
@@ -59,16 +60,20 @@ pub fn open_device() -> Result<SharedGpu, RenderError> {
 
 pub(crate) use linux_shim::GpuImportCache;
 
+#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles and its convert uniforms to the shim
 pub(crate) fn draw_gpu_surface(
     renderer: &mut Renderer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     frame: &GpuFrame<'_>,
     target: &wgpu::Texture,
-    output: Output,
+    output: Output<'_>,
+    convert: &[u8; CONVERT_SIZE],
     timestamps: Option<&wgpu::QuerySet>,
 ) -> Result<wgpu::SubmissionIndex, RenderError> {
-    linux_shim::draw_gpu_surface(renderer, device, queue, frame, target, output, timestamps)
+    linux_shim::draw_gpu_surface(
+        renderer, device, queue, frame, target, output, convert, timestamps,
+    )
 }
 
 #[cfg(test)]
@@ -83,7 +88,7 @@ mod tests {
 
     use super::*;
     use crate::colour::Matrix;
-    use crate::renderer::{Encoding, Scaler};
+    use crate::renderer::{Encoding, Glass, Scaler};
     use crate::testing::{
         OwnedFrame, OwnedSemiPlanarFrame, assert_image_near, linear_bt709_colour,
         make_rgba8_target, read_rgba8, reference, rgb_to_yuv_codes,
@@ -129,10 +134,7 @@ mod tests {
             .upload_semi_planar(&gpu.device, &gpu.queue, &semi.as_semi_planar())
             .expect("upload_semi_planar on open_device GPU failed");
 
-        let output = Output {
-            scaler: Scaler::Bilinear,
-            encoding: Encoding::Srgb8,
-        };
+        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         let target = make_rgba8_target(&gpu.device, 16, 16);
         let mut encoder = gpu
             .device
@@ -173,15 +175,26 @@ mod tests {
     fn draw_gpu_rejects_bad_target_crop_and_mismatched_device_without_locking() {
         let (device, queue) = crate::testing::device();
         let mut renderer = Renderer::new(device);
-        let output = Output {
-            scaler: Scaler::Bilinear,
-            encoding: Encoding::Srgb8,
-        };
+        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         let lock_calls = AtomicUsize::new(0);
         let ctx = (&raw const lock_calls).addr();
 
         let bad_crop_frame = make_dummy_gpu_frame(1, CropRect::full(0, 16), ctx);
         let rgba8_target = make_rgba8_target(device, 16, 16);
+        let glass_target = make_rgba8_target(device, 1, 1);
+        let with_glass = Output {
+            glass: Some(Glass {
+                target: &glass_target,
+                sigma_px: 24.0,
+            }),
+            ..output
+        };
+        assert_eq!(
+            renderer
+                .draw_gpu(device, queue, &bad_crop_frame, &rgba8_target, with_glass)
+                .err(),
+            Some(RenderError::GlassTarget)
+        );
         assert_eq!(
             renderer
                 .draw_gpu(device, queue, &bad_crop_frame, &rgba8_target, output)
@@ -247,10 +260,7 @@ mod tests {
     fn draw_gpu_clears_active_frame_and_test_lock_callback_runs_directly() {
         let (device, queue) = crate::testing::device();
         let mut renderer = Renderer::new(device);
-        let output = Output {
-            scaler: Scaler::Bilinear,
-            encoding: Encoding::Srgb8,
-        };
+        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         let lock_calls = AtomicUsize::new(0);
         let ctx = (&raw const lock_calls).addr();
         let rgba8_target = make_rgba8_target(device, 16, 16);

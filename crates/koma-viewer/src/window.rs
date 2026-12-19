@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use koma_core::{Command, MediaTime, PlayerEvent};
 use koma_player::{Player, gpu_frame, source_frame};
 use koma_render::frame::RenderError;
-use koma_render::{Encoding, Output, Renderer, Scaler, TIMESTAMP_COUNT};
+use koma_render::{Encoding, FrameTiming, Output, Renderer, Scaler, TIMESTAMP_COUNT};
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, GraphicsAPI, Image, LogicalSize, RenderingState, Timer, TimerMode};
 
@@ -402,10 +402,7 @@ pub fn run(
                                 device,
                                 &mut encoder,
                                 &tex,
-                                Output {
-                                    scaler: Scaler::Bicubic,
-                                    encoding: Encoding::Srgb8,
-                                },
+                                Output::new(Scaler::Bicubic, Encoding::Srgb8),
                             );
                         }
                         queue.submit([encoder.finish()]);
@@ -461,6 +458,11 @@ pub fn run(
                     let mut picture = player_ref.frame_at(target_time);
                     let busy = picture.busy;
                     let fresh = picture.fresh;
+                    let frame_timing = FrameTiming {
+                        new: fresh,
+                        discontinuity: picture.discontinuity,
+                        elapsed: picture.elapsed,
+                    };
                     let mut viewer_ref = viewer_cb.borrow_mut();
 
                     let mut timed = false;
@@ -477,8 +479,8 @@ pub fn run(
                                 picture.frame.and_then(|f| gpu_frame(f, sample_aspect))
                         {
                             let output = Output {
-                                scaler: Scaler::Bicubic,
-                                encoding: Encoding::Srgb8,
+                                frame: frame_timing,
+                                ..Output::new(Scaler::Bicubic, Encoding::Srgb8)
                             };
                             let draw_res = if let Some(m) = measure.as_ref()
                                 && let Some(ts) = m.timestamps.as_ref()
@@ -564,8 +566,8 @@ pub fn run(
                             && let Some((tex, _)) = video_texture.as_ref()
                         {
                             let output = Output {
-                                scaler: Scaler::Bicubic,
-                                encoding: Encoding::Srgb8,
+                                frame: frame_timing,
+                                ..Output::new(Scaler::Bicubic, Encoding::Srgb8)
                             };
                             timed = if let Some(m) = measure.as_ref()
                                 && let Some(ts) = m.timestamps.as_ref()

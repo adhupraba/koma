@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::mem;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use koma_audio::Position;
 use koma_core::MediaTime;
@@ -20,6 +21,7 @@ const IN_FLIGHT_CAPACITY: usize = 16;
 
 /// The picture on the screen.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of the last take, each passed on as is in `Picture`
 pub(crate) struct Shown {
     /// The picture, once there was one.
     pub(crate) frame: Option<VideoFrame>,
@@ -33,6 +35,11 @@ pub(crate) struct Shown {
     pub(crate) skipped: u64,
     /// Whether the last [`FrameQueue::take`] brought it, or took the last one away.
     pub(crate) fresh: bool,
+    /// Whether the last [`FrameQueue::take`] brought the first picture of another epoch than the picture before it.
+    pub(crate) discontinuity: bool,
+    /// The media time from the picture before to the one the last [`FrameQueue::take`] brought, within one epoch;
+    /// zero at a discontinuity and when it brought none.
+    pub(crate) elapsed: Duration,
     /// Whether the last [`FrameQueue::take`] found the queue in use. There may be a newer picture, so ask again soon, also while paused.
     pub(crate) busy: bool,
     /// Monotonic identifier of the currently shown picture (`0` when none).
@@ -320,6 +327,8 @@ impl FrameQueue {
     /// picture stays.
     pub(crate) fn take(&self, shown: &mut Shown, clock: Option<Position>) {
         shown.fresh = false;
+        shown.discontinuity = false;
+        shown.elapsed = Duration::ZERO;
         let is_old = |epoch| epoch < self.first.load(Ordering::Relaxed);
         let state = try_lock(&self.state);
         shown.busy = state.is_none();
@@ -363,6 +372,10 @@ impl FrameQueue {
                 dropped = state.retire(old, old_gen, old_deferred, true);
             }
             shown.staged = ready.staged;
+            shown.discontinuity = epoch != Some(state.epoch);
+            if !shown.discontinuity {
+                shown.elapsed = media_between(shown.media, ready.media);
+            }
             shown.epoch = state.epoch;
             shown.media = ready.media;
             shown.frame_gen = state.next_gen;
@@ -383,6 +396,12 @@ impl State {
         let frames = self.waiting.drain(..count).map(|ready| ready.frame);
         self.spare.extend(frames);
     }
+}
+
+/// The media time from `earlier` to `later`; zero when `later` is not after it.
+fn media_between(earlier: MediaTime, later: MediaTime) -> Duration {
+    let nanos = later.as_nanos().saturating_sub(earlier.as_nanos());
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(0))
 }
 
 /// How many of the pictures `waiting` to take; the last of them is the one to show. They belong to `epoch`, and the picture on the screen to
@@ -819,5 +838,59 @@ mod tests {
         t2.complete();
         assert_eq!(lock(&queue.state).spare.len(), 2);
         assert!(lock(&queue.state).in_flight.is_empty());
+    }
+
+    #[test]
+    fn discontinuity_marks_the_first_picture_of_a_new_epoch() {
+        let (queue, mut shown) = (FrameQueue::new(), Shown::default());
+        queue.restart(1);
+        push(&queue, &[0, 40]);
+        assert_eq!(take(&queue, &mut shown, Some(at(1, 0))), (0, true, 0));
+        assert!(shown.discontinuity);
+        assert_eq!(take(&queue, &mut shown, Some(at(1, 40))), (40, true, 0));
+        assert!(!shown.discontinuity);
+        queue.restart(2);
+        push(&queue, &[500, 540]);
+        assert_eq!(take(&queue, &mut shown, None), (500, true, 0));
+        assert!(shown.discontinuity);
+        // A take that brings nothing new clears it, and so does the next picture of the epoch.
+        assert_eq!(take(&queue, &mut shown, None), (500, false, 0));
+        assert!(!shown.discontinuity);
+        assert_eq!(take(&queue, &mut shown, Some(at(2, 540))), (540, true, 0));
+        assert!(!shown.discontinuity);
+    }
+
+    #[test]
+    fn elapsed_is_the_media_time_between_shown_pictures() {
+        const STEP: i64 = 41_700_000;
+        let (queue, mut shown) = (FrameQueue::new(), Shown::default());
+        let clock = |epoch, nanos| Position {
+            epoch,
+            media: MediaTime::from_nanos(nanos),
+        };
+        let mut frame = VideoFrame::new().unwrap();
+        let mut staged = None;
+        queue.restart(1);
+        for nanos in [0, STEP, 2 * STEP] {
+            let media = MediaTime::from_nanos(nanos);
+            assert!(queue.push(&mut frame, &mut staged, media).unwrap());
+        }
+        let step = Duration::from_micros(41_700);
+        for (nanos, elapsed) in [(0, Duration::ZERO), (STEP, step), (2 * STEP, step)] {
+            queue.take(&mut shown, Some(clock(1, nanos)));
+            assert!(shown.fresh);
+            assert_eq!(shown.elapsed, elapsed, "at {nanos} ns");
+        }
+        // A repeated picture shows no time passing.
+        queue.take(&mut shown, Some(clock(1, 3 * STEP)));
+        assert_eq!((shown.fresh, shown.elapsed), (false, Duration::ZERO));
+        queue.restart(2);
+        assert!(
+            queue
+                .push(&mut frame, &mut staged, MediaTime::from_nanos(9 * STEP))
+                .unwrap()
+        );
+        queue.take(&mut shown, None);
+        assert_eq!((shown.fresh, shown.elapsed), (true, Duration::ZERO));
     }
 }

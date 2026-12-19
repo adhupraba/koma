@@ -8,7 +8,7 @@ use koma_core::hw::SemiPlanarFormat;
 
 use crate::layout::{self, Rect};
 use crate::renderer::Scaler;
-use crate::uniforms::{self, ScaleMode};
+use crate::uniforms::{self, SCALE_SIZE, ScaleMode};
 
 /// Bit depth, chroma subsampling shifts, and plane texture format for a supported planar YUV format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,15 +316,36 @@ pub(crate) struct TargetKey {
     pub(crate) source_generation: u64,
 }
 
-/// Bind groups and intermediate view for single-pass bilinear or two-pass separable Catmull-Rom scaling.
+/// A scale pass uniform buffer and the bytes every draw writes into it.
+pub(crate) struct ScaleUniforms {
+    pub(crate) buffer: wgpu::Buffer,
+    pub(crate) bytes: [u8; SCALE_SIZE],
+}
+
+impl ScaleUniforms {
+    fn new(device: &wgpu::Device, label: &str, bytes: [u8; SCALE_SIZE]) -> Self {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: SCALE_SIZE as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self { buffer, bytes }
+    }
+}
+
+/// Bind groups, uniforms and intermediate view for single-pass bilinear or two-pass separable Catmull-Rom scaling.
 pub(crate) enum ScalePasses {
     Bilinear {
         bind_group: wgpu::BindGroup,
+        uniforms: ScaleUniforms,
     },
     Bicubic {
         intermediate_view: wgpu::TextureView,
         horiz_bind_group: wgpu::BindGroup,
+        horiz_uniforms: ScaleUniforms,
         vert_bind_group: wgpu::BindGroup,
+        vert_uniforms: ScaleUniforms,
     },
 }
 
@@ -390,15 +411,18 @@ impl TargetTextures {
         let passes = match key.scaler {
             Scaler::Bilinear => {
                 let bytes = uniforms::scale_uniforms(key.src_size, rect, ScaleMode::Bilinear);
-                let buffer = mapped_uniform(device, "koma scale bilinear uniforms", &bytes);
+                let uniforms = ScaleUniforms::new(device, "koma scale bilinear uniforms", bytes);
                 let bind_group = texture_uniform_bind_group(
                     device,
                     "koma scale bilinear",
                     scale_layout,
-                    &buffer,
+                    &uniforms.buffer,
                     converted_view,
                 );
-                ScalePasses::Bilinear { bind_group }
+                ScalePasses::Bilinear {
+                    bind_group,
+                    uniforms,
+                }
             }
             Scaler::Bicubic => {
                 let intermediate = create_2d(
@@ -422,12 +446,13 @@ impl TargetTextures {
                     horiz_rect,
                     ScaleMode::BicubicHorizontal,
                 );
-                let horiz_buf = mapped_uniform(device, "koma scale horiz uniforms", &horiz_bytes);
+                let horiz_uniforms =
+                    ScaleUniforms::new(device, "koma scale horiz uniforms", horiz_bytes);
                 let horiz_bind_group = texture_uniform_bind_group(
                     device,
                     "koma scale horiz",
                     scale_layout,
-                    &horiz_buf,
+                    &horiz_uniforms.buffer,
                     converted_view,
                 );
                 let vert_bytes = uniforms::scale_uniforms(
@@ -435,18 +460,21 @@ impl TargetTextures {
                     rect,
                     ScaleMode::BicubicVertical,
                 );
-                let vert_buf = mapped_uniform(device, "koma scale vert uniforms", &vert_bytes);
+                let vert_uniforms =
+                    ScaleUniforms::new(device, "koma scale vert uniforms", vert_bytes);
                 let vert_bind_group = texture_uniform_bind_group(
                     device,
                     "koma scale vert",
                     scale_layout,
-                    &vert_buf,
+                    &vert_uniforms.buffer,
                     &intermediate_view,
                 );
                 ScalePasses::Bicubic {
                     intermediate_view,
                     horiz_bind_group,
+                    horiz_uniforms,
                     vert_bind_group,
+                    vert_uniforms,
                 }
             }
         };

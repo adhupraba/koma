@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use koma_core::PixelFormat;
 
+use crate::colour::Transfer;
 use crate::frame::{RenderError, SourceFrame};
 use crate::renderer::pack_convert_uniforms;
 use crate::textures::PlaneFormat;
@@ -88,6 +89,10 @@ pub(crate) struct SlotMeta {
     pub(crate) padded_strides: [u32; 3],
     pub(crate) offsets: [usize; 3],
     pub(crate) uniforms: [u8; CONVERT_SIZE],
+    /// The frame's transfer, so the draw can rewrite the tone curve.
+    pub(crate) transfer: Transfer,
+    /// The source peak the frame's metadata states, in cd/m².
+    pub(crate) static_peak: f64,
 }
 
 impl Staging {
@@ -176,7 +181,7 @@ impl Staging {
         );
         buffer.unmap();
 
-        let uniforms = pack_convert_uniforms(frame, self.info);
+        let (uniforms, tone) = pack_convert_uniforms(frame, self.info);
         Ok(Slot {
             buffer: Some(buffer),
             pool: Arc::clone(&self.pool),
@@ -190,6 +195,8 @@ impl Staging {
                 padded_strides: self.padded_strides,
                 offsets: self.offsets,
                 uniforms,
+                transfer: tone.transfer,
+                static_peak: tone.static_peak,
             },
         })
     }
@@ -396,10 +403,7 @@ mod tests {
     fn assert_pixel_parity(device: &wgpu::Device, staging: &Staging) {
         let mut direct_renderer = Renderer::new(device);
         let mut staged_renderer = Renderer::new(device);
-        let output = Output {
-            scaler: Scaler::Bicubic,
-            encoding: Encoding::Srgb8,
-        };
+        let output = Output::new(Scaler::Bicubic, Encoding::Srgb8);
         let colour = linear_bt709_colour(Matrix::Bt709, true);
         let mut frame = OwnedFrame::new(PixelFormat::Yuv420p, 16, 16, colour, 16);
 

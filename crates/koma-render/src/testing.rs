@@ -275,10 +275,7 @@ pub(crate) fn render_linear_on(renderer: &mut Renderer, frame: &SourceFrame<'_>)
             device,
             &mut encoder,
             &target,
-            Output {
-                scaler: Scaler::Bilinear,
-                encoding: Encoding::Srgb8,
-            },
+            Output::new(Scaler::Bilinear, Encoding::Srgb8),
         )
         .expect("test draw failed");
     queue.submit([encoder.finish()]);
@@ -353,6 +350,17 @@ pub(crate) fn reference_convert_pixel(
     x: u32,
     y: u32,
 ) -> [f64; 4] {
+    convert_pixel_at_peak(frame, resolved, x, y, tonemap::source_peak(&frame.hdr))
+}
+
+/// As [`reference_convert_pixel`], with PQ tone mapped for a source peak of `pq_peak` cd/m².
+fn convert_pixel_at_peak(
+    frame: &SourceFrame<'_>,
+    resolved: &Resolved,
+    x: u32,
+    y: u32,
+    pq_peak: f64,
+) -> [f64; 4] {
     let (bits, shift) = format_params(frame.format);
     let chroma_dim = (
         frame.width.div_ceil(1 << shift.0),
@@ -383,7 +391,7 @@ pub(crate) fn reference_convert_pixel(
         }
         Transfer::Pq => {
             let nits = rgb_prime.map(|c| transfer::to_linear(Transfer::Pq, c));
-            Curve::new(tonemap::source_peak(&frame.hdr)).apply(nits)
+            Curve::new(pq_peak).apply(nits)
         }
         Transfer::Hlg => {
             let nits = transfer::hlg_to_display(rgb_prime);
@@ -402,11 +410,15 @@ pub(crate) fn reference_convert_pixel(
 
 /// Computes every converted pixel of `frame` in `f64`.
 pub(crate) fn reference_linear(frame: &SourceFrame<'_>) -> Vec<[f64; 4]> {
+    linear_at_peak(frame, tonemap::source_peak(&frame.hdr))
+}
+
+fn linear_at_peak(frame: &SourceFrame<'_>, pq_peak: f64) -> Vec<[f64; 4]> {
     let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
     let mut out = Vec::with_capacity((frame.width * frame.height) as usize);
     for y in 0..frame.height {
         for x in 0..frame.width {
-            out.push(reference_convert_pixel(frame, &resolved, x, y));
+            out.push(convert_pixel_at_peak(frame, &resolved, x, y, pq_peak));
         }
     }
     out
@@ -451,9 +463,19 @@ fn clamp_idx(i: i64, len: u32) -> usize {
 pub(crate) fn reference(
     frame: &SourceFrame<'_>,
     target_size: (u32, u32),
-    output: Output,
+    output: Output<'_>,
 ) -> Vec<[u8; 4]> {
-    let linear = reference_linear(frame);
+    reference_at_peak(frame, target_size, output, tonemap::source_peak(&frame.hdr))
+}
+
+/// As [`reference`], with PQ tone mapped for a source peak of `pq_peak` cd/m² (the dynamic peak of a draw).
+pub(crate) fn reference_at_peak(
+    frame: &SourceFrame<'_>,
+    target_size: (u32, u32),
+    output: Output<'_>,
+    pq_peak: f64,
+) -> Vec<[u8; 4]> {
+    let linear = linear_at_peak(frame, pq_peak);
     let src_w = frame.width;
     let src_h = frame.height;
     let rect = layout::letterbox((src_w, src_h), frame.sample_aspect, target_size)

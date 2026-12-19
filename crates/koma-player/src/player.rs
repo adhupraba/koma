@@ -58,6 +58,11 @@ pub struct Picture<'a> {
     pub staged: Option<Slot>,
     /// Whether it is another one than the last time.
     pub fresh: bool,
+    /// Whether it is the first picture of another epoch than the picture before it (a new film, a seek or a restart).
+    pub discontinuity: bool,
+    /// The media time since the picture before, when both belong to one epoch; zero at a discontinuity, for the first
+    /// picture and when it is not another one.
+    pub elapsed: Duration,
     /// Whether the next picture could not be looked for at this moment. Ask again soon, also while paused.
     pub busy: bool,
     /// How many pictures of this film came too late to be shown.
@@ -172,6 +177,8 @@ impl Player {
             frame: self.shown.frame.as_ref(),
             staged: self.shown.staged.take(),
             fresh: self.shown.fresh,
+            discontinuity: self.shown.discontinuity,
+            elapsed: self.shown.elapsed,
             busy: self.shown.busy,
             skipped: self.shown.skipped,
         }
