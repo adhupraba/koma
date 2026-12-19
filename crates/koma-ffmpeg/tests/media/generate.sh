@@ -107,10 +107,12 @@ ff $V10 $X264 -vf setparams=chroma_location=center chroma-centre.mkv
 
 # --- hdr10-cuts.mkv ------------------------------------------------------
 # Four seconds: 96 frames at 24 fps, 640x360 HEVC Main 10, BT.2020, PQ,
-# mastering 1000 cd/m2, MaxCLL 1000. The pixel values are the PQ code
-# values (setparams only tags the stream). With the SMPTE ST 2084 inverse
-# EOTF (m1=2610/16384, m2=2523/4096*128, c1=3424/4096, c2=2413/4096*32,
-# c3=2392/4096*32) and 10-bit limited luma 64 + 876*PQ:
+# mastering 1000 cd/m2, MaxCLL 1000. The pixel values below are the source
+# PQ code values (setparams only tags the stream); after CRF 32 encoding the
+# decoded codes differ by up to about 7 (frame 59 box 716, dark box 506-508,
+# backgrounds 280-283), so tests need a tolerance. With the SMPTE ST 2084
+# inverse EOTF (m1=2610/16384, m2=2523/4096*128, c1=3424/4096,
+# c2=2413/4096*32, c3=2392/4096*32) and 10-bit limited luma 64 + 876*PQ:
 #   5 cd/m2 -> PQ 0.247848 -> 281; 100 cd/m2 -> PQ 0.508078 -> 509;
 #   1000 cd/m2 -> PQ 0.751827 -> 723.
 # A centred 320x180 box covers X in [160, 480), Y in [90, 270).
@@ -122,7 +124,8 @@ ff $V10 $X264 -vf setparams=chroma_location=center chroma-centre.mkv
 #                 code 509 + floor((N-36)*214/23 + 0.5).
 #   frames 60, 72, 84: single-frame 1000 cd/m2 full-frame flashes, 0.5 s
 #                 apart; every other frame of 60-95 is the dark scene.
-# Keyframes start at the cuts and flashes: 0, 12, 24, 36, 60, 72, 84.
+# Keyframes start at the cuts, the ramp start and the flashes:
+# 0, 12, 24, 36, 60, 72, 84.
 ff -f lavfi -i color=c=black:size=640x360:rate=24:duration=4 \
   -vf "format=yuv420p10le,geq=lum='if(eq(N,60)+eq(N,72)+eq(N,84),723,if(between(X,160,479)*between(Y,90,269),if(lt(N,12),509,if(lt(N,24),723,if(lt(N,36),509,if(lt(N,60),509+floor((N-36)*214/23+0.5),509)))),if(lt(N,12),281,if(lt(N,24),509,281))))':cb='512':cr='512',setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv" \
   $X265 \
