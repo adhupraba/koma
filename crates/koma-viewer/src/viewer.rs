@@ -69,6 +69,24 @@ const DEFAULT_REFRESH_MHZ: u32 = 60_000;
 /// Fallback initial window dimensions when both film size and monitor work area are unknown.
 const FALLBACK_WINDOW_SIZE: (u32, u32) = (1280, 720);
 
+/// Ambient glow levels cycled by the `A` key: Off, Subtle, Balanced, Vivid and Max.
+///
+/// Theme token copies, kept here until `koma-ui` provides the tokens under the owner's exception approved on
+/// 2026-12-19 (ADR-0046).
+const AMBIENT_LEVELS: [f32; 5] = [
+    0.0,  // Off (no glow)
+    0.3,  // `ambient-subtle`
+    0.5,  // `ambient-balanced`
+    0.75, // `ambient-vivid`
+    1.0,  // `ambient-max`
+];
+
+/// Glass blur standard deviation in logical pixels before the window scale factor.
+///
+/// Theme token copy of the `glass` backdrop blur (24 px), kept here until `koma-ui` provides the tokens under the
+/// owner's exception approved on 2026-12-19 (ADR-0046).
+const GLASS_BLUR_LOGICAL_PX: f32 = 24.0;
+
 /// Keyboard input recognised by the development viewer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -80,6 +98,12 @@ pub enum Key {
     Right,
     /// Escape: stop playback and close the window.
     Escape,
+    /// `A`: cycle the ambient glow level.
+    Ambient,
+    /// `D`: toggle dynamic peak tone mapping.
+    DynamicPeak,
+    /// `G`: show or hide the glass test panel.
+    Glass,
     /// Any other key (ignored).
     Other,
 }
@@ -89,8 +113,21 @@ pub enum Key {
 pub enum Action {
     /// Forward a command to [`koma_player::Player`].
     Send(Command),
+    /// Redraw the current picture with the updated render settings.
+    Redraw,
     /// Close the viewer window.
     Close,
+}
+
+/// Renderer settings toggled by the viewer's keys.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderSettings {
+    /// Ambient glow level, from 0 (off) to 1.
+    pub ambient: f32,
+    /// Whether PQ frames follow the dynamic scene peak instead of the static peak.
+    pub dynamic_peak: bool,
+    /// Whether the glass test panel is drawn and shown.
+    pub glass: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +147,9 @@ pub struct Viewer {
     duration: Option<MediaTime>,
     scrub: ScrubState,
     last_error: Option<Discriminant<RenderError>>,
+    ambient_level: usize,
+    dynamic_peak: bool,
+    glass: bool,
 }
 
 impl Default for Viewer {
@@ -128,6 +168,19 @@ impl Viewer {
             duration: None,
             scrub: ScrubState::None,
             last_error: None,
+            ambient_level: 0,
+            dynamic_peak: true,
+            glass: false,
+        }
+    }
+
+    /// Returns the current render settings selected by the viewer's keys.
+    #[must_use]
+    pub fn render_settings(&self) -> RenderSettings {
+        RenderSettings {
+            ambient: AMBIENT_LEVELS[self.ambient_level],
+            dynamic_peak: self.dynamic_peak,
+            glass: self.glass,
         }
     }
 
@@ -164,6 +217,18 @@ impl Viewer {
                 vec![Action::Send(Command::Scrub(target))]
             }
             Key::Escape if !repeat => vec![Action::Send(Command::Stop), Action::Close],
+            Key::Ambient if !repeat => {
+                self.ambient_level = (self.ambient_level + 1) % AMBIENT_LEVELS.len();
+                vec![Action::Redraw]
+            }
+            Key::DynamicPeak if !repeat => {
+                self.dynamic_peak = !self.dynamic_peak;
+                vec![Action::Redraw]
+            }
+            Key::Glass if !repeat => {
+                self.glass = !self.glass;
+                vec![Action::Redraw]
+            }
             _ => Vec::new(),
         }
     }
@@ -300,10 +365,34 @@ impl Viewer {
     }
 }
 
-/// Whether the video texture must be drawn: a new picture, a new texture, or no successful draw yet.
+/// Whether the video texture must be drawn: a new picture, a new texture, no successful draw yet, a render-setting
+/// change, or a pending histogram readback (`Renderer::wants_redraw`).
 #[must_use]
-pub fn needs_draw(fresh: bool, new_texture: bool, has_drawn: bool) -> bool {
-    fresh || new_texture || !has_drawn
+#[allow(clippy::fn_params_excessive_bools)] // plan-fixed interface: five independent redraw reasons
+pub fn needs_draw(
+    fresh: bool,
+    new_texture: bool,
+    has_drawn: bool,
+    settings_changed: bool,
+    wants_redraw: bool,
+) -> bool {
+    fresh || new_texture || !has_drawn || settings_changed || wants_redraw
+}
+
+/// Converts the logical glass blur to the physical-pixel sigma that `koma_render::Glass` takes.
+#[must_use]
+pub fn glass_sigma_px(scale_factor: f32) -> f32 {
+    GLASS_BLUR_LOGICAL_PX * scale_factor
+}
+
+/// Window-title suffix shown while dynamic peak is switched off.
+#[must_use]
+pub fn title_suffix(settings: RenderSettings) -> &'static str {
+    if settings.dynamic_peak {
+        ""
+    } else {
+        " (dynamic peak off)"
+    }
 }
 
 fn is_active_state(state: PlayerState) -> bool {
@@ -773,9 +862,89 @@ mod tests {
 
     #[test]
     fn the_video_texture_is_drawn_for_a_new_picture_texture_or_failed_draw() {
-        assert!(!needs_draw(false, false, true));
-        assert!(needs_draw(true, false, true));
-        assert!(needs_draw(false, true, true));
-        assert!(needs_draw(false, false, false));
+        assert!(!needs_draw(false, false, true, false, false));
+        assert!(needs_draw(true, false, true, false, false));
+        assert!(needs_draw(false, true, true, false, false));
+        assert!(needs_draw(false, false, false, false, false));
+    }
+
+    #[test]
+    fn starts_with_glow_off_peak_on_glass_hidden() {
+        let viewer = Viewer::new();
+        let settings = viewer.render_settings();
+        assert_eq!(
+            settings,
+            RenderSettings {
+                ambient: 0.0,
+                dynamic_peak: true,
+                glass: false,
+            }
+        );
+        assert_eq!(title_suffix(settings), "");
+    }
+
+    #[test]
+    fn a_cycles_ambient_levels() {
+        let mut viewer = Viewer::new();
+        assert!(viewer.render_settings().ambient.abs() < f32::EPSILON);
+        for level in [0.3, 0.5, 0.75, 1.0, 0.0] {
+            assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+            let settings = viewer.render_settings();
+            assert!((settings.ambient - level).abs() < f32::EPSILON);
+            assert!(viewer.key_down(Key::Ambient, true).is_empty());
+            assert_eq!(viewer.render_settings(), settings);
+            assert!(viewer.key_up(Key::Ambient).is_empty());
+        }
+    }
+
+    #[test]
+    fn d_toggles_dynamic_peak_and_title() {
+        let mut viewer = Viewer::new();
+        assert_eq!(title_suffix(viewer.render_settings()), "");
+        assert_eq!(
+            viewer.key_down(Key::DynamicPeak, false),
+            vec![Action::Redraw]
+        );
+        let settings = viewer.render_settings();
+        assert!(!settings.dynamic_peak);
+        assert_eq!(title_suffix(settings), " (dynamic peak off)");
+        assert!(viewer.key_down(Key::DynamicPeak, true).is_empty());
+        assert_eq!(viewer.render_settings(), settings);
+        assert!(viewer.key_up(Key::DynamicPeak).is_empty());
+        assert_eq!(
+            viewer.key_down(Key::DynamicPeak, false),
+            vec![Action::Redraw]
+        );
+        let settings = viewer.render_settings();
+        assert!(settings.dynamic_peak);
+        assert_eq!(title_suffix(settings), "");
+    }
+
+    #[test]
+    fn g_toggles_glass() {
+        let mut viewer = Viewer::new();
+        assert!(!viewer.render_settings().glass);
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        let settings = viewer.render_settings();
+        assert!(settings.glass);
+        assert!(viewer.key_down(Key::Glass, true).is_empty());
+        assert_eq!(viewer.render_settings(), settings);
+        assert!(viewer.key_up(Key::Glass).is_empty());
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        assert!(!viewer.render_settings().glass);
+    }
+
+    #[test]
+    fn glass_sigma_follows_scale_factor() {
+        assert!((glass_sigma_px(1.0) - 24.0).abs() < f32::EPSILON);
+        assert!((glass_sigma_px(2.5) - 60.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn needs_draw_on_settings_change_or_pending_readback() {
+        assert!(!needs_draw(false, false, true, false, false));
+        assert!(needs_draw(false, false, true, true, false));
+        assert!(needs_draw(false, false, true, false, true));
+        assert!(needs_draw(false, false, true, true, true));
     }
 }

@@ -224,14 +224,14 @@
 **Interfaces:**
 - Produces: `Key::Ambient` (`a`), `Key::DynamicPeak` (`d`), `Key::Glass` (`g`); `Action::Redraw`; `pub struct RenderSettings { pub ambient: f32, pub dynamic_peak: bool, pub glass: bool }` and `Viewer::render_settings(&self) -> RenderSettings`; `pub fn glass_sigma_px(scale_factor: f32) -> f32` (24 × scale factor); `needs_draw(fresh, new_texture, has_drawn, settings_changed, wants_redraw)`; `pub fn title_suffix(settings: RenderSettings) -> &'static str` (`""` or `" (dynamic peak off)"`).
 
-- [ ] **Step 1: Write the failing tests** (`viewer.rs`)
+- [x] **Step 1: Write the failing tests** (`viewer.rs`)
   - `a_cycles_ambient_levels`: Off 0.0 → 0.3 → 0.5 → 0.75 → 1.0 → 0.0, each press returning `[Action::Redraw]`, repeats ignored.
   - `d_toggles_dynamic_peak_and_title`, `g_toggles_glass`, `starts_with_glow_off_peak_on_glass_hidden`.
   - `glass_sigma_follows_scale_factor` (1.0 → 24.0, 2.5 → 60.0).
   - `needs_draw_on_settings_change_or_pending_readback` (Review Focus 1: true when only `settings_changed` or only `wants_redraw` is true).
-- [ ] **Step 2: Run them to see them fail.**
-- [ ] **Step 3: Implement** the keys (token copies `AMBIENT_LEVELS = [0.0, 0.3, 0.5, 0.75, 1.0]` and `GLASS_BLUR_LOGICAL_PX = 24.0`, each commented with its token name and the owner's exception of 2026-12-19); in `window.rs` build `Output` from `render_settings()`, create the glass texture with `glass_size` alongside the picture texture and recreate both together, pass `Glass { target, sigma_px: glass_sigma_px(window.scale_factor()) }` when shown; in `viewer.slint` add `in property <image> glass-image; in property <bool> glass-visible;` and an `Image` over the right third (`x: parent.width * 2 / 3`, `width: parent.width / 3`, `height: 100%`, `source-clip-x: glass-image.width * 2 / 3`, `source-clip-width: glass-image.width / 3`, `image-fit: fill`, `visible: glass-visible`); `--measure` prints the ten timestamps.
-- [ ] **Step 4: Run the tests to see them pass** — `cargo test -p koma-viewer`; `cargo xtask lint-tokens` → `[ok]`.
+- [x] **Step 2: Run them to see them fail.**
+- [x] **Step 3: Implement** the keys (token copies `AMBIENT_LEVELS = [0.0, 0.3, 0.5, 0.75, 1.0]` and `GLASS_BLUR_LOGICAL_PX = 24.0`, each commented with its token name and the owner's exception of 2026-12-19); in `window.rs` build `Output` from `render_settings()`, create the glass texture with `glass_size` alongside the picture texture and recreate both together, pass `Glass { target, sigma_px: glass_sigma_px(window.scale_factor()) }` when shown; in `viewer.slint` add `in property <image> glass-image; in property <bool> glass-visible;` and an `Image` over the right third (`x: parent.width * 2 / 3`, `width: parent.width / 3`, `height: 100%`, `source-clip-x: glass-image.width * 2 / 3`, `source-clip-width: glass-image.width / 3`, `image-fit: fill`, `visible: glass-visible`); `--measure` prints the ten timestamps.
+- [x] **Step 4: Run the tests to see them pass** — `cargo test -p koma-viewer`; `cargo xtask lint-tokens` → `[ok]`.
 - [ ] **Step 5: Commit** — `feat(viewer): add ambient, peak and glass keys`
 
 ### Task 9: HDR test clip, measurements and docs (PR 5c-5)
