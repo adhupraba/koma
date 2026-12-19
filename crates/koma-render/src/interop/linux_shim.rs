@@ -16,6 +16,7 @@ use crate::device_select::{self, AdapterCandidate, ImportCache};
 use crate::frame::{GpuFrame, RenderError};
 use crate::interop::{HwDecodeCap, SharedGpu};
 use crate::renderer::{Output, Renderer};
+use crate::uniforms::CONVERT_SIZE;
 
 struct ThreadWaker(Thread);
 
@@ -113,22 +114,28 @@ pub(crate) type GpuImportCache = ImportCache<linux::ImportedSurface>;
 #[cfg(not(target_os = "linux"))]
 pub(crate) type GpuImportCache = ImportCache<()>;
 
+#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles and its convert uniforms to the platform
 pub(crate) fn draw_gpu_surface(
     renderer: &mut Renderer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     frame: &GpuFrame<'_>,
     target: &wgpu::Texture,
-    output: Output,
+    output: Output<'_>,
+    convert: &[u8; CONVERT_SIZE],
     timestamps: Option<&wgpu::QuerySet>,
 ) -> Result<wgpu::SubmissionIndex, RenderError> {
     #[cfg(target_os = "linux")]
     {
-        linux::draw_gpu_surface(renderer, device, queue, frame, target, output, timestamps)
+        linux::draw_gpu_surface(
+            renderer, device, queue, frame, target, output, convert, timestamps,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (renderer, device, queue, frame, target, output, timestamps);
+        let _ = (
+            renderer, device, queue, frame, target, output, convert, timestamps,
+        );
         Err(RenderError::HardwareImport)
     }
 }
@@ -154,6 +161,7 @@ mod linux {
     use crate::interop::{HwDecodeCap, SharedGpu};
     use crate::renderer::{Output, Renderer, pass_timestamps, run_fullscreen_pass};
     use crate::textures::{ActiveFrame, semi_planar_bind_group};
+    use crate::uniforms::CONVERT_SIZE;
 
     const VK_STYPE_VIDEO_DECODE_VP9_FEATURES_KHR: i32 = 1_000_514_000;
     const VK_STYPE_VIDEO_MAINTENANCE_2_FEATURES_KHR: i32 = 1_000_586_000;
@@ -616,21 +624,23 @@ mod linux {
         Ok(encoder.finish())
     }
 
+    #[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles and its convert uniforms to the import
     pub(super) fn draw_gpu_surface(
         renderer: &mut Renderer,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &GpuFrame<'_>,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
+        convert: &[u8; CONVERT_SIZE],
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         match &frame.surface {
             HwSurface::Vulkan(vk_surface) => draw_vulkan_surface(
-                renderer, device, queue, frame, vk_surface, target, output, timestamps,
+                renderer, device, queue, frame, vk_surface, target, output, convert, timestamps,
             ),
             HwSurface::DmaBuf(dmabuf) => draw_dmabuf_surface(
-                renderer, device, queue, frame, dmabuf, target, output, timestamps,
+                renderer, device, queue, frame, dmabuf, target, output, convert, timestamps,
             ),
         }
     }
@@ -643,9 +653,11 @@ mod linux {
         surface_id: SurfaceId,
         frame: ActiveFrame,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
+        convert: &[u8; CONVERT_SIZE],
         timestamps: Option<&wgpu::QuerySet>,
     ) {
+        renderer.stage_convert(encoder, 0, convert);
         #[allow(clippy::expect_used)] // invariant: draw_gpu_inner ensured renderer.converted
         let converted = renderer
             .converted
@@ -686,7 +698,8 @@ mod linux {
         frame: &GpuFrame<'_>,
         surface: &VulkanSurface<'_>,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
+        convert: &[u8; CONVERT_SIZE],
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         if !device_select::has_required_surface_features(device.features(), false, surface.format())
@@ -838,6 +851,7 @@ mod linux {
                 },
                 target,
                 output,
+                convert,
                 timestamps,
             );
             let render_cb = render_encoder.finish();
@@ -943,7 +957,8 @@ mod linux {
         frame: &GpuFrame<'_>,
         dmabuf: &DmaBufSurface<'_>,
         target: &wgpu::Texture,
-        output: Output,
+        output: Output<'_>,
+        convert: &[u8; CONVERT_SIZE],
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         if !device_select::has_required_surface_features(device.features(), true, dmabuf.format) {
@@ -1075,6 +1090,7 @@ mod linux {
             },
             target,
             output,
+            convert,
             timestamps,
         );
         let render_cb = render_encoder.finish();

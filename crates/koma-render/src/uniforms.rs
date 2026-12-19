@@ -50,6 +50,12 @@ pub(crate) const SCALE_SIZE: usize = 32;
 /// Byte size of the output pass uniform buffer (1 × 16 bytes).
 pub(crate) const OUTPUT_SIZE: usize = 16;
 
+/// Byte offset of the convert pass `tonemap` vector, rewritten on every draw.
+pub(crate) const TONEMAP_OFFSET: usize = 128;
+
+/// Byte offset of the convert pass `flags.w` word (`compresses`), rewritten on every draw.
+pub(crate) const COMPRESSES_OFFSET: usize = 172;
+
 /// Which resampling mode the scale shader runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -140,15 +146,6 @@ pub(crate) fn convert_uniforms(
     let yuv = colour::yuv_to_rgb(resolved.matrix);
     let gamut = colour::gamut_to_bt709(resolved.primaries);
     let (scale, offset) = colour::normalise(resolved.full_range, bits);
-    let tonemap = match curve {
-        Some(curve) => [
-            to_f32(curve.ks()),
-            to_f32(curve.em()),
-            to_f32(curve.slope()),
-            to_f32(curve.pq_peak()),
-        ],
-        None => [1.0; 4],
-    };
     let transfer_id = match resolved.transfer {
         Transfer::Bt1886 => 0,
         Transfer::Srgb => 1,
@@ -156,7 +153,7 @@ pub(crate) fn convert_uniforms(
         Transfer::Pq => 3,
         Transfer::Hlg => 4,
     };
-    let compresses = u32::from(curve.is_some_and(Curve::compresses));
+    let compresses = u32::from_le_bytes(compresses_word(curve));
     let bounds = chroma_bounds(crop, chroma_shift);
     let blocks: [[u8; 16]; 13] = [
         mat3_col(yuv, 0),
@@ -167,7 +164,7 @@ pub(crate) fn convert_uniforms(
         mat3_col(gamut, 2),
         vec4_f32([to_f32(scale[0]), to_f32(scale[1]), to_f32(scale[2]), 0.0]),
         vec4_f32([to_f32(offset[0]), to_f32(offset[1]), to_f32(offset[2]), 0.0]),
-        vec4_f32(tonemap),
+        tonemap_block(curve),
         vec4_f32([
             resolved.chroma.x,
             resolved.chroma.y,
@@ -181,6 +178,37 @@ pub(crate) fn convert_uniforms(
     let mut out = [0_u8; CONVERT_SIZE];
     out.copy_from_slice(blocks.as_flattened());
     out
+}
+
+/// The convert pass `tonemap` vector for `curve`: `[ks, em, slope, pq_peak]`, or `[1.0; 4]` without a curve.
+#[must_use]
+pub(crate) fn tonemap_block(curve: Option<&Curve>) -> [u8; 16] {
+    vec4_f32(match curve {
+        Some(curve) => [
+            to_f32(curve.ks()),
+            to_f32(curve.em()),
+            to_f32(curve.slope()),
+            to_f32(curve.pq_peak()),
+        ],
+        None => [1.0; 4],
+    })
+}
+
+/// The convert pass `flags.w` word for `curve`: `1` when it compresses, else `0`.
+#[must_use]
+pub(crate) fn compresses_word(curve: Option<&Curve>) -> [u8; 4] {
+    u32::from(curve.is_some_and(Curve::compresses)).to_le_bytes()
+}
+
+/// `bytes` (packed by [`convert_uniforms`]) with the tone fields rewritten for `curve`.
+#[must_use]
+pub(crate) fn with_tone(
+    mut bytes: [u8; CONVERT_SIZE],
+    curve: Option<&Curve>,
+) -> [u8; CONVERT_SIZE] {
+    bytes[TONEMAP_OFFSET..TONEMAP_OFFSET + 16].copy_from_slice(&tonemap_block(curve));
+    bytes[COMPRESSES_OFFSET..COMPRESSES_OFFSET + 4].copy_from_slice(&compresses_word(curve));
+    bytes
 }
 
 /// Packs the source dimensions, destination rectangle, and filter mode for the scale pass.
@@ -637,5 +665,33 @@ mod tests {
         assert_eq!(read_f32(&bytes, 184).to_bits(), 167.0_f32.to_bits());
         assert_eq!(read_f32(&bytes, 188).to_bits(), 95.0_f32.to_bits());
         assert_eq!(read_vec4_u32(&bytes, 192), [16, 12, 0, 0]);
+    }
+
+    #[test]
+    fn with_tone_rewrites_only_the_tone_fields() {
+        let description = ColourDescription {
+            matrix: ColourMatrix::Bt2020Ncl,
+            range: ColourRange::Limited,
+            primaries: ColourPrimaries::Bt2020,
+            transfer: ColourTransfer::Pq,
+            chroma: ChromaLocation::TopLeft,
+        };
+        let resolved = colour::resolve(&description, PixelFormat::Yuv420p10, 64, 8);
+        let pack = |curve: Option<&Curve>| {
+            convert_uniforms(&resolved, 10, (1, 1), curve, CropRect::full(64, 8), 1.0)
+        };
+        let (low, high) = (Curve::new(1000.0), Curve::new(4000.0));
+        let packed = pack(Some(&low));
+        assert_eq!(with_tone(packed, Some(&high)), pack(Some(&high)));
+        assert_eq!(with_tone(packed, None), pack(None));
+        assert_eq!(
+            packed[TONEMAP_OFFSET..TONEMAP_OFFSET + 16],
+            tonemap_block(Some(&low))
+        );
+        assert_eq!(
+            packed[COMPRESSES_OFFSET..COMPRESSES_OFFSET + 4],
+            compresses_word(Some(&low))
+        );
+        assert_eq!(compresses_word(None), [0; 4]);
     }
 }

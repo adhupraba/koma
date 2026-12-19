@@ -11,7 +11,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
 - `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
   `staged` carries a pre-filled [`Slot`](../koma-render/README.md) on the first call for a staged software picture, `busy` that the caller should ask again soon,
-  and `skipped` how many of this film came too late. After `Stop`, and when another film opens, there is none until the next one arrives; after a seek the old one stays.
+  and `skipped` how many of this film came too late. `discontinuity` marks the first picture of another epoch than the picture before (a new film, a seek or a restart),
+  and `elapsed` is the media time since the picture before within one epoch (zero at a discontinuity, for the first picture and when the picture is not another one). After `Stop`, and when another film opens, there is none until the next one arrives; after a seek the old one stays.
 - `Player::defer_release() -> Option<ReleaseTicket>` — keeps the currently shown `VideoFrame` alive in `FrameQueue`'s pre-allocated
   in-flight ring until `ReleaseTicket::complete()` runs (for example from `wgpu::Queue::on_submitted_work_done`), so hardware surfaces
   never return to the decoder pool while the GPU is still reading them. Dropping an uncompleted ticket on shutdown releases cleanly too.

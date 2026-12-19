@@ -29,5 +29,5 @@ pub mod transfer;
 pub(crate) mod uniforms;
 
 pub use interop::{HwDecodeCap, SharedGpu, open_device};
-pub use renderer::{Encoding, Output, Renderer, Scaler, TIMESTAMP_COUNT};
+pub use renderer::{Encoding, FrameTiming, Glass, Output, Renderer, Scaler, TIMESTAMP_COUNT};
 pub use staging::{Slot, Staging};

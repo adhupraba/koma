@@ -113,6 +113,9 @@ pub enum RenderError {
     /// Zero-copy import or synchronisation of a hardware surface failed.
     #[error("failed to import hardware surface")]
     HardwareImport,
+    /// The glass target texture does not suit the draw (step 5 design, section 7.7).
+    #[error("glass target does not suit the draw")]
+    GlassTarget,
 }
 
 fn check_plane_bounds(
@@ -396,6 +399,10 @@ mod tests {
         assert_eq!(
             RenderError::HardwareImport.to_string(),
             "failed to import hardware surface"
+        );
+        assert_eq!(
+            RenderError::GlassTarget.to_string(),
+            "glass target does not suit the draw"
         );
     }
 

@@ -187,10 +187,7 @@ fn measure_scaler(
     frame: &SourceFrame<'_>,
     scaler: Scaler,
 ) -> Result<(), Box<dyn Error>> {
-    let output = Output {
-        scaler,
-        encoding: Encoding::Srgb8,
-    };
+    let output = Output::new(scaler, Encoding::Srgb8);
     let timestamps = Timestamps::new(device, queue, "measure timestamps");
     let mut upload_ms = Vec::with_capacity(FRAMES);
     let mut ui_ms = Vec::with_capacity(FRAMES);
@@ -257,10 +254,7 @@ fn measure_staged(
     scaler: Scaler,
 ) -> Result<(), Box<dyn Error>> {
     let staging = Staging::new(device, frame.format, frame.width, frame.height, 6)?;
-    let output = Output {
-        scaler,
-        encoding: Encoding::Srgb8,
-    };
+    let output = Output::new(scaler, Encoding::Srgb8);
     let timestamps = Timestamps::new(device, queue, "measure staged timestamps");
     let mut write_ms = Vec::with_capacity(FRAMES);
     let mut ui_ms = Vec::with_capacity(FRAMES);
