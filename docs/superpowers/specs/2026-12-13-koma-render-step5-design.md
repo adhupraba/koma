@@ -528,12 +528,14 @@ measurements.
 **Option 1b: the GPU counts inside the convert pass, Rust decides (chosen, owner, 2026-12-19).** As option 1, but the
    convert pass becomes a compute shader that writes the intermediate as a storage texture and counts the histogram and
    the ambient sums while it converts each pixel, so nothing is read twice; only the counting (in workgroup memory) is
-   added. Its risk: on AMD, writing a texture from a compute shader may leave it without the GPU's colour compression,
-   which could slow the scale pass that reads it **[Verify]** (V-89). The plan's first GPU task measures 1b against
-   option 1 on both GPUs, and the faster is kept; the Rust side is the same for both. It also measures the compute
-   convert with counting off against today's fragment convert: if that is slower, draws that count nothing (SDR or
-   HLG with the glow off, or dynamic peak off with the glow off) keep the fragment convert, so the three features cost
-   nothing when they are off (7.2).
+   added. Its risk was that on AMD, writing a texture from a compute shader may leave it without the GPU's colour
+   compression and slow the scale pass that reads it (V-89, closed). Measured on 2026-12-19 ([performance](../../testing/performance.md#compute-convert-with-histogram-counting-step-5c-2026-12-19)):
+   the scale pass is no slower after the compute write on either GPU, and counting changes convert + scale at p99 by
+   −0.37 to +0.04 ms against 5a's fragment convert, within the plan's 0.25 ms, so 1b is kept and option 1 is not built.
+   The plan also compared the compute convert with nothing counted against the fragment convert, to keep the fragment
+   convert for draws that count nothing if it were slower, so that the three features cost nothing when they are off
+   (7.2). It is 0.25 to 0.77 ms faster at p99 on the AMD 780M and at most 0.06 ms slower on the RTX 4060, so every
+   draw uses the compute convert (9).
 
 **Option 2: all on the GPU.** A pre-pass reads the decoded planes before convert (about 25 MB for a 4K `P010` frame) and
    WGSL code holds the scene and smoothing state. No delay, but more to read once the glow is on, and the scene logic
@@ -744,8 +746,9 @@ to 0.2 ms; option 1's separate pass would read about 66 MB), and the glass reduc
 `Rgba16Float`). The rates measured there in 5a (output pass 0.29 ms for about 49 MB,
 [performance](../../testing/performance.md)) suggest roughly 0.3 to 0.6 ms for the glass backdrop. These are estimates,
 not measurements. The 780M already draws 4K bicubic at about 5.9 ms at p99 against
-the 3 ms budget. The plan's first GPU task measures the compute convert against a fragment convert plus a separate pass
-(7.3, V-89) and the new passes on both GPUs, keeps the faster, and sets the budgets from that measurement **[Call]**; the UI thread stays within 2 ms at p99 (polling never waits). If the exact box average is too
+the 3 ms budget. The plan's first GPU task measured the compute convert against 5a's fragment convert on both GPUs
+on 2026-12-19 (7.3, [performance](../../testing/performance.md#compute-convert-with-histogram-counting-step-5c-2026-12-19)): 1b is kept, every draw uses the compute convert, and the 5c budgets in 9 are set from
+that measurement **[Call]**; the new passes are measured against them when they land; the UI thread stays within 2 ms at p99 (polling never waits). If the exact box average is too
 slow, quality comes first: a cheaper reduction is chosen only if it shows no shimmer, and the outcome is recorded in 9.
 
 ### 7.8 Testing (5c)
@@ -800,8 +803,8 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
 - **[Call]** the default GPU (5.6), the window without a colour (5.6), uniform-driven shaders (5.3), the tone-map
   reference white and knee (5.3), the gamut soft clip, the GPU-test tolerance, the GPU budget; each can change after measurement, with the
   change recorded here.
-- **[Call]** 5c (section 7): the compute convert or its fallback, and the fragment convert for draws that count
-  nothing, chosen by measurement (7.3); the fixed-point ambient sums and the 768 × 384 threshold (7.4); the histogram's bins,
+- **[Call]** 5c (section 7): the compute convert (1b) for every draw, chosen by measurement on 2026-12-19 (7.3 and
+  the next item); the fixed-point ambient sums and the 768 × 384 threshold (7.4); the histogram's bins,
   grid and tile size, the readback ring's size, the percentile, both
   cut thresholds, the confirmed upward cut, the rise and fall periods (7.4); the exact box average, the B-spline glow
   and the mock-up's encoded blend (7.5); the comparison switch, refusing the whole draw on a wrong glass texture, the

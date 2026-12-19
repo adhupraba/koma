@@ -257,7 +257,8 @@ fn measure_scaler(
             renderer.draw(device, &mut encoder, target, output)?;
             false
         };
-        // A counted draw leaves its histogram readback awaited until a later draw collects it.
+        // `wants_redraw()` is true only while a histogram readback is pending, and every earlier readback has landed
+        // (the previous frame was waited for), so here it means "this draw counted".
         let counting = renderer.wants_redraw();
         queue.submit([encoder.finish()]);
         let ui = t0.elapsed().as_secs_f64() * 1000.0;
@@ -282,8 +283,9 @@ fn measure_scaler(
         }
     }
 
+    let name = case.name();
     println!(
-        "\n=== {case:?} Scaler::{scaler:?} ({FRAMES} frames, {SRC_W}x{SRC_H} Yuv420p10 -> {TARGET_W}x{TARGET_H}, {counted} counted) ==="
+        "\n=== {name} Scaler::{scaler:?} ({FRAMES} frames, {SRC_W}x{SRC_H} Yuv420p10 -> {TARGET_W}x{TARGET_H}, {counted} counted) ==="
     );
     print_summary("upload wall:", &mut upload_ms, true);
     print_summary("ui total:", &mut ui_ms, true);
