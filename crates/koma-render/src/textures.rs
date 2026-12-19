@@ -72,19 +72,24 @@ pub(crate) struct ActiveFrame {
 
 /// Pooled source-sized linear `Rgba16Float` intermediate texture shared across planar, semi-planar, and GPU paths.
 pub(crate) struct ConvertedTexture {
-    size: (u32, u32),
+    pub(crate) size: (u32, u32),
     pub(crate) generation: u64,
     #[cfg(test)]
     pub(crate) texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
+    /// Group 1 of the convert pipelines: this texture's storage view and the histogram.
+    pub(crate) bind_group: wgpu::BindGroup,
 }
 
 impl ConvertedTexture {
-    /// Returns the pooled `Rgba16Float` intermediate for `size`, rebuilding only when `(width, height)` changes.
+    /// Returns the pooled `Rgba16Float` intermediate for `size`, rebuilding it and its convert target bind group (from
+    /// `layout` and `histogram`) only when `(width, height)` changes.
     pub(crate) fn ensure<'a>(
         slot: &'a mut Option<Self>,
         device: &wgpu::Device,
         size: (u32, u32),
+        layout: &wgpu::BindGroupLayout,
+        histogram: &wgpu::Buffer,
     ) -> &'a Self {
         if slot.as_ref().is_none_or(|existing| existing.size != size) {
             let generation = slot.as_ref().map_or(1, |existing| existing.generation + 1);
@@ -94,17 +99,32 @@ impl ConvertedTexture {
                 size.0,
                 size.1,
                 wgpu::TextureFormat::Rgba16Float,
-                wgpu::TextureUsages::RENDER_ATTACHMENT
+                wgpu::TextureUsages::STORAGE_BINDING
                     .union(wgpu::TextureUsages::TEXTURE_BINDING)
                     .union(wgpu::TextureUsages::COPY_SRC),
             );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("koma convert target bind group"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: histogram.as_entire_binding(),
+                    },
+                ],
+            });
             *slot = Some(Self {
                 size,
                 generation,
                 #[cfg(test)]
                 texture,
                 view,
+                bind_group,
             });
         }
         #[allow(clippy::expect_used)] // invariant: populated above when absent or mismatched

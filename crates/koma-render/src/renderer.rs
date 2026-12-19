@@ -12,17 +12,17 @@ use crate::device_select;
 use crate::frame::{GpuFrame, RenderError, SemiPlanarFrame, SourceFrame};
 use crate::interop::{self, GpuImportCache};
 #[cfg(test)]
-use crate::peak::FrameStats;
-use crate::peak::PeakTracker;
+use crate::peak::{FrameStats, HISTOGRAM_BINS};
 use crate::staging::{Slot, return_slot};
+use crate::stats::Stats;
 use crate::textures::{
     ActiveFrame, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses, SemiPlanarKey,
     SemiPlanarTextures, SourceKey, TargetKey, TargetTextures, mapped_uniform, stride_bytes,
 };
 use crate::tonemap::{self, Curve};
 use crate::uniforms::{
-    self, COMPRESSES_OFFSET, CONVERT_SIZE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE, TONEMAP_OFFSET,
-    sample_scale_for_semi_planar,
+    self, COMPRESSES_OFFSET, CONVERT_SIZE, CONVERT_TILE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE,
+    STATS_OFFSET, TONEMAP_OFFSET, sample_scale_for_semi_planar,
 };
 
 /// Size of each chunk of the staging belt that writes the uniforms of a draw (step 5 design, section 7.7).
@@ -126,8 +126,16 @@ impl Tone {
     }
 }
 
-/// Number of timestamp query slots written by [`Renderer::draw_timed`] (begin and end for convert, scale, output).
-pub const TIMESTAMP_COUNT: u32 = 6;
+/// Number of timestamp query slots written by [`Renderer::draw_timed`]: begin and end for convert, scale, output, the
+/// ambient sum and the glass passes. A pass that does not run still writes its pair.
+pub const TIMESTAMP_COUNT: u32 = 10;
+
+/// Which convert pipeline a draw runs.
+#[derive(Clone, Copy)]
+pub(crate) enum ConvertPipeline {
+    Planar,
+    SemiPlanar,
+}
 
 #[derive(Clone, Copy)]
 enum ActiveSource {
@@ -137,10 +145,12 @@ enum ActiveSource {
 
 /// Owns the GPU pipelines, uniform buffers, and pooled textures for rendering video frames.
 pub struct Renderer {
-    convert_pipeline: wgpu::RenderPipeline,
+    convert_pipeline: wgpu::ComputePipeline,
     convert_layout: wgpu::BindGroupLayout,
-    pub(crate) convert_semi_pipeline: wgpu::RenderPipeline,
+    convert_semi_pipeline: wgpu::ComputePipeline,
     pub(crate) convert_semi_layout: wgpu::BindGroupLayout,
+    /// Group 1 of both convert pipelines: the storage view of the converted texture and the histogram.
+    convert_target_layout: wgpu::BindGroupLayout,
     pub(crate) convert_uniforms: wgpu::Buffer,
     scale_pipeline: wgpu::RenderPipeline,
     scale_layout: wgpu::BindGroupLayout,
@@ -148,8 +158,7 @@ pub struct Renderer {
     output_layout: wgpu::BindGroupLayout,
     output_uniforms: wgpu::Buffer,
     belt: wgpu::util::StagingBelt,
-    /// The scene peak tracker and the static peak it was created at.
-    tracker: Option<(f64, PeakTracker)>,
+    stats: Stats,
     active: Option<ActiveSource>,
     planar: Option<PlanarTextures>,
     semi_planar: Option<SemiPlanarTextures>,
@@ -172,44 +181,46 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let unfilterable = wgpu::TextureSampleType::Float { filterable: false };
         let convert_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("koma convert layout"),
             entries: &[
-                uniform_entry(0, CONVERT_SIZE),
-                texture_entry(1, wgpu::TextureSampleType::Uint),
-                texture_entry(2, wgpu::TextureSampleType::Uint),
-                texture_entry(3, wgpu::TextureSampleType::Uint),
+                uniform_entry(0, CONVERT_SIZE, compute),
+                texture_entry(1, wgpu::TextureSampleType::Uint, compute),
+                texture_entry(2, wgpu::TextureSampleType::Uint, compute),
+                texture_entry(3, wgpu::TextureSampleType::Uint, compute),
             ],
         });
-        let convert_pipeline = fullscreen_pipeline(
+        let convert_target_layout = convert_target_layout(device);
+        let convert_pipeline = compute_pipeline(
             device,
             "koma convert",
-            &convert_layout,
+            [&convert_layout, &convert_target_layout],
             include_str!("shaders/convert.wgsl"),
-            wgpu::TextureFormat::Rgba16Float,
         );
         let convert_semi_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("koma convert semi layout"),
                 entries: &[
-                    uniform_entry(0, CONVERT_SIZE),
-                    texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
-                    texture_entry(2, wgpu::TextureSampleType::Float { filterable: false }),
+                    uniform_entry(0, CONVERT_SIZE, compute),
+                    texture_entry(1, unfilterable, compute),
+                    texture_entry(2, unfilterable, compute),
                 ],
             });
-        let convert_semi_pipeline = fullscreen_pipeline(
+        let convert_semi_pipeline = compute_pipeline(
             device,
             "koma convert semi",
-            &convert_semi_layout,
+            [&convert_semi_layout, &convert_target_layout],
             include_str!("shaders/convert_semi.wgsl"),
-            wgpu::TextureFormat::Rgba16Float,
         );
+        let fragment = wgpu::ShaderStages::FRAGMENT;
 
         let scale_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("koma scale layout"),
             entries: &[
-                uniform_entry(0, SCALE_SIZE),
-                texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+                uniform_entry(0, SCALE_SIZE, fragment),
+                texture_entry(1, unfilterable, fragment),
             ],
         });
         let scale_pipeline = fullscreen_pipeline(
@@ -225,8 +236,8 @@ impl Renderer {
         let output_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("koma output layout"),
             entries: &[
-                uniform_entry(0, OUTPUT_SIZE),
-                texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+                uniform_entry(0, OUTPUT_SIZE, fragment),
+                texture_entry(1, unfilterable, fragment),
             ],
         });
         let output_pipeline = fullscreen_pipeline(
@@ -242,6 +253,7 @@ impl Renderer {
             convert_layout,
             convert_semi_pipeline,
             convert_semi_layout,
+            convert_target_layout,
             convert_uniforms,
             scale_pipeline,
             scale_layout,
@@ -249,7 +261,7 @@ impl Renderer {
             output_layout,
             output_uniforms,
             belt: wgpu::util::StagingBelt::new(device.clone(), BELT_CHUNK_BYTES),
-            tracker: None,
+            stats: Stats::new(device),
             active: None,
             planar: None,
             semi_planar: None,
@@ -289,7 +301,13 @@ impl Renderer {
             key,
             info,
         );
-        let _ = ConvertedTexture::ensure(&mut self.converted, device, (frame.width, frame.height));
+        let _ = ConvertedTexture::ensure(
+            &mut self.converted,
+            device,
+            (frame.width, frame.height),
+            &self.convert_target_layout,
+            self.stats.histogram(),
+        );
         for (index, plane) in frame.planes.iter().enumerate() {
             let (width, height) = textures.plane_sizes[index];
             let bytes_per_row = (height > 1).then(|| stride_bytes(plane.stride));
@@ -311,7 +329,7 @@ impl Renderer {
 
         let (bytes, tone) = pack_convert_uniforms(frame, info);
         queue.write_buffer(&self.convert_uniforms, 0, &bytes);
-        self.track(tone.static_peak);
+        self.stats.stream(tone, (frame.width, frame.height));
         self.active = Some(ActiveSource::Planar(
             ActiveFrame {
                 width: frame.width,
@@ -355,6 +373,8 @@ impl Renderer {
             &mut self.converted,
             device,
             (frame.crop.width, frame.crop.height),
+            &self.convert_target_layout,
+            self.stats.histogram(),
         );
         let y_bpr = (textures.y_size.1 > 1).then(|| stride_bytes(frame.y_plane.stride));
         queue.write_texture(
@@ -390,7 +410,8 @@ impl Renderer {
         let (bytes, tone) =
             pack_semi_planar_convert_uniforms(frame.format, frame.crop, frame.colour, &frame.hdr);
         queue.write_buffer(&self.convert_uniforms, 0, &bytes);
-        self.track(tone.static_peak);
+        self.stats
+            .stream(tone, (frame.crop.width, frame.crop.height));
         self.active = Some(ActiveSource::SemiPlanar(
             ActiveFrame {
                 width: frame.crop.width,
@@ -427,7 +448,13 @@ impl Renderer {
             key,
             meta.info,
         );
-        let _ = ConvertedTexture::ensure(&mut self.converted, device, (meta.width, meta.height));
+        let _ = ConvertedTexture::ensure(
+            &mut self.converted,
+            device,
+            (meta.width, meta.height),
+            &self.convert_target_layout,
+            self.stats.histogram(),
+        );
         for index in 0..3 {
             let (width, height) = meta.plane_sizes[index];
             encoder.copy_buffer_to_texture(
@@ -452,17 +479,18 @@ impl Renderer {
         encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Write, .., move |result| {
             return_slot(&pool, returned, result.is_ok());
         });
-        self.track(meta.static_peak);
+        let tone = Tone {
+            transfer: meta.transfer,
+            static_peak: meta.static_peak,
+        };
+        self.stats.stream(tone, (meta.width, meta.height));
         self.active = Some(ActiveSource::Planar(
             ActiveFrame {
                 width: meta.width,
                 height: meta.height,
                 sample_aspect: meta.sample_aspect,
             },
-            Tone {
-                transfer: meta.transfer,
-                static_peak: meta.static_peak,
-            },
+            tone,
         ));
     }
 
@@ -488,9 +516,10 @@ impl Renderer {
     }
 
     /// Records the same rendering passes as [`Renderer::draw`], writing [`TIMESTAMP_COUNT`] GPU timestamps into
-    /// `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output).
+    /// `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass; a pass
+    /// that does not run still writes its pair).
     ///
-    /// Returns `Ok(true)` when the three passes ran and wrote all [`TIMESTAMP_COUNT`] timestamps, or `Ok(false)` when
+    /// Returns `Ok(true)` when the passes ran and wrote all [`TIMESTAMP_COUNT`] timestamps, or `Ok(false)` when
     /// no frame is uploaded (in which case `target` is cleared to opaque black and no timestamps are written, so the
     /// caller must not resolve `query_set`).
     ///
@@ -532,7 +561,7 @@ impl Renderer {
     }
 
     /// Records and submits the same zero-copy hardware rendering passes as [`Renderer::draw_gpu`], writing
-    /// [`TIMESTAMP_COUNT`] GPU timestamps into `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output).
+    /// [`TIMESTAMP_COUNT`] GPU timestamps into `query_set` (the same indices as [`Renderer::draw_timed`]).
     ///
     /// Requires [`wgpu::Features::TIMESTAMP_QUERY`] on `device`.
     ///
@@ -566,18 +595,27 @@ impl Renderer {
         }
         let crop = frame.surface.crop();
         device_select::validate_gpu_draw_inputs(target.format(), frame.surface.coded_size(), crop)?;
-        let _ = ConvertedTexture::ensure(&mut self.converted, device, (crop.width, crop.height));
+        let _ = ConvertedTexture::ensure(
+            &mut self.converted,
+            device,
+            (crop.width, crop.height),
+            &self.convert_target_layout,
+            self.stats.histogram(),
+        );
         let (bytes, tone) = pack_semi_planar_convert_uniforms(
             frame.surface.format(),
             crop,
             frame.colour,
             &frame.hdr,
         );
-        self.track(tone.static_peak);
+        self.stats.stream(tone, (crop.width, crop.height));
+        let count = self
+            .stats
+            .begin_draw(device, tone, output.frame, output.dynamic_peak);
         let curve = self.draw_curve(tone, output.dynamic_peak);
         let bytes = uniforms::with_tone(bytes, curve.as_ref());
         interop::draw_gpu_surface(
-            self, device, queue, frame, target, output, &bytes, timestamps,
+            self, device, queue, frame, target, output, &bytes, count, timestamps,
         )
     }
 
@@ -601,16 +639,14 @@ impl Renderer {
             return Ok(false);
         };
         let (ActiveSource::Planar(_, tone) | ActiveSource::SemiPlanar(_, tone)) = active;
+        let count = self
+            .stats
+            .begin_draw(device, tone, output.frame, output.dynamic_peak);
         let curve = self.draw_curve(tone, output.dynamic_peak);
         let tonemap = uniforms::tonemap_block(curve.as_ref());
         self.stage_convert(encoder, TONEMAP_OFFSET, &tonemap);
         let compresses = uniforms::compresses_word(curve.as_ref());
         self.stage_convert(encoder, COMPRESSES_OFFSET, &compresses);
-        #[allow(clippy::expect_used)] // invariant: active is only set alongside self.converted
-        let converted = self
-            .converted
-            .as_ref()
-            .expect("invariant: converted texture exists for active frame");
 
         let (frame, pipeline, bind_group) = match active {
             ActiveSource::Planar(frame, _) => {
@@ -619,7 +655,11 @@ impl Renderer {
                     .planar
                     .as_ref()
                     .expect("invariant: planar textures exist");
-                (frame, &self.convert_pipeline, &planar.convert_bind_group)
+                (
+                    frame,
+                    ConvertPipeline::Planar,
+                    planar.convert_bind_group.clone(),
+                )
             }
             ActiveSource::SemiPlanar(frame, _) => {
                 #[allow(clippy::expect_used)]
@@ -628,20 +668,15 @@ impl Renderer {
                     .semi_planar
                     .as_ref()
                     .expect("invariant: semi-planar textures exist");
-                (frame, &self.convert_semi_pipeline, &semi.convert_bind_group)
+                (
+                    frame,
+                    ConvertPipeline::SemiPlanar,
+                    semi.convert_bind_group.clone(),
+                )
             }
         };
-
-        run_fullscreen_pass(
-            encoder,
-            "koma convert",
-            &converted.view,
-            pipeline,
-            bind_group,
-            pass_timestamps(timestamps, Some(0), Some(1)),
-        );
-
-        let converted_generation = converted.generation;
+        let converted_generation =
+            self.run_convert(encoder, pipeline, &bind_group, count, timestamps);
         self.scale_and_output(
             device,
             encoder,
@@ -758,25 +793,78 @@ impl Renderer {
             &target_tex.output_bind_group,
             pass_timestamps(timestamps, Some(4), Some(5)),
         );
+        // The ambient sum and glass passes do not exist yet; their timestamp pairs are still written.
+        skipped_pass(encoder, "koma ambient sum (skipped)", timestamps, 6);
+        skipped_pass(encoder, "koma glass (skipped)", timestamps, 8);
         self.belt.finish_and_recall_on_submit(encoder);
     }
 
-    /// Creates the scene peak tracker at `static_peak`, and again when the stream's static peak changes.
-    fn track(&mut self, static_peak: f64) {
-        if self
-            .tracker
-            .is_none_or(|(created_at, _)| created_at.to_bits() != static_peak.to_bits())
-        {
-            self.tracker = Some((static_peak, PeakTracker::new(static_peak)));
+    /// Records the convert pass from `bind_group`'s planes into the converted texture, counting the PQ histogram
+    /// into a readback slot when `count` is set and a slot is free; returns the converted texture's generation.
+    pub(crate) fn run_convert(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: ConvertPipeline,
+        bind_group: &wgpu::BindGroup,
+        count: bool,
+        timestamps: Option<&wgpu::QuerySet>,
+    ) -> u64 {
+        let slot = if count { self.stats.acquire() } else { None };
+        #[allow(clippy::expect_used)]
+        // invariant: every upload and draw_gpu ensures self.converted first
+        let converted = self
+            .converted
+            .as_ref()
+            .expect("invariant: converted texture exists for active frame");
+        let (width, height) = converted.size;
+        stage(
+            &mut self.belt,
+            encoder,
+            &self.convert_uniforms,
+            STATS_OFFSET,
+            &uniforms::stats_block(slot.is_some(), width),
+        );
+        if slot.is_some() {
+            encoder.clear_buffer(self.stats.histogram(), 0, None);
         }
+        let pipeline = match pipeline {
+            ConvertPipeline::Planar => &self.convert_pipeline,
+            ConvertPipeline::SemiPlanar => &self.convert_semi_pipeline,
+        };
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("koma convert"),
+                timestamp_writes: compute_timestamps(timestamps, 0),
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_bind_group(1, &converted.bind_group, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(CONVERT_TILE),
+                height.div_ceil(CONVERT_TILE),
+                1,
+            );
+        }
+        if let Some(slot) = slot {
+            self.stats.read_back(encoder, slot);
+        }
+        converted.generation
+    }
+
+    /// Whether a draw should follow even if no new frame arrives: a histogram counted by an earlier draw has not been
+    /// applied yet, so a paused picture would show the tracked curve one draw later (step 5 design, section 7.4).
+    #[must_use]
+    pub fn wants_redraw(&self) -> bool {
+        self.stats.wants_redraw()
     }
 
     /// The tone curve of a draw: PQ follows the tracked scene peak when `dynamic_peak` is on (step 5 design,
     /// section 7.3), otherwise the frame's static peak.
     fn draw_curve(&self, tone: Tone, dynamic_peak: bool) -> Option<Curve> {
-        let peak = match self.tracker {
-            Some((_, tracker)) if dynamic_peak => tracker.peak(),
-            _ => tone.static_peak,
+        let peak = if dynamic_peak {
+            self.stats.peak()
+        } else {
+            tone.static_peak
         };
         tone.curve(peak)
     }
@@ -800,8 +888,26 @@ impl Renderer {
     /// Moves the scene peak tracker as the GPU statistics of Task 4 will.
     #[cfg(test)]
     pub(crate) fn feed_stats_for_test(&mut self, stats: FrameStats, elapsed: Duration) {
-        let (_, tracker) = self.tracker.as_mut().expect("a frame was uploaded");
-        tracker.update(stats, elapsed);
+        self.stats.feed_for_test(stats, elapsed);
+    }
+
+    /// The source peak a dynamic draw would use now.
+    #[cfg(test)]
+    pub(crate) fn tone_peak_for_test(&self) -> f64 {
+        self.stats.peak()
+    }
+
+    /// The storage histogram as the last counted convert pass left it.
+    #[cfg(test)]
+    pub(crate) fn histogram_for_test(&self) -> [u32; HISTOGRAM_BINS] {
+        let (device, queue) = crate::testing::device();
+        self.stats.histogram_for_test(device, queue)
+    }
+
+    /// The number of readback slots whose counts are awaited.
+    #[cfg(test)]
+    pub(crate) fn awaited_for_test(&self) -> usize {
+        self.stats.awaited_for_test()
     }
 
     #[cfg(test)]
@@ -887,10 +993,14 @@ fn stage(
         .copy_from_slice(bytes);
 }
 
-fn uniform_entry(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
+fn uniform_entry(
+    binding: u32,
+    size: usize,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        visibility,
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
             has_dynamic_offset: false,
@@ -900,10 +1010,14 @@ fn uniform_entry(binding: u32, size: usize) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
+fn texture_entry(
+    binding: u32,
+    sample_type: wgpu::TextureSampleType,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        visibility,
         ty: wgpu::BindingType::Texture {
             sample_type,
             view_dimension: wgpu::TextureViewDimension::D2,
@@ -954,6 +1068,90 @@ fn fullscreen_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+/// A convert pipeline: group 0 holds the uniforms and the source planes, group 1 the converted texture and histogram.
+/// Group 1 of both convert pipelines: the converted texture as a write-only storage texture and the histogram.
+fn convert_target_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let compute = wgpu::ShaderStages::COMPUTE;
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("koma convert target layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: compute,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: compute,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: NonZeroU64::new(crate::stats::HISTOGRAM_BYTES),
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
+/// A convert pipeline: group 0 holds the uniforms and the source planes, group 1 the converted texture and histogram.
+fn compute_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    [source, target]: [&wgpu::BindGroupLayout; 2],
+    wgsl: &str,
+) -> wgpu::ComputePipeline {
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(source), Some(target)],
+        immediate_size: 0,
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: Some(&pipeline_layout),
+        module: &shader,
+        entry_point: Some("cs_main"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    })
+}
+
+/// The timestamp writes of a compute pass whose pair starts at `begin`.
+fn compute_timestamps(
+    query_set: Option<&wgpu::QuerySet>,
+    begin: u32,
+) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+    query_set.map(|query_set| wgpu::ComputePassTimestampWrites {
+        query_set,
+        beginning_of_pass_write_index: Some(begin),
+        end_of_pass_write_index: Some(begin + 1),
+    })
+}
+
+/// Writes the timestamp pair of a pass that does not run with an empty compute pass, when timing.
+fn skipped_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    query_set: Option<&wgpu::QuerySet>,
+    begin: u32,
+) {
+    if let Some(timestamp_writes) = compute_timestamps(query_set, begin) {
+        let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some(label),
+            timestamp_writes: Some(timestamp_writes),
+        });
+    }
 }
 
 pub(crate) fn pass_timestamps(
@@ -1830,7 +2028,10 @@ mod tests {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn read_timestamps(device: &wgpu::Device, readback: &wgpu::Buffer) -> [u64; 6] {
+    fn read_timestamps(
+        device: &wgpu::Device,
+        readback: &wgpu::Buffer,
+    ) -> [u64; TIMESTAMP_COUNT as usize] {
         let slice = readback.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
@@ -1847,15 +2048,18 @@ mod tests {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn assert_pass_stamps(scaler: Scaler, stamps: [u64; 6], sentinel: u64) {
+    fn assert_pass_stamps(scaler: Scaler, stamps: [u64; TIMESTAMP_COUNT as usize], sentinel: u64) {
         for (pass, [start, end]) in [
             ("convert", [stamps[0], stamps[1]]),
             ("scale", [stamps[2], stamps[3]]),
             ("output", [stamps[4], stamps[5]]),
+            ("ambient sum", [stamps[6], stamps[7]]),
+            ("glass", [stamps[8], stamps[9]]),
         ] {
+            // A query that no pass wrote resolves to 0 and one never resolved keeps the sentinel.
             assert!(
-                start != sentinel && end != sentinel,
-                "{scaler:?} {pass} timestamps were not resolved: {stamps:?}"
+                ![0, sentinel].contains(&start) && ![0, sentinel].contains(&end),
+                "{scaler:?} {pass} timestamps were not written: {stamps:?}"
             );
             assert!(
                 start == u64::MAX || end == u64::MAX || end >= start,

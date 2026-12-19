@@ -114,7 +114,7 @@ pub(crate) type GpuImportCache = ImportCache<linux::ImportedSurface>;
 #[cfg(not(target_os = "linux"))]
 pub(crate) type GpuImportCache = ImportCache<()>;
 
-#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles and its convert uniforms to the platform
+#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and counting on
 pub(crate) fn draw_gpu_surface(
     renderer: &mut Renderer,
     device: &wgpu::Device,
@@ -123,18 +123,19 @@ pub(crate) fn draw_gpu_surface(
     target: &wgpu::Texture,
     output: Output<'_>,
     convert: &[u8; CONVERT_SIZE],
+    count: bool,
     timestamps: Option<&wgpu::QuerySet>,
 ) -> Result<wgpu::SubmissionIndex, RenderError> {
     #[cfg(target_os = "linux")]
     {
         linux::draw_gpu_surface(
-            renderer, device, queue, frame, target, output, convert, timestamps,
+            renderer, device, queue, frame, target, output, convert, count, timestamps,
         )
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (
-            renderer, device, queue, frame, target, output, convert, timestamps,
+            renderer, device, queue, frame, target, output, convert, count, timestamps,
         );
         Err(RenderError::HardwareImport)
     }
@@ -159,7 +160,7 @@ mod linux {
     };
     use crate::frame::{GpuFrame, RenderError};
     use crate::interop::{HwDecodeCap, SharedGpu};
-    use crate::renderer::{Output, Renderer, pass_timestamps, run_fullscreen_pass};
+    use crate::renderer::{ConvertPipeline, Output, Renderer};
     use crate::textures::{ActiveFrame, semi_planar_bind_group};
     use crate::uniforms::CONVERT_SIZE;
 
@@ -624,7 +625,7 @@ mod linux {
         Ok(encoder.finish())
     }
 
-    #[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles and its convert uniforms to the import
+    #[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and counting on
     pub(super) fn draw_gpu_surface(
         renderer: &mut Renderer,
         device: &wgpu::Device,
@@ -633,19 +634,34 @@ mod linux {
         target: &wgpu::Texture,
         output: Output<'_>,
         convert: &[u8; CONVERT_SIZE],
+        count: bool,
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        let passes = GpuPasses {
+            output,
+            convert,
+            count,
+            timestamps,
+        };
         match &frame.surface {
-            HwSurface::Vulkan(vk_surface) => draw_vulkan_surface(
-                renderer, device, queue, frame, vk_surface, target, output, convert, timestamps,
-            ),
-            HwSurface::DmaBuf(dmabuf) => draw_dmabuf_surface(
-                renderer, device, queue, frame, dmabuf, target, output, convert, timestamps,
-            ),
+            HwSurface::Vulkan(vk_surface) => {
+                draw_vulkan_surface(renderer, device, queue, frame, vk_surface, target, passes)
+            }
+            HwSurface::DmaBuf(dmabuf) => {
+                draw_dmabuf_surface(renderer, device, queue, frame, dmabuf, target, passes)
+            }
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // internal helper passing wgpu render handles into convert + scale + output
+    /// What the passes of one hardware draw need besides the wgpu handles.
+    #[derive(Clone, Copy)]
+    struct GpuPasses<'a> {
+        output: Output<'a>,
+        convert: &'a [u8; CONVERT_SIZE],
+        count: bool,
+        timestamps: Option<&'a wgpu::QuerySet>,
+    }
+
     fn encode_gpu_render_passes(
         renderer: &mut Renderer,
         device: &wgpu::Device,
@@ -653,44 +669,36 @@ mod linux {
         surface_id: SurfaceId,
         frame: ActiveFrame,
         target: &wgpu::Texture,
-        output: Output<'_>,
-        convert: &[u8; CONVERT_SIZE],
-        timestamps: Option<&wgpu::QuerySet>,
+        passes: GpuPasses<'_>,
     ) {
-        renderer.stage_convert(encoder, 0, convert);
-        #[allow(clippy::expect_used)] // invariant: draw_gpu_inner ensured renderer.converted
-        let converted = renderer
-            .converted
-            .as_ref()
-            .expect("invariant: converted texture exists");
+        renderer.stage_convert(encoder, 0, passes.convert);
         #[allow(clippy::expect_used)]
         // invariant: caller populated gpu_cache before encoding passes
         let bind_group = renderer
             .gpu_cache
             .get(surface_id)
             .expect("invariant: imported surface cached")
-            .bind_group();
-        run_fullscreen_pass(
+            .bind_group()
+            .clone();
+        let converted_generation = renderer.run_convert(
             encoder,
-            "koma convert",
-            &converted.view,
-            &renderer.convert_semi_pipeline,
-            bind_group,
-            pass_timestamps(timestamps, Some(0), Some(1)),
+            ConvertPipeline::SemiPlanar,
+            &bind_group,
+            passes.count,
+            passes.timestamps,
         );
-        let converted_generation = converted.generation;
         renderer.scale_and_output(
             device,
             encoder,
             target,
-            output,
+            passes.output,
             frame,
             converted_generation,
-            timestamps,
+            passes.timestamps,
         );
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // keeps Vulkan lock scope single and explicit
+    #[allow(clippy::too_many_lines)] // keeps Vulkan lock scope single and explicit
     fn draw_vulkan_surface(
         renderer: &mut Renderer,
         device: &wgpu::Device,
@@ -698,9 +706,7 @@ mod linux {
         frame: &GpuFrame<'_>,
         surface: &VulkanSurface<'_>,
         target: &wgpu::Texture,
-        output: Output<'_>,
-        convert: &[u8; CONVERT_SIZE],
-        timestamps: Option<&wgpu::QuerySet>,
+        passes: GpuPasses<'_>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         if !device_select::has_required_surface_features(device.features(), false, surface.format())
         {
@@ -828,7 +834,7 @@ mod linux {
                 device,
                 "koma vulkan acquire",
                 vk::PipelineStageFlags::TOP_OF_PIPE,
-                vk::PipelineStageFlags::FRAGMENT_SHADER,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
                 &[barrier],
             ) {
                 Ok(cb) => cb,
@@ -850,9 +856,7 @@ mod linux {
                     sample_aspect: frame.sample_aspect,
                 },
                 target,
-                output,
-                convert,
-                timestamps,
+                passes,
             );
             let render_cb = render_encoder.finish();
 
@@ -949,7 +953,7 @@ mod linux {
         Ok((texture, raw_image))
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // single atomic acquire + render + release submit
+    #[allow(clippy::too_many_lines)] // single atomic acquire + render + release submit
     fn draw_dmabuf_surface(
         renderer: &mut Renderer,
         device: &wgpu::Device,
@@ -957,9 +961,7 @@ mod linux {
         frame: &GpuFrame<'_>,
         dmabuf: &DmaBufSurface<'_>,
         target: &wgpu::Texture,
-        output: Output<'_>,
-        convert: &[u8; CONVERT_SIZE],
-        timestamps: Option<&wgpu::QuerySet>,
+        passes: GpuPasses<'_>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         if !device_select::has_required_surface_features(device.features(), true, dmabuf.format) {
             return Err(RenderError::HardwareImport);
@@ -1070,7 +1072,7 @@ mod linux {
             device,
             "koma dmabuf acquire",
             vk::PipelineStageFlags::TOP_OF_PIPE,
-            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::PipelineStageFlags::COMPUTE_SHADER,
             &acquire_barriers,
         )?;
 
@@ -1089,9 +1091,7 @@ mod linux {
                 sample_aspect: frame.sample_aspect,
             },
             target,
-            output,
-            convert,
-            timestamps,
+            passes,
         );
         let render_cb = render_encoder.finish();
 
@@ -1118,7 +1118,7 @@ mod linux {
         let release_cb = record_vulkan_barriers(
             device,
             "koma dmabuf release",
-            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::PipelineStageFlags::COMPUTE_SHADER,
             vk::PipelineStageFlags::BOTTOM_OF_PIPE,
             &release_barriers,
         )?;
