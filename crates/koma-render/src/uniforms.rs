@@ -21,14 +21,26 @@
 //!
 //! `transfer_id` encodes [`crate::colour::Transfer`]: `Bt1886 = 0`, `Srgb = 1`, `Linear = 2`, `Pq = 3`, `Hlg = 4`.
 //! `stats` is rewritten on every draw: `count_histogram` is `1` when the draw counts the PQ histogram, `sum_ambient` is
-//! `0` until the ambient copy exists, and `tiles_x` is the number of [`CONVERT_TILE`] wide tiles across the picture.
+//! `1` when it sums the ambient copy into per-tile partial sums, and `tiles_x` is the number of [`CONVERT_TILE`] wide
+//! tiles across the picture.
 //!
-//! ## Scale pass layout (`SCALE_SIZE` = 32 bytes, 2 × 16 bytes)
+//! ## Scale pass layout (`SCALE_SIZE` = 48 bytes, 3 × 16 bytes)
 //!
-//! | Offset   | Size | WGSL type   | Contents                                           |
-//! |----------|------|-------------|----------------------------------------------------|
-//! | `0..16`  | 16   | `vec4<u32>` | `[src_size.0, src_size.1, rect.x, rect.y]`         |
-//! | `16..32` | 16   | `vec4<u32>` | `[rect.width, rect.height, mode, 0]`               |
+//! | Offset   | Size | WGSL type   | Contents                                                            |
+//! |----------|------|-------------|---------------------------------------------------------------------|
+//! | `0..16`  | 16   | `vec4<u32>` | `[src_size.0, src_size.1, rect.x, rect.y]`                          |
+//! | `16..32` | 16   | `vec4<u32>` | `[rect.width, rect.height, mode, 0]`                                |
+//! | `32..48` | 16   | `vec4<u32>` | `glow`: `[ambient_level (f32 bits), glow_on, target.0, target.1]`   |
+//!
+//! `glow` is rewritten on every draw; the bicubic horizontal pass, which draws no bars, keeps it zero.
+//!
+//! ## Ambient sum pass layout (`AMBIENT_SUM_SIZE` = 16 bytes, 1 × 16 bytes)
+//!
+//! | Offset  | Size | WGSL type   | Contents                                                  |
+//! |---------|------|-------------|-----------------------------------------------------------|
+//! | `0..16` | 16   | `vec4<u32>` | `[width, height, tiles_x, direct]` of the converted picture |
+//!
+//! `direct` is `1` when the pass reads the converted picture itself instead of the convert pass's partial sums.
 //!
 //! ## Output pass layout (`OUTPUT_SIZE` = 16 bytes, 1 × 16 bytes)
 //!
@@ -40,6 +52,7 @@
 
 use koma_core::hw::{CropRect, SemiPlanarFormat};
 
+use crate::ambient;
 use crate::colour::{self, Resolved, Transfer};
 use crate::layout::Rect;
 use crate::tonemap::{Curve, SDR_PEAK_NITS};
@@ -47,8 +60,14 @@ use crate::tonemap::{Curve, SDR_PEAK_NITS};
 /// Byte size of the convert pass uniform buffer (14 × 16 bytes).
 pub(crate) const CONVERT_SIZE: usize = 224;
 
-/// Byte size of the scale pass uniform buffer (2 × 16 bytes).
-pub(crate) const SCALE_SIZE: usize = 32;
+/// Byte size of the scale pass uniform buffer (3 × 16 bytes).
+pub(crate) const SCALE_SIZE: usize = 48;
+
+/// Byte offset of the scale pass `glow` vector, rewritten on every draw.
+pub(crate) const GLOW_OFFSET: usize = 32;
+
+/// Byte size of the ambient sum pass uniform buffer (1 × 16 bytes).
+pub(crate) const AMBIENT_SUM_SIZE: usize = 16;
 
 /// Byte size of the output pass uniform buffer (1 × 16 bytes).
 pub(crate) const OUTPUT_SIZE: usize = 16;
@@ -183,7 +202,7 @@ pub(crate) fn convert_uniforms(
         vec4_u32([transfer_id, chroma_shift.0, chroma_shift.1, compresses]),
         vec4_f32(bounds),
         vec4_u32([crop.left, crop.top, 0, 0]),
-        stats_block(false, crop.width),
+        stats_block(false, false, crop.width),
     ];
     let mut out = [0_u8; CONVERT_SIZE];
     out.copy_from_slice(blocks.as_flattened());
@@ -210,11 +229,38 @@ pub(crate) fn compresses_word(curve: Option<&Curve>) -> [u8; 4] {
     u32::from(curve.is_some_and(Curve::compresses)).to_le_bytes()
 }
 
-/// The convert pass `stats` vector for a picture `width` pixels wide: `[count, 0, tiles_x, 0]`, where `count` is `1`
-/// when the draw counts the PQ histogram.
+/// The convert pass `stats` vector for a picture `width` pixels wide: `[count, sum, tiles_x, 0]`, where `count` is `1`
+/// when the draw counts the PQ histogram and `sum` is `1` when it sums the ambient copy's partial sums.
 #[must_use]
-pub(crate) fn stats_block(count: bool, width: u32) -> [u8; 16] {
-    vec4_u32([u32::from(count), 0, width.div_ceil(CONVERT_TILE), 0])
+pub(crate) fn stats_block(count: bool, sum: bool, width: u32) -> [u8; 16] {
+    vec4_u32([
+        u32::from(count),
+        u32::from(sum),
+        width.div_ceil(CONVERT_TILE),
+        0,
+    ])
+}
+
+/// The scale pass `glow` vector for a clamped ambient `level` and a `target`-sized picture.
+#[must_use]
+pub(crate) fn glow_block(level: f32, target: (u32, u32)) -> [u8; 16] {
+    vec4_u32([
+        level.to_bits(),
+        u32::from(ambient::glow_on(level)),
+        target.0,
+        target.1,
+    ])
+}
+
+/// Packs the ambient sum pass uniforms for a converted picture of `size`.
+#[must_use]
+pub(crate) fn ambient_sum_uniforms(size: (u32, u32)) -> [u8; AMBIENT_SUM_SIZE] {
+    vec4_u32([
+        size.0,
+        size.1,
+        size.0.div_ceil(CONVERT_TILE),
+        u32::from(!ambient::sums_in_convert(size)),
+    ])
 }
 
 /// `bytes` (packed by [`convert_uniforms`]) with the tone fields rewritten for `curve`.
@@ -235,9 +281,10 @@ pub(crate) fn scale_uniforms(
     rect: Rect,
     mode: ScaleMode,
 ) -> [u8; SCALE_SIZE] {
-    let blocks: [[u8; 16]; 2] = [
+    let blocks: [[u8; 16]; 3] = [
         vec4_u32([src_size.0, src_size.1, rect.x, rect.y]),
         vec4_u32([rect.width, rect.height, mode as u32, 0]),
+        [0; 16],
     ];
     let mut out = [0_u8; SCALE_SIZE];
     out.copy_from_slice(blocks.as_flattened());
@@ -368,7 +415,16 @@ mod tests {
         check_layout(
             "scale",
             SCALE_SIZE,
-            &[("src_and_origin", 0, 16, 16), ("size_and_mode", 16, 16, 16)],
+            &[
+                ("src_and_origin", 0, 16, 16),
+                ("size_and_mode", 16, 16, 16),
+                ("glow", GLOW_OFFSET, 16, 16),
+            ],
+        );
+        check_layout(
+            "ambient sum",
+            AMBIENT_SUM_SIZE,
+            &[("size_tiles_direct", 0, 16, 16)],
         );
         check_layout(
             "output",
@@ -570,7 +626,24 @@ mod tests {
             let bytes = scale_uniforms((3840, 2160), rect, mode);
             assert_eq!(read_vec4_u32(&bytes, 0), [3840, 2160, 120, 80]);
             assert_eq!(read_vec4_u32(&bytes, 16), [1920, 1080, expected_id, 0]);
+            assert_eq!(read_vec4_u32(&bytes, GLOW_OFFSET), [0; 4]);
         }
+    }
+
+    #[test]
+    fn glow_and_ambient_sum_blocks_pack_level_and_path() {
+        let glow = glow_block(0.75, (2560, 1600));
+        assert_eq!(read_f32(&glow, 0).to_bits(), 0.75_f32.to_bits());
+        assert_eq!(read_vec4_u32(&glow, 0)[1..], [1, 2560, 1600]);
+        assert_eq!(read_vec4_u32(&glow_block(0.0, (64, 32)), 0), [0, 0, 64, 32]);
+        assert_eq!(
+            read_vec4_u32(&ambient_sum_uniforms((3840, 2160)), 0),
+            [3840, 2160, 60, 0]
+        );
+        assert_eq!(
+            read_vec4_u32(&ambient_sum_uniforms((767, 384)), 0),
+            [767, 384, 12, 1]
+        );
     }
 
     #[test]
@@ -715,9 +788,18 @@ mod tests {
 
     #[test]
     fn stats_block_counts_and_tiles() {
-        assert_eq!(read_vec4_u32(&stats_block(true, 3840), 0), [1, 0, 60, 0]);
-        assert_eq!(read_vec4_u32(&stats_block(false, 65), 0), [0, 0, 2, 0]);
-        assert_eq!(read_vec4_u32(&stats_block(false, 64), 0), [0, 0, 1, 0]);
+        assert_eq!(
+            read_vec4_u32(&stats_block(true, false, 3840), 0),
+            [1, 0, 60, 0]
+        );
+        assert_eq!(
+            read_vec4_u32(&stats_block(false, true, 65), 0),
+            [0, 1, 2, 0]
+        );
+        assert_eq!(
+            read_vec4_u32(&stats_block(false, false, 64), 0),
+            [0, 0, 1, 0]
+        );
         let description = ColourDescription {
             matrix: ColourMatrix::Bt709,
             range: ColourRange::Limited,

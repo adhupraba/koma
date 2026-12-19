@@ -16,13 +16,20 @@ struct ConvertUniforms {
 @group(0) @binding(2) var tex_uv: texture_2d<f32>;
 @group(1) @binding(0) var converted: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(1) var<storage, read_write> histogram: array<atomic<u32>, 1024>;
+// One vec4 per tile and ambient cell it may overlap: R, G, B in fixed point and the pixel count (step 5 design, 7.4).
+@group(1) @binding(2) var<storage, read_write> partials: array<vec4<u32>>;
 
 var<workgroup> tile_histogram: array<atomic<u32>, 1024>;
+// The tile's sums per ambient cell it overlaps (at most 5 x 5 cells), four words per cell as in `partials`.
+var<workgroup> tile_cells: array<atomic<u32>, 100>;
 
 // One workgroup of 16 x 16 invocations converts a 64 x 64 tile, 4 x 4 pixels per invocation (step 5 design, 7.4).
 const TILE: u32 = 64u;
 const LANES: u32 = 16u;
 const HISTOGRAM_BINS: u32 = 1024u;
+const AMBIENT_CELLS: vec2<u32> = vec2<u32>(48u, 24u);
+const TILE_CELLS: u32 = 5u;
+const FIXED_POINT_SCALE: f32 = 65536.0;
 
 const PQ_PEAK_NITS: f32 = 10000.0;
 const PQ_M1: f32 = 0.1593017578125;
@@ -212,6 +219,10 @@ fn to_bt709(rgb_prime: vec3<f32>) -> vec3<f32> {
     return soft_clip(u.gamut * linear_rgb);
 }
 
+fn fixed_point(light: f32) -> u32 {
+    return u32(clamp(light, 0.0, 1.0) * FIXED_POINT_SCALE + 0.5);
+}
+
 @compute @workgroup_size(16, 16)
 fn cs_main(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -220,18 +231,31 @@ fn cs_main(
 ) {
     // Workgroup memory starts zeroed, so the tile histogram needs no clearing.
     let counting = u.stats.x == 1u;
+    let summing = u.stats.y == 1u;
     let size = textureDimensions(converted);
-    let origin = group.xy * TILE + local.xy;
+    let tile_origin = group.xy * TILE;
+    // The first ambient cell the tile overlaps; every pixel belongs to cell pixel * 48 / width (and so down).
+    let first_cell = tile_origin * AMBIENT_CELLS / size;
+    let origin = tile_origin + local.xy;
     for (var j = 0u; j < TILE / LANES; j++) {
         for (var i = 0u; i < TILE / LANES; i++) {
             let pixel = origin + vec2<u32>(i, j) * LANES;
             if pixel.x < size.x && pixel.y < size.y {
                 let rgb_prime = source_rgb_prime(pixel + u.crop_origin.xy);
-                textureStore(converted, pixel, vec4<f32>(to_bt709(rgb_prime), 1.0));
+                let rgb = to_bt709(rgb_prime);
+                textureStore(converted, pixel, vec4<f32>(rgb, 1.0));
                 if counting {
                     let signal = clamp(max(rgb_prime.r, max(rgb_prime.g, rgb_prime.b)), 0.0, 1.0);
                     let bin = min(u32(signal * f32(HISTOGRAM_BINS)), HISTOGRAM_BINS - 1u);
                     atomicAdd(&tile_histogram[bin], 1u);
+                }
+                if summing {
+                    let cell = min(pixel * AMBIENT_CELLS / size - first_cell, vec2<u32>(TILE_CELLS - 1u));
+                    let base = (cell.y * TILE_CELLS + cell.x) * 4u;
+                    atomicAdd(&tile_cells[base], fixed_point(rgb.r));
+                    atomicAdd(&tile_cells[base + 1u], fixed_point(rgb.g));
+                    atomicAdd(&tile_cells[base + 2u], fixed_point(rgb.b));
+                    atomicAdd(&tile_cells[base + 3u], 1u);
                 }
             }
         }
@@ -245,6 +269,23 @@ fn cs_main(
             if count != 0u {
                 atomicAdd(&histogram[bin], count);
             }
+        }
+    }
+    if summing && lane < TILE_CELLS * TILE_CELLS {
+        // Each of the first 25 lanes writes the sums of one cell the tile overlaps, at the tile's slot for that cell.
+        let last_pixel = min(tile_origin + vec2<u32>(TILE - 1u), size - vec2<u32>(1u));
+        let last_cell = last_pixel * AMBIENT_CELLS / size;
+        let cell = first_cell + vec2<u32>(lane % TILE_CELLS, lane / TILE_CELLS);
+        if cell.x <= last_cell.x && cell.y <= last_cell.y {
+            let tile = group.y * u.stats.z + group.x;
+            let slot = min(tile * TILE_CELLS * TILE_CELLS + lane, arrayLength(&partials) - 1u);
+            let base = lane * 4u;
+            partials[slot] = vec4<u32>(
+                atomicLoad(&tile_cells[base]),
+                atomicLoad(&tile_cells[base + 1u]),
+                atomicLoad(&tile_cells[base + 2u]),
+                atomicLoad(&tile_cells[base + 3u]),
+            );
         }
     }
 }

@@ -10,6 +10,7 @@ use std::time::Instant;
 use koma_core::hw::{CropRect, SemiPlanarFormat};
 use koma_core::{ColourDescription, ColourMatrix, ColourRange, ColourTransfer, PixelFormat};
 
+use crate::ambient::{self, AMBIENT_SIZE};
 use crate::colour::{self, Matrix, Resolved, Transfer};
 use crate::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use crate::layout;
@@ -195,6 +196,33 @@ pub(crate) fn read_rgba16f(
         }
     }
     pixels
+}
+
+/// Copies `buffer` (which needs `COPY_SRC`) back to CPU memory as little-endian `u32` words, waiting for the GPU.
+pub(crate) fn read_words(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+) -> Vec<u32> {
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("test buffer readback"),
+        size: buffer.size(),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, buffer.size());
+    encoder.map_buffer_on_submit(&staging, wgpu::MapMode::Read, .., |result| {
+        result.expect("buffer map failed");
+    });
+    queue.submit([encoder.finish()]);
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll failed");
+    let view = staging.get_mapped_range(..).expect("mapped buffer");
+    view.chunks_exact(4)
+        .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .collect()
 }
 
 /// Copies an `Rgba8Unorm` texture back to CPU memory as row-major `[u8; 4]` pixels.
@@ -431,6 +459,82 @@ fn convert_pixel_at_peak(
     ];
     let clipped = colour::soft_clip(bt709);
     [clipped[0], clipped[1], clipped[2], 1.0]
+}
+
+/// The 48 × 24 ambient copy of a `size` picture whose linear light at `(x, y)` is `light(x, y)`: each cell the average
+/// of the pixels that belong to it, or the pixel at its centre when none does (step 5 design, section 7.5).
+fn ambient_of(size: (u32, u32), light: impl Fn(u32, u32) -> [f64; 3]) -> Vec<[f64; 3]> {
+    let cells = (AMBIENT_SIZE.0 * AMBIENT_SIZE.1) as usize;
+    let mut sums = vec![[0.0; 3]; cells];
+    let mut counts = vec![0_u32; cells];
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            let (cx, cy) = ambient::cell_of(size, (x, y));
+            let cell = (cy * AMBIENT_SIZE.0 + cx) as usize;
+            let px = light(x, y);
+            for c in 0..3 {
+                sums[cell][c] += px[c];
+            }
+            counts[cell] += 1;
+        }
+    }
+    (0..AMBIENT_SIZE.1)
+        .flat_map(|cy| (0..AMBIENT_SIZE.0).map(move |cx| (cx, cy)))
+        .zip(sums.iter().zip(&counts))
+        .map(|(cell, (sum, &count))| {
+            if count == 0 {
+                let (x, y) = ambient::centre_pixel(size, cell);
+                light(x, y)
+            } else {
+                sum.map(|s| s / f64::from(count))
+            }
+        })
+        .collect()
+}
+
+/// The `f64` ambient copy of `frame` (tone mapped for its static peak), without keeping the converted picture.
+pub(crate) fn reference_ambient(frame: &SourceFrame<'_>) -> Vec<[f64; 3]> {
+    let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
+    let peak = tonemap::source_peak(&frame.hdr);
+    ambient_of((frame.width, frame.height), |x, y| {
+        let px = convert_pixel_at_peak(frame, &resolved, x, y, peak);
+        [px[0], px[1], px[2]]
+    })
+}
+
+/// The glow's linear light at pixel `(x, y)` of a `target`-sized picture at the caller's `level`: the ambient `copy`
+/// enlarged with the cubic B-spline, then blended as the mock-up does (step 5 design, section 7.5).
+pub(crate) fn reference_glow(
+    copy: &[[f64; 3]],
+    target: (u32, u32),
+    level: f32,
+    x: u32,
+    y: u32,
+) -> [f64; 3] {
+    ambient::glow(level, enlarged(copy, target, x, y))
+}
+
+/// The ambient `copy` enlarged with the cubic B-spline to pixel `(x, y)` of a `target`-sized picture.
+fn enlarged(copy: &[[f64; 3]], target: (u32, u32), x: u32, y: u32) -> [f64; 3] {
+    let (cw, ch) = AMBIENT_SIZE;
+    let u = (f64::from(x) + 0.5) * f64::from(cw) / f64::from(target.0) - 0.5;
+    let v = (f64::from(y) + 0.5) * f64::from(ch) / f64::from(target.1) - 0.5;
+    let (bx, by) = (floor_i64(u), floor_i64(v));
+    let (wx, wy) = (
+        ambient::bspline(u - u.floor()),
+        ambient::bspline(v - v.floor()),
+    );
+    let mut out = [0.0; 3];
+    for (j, weight_y) in (-1_i64..=2).zip(wy) {
+        let row = clamp_idx(by + j, ch);
+        for (i, weight_x) in (-1_i64..=2).zip(wx) {
+            let texel = copy[row * cw as usize + clamp_idx(bx + i, cw)];
+            for c in 0..3 {
+                out[c] += weight_y * weight_x * texel[c];
+            }
+        }
+    }
+    out
 }
 
 /// Computes every converted pixel of `frame` in `f64`.

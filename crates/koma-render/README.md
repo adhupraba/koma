@@ -51,12 +51,14 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Output<'a> { scaler, encoding, ambient: f32, glass: Option<Glass<'a>>, dynamic_peak: bool, frame: FrameTiming }`
     (`Clone, Copy, Debug, PartialEq`); `Output::new(scaler, encoding)` gives ambient `0.0`, no glass, dynamic peak on and
     `FrameTiming::REPEAT`. `FrameTiming { new, discontinuity, elapsed }` says what a draw shows, filled from
-    `koma_player::Picture`. `Glass { target, sigma_px }` is not rendered yet: a draw with `glass: Some` returns
+    `koma_player::Picture`. `ambient` is the glow level in the letterbox bars, clamped to 0 to 1 with NaN as 0 (off);
+    `koma-render` holds no level values (the levels are theme tokens). `Glass { target, sigma_px }` is not rendered yet: a draw with `glass: Some` returns
     `RenderError::GlassTarget` before recording anything. With `dynamic_peak`, PQ frames use the renderer's
     `PeakTracker` peak, fed by the histogram the convert pass counts (until the first read-back histogram after a reset
     arrives it stays at the stream's static peak); HLG and SDR count nothing and keep their static curves.
-  - `Renderer::new(device)` builds the planar and semi-planar convert compute pipelines, the scale and output pipelines,
-    the 4 KiB histogram and its ring of three mappable readback buffers once per device.
+  - `Renderer::new(device)` builds the planar and semi-planar convert compute pipelines, the ambient sum, scale and output
+    pipelines, the 48 × 24 `Rgba16Float` ambient copy, the 4 KiB histogram and its ring of three mappable readback buffers
+    once per device.
   - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
     `draw` clears to opaque black.
   - `Renderer::upload_semi_planar(device, queue, frame)` validates and uploads a semi-planar `NV12`/`P010` frame with
@@ -67,19 +69,23 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The convert pass is a
     compute shader (16 × 16 invocations convert a 64 × 64 tile) that writes the `Rgba16Float` intermediate as a storage
     texture and, for PQ with dynamic peak on, counts `clamp(max(R', G', B'), 0, 1)` into a 1024-bin histogram. It counts on
-    a new frame (`output.frame.new`) and on the first draw after a tracker reset. The uniforms that change per draw (the
-    convert pass tone vector, `flags.w` and `stats`, and the scale uniforms) are written through a
-    `wgpu::util::StagingBelt` (4 KiB chunks) on the draw's encoder, so a paused picture redraws with new settings. The
-    convert uniform block is `CONVERT_SIZE` = 224 bytes; its last vector `stats` (bytes 208..224) is
-    `[count_histogram, sum_ambient, tiles_x, 0]`.
+    a new frame (`output.frame.new`) and on the first draw after a tracker reset. With the glow on, a draw that remakes the
+    ambient copy (a new frame, an upload since the copy was made, or the first draw after the glow is switched on) also
+    sums the tone-mapped linear picture into the 48 × 24 cells (see Invariants) and runs the ambient sum pass; the scale
+    pass then fills the bars with the copy enlarged by a cubic B-spline, as `ambient::glow` blends it. The uniforms that
+    change per draw (the convert pass tone vector, `flags.w` and `stats`, the scale uniforms with their `glow` vector, and
+    the output uniforms) are written through a `wgpu::util::StagingBelt` (4 KiB chunks) on the draw's encoder, so a paused
+    picture redraws with new settings. The convert uniform block is `CONVERT_SIZE` = 224 bytes; its last vector `stats`
+    (bytes 208..224) is `[count_histogram, sum_ambient, tiles_x, 0]`. The scale block is `SCALE_SIZE` = 48 bytes; its
+    last vector (bytes 32..48) is `[ambient_level (f32 bits), glow_on, target width, target height]`.
   - `Renderer::wants_redraw() -> bool` is `true` while a histogram counted by an earlier draw has not been applied or
     dropped; the caller draws once more when it is set, so a paused picture shows the tracked curve. A counting draw that
     finds every slot busy (a reset while the GPU is behind) still leaves it `true`: a slot is awaited exactly while it is
     not free, and the next draw frees the slots whose readbacks landed and claims one for the counting the reset owes.
   - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] = 10
     pass timestamps (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass; the
-    ambient sum and glass passes do not exist yet, and a pass that does not run still writes its pair with an empty
-    compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
+    glass passes do not exist yet, and a pass that does not run, such as the ambient sum when the copy is not remade,
+    still writes its pair with an empty compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
     to black).
   - `Renderer::draw_gpu(device, queue, frame, target, output) -> Result<wgpu::SubmissionIndex, RenderError>` and
     `Renderer::draw_gpu_timed(..., query_set)` import (cached by `(pool_id, handle)` with stale-pool eviction),
@@ -87,6 +93,11 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     barriers for VA-API DMA-BUF), convert, scale, dither and submit a zero-copy hardware `GpuFrame`.
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
+
+- `ambient::{AMBIENT_SIZE, glow}` — the ambient light of step 5c: `AMBIENT_SIZE` = (48, 24) cells of the copy, and
+  `glow(level, rgb)`, the glow's linear light for the enlarged copy `rgb`, `decode(level · encode(c))` per channel with the
+  sRGB curves (the mock-up draws the copy at the level's opacity over black in encoded values); the level is clamped as
+  `Output::ambient` is.
 
 - `peak::{HISTOGRAM_BINS, FrameStats, PeakTracker}` — the dynamic tone-map peak for PQ content (step 5c).
   `FrameStats::from_histogram(&counts)` turns a 1024-bin histogram of PQ signal into the frame's peak (the light below
@@ -178,6 +189,21 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - The Linux import's acquire barriers and the DMA-BUF release barrier use `vk::PipelineStageFlags::COMPUTE_SHADER`, and
   every convert bind group entry is visible to `ShaderStages::COMPUTE`, because the convert pass reads the decoded
   images from a compute shader.
+- Ambient copy (step 5 design, section 7.5): every pixel of the visible crop belongs to exactly one cell,
+  `(x · 48 / width, y · 24 / height)` in integers, so a crop that is not a multiple of 48 × 24 needs no area weights; each
+  texel of the copy is the exact average of its cells' tone-mapped linear light within 2^-16 (fixed-point sums at
+  2^16 units per unit of light) plus one `Rgba16Float` step. For crops of at least 768 × 384 (every cell at least 16
+  pixels each way, `ambient::sums_in_convert`) each convert workgroup adds its pixels into `u32` workgroup atomics for
+  R, G, B and a count over the at most 5 × 5 cells its 64 × 64 tile overlaps, and writes one `vec4<u32>` per tile and
+  overlapped cell (a 64 × 64 tile of light up to 1 sums to at most 2^28). The ambient sum pass (one invocation per cell)
+  adds the partial sums of the tiles overlapping its cell as whole units and 2^-16 steps in separate `u32`s, so no sum
+  overflows at any texture size; smaller crops are read from the converted picture by the same pass, and a cell with no
+  pixel of its own (crops below 48 × 24) takes the pixel at its centre. Workgroup memory of the convert shaders is
+  4 KiB of histogram plus 400 bytes of cell sums (4496 bytes, within wgpu's default 16 KiB). Every shader loop has a
+  constant bound and every workgroup and storage index is clamped into its array.
+- The glow is drawn only in the bars, by bilinear's single pass and bicubic's vertical pass; with the level at 0 (or
+  NaN) the bars are black and the output is byte for byte that of step 5a, the convert pass sums nothing and the ambient
+  sum pass does not run.
 
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
@@ -190,7 +216,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   on NVIDIA RTX 4060 (well within the 2 ms UI-thread budget).
 
 ## How to test
-- `cargo test -p koma-render`: runs all pure unit tests (`colour`, `transfer`, `tonemap`, `peak`, `readback`, `layout`, `frame`, `uniforms`,
+- `cargo test -p koma-render`: runs all pure unit tests (`ambient`, `colour`, `transfer`, `tonemap`, `peak`, `readback`, `layout`, `frame`, `uniforms`,
   `device_select`) and the GPU reference tests (`renderer`, `staging`, `interop`) on the first primary-backend adapter
   and `stats` (`Backends::PRIMARY`; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - GPU tests compare read-back output against the `f64` CPU reference in `testing.rs`: 75 % EBU colour bars across every matrix,
@@ -199,7 +225,10 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   frames; mid-stream resizes and pool reuse; `PixelFormat::Other` and `PlaneMismatch` black clears; 64-step transfer ramps
   (`Bt1886`, `Srgb`, `Linear`, `Pq` at 100/1000/4000 cd/m², `Hlg`); BT.2020 soft-clipped primaries and DCI-P3 white; zone-plate
   scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom); 1920 × 1080 into 2560 × 1600 letterboxing and anamorphic SAR; 10-bit
-  anti-banding ramps; the convert pass histogram (exactly the reference counts for planar and offset-crop `P010` frames,
+  anti-banding ramps; the ambient copy against the `f64` box average (3840 × 2160 and 1920 × 800 summed in the convert
+  pass, 700 × 300 and 40 × 20 read directly, and a `P010` crop), the glow in the bars against `ambient::glow` of the
+  B-spline-enlarged reference for both scalers, black bars and unchanged bytes with the glow off, and the glow switched
+  on while paused; the convert pass histogram (exactly the reference counts for planar and offset-crop `P010` frames,
   with every test signal at least a quarter bin from a bin edge), the tracker fed through the readback ring (cuts,
   flashes, discontinuities, stream changes, a paused frame, a full ring and dropped encoders); pass timestamps;
   `open_device()` rendering and `draw_gpu` validation errors; and `Staging` ring capacity,

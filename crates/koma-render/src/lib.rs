@@ -6,6 +6,7 @@
 
 pub use wgpu;
 
+pub mod ambient;
 pub mod colour;
 mod device_select;
 pub mod frame;

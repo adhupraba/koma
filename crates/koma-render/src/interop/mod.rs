@@ -10,7 +10,7 @@ mod linux_shim;
 use koma_core::hw::VulkanDevice;
 
 use crate::frame::{GpuFrame, RenderError};
-use crate::renderer::{Output, Renderer};
+use crate::renderer::{ConvertWork, Output, Renderer};
 use crate::uniforms::CONVERT_SIZE;
 
 /// Hardware video-decoding capability available on the [`SharedGpu`] returned by [`open_device`].
@@ -60,7 +60,7 @@ pub fn open_device() -> Result<SharedGpu, RenderError> {
 
 pub(crate) use linux_shim::GpuImportCache;
 
-#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and counting to the shim
+#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and convert work to the shim
 pub(crate) fn draw_gpu_surface(
     renderer: &mut Renderer,
     device: &wgpu::Device,
@@ -69,11 +69,11 @@ pub(crate) fn draw_gpu_surface(
     target: &wgpu::Texture,
     output: Output<'_>,
     convert: &[u8; CONVERT_SIZE],
-    count: bool,
+    work: ConvertWork,
     timestamps: Option<&wgpu::QuerySet>,
 ) -> Result<wgpu::SubmissionIndex, RenderError> {
     linux_shim::draw_gpu_surface(
-        renderer, device, queue, frame, target, output, convert, count, timestamps,
+        renderer, device, queue, frame, target, output, convert, work, timestamps,
     )
 }
 

@@ -7,6 +7,7 @@ use std::time::Duration;
 use koma_core::hw::{CropRect, SemiPlanarFormat};
 use koma_core::{ColourDescription, HdrMetadata, PixelFormat};
 
+use crate::ambient::{self, AMBIENT_SIZE};
 use crate::colour::{self, Transfer};
 use crate::device_select;
 use crate::frame::{GpuFrame, RenderError, SemiPlanarFrame, SourceFrame};
@@ -16,17 +17,26 @@ use crate::peak::{FrameStats, HISTOGRAM_BINS};
 use crate::staging::{Slot, return_slot};
 use crate::stats::Stats;
 use crate::textures::{
-    ActiveFrame, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses, SemiPlanarKey,
-    SemiPlanarTextures, SourceKey, TargetKey, TargetTextures, mapped_uniform, stride_bytes,
+    ActiveFrame, ConvertTargets, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses,
+    SemiPlanarKey, SemiPlanarTextures, SourceKey, SourceViews, TargetKey, TargetTextures,
+    create_2d, stride_bytes,
 };
 use crate::tonemap::{self, Curve};
 use crate::uniforms::{
-    self, COMPRESSES_OFFSET, CONVERT_SIZE, CONVERT_TILE, OUTPUT_SIZE, OutputEncoding, SCALE_SIZE,
-    STATS_OFFSET, TONEMAP_OFFSET, sample_scale_for_semi_planar,
+    self, AMBIENT_SUM_SIZE, COMPRESSES_OFFSET, CONVERT_SIZE, CONVERT_TILE, OUTPUT_SIZE,
+    OutputEncoding, SCALE_SIZE, STATS_OFFSET, TONEMAP_OFFSET, sample_scale_for_semi_planar,
 };
 
 /// Size of each chunk of the staging belt that writes the uniforms of a draw (step 5 design, section 7.7).
 const BELT_CHUNK_BYTES: u64 = 4096;
+
+/// Width and height of an ambient sum workgroup, in cells; it divides both sides of [`AMBIENT_SIZE`].
+const AMBIENT_GROUP: u32 = 8;
+
+/// Workgroups of the ambient sum pass across and down: one invocation per cell.
+const AMBIENT_GROUPS: (u32, u32) = (6, 3);
+const _: () = assert!(AMBIENT_GROUPS.0 * AMBIENT_GROUP == AMBIENT_SIZE.0);
+const _: () = assert!(AMBIENT_GROUPS.1 * AMBIENT_GROUP == AMBIENT_SIZE.1);
 
 /// How the picture is scaled from its source size to the letterbox rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +140,15 @@ impl Tone {
 /// ambient sum and the glass passes. A pass that does not run still writes its pair.
 pub const TIMESTAMP_COUNT: u32 = 10;
 
+/// What a convert pass gathers besides the converted picture.
+#[derive(Clone, Copy)]
+pub(crate) struct ConvertWork {
+    /// Count the PQ histogram into a readback slot, when one is free.
+    pub(crate) count: bool,
+    /// Remake the ambient copy: sum it in the convert pass or read the converted picture, then run the sum pass.
+    pub(crate) ambient: bool,
+}
+
 /// Which convert pipeline a draw runs.
 #[derive(Clone, Copy)]
 pub(crate) enum ConvertPipeline {
@@ -157,6 +176,14 @@ pub struct Renderer {
     output_pipeline: wgpu::RenderPipeline,
     output_layout: wgpu::BindGroupLayout,
     output_uniforms: wgpu::Buffer,
+    ambient_sum_pipeline: wgpu::ComputePipeline,
+    ambient_sum_layout: wgpu::BindGroupLayout,
+    /// The 48 × 24 `Rgba16Float` ambient copy, made once with the renderer.
+    #[cfg(test)]
+    ambient: wgpu::Texture,
+    ambient_view: wgpu::TextureView,
+    /// Whether the ambient copy may not show the picture: a frame was uploaded or the glow was off since it was made.
+    ambient_stale: bool,
     belt: wgpu::util::StagingBelt,
     stats: Stats,
     active: Option<ActiveSource>,
@@ -175,12 +202,7 @@ impl Renderer {
     /// Builds the rendering pipelines and layouts once for `device`.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
-        let convert_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("koma convert uniforms"),
-            size: CONVERT_SIZE as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let convert_uniforms = uniform_buffer(device, "koma convert uniforms", CONVERT_SIZE);
         let compute = wgpu::ShaderStages::COMPUTE;
         let unfilterable = wgpu::TextureSampleType::Float { filterable: false };
         let convert_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -199,6 +221,9 @@ impl Renderer {
             [&convert_layout, &convert_target_layout],
             include_str!("shaders/convert.wgsl"),
         );
+        let (ambient_sum_layout, ambient_sum_pipeline) = ambient_sum_pipeline(device);
+        let ambient = ambient_copy(device);
+        let ambient_view = ambient.create_view(&wgpu::TextureViewDescriptor::default());
         let convert_semi_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("koma convert semi layout"),
@@ -221,6 +246,7 @@ impl Renderer {
             entries: &[
                 uniform_entry(0, SCALE_SIZE, fragment),
                 texture_entry(1, unfilterable, fragment),
+                texture_entry(2, unfilterable, fragment),
             ],
         });
         let scale_pipeline = fullscreen_pipeline(
@@ -231,8 +257,7 @@ impl Renderer {
             wgpu::TextureFormat::Rgba16Float,
         );
 
-        let output_bytes = uniforms::output_uniforms(OutputEncoding::Srgb8);
-        let output_uniforms = mapped_uniform(device, "koma output uniforms", &output_bytes);
+        let output_uniforms = uniform_buffer(device, "koma output uniforms", OUTPUT_SIZE);
         let output_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("koma output layout"),
             entries: &[
@@ -260,6 +285,12 @@ impl Renderer {
             output_pipeline,
             output_layout,
             output_uniforms,
+            ambient_sum_pipeline,
+            ambient_sum_layout,
+            #[cfg(test)]
+            ambient,
+            ambient_view,
+            ambient_stale: true,
             belt: wgpu::util::StagingBelt::new(device.clone(), BELT_CHUNK_BYTES),
             stats: Stats::new(device),
             active: None,
@@ -293,6 +324,8 @@ impl Renderer {
             height: frame.height,
             format: frame.format,
         };
+        self.ensure_converted(device, (frame.width, frame.height));
+        self.ambient_stale = true;
         let textures = PlanarTextures::ensure(
             &mut self.planar,
             device,
@@ -300,13 +333,6 @@ impl Renderer {
             &self.convert_uniforms,
             key,
             info,
-        );
-        let _ = ConvertedTexture::ensure(
-            &mut self.converted,
-            device,
-            (frame.width, frame.height),
-            &self.convert_target_layout,
-            self.stats.histogram(),
         );
         for (index, plane) in frame.planes.iter().enumerate() {
             let (width, height) = textures.plane_sizes[index];
@@ -362,19 +388,14 @@ impl Renderer {
             coded_height: frame.coded_height,
             format: frame.format,
         };
+        self.ensure_converted(device, (frame.crop.width, frame.crop.height));
+        self.ambient_stale = true;
         let textures = SemiPlanarTextures::ensure(
             &mut self.semi_planar,
             device,
             &self.convert_semi_layout,
             &self.convert_uniforms,
             key,
-        );
-        let _ = ConvertedTexture::ensure(
-            &mut self.converted,
-            device,
-            (frame.crop.width, frame.crop.height),
-            &self.convert_target_layout,
-            self.stats.histogram(),
         );
         let y_bpr = (textures.y_size.1 > 1).then(|| stride_bytes(frame.y_plane.stride));
         queue.write_texture(
@@ -440,6 +461,8 @@ impl Renderer {
             height: meta.height,
             format: meta.format,
         };
+        self.ensure_converted(device, (meta.width, meta.height));
+        self.ambient_stale = true;
         let textures = PlanarTextures::ensure(
             &mut self.planar,
             device,
@@ -447,13 +470,6 @@ impl Renderer {
             &self.convert_uniforms,
             key,
             meta.info,
-        );
-        let _ = ConvertedTexture::ensure(
-            &mut self.converted,
-            device,
-            (meta.width, meta.height),
-            &self.convert_target_layout,
-            self.stats.histogram(),
         );
         for index in 0..3 {
             let (width, height) = meta.plane_sizes[index];
@@ -595,13 +611,7 @@ impl Renderer {
         }
         let crop = frame.surface.crop();
         device_select::validate_gpu_draw_inputs(target.format(), frame.surface.coded_size(), crop)?;
-        let _ = ConvertedTexture::ensure(
-            &mut self.converted,
-            device,
-            (crop.width, crop.height),
-            &self.convert_target_layout,
-            self.stats.histogram(),
-        );
+        self.ensure_converted(device, (crop.width, crop.height));
         let (bytes, tone) = pack_semi_planar_convert_uniforms(
             frame.surface.format(),
             crop,
@@ -609,14 +619,19 @@ impl Renderer {
             &frame.hdr,
         );
         self.stats.stream(tone, (crop.width, crop.height));
-        let count = self
-            .stats
-            .begin_draw(device, tone, output.frame, output.dynamic_peak);
+        let work = ConvertWork {
+            count: self
+                .stats
+                .begin_draw(device, tone, output.frame, output.dynamic_peak),
+            ambient: self.ambient_work(&output),
+        };
         let curve = self.draw_curve(tone, output.dynamic_peak);
         let bytes = uniforms::with_tone(bytes, curve.as_ref());
+        // An error means nothing was submitted, so the ambient copy was not remade either.
         interop::draw_gpu_surface(
-            self, device, queue, frame, target, output, &bytes, count, timestamps,
+            self, device, queue, frame, target, output, &bytes, work, timestamps,
         )
+        .inspect_err(|_| self.ambient_stale = true)
     }
 
     fn draw_inner(
@@ -639,9 +654,12 @@ impl Renderer {
             return Ok(false);
         };
         let (ActiveSource::Planar(_, tone) | ActiveSource::SemiPlanar(_, tone)) = active;
-        let count = self
-            .stats
-            .begin_draw(device, tone, output.frame, output.dynamic_peak);
+        let work = ConvertWork {
+            count: self
+                .stats
+                .begin_draw(device, tone, output.frame, output.dynamic_peak),
+            ambient: self.ambient_work(&output),
+        };
         let curve = self.draw_curve(tone, output.dynamic_peak);
         let tonemap = uniforms::tonemap_block(curve.as_ref());
         self.stage_convert(encoder, TONEMAP_OFFSET, &tonemap);
@@ -676,7 +694,7 @@ impl Renderer {
             }
         };
         let converted_generation =
-            self.run_convert(encoder, pipeline, &bind_group, count, timestamps);
+            self.run_convert(encoder, pipeline, &bind_group, work, timestamps);
         self.scale_and_output(
             device,
             encoder,
@@ -702,11 +720,14 @@ impl Renderer {
     ) {
         #[allow(clippy::expect_used)]
         // invariant: caller ensured self.converted before scale_and_output
-        let converted_view = &self
-            .converted
-            .as_ref()
-            .expect("invariant: converted texture exists")
-            .view;
+        let views = SourceViews {
+            converted: &self
+                .converted
+                .as_ref()
+                .expect("invariant: converted texture exists")
+                .view,
+            ambient: &self.ambient_view,
+        };
         let target_key = TargetKey {
             src_size: (frame.width, frame.height),
             sample_aspect: frame.sample_aspect,
@@ -720,70 +741,30 @@ impl Renderer {
             &self.scale_layout,
             &self.output_layout,
             &self.output_uniforms,
-            converted_view,
+            views,
             target_key,
         );
-        match &target_tex.passes {
-            ScalePasses::Bilinear {
-                bind_group,
-                uniforms,
-            } => {
-                stage(
-                    &mut self.belt,
-                    encoder,
-                    &uniforms.buffer,
-                    0,
-                    &uniforms.bytes,
-                );
-                run_fullscreen_pass(
-                    encoder,
-                    "koma scale bilinear",
-                    &target_tex.scaled_view,
-                    &self.scale_pipeline,
-                    bind_group,
-                    pass_timestamps(timestamps, Some(2), Some(3)),
-                );
-            }
-            ScalePasses::Bicubic {
-                intermediate_view,
-                horiz_bind_group,
-                horiz_uniforms,
-                vert_bind_group,
-                vert_uniforms,
-            } => {
-                stage(
-                    &mut self.belt,
-                    encoder,
-                    &horiz_uniforms.buffer,
-                    0,
-                    &horiz_uniforms.bytes,
-                );
-                stage(
-                    &mut self.belt,
-                    encoder,
-                    &vert_uniforms.buffer,
-                    0,
-                    &vert_uniforms.bytes,
-                );
-                run_fullscreen_pass(
-                    encoder,
-                    "koma scale bicubic horiz",
-                    intermediate_view,
-                    &self.scale_pipeline,
-                    horiz_bind_group,
-                    pass_timestamps(timestamps, Some(2), None),
-                );
-                run_fullscreen_pass(
-                    encoder,
-                    "koma scale bicubic vert",
-                    &target_tex.scaled_view,
-                    &self.scale_pipeline,
-                    vert_bind_group,
-                    pass_timestamps(timestamps, None, Some(3)),
-                );
-            }
-        }
+        let glow = uniforms::glow_block(
+            ambient::level(output.ambient),
+            (target.width(), target.height()),
+        );
+        record_scale(
+            &mut self.belt,
+            encoder,
+            &self.scale_pipeline,
+            target_tex,
+            glow,
+            timestamps,
+        );
 
+        let Encoding::Srgb8 = output.encoding;
+        stage(
+            &mut self.belt,
+            encoder,
+            &self.output_uniforms,
+            0,
+            &uniforms::output_uniforms(OutputEncoding::Srgb8),
+        );
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
         run_fullscreen_pass(
             encoder,
@@ -793,27 +774,31 @@ impl Renderer {
             &target_tex.output_bind_group,
             pass_timestamps(timestamps, Some(4), Some(5)),
         );
-        // The ambient sum and glass passes do not exist yet; their timestamp pairs are still written.
-        for (label, begin) in [
-            ("koma ambient sum (skipped)", 6),
-            ("koma glass (skipped)", 8),
-        ] {
-            skipped_pass(encoder, label, compute_timestamps(timestamps, begin));
-        }
+        // The glass passes do not exist yet; their timestamp pair is still written.
+        skipped_pass(
+            encoder,
+            "koma glass (skipped)",
+            compute_timestamps(timestamps, 8),
+        );
         self.belt.finish_and_recall_on_submit(encoder);
     }
 
     /// Records the convert pass from `bind_group`'s planes into the converted texture, counting the PQ histogram
-    /// into a readback slot when `count` is set and a slot is free; returns the converted texture's generation.
+    /// into a readback slot when `work.count` is set and a slot is free, then remakes the ambient copy when
+    /// `work.ambient` is set; returns the converted texture's generation.
     pub(crate) fn run_convert(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         pipeline: ConvertPipeline,
         bind_group: &wgpu::BindGroup,
-        count: bool,
+        work: ConvertWork,
         timestamps: Option<&wgpu::QuerySet>,
     ) -> u64 {
-        let slot = if count { self.stats.acquire() } else { None };
+        let slot = if work.count {
+            self.stats.acquire()
+        } else {
+            None
+        };
         #[allow(clippy::expect_used)]
         // invariant: every upload and draw_gpu ensures self.converted first
         let converted = self
@@ -826,7 +811,11 @@ impl Renderer {
             encoder,
             &self.convert_uniforms,
             STATS_OFFSET,
-            &uniforms::stats_block(slot.is_some(), width),
+            &uniforms::stats_block(
+                slot.is_some(),
+                work.ambient && ambient::sums_in_convert(converted.size),
+                width,
+            ),
         );
         if slot.is_some() {
             encoder.clear_buffer(self.stats.histogram(), 0, None);
@@ -849,6 +838,21 @@ impl Renderer {
                 1,
             );
         }
+        if work.ambient {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("koma ambient sum"),
+                timestamp_writes: compute_timestamps(timestamps, 6),
+            });
+            pass.set_pipeline(&self.ambient_sum_pipeline);
+            pass.set_bind_group(0, &converted.sum_bind_group, &[]);
+            pass.dispatch_workgroups(AMBIENT_GROUPS.0, AMBIENT_GROUPS.1, 1);
+        } else {
+            skipped_pass(
+                encoder,
+                "koma ambient sum (skipped)",
+                compute_timestamps(timestamps, 6),
+            );
+        }
         if let Some(slot) = slot {
             self.stats.read_back(encoder, slot);
         }
@@ -860,6 +864,26 @@ impl Renderer {
     #[must_use]
     pub fn wants_redraw(&self) -> bool {
         self.stats.wants_redraw()
+    }
+
+    /// Whether this draw remakes the ambient copy (step 5 design, section 7.5): the glow is on and the copy is out of
+    /// date or the frame is new. While the glow is off the copy counts as out of date, so switching it on remakes it.
+    fn ambient_work(&mut self, output: &Output<'_>) -> bool {
+        let on = ambient::glow_on(ambient::level(output.ambient));
+        let remake = ambient::copy_needed(on, self.ambient_stale, output.frame.new);
+        self.ambient_stale = !on;
+        remake
+    }
+
+    /// Makes sure the converted texture, its partial sums and bind groups exist for `size`.
+    fn ensure_converted(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+        let targets = ConvertTargets {
+            target_layout: &self.convert_target_layout,
+            sum_layout: &self.ambient_sum_layout,
+            histogram: self.stats.histogram(),
+            ambient_view: &self.ambient_view,
+        };
+        let _ = ConvertedTexture::ensure(&mut self.converted, device, size, &targets);
     }
 
     /// The tone curve of a draw: PQ follows the tracked scene peak when `dynamic_peak` is on (step 5 design,
@@ -912,6 +936,20 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn awaited_for_test(&self) -> usize {
         self.stats.awaited_for_test()
+    }
+
+    /// The 48 × 24 ambient copy.
+    #[cfg(test)]
+    pub(crate) fn ambient_copy_for_test(&self) -> &wgpu::Texture {
+        &self.ambient
+    }
+
+    /// The ambient partial sums of the converted texture, as the last convert pass that summed left them.
+    #[cfg(test)]
+    pub(crate) fn partial_sums_for_test(&self) -> Vec<u32> {
+        let (device, queue) = crate::testing::device();
+        let converted = self.converted.as_ref().expect("converted texture exists");
+        crate::testing::read_words(device, queue, &converted.partials)
     }
 
     #[cfg(test)]
@@ -995,6 +1033,102 @@ fn stage(
         .expect("invariant: staged uniform bytes are not empty");
     belt.write_buffer(encoder, buffer, offset as u64, size)
         .copy_from_slice(bytes);
+}
+
+/// Writes each scale pass's uniforms, with the draw's `glow` vector where the bars are drawn, and records the passes.
+fn record_scale(
+    belt: &mut wgpu::util::StagingBelt,
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::RenderPipeline,
+    target_tex: &TargetTextures,
+    glow: [u8; 16],
+    timestamps: Option<&wgpu::QuerySet>,
+) {
+    match &target_tex.passes {
+        ScalePasses::Bilinear {
+            bind_group,
+            uniforms,
+        } => {
+            stage(
+                belt,
+                encoder,
+                &uniforms.buffer,
+                0,
+                &uniforms.with_glow(glow),
+            );
+            run_fullscreen_pass(
+                encoder,
+                "koma scale bilinear",
+                &target_tex.scaled_view,
+                pipeline,
+                bind_group,
+                pass_timestamps(timestamps, Some(2), Some(3)),
+            );
+        }
+        ScalePasses::Bicubic {
+            intermediate_view,
+            horiz_bind_group,
+            horiz_uniforms,
+            vert_bind_group,
+            vert_uniforms,
+        } => {
+            // The horizontal pass draws no bars, so its glow vector stays zero.
+            stage(
+                belt,
+                encoder,
+                &horiz_uniforms.buffer,
+                0,
+                &horiz_uniforms.bytes,
+            );
+            stage(
+                belt,
+                encoder,
+                &vert_uniforms.buffer,
+                0,
+                &vert_uniforms.with_glow(glow),
+            );
+            run_fullscreen_pass(
+                encoder,
+                "koma scale bicubic horiz",
+                intermediate_view,
+                pipeline,
+                horiz_bind_group,
+                pass_timestamps(timestamps, Some(2), None),
+            );
+            run_fullscreen_pass(
+                encoder,
+                "koma scale bicubic vert",
+                &target_tex.scaled_view,
+                pipeline,
+                vert_bind_group,
+                pass_timestamps(timestamps, None, Some(3)),
+            );
+        }
+    }
+}
+
+/// A uniform buffer of `size` bytes that every draw writes through the staging belt.
+fn uniform_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size as u64,
+        usage: wgpu::BufferUsages::UNIFORM.union(wgpu::BufferUsages::COPY_DST),
+        mapped_at_creation: false,
+    })
+}
+
+/// The 48 × 24 `Rgba16Float` ambient copy the sum pass writes and the scale pass reads.
+fn ambient_copy(device: &wgpu::Device) -> wgpu::Texture {
+    create_2d(
+        device,
+        "koma ambient copy",
+        AMBIENT_SIZE.0,
+        AMBIENT_SIZE.1,
+        wgpu::TextureFormat::Rgba16Float,
+        wgpu::TextureUsages::STORAGE_BINDING
+            .union(wgpu::TextureUsages::TEXTURE_BINDING)
+            .union(wgpu::TextureUsages::COPY_SRC),
+    )
 }
 
 fn uniform_entry(
@@ -1100,20 +1234,71 @@ fn convert_target_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
+            storage_entry(2, false),
         ],
     })
 }
 
-/// A convert pipeline: group 0 holds the uniforms and the source planes, group 1 the converted texture and histogram.
-fn compute_pipeline(
+/// The ambient sum pass and its only group: its uniforms, the partial sums, the converted picture and the ambient copy
+/// it writes.
+fn ambient_sum_pipeline(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::ComputePipeline) {
+    let compute = wgpu::ShaderStages::COMPUTE;
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("koma ambient sum layout"),
+        entries: &[
+            uniform_entry(0, AMBIENT_SUM_SIZE, compute),
+            storage_entry(1, true),
+            texture_entry(
+                2,
+                wgpu::TextureSampleType::Float { filterable: false },
+                compute,
+            ),
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: compute,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+        ],
+    });
+    let pipeline = compute_pipeline(
+        device,
+        "koma ambient sum",
+        [&layout],
+        include_str!("shaders/ambient_sum.wgsl"),
+    );
+    (layout, pipeline)
+}
+
+/// A compute-stage storage buffer of `vec4<u32>` partial sums at `binding`.
+fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: NonZeroU64::new(16),
+        },
+        count: None,
+    }
+}
+
+/// A compute pipeline: for the convert passes group 0 holds the uniforms and the source planes and group 1 the
+/// converted texture, the histogram and the ambient partial sums; the ambient sum pass has one group.
+fn compute_pipeline<const GROUPS: usize>(
     device: &wgpu::Device,
     label: &str,
-    [source, target]: [&wgpu::BindGroupLayout; 2],
+    layouts: [&wgpu::BindGroupLayout; GROUPS],
     wgsl: &str,
 ) -> wgpu::ComputePipeline {
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
-        bind_group_layouts: &[Some(source), Some(target)],
+        bind_group_layouts: &layouts.map(Some),
         immediate_size: 0,
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2176,12 +2361,17 @@ mod tests {
             queue.write_buffer(&resolve, 0, &sentinel_bytes);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            // The bicubic draw switches the glow on, so the ambient sum pass runs and writes its own pair.
+            let ambient = if scaler == Scaler::Bicubic { 0.5 } else { 0.0 };
             let timed = renderer
                 .draw_timed(
                     device,
                     &mut encoder,
                     &target,
-                    Output::new(scaler, Encoding::Srgb8),
+                    Output {
+                        ambient,
+                        ..Output::new(scaler, Encoding::Srgb8)
+                    },
                     &query_set,
                 )
                 .unwrap();
