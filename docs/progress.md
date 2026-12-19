@@ -19,11 +19,11 @@ Last updated: 2026-12-19
 - CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md), budget and in-place mode in [ADR-0050](adr/0050-mutation-budget-900-s-and-in-place-ci.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 900 s budget, both with cargo-mutants `--in-place` in the throwaway checkout, so a pull request may hold more mutants. Since ADR-0042 the mutants' tests run with cargo-nextest and stop at the first failure, which saves 40 to 46 % on Linux, 14 to 29 % on Windows and less on macOS, which now sets the limit.
 
 ## Next action
-Phase 1 step 5c is designed ([step 5 design §7](superpowers/specs/2026-12-13-koma-render-step5-design.md#7-design-of-5c--dynamic-peak-ambient-light-and-the-glass-backdrop), 2026-12-19): dynamic peak (the convert pass counts a histogram, Rust decides the scene's peak from its readback; owner, 2026-12-19: option 1b), the ambient-light copy and glow, and the blurred glass backdrop over video. The owner chose on 2026-12-19 to keep the roadmap's phases: HDR10+ and Dolby Vision stay in phase 2, EWA-Lanczos and FSR 1 in phase 3. Next is the [5c plan](superpowers/plans/2026-12-19-phase1-step5c-peak-ambient-glass.md), five pull requests (5c-1 to 5c-5), built test-first. Until the Windows and macOS parts of S1 and S4 have run
+Phase 1 step 5c is designed ([step 5 design §7](superpowers/specs/2026-12-13-koma-render-step5-design.md#7-design-of-5c--dynamic-peak-ambient-light-and-the-glass-backdrop), 2026-12-19): dynamic peak (the convert pass counts a histogram, Rust decides the scene's peak from its readback; owner, 2026-12-19: option 1b), the ambient-light copy and glow, and the blurred glass backdrop over video. The owner chose on 2026-12-19 to keep the roadmap's phases: HDR10+ and Dolby Vision stay in phase 2, EWA-Lanczos and FSR 1 in phase 3. The [5c plan](superpowers/plans/2026-12-19-phase1-step5c-peak-ambient-glass.md) is built test-first in five pull requests (5c-1 to 5c-5); 5c-1 (the pure tracker and readback ring) is in flight, then 5c-2 (per-draw uniforms and the compute convert with the histogram). Until the Windows and macOS parts of S1 and S4 have run
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-- Pull request #63 (`docs/step5c-design`): the step 5c design and its [plan](superpowers/plans/2026-12-19-phase1-step5c-peak-ambient-glass.md) (five pull requests, 5c-1 to 5c-5). Implementation starts with 5c-1 once it is merged.
+- Pull request 5c-1 (`feat/step5c-1-peak-readback`, [plan](superpowers/plans/2026-12-19-phase1-step5c-peak-ambient-glass.md) Tasks 1–2): the pure `peak` tracker and the readback ring state machine in `koma-render`. The step 5c design and plan were merged in #63. Next: 5c-2 (Tasks 3–5).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -45,6 +45,11 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 5c, pull request 5c-1 (2026-12-19):
+- Spec §7.4 names two cut thresholds, but gives frames below the lower one (`CUT_LOW`, 0.03) and frames between the two the same behaviour: averaged in, unable to start a cut. `peak` therefore decides with `CUT_HIGH` alone and keeps `CUT_LOW` as a documented constant with no effect. If the owner meant the band to behave differently (for example, not easing the peak there), the tracker needs a small change.
+- `PeakTracker::update` does not guard against `NaN` stats; its only producer, `FrameStats::from_histogram`, cannot give one. The GPU glue of 5c-2 must feed it nothing else.
+- `readback::Ring` indexes its slots directly; an index that `acquire` did not return panics. 5c-2's map callbacks must carry the index `acquire` gave.
+
 Phase 1 step 5b, Task 8 (whole-branch review, 2026-12-19):
 - The Vulkan import cache drops a pool's textures only when the next pool's first frame arrives, so after a film closes it can hold textures whose images FFmpeg has freed. `koma-viewer` drops its renderer before the `Player`; `koma-app` must do the same, or the cache must evict when the pool is freed.
 - `koma-viewer`'s `window.rs` calls `Player::defer_release` after every submitted hardware draw; the rule is wiring in a coverage-excluded file, so no test fails if it goes. `koma-app` should put draw and release behind one tested call.

@@ -12,6 +12,13 @@ pub mod frame;
 #[allow(unsafe_code)] // ADR-0019 / ADR-0049: wgpu-hal device setup and zero-copy surface import
 pub mod interop;
 pub mod layout;
+pub mod peak;
+// Used by the GPU readback ring in Task 4 (PR 5c-2), which removes this expectation.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the GPU readback ring in Task 4, PR 5c-2")
+)]
+mod readback;
 pub mod renderer;
 pub mod staging;
 #[cfg(test)]

@@ -66,6 +66,13 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
 
+- `peak::{HISTOGRAM_BINS, FrameStats, PeakTracker}` — the dynamic tone-map peak for PQ content (step 5c).
+  `FrameStats::from_histogram(&counts)` turns a 1024-bin histogram of PQ signal into the frame's peak (the light below
+  which 99.99 % of the counted pixels lie, at the upper edge of its bin) and its mean signal, or `None` when empty.
+  `PeakTracker` starts from the static peak, jumps at a downward cut, takes an upward cut only when the next frame
+  confirms it (a single flash moves nothing), eases within a scene by media time (rise 0.2 s, fall 1.0 s) and raises
+  `generation()` on every `reset`. The constants are named [Call]s, tuned at the owner's visual check.
+
 ## Invariants
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
   high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
@@ -119,6 +126,11 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   video-decode family next, and `graphics_family` last as a sharing-only entry with `flags` and `video_ops` cleared
   (the entry keeps FFmpeg's frames context sharing images concurrently with wgpu but can never match a submission
   lookup). Vulkan Video is selected only when a separate compute family and a non-wgpu decode family are available.
+- `PeakTracker::peak()` always lies in `SDR_PEAK_NITS ..= 10_000.0` cd/m², and its easing depends only on the media time
+  passed to `update`, never on the number of calls.
+- The crate-private `readback::Ring` (the slot states of the histogram readback ring: free, in flight, ready, taken)
+  allocates nothing, hands ready slots back oldest first, frees failed and abandoned slots, and ignores a late or
+  duplicate outcome. Its GPU part comes with the compute convert (5c-2).
 
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
@@ -131,7 +143,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   on NVIDIA RTX 4060 (well within the 2 ms UI-thread budget).
 
 ## How to test
-- `cargo test -p koma-render`: runs all pure unit tests (`colour`, `transfer`, `tonemap`, `layout`, `frame`, `uniforms`,
+- `cargo test -p koma-render`: runs all pure unit tests (`colour`, `transfer`, `tonemap`, `peak`, `readback`, `layout`, `frame`, `uniforms`,
   `device_select`) and the GPU reference tests (`renderer`, `staging`, `interop`) on the first primary-backend adapter
   (`Backends::PRIMARY`; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - GPU tests compare read-back output against the `f64` CPU reference in `testing.rs`: 75 % EBU colour bars across every matrix,
