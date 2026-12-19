@@ -220,6 +220,10 @@ impl Stats {
     }
 
     /// Whether a counted readback is neither applied nor dropped yet.
+    ///
+    /// This also covers a counting draw refused a slot (a reset while the GPU is behind): a slot is awaited exactly while
+    /// it is not free, so a full ring means every slot is awaited, and the next draw both frees the slots whose
+    /// readbacks landed and claims one for the counting the reset still owes.
     pub(crate) fn wants_redraw(&self) -> bool {
         self.awaited.contains(&true)
     }
@@ -771,6 +775,40 @@ mod tests {
         draw(&mut renderer, output(NEW));
         draw(&mut renderer, output(FrameTiming::REPEAT));
         model.update(stats_of(&later), FRAME_TIME);
+        assert_eq!(renderer.tone_peak_for_test(), model.peak());
+    }
+
+    #[test]
+    fn refused_count_after_reset_still_asks_for_a_draw() {
+        let (device, _) = device();
+        let mut renderer = Renderer::new(device);
+        let frame = grey(700);
+        upload(&mut renderer, &frame);
+        draw(&mut renderer, output(NEW));
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        // The GPU is behind: every slot is in flight when the seek is drawn, so its counting draw gets no slot.
+        let pending: Vec<_> = (0..3)
+            .map(|_| draw_unsubmitted(&mut renderer, NEW))
+            .collect();
+        let seek = FrameTiming {
+            discontinuity: true,
+            elapsed: Duration::ZERO,
+            ..FrameTiming::REPEAT
+        };
+        draw(&mut renderer, output(seek));
+        assert_eq!(renderer.awaited_for_test(), 3);
+        assert!(renderer.wants_redraw());
+        // The stale readbacks land (here: abandoned); until the next draw collects them a redraw is still wanted.
+        drop(pending);
+        assert!(renderer.wants_redraw());
+        // That draw frees the stale slots and claims one for the counting the reset still owes.
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        assert_eq!(renderer.awaited_for_test(), 1);
+        assert!(renderer.wants_redraw());
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        assert!(!renderer.wants_redraw());
+        let mut model = model(&frame);
+        model.update(stats_of(&frame), Duration::ZERO);
         assert_eq!(renderer.tone_peak_for_test(), model.peak());
     }
 }

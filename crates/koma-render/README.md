@@ -73,7 +73,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     convert uniform block is `CONVERT_SIZE` = 224 bytes; its last vector `stats` (bytes 208..224) is
     `[count_histogram, sum_ambient, tiles_x, 0]`.
   - `Renderer::wants_redraw() -> bool` is `true` while a histogram counted by an earlier draw has not been applied or
-    dropped; the caller draws once more when it is set, so a paused picture shows the tracked curve.
+    dropped; the caller draws once more when it is set, so a paused picture shows the tracked curve. A counting draw that
+    finds every slot busy (a reset while the GPU is behind) still leaves it `true`: a slot is awaited exactly while it is
+    not free, and the next draw frees the slots whose readbacks landed and claims one for the counting the reset owes.
   - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] = 10
     pass timestamps (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass; the
     ambient sum and glass passes do not exist yet, and a pass that does not run still writes its pair with an empty
