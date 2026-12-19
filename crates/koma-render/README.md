@@ -207,6 +207,12 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   NaN) the bars are black, the picture is the same as with the glow on, the convert pass sums nothing and the ambient sum
   pass does not run.
 
+- Glass blur kernel (step 5 design, section 7.6; used by the glass passes of pull request 5c-4b): the crate-private
+  `blur::kernel(sigma)` normalises the Gaussian out to `ceil(3 σ)` texels with σ clamped to 0 to 24 (NaN as 0) and
+  folds each one-side pair `(a, a + 1)` into one bilinear fetch at `a + w[a + 1] / (w[a] + w[a + 1])` with the pair's
+  summed weight, so the sampler's linear interpolation gives back both weights (exact to 1e-12 in `f64`). At most
+  `MAX_STORED_TAPS` = 37 entries (the centre and 36 pairs for σ = 24).
+
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
 10-bit 4:2:0 HDR10 PQ into 2560 × 1600 `Rgba8Unorm`, mains power; full table in [performance.md](../../docs/testing/performance.md#gpu-render-passes-and-4k-upload-2026-12-14)):
