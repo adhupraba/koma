@@ -7,6 +7,12 @@
 pub use wgpu;
 
 pub mod ambient;
+// The glass passes of pull request 5c-4b are the only caller; until then only the tests use the kernel.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the glass passes of 5c-4b")
+)]
+mod blur;
 pub mod colour;
 mod device_select;
 pub mod frame;

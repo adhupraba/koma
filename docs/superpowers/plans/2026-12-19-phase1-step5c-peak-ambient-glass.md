@@ -20,6 +20,7 @@
 - Privacy ([ADR-0028](../../adr/0028-diagnostics-without-telemetry.md)): no media names in errors, logs or the repository; the owner's own films are never named.
 - Gates: 100 % line and region coverage, zero missed or unviable mutants, `cargo xtask ci --base origin/main` before every pull request; no new coverage exclusions.
 - Commits follow AGENTS.md §6. Five pull requests, each well under about 70 mutants (macOS budget, [progress](../../progress.md#now)): **5c-1** (Tasks 1–2), **5c-2a** (Task 3) and **5c-2b** (Tasks 4–5; split on 2026-12-19 because Tasks 3 and 4 together gave about 113 mutants), **5c-3** (Task 6), **5c-4** (Task 7), **5c-5** (Tasks 8–9). Each pull request ends with the PR checkpoint below.
+- **Split of 5c-4 (2026-12-20):** Windows, not macOS, sets the mutation budget for `koma-render` (its GPU tests run on a software adapter): 5c-3's 78 mutants gave Windows shards of 800 s and 1143 s. Task 7 (100 mutants) is therefore built in two pull requests: **5c-4a** holds the pure blur kernel `blur.rs` (about 59 mutants) and **5c-4b** the glass passes, checks and wiring (about 41).
 
 ## Review Focus
 1. **A switch while paused:** pressing `A`, `D` or `G` on a paused picture must change the picture on the next draw, without a new frame (the viewer redraws on a settings change; per-draw uniforms). Tests: Task 3 (same frame drawn twice with different `ambient` and `dynamic_peak` gives different bytes) and Task 8 (`needs_draw` true on a settings change).
