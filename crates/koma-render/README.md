@@ -53,9 +53,10 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     `FrameTiming::REPEAT`. `FrameTiming { new, discontinuity, elapsed }` says what a draw shows, filled from
     `koma_player::Picture`. `Glass { target, sigma_px }` is not rendered yet: a draw with `glass: Some` returns
     `RenderError::GlassTarget` before recording anything. With `dynamic_peak`, PQ frames use the renderer's
-    `PeakTracker` peak (created at the stream's static peak; until the GPU statistics arrive it stays there); HLG and SDR
-    keep their static curves.
-  - `Renderer::new(device)` builds the planar convert, semi-planar convert, scale, and output pipelines once per device.
+    `PeakTracker` peak, fed by the histogram the convert pass counts (until the first read-back histogram after a reset
+    arrives it stays at the stream's static peak); HLG and SDR count nothing and keep their static curves.
+  - `Renderer::new(device)` builds the planar and semi-planar convert compute pipelines, the scale and output pipelines,
+    the 4 KiB histogram and its ring of three mappable readback buffers once per device.
   - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
     `draw` clears to opaque black.
   - `Renderer::upload_semi_planar(device, queue, frame)` validates and uploads a semi-planar `NV12`/`P010` frame with
@@ -63,11 +64,23 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Renderer::upload_staged(device, queue, encoder, slot)` records buffer-to-texture copies from a pre-staged [`Slot`] and
     re-maps it back to its [`Staging`] ring once the caller submits `encoder` and the GPU finishes.
   - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
-    Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The uniforms that
-    change per draw (the convert pass tone vector and `flags.w`, and the scale uniforms) are written through a
-    `wgpu::util::StagingBelt` (4 KiB chunks) on the draw's encoder, so a paused picture redraws with new settings.
-  - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] pass
-    timestamps (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared to black).
+    Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The convert pass is a
+    compute shader (16 × 16 invocations convert a 64 × 64 tile) that writes the `Rgba16Float` intermediate as a storage
+    texture and, for PQ with dynamic peak on, counts `clamp(max(R', G', B'), 0, 1)` into a 1024-bin histogram. It counts on
+    a new frame (`output.frame.new`) and on the first draw after a tracker reset. The uniforms that change per draw (the
+    convert pass tone vector, `flags.w` and `stats`, and the scale uniforms) are written through a
+    `wgpu::util::StagingBelt` (4 KiB chunks) on the draw's encoder, so a paused picture redraws with new settings. The
+    convert uniform block is `CONVERT_SIZE` = 224 bytes; its last vector `stats` (bytes 208..224) is
+    `[count_histogram, sum_ambient, tiles_x, 0]`.
+  - `Renderer::wants_redraw() -> bool` is `true` while a histogram counted by an earlier draw has not been applied or
+    dropped; the caller draws once more when it is set, so a paused picture shows the tracked curve. A counting draw that
+    finds every slot busy (a reset while the GPU is behind) still leaves it `true`: a slot is awaited exactly while it is
+    not free, and the next draw frees the slots whose readbacks landed and claims one for the counting the reset owes.
+  - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] = 10
+    pass timestamps (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass; the
+    ambient sum and glass passes do not exist yet, and a pass that does not run still writes its pair with an empty
+    compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
+    to black).
   - `Renderer::draw_gpu(device, queue, frame, target, output) -> Result<wgpu::SubmissionIndex, RenderError>` and
     `Renderer::draw_gpu_timed(..., query_set)` import (cached by `(pool_id, handle)` with stale-pool eviction),
     synchronise (timeline semaphores + layout barriers for Vulkan Video; `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire/release
@@ -129,6 +142,13 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `TextureMemory::External` alone only skips `vkFreeMemory` (`wgpu-hal-30.0.2/src/vulkan/device.rs:290-295, 1232-1235`,
   checked 2026-12-16). Vulkan Video import therefore passes both `Some(Box::new(|| {}))` and `TextureMemory::External` so
   FFmpeg's frame pool retains ownership of every `VkImage`.
+- **[Verify]** naga 30.0.2 decorates every array type with `ArrayStride`, also a `var<workgroup>` array
+  (`naga-30.0.2/src/back/spv/writer.rs:2224-2226`, checked 2026-12-19), so `VK_LAYER_KHRONOS_validation` reports
+  `VUID-StandaloneSpirv-None-10684` for both convert shaders (their workgroup histogram). No WGSL form avoids it: nested
+  arrays and structs get explicit layout decorations too. Both drivers (RADV, NVIDIA) run the shaders and the counts match
+  the reference exactly. The message should go when naga stops decorating workgroup arrays
+  ([gfx-rs/wgpu#7696](https://github.com/gfx-rs/wgpu/issues/7696), open on 2026-12-19); re-check on every wgpu or naga
+  upgrade (V-90 in the [verify register](../../docs/verify-register.md)).
 - FFmpeg 9.1's Vulkan hwcontext picks its compute/transfer queue from the **first** entry of
   `AVVulkanDeviceContext.qf` with the matching flag and its decode queue from the first matching video-decode entry
   (`libavutil/vulkan.c:320-330`, `libavutil/hwcontext_vulkan.c:2150-2151`, checked 2026-12-16), while
@@ -143,7 +163,21 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   passed to `update`, never on the number of calls.
 - The crate-private `readback::Ring` (the slot states of the histogram readback ring: free, in flight, ready, taken)
   allocates nothing, hands ready slots back oldest first, frees failed and abandoned slots, and ignores a late or
-  duplicate outcome. Its GPU part comes with the compute convert (5c-2).
+  duplicate outcome.
+- The histogram readback (crate-private `stats`) never waits and allocates nothing in Koma's code: a counted draw clears
+  the histogram, dispatches the convert pass, copies the 4 KiB into a free ring slot and requests the mapping with
+  `CommandEncoder::map_buffer_on_submit` (`wgpu-30.0.2/src/api/command_buffer_actions.rs:103`, checked 2026-12-19; wgpu
+  boxes the callback). The callback stores the slot's outcome in an `AtomicU8` (`Pending` 0, `Mapped` 1, `Failed` 2,
+  `Abandoned` 3) through a guard that stores `Abandoned` when the callback is dropped unrun, so an encoder dropped without
+  submitting frees its slot. Each draw starts with `Device::poll(PollType::Poll)`, moves the outcomes into the ring, and
+  applies every mapped histogram oldest first. When all three slots are busy the frame is not counted, and its media time
+  is added to the next counted frame's `elapsed`.
+- The tracker resets to the stream's static peak, raising its generation so histograms still in flight are dropped, when
+  the transfer, static peak or frame size differs from the last uploaded frame's, on `output.frame.discontinuity`, and
+  when `dynamic_peak` is switched on.
+- The Linux import's acquire barriers and the DMA-BUF release barrier use `vk::PipelineStageFlags::COMPUTE_SHADER`, and
+  every convert bind group entry is visible to `ShaderStages::COMPUTE`, because the convert pass reads the decoded
+  images from a compute shader.
 
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
@@ -158,14 +192,20 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
 ## How to test
 - `cargo test -p koma-render`: runs all pure unit tests (`colour`, `transfer`, `tonemap`, `peak`, `readback`, `layout`, `frame`, `uniforms`,
   `device_select`) and the GPU reference tests (`renderer`, `staging`, `interop`) on the first primary-backend adapter
-  (`Backends::PRIMARY`; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
+  and `stats` (`Backends::PRIMARY`; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - GPU tests compare read-back output against the `f64` CPU reference in `testing.rs`: 75 % EBU colour bars across every matrix,
   range, bit depth and subsampling; semi-planar `NV12` and `P010` bars, HDR10 PQ / HLG ramps, siting impulses,
   `1920 × 1080`-in-`1920 × 1088` toxic magenta padding, and offset crops; chroma siting impulses; odd 1919 × 1079 and 1 × 1
   frames; mid-stream resizes and pool reuse; `PixelFormat::Other` and `PlaneMismatch` black clears; 64-step transfer ramps
   (`Bt1886`, `Srgb`, `Linear`, `Pq` at 100/1000/4000 cd/m², `Hlg`); BT.2020 soft-clipped primaries and DCI-P3 white; zone-plate
   scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom); 1920 × 1080 into 2560 × 1600 letterboxing and anamorphic SAR; 10-bit
-  anti-banding ramps; pass timestamps; `open_device()` rendering and `draw_gpu` validation errors; and `Staging` ring capacity,
+  anti-banding ramps; the convert pass histogram (exactly the reference counts for planar and offset-crop `P010` frames,
+  with every test signal at least a quarter bin from a bin edge), the tracker fed through the readback ring (cuts,
+  flashes, discontinuities, stream changes, a paused frame, a full ring and dropped encoders); pass timestamps;
+  `open_device()` rendering and `draw_gpu` validation errors; and `Staging` ring capacity,
   drop reclaim, and byte-for-byte parity with direct uploads.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
-  per-pass GPU timings.
+  per-pass GPU timings (all ten timestamps, plus convert + scale) for a PQ frame with the histogram counted, the same frame
+  with nothing counted, and an SDR frame. `... --example measure <case> [bicubic|bilinear]`, with `<case>` one of
+  `pq-counting`, `pq` or `sdr`, runs one case alone, so that every case starts from the same GPU clock state; compare
+  cases this way ([performance](../../docs/testing/performance.md)).

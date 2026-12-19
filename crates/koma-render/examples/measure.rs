@@ -1,5 +1,8 @@
 //! Measures 4K 10-bit 4:2:0 upload wall time and per-pass GPU timestamps over 600 frames (step 5a, Task 12).
 //!
+//! The direct-upload runs draw a PQ frame with the histogram counted on every frame, the same frame with nothing
+//! counted (dynamic peak off), and an SDR frame, and report every timestamp pair plus convert + scale (step 5c, V-89).
+//!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
 
@@ -11,14 +14,14 @@ use std::future::Future;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use koma_core::{
     ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
     ContentLight, HdrMetadata, PixelFormat,
 };
 use koma_render::frame::{Plane, SourceFrame};
-use koma_render::{Encoding, Output, Renderer, Scaler, Staging, TIMESTAMP_COUNT};
+use koma_render::{Encoding, FrameTiming, Output, Renderer, Scaler, Staging, TIMESTAMP_COUNT};
 
 const SRC_W: u32 = 3840;
 const SRC_H: u32 = 2160;
@@ -26,6 +29,51 @@ const TARGET_W: u32 = 2560;
 const TARGET_H: u32 = 1600;
 const WARMUP: usize = 30;
 const FRAMES: usize = 600;
+/// Timestamp pairs written per draw: convert, scale, output, ambient sum, glass.
+const PASSES: usize = TIMESTAMP_COUNT as usize / 2;
+const PASS_NAMES: [&str; 5] = ["convert", "scale", "output", "ambient sum", "glass"];
+
+/// What a direct-upload run draws.
+#[derive(Clone, Copy, Debug)]
+enum Case {
+    /// The PQ frame, every draw a new frame with dynamic peak on, so the convert pass counts the histogram.
+    PqCounting,
+    /// The PQ frame with dynamic peak off, so nothing is counted.
+    PqNotCounting,
+    /// The same picture tagged BT.709 SDR, which counts nothing.
+    Sdr,
+}
+
+impl Case {
+    const ALL: [Case; 3] = [Case::PqCounting, Case::PqNotCounting, Case::Sdr];
+
+    fn name(self) -> &'static str {
+        match self {
+            Case::PqCounting => "pq-counting",
+            Case::PqNotCounting => "pq",
+            Case::Sdr => "sdr",
+        }
+    }
+
+    fn parse(arg: &str) -> Result<Case, Box<dyn Error>> {
+        Case::ALL
+            .into_iter()
+            .find(|case| case.name() == arg)
+            .ok_or_else(|| format!("unknown case {arg}").into())
+    }
+
+    fn output(self, scaler: Scaler) -> Output<'static> {
+        Output {
+            dynamic_peak: matches!(self, Case::PqCounting),
+            frame: FrameTiming {
+                new: true,
+                discontinuity: false,
+                elapsed: Duration::from_micros(41_708),
+            },
+            ..Output::new(scaler, Encoding::Srgb8)
+        }
+    }
+}
 
 struct ThreadWaker(Thread);
 
@@ -139,7 +187,7 @@ impl Timestamps {
         Ok(timed)
     }
 
-    fn read_passes(&self, device: &wgpu::Device) -> Result<[f64; 3], Box<dyn Error>> {
+    fn read_passes(&self, device: &wgpu::Device) -> Result<[f64; PASSES], Box<dyn Error>> {
         let slice = self.readback.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
@@ -148,7 +196,7 @@ impl Timestamps {
         device.poll(wgpu::PollType::wait_indefinitely())?;
         rx.recv()??;
         let raw = slice.get_mapped_range()?;
-        let s: [u64; 6] = std::array::from_fn(|i| {
+        let s: [u64; TIMESTAMP_COUNT as usize] = std::array::from_fn(|i| {
             let mut bytes = [0_u8; 8];
             bytes.copy_from_slice(&raw[i * 8..i * 8 + 8]);
             u64::from_le_bytes(bytes)
@@ -164,7 +212,7 @@ impl Timestamps {
                 b.saturating_sub(a) as f64 * self.period_ms
             }
         };
-        Ok([ms(s[0], s[1]), ms(s[2], s[3]), ms(s[4], s[5])])
+        Ok(std::array::from_fn(|i| ms(s[2 * i], s[2 * i + 1])))
     }
 }
 
@@ -173,9 +221,9 @@ fn print_summary(label: &str, samples: &mut [f64], show_max: bool) {
     let p99 = percentile(samples, 0.99);
     if show_max {
         let max = percentile(samples, 1.00);
-        println!("  {label:<13} p50 = {p50:.3} ms, p99 = {p99:.3} ms, max = {max:.3} ms");
+        println!("  {label:<17} p50 = {p50:.3} ms, p99 = {p99:.3} ms, max = {max:.3} ms");
     } else {
-        println!("  {label:<13} p50 = {p50:.3} ms, p99 = {p99:.3} ms");
+        println!("  {label:<17} p50 = {p50:.3} ms, p99 = {p99:.3} ms");
     }
 }
 
@@ -186,15 +234,16 @@ fn measure_scaler(
     target: &wgpu::Texture,
     frame: &SourceFrame<'_>,
     scaler: Scaler,
+    case: Case,
 ) -> Result<(), Box<dyn Error>> {
-    let output = Output::new(scaler, Encoding::Srgb8);
+    let output = case.output(scaler);
     let timestamps = Timestamps::new(device, queue, "measure timestamps");
     let mut upload_ms = Vec::with_capacity(FRAMES);
     let mut ui_ms = Vec::with_capacity(FRAMES);
-    let mut convert_ms = Vec::with_capacity(FRAMES);
-    let mut scale_ms = Vec::with_capacity(FRAMES);
-    let mut output_ms = Vec::with_capacity(FRAMES);
+    let mut pass_ms: [Vec<f64>; PASSES] = std::array::from_fn(|_| Vec::with_capacity(FRAMES));
+    let mut convert_scale_ms = Vec::with_capacity(FRAMES);
     let mut gpu_total_ms = Vec::with_capacity(FRAMES);
+    let mut counted = 0_usize;
 
     for step in 0..(WARMUP + FRAMES) {
         let t0 = Instant::now();
@@ -208,6 +257,9 @@ fn measure_scaler(
             renderer.draw(device, &mut encoder, target, output)?;
             false
         };
+        // `wants_redraw()` is true only while a histogram readback is pending, and every earlier readback has landed
+        // (the previous frame was waited for), so here it means "this draw counted".
+        let counting = renderer.wants_redraw();
         queue.submit([encoder.finish()]);
         let ui = t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -220,24 +272,28 @@ fn measure_scaler(
         if step >= WARMUP {
             upload_ms.push(up);
             ui_ms.push(ui);
-            if let Some([c, sc, o]) = passes {
-                convert_ms.push(c);
-                scale_ms.push(sc);
-                output_ms.push(o);
-                gpu_total_ms.push(c + sc + o);
+            counted += usize::from(counting);
+            if let Some(p) = passes {
+                for (samples, ms) in pass_ms.iter_mut().zip(p) {
+                    samples.push(ms);
+                }
+                convert_scale_ms.push(p[0] + p[1]);
+                gpu_total_ms.push(p.iter().sum());
             }
         }
     }
 
+    let name = case.name();
     println!(
-        "\n=== Scaler::{scaler:?} ({FRAMES} frames, {SRC_W}x{SRC_H} Yuv420p10 -> {TARGET_W}x{TARGET_H}) ==="
+        "\n=== {name} Scaler::{scaler:?} ({FRAMES} frames, {SRC_W}x{SRC_H} Yuv420p10 -> {TARGET_W}x{TARGET_H}, {counted} counted) ==="
     );
     print_summary("upload wall:", &mut upload_ms, true);
     print_summary("ui total:", &mut ui_ms, true);
     if timestamps.is_some() {
-        print_summary("gpu convert:", &mut convert_ms, false);
-        print_summary("gpu scale:", &mut scale_ms, false);
-        print_summary("gpu output:", &mut output_ms, false);
+        for (name, samples) in PASS_NAMES.iter().zip(pass_ms.iter_mut()) {
+            print_summary(&format!("gpu {name}:"), samples, false);
+        }
+        print_summary("gpu convert+scale:", &mut convert_scale_ms, false);
         print_summary("gpu sum:", &mut gpu_total_ms, true);
     } else {
         println!("  gpu timestamps: unsupported by adapter");
@@ -286,8 +342,8 @@ fn measure_staged(
         if step >= WARMUP {
             write_ms.push(write_dur);
             ui_ms.push(ui_dur);
-            if let Some([c, sc, o]) = passes {
-                gpu_total_ms.push(c + sc + o);
+            if let Some(p) = passes {
+                gpu_total_ms.push(p.iter().sum());
             }
         }
     }
@@ -332,7 +388,7 @@ fn open_device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
     Ok(pair)
 }
 
-fn make_frame(planes: &[Vec<u8>; 3], strides: [usize; 3]) -> SourceFrame<'_> {
+fn make_frame(planes: &[Vec<u8>; 3], strides: [usize; 3], pq: bool) -> SourceFrame<'_> {
     SourceFrame {
         format: PixelFormat::Yuv420p10,
         width: SRC_W,
@@ -352,15 +408,25 @@ fn make_frame(planes: &[Vec<u8>; 3], strides: [usize; 3]) -> SourceFrame<'_> {
             },
         ],
         sample_aspect: (1, 1),
-        colour: ColourDescription {
-            matrix: ColourMatrix::Bt2020Ncl,
-            range: ColourRange::Limited,
-            primaries: ColourPrimaries::Bt2020,
-            transfer: ColourTransfer::Pq,
-            chroma: ChromaLocation::TopLeft,
+        colour: if pq {
+            ColourDescription {
+                matrix: ColourMatrix::Bt2020Ncl,
+                range: ColourRange::Limited,
+                primaries: ColourPrimaries::Bt2020,
+                transfer: ColourTransfer::Pq,
+                chroma: ChromaLocation::TopLeft,
+            }
+        } else {
+            ColourDescription {
+                matrix: ColourMatrix::Bt709,
+                range: ColourRange::Limited,
+                primaries: ColourPrimaries::Bt709,
+                transfer: ColourTransfer::Bt709,
+                chroma: ChromaLocation::Left,
+            }
         },
         hdr: HdrMetadata {
-            content_light: Some(ContentLight {
+            content_light: pq.then_some(ContentLight {
                 max_cll: 1000,
                 max_fall: 400,
             }),
@@ -372,7 +438,8 @@ fn make_frame(planes: &[Vec<u8>; 3], strides: [usize; 3]) -> SourceFrame<'_> {
 fn main() -> Result<(), Box<dyn Error>> {
     let (device, queue) = open_device()?;
     let (planes, strides) = make_4k_hdr10_planes();
-    let frame = make_frame(&planes, strides);
+    let frame = make_frame(&planes, strides, true);
+    let sdr_frame = make_frame(&planes, strides, false);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("measure target"),
         size: wgpu::Extent3d {
@@ -388,9 +455,40 @@ fn main() -> Result<(), Box<dyn Error>> {
         view_formats: &[],
     });
 
+    // `measure <case> [bicubic|bilinear]` runs one direct-upload case alone, so that every case starts from the same GPU
+    // clock and temperature state; with no arguments all cases and the staged runs follow one another.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cases = match args.first() {
+        Some(arg) => vec![Case::parse(arg)?],
+        None => Case::ALL.to_vec(),
+    };
+    let scalers = match args.get(1).map(String::as_str) {
+        None => vec![Scaler::Bicubic, Scaler::Bilinear],
+        Some("bicubic") => vec![Scaler::Bicubic],
+        Some("bilinear") => vec![Scaler::Bilinear],
+        Some(other) => return Err(format!("unknown scaler {other}").into()),
+    };
     let mut renderer = Renderer::new(&device);
-    for scaler in [Scaler::Bicubic, Scaler::Bilinear] {
-        measure_scaler(&device, &queue, &mut renderer, &target, &frame, scaler)?;
+    for &scaler in &scalers {
+        for &case in &cases {
+            let source = if matches!(case, Case::Sdr) {
+                &sdr_frame
+            } else {
+                &frame
+            };
+            measure_scaler(
+                &device,
+                &queue,
+                &mut renderer,
+                &target,
+                source,
+                scaler,
+                case,
+            )?;
+        }
+    }
+    if !args.is_empty() {
+        return Ok(());
     }
     for scaler in [Scaler::Bicubic, Scaler::Bilinear] {
         measure_staged(&device, &queue, &mut renderer, &target, &frame, scaler)?;

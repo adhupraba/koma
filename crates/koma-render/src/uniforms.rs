@@ -4,7 +4,7 @@
 //! address space alignment rules: 16-byte aligned `vec4` rows, 3 × 3 matrices packed column-major as three 16-byte
 //! `vec4<f32>` columns (with `0.0` in the fourth lane), and total sizes rounded to a multiple of 16 bytes.
 //!
-//! ## Convert pass layout (`CONVERT_SIZE` = 208 bytes, 13 × 16 bytes)
+//! ## Convert pass layout (`CONVERT_SIZE` = 224 bytes, 14 × 16 bytes)
 //!
 //! | Offset    | Size | WGSL type     | Contents                                                          |
 //! |-----------|------|---------------|-------------------------------------------------------------------|
@@ -17,8 +17,11 @@
 //! | `160..176`| 16   | `vec4<u32>`   | `flags`: `[transfer_id, shift.0, shift.1, compresses]`            |
 //! | `176..192`| 16   | `vec4<f32>`   | `chroma_bounds`: `[min_cx, min_cy, max_cx, max_cy]`               |
 //! | `192..208`| 16   | `vec4<u32>`   | `crop_origin`: `[crop.left, crop.top, 0, 0]`                      |
+//! | `208..224`| 16   | `vec4<u32>`   | `stats`: `[count_histogram, sum_ambient, tiles_x, 0]`             |
 //!
 //! `transfer_id` encodes [`crate::colour::Transfer`]: `Bt1886 = 0`, `Srgb = 1`, `Linear = 2`, `Pq = 3`, `Hlg = 4`.
+//! `stats` is rewritten on every draw: `count_histogram` is `1` when the draw counts the PQ histogram, `sum_ambient` is
+//! `0` until the ambient copy exists, and `tiles_x` is the number of [`CONVERT_TILE`] wide tiles across the picture.
 //!
 //! ## Scale pass layout (`SCALE_SIZE` = 32 bytes, 2 × 16 bytes)
 //!
@@ -41,8 +44,8 @@ use crate::colour::{self, Resolved, Transfer};
 use crate::layout::Rect;
 use crate::tonemap::{Curve, SDR_PEAK_NITS};
 
-/// Byte size of the convert pass uniform buffer (13 × 16 bytes).
-pub(crate) const CONVERT_SIZE: usize = 208;
+/// Byte size of the convert pass uniform buffer (14 × 16 bytes).
+pub(crate) const CONVERT_SIZE: usize = 224;
 
 /// Byte size of the scale pass uniform buffer (2 × 16 bytes).
 pub(crate) const SCALE_SIZE: usize = 32;
@@ -55,6 +58,12 @@ pub(crate) const TONEMAP_OFFSET: usize = 128;
 
 /// Byte offset of the convert pass `flags.w` word (`compresses`), rewritten on every draw.
 pub(crate) const COMPRESSES_OFFSET: usize = 172;
+
+/// Byte offset of the convert pass `stats` vector, rewritten on every draw.
+pub(crate) const STATS_OFFSET: usize = 208;
+
+/// Width and height in pixels of the tile one convert workgroup converts (step 5 design, section 7.4).
+pub(crate) const CONVERT_TILE: u32 = 64;
 
 /// Which resampling mode the scale shader runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +164,7 @@ pub(crate) fn convert_uniforms(
     };
     let compresses = u32::from_le_bytes(compresses_word(curve));
     let bounds = chroma_bounds(crop, chroma_shift);
-    let blocks: [[u8; 16]; 13] = [
+    let blocks: [[u8; 16]; 14] = [
         mat3_col(yuv, 0),
         mat3_col(yuv, 1),
         mat3_col(yuv, 2),
@@ -174,6 +183,7 @@ pub(crate) fn convert_uniforms(
         vec4_u32([transfer_id, chroma_shift.0, chroma_shift.1, compresses]),
         vec4_f32(bounds),
         vec4_u32([crop.left, crop.top, 0, 0]),
+        stats_block(false, crop.width),
     ];
     let mut out = [0_u8; CONVERT_SIZE];
     out.copy_from_slice(blocks.as_flattened());
@@ -198,6 +208,13 @@ pub(crate) fn tonemap_block(curve: Option<&Curve>) -> [u8; 16] {
 #[must_use]
 pub(crate) fn compresses_word(curve: Option<&Curve>) -> [u8; 4] {
     u32::from(curve.is_some_and(Curve::compresses)).to_le_bytes()
+}
+
+/// The convert pass `stats` vector for a picture `width` pixels wide: `[count, 0, tiles_x, 0]`, where `count` is `1`
+/// when the draw counts the PQ histogram.
+#[must_use]
+pub(crate) fn stats_block(count: bool, width: u32) -> [u8; 16] {
+    vec4_u32([u32::from(count), 0, width.div_ceil(CONVERT_TILE), 0])
 }
 
 /// `bytes` (packed by [`convert_uniforms`]) with the tone fields rewritten for `curve`.
@@ -345,6 +362,7 @@ mod tests {
                 ("flags", 160, 16, 16),
                 ("chroma_bounds", 176, 16, 16),
                 ("crop_origin", 192, 16, 16),
+                ("stats", STATS_OFFSET, 16, 16),
             ],
         );
         check_layout(
@@ -693,5 +711,28 @@ mod tests {
             compresses_word(Some(&low))
         );
         assert_eq!(compresses_word(None), [0; 4]);
+    }
+
+    #[test]
+    fn stats_block_counts_and_tiles() {
+        assert_eq!(read_vec4_u32(&stats_block(true, 3840), 0), [1, 0, 60, 0]);
+        assert_eq!(read_vec4_u32(&stats_block(false, 65), 0), [0, 0, 2, 0]);
+        assert_eq!(read_vec4_u32(&stats_block(false, 64), 0), [0, 0, 1, 0]);
+        let description = ColourDescription {
+            matrix: ColourMatrix::Bt709,
+            range: ColourRange::Limited,
+            primaries: ColourPrimaries::Bt709,
+            transfer: ColourTransfer::Bt709,
+            chroma: ChromaLocation::Left,
+        };
+        let resolved = colour::resolve(&description, PixelFormat::Yuv420p, 200, 8);
+        let crop = CropRect {
+            left: 2,
+            top: 0,
+            width: 130,
+            height: 8,
+        };
+        let packed = convert_uniforms(&resolved, 8, (1, 1), None, crop, 1.0);
+        assert_eq!(read_vec4_u32(&packed, STATS_OFFSET), [0, 0, 3, 0]);
     }
 }
