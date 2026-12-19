@@ -58,7 +58,7 @@
   - `pub struct FrameStats { pub peak_nits: f64, pub mean_pq: f64 }` and `impl FrameStats { pub fn from_histogram(counts: &[u32; HISTOGRAM_BINS]) -> Option<FrameStats> }`
   - `pub struct PeakTracker` with `pub fn new(static_peak: f64) -> Self`, `pub fn reset(&mut self, static_peak: f64)`, `pub fn update(&mut self, stats: FrameStats, elapsed: Duration)`, `pub fn peak(&self) -> f64`, `pub fn generation(&self) -> u32`.
 
-- [ ] **Step 1: Write the failing tests** (in `peak.rs`'s test module)
+- [x] **Step 1: Write the failing tests** (in `peak.rs`'s test module)
   - `percentile_ignores_the_brightest_hundredth_of_a_percent`: 1 000 000 counts in bin 300 and 99 in bin 900 → `peak_nits == to_linear(Pq, 301.0 / 1024.0)` (upper edge of bin 300); with 101 in bin 900 → upper edge of bin 900.
   - `mean_is_the_count_weighted_bin_centre`: 3 in bin 0 and 1 in bin 1023 → `mean_pq == (3.0 * 0.5 + 1023.5) / 4.0 / 1024.0`.
   - `empty_histogram_gives_none`.
@@ -72,17 +72,17 @@
   - `between_thresholds_eases_and_cannot_cut`: mean difference 0.05 → peak eases, never jumps.
   - `peak_is_clamped`: stats with `peak_nits` 50 → `SDR_PEAK_NITS`; 50 000 → `10_000.0`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
   Run: `cargo test -p koma-render peak::` — Expected: compile errors (module missing).
 
-- [ ] **Step 3: Implement `peak.rs`**
+- [x] **Step 3: Implement `peak.rs`**
   - `from_histogram`: total = Σ counts (as `u64`); `None` at 0; the percentile bin is the first whose cumulative count ≥ `ceil(total × PEAK_PERCENTILE)`; `peak_nits = to_linear(Pq, (bin + 1) / BINS)`; `mean_pq = Σ count × (bin + 0.5) / BINS / total`.
   - `PeakTracker` state: `peak`, `mean: Option<f64>` (`None` after a reset), `pending_up: bool`, `generation: u32`. In `update`: `mean == None` → jump (peak and mean from the stats). `d = stats.mean_pq - mean`: `d < -CUT_HIGH` → jump; `d > CUT_HIGH` → if `pending_up` jump, else set `pending_up` and change nothing; otherwise clear `pending_up` and ease `peak` toward `stats.peak_nits` with `1 - exp(-elapsed / period)` (`RISE_PERIOD` when rising, `FALL_PERIOD` when falling) and `mean` with `MEAN_PERIOD`. Every result is clamped to `SDR_PEAK_NITS ..= 10_000.0`.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
   Run: `cargo test -p koma-render peak::` — Expected: all pass.
 
-- [ ] **Step 5: Commit** — `feat(render): add the dynamic peak tracker`
+- [x] **Step 5: Commit** — `feat(render): add the dynamic peak tracker`
 
 ### Task 2: Readback ring state machine `readback` (PR 5c-1)
 
@@ -96,7 +96,7 @@
   - `pub(crate) enum Outcome { Pending, Mapped, Failed, Abandoned }` (encoded as `u8` 0–3 in the GPU part's atomics).
   - `pub(crate) struct Ring { .. }` with `fn acquire(&mut self, generation: u32) -> Option<usize>`, `fn observe(&mut self, slot: usize, outcome: Outcome)`, `fn take_ready(&mut self) -> Option<(usize, u32)>` (oldest first; returns the slot and its generation and leaves it `Taken`), `fn release(&mut self, slot: usize)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `acquires_free_slots_then_refuses`: three `acquire` → `Some(0..3)` in some order, the fourth `None`.
   - `takes_ready_slots_oldest_first`: acquire a, b; `observe(b, Mapped)`, `observe(a, Mapped)` → `take_ready()` gives a then b.
   - `pending_is_not_ready`: `observe(a, Pending)` → `take_ready() == None`.
@@ -104,10 +104,10 @@
   - `taken_slot_is_free_after_release`.
   - `generation_travels_with_the_slot`: `acquire(7)` then mapped → `take_ready() == Some((slot, 7))`.
 
-- [ ] **Step 2: Run them to see them fail** — `cargo test -p koma-render readback::`; Expected: compile errors.
-- [ ] **Step 3: Implement `Ring`** with per-slot state `Free | InFlight { seq: u64, generation: u32 } | Ready { seq, generation } | Taken`, and a `u64` sequence counter (no allocation).
-- [ ] **Step 4: Run the tests to see them pass.**
-- [ ] **Step 5: Commit** — `feat(render): add the readback ring state machine`
+- [x] **Step 2: Run them to see them fail** — `cargo test -p koma-render readback::`; Expected: compile errors.
+- [x] **Step 3: Implement `Ring`** with per-slot state `Free | InFlight { seq: u64, generation: u32 } | Ready { seq, generation } | Taken`, and a `u64` sequence counter (no allocation).
+- [x] **Step 4: Run the tests to see them pass.**
+- [x] **Step 5: Commit** — `feat(render): add the readback ring state machine`
 - [ ] **Step 6: PR checkpoint (5c-1).**
 
 ### Task 3: Per-draw uniforms and the new `Output` (PR 5c-2)
