@@ -105,6 +105,31 @@ ff -f lavfi -i testsrc2=size=720x576:rate=10:duration=1 $X264 \
   -vf setparams=color_primaries=bt470bg:colorspace=bt470bg:range=tv sd601.mp4
 ff $V10 $X264 -vf setparams=chroma_location=center chroma-centre.mkv
 
+# --- hdr10-cuts.mkv ------------------------------------------------------
+# Four seconds: 96 frames at 24 fps, 640x360 HEVC Main 10, BT.2020, PQ,
+# mastering 1000 cd/m2, MaxCLL 1000. The pixel values are the PQ code
+# values (setparams only tags the stream). With the SMPTE ST 2084 inverse
+# EOTF (m1=2610/16384, m2=2523/4096*128, c1=3424/4096, c2=2413/4096*32,
+# c3=2392/4096*32) and 10-bit limited luma 64 + 876*PQ:
+#   5 cd/m2 -> PQ 0.247848 -> 281; 100 cd/m2 -> PQ 0.508078 -> 509;
+#   1000 cd/m2 -> PQ 0.751827 -> 723.
+# A centred 320x180 box covers X in [160, 480), Y in [90, 270).
+#   frames  0-11: dark, 5 cd/m2 background, 100 cd/m2 box.
+#   frame  12:    hard cut to bright, 100 cd/m2 background, 1000 cd/m2 box
+#                 (frames 12-23).
+#   frame  24:    hard cut back to dark (frames 24-35).
+#   frame  36:    the box grows 100 -> 1000 cd/m2 over 1 s, frames 36-59,
+#                 code 509 + floor((N-36)*214/23 + 0.5).
+#   frames 60, 72, 84: single-frame 1000 cd/m2 full-frame flashes, 0.5 s
+#                 apart; every other frame of 60-95 is the dark scene.
+# Keyframes start at the cuts and flashes: 0, 12, 24, 36, 60, 72, 84.
+ff -f lavfi -i color=c=black:size=640x360:rate=24:duration=4 \
+  -vf "format=yuv420p10le,geq=lum='if(eq(N,60)+eq(N,72)+eq(N,84),723,if(between(X,160,479)*between(Y,90,269),if(lt(N,12),509,if(lt(N,24),723,if(lt(N,36),509,if(lt(N,60),509+floor((N-36)*214/23+0.5),509)))),if(lt(N,12),281,if(lt(N,24),509,281))))':cb='512':cr='512',setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv" \
+  $X265 \
+  -x265-params 'log-level=error:keyint=24:min-keyint=1:scenecut=0:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,1000' \
+  -force_key_frames 'expr:eq(n,12)+eq(n,24)+eq(n,36)+eq(n,60)+eq(n,72)+eq(n,84)' \
+  hdr10-cuts.mkv
+
 # --- square.dsf (hand-written; no FFmpeg CLI writes DSD) -----------------
 byte() { printf "$(printf '\\%03o' "$1")"; }
 le() { # le N BYTES: N as little-endian over BYTES bytes
