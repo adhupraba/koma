@@ -794,8 +794,12 @@ impl Renderer {
             pass_timestamps(timestamps, Some(4), Some(5)),
         );
         // The ambient sum and glass passes do not exist yet; their timestamp pairs are still written.
-        skipped_pass(encoder, "koma ambient sum (skipped)", timestamps, 6);
-        skipped_pass(encoder, "koma glass (skipped)", timestamps, 8);
+        for (label, begin) in [
+            ("koma ambient sum (skipped)", 6),
+            ("koma glass (skipped)", 8),
+        ] {
+            skipped_pass(encoder, label, compute_timestamps(timestamps, begin));
+        }
         self.belt.finish_and_recall_on_submit(encoder);
     }
 
@@ -1138,19 +1142,19 @@ fn compute_timestamps(
     })
 }
 
-/// Writes the timestamp pair of a pass that does not run with an empty compute pass, when timing.
+/// Writes the timestamp pair of a pass that does not run with an empty compute pass, when timing (`Some` writes).
 fn skipped_pass(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
-    query_set: Option<&wgpu::QuerySet>,
-    begin: u32,
+    timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
 ) {
-    if let Some(timestamp_writes) = compute_timestamps(query_set, begin) {
-        let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some(label),
-            timestamp_writes: Some(timestamp_writes),
-        });
-    }
+    let Some(timestamp_writes) = timestamp_writes else {
+        return;
+    };
+    let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some(label),
+        timestamp_writes: Some(timestamp_writes),
+    });
 }
 
 pub(crate) fn pass_timestamps(
@@ -2082,6 +2086,7 @@ mod tests {
             .expect("Some query_set must wire pass timestamps");
         assert_eq!(wired.beginning_of_pass_write_index, Some(2));
         assert_eq!(wired.end_of_pass_write_index, Some(3));
+        assert_compute_timestamp_wiring(device, &query_set);
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let timed_empty = renderer
@@ -2100,6 +2105,34 @@ mod tests {
         queue.submit([encoder.finish()]);
         let black = read_rgba8(device, queue, &target);
         assert!(black.iter().all(|&p| p == [0, 0, 0, 255]));
+    }
+
+    /// Checks the compute pass timestamp wiring and `skipped_pass` on every adapter, as above for render passes.
+    fn assert_compute_timestamp_wiring(device: &wgpu::Device, occlusion: &wgpu::QuerySet) {
+        assert!(compute_timestamps(None, 6).is_none());
+        let wired = compute_timestamps(Some(occlusion), 6)
+            .expect("Some query_set must wire compute timestamps");
+        assert_eq!(wired.beginning_of_pass_write_index, Some(6));
+        assert_eq!(wired.end_of_pass_write_index, Some(7));
+        // wgpu validates pass timestamp writes in `begin_compute_pass`, before any backend call: an occlusion set (or a
+        // device without TIMESTAMP_QUERY) makes the pass invalid and `finish` reports it, so an error shows that
+        // `skipped_pass` began a pass with the writes, and no error that it recorded none.
+        let pass_error = |writes| {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            skipped_pass(&mut encoder, "test skipped pass", writes);
+            drop(encoder.finish());
+            crate::testing::block_on(scope.pop())
+        };
+        assert!(
+            pass_error(None).is_none(),
+            "an untimed draw records no skipped pass"
+        );
+        assert!(
+            pass_error(compute_timestamps(Some(occlusion), 8)).is_some(),
+            "a timed draw begins the skipped pass with its timestamp writes"
+        );
     }
 
     #[cfg(not(target_os = "macos"))]
