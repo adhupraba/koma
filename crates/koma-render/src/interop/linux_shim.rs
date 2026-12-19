@@ -15,7 +15,7 @@ use std::thread::{self, Thread};
 use crate::device_select::{self, AdapterCandidate, ImportCache};
 use crate::frame::{GpuFrame, RenderError};
 use crate::interop::{HwDecodeCap, SharedGpu};
-use crate::renderer::{Output, Renderer};
+use crate::renderer::{ConvertWork, Output, Renderer};
 use crate::uniforms::CONVERT_SIZE;
 
 struct ThreadWaker(Thread);
@@ -114,7 +114,7 @@ pub(crate) type GpuImportCache = ImportCache<linux::ImportedSurface>;
 #[cfg(not(target_os = "linux"))]
 pub(crate) type GpuImportCache = ImportCache<()>;
 
-#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and counting on
+#[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and convert work on
 pub(crate) fn draw_gpu_surface(
     renderer: &mut Renderer,
     device: &wgpu::Device,
@@ -123,19 +123,19 @@ pub(crate) fn draw_gpu_surface(
     target: &wgpu::Texture,
     output: Output<'_>,
     convert: &[u8; CONVERT_SIZE],
-    count: bool,
+    work: ConvertWork,
     timestamps: Option<&wgpu::QuerySet>,
 ) -> Result<wgpu::SubmissionIndex, RenderError> {
     #[cfg(target_os = "linux")]
     {
         linux::draw_gpu_surface(
-            renderer, device, queue, frame, target, output, convert, count, timestamps,
+            renderer, device, queue, frame, target, output, convert, work, timestamps,
         )
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (
-            renderer, device, queue, frame, target, output, convert, count, timestamps,
+            renderer, device, queue, frame, target, output, convert, work, timestamps,
         );
         Err(RenderError::HardwareImport)
     }
@@ -160,7 +160,7 @@ mod linux {
     };
     use crate::frame::{GpuFrame, RenderError};
     use crate::interop::{HwDecodeCap, SharedGpu};
-    use crate::renderer::{ConvertPipeline, Output, Renderer};
+    use crate::renderer::{ConvertPipeline, ConvertWork, Output, Renderer};
     use crate::textures::{ActiveFrame, semi_planar_bind_group};
     use crate::uniforms::CONVERT_SIZE;
 
@@ -625,7 +625,7 @@ mod linux {
         Ok(encoder.finish())
     }
 
-    #[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and counting on
+    #[allow(clippy::too_many_arguments)] // passes the draw's wgpu handles, convert uniforms and convert work on
     pub(super) fn draw_gpu_surface(
         renderer: &mut Renderer,
         device: &wgpu::Device,
@@ -634,13 +634,13 @@ mod linux {
         target: &wgpu::Texture,
         output: Output<'_>,
         convert: &[u8; CONVERT_SIZE],
-        count: bool,
+        work: ConvertWork,
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
         let passes = GpuPasses {
             output,
             convert,
-            count,
+            work,
             timestamps,
         };
         match &frame.surface {
@@ -658,7 +658,7 @@ mod linux {
     struct GpuPasses<'a> {
         output: Output<'a>,
         convert: &'a [u8; CONVERT_SIZE],
-        count: bool,
+        work: ConvertWork,
         timestamps: Option<&'a wgpu::QuerySet>,
     }
 
@@ -684,7 +684,7 @@ mod linux {
             encoder,
             ConvertPipeline::SemiPlanar,
             &bind_group,
-            passes.count,
+            passes.work,
             passes.timestamps,
         );
         renderer.scale_and_output(

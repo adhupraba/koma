@@ -6,9 +6,10 @@
 use koma_core::PixelFormat;
 use koma_core::hw::SemiPlanarFormat;
 
+use crate::ambient;
 use crate::layout::{self, Rect};
 use crate::renderer::Scaler;
-use crate::uniforms::{self, SCALE_SIZE, ScaleMode};
+use crate::uniforms::{self, GLOW_OFFSET, SCALE_SIZE, ScaleMode};
 
 /// Bit depth, chroma subsampling shifts, and plane texture format for a supported planar YUV format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +71,18 @@ pub(crate) struct ActiveFrame {
     pub(crate) sample_aspect: (u32, u32),
 }
 
+/// What the convert and ambient sum bind groups of a converted texture bind besides the texture itself.
+pub(crate) struct ConvertTargets<'a> {
+    /// Group 1 of the convert pipelines.
+    pub(crate) target_layout: &'a wgpu::BindGroupLayout,
+    /// The ambient sum pass's only group.
+    pub(crate) sum_layout: &'a wgpu::BindGroupLayout,
+    /// The histogram the convert pass counts into.
+    pub(crate) histogram: &'a wgpu::Buffer,
+    /// The 48 × 24 ambient copy the sum pass writes.
+    pub(crate) ambient_view: &'a wgpu::TextureView,
+}
+
 /// Pooled source-sized linear `Rgba16Float` intermediate texture shared across planar, semi-planar, and GPU paths.
 pub(crate) struct ConvertedTexture {
     pub(crate) size: (u32, u32),
@@ -77,19 +90,23 @@ pub(crate) struct ConvertedTexture {
     #[cfg(test)]
     pub(crate) texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
-    /// Group 1 of the convert pipelines: this texture's storage view and the histogram.
+    /// Group 1 of the convert pipelines: this texture's storage view, the histogram and the ambient partial sums.
     pub(crate) bind_group: wgpu::BindGroup,
+    /// The ambient partial sums: one `vec4<u32>` per convert tile and cell it may overlap.
+    #[cfg(test)]
+    pub(crate) partials: wgpu::Buffer,
+    /// The ambient sum pass's group: its uniforms, the partial sums, this texture and the ambient copy.
+    pub(crate) sum_bind_group: wgpu::BindGroup,
 }
 
 impl ConvertedTexture {
-    /// Returns the pooled `Rgba16Float` intermediate for `size`, rebuilding it and its convert target bind group (from
-    /// `layout` and `histogram`) only when `(width, height)` changes.
+    /// Returns the pooled `Rgba16Float` intermediate for `size`, rebuilding it, its partial sums and its bind groups
+    /// (from `targets`) only when `(width, height)` changes.
     pub(crate) fn ensure<'a>(
         slot: &'a mut Option<Self>,
         device: &wgpu::Device,
         size: (u32, u32),
-        layout: &wgpu::BindGroupLayout,
-        histogram: &wgpu::Buffer,
+        targets: &ConvertTargets<'_>,
     ) -> &'a Self {
         if slot.as_ref().is_none_or(|existing| existing.size != size) {
             let generation = slot.as_ref().map_or(1, |existing| existing.generation + 1);
@@ -104,9 +121,19 @@ impl ConvertedTexture {
                     .union(wgpu::TextureUsages::COPY_SRC),
             );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            // Tests also copy the partial sums out.
+            let usage = wgpu::BufferUsages::STORAGE;
+            #[cfg(test)]
+            let usage = usage.union(wgpu::BufferUsages::COPY_SRC);
+            let partials = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("koma ambient partial sums"),
+                size: ambient::partial_sums(size) * 16,
+                usage,
+                mapped_at_creation: false,
+            });
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("koma convert target bind group"),
-                layout,
+                layout: targets.target_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -114,7 +141,38 @@ impl ConvertedTexture {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: histogram.as_entire_binding(),
+                        resource: targets.histogram.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: partials.as_entire_binding(),
+                    },
+                ],
+            });
+            let sum_uniforms = mapped_uniform(
+                device,
+                "koma ambient sum uniforms",
+                &uniforms::ambient_sum_uniforms(size),
+            );
+            let sum_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("koma ambient sum bind group"),
+                layout: targets.sum_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: sum_uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: partials.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(targets.ambient_view),
                     },
                 ],
             });
@@ -125,6 +183,9 @@ impl ConvertedTexture {
                 texture,
                 view,
                 bind_group,
+                #[cfg(test)]
+                partials,
+                sum_bind_group,
             });
         }
         #[allow(clippy::expect_used)] // invariant: populated above when absent or mismatched
@@ -352,6 +413,13 @@ impl ScaleUniforms {
         });
         Self { buffer, bytes }
     }
+
+    /// The bytes a draw writes: the pass's own fields with the draw's `glow` vector.
+    pub(crate) fn with_glow(&self, glow: [u8; 16]) -> [u8; SCALE_SIZE] {
+        let mut bytes = self.bytes;
+        bytes[GLOW_OFFSET..].copy_from_slice(&glow);
+        bytes
+    }
 }
 
 /// Bind groups, uniforms and intermediate view for single-pass bilinear or two-pass separable Catmull-Rom scaling.
@@ -367,6 +435,13 @@ pub(crate) enum ScalePasses {
         vert_bind_group: wgpu::BindGroup,
         vert_uniforms: ScaleUniforms,
     },
+}
+
+/// The textures the scale passes read: the converted picture and the ambient copy.
+#[derive(Clone, Copy)]
+pub(crate) struct SourceViews<'a> {
+    pub(crate) converted: &'a wgpu::TextureView,
+    pub(crate) ambient: &'a wgpu::TextureView,
 }
 
 /// Pooled target-sized linear `Rgba16Float` texture, scale pass resources, and output bind group.
@@ -388,7 +463,7 @@ impl TargetTextures {
         scale_layout: &wgpu::BindGroupLayout,
         output_layout: &wgpu::BindGroupLayout,
         output_uniforms: &wgpu::Buffer,
-        converted_view: &wgpu::TextureView,
+        views: SourceViews<'_>,
         key: TargetKey,
     ) -> &'a Self {
         if slot.as_ref().is_none_or(|existing| existing.key != key) {
@@ -397,7 +472,7 @@ impl TargetTextures {
                 scale_layout,
                 output_layout,
                 output_uniforms,
-                converted_view,
+                views,
                 key,
             ));
         }
@@ -411,33 +486,27 @@ impl TargetTextures {
         scale_layout: &wgpu::BindGroupLayout,
         output_layout: &wgpu::BindGroupLayout,
         output_uniforms: &wgpu::Buffer,
-        converted_view: &wgpu::TextureView,
+        views: SourceViews<'_>,
         key: TargetKey,
     ) -> Self {
         #[allow(clippy::expect_used)]
         // invariant: SourceFrame::check and wgpu::Texture guarantee non-zero sizes
         let rect = layout::letterbox(key.src_size, key.sample_aspect, key.target_size)
             .expect("invariant: non-empty source and target sizes");
-        let scaled = create_2d(
-            device,
-            "koma scaled linear",
-            key.target_size.0,
-            key.target_size.1,
-            wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        let scaled = scaled_texture(device, key.target_size);
         let scaled_view = scaled.create_view(&wgpu::TextureViewDescriptor::default());
 
         let passes = match key.scaler {
             Scaler::Bilinear => {
                 let bytes = uniforms::scale_uniforms(key.src_size, rect, ScaleMode::Bilinear);
                 let uniforms = ScaleUniforms::new(device, "koma scale bilinear uniforms", bytes);
-                let bind_group = texture_uniform_bind_group(
+                let bind_group = scale_bind_group(
                     device,
                     "koma scale bilinear",
                     scale_layout,
                     &uniforms.buffer,
-                    converted_view,
+                    views.converted,
+                    views.ambient,
                 );
                 ScalePasses::Bilinear {
                     bind_group,
@@ -468,12 +537,13 @@ impl TargetTextures {
                 );
                 let horiz_uniforms =
                     ScaleUniforms::new(device, "koma scale horiz uniforms", horiz_bytes);
-                let horiz_bind_group = texture_uniform_bind_group(
+                let horiz_bind_group = scale_bind_group(
                     device,
                     "koma scale horiz",
                     scale_layout,
                     &horiz_uniforms.buffer,
-                    converted_view,
+                    views.converted,
+                    views.ambient,
                 );
                 let vert_bytes = uniforms::scale_uniforms(
                     (rect.width, key.src_size.1),
@@ -482,12 +552,13 @@ impl TargetTextures {
                 );
                 let vert_uniforms =
                     ScaleUniforms::new(device, "koma scale vert uniforms", vert_bytes);
-                let vert_bind_group = texture_uniform_bind_group(
+                let vert_bind_group = scale_bind_group(
                     device,
                     "koma scale vert",
                     scale_layout,
                     &vert_uniforms.buffer,
                     &intermediate_view,
+                    views.ambient,
                 );
                 ScalePasses::Bicubic {
                     intermediate_view,
@@ -515,6 +586,21 @@ impl TargetTextures {
             output_bind_group,
         }
     }
+}
+
+/// The target-sized linear texture: drawn by the scale pass and read by the output pass (tests also copy it out).
+fn scaled_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TEXTURE_BINDING);
+    #[cfg(test)]
+    let usage = usage.union(wgpu::TextureUsages::COPY_SRC);
+    create_2d(
+        device,
+        "koma scaled linear",
+        size.0,
+        size.1,
+        wgpu::TextureFormat::Rgba16Float,
+        usage,
+    )
 }
 
 /// Creates a uniform buffer initialised with `bytes` via `mapped_at_creation`.
@@ -554,6 +640,35 @@ fn texture_uniform_bind_group(
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(texture_view),
+            },
+        ],
+    })
+}
+
+/// A scale pass bind group: its uniforms, the picture it scales, and the ambient copy it draws the glow from.
+fn scale_bind_group(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    source_view: &wgpu::TextureView,
+    ambient_view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(source_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(ambient_view),
             },
         ],
     })
