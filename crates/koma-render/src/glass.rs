@@ -398,17 +398,17 @@ mod tests {
     /// Draws `frame` with glass into a `target_size` picture and compares the glass with the reference computed from
     /// the GPU's own scaled picture.
     fn assert_glass_matches(
+        renderer: &mut Renderer,
         frame: &OwnedFrame,
         target_size: (u32, u32),
         output: Output<'_>,
         sigma_px: f32,
     ) -> Vec<GlassCode> {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
         renderer.upload(device, queue, &frame.as_source()).unwrap();
         let target = make_rgba8_target(device, target_size.0, target_size.1);
         let glass = make_glass(device, glass_size(target_size));
-        draw(&mut renderer, &target, with_glass(output, &glass, sigma_px)).unwrap();
+        draw(renderer, &target, with_glass(output, &glass, sigma_px)).unwrap();
         let scaled = read_rgba16f(device, queue, renderer.scaled_texture().unwrap());
         let expected = reference_glass(&scaled, target_size, sigma_px);
         let actual = read_rgba8(device, queue, &glass);
@@ -419,6 +419,9 @@ mod tests {
 
     #[test]
     fn glass_matches_reference() {
+        // One renderer for every case (each draws into a new target and glass size), as an application keeps one.
+        let (device, queue) = device();
+        let mut renderer = Renderer::new(device);
         let plate = zone_plate(64, 48);
         let bicubic = Output::new(Scaler::Bicubic, Encoding::Srgb8);
         let bilinear = Output {
@@ -434,14 +437,12 @@ mod tests {
             ((641, 359), bilinear, 96.0),
             ((5, 3), bicubic, 24.0),
         ] {
-            assert_glass_matches(&plate, size, output, sigma);
+            assert_glass_matches(&mut renderer, &plate, size, output, sigma);
         }
         // A flat picture with no bars, whose codes fall between two 8-bit values: the dither must spread every channel
         // over both, in proportion to where the code lies between them.
         let grey = flat(48, 36, [109.5 / 255.0, 155.5 / 255.0, 68.5 / 255.0]);
-        let (device, queue) = device();
-        let expected = assert_glass_matches(&grey, (132, 99), bilinear, 24.0);
-        let mut renderer = Renderer::new(device);
+        let expected = assert_glass_matches(&mut renderer, &grey, (132, 99), bilinear, 24.0);
         renderer.upload(device, queue, &grey.as_source()).unwrap();
         let target = make_rgba8_target(device, 132, 99);
         let glass = make_glass(device, glass_size((132, 99)));

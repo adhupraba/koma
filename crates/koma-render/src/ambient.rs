@@ -423,9 +423,10 @@ mod tests {
     fn glow_in_the_bars_matches_reference() {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
-        let frame = busy_frame(800, 450);
+        // The smallest 16:9 crop summed in the convert pass, into 16:10 with bars of 8 rows.
+        let frame = busy_frame(768, 432);
         let source = frame.as_source();
-        let size = (640, 400);
+        let size = (256, 160);
         let target = make_rgba8_target(device, size.0, size.1);
         renderer.upload(device, queue, &source).unwrap();
         for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
@@ -438,12 +439,13 @@ mod tests {
     fn glow_off_leaves_black_bars_and_the_picture() {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
+        // The smallest crop summed in the convert pass, which the partial sums below need.
         let frame = busy_frame(768, 384);
-        let size = (640, 400);
+        let size = (96, 64);
         let target = make_rgba8_target(device, size.0, size.1);
         renderer.upload(device, queue, &frame.as_source()).unwrap();
-        // The picture is 320 rows high, between bars of 40 rows.
-        let picture = 40 * 640..360 * 640;
+        // The picture is 48 rows high, between bars of 8 rows.
+        let picture = 8 * 96..56 * 96;
         let plain = draw(
             &mut renderer,
             &target,
@@ -488,9 +490,9 @@ mod tests {
     fn glow_switched_on_while_paused_appears_on_the_next_draw() {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
-        let size = (640, 400);
+        let size = (256, 160);
         let target = make_rgba8_target(device, size.0, size.1);
-        let first = busy_frame(960, 400);
+        let first = busy_frame(768, 384);
         renderer.upload(device, queue, &first.as_source()).unwrap();
         let _ = draw(
             &mut renderer,
@@ -498,7 +500,7 @@ mod tests {
             glow_output(Scaler::Bicubic, 0.75, NEW),
         );
         // A new frame drawn with the glow off, then the glow switched on while it stays on screen.
-        let mut second = busy_frame(960, 400);
+        let mut second = busy_frame(768, 384);
         second.fill_plane(0, 700);
         let source = second.as_source();
         renderer.upload(device, queue, &source).unwrap();
