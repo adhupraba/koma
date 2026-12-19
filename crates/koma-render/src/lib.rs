@@ -12,6 +12,7 @@ pub mod frame;
 #[allow(unsafe_code)] // ADR-0019 / ADR-0049: wgpu-hal device setup and zero-copy surface import
 pub mod interop;
 pub mod layout;
+pub mod peak;
 pub mod renderer;
 pub mod staging;
 #[cfg(test)]
