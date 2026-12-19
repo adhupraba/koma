@@ -523,7 +523,8 @@ measurements.
    tested Rust. Cost: the peak arrives one to two frames late (41.7 to 83.3 ms at 24 frames per second), and the
    flash rule of 7.4 adds one more frame at an upward cut, so on a hard cut from a dark scene to a bright one the first
    two to three frames are mapped with the previous scene's peak and their brightest highlights clip; light below the
-   knee is not affected. Chosen by the owner on 2026-12-19, then kept as 1b's fallback.
+   knee is not affected. Chosen by the owner on 2026-12-19, then held as 1b's fallback until the first measurement
+   kept 1b (2026-12-19); not built.
 
 **Option 1b: the GPU counts inside the convert pass, Rust decides (chosen, owner, 2026-12-19).** As option 1, but the
    convert pass becomes a compute shader that writes the intermediate as a storage texture and counts the histogram and
@@ -532,6 +533,12 @@ measurements.
    compression and slow the scale pass that reads it (V-89, closed). Measured on 2026-12-19 ([performance](../../testing/performance.md#compute-convert-with-histogram-counting-step-5c-2026-12-19)):
    the scale pass is no slower after the compute write on either GPU, and counting changes convert + scale at p99 by
    −0.37 to +0.04 ms against 5a's fragment convert, within the plan's 0.25 ms, so 1b is kept and option 1 is not built.
+   Those AMD 780M figures are within its run-to-run noise of about ±0.5 ms, which is larger than the 0.25 ms threshold:
+   the 5a PQ convert does the same work under both scalers yet measures 1.952 ms p50 (Bicubic) against 2.870 ms
+   (Bilinear). At p50, convert + scale with counting differs from 5a's PQ draw by +0.27 ms (AMD Bicubic), −0.75 ms
+   (AMD Bilinear) and +0.04 / +0.03 ms (RTX 4060 Bicubic / Bilinear), and with nothing counted by +0.30 ms (AMD
+   Bicubic). 1b is still kept: option 1's extra pass is estimated at 0.4 to 0.9 ms (table above), more than any of
+   these differences.
    The plan also compared the compute convert with nothing counted against the fragment convert, to keep the fragment
    convert for draws that count nothing if it were slower, so that the three features cost nothing when they are off
    (7.2). It is 0.25 to 0.77 ms faster at p99 on the AMD 780M and at most 0.06 ms slower on the RTX 4060, so every
@@ -582,12 +589,13 @@ to the compute stage (`COMPUTE_SHADER`, `ShaderStages::COMPUTE`), in the module 
 that the convert would read a decoded image with no dependency on the decoder's write. The hardware tests run under the
 Vulkan synchronisation validation layer.
 
-**Fallback (option 1).** If the first measurement shows the compute convert slower than a fragment convert plus a
-separate pass, the convert shaders stay fragment shaders, write the signal into the intermediate's alpha (unused today:
+**Fallback (option 1, not built).** This was the plan if the first measurement had shown the compute convert slower
+than a fragment convert plus a separate pass; the measurement kept 1b on 2026-12-19. The convert shaders would have
+stayed fragment shaders, write the signal into the intermediate's alpha (unused today:
 the scale and output shaders read only `.rgb`, every pipeline has `blend: None`, and the output writes alpha 1; a
 16-bit float keeps 11 significant bits, at least two values per bin in the upper half of the signal; checked
 2026-12-19), and one compute pass reads the intermediate once per new frame and does both jobs with the same tiling.
-The histogram, readback and tracker below are the same either way.
+The histogram, readback and tracker below would have been the same.
 
 **Readback.** The 4 KiB histogram is copied into the next free buffer of a ring of three mappable buffers **[Call]**,
 created once with the renderer, and mapped with `CommandEncoder::map_buffer_on_submit`
@@ -719,7 +727,7 @@ keep their signatures. A glass texture of the wrong size, format or usage return
 checked before anything is recorded, so nothing is drawn or submitted, as `draw` already does for a wrong target
 **[Call]**: an `Err` means nothing was submitted, and `koma-viewer` retires a hardware frame only after a successful
 `draw_gpu` (`window.rs:536-537`). The caller recreates the picture and glass textures together on a
-resize. `TIMESTAMP_COUNT` grows by the sum pass of the ambient copy (and option 1's separate pass if it is kept) and the glass
+resize. `TIMESTAMP_COUNT` grows by the sum pass of the ambient copy and the glass
 passes; skipped passes still write their timestamps, so
 `draw_timed`'s result stays meaningful. The exact shapes are the builder's (7.10).
 
@@ -761,8 +769,8 @@ slow, quality comes first: a cheaper reduction is chosen only if it shows no shi
   mock-up's encoded blend, clamping and NaN); `glass_size`.
 - **GPU reference tests** on the first primary adapter, as in 5a and 5b. Each test waits for the GPU after every
   submit (`PollType::Wait`), so the readback delay is exactly one frame. The histogram of PQ ramps and impulses whose
-  codes lie at least 10⁻⁴ from a bin edge (well above the `f32` error of the matrix; 2⁻¹¹, one 16-bit float step, with
-  option 1's fallback) matches the `f64` count exactly, for planar and
+  codes lie at least 10⁻⁴ from a bin edge (well above the `f32` error of the matrix; 2⁻¹¹, one 16-bit float step, would
+  have applied to option 1's fallback) matches the `f64` count exactly, for planar and
   semi-planar frames; a sequence of dark, bright and flash frames through `draw` ends at the curve the `peak`
   reference gives; no histogram for SDR, HLG or with dynamic peak off, and none on a repeated draw; the 48 × 24 copy
   against the `f64` box average, also when the glow is switched on while paused; a paused frame converging after dynamic
@@ -780,7 +788,7 @@ slow, quality comes first: a cheaper reduction is chosen only if it shows no shi
 About five pull requests are expected, each well under the macOS mutation budget (at #61's rate of 13 to 16 s per
 mutant, under about 70 mutants; [progress](../../progress.md#now)); the plan sets the exact split:
 1. the `peak` tracker and the readback ring's state machine (pure Rust);
-2. the compute convert with the histogram counted inside it (or option 1's fallback, after the first measurement),
+2. the compute convert with the histogram counted inside it (the first measurement kept it over option 1's fallback),
    the readback ring's GPU part, per-draw uniforms through `StagingBelt`, the `Output` timing fields and the
    `koma-player` epoch flag, and the first measurement of the new passes;
 3. ambient light: the partial sums in the convert pass, the copy, the glow and `ambient`;
@@ -813,14 +821,17 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
 - **[Call]** compute convert for every draw (controller decision 2026-12-19, for the owner's review after 5c). The
   first measurement ([performance](../../testing/performance.md#compute-convert-with-histogram-counting-step-5c-2026-12-19))
   kept 1b: with counting, convert + scale at p99 differs from 5a's by −0.097 / −0.370 ms on the AMD 780M and +0.040 /
-  +0.032 ms on the RTX 4060 (Bicubic / Bilinear), within the plan's 0.25 ms. With nothing counted the compute convert is
+  +0.032 ms on the RTX 4060 (Bicubic / Bilinear), within the plan's 0.25 ms. The AMD figures are within its run-to-run
+  noise of about ±0.5 ms (5a's PQ convert, the same work under both scalers, measures 1.952 against 2.870 ms p50); at
+  p50 counting adds +0.27 ms (AMD Bicubic), −0.75 ms (AMD Bilinear) and +0.04 / +0.03 ms (RTX 4060), and nothing
+  counted +0.30 ms (AMD Bicubic). 1b stays, as option 1's extra pass is estimated at 0.4 to 0.9 ms (7.3). With nothing counted the compute convert is
   0.25 to 0.77 ms faster at p99 than 5a's fragment convert + scale on the 780M but 0.009 to 0.060 ms slower on the
   RTX 4060. The plan's rule ("slower on either GPU") would keep the fragment convert for draws that count nothing; it
   is not kept, because 7.3's intent is that the features cost nothing when off, the 780M (the GPU over its 3 ms budget)
   gains, and at most 0.06 ms on the 4060, near run-to-run noise and far inside its budget, does not justify a second
   pipeline.
 - **[Call]** 5c GPU budgets (4K synthetic frame into 2560 × 1600, p99, set from the first measurement on 2026-12-19):
-  counting the histogram adds at most 0.25 ms to convert + scale over 5a's on each GPU (measured at most +0.04 ms); the
+  counting the histogram adds at most 0.25 ms to convert + scale over 5a's on each GPU (measured at most +0.04 ms at p99, within the AMD 780M's run-to-run noise of about ±0.5 ms); the
   ambient sums and their sum pass add at most 0.25 ms more with the glow on, and the glow in the scale pass at most
   0.1 ms; the glass backdrop (reduction, two blur passes, encode) costs at most 0.6 ms on the AMD 780M and 0.3 ms on
   the RTX 4060 (7.7 estimates 0.3 to 0.6 ms on the 780M); with the glow, glass and dynamic peak off a draw is no slower
