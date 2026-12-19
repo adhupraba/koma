@@ -1070,7 +1070,6 @@ fn fullscreen_pipeline(
     })
 }
 
-/// A convert pipeline: group 0 holds the uniforms and the source planes, group 1 the converted texture and histogram.
 /// Group 1 of both convert pipelines: the converted texture as a write-only storage texture and the histogram.
 fn convert_target_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let compute = wgpu::ShaderStages::COMPUTE;

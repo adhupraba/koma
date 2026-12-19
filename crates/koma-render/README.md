@@ -140,6 +140,13 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `TextureMemory::External` alone only skips `vkFreeMemory` (`wgpu-hal-30.0.2/src/vulkan/device.rs:290-295, 1232-1235`,
   checked 2026-12-16). Vulkan Video import therefore passes both `Some(Box::new(|| {}))` and `TextureMemory::External` so
   FFmpeg's frame pool retains ownership of every `VkImage`.
+- **[Verify]** naga 30.0.2 decorates every array type with `ArrayStride`, also a `var<workgroup>` array
+  (`naga-30.0.2/src/back/spv/writer.rs:2224-2226`, checked 2026-12-19), so `VK_LAYER_KHRONOS_validation` reports
+  `VUID-StandaloneSpirv-None-10684` for both convert shaders (their workgroup histogram). No WGSL form avoids it: nested
+  arrays and structs get explicit layout decorations too. Both drivers (RADV, NVIDIA) run the shaders and the counts match
+  the reference exactly. The message should go when naga stops decorating workgroup arrays
+  ([gfx-rs/wgpu#7696](https://github.com/gfx-rs/wgpu/issues/7696), open on 2026-12-19); re-check on every wgpu or naga
+  upgrade (V-90 in the [verify register](../../docs/verify-register.md)).
 - FFmpeg 9.1's Vulkan hwcontext picks its compute/transfer queue from the **first** entry of
   `AVVulkanDeviceContext.qf` with the matching flag and its decode queue from the first matching video-decode entry
   (`libavutil/vulkan.c:320-330`, `libavutil/hwcontext_vulkan.c:2150-2151`, checked 2026-12-16), while

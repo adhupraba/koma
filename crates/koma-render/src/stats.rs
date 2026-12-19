@@ -97,6 +97,8 @@ pub(crate) struct Stats {
     ring: Ring,
     /// The media time from the previous counted frame to the frame counted into each slot.
     elapsed: [Duration; RING_SLOTS],
+    /// The tracker generation each slot was claimed for.
+    generations: [u32; RING_SLOTS],
     /// The slots whose counts were requested and are neither applied nor dropped yet.
     awaited: [bool; RING_SLOTS],
     tracker: PeakTracker,
@@ -136,6 +138,7 @@ impl Stats {
             })),
             ring: Ring::new(),
             elapsed: [Duration::ZERO; RING_SLOTS],
+            generations: [0; RING_SLOTS],
             awaited: [false; RING_SLOTS],
             tracker: PeakTracker::new(SDR_PEAK_NITS),
             stream: None,
@@ -190,9 +193,11 @@ impl Stats {
 
     /// Claims a readback slot for this draw's counts, or `None` when every slot is busy (the frame is not counted).
     pub(crate) fn acquire(&mut self) -> Option<usize> {
-        let slot = self.ring.acquire(self.tracker.generation())?;
+        let generation = self.tracker.generation();
+        let slot = self.ring.acquire(generation)?;
         self.outcomes[slot].store(encode(Outcome::Pending), Ordering::Release);
         self.elapsed[slot] = self.since_count;
+        self.generations[slot] = generation;
         self.awaited[slot] = true;
         self.since_count = Duration::ZERO;
         self.count_next = false;
@@ -220,12 +225,16 @@ impl Stats {
     }
 
     /// Moves the map outcomes into the ring, then applies every mapped histogram oldest first and frees its slot.
-    /// Histograms of an older tracker generation are dropped.
+    /// Histograms of an older tracker generation are dropped. A counted frame of the current generation whose readback
+    /// failed or was abandoned gives its media time back, so the next applied statistics still cover it.
     fn collect(&mut self) {
         for (slot, outcome) in self.outcomes.iter().enumerate() {
             let outcome = decode(outcome.load(Ordering::Acquire));
-            if matches!(outcome, Outcome::Failed | Outcome::Abandoned) {
+            if matches!(outcome, Outcome::Failed | Outcome::Abandoned) && self.awaited[slot] {
                 self.awaited[slot] = false;
+                if self.generations[slot] == self.tracker.generation() {
+                    self.since_count += self.elapsed[slot];
+                }
             }
             self.ring.observe(slot, outcome);
         }
@@ -670,7 +679,7 @@ mod tests {
     fn full_ring_skips_and_dropped_encoder_frees_its_slot() {
         let (device, _) = device();
         let mut renderer = Renderer::new(device);
-        let (first, later) = (grey(500), grey(540));
+        let (first, later) = (grey(700), grey(740));
         upload(&mut renderer, &first);
         draw(&mut renderer, output(NEW));
         draw(&mut renderer, output(FrameTiming::REPEAT));
@@ -693,12 +702,75 @@ mod tests {
         draw(&mut renderer, output(FrameTiming::REPEAT));
         assert!(!renderer.wants_redraw());
 
-        // The uncounted fourth frame's time is carried into the next counted one.
+        // The three abandoned frames' and the uncounted fourth frame's times are carried into the next counted one.
         upload(&mut renderer, &later);
         draw(&mut renderer, output(NEW));
         assert_eq!(renderer.awaited_for_test(), 1);
         draw(&mut renderer, output(FrameTiming::REPEAT));
+        model.update(stats_of(&later), FRAME_TIME * 5);
+        assert_eq!(renderer.tone_peak_for_test(), model.peak());
+    }
+
+    /// Draws `frame` as a counted new frame on an encoder the caller drops unsubmitted.
+    fn draw_unsubmitted(renderer: &mut Renderer, timing: FrameTiming) -> wgpu::CommandEncoder {
+        let (device, _) = device();
+        let target = make_rgba8_target(device, SIZE.0, SIZE.1);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer
+            .draw(device, &mut encoder, &target, output(timing))
+            .unwrap();
+        encoder
+    }
+
+    #[test]
+    fn abandoned_readback_keeps_its_media_time() {
+        let (device, _) = device();
+        let mut renderer = Renderer::new(device);
+        let (first, later) = (grey(700), grey(740));
+        upload(&mut renderer, &first);
+        draw(&mut renderer, output(NEW));
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        let mut model = model(&first);
+        model.update(stats_of(&first), FRAME_TIME);
+
+        drop(draw_unsubmitted(&mut renderer, NEW));
+        // The abandoned frame's time is carried once, however many draws see the outcome.
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        assert!(!renderer.wants_redraw());
+        upload(&mut renderer, &later);
+        draw(&mut renderer, output(NEW));
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        let mut one_frame = model;
+        one_frame.update(stats_of(&later), FRAME_TIME);
         model.update(stats_of(&later), FRAME_TIME * 2);
+        assert_ne!(one_frame.peak(), model.peak());
+        assert_eq!(renderer.tone_peak_for_test(), model.peak());
+    }
+
+    #[test]
+    fn abandoned_readback_from_before_a_reset_adds_no_time() {
+        let (device, _) = device();
+        let mut renderer = Renderer::new(device);
+        let (first, later) = (grey(700), grey(740));
+        upload(&mut renderer, &first);
+        let stale = draw_unsubmitted(&mut renderer, NEW);
+        let seek = FrameTiming {
+            discontinuity: true,
+            elapsed: Duration::ZERO,
+            ..NEW
+        };
+        draw(&mut renderer, output(seek));
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        let mut model = model(&first);
+        model.update(stats_of(&first), Duration::ZERO);
+        assert_eq!(renderer.tone_peak_for_test(), model.peak());
+
+        drop(stale);
+        upload(&mut renderer, &later);
+        draw(&mut renderer, output(NEW));
+        draw(&mut renderer, output(FrameTiming::REPEAT));
+        model.update(stats_of(&later), FRAME_TIME);
         assert_eq!(renderer.tone_peak_for_test(), model.peak());
     }
 }
