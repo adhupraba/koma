@@ -8,11 +8,21 @@ struct ConvertUniforms {
     flags: vec4<u32>,
     chroma_bounds: vec4<f32>,
     crop_origin: vec4<u32>,
+    stats: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: ConvertUniforms;
 @group(0) @binding(1) var tex_y: texture_2d<f32>;
 @group(0) @binding(2) var tex_uv: texture_2d<f32>;
+@group(1) @binding(0) var converted: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(1) var<storage, read_write> histogram: array<atomic<u32>, 1024>;
+
+var<workgroup> tile_histogram: array<atomic<u32>, 1024>;
+
+// One workgroup of 16 x 16 invocations converts a 64 x 64 tile, 4 x 4 pixels per invocation (step 5 design, 7.4).
+const TILE: u32 = 64u;
+const LANES: u32 = 16u;
+const HISTOGRAM_BINS: u32 = 1024u;
 
 const PQ_PEAK_NITS: f32 = 10000.0;
 const PQ_M1: f32 = 0.1593017578125;
@@ -26,13 +36,6 @@ const HLG_B: f32 = 0.28466892;
 const HLG_C: f32 = 0.55991073;
 const HLG_PEAK_NITS: f32 = 1000.0;
 const HLG_GAMMA_MINUS_1: f32 = 0.2;
-
-@vertex
-fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
-    let x = f32((vid & 1u) << 2u) - 1.0;
-    let y = f32((vid & 2u) << 1u) - 1.0;
-    return vec4<f32>(x, y, 0.0, 1.0);
-}
 
 fn load_uv_bilinear(
     tex: texture_2d<f32>,
@@ -143,9 +146,8 @@ fn soft_clip(rgb: vec3<f32>) -> vec3<f32> {
     );
 }
 
-@fragment
-fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let coord = vec2<u32>(pos.xy) + u.crop_origin.xy;
+/// The non-linear R'G'B' of the source at `coord` (in coded pixels), before the transfer function.
+fn source_rgb_prime(coord: vec2<u32>) -> vec3<f32> {
     let sample_scale = u.chroma_and_sdr.w;
     let y_raw = textureLoad(tex_y, coord, 0).x * sample_scale;
 
@@ -171,8 +173,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let uv_raw = load_uv_bilinear(tex_uv, x0, x1, y0, y1, fx, fy) * sample_scale;
 
     let ycbcr = vec3<f32>(y_raw, uv_raw.x, uv_raw.y) * u.norm_scale.xyz + u.norm_offset.xyz;
-    let rgb_prime = u.yuv_to_rgb * ycbcr;
+    return u.yuv_to_rgb * ycbcr;
+}
 
+fn to_bt709(rgb_prime: vec3<f32>) -> vec3<f32> {
     var linear_rgb: vec3<f32>;
     switch u.flags.x {
         case 0u: {
@@ -205,7 +209,42 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             linear_rgb = tonemap_apply(nits);
         }
     }
+    return soft_clip(u.gamut * linear_rgb);
+}
 
-    let bt709 = soft_clip(u.gamut * linear_rgb);
-    return vec4<f32>(bt709, 1.0);
+@compute @workgroup_size(16, 16)
+fn cs_main(
+    @builtin(workgroup_id) group: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    // Workgroup memory starts zeroed, so the tile histogram needs no clearing.
+    let counting = u.stats.x == 1u;
+    let size = textureDimensions(converted);
+    let origin = group.xy * TILE + local.xy;
+    for (var j = 0u; j < TILE / LANES; j++) {
+        for (var i = 0u; i < TILE / LANES; i++) {
+            let pixel = origin + vec2<u32>(i, j) * LANES;
+            if pixel.x < size.x && pixel.y < size.y {
+                let rgb_prime = source_rgb_prime(pixel + u.crop_origin.xy);
+                textureStore(converted, pixel, vec4<f32>(to_bt709(rgb_prime), 1.0));
+                if counting {
+                    let signal = clamp(max(rgb_prime.r, max(rgb_prime.g, rgb_prime.b)), 0.0, 1.0);
+                    let bin = min(u32(signal * f32(HISTOGRAM_BINS)), HISTOGRAM_BINS - 1u);
+                    atomicAdd(&tile_histogram[bin], 1u);
+                }
+            }
+        }
+    }
+    workgroupBarrier();
+    if counting {
+        // Each of the 256 lanes adds four bins of the tile, and only the non-zero ones, to the frame's histogram.
+        for (var k = 0u; k < HISTOGRAM_BINS / (LANES * LANES); k++) {
+            let bin = lane * (HISTOGRAM_BINS / (LANES * LANES)) + k;
+            let count = atomicLoad(&tile_histogram[bin]);
+            if count != 0u {
+                atomicAdd(&histogram[bin], count);
+            }
+        }
+    }
 }

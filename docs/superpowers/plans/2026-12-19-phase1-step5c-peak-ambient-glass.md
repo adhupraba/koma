@@ -147,7 +147,7 @@
 - Consumes: Task 1 (`FrameStats`, `PeakTracker`), Task 2 (`Ring`, `Outcome`), Task 3 (`Output.frame`, `Output.dynamic_peak`).
 - Produces: `TIMESTAMP_COUNT = 10` (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass; skipped passes still write their pair); `CONVERT_SIZE = 224` with a new `vec4<u32>` `stats` at `208..224`: `[count_histogram, sum_ambient, tiles_x, 0]`; `pub fn wants_redraw(&self) -> bool` on `Renderer` (true while a counted readback has not been applied).
 
-- [ ] **Step 1: Write the failing tests** (GPU, `stats.rs` tests; each waits with `PollType::Wait` after every submit)
+- [x] **Step 1: Write the failing tests** (GPU, `stats.rs` tests; each waits with `PollType::Wait` after every submit)
   - `histogram_counts_match_reference_planar_and_semi_planar`: 10-bit PQ ramps and impulses whose codes lie at least `2^-11` from every bin edge → the read-back counts equal `testing::reference_histogram` exactly, for a planar and an `NV12`/`P010` frame.
   - `no_counting_for_sdr_hlg_or_when_off`, `repeated_draw_does_not_count` (counts after the second draw of the same frame equal those after the first).
   - `dark_bright_and_flash_sequence_follows_the_tracker`: draw a sequence through `draw` → after each readback `renderer.tone_peak_for_test()` equals a `PeakTracker` fed the reference stats.
@@ -157,26 +157,26 @@
   - `full_ring_skips_and_dropped_encoder_frees_its_slot`: three draws without submitting → the fourth counts nothing; dropping those encoders → slots free again.
   - The existing 5a and 5b colour, siting, crop and padding tests keep passing unchanged (the convert output is the same picture); test codes lie at least `1e-4` from a bin edge.
   - Hardware (owner's laptop, `VK_LAYER_KHRONOS_validation` with synchronisation validation on): `play --hw` on the HEVC 10-bit HDR10 clip through VA-API and Vulkan Video reports no validation error.
-- [ ] **Step 2: Run them to see them fail.**
-- [ ] **Step 3: Implement**
+- [x] **Step 2: Run them to see them fail.**
+- [x] **Step 3: Implement**
   - Both convert shaders become `@compute @workgroup_size(16, 16)` entry points; each workgroup converts a 64 × 64 tile (4 × 4 pixels per invocation), writes `textureStore` into the `rgba16float` storage view of the intermediate (which gains `STORAGE_BINDING`), counts `clamp(max(R', G', B'), 0, 1)` into `var<workgroup> hist: array<atomic<u32>, 1024>` when `stats.x == 1`, and adds non-zero bins to the global storage histogram once per tile.
   - In `interop/linux_shim.rs` the acquire barriers (lines 818, 1058) and the DMA-BUF release barrier (1105) use `vk::PipelineStageFlags::COMPUTE_SHADER`, and the semi-planar layout entries (`renderer.rs:686`, `699`) gain `ShaderStages::COMPUTE`.
   - Counting runs on a new frame and on the first draw after a tracker reset; `wants_redraw` is set when a slot is acquired and cleared when its stats are applied or dropped.
   - `run_convert` replaces `run_fullscreen_pass` for convert (also in `linux_shim.rs`); the convert bind groups gain the storage view and the histogram buffer and are rebuilt with the converted texture's generation.
   - Per new frame with counting: `encoder.clear_buffer(histogram)`, dispatch, `copy_buffer_to_buffer` into the acquired readback slot, `map_buffer_on_submit` with a closure holding a guard that stores `Outcome::Abandoned` on drop unless the callback stored `Mapped` or `Failed`.
   - At the start of each draw: `device.poll(PollType::Poll)`, copy atomic outcomes into the `Ring`, `take_ready` → read 4 KiB, `unmap`, `release`; stats whose generation differs from the tracker's are dropped. Reset the tracker on a discontinuity, on a change of transfer, static metadata or size, and when `dynamic_peak` turns on.
-- [ ] **Step 4: Run the tests to see them pass** — `cargo test -p koma-render`.
-- [ ] **Step 5: Commit** — `feat(render): count the PQ histogram in convert`
+- [x] **Step 4: Run the tests to see them pass** — `cargo test -p koma-render`.
+- [x] **Step 5: Commit** — `feat(render): count the PQ histogram in convert`
 
 ### Task 5: Measure 1b and decide the fallback (PR 5c-2)
 
 **Files:**
 - Modify: `crates/koma-render/examples/measure.rs`, `docs/testing/performance.md`, `docs/verify-register.md` (V-89), spec §9
 
-- [ ] **Step 1: Extend `measure`** to report all ten timestamps and to run the synthetic 4K PQ frame with counting on and off, and a synthetic 4K SDR frame with nothing counted.
-- [ ] **Step 2: Measure** on `main` (5a fragment convert) and on the branch: `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD 780M) and `DRI_PRIME=1 …` (RTX 4060), mains power, 600 frames after 30 warm-up frames. Expected output: p50/p99 per pass on both GPUs.
-- [ ] **Step 3: Decide (V-89).** Keep 1b when its convert + scale time with counting exceeds `main`'s by at most 0.25 ms at p99 on both GPUs **[Call]**. If the compute convert with nothing counted is slower than `main`'s fragment convert + scale on either GPU, keep the fragment convert pipeline for draws that count nothing (spec §7.3) and test that both paths give the same picture. Otherwise add a Task 5b to this pull request: fragment convert writing the signal into alpha plus one compute pass with the same tiling (spec §7.4 Fallback), measure it the same way, and keep the faster. Record the numbers in `performance.md`, close V-89 with the outcome and date, and set the 5c budgets in spec §9.
-- [ ] **Step 4: Commit** — `perf(render): measure counting in the convert pass`
+- [x] **Step 1: Extend `measure`** to report all ten timestamps and to run the synthetic 4K PQ frame with counting on and off, and a synthetic 4K SDR frame with nothing counted.
+- [x] **Step 2: Measure** on `main` (5a fragment convert) and on the branch: `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD 780M) and `DRI_PRIME=1 …` (RTX 4060), mains power, 600 frames after 30 warm-up frames. Expected output: p50/p99 per pass on both GPUs.
+- [x] **Step 3: Decide (V-89).** Keep 1b when its convert + scale time with counting exceeds `main`'s by at most 0.25 ms at p99 on both GPUs **[Call]**. If the compute convert with nothing counted is slower than `main`'s fragment convert + scale on either GPU, keep the fragment convert pipeline for draws that count nothing (spec §7.3) and test that both paths give the same picture. Otherwise add a Task 5b to this pull request: fragment convert writing the signal into alpha plus one compute pass with the same tiling (spec §7.4 Fallback), measure it the same way, and keep the faster. Record the numbers in `performance.md`, close V-89 with the outcome and date, and set the 5c budgets in spec §9. *Outcome (2026-12-19): 1b kept, and the compute convert is used for every draw. On the RTX 4060 the uncounted compute convert is at most 0.06 ms slower at p99, but on the AMD 780M it is 0.25–0.77 ms faster, so no fragment path was kept (a **[Call]** in spec §9, for the owner).*
+- [x] **Step 4: Commit** — `perf(render): measure counting in the convert pass`
 - [ ] **Step 5: PR checkpoint (5c-2).**
 
 ### Task 6: Ambient light (PR 5c-3)

@@ -13,6 +13,7 @@ use koma_core::{ColourDescription, ColourMatrix, ColourRange, ColourTransfer, Pi
 use crate::colour::{self, Matrix, Resolved, Transfer};
 use crate::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use crate::layout;
+use crate::peak::HISTOGRAM_BINS;
 use crate::renderer::{Encoding, Output, Renderer, Scaler};
 use crate::tonemap::{self, Curve};
 use crate::transfer;
@@ -25,7 +26,7 @@ impl Wake for ThreadWaker {
     }
 }
 
-fn block_on<F: Future>(future: F) -> F::Output {
+pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
     let mut cx = Context::from_waker(&waker);
     let mut future = std::pin::pin!(future);
@@ -353,14 +354,8 @@ pub(crate) fn reference_convert_pixel(
     convert_pixel_at_peak(frame, resolved, x, y, tonemap::source_peak(&frame.hdr))
 }
 
-/// As [`reference_convert_pixel`], with PQ tone mapped for a source peak of `pq_peak` cd/m².
-fn convert_pixel_at_peak(
-    frame: &SourceFrame<'_>,
-    resolved: &Resolved,
-    x: u32,
-    y: u32,
-    pq_peak: f64,
-) -> [f64; 4] {
+/// The non-linear `R'G'B'` of `frame` at `(x, y)` in `f64`, before the transfer function.
+fn rgb_prime_at(frame: &SourceFrame<'_>, resolved: &Resolved, x: u32, y: u32) -> [f64; 3] {
     let (bits, shift) = format_params(frame.format);
     let chroma_dim = (
         frame.width.div_ceil(1 << shift.0),
@@ -380,11 +375,41 @@ fn convert_pixel_at_peak(
         red_chroma * scale[2] + offset[2],
     ];
     let m = colour::yuv_to_rgb(resolved.matrix);
-    let rgb_prime = [
+    [
         m[0][0] * yuv[0] + m[0][1] * yuv[1] + m[0][2] * yuv[2],
         m[1][0] * yuv[0] + m[1][1] * yuv[1] + m[1][2] * yuv[2],
         m[2][0] * yuv[0] + m[2][1] * yuv[1] + m[2][2] * yuv[2],
-    ];
+    ]
+}
+
+/// The histogram signal of `frame` at `(x, y)` (step 5 design, section 7.4): `clamp(max(R', G', B'), 0, 1)`.
+pub(crate) fn reference_signal(frame: &SourceFrame<'_>, x: u32, y: u32) -> f64 {
+    let resolved = colour::resolve(&frame.colour, frame.format, frame.width, frame.height);
+    let rgb = rgb_prime_at(frame, &resolved, x, y);
+    rgb[0].max(rgb[1]).max(rgb[2]).clamp(0.0, 1.0)
+}
+
+/// The 1024-bin histogram of the signal of every pixel of `frame`, as the convert pass counts it.
+pub(crate) fn reference_histogram(frame: &SourceFrame<'_>) -> [u32; HISTOGRAM_BINS] {
+    let mut counts = [0; HISTOGRAM_BINS];
+    for y in 0..frame.height {
+        for x in 0..frame.width {
+            let bin = f64_to_u32(reference_signal(frame, x, y) * 1024.0).min(1023);
+            counts[bin as usize] += 1;
+        }
+    }
+    counts
+}
+
+/// As [`reference_convert_pixel`], with PQ tone mapped for a source peak of `pq_peak` cd/m².
+fn convert_pixel_at_peak(
+    frame: &SourceFrame<'_>,
+    resolved: &Resolved,
+    x: u32,
+    y: u32,
+    pq_peak: f64,
+) -> [f64; 4] {
+    let rgb_prime = rgb_prime_at(frame, resolved, x, y);
     let linear = match resolved.transfer {
         Transfer::Bt1886 | Transfer::Srgb | Transfer::Linear => {
             rgb_prime.map(|c| transfer::to_linear(resolved.transfer, c))
