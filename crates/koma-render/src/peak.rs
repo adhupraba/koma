@@ -298,7 +298,7 @@ mod tests {
     fn downward_cut_boundary_is_exclusive() {
         let mut t = scene(1000.0, CUT_HIGH);
         t.update(stats(300.0, 0.0), ms(41));
-        assert!(t.peak() > 900.0, "{}", t.peak());
+        assert!(t.peak() > 900.0);
         let mut t = scene(1000.0, CUT_HIGH + 0.001);
         t.update(stats(300.0, 0.0), ms(41));
         near(t.peak(), 300.0);
@@ -318,7 +318,7 @@ mod tests {
         let mut t = scene(300.0, 0.0);
         t.update(stats(2000.0, CUT_HIGH), ms(41));
         t.update(stats(2000.0, CUT_HIGH), ms(41));
-        assert!(t.peak() < 2000.0 - 1.0, "{}", t.peak());
+        assert!(t.peak() < 2000.0 - 1.0);
         let mut t = scene(300.0, 0.0);
         t.update(stats(2000.0, CUT_HIGH + 0.001), ms(41));
         t.update(stats(1900.0, CUT_HIGH + 0.001), ms(41));
@@ -392,11 +392,7 @@ mod tests {
         );
         let mut down = scene(1000.0, 0.3);
         down.update(stats(300.0, 0.25), ms(41));
-        assert!(
-            down.peak() < 1000.0 && down.peak() > 900.0,
-            "{}",
-            down.peak()
-        );
+        assert!(down.peak() < 1000.0 && down.peak() > 900.0);
     }
 
     #[test]
