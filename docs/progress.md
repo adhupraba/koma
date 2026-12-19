@@ -46,6 +46,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Phase 1 step 5c, pull request 5c-4 (2026-12-20):
+- Windows CI runs the `koma-render` GPU tests on WARP, a CPU rasteriser, and every mutant re-runs them, so #69's Windows gate shard took 946–983 s with 21 mutants. The owner chose faster tests on CPU adapters: the GPU tests now use smaller pictures that keep every case (partial tiles, both ambient sum paths, bars, odd sizes), 5.7× faster on a 2-core lavapipe. No ambient cell now spans three convert tiles (only 4K did; same loop). The glass refusal tests stay slow on WARP because each case builds a `Renderer`; check the Windows shard times on the next pull requests that touch `koma-render`.
 - `glass::check` validates size, format and usage, as spec §7.6 names, but accepts a glass texture with several mip levels or array layers, multisampling or a non-2D dimension; wgpu would then fail validation after recording starts. The picture target's check has the same gap. Callers make plain 2D textures; tighten both checks together later.
 - No test reads back the glass after a `draw_gpu` (hardware frame) draw; the path shares `scale_and_output` with the tested `draw`. The owner's visual check after 5c covers it.
 - The glass passes' cost (spec §9: at most 0.6 ms on the 780M and 0.3 ms on the 4060) is measured in Task 9.
