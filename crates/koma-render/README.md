@@ -139,7 +139,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   video-decode family next, and `graphics_family` last as a sharing-only entry with `flags` and `video_ops` cleared
   (the entry keeps FFmpeg's frames context sharing images concurrently with wgpu but can never match a submission
   lookup). Vulkan Video is selected only when a separate compute family and a non-wgpu decode family are available.
-- `PeakTracker::peak()` always lies in `SDR_PEAK_NITS ..= 10_000.0` cd/m², and its easing depends only on the media time
+- `PeakTracker::peak()` lies, for finite stats, in `SDR_PEAK_NITS ..= 10_000.0` cd/m², and its easing depends only on the media time
   passed to `update`, never on the number of calls.
 - The crate-private `readback::Ring` (the slot states of the histogram readback ring: free, in flight, ready, taken)
   allocates nothing, hands ready slots back oldest first, frees failed and abandoned slots, and ignores a late or

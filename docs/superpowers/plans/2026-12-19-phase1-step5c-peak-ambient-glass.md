@@ -19,7 +19,7 @@
 - The ambient levels (`ambient-subtle` 0.3, `ambient-balanced` 0.5, `ambient-vivid` 0.75, `ambient-max` 1.0) and the 24 px blur are theme tokens; `koma-viewer` keeps Rust copies, each commented with its token name, under the exception the owner approved on 2026-12-19 (spec §7.7). `koma-render` holds no level values.
 - Privacy ([ADR-0028](../../adr/0028-diagnostics-without-telemetry.md)): no media names in errors, logs or the repository; the owner's own films are never named.
 - Gates: 100 % line and region coverage, zero missed or unviable mutants, `cargo xtask ci --base origin/main` before every pull request; no new coverage exclusions.
-- Commits follow AGENTS.md §6. Five pull requests, each well under about 70 mutants (macOS budget, [progress](../../progress.md#now)): **5c-1** (Tasks 1–2), **5c-2** (Tasks 3–5), **5c-3** (Task 6), **5c-4** (Task 7), **5c-5** (Tasks 8–9). Each pull request ends with the PR checkpoint below.
+- Commits follow AGENTS.md §6. Five pull requests, each well under about 70 mutants (macOS budget, [progress](../../progress.md#now)): **5c-1** (Tasks 1–2), **5c-2a** (Task 3) and **5c-2b** (Tasks 4–5; split on 2026-12-19 because Tasks 3 and 4 together gave about 113 mutants), **5c-3** (Task 6), **5c-4** (Task 7), **5c-5** (Tasks 8–9). Each pull request ends with the PR checkpoint below.
 
 ## Review Focus
 1. **A switch while paused:** pressing `A`, `D` or `G` on a paused picture must change the picture on the next draw, without a new frame (the viewer redraws on a settings change; per-draw uniforms). Tests: Task 3 (same frame drawn twice with different `ambient` and `dynamic_peak` gives different bytes) and Task 8 (`needs_draw` true on a settings change).
@@ -33,7 +33,7 @@
 | PR | Tasks | Files |
 |---|---|---|
 | **5c-1** | 1–2 | `crates/koma-render/src/{lib.rs, peak.rs, readback.rs}`, `crates/koma-render/README.md`, `docs/progress.md`, this plan |
-| **5c-2** | 3–5 | `crates/koma-render/src/{renderer.rs, uniforms.rs, textures.rs, staging.rs, stats.rs, testing.rs, interop/linux_shim.rs, shaders/convert.wgsl, shaders/convert_semi.wgsl}`, `crates/koma-render/examples/measure.rs`, `crates/koma-player/src/{frames.rs, player.rs}`, `crates/koma-player/README.md`, `crates/koma-viewer/src/window.rs`, `crates/koma-render/README.md`, `docs/{progress.md, testing/performance.md, verify-register.md}`, spec §9 |
+| **5c-2a**, **5c-2b** | 3; 4–5 | `crates/koma-render/src/{renderer.rs, uniforms.rs, textures.rs, staging.rs, stats.rs, testing.rs, interop/linux_shim.rs, shaders/convert.wgsl, shaders/convert_semi.wgsl}`, `crates/koma-render/examples/measure.rs`, `crates/koma-player/src/{frames.rs, player.rs}`, `crates/koma-player/README.md`, `crates/koma-viewer/src/window.rs`, `crates/koma-render/README.md`, `docs/{progress.md, testing/performance.md, verify-register.md}`, spec §9 |
 | **5c-3** | 6 | `crates/koma-render/src/{ambient.rs, stats.rs, renderer.rs, textures.rs, uniforms.rs, testing.rs, shaders/convert.wgsl, shaders/convert_semi.wgsl, shaders/ambient_sum.wgsl, shaders/scale.wgsl}`, `crates/koma-render/README.md`, `docs/progress.md` |
 | **5c-4** | 7 | `crates/koma-render/src/{blur.rs, glass.rs, renderer.rs, frame.rs, testing.rs, shaders/glass.wgsl}`, `crates/koma-render/README.md`, `docs/progress.md` |
 | **5c-5** | 8–9 | `crates/koma-viewer/{src/viewer.rs, src/window.rs, ui/viewer.slint, README.md}`, `crates/koma-render/examples/measure.rs`, `crates/koma-ffmpeg/tests/media/{generate.sh, generated.txt}`, `docs/{testing/sample-media.md, testing/performance.md, progress.md, roadmap.md, verify-register.md}`, spec §9 |
@@ -68,7 +68,7 @@
   - `upward_cut_needs_a_second_frame`: scene mean 0.3 at 300; one frame mean 0.5 peak 2000 → peak still 300; the next frame mean 0.5 peak 1800 → `peak() == 1800.0`.
   - `single_flash_moves_nothing`: scene 0.3 / 300; flash 0.5 / 2000; back to 0.3 / 300 → `peak() == 300.0` and the running mean unchanged (a later frame at mean 0.3 + 0.05 is not a cut candidate).
   - `strobe_does_not_flicker`: 10 alternating flash and scene frames → `peak()` stays 300 for every frame.
-  - `in_scene_easing_uses_seconds`: from 300 toward 600 with mean difference below `CUT_LOW`: after `elapsed = 0.2 s` the peak is `300 + 300 * (1 - e^-1)` (rise), and from 600 toward 300 after `1.0 s` it is `600 - 300 * (1 - e^-1)` (fall); the rise result is the same from 24 updates of `1/120 s` and from 5 updates of `0.04 s` (both 0.2 s in total) within `1e-9`.
+  - `in_scene_easing_uses_seconds`: from 300 toward 600 with mean difference below `CUT_LOW`: after `elapsed = 0.2 s` the peak is `300 + 300 * (1 - e^-1)` (rise), and from 600 toward 300 after `1.0 s` it is `600 - 300 * (1 - e^-1)` (fall); the rise result is the same from 25 updates of `8 ms` (exact in nanoseconds, unlike `1/120 s`) and from 5 updates of `0.04 s` (both 0.2 s in total) within `1e-9`.
   - `between_thresholds_eases_and_cannot_cut`: mean difference 0.05 → peak eases, never jumps.
   - `peak_is_clamped`: stats with `peak_nits` 50 → `SDR_PEAK_NITS`; 50 000 → `10_000.0`.
 
@@ -125,17 +125,17 @@
   - `koma_player::Picture` gains `pub discontinuity: bool` (true on the first picture whose epoch differs from the previous shown picture's) and `pub elapsed: Duration` (media time since the previous shown picture of the same epoch; `ZERO` on a discontinuity or the first picture).
   - `SlotMeta` gains `transfer: Transfer` and `static_peak: f64`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `koma-player` (`frames.rs` tests): `discontinuity_marks_the_first_picture_of_a_new_epoch` (restart with a new epoch → first `take` sets it, the second clears it); `elapsed_is_the_media_time_between_shown_pictures` (pictures at 0, 41.7 ms, 83.4 ms → 0, 41.7 ms, 41.7 ms; after a restart → 0).
   - `koma-render` (`renderer.rs` GPU tests): `paused_frame_redraws_with_new_uniforms`: upload one HDR10 PQ frame, draw with `dynamic_peak: true` then with `false` after feeding the tracker a 300 cd/m² stats (through a `#[cfg(test)]` hook `Renderer::feed_stats_for_test`) → highlight pixels differ and each matches `testing::reference` with the matching curve; `staged_frame_curve_is_corrected_at_draw` (a staged PQ slot draws with the tracker's curve, not the packed static one); `output_new_defaults` (values above).
-- [ ] **Step 2: Run them to see them fail** — Expected: compile errors.
-- [ ] **Step 3: Implement**
+- [x] **Step 2: Run them to see them fail** — Expected: compile errors.
+- [x] **Step 3: Implement**
   - `Renderer` owns a `wgpu::util::StagingBelt` (chunk 4 KiB) and writes the tonemap `vec4` (bytes `128..144`) and `flags.w` (bytes `172..176`) of the convert uniforms, and the scale uniforms, through `belt.write_buffer` on the draw's encoder, then `belt.finish_and_recall_on_submit(encoder)`; `draw_gpu` uses its own encoder the same way instead of `queue.write_buffer`.
   - Scale uniform buffers in `TargetTextures` become `UNIFORM | COPY_DST` (no longer `mapped_uniform`) and are written per draw.
   - The curve for each draw: `Curve::new(tracker.peak())` for PQ with `dynamic_peak`, else `Curve::new(source_peak(hdr))` (5a); a staged slot uses `SlotMeta.transfer` and `.static_peak`.
   - Every existing call site and test builds `Output::new(..)`; `koma-viewer` fills `frame` from `Picture` (`new: fresh`, `discontinuity`, `elapsed`).
-- [ ] **Step 4: Run the tests to see them pass** — `cargo test -p koma-render -p koma-player -p koma-viewer`.
-- [ ] **Step 5: Commit** — `feat(render): write changing uniforms per draw`
+- [x] **Step 4: Run the tests to see them pass** — `cargo test -p koma-render -p koma-player -p koma-viewer`.
+- [x] **Step 5: Commit** — `feat(render): write changing uniforms per draw`
 
 ### Task 4: Compute convert with the histogram (PR 5c-2)
 
