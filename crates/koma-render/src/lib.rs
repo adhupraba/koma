@@ -7,15 +7,11 @@
 pub use wgpu;
 
 pub mod ambient;
-// The glass passes of pull request 5c-4b are the only caller; until then only the tests use the kernel.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the glass passes of 5c-4b")
-)]
 mod blur;
 pub mod colour;
 mod device_select;
 pub mod frame;
+pub mod glass;
 #[allow(unsafe_code)] // ADR-0019 / ADR-0049: wgpu-hal device setup and zero-copy surface import
 pub mod interop;
 pub mod layout;
@@ -31,6 +27,7 @@ pub mod tonemap;
 pub mod transfer;
 pub(crate) mod uniforms;
 
+pub use glass::glass_size;
 pub use interop::{HwDecodeCap, SharedGpu, open_device};
 pub use renderer::{Encoding, FrameTiming, Glass, Output, Renderer, Scaler, TIMESTAMP_COUNT};
 pub use staging::{Slot, Staging};

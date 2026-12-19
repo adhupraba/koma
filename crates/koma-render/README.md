@@ -52,8 +52,12 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     (`Clone, Copy, Debug, PartialEq`); `Output::new(scaler, encoding)` gives ambient `0.0`, no glass, dynamic peak on and
     `FrameTiming::REPEAT`. `FrameTiming { new, discontinuity, elapsed }` says what a draw shows, filled from
     `koma_player::Picture`. `ambient` is the glow level in the letterbox bars, clamped to 0 to 1 with NaN as 0 (off);
-    `koma-render` holds no level values (the levels are theme tokens). `Glass { target, sigma_px }` is not rendered yet: a draw with `glass: Some` returns
-    `RenderError::GlassTarget` before recording anything. With `dynamic_peak`, PQ frames use the renderer's
+    `koma-render` holds no level values (the levels are theme tokens). `Glass { target, sigma_px }` asks for the glass
+    backdrop: `target` is the caller's `Rgba8Unorm` texture of `glass_size` of the draw's target with
+    `RENDER_ATTACHMENT | TEXTURE_BINDING` usage, and `sigma_px` the blur's standard deviation in physical pixels of the
+    target (the 24-pixel token times the window's scale factor; `koma-render` divides it by 4 and clamps it to 24
+    quarter-size pixels). A glass texture of another size, format or usage returns `RenderError::GlassTarget` before
+    anything is recorded: nothing is drawn or submitted and the renderer is left as it was. With `dynamic_peak`, PQ frames use the renderer's
     `PeakTracker` peak, fed by the histogram the convert pass counts (until the first read-back histogram after a reset
     arrives it stays at the stream's static peak); HLG and SDR count nothing and keep their static curves.
   - `Renderer::new(device)` builds the planar and semi-planar convert compute pipelines, the ambient sum, scale and output
@@ -74,18 +78,23 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     sums the tone-mapped linear picture into the 48 × 24 cells (see Invariants) and runs the ambient sum pass; the scale
     pass then fills the bars with the copy enlarged by a cubic B-spline, as `ambient::glow` blends it. The uniforms that
     change per draw (the convert pass tone vector, `flags.w` and `stats`, the scale uniforms with their `glow` vector, and
-    the output uniforms) are written through a `wgpu::util::StagingBelt` (4 KiB chunks) on the draw's encoder, so a paused
+    the output uniforms, and the glass kernel) are written through a `wgpu::util::StagingBelt` (4 KiB chunks) on the draw's encoder, so a paused
     picture redraws with new settings. The convert uniform block is `CONVERT_SIZE` = 224 bytes; its last vector `stats`
     (bytes 208..224) is `[count_histogram, sum_ambient, tiles_x, 0]`. The scale block is `SCALE_SIZE` = 48 bytes; its
-    last vector (bytes 32..48) is `[ambient_level (f32 bits), glow_on, target width, target height]`.
+    last vector (bytes 32..48) is `[ambient_level (f32 bits), glow_on, target width, target height]`. With
+    `output.glass`, three more passes follow the output pass (see Invariants): a 4 × 4 reduction in linear light,
+    sRGB-encoded into a quarter-size `Rgba16Float` texture, a horizontal Gaussian into a second one, and a vertical
+    Gaussian with the output pass's IGN dither into the glass texture. The glass uniform block is `GLASS_SIZE` = 608
+    bytes: `[tap count, dither scale (f32 bits), 0, 0]`, then one `(offset, weight, 0, 0)` vector per stored tap. With
+    no frame to draw, the glass texture is cleared to opaque black, as the picture is.
   - `Renderer::wants_redraw() -> bool` is `true` while a histogram counted by an earlier draw has not been applied or
     dropped; the caller draws once more when it is set, so a paused picture shows the tracked curve. A counting draw that
     finds every slot busy (a reset while the GPU is behind) still leaves it `true`: a slot is awaited exactly while it is
     not free, and the next draw frees the slots whose readbacks landed and claims one for the counting the reset owes.
   - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] = 10
-    pass timestamps (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass; the
-    glass passes do not exist yet, and a pass that does not run, such as the ambient sum when the copy is not remade,
-    still writes its pair with an empty compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
+    pass timestamps (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass, begun
+    by the reduction and ended by the vertical blur; a pass that does not run, such as the ambient sum when the copy is
+    not remade or the glass when none is asked for, still writes its pair with an empty compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
     to black).
   - `Renderer::draw_gpu(device, queue, frame, target, output) -> Result<wgpu::SubmissionIndex, RenderError>` and
     `Renderer::draw_gpu_timed(..., query_set)` import (cached by `(pool_id, handle)` with stale-pool eviction),
@@ -93,6 +102,10 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     barriers for VA-API DMA-BUF), convert, scale, dither and submit a zero-copy hardware `GpuFrame`.
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
+
+- `glass::glass_size(target) -> (u32, u32)` (re-exported at the crate root) — the size of the glass texture for a
+  `target`-sized picture: a quarter of each side, rounded up, at least 1. The caller recreates the picture and glass
+  textures together on a resize.
 
 - `ambient::{AMBIENT_SIZE, glow}` — the ambient light of step 5c: `AMBIENT_SIZE` = (48, 24) cells of the copy, and
   `glow(level, rgb)`, the glow's linear light for the enlarged copy `rgb`, `decode(level · encode(c))` per channel with the
@@ -207,11 +220,18 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   NaN) the bars are black, the picture is the same as with the glow on, the convert pass sums nothing and the ambient sum
   pass does not run.
 
-- Glass blur kernel (step 5 design, section 7.6; used by the glass passes of pull request 5c-4b): the crate-private
-  `blur::kernel(sigma)` normalises the Gaussian out to `ceil(3 σ)` texels with σ clamped to 0 to 24 (NaN as 0) and
-  folds each one-side pair `(a, a + 1)` into one bilinear fetch at `a + w[a + 1] / (w[a] + w[a + 1])` with the pair's
-  summed weight, so the sampler's linear interpolation gives back both weights (exact to 1e-12 in `f64`). At most
-  `MAX_STORED_TAPS` = 37 entries (the centre and 36 pairs for σ = 24).
+- Glass backdrop (step 5 design, section 7.6): each quarter-size texel is the average of the 4 × 4 target pixels under
+  it in linear light, where pixels past the last row or column are read as that row or column (`textureLoad` with
+  clamped coordinates), then sRGB-encoded; the blur works on these encoded values, as Slint's Skia `backdrop-blur` does
+  on an 8-bit `UNORM` surface (V-88). The crate-private `blur::kernel(sigma)` normalises the Gaussian out to
+  `ceil(3 σ)` texels with σ clamped to 0 to 24 (NaN as 0) and folds each one-side pair `(a, a + 1)` into one bilinear
+  fetch at `a + w[a + 1] / (w[a] + w[a + 1])` with the pair's summed weight, so the sampler's linear interpolation gives
+  back both weights (exact to 1e-12 in `f64`); the centre is read with `textureLoad`. At most `MAX_STORED_TAPS` = 37
+  entries (the centre and 36 pairs for σ = 24, 73 fetches per pass), so the uniform buffer is made once and the shader
+  loop has the constant bound 37 with the tap count clamped to it. The sampler is bilinear with `ClampToEdge`, which
+  equals clamping each tap's index to the edge texel. The two quarter-size intermediates and their bind groups belong
+  to the target-size textures: made by the first glass draw at a target key and dropped with them, so steady state
+  allocates nothing. Glass leaves the picture byte for byte unchanged.
 
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
@@ -240,7 +260,14 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   with every test signal at least a quarter bin from a bin edge), the tracker fed through the readback ring (cuts,
   flashes, discontinuities, stream changes, a paused frame, a full ring and dropped encoders); pass timestamps;
   `open_device()` rendering and `draw_gpu` validation errors; and `Staging` ring capacity,
-  drop reclaim, and byte-for-byte parity with direct uploads.
+  drop reclaim, and byte-for-byte parity with direct uploads; the glass kernel (weights sum to 1, folding reproduces the
+  unfolded convolution of an impulse and of a varied signal near both edges to 1e-12, the clamp at σ = 24), `glass_size`
+  and the glass texture checks, and on the GPU the glass against `testing::reference_glass` computed from the GPU's own
+  scaled picture (odd target sizes with bars, σ from 0.75 to above the clamp, every channel within one code plus the
+  slack of the sampler's 8-bit sub-texel precision, and the dither spreading a flat picture over two codes), opaque
+  black glass with no frame, refused glass textures of the wrong size, format or usage that leave the picture, the
+  glass texture and the readback ring untouched (and `draw_gpu` keeping the uploaded frame), and the picture unchanged
+  by glass.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
   per-pass GPU timings (all ten timestamps, plus convert + scale) for a PQ frame with the histogram counted, the same frame
   with nothing counted, and an SDR frame. `... --example measure <case> [bicubic|bilinear]`, with `<case>` one of

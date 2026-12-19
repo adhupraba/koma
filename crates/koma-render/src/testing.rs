@@ -11,6 +11,7 @@ use koma_core::hw::{CropRect, SemiPlanarFormat};
 use koma_core::{ColourDescription, ColourMatrix, ColourRange, ColourTransfer, PixelFormat};
 
 use crate::ambient::{self, AMBIENT_SIZE};
+use crate::blur;
 use crate::colour::{self, Matrix, Resolved, Transfer};
 use crate::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use crate::layout;
@@ -728,6 +729,127 @@ pub(crate) fn assert_image_near(actual: &[[u8; 4]], expected: &[[u8; 4]], label:
         mean <= 0.25,
         "{label}: mean channel error {mean:.4} > 0.25 (max {max_err})"
     );
+}
+
+/// One pixel of the glass reference: per channel the 8-bit code before rounding, and the slack in codes that the
+/// bilinear sampler's sub-texel precision allows. The `1/256` figure assumes 8-bit sub-texel precision, measured on
+/// RADV and NVIDIA; Vulkan only guarantees 4 bits [Verify].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GlassCode {
+    pub(crate) codes: [f64; 3],
+    pub(crate) bound: f64,
+}
+
+/// One Gaussian pass of the glass reference along `horizontal` or vertically over a `size` image `src`, with
+/// edge-clamped indices; returns the blurred image and, per pixel, `carried` blurred plus the sub-texel slack of this
+/// pass: `1/256` of each folded pair's weight times the largest channel difference between the pair's two texels.
+fn glass_blur(
+    src: &[[f64; 3]],
+    carried: &[f64],
+    size: (u32, u32),
+    sigma: f64,
+    horizontal: bool,
+) -> (Vec<[f64; 3]>, Vec<f64>) {
+    let (weights, radius) = blur::weights(sigma);
+    let (w, h) = size;
+    let mut out = Vec::with_capacity(src.len());
+    let mut bound = Vec::with_capacity(src.len());
+    for y in 0..h {
+        for x in 0..w {
+            let at = |d: i64| {
+                if horizontal {
+                    y as usize * w as usize + clamp_idx(i64::from(x) + d, w)
+                } else {
+                    clamp_idx(i64::from(y) + d, h) * w as usize + x as usize
+                }
+            };
+            let mut value = [0.0; 3];
+            let mut slack = 0.0;
+            for (distance, &weight) in (0_i64..).zip(&weights[..=radius]) {
+                let sides = if distance == 0 { 1 } else { 2 };
+                for d in [distance, -distance].into_iter().take(sides) {
+                    for c in 0..3 {
+                        value[c] += weight * src[at(d)][c];
+                    }
+                    slack += weight * carried[at(d)];
+                }
+            }
+            let differs = |a: usize, b: usize| {
+                (0..3)
+                    .map(|c| (src[a][c] - src[b][c]).abs())
+                    .fold(0.0, f64::max)
+            };
+            for (a, near) in (1_i64..).step_by(2).zip((1..=radius).step_by(2)) {
+                let pair = weights[near] + weights[near + 1];
+                slack += pair * (differs(at(a), at(a + 1)) + differs(at(-a), at(-a - 1))) / 256.0;
+            }
+            out.push(value);
+            bound.push(slack);
+        }
+    }
+    (out, bound)
+}
+
+/// The glass backdrop of a `target`-sized linear picture `scaled` (row-major, as the scale pass wrote it) for a blur of
+/// `sigma_px` target pixels (step 5 design, section 7.6): the 4 × 4 average in linear light with edge-clamped pixels,
+/// sRGB encoded, blurred by the unfolded Gaussian of a quarter of the sigma with edge-clamped indices, and dithered.
+pub(crate) fn reference_glass(
+    scaled: &[[f32; 4]],
+    target: (u32, u32),
+    sigma_px: f32,
+) -> Vec<GlassCode> {
+    let (tw, th) = target;
+    let size = crate::glass::glass_size(target);
+    let mut reduced = Vec::with_capacity((size.0 * size.1) as usize);
+    for qy in 0..size.1 {
+        for qx in 0..size.0 {
+            let mut sum = [0.0; 3];
+            for j in 0..4 {
+                for i in 0..4 {
+                    let (x, y) = ((4 * qx + i).min(tw - 1), (4 * qy + j).min(th - 1));
+                    let px = scaled[(y * tw + x) as usize];
+                    for c in 0..3 {
+                        sum[c] += f64::from(px[c]);
+                    }
+                }
+            }
+            reduced.push(sum.map(|s| transfer::srgb_encode(s / 16.0)));
+        }
+    }
+    let sigma = f64::from(sigma_px) / 4.0;
+    let none = vec![0.0; reduced.len()];
+    let (across, carried) = glass_blur(&reduced, &none, size, sigma, true);
+    let (blurred, bound) = glass_blur(&across, &carried, size, sigma, false);
+    (0..size.1)
+        .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+        .zip(blurred.iter().zip(&bound))
+        .map(|((x, y), (value, &slack))| {
+            let dither = (ign(x, y) - 0.5) / 255.0;
+            GlassCode {
+                codes: value.map(|v| (v + dither).clamp(0.0, 1.0) * 255.0),
+                bound: slack * 255.0,
+            }
+        })
+        .collect()
+}
+
+/// Verifies a read-back glass texture against [`reference_glass`]: alpha opaque and every channel within one code plus
+/// its sub-texel slack. The one code holds the final rounding (half a code) and the two `Rgba16Float` intermediates,
+/// each within one `f16` step of an encoded value in 0 to 1 (2^-11, an eighth of a code). The measured bias is about
+/// -0.1 code; the cause (round-toward-zero `f16` writes) is an inference, not checked against the Vulkan spec.
+pub(crate) fn assert_glass_near(actual: &[[u8; 4]], expected: &[GlassCode], label: &str) {
+    assert_eq!(actual.len(), expected.len(), "{label}: length mismatch");
+    for (idx, (gpu, cpu)) in actual.iter().zip(expected).enumerate() {
+        assert_eq!(gpu[3], 255, "{label} px {idx}: alpha");
+        for (c, (&got, &want)) in gpu[..3].iter().zip(&cpu.codes).enumerate() {
+            let err = f64::from(got) - want;
+            let limit = 1.0 + cpu.bound;
+            assert!(
+                err.abs() <= limit,
+                "{label} px {idx} ch {c}: gpu {got} vs ref {want:.3} (limit {limit:.3})"
+            );
+        }
+    }
 }
 
 /// Encodes an `[r, g, b]` triple in `[0, 1]` into `(Y, Cb, Cr)` integer codes for `(matrix, full_range, bits)`.
