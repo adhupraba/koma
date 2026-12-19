@@ -751,11 +751,20 @@ fn player_with_video_stages_frames_and_defers_release() {
     player.command(open("mp4", 0, true));
     wait_for(&events, Paused);
 
-    let picture = player.frame_at(Instant::now());
-    assert!(picture.frame.is_some());
-    assert!(picture.fresh);
-    assert!(picture.staged.is_some());
-    drop(picture);
+    // A busy queue brings no picture; the contract is to ask again soon, also while paused.
+    let shown = (0..500).find_map(|_| {
+        let picture = player.frame_at(Instant::now());
+        let shown = (!picture.busy).then(|| {
+            (
+                picture.frame.is_some(),
+                picture.fresh,
+                picture.staged.is_some(),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(2));
+        shown
+    });
+    assert_eq!(shown, Some((true, true, true)));
 
     // Deferring release keeps the shown frame alive even if the player is dropped before completion.
     let frames = Arc::clone(&player.frames);
