@@ -59,6 +59,10 @@ pages takes its colour from the featured or opened title:
 | `shade-player-bottom` | #0A0508 @ 88% → 0% over the bottom 34% | player controls |
 | `shade-player-top` | #0A0508 @ 70% → 0% over the top 18% | player title |
 | `wash-genre` | `house` @ 62% over the genre backdrop | genre signs |
+| `ambient-subtle` | 0.3 | ambient light level Subtle: opacity of the glow in sRGB-encoded values ([step 5 design §7.5](../superpowers/specs/2026-12-13-koma-render-step5-design.md#75-ambient-light)) |
+| `ambient-balanced` | 0.5 | ambient light level Balanced |
+| `ambient-vivid` | 0.75 | ambient light level Vivid |
+| `ambient-max` | 1.0 | ambient light level Max (Off is no glow) |
 | `focus-ring` | `accent`, 2 px, 3 px offset | keyboard and gamepad focus |
 
 Backdrop blur is drawn by Slint's Skia renderer (FemtoVG implements it too; the software renderer does not). Over
