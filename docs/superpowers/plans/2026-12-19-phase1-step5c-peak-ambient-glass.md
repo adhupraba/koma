@@ -190,12 +190,12 @@
 
 - [x] **Step 1: Write the failing tests**
   - Pure: `glow_matches_the_mock_up_blend` at levels 0, 0.3, 0.5, 0.75, 1 for `c` 0.18 and 1.0; `level_clamps_and_rejects_nan`; `every_pixel_belongs_to_one_cell` (3840 × 2160 and 1920 × 800: counts per cell sum to the pixel count, cells contiguous); `tiny_frames_fill_every_cell` (1 × 1 and 40 × 20: cells without a pixel use `centre_pixel`, Review Focus 5); `sums_in_convert_threshold` (768 × 384 true, 767 × 384 false); `bspline_weights_sum_to_one`.
-  - GPU: `ambient_copy_is_the_exact_box_average` (against `testing::reference_ambient`, within `2^-16` plus f16 rounding, for 3840 × 2160, 1920 × 800 and 40 × 20, the last through the direct path); `glow_in_the_bars_matches_reference` (1920 × 1080 into 2560 × 1600 at level 0.5, bars against `glow(bspline-enlarged reference)`); `glow_off_leaves_black_bars` (byte-identical to 5a output); `glow_switched_on_while_paused_appears_on_the_next_draw` (copy made on that draw).
+  - GPU: `ambient_copy_is_the_exact_box_average` (against `testing::reference_ambient`, within `2^-16` plus f16 rounding, for 3840 × 2160, 1920 × 800 and 40 × 20, the last through the direct path); `glow_in_the_bars_matches_reference` (1920 × 1080 into 2560 × 1600 at level 0.5, bars against `glow(bspline-enlarged reference)`); `glow_off_leaves_black_bars_and_the_picture` (bars stay black and the picture is unchanged); `glow_switched_on_while_paused_appears_on_the_next_draw` (copy made on that draw).
 - [x] **Step 2: Run them to see them fail.**
 - [x] **Step 3: Implement** the per-tile partial sums in both convert shaders when `stats.y == 1` and `sums_in_convert` (fixed-point `u32` workgroup atomics at `FIXED_POINT_SCALE` for R, G, B and a pixel count, at most 5 × 5 cells per tile, one `vec4<u32>` per tile and overlapped cell written to the partial-sum buffer), the `ambient_sum.wgsl` pass (one invocation per cell: adds the partial sums of the tiles overlapping it, or for small crops reads the intermediate directly, then divides into the 48 × 24 `Rgba16Float` copy), and the glow branch in `scale.wgsl` (16 `textureLoad`s with B-spline weights, then `glow`), drawn in bilinear's pass and bicubic's vertical pass.
 - [x] **Step 4: Run the tests to see them pass.**
 - [x] **Step 5: Commit** — `feat(render): draw ambient light in the bars`
-- [ ] **Step 6: PR checkpoint (5c-3).**
+- [x] **Step 6: PR checkpoint (5c-3).**
 
 ### Task 7: Glass backdrop (PR 5c-4)
 
