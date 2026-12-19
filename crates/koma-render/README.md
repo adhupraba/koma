@@ -135,6 +135,8 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - Each draw writes its changing uniforms with `StagingBelt::write_buffer` and ends with
   `finish_and_recall_on_submit(encoder)` (`wgpu-30.0.2/src/util/belt.rs:136,295`, checked 2026-12-19); the chunks return
   only when the encoder is submitted, so a caller that drops an encoder after a successful draw costs one chunk allocation.
+  A caller that drops the encoder after a draw that remade the ambient copy leaves the copy marked current, so it is not
+  remade until the next upload or new frame.
   `draw_gpu` writes the whole convert block through the belt on its own render encoder instead of `queue.write_buffer`.
 - `Staging` allocates its ring buffers once when the stream shape is known (`MAP_WRITE | COPY_SRC`, 256-byte row alignment,
   512-byte inter-plane offset alignment for DX12); `Staging::write` refuses writes with `RenderError::StagingFull` when all
@@ -202,8 +204,8 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   4 KiB of histogram plus 400 bytes of cell sums (4496 bytes, within wgpu's default 16 KiB). Every shader loop has a
   constant bound and every workgroup and storage index is clamped into its array.
 - The glow is drawn only in the bars, by bilinear's single pass and bicubic's vertical pass; with the level at 0 (or
-  NaN) the bars are black and the output is byte for byte that of step 5a, the convert pass sums nothing and the ambient
-  sum pass does not run.
+  NaN) the bars are black, the picture is the same as with the glow on, the convert pass sums nothing and the ambient sum
+  pass does not run.
 
 ## Upload measurement (2026-12-14)
 Measured with `cargo run --release -p koma-render --example measure` (600 frames after 30 warm-up frames, synthetic 3840 × 2160
@@ -227,7 +229,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   scaling (1.5× up, 0.6× down, bilinear and Catmull-Rom); 1920 × 1080 into 2560 × 1600 letterboxing and anamorphic SAR; 10-bit
   anti-banding ramps; the ambient copy against the `f64` box average (3840 × 2160 and 1920 × 800 summed in the convert
   pass, 700 × 300 and 40 × 20 read directly, and a `P010` crop), the glow in the bars against `ambient::glow` of the
-  B-spline-enlarged reference for both scalers, black bars and unchanged bytes with the glow off, and the glow switched
+  B-spline-enlarged reference for both scalers, black bars and a picture unchanged by the glow when it is off, and the glow switched
   on while paused; the convert pass histogram (exactly the reference counts for planar and offset-crop `P010` frames,
   with every test signal at least a quarter bin from a bin edge), the tracker fed through the readback ring (cuts,
   flashes, discontinuities, stream changes, a paused frame, a full ring and dropped encoders); pass timestamps;

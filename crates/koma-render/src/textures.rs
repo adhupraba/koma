@@ -121,10 +121,14 @@ impl ConvertedTexture {
                     .union(wgpu::TextureUsages::COPY_SRC),
             );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            // Tests also copy the partial sums out.
+            let usage = wgpu::BufferUsages::STORAGE;
+            #[cfg(test)]
+            let usage = usage.union(wgpu::BufferUsages::COPY_SRC);
             let partials = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("koma ambient partial sums"),
                 size: ambient::partial_sums(size) * 16,
-                usage: wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_SRC),
+                usage,
                 mapped_at_creation: false,
             });
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -440,11 +444,6 @@ pub(crate) struct SourceViews<'a> {
     pub(crate) ambient: &'a wgpu::TextureView,
 }
 
-/// Usage of the target-sized linear texture: drawn by the scale pass, read by the output pass, and copied out in tests.
-const SCALED_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
-    .union(wgpu::TextureUsages::TEXTURE_BINDING)
-    .union(wgpu::TextureUsages::COPY_SRC);
-
 /// Pooled target-sized linear `Rgba16Float` texture, scale pass resources, and output bind group.
 pub(crate) struct TargetTextures {
     key: TargetKey,
@@ -494,14 +493,7 @@ impl TargetTextures {
         // invariant: SourceFrame::check and wgpu::Texture guarantee non-zero sizes
         let rect = layout::letterbox(key.src_size, key.sample_aspect, key.target_size)
             .expect("invariant: non-empty source and target sizes");
-        let scaled = create_2d(
-            device,
-            "koma scaled linear",
-            key.target_size.0,
-            key.target_size.1,
-            wgpu::TextureFormat::Rgba16Float,
-            SCALED_USAGE,
-        );
+        let scaled = scaled_texture(device, key.target_size);
         let scaled_view = scaled.create_view(&wgpu::TextureViewDescriptor::default());
 
         let passes = match key.scaler {
@@ -594,6 +586,21 @@ impl TargetTextures {
             output_bind_group,
         }
     }
+}
+
+/// The target-sized linear texture: drawn by the scale pass and read by the output pass (tests also copy it out).
+fn scaled_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TEXTURE_BINDING);
+    #[cfg(test)]
+    let usage = usage.union(wgpu::TextureUsages::COPY_SRC);
+    create_2d(
+        device,
+        "koma scaled linear",
+        size.0,
+        size.1,
+        wgpu::TextureFormat::Rgba16Float,
+        usage,
+    )
 }
 
 /// Creates a uniform buffer initialised with `bytes` via `mapped_at_creation`.

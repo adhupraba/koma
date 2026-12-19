@@ -1117,17 +1117,18 @@ fn uniform_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buff
     })
 }
 
-/// The 48 × 24 `Rgba16Float` ambient copy the sum pass writes and the scale pass reads.
+/// The 48 × 24 `Rgba16Float` ambient copy the sum pass writes and the scale pass reads (tests also copy it out).
 fn ambient_copy(device: &wgpu::Device) -> wgpu::Texture {
+    let usage = wgpu::TextureUsages::STORAGE_BINDING.union(wgpu::TextureUsages::TEXTURE_BINDING);
+    #[cfg(test)]
+    let usage = usage.union(wgpu::TextureUsages::COPY_SRC);
     create_2d(
         device,
         "koma ambient copy",
         AMBIENT_SIZE.0,
         AMBIENT_SIZE.1,
         wgpu::TextureFormat::Rgba16Float,
-        wgpu::TextureUsages::STORAGE_BINDING
-            .union(wgpu::TextureUsages::TEXTURE_BINDING)
-            .union(wgpu::TextureUsages::COPY_SRC),
+        usage,
     )
 }
 

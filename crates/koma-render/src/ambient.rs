@@ -434,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn glow_off_leaves_black_bars() {
+    fn glow_off_leaves_black_bars_and_the_picture() {
         let (device, queue) = device();
         let mut renderer = Renderer::new(device);
         let frame = busy_frame(768, 384);
