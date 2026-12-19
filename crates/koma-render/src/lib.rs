@@ -13,6 +13,12 @@ pub mod frame;
 pub mod interop;
 pub mod layout;
 pub mod peak;
+// Used by the GPU readback ring in Task 4 (PR 5c-2), which removes this expectation.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the GPU readback ring in Task 4, PR 5c-2")
+)]
+mod readback;
 pub mod renderer;
 pub mod staging;
 #[cfg(test)]
