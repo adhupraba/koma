@@ -207,14 +207,14 @@
 **Interfaces:**
 - Produces: `pub fn glass_size(target: (u32, u32)) -> (u32, u32)` (`(ceil(w/4), ceil(h/4))`, at least 1); `pub(crate) struct Kernel { pub(crate) taps: [[f32; 2]; MAX_STORED_TAPS], pub(crate) count: u32 }` and `pub(crate) fn kernel(sigma_quarter_px: f64) -> Kernel` (σ clamped to 24, weights to 3 σ normalised, one-side pairs folded into `(offset, weight)` bilinear fetches; `taps[0]` is the centre).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - Pure: `kernel_weights_sum_to_one`, `kernel_is_symmetric_and_folding_is_exact` (folded taps reproduce the unfolded convolution of an impulse within `1e-12`), `sigma_is_clamped_at_scale_factor_four` (σ 30 → same as 24, 37 stored taps), `glass_size_rounds_up` (2561 × 1601 → 641 × 401; 1 × 1 → 1 × 1).
   - GPU: `glass_matches_reference` (reduction in linear light, sRGB encode, Gaussian, dither; tolerance ±1 code value plus the 8-bit sub-texel precision of bilinear sampling), with odd target sizes; `glass_without_frame_is_opaque_black`; `glass_target_wrong_size_submits_nothing` and the same for format and missing `RENDER_ATTACHMENT | TEXTURE_BINDING` usage (Review Focus 4: `RenderError::GlassTarget`, the picture target untouched, no encoder commands); `no_glass_output_unchanged`.
-- [ ] **Step 2: Run them to see them fail.**
-- [ ] **Step 3: Implement** three passes in `glass.wgsl` after the scale pass: reduce 4 × 4 from the target-size `Rgba16Float`, average in linear light, sRGB-encode into a quarter-size `Rgba16Float`; horizontal Gaussian into a second quarter-size texture; vertical Gaussian plus IGN dither into the caller's `Rgba8Unorm`. Edges clamp (`textureLoad` with clamped coordinates). Validation runs before any recording.
-- [ ] **Step 4: Run the tests to see them pass.**
-- [ ] **Step 5: Commit** — `feat(render): add the glass backdrop`
-- [ ] **Step 6: PR checkpoint (5c-4).**
+- [x] **Step 2: Run them to see them fail.**
+- [x] **Step 3: Implement** three passes in `glass.wgsl` after the scale pass: reduce 4 × 4 from the target-size `Rgba16Float`, average in linear light, sRGB-encode into a quarter-size `Rgba16Float`; horizontal Gaussian into a second quarter-size texture; vertical Gaussian plus IGN dither into the caller's `Rgba8Unorm`. Edges clamp (`textureLoad` with clamped coordinates). Validation runs before any recording.
+- [x] **Step 4: Run the tests to see them pass.**
+- [x] **Step 5: Commit** — `feat(render): add the glass backdrop`
+- [x] **Step 6: PR checkpoint (5c-4).**
 
 ### Task 8: `koma-viewer` keys and test panel (PR 5c-5)
 

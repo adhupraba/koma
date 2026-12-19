@@ -11,6 +11,7 @@ use crate::ambient::{self, AMBIENT_SIZE};
 use crate::colour::{self, Transfer};
 use crate::device_select;
 use crate::frame::{GpuFrame, RenderError, SemiPlanarFrame, SourceFrame};
+use crate::glass::{self, GlassPasses};
 use crate::interop::{self, GpuImportCache};
 #[cfg(test)]
 use crate::peak::{FrameStats, HISTOGRAM_BINS};
@@ -78,9 +79,10 @@ impl FrameTiming {
 /// The frosted glass backdrop a draw also renders into a caller texture (step 5 design, section 7.7).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glass<'a> {
-    /// The texture that receives the blurred backdrop.
+    /// The texture that receives the blurred backdrop: `Rgba8Unorm`, [`crate::glass_size`] of the draw's target, with
+    /// `RENDER_ATTACHMENT | TEXTURE_BINDING` usage.
     pub target: &'a wgpu::Texture,
-    /// The blur's standard deviation, in physical pixels.
+    /// The blur's standard deviation, in physical pixels of the target (clamped to 0 to 96: 24 quarter-size pixels).
     pub sigma_px: f32,
 }
 
@@ -93,7 +95,7 @@ pub struct Output<'a> {
     pub encoding: Encoding,
     /// The ambient glow level, from 0 (off) to 1.
     pub ambient: f32,
-    /// The glass backdrop to render as well; not supported yet, so `Some` returns [`RenderError::GlassTarget`].
+    /// The glass backdrop to render as well, into a texture of [`crate::glass_size`] of the target.
     pub glass: Option<Glass<'a>>,
     /// Whether PQ frames are tone mapped for the measured scene peak instead of the stream's static peak; a
     /// development switch, the player always passes `true`.
@@ -178,6 +180,7 @@ pub struct Renderer {
     output_uniforms: wgpu::Buffer,
     ambient_sum_pipeline: wgpu::ComputePipeline,
     ambient_sum_layout: wgpu::BindGroupLayout,
+    glass: GlassPasses,
     /// The 48 × 24 `Rgba16Float` ambient copy, made once with the renderer.
     #[cfg(test)]
     ambient: wgpu::Texture,
@@ -287,6 +290,7 @@ impl Renderer {
             output_uniforms,
             ambient_sum_pipeline,
             ambient_sum_layout,
+            glass: GlassPasses::new(device),
             #[cfg(test)]
             ambient,
             ambient_view,
@@ -512,14 +516,17 @@ impl Renderer {
 
     /// Records the rendering passes for the last uploaded frame into `encoder`, targeting `target`.
     ///
-    /// When no frame is uploaded (or the last [`Renderer::upload`] failed), clears `target` to opaque black.
+    /// When no frame is uploaded (or the last [`Renderer::upload`] failed), clears `target` (and the glass texture) to
+    /// opaque black. With `output.glass`, the blurred backdrop is rendered into its texture as well (step 5 design,
+    /// section 7.6).
     ///
     /// The uniforms that change per draw (the tone curve and the scale passes) are written through `encoder`, so a
     /// paused picture redraws with new settings; their staging chunks return once `encoder` is submitted.
     ///
     /// # Errors
     /// Returns [`RenderError::UnsupportedFormat`] when `target`'s format does not match the requested output, or
-    /// [`RenderError::GlassTarget`] when `output.glass` is set; nothing is recorded then.
+    /// [`RenderError::GlassTarget`] when the glass texture's size, format or usage does not suit `target`; nothing is
+    /// recorded then.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
@@ -562,7 +569,8 @@ impl Renderer {
     ///
     /// # Errors
     /// - [`RenderError::UnsupportedFormat`] when `target`'s format does not match `output.encoding`.
-    /// - [`RenderError::GlassTarget`] when `output.glass` is set.
+    /// - [`RenderError::GlassTarget`] when the glass texture's size, format or usage does not suit `target`; the
+    ///   renderer is left as it was.
     /// - [`RenderError::PlaneMismatch`] when the surface's visible crop does not fit inside its coded dimensions.
     /// - [`RenderError::HardwareImport`] when the surface cannot be imported or synchronised on `device`.
     pub fn draw_gpu(
@@ -604,11 +612,9 @@ impl Renderer {
         output: Output<'_>,
         timestamps: Option<&wgpu::QuerySet>,
     ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        glass::check(output.glass, target)?;
         self.active = None;
         let Encoding::Srgb8 = output.encoding;
-        if output.glass.is_some() {
-            return Err(RenderError::GlassTarget);
-        }
         let crop = frame.surface.crop();
         device_select::validate_gpu_draw_inputs(target.format(), frame.surface.coded_size(), crop)?;
         self.ensure_converted(device, (crop.width, crop.height));
@@ -646,11 +652,12 @@ impl Renderer {
         if target.format() != wgpu::TextureFormat::Rgba8Unorm {
             return Err(RenderError::UnsupportedFormat);
         }
-        if output.glass.is_some() {
-            return Err(RenderError::GlassTarget);
-        }
+        glass::check(output.glass, target)?;
         let Some(active) = self.active else {
             clear_black(encoder, target);
+            if let Some(glass) = output.glass {
+                clear_black(encoder, glass.target);
+            }
             return Ok(false);
         };
         let (ActiveSource::Planar(_, tone) | ActiveSource::SemiPlanar(_, tone)) = active;
@@ -752,7 +759,7 @@ impl Renderer {
             &mut self.belt,
             encoder,
             &self.scale_pipeline,
-            target_tex,
+            &*target_tex,
             glow,
             timestamps,
         );
@@ -774,12 +781,20 @@ impl Renderer {
             &target_tex.output_bind_group,
             pass_timestamps(timestamps, Some(4), Some(5)),
         );
-        // The glass passes do not exist yet; their timestamp pair is still written.
-        skipped_pass(
-            encoder,
-            "koma glass (skipped)",
-            compute_timestamps(timestamps, 8),
-        );
+        if let Some(glass) = output.glass {
+            let size = (target.width(), target.height());
+            let textures = target_tex
+                .glass
+                .get_or_insert_with(|| self.glass.textures(device, &target_tex.scaled_view, size));
+            self.glass
+                .record(&mut self.belt, encoder, textures, glass, timestamps);
+        } else {
+            skipped_pass(
+                encoder,
+                "koma glass (skipped)",
+                compute_timestamps(timestamps, 8),
+            );
+        }
         self.belt.finish_and_recall_on_submit(encoder);
     }
 
@@ -1021,7 +1036,7 @@ pub(crate) fn pack_semi_planar_convert_uniforms(
 }
 
 /// Writes `bytes` into `buffer` at `offset` through `belt` on `encoder` (step 5 design, section 7.7).
-fn stage(
+pub(crate) fn stage(
     belt: &mut wgpu::util::StagingBelt,
     encoder: &mut wgpu::CommandEncoder,
     buffer: &wgpu::Buffer,
@@ -1108,7 +1123,7 @@ fn record_scale(
 }
 
 /// A uniform buffer of `size` bytes that every draw writes through the staging belt.
-fn uniform_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
+pub(crate) fn uniform_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: size as u64,
@@ -1132,7 +1147,7 @@ fn ambient_copy(device: &wgpu::Device) -> wgpu::Texture {
     )
 }
 
-fn uniform_entry(
+pub(crate) fn uniform_entry(
     binding: u32,
     size: usize,
     visibility: wgpu::ShaderStages,
@@ -1149,7 +1164,7 @@ fn uniform_entry(
     }
 }
 
-fn texture_entry(
+pub(crate) fn texture_entry(
     binding: u32,
     sample_type: wgpu::TextureSampleType,
     visibility: wgpu::ShaderStages,
@@ -1173,20 +1188,39 @@ fn fullscreen_pipeline(
     wgsl: &str,
     target_format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    fullscreen_entry_pipeline(
+        device,
+        label,
+        bind_group_layout,
+        &shader,
+        "fs_main",
+        target_format,
+    )
+}
+
+/// A pipeline that draws one full-target triangle with `shader`'s `vs_main` and the fragment entry point `entry`.
+pub(crate) fn fullscreen_entry_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    bind_group_layout: &wgpu::BindGroupLayout,
+    shader: &wgpu::ShaderModule,
+    entry: &str,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(label),
         bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-    });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[],
@@ -1195,8 +1229,8 @@ fn fullscreen_pipeline(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
+            module: shader,
+            entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
@@ -1578,38 +1612,41 @@ mod tests {
 
     fn assert_odd_and_single_row(renderer: &mut Renderer) {
         let colour = linear_bt709_colour(Matrix::Bt709, false);
-        let mut owned = OwnedFrame::new(PixelFormat::Yuv420p, 1919, 1079, colour, 32);
+        // Odd in both directions and not a multiple of the 64 × 64 convert tile: 4 × 3 tiles, the last ones partial.
+        let (w, h) = (199_u32, 135_u32);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let mut owned = OwnedFrame::new(PixelFormat::Yuv420p, w, h, colour, 32);
         owned.fill_plane(0, 64);
         owned.fill_plane(1, 128);
         owned.fill_plane(2, 128);
         let cyan = rgb_to_yuv_codes([0.0, 0.75, 0.75], Matrix::Bt709, false, 8);
         let yellow = rgb_to_yuv_codes([0.75, 0.75, 0.0], Matrix::Bt709, false, 8);
-        for y in 0..1079 {
-            owned.set_sample(0, 1918, y, cyan[0]);
+        for y in 0..h {
+            owned.set_sample(0, w - 1, y, cyan[0]);
         }
-        for x in 0..1919 {
-            owned.set_sample(0, x, 1078, yellow[0]);
+        for x in 0..w {
+            owned.set_sample(0, x, h - 1, yellow[0]);
         }
-        for cy in 0..540 {
-            owned.set_sample(1, 959, cy, cyan[1]);
-            owned.set_sample(2, 959, cy, cyan[2]);
+        for cy in 0..ch {
+            owned.set_sample(1, cw - 1, cy, cyan[1]);
+            owned.set_sample(2, cw - 1, cy, cyan[2]);
         }
-        for cx in 0..960 {
-            owned.set_sample(1, cx, 539, yellow[1]);
-            owned.set_sample(2, cx, 539, yellow[2]);
+        for cx in 0..cw {
+            owned.set_sample(1, cx, ch - 1, yellow[1]);
+            owned.set_sample(2, cx, ch - 1, yellow[2]);
         }
 
         let source = owned.as_source();
         let resolved = colour::resolve(&source.colour, source.format, source.width, source.height);
         let actual = render_linear_on(renderer, &source);
-        for y in 0..1079 {
-            let gpu = actual[(y * 1919 + 1918) as usize];
-            let cpu = reference_convert_pixel(&source, &resolved, 1918, y);
+        for y in 0..h {
+            let gpu = actual[(y * w + w - 1) as usize];
+            let cpu = reference_convert_pixel(&source, &resolved, w - 1, y);
             assert_pixel_near(gpu, cpu, LINEAR_TOL, &format!("odd last col y={y}"));
         }
-        for x in 0..1919 {
-            let gpu = actual[(1078 * 1919 + x) as usize];
-            let cpu = reference_convert_pixel(&source, &resolved, x, 1078);
+        for x in 0..w {
+            let gpu = actual[((h - 1) * w + x) as usize];
+            let cpu = reference_convert_pixel(&source, &resolved, x, h - 1);
             assert_pixel_near(gpu, cpu, LINEAR_TOL, &format!("odd last row x={x}"));
         }
         assert_pixel_near(
@@ -1651,11 +1688,11 @@ mod tests {
     fn assert_mid_stream_resize(renderer: &mut Renderer) {
         let colour = linear_bt709_colour(Matrix::Bt709, false);
         let steps = [
-            (1920_u32, 1080_u32, PixelFormat::Yuv420p, [0.75, 0.1, 0.1]),
-            (1920, 1080, PixelFormat::Yuv420p, [0.2, 0.2, 0.75]),
-            (720, 576, PixelFormat::Yuv420p, [0.1, 0.75, 0.1]),
-            (720, 576, PixelFormat::Yuv420p10, [0.75, 0.2, 0.75]),
-            (1920, 1080, PixelFormat::Yuv420p, [0.75, 0.75, 0.1]),
+            (320_u32, 180_u32, PixelFormat::Yuv420p, [0.75, 0.1, 0.1]),
+            (320, 180, PixelFormat::Yuv420p, [0.2, 0.2, 0.75]),
+            (176, 144, PixelFormat::Yuv420p, [0.1, 0.75, 0.1]),
+            (176, 144, PixelFormat::Yuv420p10, [0.75, 0.2, 0.75]),
+            (320, 180, PixelFormat::Yuv420p, [0.75, 0.75, 0.1]),
         ];
         let mut prev_texture: Option<wgpu::Texture> = None;
         let mut prev_key: Option<(u32, u32, PixelFormat)> = None;
@@ -2063,21 +2100,22 @@ mod tests {
             chroma: ChromaLocation::Left,
         };
         let codes = rgb_to_yuv_codes([0.6, 0.4, 0.8], Matrix::Bt709, true, 8);
-        let mut hd = OwnedFrame::new(PixelFormat::Yuv420p, 1920, 1080, colour, 0);
+        // 16:9 into 16:10: a 640 × 360 picture between bars of 20 rows.
+        let mut hd = OwnedFrame::new(PixelFormat::Yuv420p, 480, 270, colour, 0);
         for (plane, code) in codes.into_iter().enumerate() {
             hd.fill_plane(plane, code);
         }
         let out_cfg = Output::new(Scaler::Bicubic, Encoding::Srgb8);
-        let pixels = render_on(renderer, &hd.as_source(), (2560, 1600), out_cfg);
-        for y in (0..80_usize).chain(1520..1600) {
-            let row = &pixels[y * 2560..(y + 1) * 2560];
+        let pixels = render_on(renderer, &hd.as_source(), (640, 400), out_cfg);
+        for y in (0..20_usize).chain(380..400) {
+            let row = &pixels[y * 640..(y + 1) * 640];
             assert!(
                 row.iter().all(|&p| p == [0, 0, 0, 255]),
                 "bar row {y} must be solid opaque black"
             );
         }
-        for y in [80_usize, 800, 1519] {
-            let p = pixels[y * 2560 + 1280];
+        for y in [20_usize, 200, 379] {
+            let p = pixels[y * 640 + 320];
             assert!(p[0].abs_diff(153) <= 2 && p[1].abs_diff(102) <= 2 && p[2].abs_diff(204) <= 2);
             assert_eq!(p[3], 255);
         }
@@ -2358,12 +2396,25 @@ mod tests {
             .flat_map(u64::to_le_bytes)
             .collect();
 
+        let glass_target = crate::textures::create_2d(
+            device,
+            "test timed glass",
+            24,
+            18,
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
         for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
             queue.write_buffer(&resolve, 0, &sentinel_bytes);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            // The bicubic draw switches the glow on, so the ambient sum pass runs and writes its own pair.
+            // The bicubic draw switches the glow on, so the ambient sum pass runs and writes its own pair; the
+            // bilinear draw renders the glass, whose passes write theirs.
             let ambient = if scaler == Scaler::Bicubic { 0.5 } else { 0.0 };
+            let glass = (scaler == Scaler::Bilinear).then_some(Glass {
+                target: &glass_target,
+                sigma_px: 24.0,
+            });
             let timed = renderer
                 .draw_timed(
                     device,
@@ -2371,6 +2422,7 @@ mod tests {
                     &target,
                     Output {
                         ambient,
+                        glass,
                         ..Output::new(scaler, Encoding::Srgb8)
                     },
                     &query_set,
@@ -2574,11 +2626,12 @@ mod tests {
             }
         }
 
-        // 1920x1080 visible crop inside 1920x1088 coded P010 with toxic bright magenta in rows 1080..1088.
+        // 192x120 visible crop inside 192x128 coded P010 with toxic bright magenta in rows 120..128 (chroma rows
+        // 60..64), as 1080p surfaces are coded 1088 rows high.
         for siting in [ChromaLocation::Left, ChromaLocation::TopLeft] {
             let mut colour = linear_bt709_colour(Matrix::Bt709, false);
             colour.chroma = siting;
-            let mut planar = OwnedFrame::new(PixelFormat::Yuv420p10, 1920, 1080, colour, 0);
+            let mut planar = OwnedFrame::new(PixelFormat::Yuv420p10, 192, 120, colour, 0);
             let green = rgb_to_yuv_codes([0.1, 0.7, 0.1], Matrix::Bt709, false, 10);
             for (p, code) in green.into_iter().enumerate() {
                 planar.fill_plane(p, code);
@@ -2586,18 +2639,18 @@ mod tests {
             let semi = OwnedSemiPlanarFrame::from_planar_with_padding(
                 SemiPlanarFormat::P010,
                 &planar,
-                (1920, 1088),
+                (192, 128),
                 (0, 0),
                 [1023, 1023, 1023],
                 0,
             );
             let actual =
-                render_semi_planar_on(renderer, &semi.as_semi_planar(), (1920, 1080), output);
-            let expected = reference(&planar.as_source(), (1920, 1080), output);
+                render_semi_planar_on(renderer, &semi.as_semi_planar(), (192, 120), output);
+            let expected = reference(&planar.as_source(), (192, 120), output);
             assert_image_near(
                 &actual,
                 &expected,
-                &format!("1920x1080 in 1920x1088 toxic padding ({siting:?})"),
+                &format!("192x120 in 192x128 toxic padding ({siting:?})"),
             );
         }
 
@@ -2849,25 +2902,6 @@ mod tests {
             &fixed_1000,
             &reference(&source, size, fixed),
             "staged static peak",
-        );
-    }
-
-    #[test]
-    fn glass_is_refused_before_anything_is_recorded() {
-        let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
-        let target = make_rgba8_target(device, 4, 4);
-        let glass_target = make_rgba8_target(device, 1, 1);
-        let output = Output {
-            glass: Some(Glass {
-                target: &glass_target,
-                sigma_px: 24.0,
-            }),
-            ..Output::new(Scaler::Bilinear, Encoding::Srgb8)
-        };
-        assert_eq!(
-            draw_into(&mut renderer, device, queue, &target, output),
-            Err(RenderError::GlassTarget)
         );
     }
 }

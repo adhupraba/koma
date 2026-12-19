@@ -7,6 +7,7 @@ use koma_core::PixelFormat;
 use koma_core::hw::SemiPlanarFormat;
 
 use crate::ambient;
+use crate::glass::GlassTextures;
 use crate::layout::{self, Rect};
 use crate::renderer::Scaler;
 use crate::uniforms::{self, GLOW_OFFSET, SCALE_SIZE, ScaleMode};
@@ -452,6 +453,8 @@ pub(crate) struct TargetTextures {
     pub(crate) scaled_view: wgpu::TextureView,
     pub(crate) passes: ScalePasses,
     pub(crate) output_bind_group: wgpu::BindGroup,
+    /// The glass intermediates, made by the first draw at this key that asks for glass.
+    pub(crate) glass: Option<GlassTextures>,
 }
 
 impl TargetTextures {
@@ -465,7 +468,7 @@ impl TargetTextures {
         output_uniforms: &wgpu::Buffer,
         views: SourceViews<'_>,
         key: TargetKey,
-    ) -> &'a Self {
+    ) -> &'a mut Self {
         if slot.as_ref().is_none_or(|existing| existing.key != key) {
             *slot = Some(Self::new(
                 device,
@@ -477,7 +480,7 @@ impl TargetTextures {
             ));
         }
         #[allow(clippy::expect_used)] // invariant: populated above when absent or mismatched
-        slot.as_ref()
+        slot.as_mut()
             .expect("invariant: target textures initialised")
     }
 
@@ -570,20 +573,20 @@ impl TargetTextures {
             }
         };
 
-        let output_bind_group = texture_uniform_bind_group(
-            device,
-            "koma output",
-            output_layout,
-            output_uniforms,
-            &scaled_view,
-        );
         Self {
             key,
             #[cfg(test)]
             scaled,
+            output_bind_group: texture_uniform_bind_group(
+                device,
+                "koma output",
+                output_layout,
+                output_uniforms,
+                &scaled_view,
+            ),
             scaled_view,
             passes,
-            output_bind_group,
+            glass: None,
         }
     }
 }
