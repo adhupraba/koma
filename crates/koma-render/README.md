@@ -203,4 +203,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   `open_device()` rendering and `draw_gpu` validation errors; and `Staging` ring capacity,
   drop reclaim, and byte-for-byte parity with direct uploads.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
-  per-pass GPU timings.
+  per-pass GPU timings (all ten timestamps, plus convert + scale) for a PQ frame with the histogram counted, the same frame
+  with nothing counted, and an SDR frame. `... --example measure <case> [bicubic|bilinear]`, with `<case>` one of
+  `pq-counting`, `pq` or `sdr`, runs one case alone, so that every case starts from the same GPU clock state; compare
+  cases this way ([performance](../../docs/testing/performance.md)).

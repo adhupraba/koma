@@ -807,7 +807,23 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
   and the mock-up's encoded blend (7.5); the comparison switch, refusing the whole draw on a wrong glass texture, the
   viewer's ambient level at start, and the 5c GPU budgets set by the first measurement (7.7). Each is tuned with the
   owner's check (7.8) and the change recorded here.
-- **[Verify]** V-89: writing the intermediate from a compute shader does not make the scale pass slower on AMD, for
-  example through lost colour compression (7.3).
+- **[Call]** compute convert for every draw (controller decision 2026-12-19, for the owner's review after 5c). The
+  first measurement ([performance](../../testing/performance.md#compute-convert-with-histogram-counting-step-5c-2026-12-19))
+  kept 1b: with counting, convert + scale at p99 differs from 5a's by −0.097 / −0.370 ms on the AMD 780M and +0.040 /
+  +0.032 ms on the RTX 4060 (Bicubic / Bilinear), within the plan's 0.25 ms. With nothing counted the compute convert is
+  0.25 to 0.77 ms faster at p99 than 5a's fragment convert + scale on the 780M but 0.009 to 0.060 ms slower on the
+  RTX 4060. The plan's rule ("slower on either GPU") would keep the fragment convert for draws that count nothing; it
+  is not kept, because 7.3's intent is that the features cost nothing when off, the 780M (the GPU over its 3 ms budget)
+  gains, and at most 0.06 ms on the 4060, near run-to-run noise and far inside its budget, does not justify a second
+  pipeline.
+- **[Call]** 5c GPU budgets (4K synthetic frame into 2560 × 1600, p99, set from the first measurement on 2026-12-19):
+  counting the histogram adds at most 0.25 ms to convert + scale over 5a's on each GPU (measured at most +0.04 ms); the
+  ambient sums and their sum pass add at most 0.25 ms more with the glow on, and the glow in the scale pass at most
+  0.1 ms; the glass backdrop (reduction, two blur passes, encode) costs at most 0.6 ms on the AMD 780M and 0.3 ms on
+  the RTX 4060 (7.7 estimates 0.3 to 0.6 ms on the 780M); with the glow, glass and dynamic peak off a draw is no slower
+  than the measured compute convert (780M 4K Bicubic GPU sum 4.743 ms PQ, 3.913 ms SDR). The 3 ms whole-draw budget
+  stays; the 780M still misses it on 4K (4.898 ms with counting), as in 5a. The UI thread stays within 2 ms.
+- V-89 is closed (2026-12-19): the scale pass is no slower after the compute write on either GPU (7.3,
+  [verify register](../../verify-register.md)).
 - **[Verify]** V-88: every tier-1 surface Slint picks is `UNORM`, so Skia blurs sRGB-encoded values, and Skia's default
   backdrop tile mode clamps (7.6).
