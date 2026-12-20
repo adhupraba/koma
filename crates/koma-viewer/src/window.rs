@@ -19,7 +19,7 @@ use slint::{ComponentHandle, GraphicsAPI, Image, LogicalSize, RenderingState, Ti
 use crate::gpu::GpuContext;
 use crate::ui::ViewerWindow;
 use crate::viewer::{
-    Action, Key, RenderSettings, Viewer, glass_panel_clip, needs_draw, tail_percentile,
+    Action, GlowLevel, Key, RenderSettings, Viewer, glass_panel_clip, needs_draw, tail_percentile,
     title_suffix, warmup_skip,
 };
 
@@ -38,6 +38,10 @@ pub struct WindowOptions {
     pub duration: Option<MediaTime>,
     /// Optional measurement duration for Task 15 benchmarks.
     pub measure_secs: Option<u64>,
+    /// Initial ambient glow level.
+    pub glow: GlowLevel,
+    /// Whether the glass test panel is shown at start-up.
+    pub glass: bool,
 }
 
 struct TimestampCollector {
@@ -334,7 +338,7 @@ pub fn run(
     let base_title = Rc::new(options.title);
     window.set_window_title(base_title.as_str().into());
 
-    let mut initial_viewer = Viewer::new();
+    let mut initial_viewer = Viewer::with_startup(options.glow, options.glass);
     initial_viewer.set_duration(options.duration);
     let viewer = Rc::new(RefCell::new(initial_viewer));
     let player = Rc::new(RefCell::new(Some(player)));

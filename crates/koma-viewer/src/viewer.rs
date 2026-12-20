@@ -9,6 +9,46 @@ use koma_core::{Command, MediaTime, PlayerEvent, PlayerState};
 use koma_render::frame::RenderError;
 use koma_render::layout::{Rect, letterbox};
 
+/// Ambient glow level chosen at start-up with `--glow`, in [`AMBIENT_LEVELS`] order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlowLevel {
+    /// Ambient glow off.
+    #[default]
+    Off,
+    /// Subtle ambient glow.
+    Subtle,
+    /// Balanced ambient glow.
+    Balanced,
+    /// Vivid ambient glow.
+    Vivid,
+    /// Maximum ambient glow.
+    Max,
+}
+
+impl GlowLevel {
+    /// Returns this level's index in [`AMBIENT_LEVELS`].
+    fn index(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Subtle => 1,
+            Self::Balanced => 2,
+            Self::Vivid => 3,
+            Self::Max => 4,
+        }
+    }
+}
+
+fn parse_glow(name: &str) -> Option<GlowLevel> {
+    match name {
+        "off" => Some(GlowLevel::Off),
+        "subtle" => Some(GlowLevel::Subtle),
+        "balanced" => Some(GlowLevel::Balanced),
+        "vivid" => Some(GlowLevel::Vivid),
+        "max" => Some(GlowLevel::Max),
+        _ => None,
+    }
+}
+
 /// Parsed command-line options for `koma-viewer`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliArgs {
@@ -18,6 +58,10 @@ pub struct CliArgs {
     pub measure_secs: Option<u64>,
     /// Whether hardware decoding is disabled via `--no-hw`.
     pub no_hw: bool,
+    /// Initial ambient glow level (`--glow <level>`), off by default.
+    pub glow: GlowLevel,
+    /// Whether the glass test panel is shown at start-up (`--glass`).
+    pub glass: bool,
 }
 
 /// Errors from parsing `koma-viewer` command-line arguments.
@@ -27,6 +71,8 @@ pub enum CliError {
     MissingFile,
     /// `--measure` lacked a valid unsigned integer argument.
     InvalidMeasure,
+    /// `--glow` lacked one of the ambient level names.
+    InvalidGlow,
     /// An unrecognised flag was passed.
     UnknownOption,
 }
@@ -35,11 +81,14 @@ pub enum CliError {
 ///
 /// # Errors
 /// Returns [`CliError::MissingFile`] when no file argument is present, [`CliError::InvalidMeasure`]
-/// when `--measure` lacks a valid `u64`, or [`CliError::UnknownOption`] on unrecognised flags.
+/// when `--measure` lacks a valid `u64`, [`CliError::InvalidGlow`] when `--glow` lacks one of the
+/// ambient level names, or [`CliError::UnknownOption`] on unrecognised flags.
 pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, CliError> {
     let file = args.next().ok_or(CliError::MissingFile)?;
     let mut measure_secs = None;
     let mut no_hw = false;
+    let mut glow = GlowLevel::Off;
+    let mut glass = false;
     while let Some(arg) = args.next() {
         if arg == "--measure" {
             let secs = args
@@ -49,6 +98,13 @@ pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, C
             measure_secs = Some(secs);
         } else if arg == "--no-hw" {
             no_hw = true;
+        } else if arg == "--glow" {
+            glow = args
+                .next()
+                .and_then(|v| v.to_str().and_then(parse_glow))
+                .ok_or(CliError::InvalidGlow)?;
+        } else if arg == "--glass" {
+            glass = true;
         } else {
             return Err(CliError::UnknownOption);
         }
@@ -57,6 +113,8 @@ pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, C
         file,
         measure_secs,
         no_hw,
+        glow,
+        glass,
     })
 }
 
@@ -171,18 +229,24 @@ impl Default for Viewer {
 }
 
 impl Viewer {
-    /// Creates a new idle viewer state.
+    /// Creates a new idle viewer state with the default render settings.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_startup(GlowLevel::Off, false)
+    }
+
+    /// Creates a new idle viewer state with the given ambient glow level and glass panel state.
+    #[must_use]
+    pub fn with_startup(glow: GlowLevel, glass: bool) -> Self {
         Self {
             state: PlayerState::Idle,
             position: MediaTime::ZERO,
             duration: None,
             scrub: ScrubState::None,
             last_error: None,
-            ambient_level: 0,
+            ambient_level: glow.index(),
             dynamic_peak: true,
-            glass: false,
+            glass,
         }
     }
 
@@ -850,6 +914,8 @@ mod tests {
                 file: OsString::from("clip.mkv"),
                 measure_secs: None,
                 no_hw: false,
+                glow: GlowLevel::Off,
+                glass: false,
             })
         );
         assert_eq!(
@@ -858,6 +924,8 @@ mod tests {
                 file: OsString::from("clip.mkv"),
                 measure_secs: Some(8),
                 no_hw: true,
+                glow: GlowLevel::Off,
+                glass: false,
             })
         );
         assert_eq!(
@@ -866,6 +934,8 @@ mod tests {
                 file: OsString::from("clip.mkv"),
                 measure_secs: Some(12),
                 no_hw: true,
+                glow: GlowLevel::Off,
+                glass: false,
             })
         );
         assert_eq!(
@@ -879,6 +949,84 @@ mod tests {
         assert_eq!(
             parse(&["clip.mkv", "--bogus"]),
             Err(CliError::UnknownOption)
+        );
+    }
+
+    #[test]
+    fn parse_args_parses_each_glow_level_and_rejects_a_bad_one() {
+        let parse = |raw: &[&str]| parse_args(raw.iter().map(OsString::from));
+        for (name, glow) in [
+            ("off", GlowLevel::Off),
+            ("subtle", GlowLevel::Subtle),
+            ("balanced", GlowLevel::Balanced),
+            ("vivid", GlowLevel::Vivid),
+            ("max", GlowLevel::Max),
+        ] {
+            assert_eq!(
+                parse(&["clip.mkv", "--glow", name]),
+                Ok(CliArgs {
+                    file: OsString::from("clip.mkv"),
+                    measure_secs: None,
+                    no_hw: false,
+                    glow,
+                    glass: false,
+                })
+            );
+        }
+        assert_eq!(parse(&["clip.mkv", "--glow"]), Err(CliError::InvalidGlow));
+        assert_eq!(
+            parse(&["clip.mkv", "--glow", "bogus"]),
+            Err(CliError::InvalidGlow)
+        );
+        assert_eq!(
+            parse(&["clip.mkv", "--glow", "Balanced"]),
+            Err(CliError::InvalidGlow)
+        );
+    }
+
+    #[test]
+    fn parse_args_accepts_glass_and_combines_all_flags_in_any_order() {
+        let parse = |raw: &[&str]| parse_args(raw.iter().map(OsString::from));
+        assert_eq!(
+            parse(&["clip.mkv", "--glass"]),
+            Ok(CliArgs {
+                file: OsString::from("clip.mkv"),
+                measure_secs: None,
+                no_hw: false,
+                glow: GlowLevel::Off,
+                glass: true,
+            })
+        );
+        let expected = CliArgs {
+            file: OsString::from("clip.mkv"),
+            measure_secs: Some(8),
+            no_hw: true,
+            glow: GlowLevel::Balanced,
+            glass: true,
+        };
+        assert_eq!(
+            parse(&[
+                "clip.mkv",
+                "--glow",
+                "balanced",
+                "--glass",
+                "--measure",
+                "8",
+                "--no-hw",
+            ]),
+            Ok(expected.clone())
+        );
+        assert_eq!(
+            parse(&[
+                "clip.mkv",
+                "--no-hw",
+                "--measure",
+                "8",
+                "--glass",
+                "--glow",
+                "balanced",
+            ]),
+            Ok(expected)
         );
     }
 
@@ -903,6 +1051,41 @@ mod tests {
             }
         );
         assert_eq!(title_suffix(settings), "");
+    }
+
+    #[test]
+    fn starts_from_the_startup_glow_level_and_glass_state() {
+        for (glow, expected_ambient) in [
+            (GlowLevel::Off, 0.0),
+            (GlowLevel::Subtle, 0.3),
+            (GlowLevel::Balanced, 0.5),
+            (GlowLevel::Vivid, 0.75),
+            (GlowLevel::Max, 1.0),
+        ] {
+            for glass in [false, true] {
+                let viewer = Viewer::with_startup(glow, glass);
+                let settings = viewer.render_settings();
+                assert!((settings.ambient - expected_ambient).abs() < f32::EPSILON);
+                assert!(settings.dynamic_peak);
+                assert_eq!(settings.glass, glass);
+            }
+        }
+
+        // `A` cycles on from the chosen level and wraps after Max.
+        let mut viewer = Viewer::with_startup(GlowLevel::Balanced, false);
+        assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+        assert!((viewer.render_settings().ambient - 0.75).abs() < f32::EPSILON);
+        assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+        assert!((viewer.render_settings().ambient - 1.0).abs() < f32::EPSILON);
+        assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+        assert!(viewer.render_settings().ambient.abs() < f32::EPSILON);
+
+        // `G` toggles from the chosen state.
+        let mut viewer = Viewer::with_startup(GlowLevel::Off, true);
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        assert!(!viewer.render_settings().glass);
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        assert!(viewer.render_settings().glass);
     }
 
     #[test]

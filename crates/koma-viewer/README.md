@@ -8,7 +8,7 @@ step 11 removes it when the player moves into `koma-app`.
 ## Usage
 ```
 eval "$(cargo xtask ffmpeg env)"
-cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw]
+cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw] [--glow <level>] [--glass]
 ```
 - Without a file argument, exits with code `2`.
 - `Space` toggles play/pause; `Left` and `Right` scrub by ±10 s while held and send an exact seek on release; `A`
@@ -16,16 +16,19 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw]
   shows `(dynamic peak off)` in the window title while it is off; `G` shows or hides the glass test panel over the
   right third of the window; `Escape` or closing the window stops playback and exits. `A`, `D` and `G` redraw the
   current picture immediately, including while paused.
+- `--glow <off|subtle|balanced|vivid|max>` starts at the chosen ambient glow level (default `off`); `A` then cycles
+  on from that level.
+- `--glass` shows the glass test panel at start-up (default hidden); `G` then toggles from that state.
 - `--measure <seconds>` records UI-thread wall time and per-pass GPU timestamps (when supported by the adapter) for the
   given duration and logs p50/p99 summaries via `tracing` for the convert, scale, output, ambient sum and glass passes.
 - `--no-hw` disables hardware video decoding so staged software playback can be exercised and measured directly.
 
 ## Structure
-- `src/viewer.rs` — pure view-model (`Viewer`, `CliArgs`, `CliError`, `parse_args`, `Key`, `Action`, `RenderSettings`,
-  `glass_sigma_px`, `glass_panel_clip`, `title_suffix`, `warmup_skip`, `tail_percentile`): CLI flag parsing,
-  key-to-command and render setting logic, seek target accumulation and clamping, initial window sizing (80 % of work
-  area at display aspect ratio), monitor refresh timing, redraw decision, render-error deduplication, glass clip
-  arithmetic, and measurement percentile maths. Unit-tested with 100 % coverage and mutation testing.
+- `src/viewer.rs` — pure view-model (`Viewer`, `CliArgs`, `CliError`, `GlowLevel`, `parse_args`, `Key`, `Action`,
+  `RenderSettings`, `glass_sigma_px`, `glass_panel_clip`, `title_suffix`, `warmup_skip`, `tail_percentile`): CLI flag
+  parsing, key-to-command and render setting logic, seek target accumulation and clamping, initial window sizing (80 %
+  of work area at display aspect ratio), monitor refresh timing, redraw decision, render-error deduplication, glass
+  clip arithmetic, and measurement percentile maths. Unit-tested with 100 % coverage and mutation testing.
 - `src/ui.rs`, `src/gpu.rs`, `src/window.rs`, `src/main.rs`, `build.rs` — generated Slint bindings and humble wiring
   files listed in [coverage-exclusions.md](../../docs/testing/coverage-exclusions.md).
 - `ui/viewer.slint` — bare `Window` with a full-bleed picture `Image`, the glass test panel `Image` over the right
