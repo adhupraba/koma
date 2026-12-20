@@ -2,6 +2,10 @@
 
 use koma_core::MediaTime;
 
+/// Maximum number of bytes of raw cue text kept when parsing one cue; any text beyond it is
+/// truncated at a character boundary and the first part is kept without an error.
+pub(crate) const MAX_CUE_TEXT_BYTES: usize = 64 * 1024;
+
 /// A timed subtitle cue with styled text and optional placement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cue {
@@ -371,11 +375,14 @@ impl<'a> Iterator for Lines<'a> {
             Some(end) => (&rest[..end], &rest[end..]),
             None => (rest, ""),
         };
-        self.rest = if let Some(after) = tail.strip_prefix("\r\n") {
-            after
+        self.rest = if let Some(after_first_cr) = tail.strip_prefix('\r') {
+            let after_cr_run = after_first_cr.trim_start_matches('\r');
+            if let Some(after) = after_cr_run.strip_prefix('\n') {
+                after
+            } else {
+                after_first_cr
+            }
         } else if let Some(after) = tail.strip_prefix('\n') {
-            after
-        } else if let Some(after) = tail.strip_prefix('\r') {
             after
         } else {
             tail
@@ -384,8 +391,9 @@ impl<'a> Iterator for Lines<'a> {
     }
 }
 
-/// Splits `input` on LF, CRLF and lone CR, returning a lazy iterator of one-based line numbers
-/// and text without terminators. A trailing terminator does not add an empty line.
+/// Splits `input` on LF, CRLF (including one or more CRs before LF) and lone CR, returning a lazy
+/// iterator of one-based line numbers and text without terminators. A trailing terminator does not
+/// add an empty line.
 #[must_use]
 pub(crate) fn lines(input: &str) -> Lines<'_> {
     Lines {
@@ -472,6 +480,12 @@ mod tests {
             }],
             position: None,
         }
+    }
+
+    #[test]
+    fn max_cue_text_bytes_is_64_kib() {
+        assert_eq!(MAX_CUE_TEXT_BYTES, 64 * 1024);
+        assert_eq!(MAX_CUE_TEXT_BYTES, 65_536);
     }
 
     #[test]
@@ -765,6 +779,10 @@ mod tests {
         assert_eq!(
             lines("a\r\rb").collect::<Vec<_>>(),
             vec![(1, "a"), (2, ""), (3, "b")]
+        );
+        assert_eq!(
+            lines("a\r\r\nb\r\r\n\r\r\nc\r\rd").collect::<Vec<_>>(),
+            vec![(1, "a"), (2, "b"), (3, ""), (4, "c"), (5, ""), (6, "d"),]
         );
     }
 

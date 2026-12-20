@@ -2,8 +2,8 @@
 
 use crate::ParseError;
 use crate::cue::{
-    Align, Cue, Lines, Placement, VerticalAnchor, lines, parse_timestamp, sort_cues, strip_bom,
-    trim_breaks,
+    Align, Cue, Lines, MAX_CUE_TEXT_BYTES, Placement, VerticalAnchor, lines, parse_timestamp,
+    sort_cues, strip_bom, trim_breaks,
 };
 use crate::markup::parse_tagged;
 use koma_core::MediaTime;
@@ -43,7 +43,8 @@ pub fn parse(input: &str) -> Result<Vec<Cue>, ParseError> {
             }
             continue;
         };
-        let mut text_lines = Vec::new();
+        let mut raw_text = String::new();
+        let mut accepting_text = true;
         while let Some((_, next)) = lines.peek().copied() {
             if is_blank(next)
                 || is_timing_line(next)
@@ -51,10 +52,11 @@ pub fn parse(input: &str) -> Result<Vec<Cue>, ParseError> {
             {
                 break;
             }
-            text_lines.push(next);
             lines.next();
+            if accepting_text {
+                accepting_text = append_capped_line(&mut raw_text, next);
+            }
         }
-        let raw_text = text_lines.join("\n");
         let (cleaned, position) = strip_ass_overrides(&raw_text);
         let mut spans = parse_tagged(&cleaned);
         trim_breaks(&mut spans);
@@ -76,6 +78,30 @@ pub fn parse(input: &str) -> Result<Vec<Cue>, ParseError> {
     } else {
         Ok(Vec::new())
     }
+}
+
+/// Appends one line of cue text to `text`, keeping at most [`MAX_CUE_TEXT_BYTES`] bytes.
+///
+/// Returns whether further lines may still fit. A line that crosses the cap is truncated at a
+/// character boundary and stops further appends.
+fn append_capped_line(text: &mut String, line: &str) -> bool {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let remaining = MAX_CUE_TEXT_BYTES - text.len();
+    if line.len() <= remaining {
+        text.push_str(line);
+        return text.len() < MAX_CUE_TEXT_BYTES;
+    }
+    let mut end = 0;
+    for (index, _) in line.char_indices() {
+        if index > remaining {
+            break;
+        }
+        end = index;
+    }
+    text.push_str(&line[..end]);
+    false
 }
 
 fn parse_timing(start: &str, end: &str) -> Option<(MediaTime, MediaTime)> {
@@ -339,6 +365,32 @@ mod tests {
         let cr = lf.replace('\n', "\r");
         assert_eq!(parse(lf).unwrap(), expected);
         assert_eq!(parse(&cr).unwrap(), expected);
+    }
+
+    #[test]
+    fn double_cr_before_lf_parses_like_lf() {
+        let lf = concat!(
+            "1\n",
+            "00:00:01,000 --> 00:00:02,500\n",
+            "One\n",
+            "Two\n",
+            "\n",
+            "2\n",
+            "00:00:03,000 --> 00:00:04,000\n",
+            "Three\n",
+        );
+        let expected = vec![
+            make_cue(
+                1_000,
+                2_500,
+                vec![plain("One"), Span::LineBreak, plain("Two")],
+                None,
+            ),
+            make_cue(3_000, 4_000, vec![plain("Three")], None),
+        ];
+        let double_cr = lf.replace('\n', "\r\r\n");
+        assert_eq!(parse(lf).unwrap(), expected);
+        assert_eq!(parse(&double_cr).unwrap(), expected);
     }
 
     #[test]
@@ -799,11 +851,60 @@ mod tests {
 
     #[test]
     fn long_run_of_unclosed_override_blocks_stays_literal() {
-        let literal = "{\\".repeat(200_000);
+        let literal = "{\\".repeat(32_000);
         let input = format!("1\n00:00:01,000 --> 00:00:02,000\n{literal}\n");
         assert_eq!(
             parse(&input).unwrap(),
             vec![make_cue(1_000, 2_000, vec![plain(&literal)], None)]
+        );
+    }
+
+    #[test]
+    fn cue_text_at_the_byte_cap_keeps_exactly_the_cap_and_drops_later_lines() {
+        let line = "a".repeat(MAX_CUE_TEXT_BYTES);
+        let input = format!("1\n00:00:01,000 --> 00:00:02,000\n{line}\nlater\n");
+        assert_eq!(
+            parse(&input).unwrap(),
+            vec![make_cue(1_000, 2_000, vec![plain(&line)], None)]
+        );
+    }
+
+    #[test]
+    fn cue_text_one_byte_over_the_cap_is_truncated() {
+        let line = "a".repeat(MAX_CUE_TEXT_BYTES + 1);
+        let kept = "a".repeat(MAX_CUE_TEXT_BYTES);
+        let input = format!("1\n00:00:01,000 --> 00:00:02,000\n{line}\nlater\n");
+        assert_eq!(
+            parse(&input).unwrap(),
+            vec![make_cue(1_000, 2_000, vec![plain(&kept)], None)]
+        );
+    }
+
+    #[test]
+    fn cue_text_truncates_at_a_multibyte_character_boundary() {
+        let kept = "a".repeat(MAX_CUE_TEXT_BYTES - 1);
+        let line = format!("{kept}éb");
+        let input = format!("1\n00:00:01,000 --> 00:00:02,000\n{line}\nlater\n");
+        assert_eq!(
+            parse(&input).unwrap(),
+            vec![make_cue(1_000, 2_000, vec![plain(&kept)], None)]
+        );
+    }
+
+    #[test]
+    fn one_mib_cue_of_repeated_lines_is_capped() {
+        let body = "a\n".repeat(512 * 1024);
+        let input = format!("1\n00:00:01,000 --> 00:00:02,000\n{body}");
+        let mut expected = Vec::new();
+        for index in 0..(MAX_CUE_TEXT_BYTES / 2) {
+            if index > 0 {
+                expected.push(Span::LineBreak);
+            }
+            expected.push(plain("a"));
+        }
+        assert_eq!(
+            parse(&input).unwrap(),
+            vec![make_cue(1_000, 2_000, expected, None)]
         );
     }
 

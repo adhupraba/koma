@@ -105,29 +105,34 @@ pub(crate) fn parse_tagged(input: &str) -> Vec<Span> {
     while let Some(offset) = rest.find('<') {
         push_decoded_text(&mut spans, state.style, &rest[..offset]);
         let at_tag = &rest[offset..];
-        if let Some((next, tag)) = parse_tag(at_tag) {
+        let after_open = &at_tag[1..];
+        let Some((inner, after_tag)) = after_open.split_once('>') else {
+            push_decoded_text(&mut spans, state.style, at_tag);
+            return spans;
+        };
+        if let Some(last_open) = inner.rfind('<') {
+            push_text(&mut spans, state.style, "<");
+            push_decoded_text(&mut spans, state.style, &inner[..last_open]);
+            rest = &after_open[last_open..];
+            continue;
+        }
+        if let Some(tag) = parse_tag(inner) {
             match tag {
                 Tag::Break => push_break(&mut spans),
                 Tag::Open(tag) => state.open(tag),
                 Tag::Close(tag) => state.close(tag),
             }
-            rest = next;
+            rest = after_tag;
         } else {
             push_text(&mut spans, state.style, "<");
-            rest = &at_tag[1..];
+            rest = after_open;
         }
     }
     push_decoded_text(&mut spans, state.style, rest);
     spans
 }
 
-fn parse_tag(rest: &str) -> Option<(&str, Tag)> {
-    // Called only with the slice starting at `<`.
-    let after_open = &rest[1..];
-    let (inner, after_tag) = after_open.split_once('>')?;
-    if inner.contains('<') {
-        return None;
-    }
+fn parse_tag(inner: &str) -> Option<Tag> {
     let trimmed = inner.trim();
     if let Some(closing) = trimmed.strip_prefix('/') {
         let name = closing.trim();
@@ -142,26 +147,23 @@ fn parse_tag(rest: &str) -> Option<(&str, Tag)> {
         } else {
             return None;
         };
-        return Some((after_tag, Tag::Close(tag)));
+        return Some(Tag::Close(tag));
     }
     if trimmed.eq_ignore_ascii_case("i") {
-        return Some((after_tag, Tag::Open(OpenTag::Italic)));
+        return Some(Tag::Open(OpenTag::Italic));
     }
     if trimmed.eq_ignore_ascii_case("b") {
-        return Some((after_tag, Tag::Open(OpenTag::Bold)));
+        return Some(Tag::Open(OpenTag::Bold));
     }
     if trimmed.eq_ignore_ascii_case("u") {
-        return Some((after_tag, Tag::Open(OpenTag::Underline)));
+        return Some(Tag::Open(OpenTag::Underline));
     }
     if let Some(attributes) = font_attributes(trimmed) {
-        return Some((
-            after_tag,
-            Tag::Open(OpenTag::Font(parse_font_colour(attributes))),
-        ));
+        return Some(Tag::Open(OpenTag::Font(parse_font_colour(attributes))));
     }
     let without_slash = trimmed.strip_suffix('/').unwrap_or(trimmed).trim();
     if without_slash.eq_ignore_ascii_case("br") {
-        return Some((after_tag, Tag::Break));
+        return Some(Tag::Break);
     }
     None
 }
@@ -580,6 +582,16 @@ mod tests {
             vec![text("m", coloured(red()))]
         );
         assert_eq!(parse_tagged("<font color=>n</font>"), vec![plain("n")]);
+    }
+
+    #[test]
+    fn long_runs_of_unclosed_or_nested_angle_brackets_stay_literal() {
+        let angles = "<".repeat(200_000);
+        assert_eq!(parse_tagged(&angles), vec![plain(&angles)]);
+        let x_tags = "<x".repeat(100_000);
+        assert_eq!(parse_tagged(&x_tags), vec![plain(&x_tags)]);
+        let mixed = format!("{}<>", "<".repeat(199_998));
+        assert_eq!(parse_tagged(&mixed), vec![plain(&mixed)]);
     }
 
     #[test]

@@ -25,7 +25,6 @@ Phase 1 step 5c is complete, including the glow cost follow-up (pull request #71
 
 ## In flight
 - Step 6a-1 (branch `feat/subs-skeleton-srt`): the `koma-subs` crate skeleton, cue model, shared markup and timestamp helpers, and the SRT parser ([plan](superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md), Tasks 1 and 3).
-- Step 6 documents (branch `docs/step6-subs-spec`): the step 6 design and the 6a and 6b plans, written by OpenCode DeepSeek agents and reviewed three times by Opus subagents at high effort; no code yet.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
