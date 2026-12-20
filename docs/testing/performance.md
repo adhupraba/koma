@@ -176,7 +176,7 @@ The remaining exact-seek miss is the cost of decoding from the keyframe to the t
 **Glow and glass before and after the per-lane ambient sums** (commit `perf(render): sum ambient light per lane first`). Before (3 runs):
 
 | GPU, case, scaler | Convert | Scale | Output | Ambient sum | Glass | Convert + scale | GPU sum |
-|---|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|
 | AMD 780M, pq-glow-glass, Bicubic (before) | 2.459 / 3.196 (3.210) | 2.282 / 2.435 (2.555) | 0.284 / 0.318 (0.360) | 0.007 / 0.011 (0.011) | 0.421 / 0.490 (0.514) | 4.800 / 5.534 (5.639) | 5.534 / 6.334 (6.380) |
 | AMD 780M, pq-glow-glass, Bilinear (before) | 2.472 / 3.328 (3.384) | 1.069 / 1.232 (1.295) | 0.285 / 0.359 (0.392) | 0.007 / 0.010 (0.012) | 0.417 / 0.534 (0.536) | 3.567 / 4.455 (4.464) | 4.303 / 5.196 (5.211) |
 
@@ -194,15 +194,15 @@ After (AMD 3 runs; RTX 5 runs):
 | RTX 4060, pq-glow-glass, Bilinear (5 runs) | 0.614 / 1.248 (1.260) | 0.174 / 0.196 (0.197) | 0.061 / 0.063 (0.063) | 0.006 / 0.006 (0.007) | 0.229 / 0.239 (0.239) | 0.788 / 1.439 (1.468) | 1.084 / 1.741 (1.769) |
 
 - **Glass backdrop p99:** AMD 780M 0.490 to 0.576 ms (budget 0.6), RTX 4060 0.239 to 0.246 ms (budget 0.3): within budget.
-- **Ambient glow on, AMD 780M:** before, convert + scale p99 rose 1.10 to 1.43 ms over pq-counting (convert p50 1.27 -> 2.46 ms) from contended workgroup atomics; after the per-lane sums it rises 0.23 to 0.25 ms (convert p50 +0.05 ms), within the 0.25 + 0.1 ms budget (sums + glow in scale).
+- **Ambient glow on, AMD 780M:** before, convert + scale p99 rose 1.10 to 1.43 ms over pq-counting (convert p50 1.27 → 2.46 ms) from contended workgroup atomics; after the per-lane sums it rises 0.23 to 0.25 ms (convert p50 +0.05 ms), within the 0.25 + 0.1 ms budget (sums + glow in scale).
 - **Ambient glow on, RTX 4060:** p50 rises only 0.03 to 0.09 ms, but convert p99 is about 1.2 ms in most runs (0.64 in some) against 0.52 ms off, so convert + scale p99 rises about 0.7 ms. An A/B of the code before and after the per-lane change (5 runs each, alternating) gave the same numbers, so this predates the change (since 5c-3). It looks like a clock or power-state effect (bimodal per run). RTX total p99 stays at 1.8 ms, within the 3 ms whole-draw budget. Open finding.
-- **With glow, glass and dynamic peak off:** AMD Bicubic GPU sum p99 PQ 4.210 ms (budget: no slower than 4.743), SDR 4.128 ms (against 3.913 ms; within the 780M's run-to-run noise of about +-0.5 ms). RTX: PQ 1.449 (one run's scale spike) / SDR 0.650 ms.
+- **With glow, glass and dynamic peak off:** AMD Bicubic GPU sum p99 PQ 4.210 ms (budget: no slower than 4.743), SDR 4.128 ms (against 3.913 ms; within the 780M's run-to-run noise of about ±0.5 ms). RTX: PQ 1.449 (one run's scale spike) / SDR 0.650 ms.
 - **The 3 ms whole-draw budget:** RTX meets it; AMD 780M still misses at 4K (as in 5a/5b).
 
 **Viewer `koma-viewer <4K Jellyfish sample> --measure 8 [--glow balanced --glass]`** (80 % work-area window, 2048 × 1152 physical px, Bicubic, hardware decoding: Vulkan Video on RTX, VA-API on AMD; first 10 frames dropped):
 
 | GPU, settings | ui_p50_ms | ui_p99_ms | gpu_convert_p50_ms | gpu_convert_p99_ms | gpu_scale_p50_ms | gpu_scale_p99_ms | gpu_output_p99_ms | gpu_ambient_sum_p99_ms | gpu_glass_p50_ms | gpu_glass_p99_ms | gpu_sum_p50_ms | gpu_sum_p99_ms | frames |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | RTX 4060, glow off, glass hidden (1 run, Vulkan Video) | 0.006 | 0.597 | 0.352 | 0.407 | 0.361 | 0.462 | 0.022 | 0.000 | 0.000 | 0.000 | 0.736 | 0.874 | 1900 |
 | RTX 4060, glow Balanced, glass shown (1 run) | 0.006 | 0.709 | 0.431 | 0.477 | 0.358 | 0.449 | 0.022 | 0.009 | 0.092 | 0.096 | 0.908 | 1.007 | 1894 |
 | AMD 780M, glow off, glass hidden (median of 3, VA-API) | 0.006 | 0.877 | 1.852 | 2.346 | 2.630 | 3.049 | 0.260 | 0.000 | 0.000 | 0.000 | 4.690 | 5.760 | not recorded |
@@ -210,5 +210,5 @@ After (AMD 3 runs; RTX 5 runs):
 
 - **UI thread p99:** at most 1.02 ms with glow and glass on (budget 2 ms): met on both GPUs.
 - **Glass p99 in the viewer:** RTX 0.096 ms, AMD 0.338 to 0.358 ms (smaller window than the synthetic target).
-- **AMD 780M with real 4K VA-API frames (semi-planar convert):** glow Balanced raises convert p50 by 0.69 ms (1.84 -> 2.54) and p99 by 0.39 to 0.87 ms across three runs, over the 0.25 ms budget, although the synthetic planar frame meets it after the per-lane change. Not explained yet (candidates: register pressure / occupancy of the semi-planar convert with summing on, content-dependent histogram contention). Spec 7.7: a cheaper reduction is chosen only if it shows no shimmer, and is the owner's [Call]. Open owner item.
+- **AMD 780M with real 4K VA-API frames (semi-planar convert):** glow Balanced raises convert p50 by 0.69 ms (1.84 → 2.54) and p99 by 0.39 to 0.87 ms across three runs, over the 0.25 ms budget, although the synthetic planar frame meets it after the per-lane change. Not explained yet (candidates: register pressure / occupancy of the semi-planar convert with summing on, content-dependent histogram contention). Spec 7.7: a cheaper reduction is chosen only if it shows no shimmer, and is the owner's [Call]. Open owner item.
 - **GPU sum in the viewer, AMD:** 4.69 to 4.79 ms p50 / 5.41 to 5.88 ms p99 off; 5.66 to 5.70 / 6.30 to 6.67 ms on. RTX 0.74 / 0.87 off, 0.91 / 1.01 on. Note: since 5c-5 the viewer's gpu_sum adds all five pass pairs (5a/5b figures added three; the ambient-sum and glass pairs are about 0 when off).
