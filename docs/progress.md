@@ -24,7 +24,7 @@ Phase 1 step 5c is complete, including the glow cost follow-up (pull request #71
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-- Step 6 documents (branch `docs/step6-subs-spec`): the step 6 design and the 6a and 6b plans, written by OpenCode DeepSeek agents and reviewed three times by Opus subagents at high effort; no code yet.
+- Step 6 (subtitles, [plans](superpowers/plans/)): 6a-1 (`koma-subs` skeleton and SRT, PR #73) is merged. PR 6b-1a (ADR-0052, libass native stack in xtask, CI/Flatpak/notices; 6b plan Tasks 1 to 3) is open; the other 6a parsers and the 6b bridge follow per the plans.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

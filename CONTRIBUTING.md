@@ -20,15 +20,21 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   in `.github/workflows/ci.yml`). The mutation gate runs each mutant's tests with cargo-nextest
   ([ADR-0042](docs/adr/0042-mutation-tests-with-nextest.md)).
 - Sound, on Linux: `sudo apt install libasound2-dev`. `koma-audio` needs it to build, also when a sound server runs.
-- FFmpeg: Koma builds its own LGPL FFmpeg 9.1 and dav1d from pinned sources
+- FFmpeg and libass: Koma builds its own LGPL FFmpeg 9.1, dav1d and the pinned libass stack from pinned sources
   ([ADR-0038](docs/adr/0038-ffmpeg-build-adds-libswresample.md), superseding ADR-0032), so install the build tools once, then run the build.
-  - Linux: `sudo apt install nasm meson ninja-build zlib1g-dev pkg-config libclang-dev libva-dev libdrm-dev` (plus `curl`, `tar`, `make`
+  - Linux: `sudo apt install nasm meson ninja-build zlib1g-dev patch pkg-config libclang-dev libva-dev libdrm-dev
+    libfontconfig1-dev libfreetype-dev libharfbuzz-dev libfribidi-dev` (plus `curl`, `tar`, `make`
     and a C compiler; Vulkan 1.4 headers are pinned in `xtask/ffmpeg.toml`).
   - macOS: the Xcode command line tools (`xcode-select --install`; bindgen should find libclang in them, unconfirmed:
     **[Verify]** V-84; `brew install llvm` is the documented fallback), then `brew install meson ninja pkgconf`.
+    Use the Xcode command line tools' `/usr/bin/patch` (Homebrew has no `patch` formula). No `nasm` is required:
+    on arm64 libass's assembly uses the compiler and its `configure.ac` skips the nasm check.
   - Windows: Visual Studio with the C++ tools and CMake, `pip install meson ninja`, and MSYS2 (default folder
     `C:\msys64`; set `KOMA_MSYS2` to its folder if it is elsewhere) with
-    `pacman -S --noconfirm --needed make pkgconf nasm diffutils`. Rename `C:\msys64\usr\bin\link.exe` to
+    `pacman -S --noconfirm --needed make pkgconf nasm diffutils patch mingw-w64-ucrt-x86_64-pkgconf`.
+    MSYS2's `pkgconf` serves FFmpeg's MSYS shell, while the native UCRT64 program `C:\msys64\ucrt64\bin\pkgconf.exe`
+    is the pkgconf that `build.rs` selects via `PKG_CONFIG` for Meson (and Meson receives the native prefix
+    pkg-config path). Rename `C:\msys64\usr\bin\link.exe` to
     `link.exe.msys2`, because it hides the MSVC linker. Run the build from a Developer PowerShell for Visual
     Studio, and do not run the gate from Git Bash with an MSVC environment loaded (rustc would pick Git's `link`).
     `ffmpeg-sys-next` runs bindgen, which needs LLVM's libclang: `winget install LLVM.LLVM`, and set `LIBCLANG_PATH`
@@ -37,9 +43,13 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
     and the [clang-sys README](https://github.com/KyleMayes/clang-sys#environment-variables), checked 2026-12-10.
   - Clone Koma to a path without whitespace (not `C:\Users\a b\koma` or `/home/a b/koma`): FFmpeg's `configure`
     splits the pkg-config flags at spaces, so `cargo xtask ffmpeg build` refuses such a path before it downloads anything.
-  - `cargo xtask ffmpeg build` downloads the pinned sources, checks their hashes and builds into `.ffmpeg/install`.
-    The first run takes a few minutes on a CI runner (4 to 7 minutes on 2026-12-09) and longer on slower machines;
-    later runs do nothing until `xtask/ffmpeg.toml` changes. `cargo xtask ci` refuses to run without a current build.
+  - `cargo xtask ffmpeg build` downloads the pinned sources, checks their hashes and builds FFmpeg 9.1 plus the
+    libass stack into `.ffmpeg/install`. Linux builds only libass against the system fontconfig, FreeType, HarfBuzz
+    and FriBidi; Windows and macOS build the whole stack as shared libraries (Windows with Meson and MSVC, macOS
+    with Meson for FreeType, HarfBuzz and FriBidi and autotools for libass), with `--wrap-mode=nofallback` on every
+    FreeType, HarfBuzz and FriBidi Meson setup so no unpinned fallback is used. The first run takes a few minutes on a CI runner (4 to 7 minutes on
+    2026-12-09) and longer on slower machines; later runs do nothing until `xtask/ffmpeg.toml` changes.
+    `cargo xtask ci` refuses to run without a current build.
   - For a plain `cargo test` or `cargo build` of a crate that links FFmpeg, set the environment first:
     `eval "$(cargo xtask ffmpeg env)"` (POSIX shells; on Windows the command prints PowerShell lines).
 - Regenerating the committed test clips of `koma-ffmpeg` (`sh crates/koma-ffmpeg/tests/media/generate.sh`, rarely needed)

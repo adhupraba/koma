@@ -11,6 +11,39 @@ build-options:
   env:
     CARGO_HOME: /run/build/koma/cargo
 modules:
+  # Flatpak build module: builds libass into /app against the runtime's libraries once koma-app links koma-subs; the
+  # phase 1 cargo-packager installers still bundle no native library (FFmpeg included, V-44). [Verify] V-104: the 26.08 runtime/SDK provides the
+  # fontconfig, FreeType, HarfBuzz and FriBidi development files and nasm. Fallback if the SDK lacks nasm: add
+  # a pinned nasm build module (URL/SHA-256) before libass rather than dropping --enable-asm.
+  - name: libass
+    buildsystem: autotools
+    config-opts:
+      - --enable-shared
+      - --disable-static
+      - --enable-fontconfig
+      - --disable-coretext
+      - --disable-directwrite
+      - --disable-libunibreak
+      - --disable-test
+      - --disable-compare
+      - --disable-profile
+      - --disable-fuzz
+      - --enable-asm
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - '*.la'
+      - '*.a'
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+      - type: patch
+        path: ../../xtask/patches/libass/89cc0f4e450d64f74281a17d7f11ed05229665e8.patch
+      - type: patch
+        path: ../../xtask/patches/libass/be773a5a24dcc678fe6c5c89abb8f0468da5cf22.patch
+      - type: patch
+        path: ../../xtask/patches/libass/587bec52029c73d8f9a5fd8ce1663939d7991639.patch
   - name: koma
     buildsystem: simple
     build-commands:
