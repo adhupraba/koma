@@ -1,8 +1,8 @@
 # Phase 1 step 6: `koma-subs` and subtitles in the player — design
 
 - **Date:** 2026-12-20
-- **Status:** draft for owner approval. The owner approved the 6a–6d split on 2026-12-20 and left the "how" to Claude
-  ("go ahead with step 6"); the calls Claude made are marked **[Call]** and listed in section 12.
+- **Status:** approved by the owner on 2026-12-20 ("go ahead with step 6", including the 6a–6d split); the owner left the "how"
+  to Claude. The calls Claude made are marked **[Call]** and listed in section 12.
 - **Roadmap:** [phase 1 step 6](../../roadmap.md#phase-1--core-player-and-library-local--smb), "`koma-subs` (embedded, sidecar, ASS)"
 - **Builds on:** [ADR-0015](../../adr/0015-subtitle-stack.md) (subtitle stack; partly superseded by ADR-0052, section 4),
   [ADR-0026](../../adr/0026-security-model.md) (untrusted input, 16 MiB text limit, fuzzing),
@@ -148,7 +148,7 @@ Modules (exact layout left to the builder):
 - `cue` — `Cue { start: MediaTime, end: MediaTime, text: Vec<Span>, position: Option<Placement> }`; spans carry
   italic, bold, underline, colour and line breaks; placement carries what WebVTT and TTML can say (line, position,
   alignment) that ASS can express. Parsers are lenient where real files are sloppy (missing blank lines, comma or dot
-  millisecond separators, BOMs, stray `<font>` tags) and refuse what cannot be timed; cues are sorted by start and
+  millisecond separators, BOMs, stray `<font>` tags) and skip a cue that cannot be timed and refuse a file only when it has content but no valid cue; cues are sorted by start and
   overlapping cues are kept.
 - `srt`, `webvtt`, `ttml` (`roxmltree`, DTD refused, node limit), `microdvd` (frame-based; the frame rate comes from
   the `{1}{1}fps` line or the video's frame rate) — each `parse(&str) -> Result<Vec<Cue>, ParseError>`.
@@ -171,8 +171,8 @@ Modules (exact layout left to the builder):
 | Embedded bitmap (PGS, VobSub, DVB) | FFmpeg decoder | not libass: indexed rectangles + palette, converted to premultiplied RGBA once per subtitle and scaled into the video rectangle on the canvas |
 
 ### 6.3 Sidecar discovery
-`koma-sources` gains `LocalSource::list(&self, dir: &VPath) -> Result<Vec<Entry>, SourceError>` (names and
-file/folder kind; same safe join and Windows component checks as `open`; no paths in errors). Patterns (design doc §7.6):
+`koma-sources` gains `LocalSource::list(&self, dir: Option<&VPath>) -> Result<Vec<Entry>, SourceError>` (`None` lists the
+source root, which is the film's folder in `koma-viewer`, because a `VPath` cannot name the root; names and file/folder kind; same safe join and Windows component checks as `open`; no paths in errors). Patterns (design doc §7.6):
 `<video>.srt`, `<video>.<lang>.srt`, `<video>.<lang>.forced.srt`, `<video>.<lang>.sdh.srt` / `.hi.`, `Subs/<Language>.<lang>.srt`,
 `Subs/<Language>.srt`, `Subs/Forced.<lang>.srt`, `Subs/SDH.<lang>.HI.srt`, `Subs/<lang>.srt` — and the same with
 `.ass`, `.ssa`, `.vtt`, `.ttml`/`.dfxp`, `.sub` (MicroDVD only when the first cue line matches `{n}{n}`; VobSub
@@ -291,8 +291,9 @@ documented in the crate README). Sidecars are discovered automatically in the fi
 - **`koma-player`:** the store's limits and eviction order, instant switching, delay, seeks, epochs, end of stream,
   all with the existing fakes; one integration test with real FFmpeg on new test clips.
 - **Test media** (`generate.sh`, system ffmpeg CLI as a tool): an MKV with an ASS track, styles and an attached font;
-  an MKV with a DVB or VobSub bitmap track (the CLI has `dvbsub` and `dvdsub` encoders; no PGS encoder exists, so PGS
-  is covered by decoder unit tests with a hand-built packet **[Verify]**); MP4 with mov_text; sidecar files in each
+  an MKV with a bitmap track, built in 6c when the bitmap decoder lands (the ffmpeg CLI cannot encode DVB or VobSub from text
+  subtitles, so `generate.sh` muxes a hand-built stream; no PGS encoder exists, so PGS is covered by decoder unit tests with a
+  hand-built packet **[Verify]**); MP4 with mov_text; sidecar files in each
   format and in CP1251, Shift_JIS and UTF-16; all synthetic, with rows in `docs/testing/sample-media.md`.
 - **Measurements:** the subtitle pass cost (6.6) and the subtitle thread's render time for a typeset ASS sample, recorded
   in the PR and `docs/testing/performance.md`.
