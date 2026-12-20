@@ -61,3 +61,4 @@ Claude with the owner's delegation.
 | [0048](0048-bsl-1-0-for-windows-clipboard-deps.md) | Boost Software License 1.0 for Slint's Windows clipboard crates; refines 0010 | Accepted (2026-12-14) |
 | [0049](0049-unforgeable-hardware-tokens-in-core.md) | Unforgeable hardware tokens in `koma-core` and shared GPU setup in `koma-render`; refines 0019 | Accepted (2026-12-15) |
 | [0050](0050-mutation-budget-900-s-and-in-place-ci.md) | Mutation gate budget of 900 s and in-place CI mutation runs; supersedes 0041 in part | Accepted (owner, 2026-12-17) |
+| [0051](0051-slint-backdrop-blur-in-encoded-srgb.md) | Slint backdrop blur in encoded sRGB on UNORM window surfaces | Accepted (2026-12-20, owner delegation 2026-12-20) |
