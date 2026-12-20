@@ -862,9 +862,11 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
   bars, so the "not noticeable" condition fails; it would have cut the real-frame glow cost to about +0.06 ms. The
   per-row/column ambient cell hoist is kept: with real 4K VA-API frames on the AMD 780M at p50 the glow cost falls from
   +0.52 to +0.43 ms (convert 2.548 → 2.464 ms) and glow off is unchanged (convert p50 2.029 → 2.030 ms; GPU sum about
-  6.1 ms p50, inside one 120 Hz frame of 8.3 ms). The +0.43 ms remains, its cause is not known (V-92 was refuted:
-  synthetic semi-planar frames show no p50 glow cost, −0.06 to +0.18 ms, and V-88 is confirmed on Linux Vulkan, see
-  7.6), and the ruling accepts it. The RTX 4060 is within the 0.25 + 0.1 ms per-feature budget in 28 runs with clocks
+  6.1 ms p50, inside one 120 Hz frame of 8.3 ms). The +0.43 ms remains, its cause is not known: V-92 stays open
+  (the cost reproduces on the synthetic P010 SDR frame, +0.83 ms convert p50, but not on NV12 SDR or P010 PQ; RADV
+  shader statistics rule out register pressure, 32 VGPRs and no spills), V-88 is confirmed on Linux Vulkan (see 7.6),
+  and the ruling accepts it. The ruling is unchanged: the exact box average stays because quarter sampling flickers.
+  The RTX 4060 is within the 0.25 + 0.1 ms per-feature budget in 28 runs with clocks
   logged (P0, 2010 MHz; convert p99 +0.11 ms, convert + scale p99 about +0.18 ms); V-93 was not reproduced and is
   closed, the cause of the earlier runs unknown. FXC stays the DX12 shader compiler: DXC saved about 27 s (25 %) on
   Windows CI, but FXC is a partial cost and CI is inside the 900 s budget; it is revisited when a Windows shard nears
