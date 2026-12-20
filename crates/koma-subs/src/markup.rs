@@ -2,7 +2,7 @@
 
 use crate::cue::{Colour, Span, SpanStyle, push_break, push_text};
 
-const ENTITIES: [(&str, char); 7] = [
+static ENTITIES: [(&str, char); 7] = [
     ("&amp;", '&'),
     ("&lt;", '<'),
     ("&gt;", '>'),
@@ -105,13 +105,13 @@ pub(crate) fn parse_tagged(input: &str) -> Vec<Span> {
     while let Some(offset) = rest.find('<') {
         push_decoded_text(&mut spans, state.style, &rest[..offset]);
         let at_tag = &rest[offset..];
-        if let Some((length, tag)) = parse_tag(at_tag) {
+        if let Some((next, tag)) = parse_tag(at_tag) {
             match tag {
                 Tag::Break => push_break(&mut spans),
                 Tag::Open(tag) => state.open(tag),
                 Tag::Close(tag) => state.close(tag),
             }
-            rest = &at_tag[length..];
+            rest = next;
         } else {
             push_text(&mut spans, state.style, "<");
             rest = &at_tag[1..];
@@ -121,15 +121,13 @@ pub(crate) fn parse_tagged(input: &str) -> Vec<Span> {
     spans
 }
 
-fn parse_tag(rest: &str) -> Option<(usize, Tag)> {
+fn parse_tag(rest: &str) -> Option<(&str, Tag)> {
     // Called only with the slice starting at `<`.
     let after_open = &rest[1..];
-    let end = after_open.find(['>', '<'])?;
-    if after_open[end..].starts_with('<') {
+    let (inner, after_tag) = after_open.split_once('>')?;
+    if inner.contains('<') {
         return None;
     }
-    let inner = &after_open[..end];
-    let length = end + 2;
     let trimmed = inner.trim();
     if let Some(closing) = trimmed.strip_prefix('/') {
         let name = closing.trim();
@@ -144,26 +142,26 @@ fn parse_tag(rest: &str) -> Option<(usize, Tag)> {
         } else {
             return None;
         };
-        return Some((length, Tag::Close(tag)));
+        return Some((after_tag, Tag::Close(tag)));
     }
     if trimmed.eq_ignore_ascii_case("i") {
-        return Some((length, Tag::Open(OpenTag::Italic)));
+        return Some((after_tag, Tag::Open(OpenTag::Italic)));
     }
     if trimmed.eq_ignore_ascii_case("b") {
-        return Some((length, Tag::Open(OpenTag::Bold)));
+        return Some((after_tag, Tag::Open(OpenTag::Bold)));
     }
     if trimmed.eq_ignore_ascii_case("u") {
-        return Some((length, Tag::Open(OpenTag::Underline)));
+        return Some((after_tag, Tag::Open(OpenTag::Underline)));
     }
     if let Some(attributes) = font_attributes(trimmed) {
         return Some((
-            length,
+            after_tag,
             Tag::Open(OpenTag::Font(parse_font_colour(attributes))),
         ));
     }
     let without_slash = trimmed.strip_suffix('/').unwrap_or(trimmed).trim();
     if without_slash.eq_ignore_ascii_case("br") {
-        return Some((length, Tag::Break));
+        return Some((after_tag, Tag::Break));
     }
     None
 }
@@ -185,10 +183,11 @@ fn font_attributes(trimmed: &str) -> Option<&str> {
 
 fn parse_font_colour(attrs: &str) -> Option<Colour> {
     let mut remaining = attrs;
-    loop {
+    let mut result = None;
+    for _ in 0..attrs.len() {
         let current = remaining.trim_start();
         if current.is_empty() {
-            return None;
+            break;
         }
         let name_end = current
             .find(|c: char| c.is_ascii_whitespace() || c == '=')
@@ -216,10 +215,12 @@ fn parse_font_colour(attrs: &str) -> Option<Colour> {
             (None, after_name)
         };
         if name.eq_ignore_ascii_case("color") {
-            return value.and_then(Colour::parse_css);
+            result = value.and_then(Colour::parse_css);
+            break;
         }
         remaining = next;
     }
+    result
 }
 
 fn push_decoded_text(spans: &mut Vec<Span>, style: SpanStyle, text: &str) {
@@ -228,10 +229,10 @@ fn push_decoded_text(spans: &mut Vec<Span>, style: SpanStyle, text: &str) {
         push_text(spans, style, &rest[..offset]);
         let at = &rest[offset..];
         if let Some(after_ampersand) = at.strip_prefix('&') {
-            if let Some((decoded, length)) = decode_entity(at) {
+            if let Some(&(name, decoded)) = decode_entity(at) {
                 let mut buffer = [0_u8; 4];
                 push_text(spans, style, decoded.encode_utf8(&mut buffer));
-                rest = &at[length..];
+                rest = &at[name.len()..];
             } else {
                 push_text(spans, style, "&");
                 rest = after_ampersand;
@@ -244,13 +245,8 @@ fn push_decoded_text(spans: &mut Vec<Span>, style: SpanStyle, text: &str) {
     push_text(spans, style, rest);
 }
 
-fn decode_entity(rest: &str) -> Option<(char, usize)> {
-    for (name, decoded) in ENTITIES {
-        if rest.starts_with(name) {
-            return Some((decoded, name.len()));
-        }
-    }
-    None
+fn decode_entity(rest: &str) -> Option<&'static (&'static str, char)> {
+    ENTITIES.iter().find(|entry| rest.starts_with(entry.0))
 }
 
 #[cfg(test)]
@@ -438,6 +434,10 @@ mod tests {
             vec![plain("<fontx>y</fontx>")]
         );
         assert_eq!(parse_tagged("<i<i<i"), vec![plain("<i<i<i")]);
+        assert_eq!(
+            parse_tagged("<i<i>a"),
+            vec![plain("<i"), text("a", italic())]
+        );
         assert_eq!(parse_tagged("a < b"), vec![plain("a < b")]);
         assert_eq!(parse_tagged("a <"), vec![plain("a <")]);
         assert_eq!(parse_tagged("< i >a</ i >"), vec![text("a", italic())]);

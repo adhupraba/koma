@@ -367,22 +367,19 @@ impl<'a> Iterator for Lines<'a> {
         }
         let number = self.line_number;
         self.line_number += 1;
-        let bytes = rest.as_bytes();
-        let (line, consumed) = match bytes
-            .iter()
-            .position(|&byte| byte == b'\n' || byte == b'\r')
-        {
-            Some(end) => {
-                let consumed = if bytes[end] == b'\r' && bytes.get(end + 1) == Some(&b'\n') {
-                    end + 2
-                } else {
-                    end + 1
-                };
-                (&rest[..end], consumed)
-            }
-            None => (rest, rest.len()),
+        let (line, tail) = match rest.find(['\n', '\r']) {
+            Some(end) => (&rest[..end], &rest[end..]),
+            None => (rest, ""),
         };
-        self.rest = &rest[consumed..];
+        self.rest = if let Some(after) = tail.strip_prefix("\r\n") {
+            after
+        } else if let Some(after) = tail.strip_prefix('\n') {
+            after
+        } else if let Some(after) = tail.strip_prefix('\r') {
+            after
+        } else {
+            tail
+        };
         Some((number, line))
     }
 }
@@ -508,6 +505,14 @@ mod tests {
     fn vertical_anchor_and_align_defaults() {
         assert_eq!(VerticalAnchor::default(), VerticalAnchor::Bottom);
         assert_eq!(Align::default(), Align::Center);
+    }
+
+    #[test]
+    fn colour_parses_nonzero_hex_digits_in_every_position() {
+        assert_eq!(Colour::parse_css("#123"), Some(colour(17, 34, 51)));
+        assert_eq!(Colour::parse_css("#0a5"), Some(colour(0, 170, 85)));
+        assert_eq!(Colour::parse_css("#123456"), Some(colour(18, 52, 86)));
+        assert_eq!(Colour::parse_css("#13579b"), Some(colour(19, 87, 155)));
     }
 
     #[test]
