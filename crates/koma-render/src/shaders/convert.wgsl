@@ -225,6 +225,15 @@ fn fixed_point(light: f32) -> u32 {
     return u32(clamp(light, 0.0, 1.0) * FIXED_POINT_SCALE + 0.5);
 }
 
+/// Adds one invocation's private running sum for `cell` to the tile's workgroup atomics (step 5 design, 7.4).
+fn flush_cell(cell: vec2<u32>, sum: vec3<u32>, count: u32) {
+    let base = (cell.y * TILE_CELLS + cell.x) * 4u;
+    atomicAdd(&tile_cells[base], sum.r);
+    atomicAdd(&tile_cells[base + 1u], sum.g);
+    atomicAdd(&tile_cells[base + 2u], sum.b);
+    atomicAdd(&tile_cells[base + 3u], count);
+}
+
 @compute @workgroup_size(16, 16)
 fn cs_main(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -260,11 +269,7 @@ fn cs_main(
                 if summing {
                     let cell = min(pixel * AMBIENT_CELLS / size - first_cell, vec2<u32>(TILE_CELLS - 1u));
                     if sum_count != 0u && any(cell != sum_cell) {
-                        let base = (sum_cell.y * TILE_CELLS + sum_cell.x) * 4u;
-                        atomicAdd(&tile_cells[base], sum.r);
-                        atomicAdd(&tile_cells[base + 1u], sum.g);
-                        atomicAdd(&tile_cells[base + 2u], sum.b);
-                        atomicAdd(&tile_cells[base + 3u], sum_count);
+                        flush_cell(sum_cell, sum, sum_count);
                         sum = vec3<u32>(0u);
                         sum_count = 0u;
                     }
@@ -276,11 +281,7 @@ fn cs_main(
         }
     }
     if summing && sum_count != 0u {
-        let base = (sum_cell.y * TILE_CELLS + sum_cell.x) * 4u;
-        atomicAdd(&tile_cells[base], sum.r);
-        atomicAdd(&tile_cells[base + 1u], sum.g);
-        atomicAdd(&tile_cells[base + 2u], sum.b);
-        atomicAdd(&tile_cells[base + 3u], sum_count);
+        flush_cell(sum_cell, sum, sum_count);
     }
     workgroupBarrier();
     if counting {
