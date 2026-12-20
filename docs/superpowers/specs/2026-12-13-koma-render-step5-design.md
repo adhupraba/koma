@@ -685,9 +685,10 @@ for the quarter-size texture. The kernel is a pure function `blur::kernel(sigma)
 3 σ, folded into pairs of taps that the bilinear sampler reads in one fetch, with a fixed maximum length so the
 uniform buffer is created once. The maximum is sized for scale factor 4 (quarter-size sigma 24, 72 taps per side,
 37 weight and offset entries, 73 fetches per pass) so glass over video is never blurred less than Skia's glass over the interface; a larger
-sigma is clamped and the clamp is tested. Edges clamp to the edge texel, as Slint leaves Skia's `backdrop_tile_mode` at its default, believed to be
-clamp **[Verify]** (V-88; `skia-safe-0.157.0/src/core/canvas.rs:121-128`), which matters only at
-the window's edges since the backdrop covers the whole window.
+sigma is clamped and the clamp is tested. Edges clamp to the edge texel, as Slint leaves Skia's `backdrop_tile_mode` at its default,
+believed to be clamp. The V-88 spike confirmed on Linux Vulkan for both GPUs that the white half stays 255 up to the window edge
+(2026-12-20, [ADR-0051](../../adr/0051-slint-backdrop-blur-in-encoded-srgb.md); `skia-safe-0.157.0/src/core/canvas.rs:121-128`), which matters only at
+the window's edges since the backdrop covers the whole window. Windows (DX12) and macOS (Metal) remain **[Verify]** ([V-94](../../verify-register.md)).
 
 **Colour space.** Glass over the interface is Slint's `backdrop-blur`, drawn by Skia. For an 8-bit `UNORM` surface
 Slint gives Skia `ColorSpace::new_srgb()`, so "Skia keeps working in gamma encoded sRGB and no conversion happens at
@@ -696,8 +697,11 @@ the layer's colour space unless the save-layer record names another, which Slint
 `skia-safe-0.157.0/src/core/canvas.rs:129-135`; checked 2026-12-19). Glass over video must look the same, so the
 backdrop is blurred in sRGB-encoded values too: the reduction to a quarter is done in linear light (it is an average of
 light), the result is encoded, blurred, and dithered to 8 bits. Slint picks `Rgba8Unorm` or `Bgra8Unorm` and only
-falls back to the surface's first format otherwise (`wgpu_30_surface.rs:104-113`); V-88 stays open until a GPU check
-on each tier-1 platform confirms a `UNORM` surface and the edge mode.
+falls back to the surface's first format otherwise (`wgpu_30_surface.rs:104-113`). The V-88 spike confirmed on Linux
+Vulkan for both GPUs that Skia blurs in sRGB-encoded values on `UNORM` targets (within 1 code of the encoded reference,
+73 codes from the linear one) and clamps at the window edges (2026-12-20,
+[ADR-0051](../../adr/0051-slint-backdrop-blur-in-encoded-srgb.md)); Windows (DX12) and macOS (Metal) stay open
+**[Verify]** ([V-94](../../verify-register.md)).
 
 **When.** Only when asked, so no glass costs nothing. It is computed on every draw that asks for it, since the picture
 under it may change with a resize or a new frame.
@@ -844,17 +848,37 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
   0.69 ms and convert p99 by 0.39 to 0.87 ms across three runs (over budget); and on the RTX 4060 it misses the
   0.25 + 0.1 ms per-feature budget at p99 too (convert + scale p99 rises about 0.7 ms; convert p99 about 1.2 ms in most
   runs against 0.52 ms off), even though the whole draw stays at 1.8 ms p99 within 3 ms (the cause is not known, a
-  clock or power-state effect is suspected, **[Verify]**; the before/after A/B of the per-lane change only shows that
+  clock or power-state effect is suspected, then open as V-93; the before/after A/B of the per-lane change only shows that
   change did not cause it). With glow, glass and dynamic peak off a draw on the final shader is no slower than the
   measured compute convert within the 780M's run-to-run noise: GPU sum p99 is 4.525 ms PQ (budget no slower than
   4.743 ms) and 4.083 ms SDR against 3.913 ms (+0.17 ms, within noise); the RTX PQ peak-off GPU sum p99 of 1.449 ms
   was one run's scale spike. The UI thread stays within 2 ms. The per-feature glow costs on both GPUs and the
   ambient-sum cost with real frames on the AMD 780M are owner items (7.7: keep the exact box average or accept a
   cheaper reduction only if it shows no shimmer).
+- *Outcome (2026-12-20, glow cost follow-up, [performance](../../testing/performance.md#glow-cost-follow-up-2026-12-20),
+  decided by Claude under the owner's delegation of 2026-12-20):* the exact box average is kept. Quarter sampling was
+  rejected: measured error up to 6 codes on 4K footage with up to 4 codes of frame-to-frame change (about 2 to 3 codes
+  after the Balanced level 0.5), 23 codes on SD footage and up to about 105 codes on synthetic 320 × 240 test clips,
+  visible as flicker in the bars, so the "not noticeable" condition fails; it would have cut the real-frame glow-on GPU
+  sum p50 cost to about +0.06 ms. The per-row/column ambient cell hoist is kept: with real 4K VA-API frames on the AMD
+  780M at p50 the glow cost falls from +0.52 to +0.43 ms in table C (convert 2.548 → 2.464 ms) and a later session
+  (table D) gives +0.63 ms (hoist off 1.833, hoist balanced 2.461), so the cost is quoted as +0.43 to +0.63 ms p50;
+  glow off is unchanged (convert p50 2.029 → 2.030 ms). That is over the 0.25 ms per-feature budget and is accepted
+  because the only cheap reduction, quarter sampling, flickers; its cause is not known. GPU sum p99 with glow is
+  7.47 ms, above the 6.06 ms period of the 165 Hz AMD panel (a redraw at every refresh can miss there) and far inside
+  the 33.4 ms period of the 29.97 fps video. V-92 stays open: in the A2 session the cost reproduces on the synthetic
+  P010 SDR frame (+0.83 ms convert p50) but not on NV12 SDR (section B) or on P010 PQ in the A2 session, and the `semi-pq` baseline moved between
+  sessions (convert p50 1.182 ms in table B, 2.328 ms in A2), so the P010 PQ no-rise result is qualified as in the A2
+  session; RADV shader statistics rule out register pressure (32 VGPRs, no spills), and the cause is not known. The
+  RTX 4060 is within the 0.25 + 0.1 ms per-feature budget in 28 runs with clocks logged (P0, 2010 MHz; with glow, glass
+  and dynamic peak on, convert p99 +0.11 ms, convert + scale p99 about +0.18 ms); V-93 was not reproduced and is
+  closed, the cause of the earlier runs unknown. FXC stays the DX12 shader compiler: DXC saved about 27 s of 107–111 s
+  on Windows CI, and CI is inside the 900 s budget; it is revisited when a Windows shard nears 900 s or when
+  first-frame shader compilation is measured on the owner's Windows PC.
 - V-89 is closed (2026-12-19): the scale pass is no slower after the compute write on either GPU (7.3,
   [verify register](../../verify-register.md)).
-- **[Verify]** V-88: every tier-1 surface Slint picks is `UNORM`, so Skia blurs sRGB-encoded values, and Skia's default
-  backdrop tile mode clamps (7.6). A 2026-12-20 attempt could not read back the composited Skia surface of a
-  `koma-viewer` window on GNOME Wayland (it needs the interactive screenshot portal, there is no non-interactive
-  readback in the viewer, and Slint's headless testing backend uses the software renderer), so it stays open for the
-  owner's visual check of the glass panel against the mock-up.
+- V-88 is closed for Linux (2026-12-20): reading Slint's source (2026-12-19) shows Slint picks a `UNORM` surface on
+  Linux (`wgpu_30_surface.rs:104-113`); on Linux Vulkan for both GPUs the spike measured that Skia blurs in
+  sRGB-encoded values on `Rgba8Unorm` and `Bgra8Unorm` within 1 code of the encoded reference (73 codes from linear)
+  and clamps the backdrop at the window edge ([ADR-0051](../../adr/0051-slint-backdrop-blur-in-encoded-srgb.md)).
+  Windows (DX12) and macOS (Metal) were not run and remain **[Verify]** ([V-94](../../verify-register.md)).

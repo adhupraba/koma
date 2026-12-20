@@ -215,7 +215,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   the at most 5 × 5 cells its 64 × 64 tile overlaps; each workgroup writes one `vec4<u32>` per tile and overlapped cell
   (a 64 × 64 tile of light up to 1 sums to at most 2^28). This per-lane sum replaced a contended workgroup atomic add
   per pixel on 2026-12-20: on the AMD 780M at 4K the glow cost fell from about 1.1-1.4 ms to about 0.23-0.25 ms at
-  p99 (synthetic frame). The ambient sum pass (one invocation per cell)
+  p99 (synthetic frame). Cells are found once per column and once per row, never per pixel. The ambient sum pass (one invocation per cell)
   adds the partial sums of the tiles overlapping its cell as whole units and 2^-16 steps in separate `u32`s, so no sum
   overflows at any texture size; smaller crops are read from the converted picture by the same pass, and a cell with no
   pixel of its own (crops below 48 × 24) takes the pixel at its centre. Workgroup memory of the convert shaders is
@@ -277,7 +277,8 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   Linux) and every mutant re-runs them, so each case uses the fewest pixels that still reach its code path (partial
   convert tiles, both ambient sum paths, bars on both axes, odd sizes); no code path depends on 4K sizes.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
-  per-pass GPU timings (all ten timestamps, plus convert + scale) for a PQ frame with the histogram counted, the same frame
-  with nothing counted, and an SDR frame. `... --example measure <case> [bicubic|bilinear]`, with `<case>` one of
-  `pq-counting`, `pq` or `sdr`, runs one case alone, so that every case starts from the same GPU clock state; compare
-  cases this way ([performance](../../docs/testing/performance.md)).
+  per-pass GPU timings (all ten timestamps, plus convert + scale) for planar PQ and SDR frames, semi-planar NV12 SDR and
+  P010 SDR/PQ frames with and without ambient glow, and a PQ frame with glow and glass. `... --example measure <case> [bicubic|bilinear]`,
+  with `<case>` one of `pq-counting`, `pq`, `sdr`, `pq-glow-glass`, `sdr-glow`, `semi-sdr`, `semi-sdr-glow`, `semi-pq`,
+  `semi-pq-glow`, `semi10-sdr` or `semi10-sdr-glow`, runs one case alone, so that every case starts from the same GPU clock
+  state; compare cases this way ([performance](../../docs/testing/performance.md)).

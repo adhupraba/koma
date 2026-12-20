@@ -251,10 +251,27 @@ fn cs_main(
     // Each invocation accumulates its ambient sums privately and flushes them atomically only when the
     // cell changes and once after the loop (step 5 design, 7.4). An invocation visits at most 16 pixels
     // (16 x 65536 per channel), and a tile cell receives at most 4096 pixels x 65536 = 2^28 < 2^32.
+    // Each invocation computes the cells of its four columns once and the cell of each row once per row, not per pixel.
     var sum = vec3<u32>(0u);
     var sum_count = 0u;
     var sum_cell = vec2<u32>(0u);
+    var cell_x: array<u32, TILE / LANES>;
+    if summing {
+        for (var i = 0u; i < TILE / LANES; i++) {
+            cell_x[i] = min(
+                (origin.x + i * LANES) * AMBIENT_CELLS.x / size.x - first_cell.x,
+                TILE_CELLS - 1u,
+            );
+        }
+    }
     for (var j = 0u; j < TILE / LANES; j++) {
+        var cell_y = 0u;
+        if summing {
+            cell_y = min(
+                (origin.y + j * LANES) * AMBIENT_CELLS.y / size.y - first_cell.y,
+                TILE_CELLS - 1u,
+            );
+        }
         for (var i = 0u; i < TILE / LANES; i++) {
             let pixel = origin + vec2<u32>(i, j) * LANES;
             if pixel.x < size.x && pixel.y < size.y {
@@ -267,7 +284,7 @@ fn cs_main(
                     atomicAdd(&tile_histogram[bin], 1u);
                 }
                 if summing {
-                    let cell = min(pixel * AMBIENT_CELLS / size - first_cell, vec2<u32>(TILE_CELLS - 1u));
+                    let cell = vec2<u32>(cell_x[i], cell_y);
                     if sum_count != 0u && any(cell != sum_cell) {
                         flush_cell(sum_cell, sum, sum_count);
                         sum = vec3<u32>(0u);

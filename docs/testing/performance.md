@@ -195,7 +195,7 @@ After (AMD 3 runs; RTX 5 runs):
 
 - **Glass backdrop p99:** AMD 780M 0.490 to 0.576 ms (budget 0.6), RTX 4060 0.239 to 0.246 ms (budget 0.3): within budget.
 - **Ambient glow on, AMD 780M:** before, convert + scale p99 rose 1.10 to 1.43 ms over pq-counting (convert p50 1.27 → 2.46 ms) from contended workgroup atomics; after the per-lane sums it rises 0.23 to 0.25 ms (convert p50 +0.05 ms), within the 0.25 + 0.1 ms budget (sums + glow in scale).
-- **Ambient glow on, RTX 4060:** p50 rises only 0.03 to 0.09 ms, but convert p99 is about 1.2 ms in most runs (0.64 in some) against 0.52 ms off, so convert + scale p99 rises about 0.7 ms, **over the 0.25 + 0.1 ms per-feature budget**. The cause is not known: a clock or power-state effect is suspected (**[Verify]**; bimodal per run). An A/B of the code before and after the per-lane change (5 runs each, alternating) gave the same numbers, so it only shows the per-lane change did not cause it. RTX total p99 stays at 1.8 ms, within the 3 ms whole-draw budget. Open finding.
+- **Ambient glow on, RTX 4060:** p50 rises only 0.03 to 0.09 ms, but convert p99 is about 1.2 ms in most runs (0.64 in some) against 0.52 ms off, so convert + scale p99 rises about 0.7 ms, **over the 0.25 + 0.1 ms per-feature budget**. The cause is not known: a clock or power-state effect is suspected (then open as V-93; bimodal per run). An A/B of the code before and after the per-lane change (5 runs each, alternating) gave the same numbers, so it only shows the per-lane change did not cause it. RTX total p99 stays at 1.8 ms, within the 3 ms whole-draw budget. Open finding. Follow-up (2026-12-20): V-93 was not reproduced in 28 runs with clocks logged, so the RTX glow cost stays within budget ([glow cost follow-up](#glow-cost-follow-up-2026-12-20)).
 - **With glow, glass and dynamic peak off:** on the final shader the AMD 780M Bicubic GPU sum p99 is 4.525 ms for PQ (budget: no slower than 4.743 ms, met) and 4.083 ms for SDR (against 3.913 ms, +0.17 ms, within the 780M's run-to-run noise of about ±0.5 ms); the earlier runs gave PQ 4.210 ms and SDR 4.128 ms. RTX: PQ 1.449 (one run's scale spike) / SDR 0.650 ms.
 - **The 3 ms whole-draw budget:** RTX meets it; AMD 780M still misses at 4K (as in 5a/5b).
 
@@ -210,7 +210,7 @@ After (AMD 3 runs; RTX 5 runs):
 
 - **UI thread p99:** at most 1.02 ms with glow and glass on (budget 2 ms): met on both GPUs.
 - **Glass p99 in the viewer:** RTX 0.096 ms, AMD 0.338 to 0.358 ms (smaller window than the synthetic target).
-- **AMD 780M with real 4K VA-API frames (semi-planar convert):** glow Balanced raises convert p50 by 0.69 ms (1.84 → 2.54) and p99 by 0.39 to 0.87 ms across three runs, over the 0.25 ms budget, although the synthetic planar frame meets it after the per-lane change. Not explained yet: the remaining candidate is the semi-planar convert itself (register pressure or occupancy with summing on) (**[Verify]**); the 4K Jellyfish sample has no colour tags, so it is treated as SDR and SDR frames count no histogram, and the flush pattern depends only on cell geometry, the same as the synthetic 3840 × 2160 frame. A semi-planar synthetic case in the `measure` example would separate the causes. Spec 7.7: a cheaper reduction is chosen only if it shows no shimmer, and is the owner's [Call]. Open owner item.
+- **AMD 780M with real 4K VA-API frames (semi-planar convert):** glow Balanced raises convert p50 by 0.69 ms (1.84 → 2.54) and p99 by 0.39 to 0.87 ms across three runs, over the 0.25 ms budget, although the synthetic planar frame meets it after the per-lane change. Not explained yet: the remaining candidate is the semi-planar convert itself (register pressure or occupancy with summing on) (then open as V-92); the 4K Jellyfish sample has no colour tags, so it is treated as SDR and SDR frames count no histogram, and the flush pattern depends only on cell geometry, the same as the synthetic 3840 × 2160 frame. A semi-planar synthetic case in the `measure` example would separate the causes. Spec 7.7: a cheaper reduction is chosen only if it shows no shimmer, and is the owner's [Call]. Open owner item. Follow-up (2026-12-20): in the A2 session the cost reproduces on the synthetic P010 SDR frame (+0.83 ms convert p50), RADV shader statistics rule out register pressure, and the cause is not known, so V-92 stays open; after the ambient-cell hoist the real-frame cost is +0.43 to +0.63 ms at p50, over the 0.25 ms per-feature budget and accepted because the only cheap reduction (quarter sampling) flickers, and GPU sum p99 with glow is 7.47 ms, above the 6.06 ms 165 Hz panel period but far inside the 33.4 ms video frame period ([glow cost follow-up](#glow-cost-follow-up-2026-12-20)).
 - **GPU sum in the viewer, AMD:** 4.69 to 4.79 ms p50 / 5.41 to 5.88 ms p99 off; 5.66 to 5.70 / 6.30 to 6.67 ms on. RTX 0.74 / 0.87 off, 0.91 / 1.01 on. Note: since #70 the viewer's gpu_sum adds all five pass pairs (5a/5b figures added three; the ambient-sum and glass pairs are about 0 when off).
 
 **Glow off on the final shader** (AMD 780M, 3 runs alternating, measured 2026-12-20 after the per-lane change):
@@ -223,3 +223,100 @@ After (AMD 3 runs; RTX 5 runs):
 | AMD 780M, sdr, Bilinear (final shader) | 1.423 / 1.581 (1.587) | 1.068 / 1.167 (1.207) | 0.297 / 0.320 (0.323) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 2.491 / 2.663 (2.670) | 2.789 / 2.965 (2.971) |
 
 With glow, glass and dynamic peak off, AMD Bicubic GPU sum p99 is 4.525 ms for PQ (budget: no slower than 4.743 ms, met) and 4.083 ms for SDR (against 3.913 ms, +0.17 ms, within the 780M's run-to-run noise of about ±0.5 ms). The PQ convert p50 (1.680 ms Bicubic, 2.306 ms Bilinear) differs from the earlier runs (1.069 / 1.973 ms) within that noise.
+
+### Glow cost follow-up (2026-12-20)
+
+Follow-up to the step 5c owner items, decided by Claude under the owner's delegation of 2026-12-20 ("if it is not noticable to the human eye, you can take the cheap solution. but make sure that the main performance does not take a hit. you can run the FXC/DXC in this run if needed."). AMD 780M and RTX 4060 on the Linux development laptop, release build; synthetic 3840 × 2160 10-bit 4:2:0 frames and the public 4K Jellyfish sample rendered into a 2560 × 1600 `Rgba8Unorm` target (synthetic) or the viewer's 80 % work-area window (real frames), as in the step 5c section. The per-lane ambient sums of the previous section are in both builds unless noted; the "hoist" moves the ambient cell lookup out of the per-pixel work, one lookup per column and one per row.
+
+**Synthetic planar and semi-planar cases, before the hoist (table A).** 3 runs alternating, median p50 / median p99 with the worst p99 in parentheses, in ms:
+
+| GPU, case, scaler | Convert | Scale | Output | Ambient sum | Glass | Convert + scale | GPU sum |
+|---|---|---|---|---|---|---|---|
+| AMD 780M, sdr, Bicubic | 1.150 / 1.374 (1.382) | 2.322 / 2.501 (2.569) | 0.289 / 0.340 (0.343) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 3.483 / 3.820 (3.887) | 3.774 / 4.126 (4.237) |
+| AMD 780M, sdr-glow, Bicubic | 1.190 / 1.677 (1.691) | 2.316 / 2.544 (2.685) | 0.288 / 0.332 (0.360) | 0.008 / 0.011 (0.012) | 0.000 / 0.000 (0.000) | 3.552 / 4.100 (4.133) | 3.848 / 4.405 (4.468) |
+| AMD 780M, semi-sdr, Bicubic | 1.034 / 1.332 (1.370) | 2.300 / 2.550 (2.599) | 0.286 / 0.324 (0.332) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 3.336 / 3.850 (3.934) | 3.624 / 4.136 (4.224) |
+| AMD 780M, semi-sdr-glow, Bicubic | 0.971 / 1.782 (1.790) | 2.301 / 2.543 (2.668) | 0.285 / 0.313 (0.341) | 0.007 / 0.009 (0.009) | 0.000 / 0.000 (0.000) | 3.276 / 4.114 (4.229) | 3.570 / 4.411 (4.531) |
+| AMD 780M, semi-pq, Bicubic | 1.215 / 1.609 (1.624) | 2.210 / 2.433 (2.450) | 0.288 / 0.334 (0.336) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 3.460 / 3.890 (3.919) | 3.751 / 4.192 (4.210) |
+| AMD 780M, semi-pq-glow, Bicubic (dynamic peak on: measure example before the P010 fix) | 1.396 / 2.171 (2.308) | 2.308 / 2.521 (2.542) | 0.287 / 0.330 (0.333) | 0.007 / 0.010 (0.011) | 0.000 / 0.000 (0.000) | 3.697 / 4.583 (4.644) | 3.990 / 4.893 (4.944) |
+
+**Same cases after the per-row/column ambient cell hoist (table B).** 3 runs alternating, same format:
+
+| GPU, case, scaler | Convert | Scale | Output | Ambient sum | Glass | Convert + scale | GPU sum |
+|---|---|---|---|---|---|---|---|
+| AMD 780M, sdr, Bicubic (hoisted) | 1.174 / 1.432 (1.573) | 2.301 / 2.480 (2.524) | 0.288 / 0.322 (0.338) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 3.450 / 3.833 (3.870) | 3.729 / 4.144 (4.168) |
+| AMD 780M, sdr-glow, Bicubic (hoisted) | 1.332 / 2.120 (2.454) | 2.316 / 2.551 (2.594) | 0.290 / 0.335 (0.350) | 0.008 / 0.013 (0.014) | 0.000 / 0.000 (0.000) | 3.651 / 4.494 (4.816) | 3.947 / 4.822 (5.152) |
+| AMD 780M, semi-sdr, Bicubic (hoisted) | 1.094 / 1.472 (1.482) | 2.300 / 2.638 (2.723) | 0.286 / 0.336 (0.352) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 3.397 / 3.994 (4.139) | 3.677 / 4.324 (4.466) |
+| AMD 780M, semi-sdr-glow, Bicubic (hoisted) | 0.990 / 1.782 (2.025) | 2.288 / 2.551 (2.784) | 0.284 / 0.318 (0.326) | 0.007 / 0.010 (0.012) | 0.000 / 0.000 (0.000) | 3.291 / 4.189 (4.193) | 3.583 / 4.468 (4.496) |
+| AMD 780M, semi-pq, Bicubic (hoisted) | 1.182 / 1.629 (2.368) | 2.199 / 2.401 (2.436) | 0.287 / 0.332 (0.334) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 3.428 / 3.910 (4.610) | 3.716 / 4.206 (4.914) |
+| AMD 780M, semi-pq-glow, Bicubic (hoisted; dynamic peak on: measure example before the P010 fix) | 1.437 / 2.237 (2.689) | 2.286 / 2.455 (2.485) | 0.286 / 0.322 (0.325) | 0.007 / 0.011 (0.011) | 0.000 / 0.000 (0.000) | 3.734 / 4.526 (4.888) | 4.028 / 4.827 (5.172) |
+
+**Findings A/B.** On synthetic frames the glow-only pairs change convert p50 by −0.10 to +0.16 ms (table A −0.06 to +0.04 ms, table B −0.10 to +0.16 ms) and raise convert p99 by +0.30 to +0.45 ms in table A and +0.31 to +0.69 ms in table B. The `semi-pq-glow` rows of tables A and B were measured with dynamic peak on (the measure example before the P010 fix), so they include histogram counting as well as the glow and are not glow-only; with them included the convert p99 rise reaches +0.56 ms in A (A +0.30 to +0.56 ms, B +0.31 to +0.69 ms; B's `semi-pq-glow` row +0.61 ms). Three runs cannot separate these rises from the 780M's run-to-run noise of about ±0.5 ms. Convert + scale p99 rises up to 0.66 ms (table B `sdr`: 3.833 → 4.494) against the 0.25 + 0.1 ms per-feature budget, so the synthetic glow is not within the p99 budget either. The semi-planar layout alone does not reproduce the real-frame p50 rise: table A2 shows it on P010 SDR specifically in the A2 session, while RADV shader statistics rule out register pressure, the cause is not known and V-92 stays open. The hoist does not change the synthetic numbers beyond the run-to-run noise.
+
+**P010 cases, hoisted shader (table A2).** Added after the code review: the real 4K sample decodes to P010 and is treated as SDR. AMD 780M, Bicubic, 3 runs alternating, median p50 / median p99 with the worst p99 in parentheses, in ms. The `semi-pq` baseline moved between sessions (convert p50 1.182 ms in table B, 2.328 ms here). Cases `semi10-sdr` and `semi10-sdr-glow` are the P010 SDR pair, `semi-pq` and `semi-pq-glow` the P010 PQ pair:
+
+| GPU, case, scaler | Convert | Scale | Output | Ambient sum | Glass | Convert + scale | GPU sum |
+|---|---|---|---|---|---|---|---|
+| AMD 780M, semi10-sdr, Bicubic (hoisted) | 1.417 / 1.517 (1.519) | 2.183 / 2.435 (2.445) | 0.296 / 0.320 (0.325) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 3.617 / 3.863 (3.872) | 3.915 / 4.155 (4.184) |
+| AMD 780M, semi10-sdr-glow, Bicubic (hoisted) | 2.244 / 2.464 (2.469) | 2.212 / 2.434 (2.446) | 0.290 / 0.318 (0.318) | 0.011 / 0.014 (0.014) | 0.000 / 0.000 (0.000) | 4.467 / 4.844 (4.852) | 4.763 / 5.152 (5.165) |
+| AMD 780M, semi-pq, Bicubic (hoisted) | 2.328 / 2.370 (2.370) | 2.094 / 2.294 (2.307) | 0.293 / 0.319 (0.319) | 0.000 / 0.000 (0.000) | 0.000 / 0.000 (0.000) | 4.396 / 4.617 (4.645) | 4.684 / 4.932 (4.978) |
+| AMD 780M, semi-pq-glow, Bicubic (hoisted) | 2.300 / 2.770 (2.774) | 2.121 / 2.309 (2.311) | 0.284 / 0.313 (0.314) | 0.010 / 0.013 (0.014) | 0.000 / 0.000 (0.000) | 4.437 / 4.964 (4.972) | 4.715 / 5.256 (5.265) |
+
+**Findings A2.** In the A2 session, on the P010 SDR synthetic frame (`semi10-sdr` against `semi10-sdr-glow`) the glow raises convert p50 from 1.417 to 2.244 ms (+0.83 ms) and p99 from 1.517 to 2.464 ms; this reproduces the real-frame cost of section C (which is smaller there, +0.43 to +0.63 ms at p50 after the hoist). On the P010 PQ frame (`semi-pq` against `semi-pq-glow`, same dynamic-peak setting, so only the glow differs) the glow changes convert p50 from 2.328 to 2.300 ms (no rise) and p99 from 2.370 to 2.770 ms. The `semi-pq` baseline moved between sessions: convert p50 is 1.182 ms in table B but 2.328 ms in A2 for the same case and hoisted shader, so the P010 PQ result is qualified as in the A2 session. On NV12 SDR (section B) it has no p50 cost. RADV shader statistics (`RADV_DEBUG=shaderstats`, `semi10-sdr-glow` run, AMD 780M): both convert compute shaders use 32 VGPRs and 108 SGPRs, no spilled registers, no scratch, 5120 bytes of LDS (about 1000 instructions). That leaves high occupancy, so register pressure (V-92's candidate) is ruled out; the cause of the P010 SDR glow cost is not known. The semi-planar layout is not cleared: in the A2 session the cost shows with P010 + SDR specifically, and V-92 stays open. The ruling in D is unchanged: the exact box average stays because the cheap reduction flickers.
+
+**Real 4K VA-API frames (table C).** The 4K Jellyfish sample (untagged, treated as SDR), `koma-viewer --measure 8`, AMD 780M, 3 runs alternating, median with the per-run values in parentheses, in ms:
+
+| Build, glow | Convert p50 | Convert p99 | GPU sum p50 | GPU sum p99 |
+|---|---|---|---|---|
+| main, off | 2.029 (1.89, 2.03, 2.03) | 2.968 (3.20, 2.49, 2.97) | 5.701 (5.38, 5.71, 5.70) | 6.609 (6.66, 6.41, 6.61) |
+| hoist, off | 2.030 (2.20, 1.94, 2.03) | 2.666 (2.68, 2.62, 2.67) | 5.661 (6.06, 5.56, 5.66) | 6.980 (7.27, 6.44, 6.98) |
+| main, balanced | 2.548 (2.55, 2.54, 2.56) | 3.051 (3.05, 3.15, 3.04) | 6.378 (6.38, 6.31, 6.60) | 7.203 (7.20, 7.17, 7.70) |
+| hoist, balanced | 2.464 (2.48, 2.46, 2.46) | 3.031 (3.01, 3.03, 3.42) | 6.125 (6.31, 6.13, 6.04) | 7.469 (7.47, 7.60, 7.09) |
+
+**Findings C.** Glow off is unchanged by the hoist (convert p50 2.029 → 2.030 ms). With glow Balanced the hoist lowers convert p50 from 2.548 to 2.464 ms (runs 2.54–2.56 against 2.46–2.48), so the glow's real-frame cost fell from +0.52 to +0.43 ms at p50 in this session; a later session (table D) gives +0.63 ms (hoist off 1.833, hoist balanced 2.461), so the cost is quoted as +0.43 to +0.63 ms p50. (The 5c-5 measurement of +0.69 ms included the glass panel shown; this table has glow only.) The +0.43 to +0.63 ms at p50 on the AMD 780M with real 4K frames is over the 0.25 ms per-feature budget; the ruling accepts it because the only cheap reduction, quarter sampling, flickers, and its cause is not known. GPU sum p99 with glow is 7.47 ms (table C), above the 6.06 ms period of the 165 Hz AMD panel (a redraw at every refresh can miss there) and far inside the 33.4 ms period of the 29.97 fps video.
+
+**Quarter-sampling probe (table D; experiment, reverted, never committed).** Sum only pixels with even x and y, real frames, AMD 780M, viewer, median (runs):
+
+| Build, glow | Convert p50 | Convert p99 | GPU sum p50 |
+|---|---|---|---|
+| hoist, balanced | 2.461 (2.46, 2.46, 2.46) | 3.217 | 6.005 |
+| quarter, balanced | 1.927 (1.92, 1.93, 1.93) | 3.361 | 5.409 |
+| quarter, off (1 run) | 1.893 (1.89) | 2.981 | 5.382 |
+| hoist, off (1 run) | 1.833 (1.83) | 3.512 | 5.348 |
+
+Quarter sampling would cut the glow-on GPU sum p50 cost to about +0.06 ms (5.409 against 5.348 ms with the hoist off); convert p50 is 1.927 ms against 1.893 ms with quarter sampling and 1.833 ms with the hoist off (off rows are 1 run each). Visibility check: CPU, float32, every frame decoded at full resolution with the system FFmpeg, BT.709 or BT.2020 matrix, BT.1886 2.4 or PQ normalised to 1000 cd/m² for linear light, 48 × 24 cells with Koma's cell mapping `pixel * 48 / width`, both averages encoded with the sRGB OETF to 8-bit codes, before the glow level and the blur. The ambient values have no temporal smoothing (they follow each frame), so the frame-to-frame change of the error is what would show as shimmer:
+
+| Clip | Size, frames | Max abs error (codes) | Worst-frame p99.9 (codes) | Max frame-to-frame change (codes) |
+|---|---|---|---|---|
+| 4K Jellyfish sample | 3840 × 2160, 300 | 6.278 | 4.127 | 4.091 |
+| HDR10 cuts clip | 640 × 360, 96 | 6.095 | 5.564 | 6.034 |
+| HDR10 metadata clip | 320 × 240, 10 | 105.560 | 105.558 | 106.181 |
+| HEVC 10-bit features clip | 320 × 240, 51 | 106.706 | 105.558 | 96.388 |
+| SD BT.601 clip | 720 × 576, 10 | 23.350 | 9.824 | 23.350 |
+| H.264 clip with AAC | 320 × 240, 50 | 105.579 | 105.558 | 95.113 |
+| HLG clip | 320 × 240, 10 | 105.558 | 105.558 | 108.931 |
+
+(320 × 240 test clips have cells of about 7 × 10 pixels.) All values are 8-bit sRGB codes before the glow level and blur.
+
+**Ruling D.** Keep the exact box average (with the hoist). Quarter sampling errs by up to 6 codes on 4K footage with up to 4 codes of frame-to-frame change (about 2 to 3 codes after the Balanced level 0.5), by 23 codes on SD footage, and by up to about 105 codes on synthetic 320 × 240 test clips, visible as flicker in the bars, so the owner's "not noticeable" condition fails. The glow-on cost of +0.43 to +0.63 ms at p50 on the AMD 780M with real 4K frames stays (table C +0.43 ms; table D's later session +0.63 ms), over the 0.25 ms per-feature budget and accepted because the only cheap reduction, quarter sampling, flickers; glow off is unchanged. GPU sum p99 with glow is 7.47 ms, above the 6.06 ms period of the 165 Hz AMD panel (a redraw at every refresh can miss there) and far inside the 33.4 ms period of the 29.97 fps video.
+
+**RTX 4060, V-93 (table E, summarised).** Synthetic frames, Bicubic, 16 runs alternating `pq` / `pq-glow-glass` with `nvidia-smi` sampling every 50 ms (hoisted build), plus an A/B of main against hoisted `pq-glow-glass` with 6 + 6 runs alternating: 28 runs in total. Ranges of the per-run medians in ms:
+
+| Build, case | Runs | Convert p50 / p99 | Convert + scale p50 / p99 |
+|---|---|---|---|
+| hoisted, pq | 8 | 0.495 / 0.496–0.498 | 0.728–0.729 / 0.737–0.754 |
+| hoisted, pq-glow-glass | 8 | 0.609 / 0.61–0.612 | 0.906–0.913 / 0.916–0.932 |
+| main, pq-glow-glass | 6 | 0.641 / 0.643–0.676 | 0.939–0.940 / 0.948–0.985 |
+| hoist, pq-glow-glass | 6 | 0.609 / 0.61–0.611 | 0.907 / 0.916–0.931 |
+
+**Findings E.** In 28 runs the slow mode (convert p99 about 1.2 ms) never appeared, with either build; clocks stayed at P0, 2010 MHz graphics (memory 7001–8001 MHz at the P3/P0 switches at start). With glow, glass and dynamic peak on, convert p99 rises 0.11 ms and convert + scale p99 about 0.18 ms (0.737–0.754 → 0.916–0.932 ms), within the 0.25 + 0.1 ms per-feature budget. The hoist saves a steady 0.03 ms convert p50 on the RTX (0.641 → 0.609). V-93 is not reproduced: closed as not reproduced, cause of the earlier runs unknown.
+
+**FXC against DXC on Windows CI (table F).** Throwaway workflow on branch `probe/dxc-timing`, run 50591210822, `windows-latest`, deleted afterwards. wgpu 30's default `Dx12Compiler::Auto` loads `dxcompiler.dll` from the DLL search path and falls back to FXC (`wgpu-hal-30.0.2` `dx12/instance.rs:64-90`); Koma builds without `static-dxc` and ships no DXC, so it uses FXC. `WGPU_DX12_COMPILER` is read by `Dx12Compiler::from_env` and `BackendOptions::from_env_or_default` (`wgpu-types-30.0.2/src/backend.rs:565-566, 816+`), and Slint calls the latter (`i-slint-core-1.19.1/graphics/wgpu_30.rs:21`), but Koma builds its own instance with default backend options (`new_without_display_handle`) and hands Slint `WGPUConfiguration::Manual` (`crates/koma-viewer/src/gpu.rs`), so its choice is the default `Auto` (checked 2026-12-20). Same runner, `cargo nextest run -p koma-render` (162 tests), alternating:
+
+| Compiler | Run 1 | Run 2 |
+|---|---|---|
+| FXC | 111.4 s | 106.9 s |
+| DXC | 80.6 s | 82.2 s |
+
+DXC v1.10.2611 (SHA-256 checked, on PATH) saves about 27 s of 107–111 s (25 %). Tests that build a `Renderer` (shader compilation) drop from about 10 s to 5–7 s; the slowest tests (about 20 s: glass refusal tests, histogram reference, exact box average) are WARP-bound and do not change.
+
+**Ruling F.** Stay on FXC for now. DXC saves about 27 s of 107–111 s and Windows CI is inside the 900 s budget (#70: gate 7m42s, mutants 5m22s); moving to DXC means shipping `dxcompiler.dll` and `dxil.dll` (DXC's NCSA-style licence; `dxil.dll` under a Microsoft licence) or building in `static-dxc`, each needing an ADR and a `deny.toml` licence exception; CI-only DXC would test a compiler users do not get. Revisit when a Windows shard nears 900 s, or when first-frame shader compilation is measured on the owner's Windows PC.
