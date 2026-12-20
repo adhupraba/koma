@@ -250,11 +250,11 @@ fn cs_main(
     // Each invocation accumulates its ambient sums privately and flushes them atomically only when the
     // cell changes and once after the loop (step 5 design, 7.4). An invocation visits at most 16 pixels
     // (16 x 65536 per channel), and a tile cell receives at most 4096 pixels x 65536 = 2^28 < 2^32.
-    // Ambient cells are computed once per column and once per row, never per pixel.
+    // Each invocation computes the cells of its four columns once and the cell of each row once per row, not per pixel.
     var sum = vec3<u32>(0u);
     var sum_count = 0u;
     var sum_cell = vec2<u32>(0u);
-    var cell_x: array<u32, 4>;
+    var cell_x: array<u32, TILE / LANES>;
     if summing {
         for (var i = 0u; i < TILE / LANES; i++) {
             cell_x[i] = min(

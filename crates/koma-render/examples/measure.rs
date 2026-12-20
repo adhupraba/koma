@@ -1,9 +1,9 @@
 //! Measures 4K 10-bit 4:2:0 upload wall time and per-pass GPU timestamps over 600 frames (step 5a, Task 12).
 //!
 //! The direct-upload runs draw a PQ frame with the histogram counted on every frame, the same frame with nothing
-//! counted (dynamic peak off), an SDR frame, those planar frames with ambient glow, a PQ frame with ambient glow and
-//! glass shown, and semi-planar NV12 SDR and P010 PQ frames with and without ambient glow, and report every
-//! timestamp pair plus convert + scale (step 5c, V-89).
+//! counted (dynamic peak off), an SDR frame, the SDR frame with ambient glow, a PQ frame with ambient glow and glass
+//! shown, and semi-planar NV12 SDR and P010 SDR/PQ frames with and without ambient glow, and report every timestamp
+//! pair plus convert + scale (step 5c, V-89).
 //!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
@@ -67,12 +67,16 @@ enum Case {
     SemiSdrGlow,
     /// A P010 frame with the PQ colour description, dynamic peak off, no ambient glow and no glass.
     SemiPq,
-    /// The same P010 frame with dynamic peak on, ambient glow at Balanced and no glass.
+    /// The same P010 PQ frame with ambient glow at Balanced and no glass.
     SemiPqGlow,
+    /// A P010 frame with the SDR colour description, no ambient glow and no glass.
+    Semi10Sdr,
+    /// The same P010 SDR frame with ambient glow at Balanced and no glass.
+    Semi10SdrGlow,
 }
 
 impl Case {
-    const ALL: [Case; 9] = [
+    const ALL: [Case; 11] = [
         Case::PqCounting,
         Case::PqNotCounting,
         Case::Sdr,
@@ -82,6 +86,8 @@ impl Case {
         Case::SemiSdrGlow,
         Case::SemiPq,
         Case::SemiPqGlow,
+        Case::Semi10Sdr,
+        Case::Semi10SdrGlow,
     ];
 
     fn name(self) -> &'static str {
@@ -95,6 +101,8 @@ impl Case {
             Case::SemiSdrGlow => "semi-sdr-glow",
             Case::SemiPq => "semi-pq",
             Case::SemiPqGlow => "semi-pq-glow",
+            Case::Semi10Sdr => "semi10-sdr",
+            Case::Semi10SdrGlow => "semi10-sdr-glow",
         }
     }
 
@@ -108,7 +116,11 @@ impl Case {
     fn output(self, scaler: Scaler, glass: &wgpu::Texture) -> Output<'_> {
         let glow = matches!(
             self,
-            Case::PqGlowGlass | Case::SdrGlow | Case::SemiSdrGlow | Case::SemiPqGlow
+            Case::PqGlowGlass
+                | Case::SdrGlow
+                | Case::SemiSdrGlow
+                | Case::SemiPqGlow
+                | Case::Semi10SdrGlow
         );
         Output {
             ambient: if glow { GLOW_LEVEL } else { 0.0 },
@@ -116,10 +128,7 @@ impl Case {
                 target: glass,
                 sigma_px: GLASS_SIGMA_PX,
             }),
-            dynamic_peak: matches!(
-                self,
-                Case::PqCounting | Case::PqGlowGlass | Case::SemiPqGlow
-            ),
+            dynamic_peak: matches!(self, Case::PqCounting | Case::PqGlowGlass),
             frame: FrameTiming {
                 new: true,
                 discontinuity: false,
@@ -610,6 +619,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let nv12_frame = make_semi_frame(SemiPlanarFormat::Nv12, &nv12_planes, nv12_strides, false);
     let (p010_planes, p010_strides) = make_4k_semi_planar_planes(SemiPlanarFormat::P010);
     let p010_frame = make_semi_frame(SemiPlanarFormat::P010, &p010_planes, p010_strides, true);
+    let p010_sdr_frame = make_semi_frame(SemiPlanarFormat::P010, &p010_planes, p010_strides, false);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("measure target"),
         size: wgpu::Extent3d {
@@ -660,6 +670,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Case::Sdr | Case::SdrGlow => Source::Planar(&sdr_frame),
                 Case::SemiSdr | Case::SemiSdrGlow => Source::Semi(&nv12_frame),
                 Case::SemiPq | Case::SemiPqGlow => Source::Semi(&p010_frame),
+                Case::Semi10Sdr | Case::Semi10SdrGlow => Source::Semi(&p010_sdr_frame),
                 Case::PqCounting | Case::PqNotCounting | Case::PqGlowGlass => {
                     Source::Planar(&frame)
                 }
