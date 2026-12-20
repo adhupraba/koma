@@ -840,14 +840,17 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
   *Outcome (2026-12-20, [performance](../../testing/performance.md#step-5c-passes-ambient-light-glass-and-the-viewer-2026-12-20)):*
   the glass backdrop is within budget on both GPUs (AMD 780M 0.490 to 0.576 ms, RTX 4060 0.239 to 0.246 ms); the
   ambient glow is within budget on the AMD 780M synthetic frame after the per-lane ambient sums (convert + scale p99
-  rise 0.23 to 0.25 ms, was 1.10 to 1.43 ms), but on the AMD 780M with real VA-API frames it raises convert p50 by
-  0.69 ms and convert p99 by 0.39 to 0.87 ms across three runs (over budget), and on the RTX 4060 convert + scale p99
-  rises about 0.7 ms (convert p99 about 1.2 ms in most runs against 0.52 ms off, bimodal, the same before and after
-  the per-lane change, so it predates it; total p99 1.8 ms stays within 3 ms); with glow, glass and dynamic peak off a
-  draw is no slower than the measured compute convert within the 780M's run-to-run noise (the RTX PQ peak-off GPU sum
-  p99 of 1.449 ms was one run's scale spike); the UI thread stays within 2 ms. The ambient-sum cost with real frames
-  on the AMD 780M is an owner item (7.7: keep the exact box average or accept a cheaper reduction only if it shows no
-  shimmer).
+  rise 0.23 to 0.25 ms, was 1.10 to 1.43 ms); on the AMD 780M with real VA-API frames it raises convert p50 by
+  0.69 ms and convert p99 by 0.39 to 0.87 ms across three runs (over budget); and on the RTX 4060 it misses the
+  0.25 + 0.1 ms per-feature budget at p99 too (convert + scale p99 rises about 0.7 ms; convert p99 about 1.2 ms in most
+  runs against 0.52 ms off), even though the whole draw stays at 1.8 ms p99 within 3 ms (the cause is not known, a
+  clock or power-state effect is suspected, **[Verify]**; the before/after A/B of the per-lane change only shows that
+  change did not cause it). With glow, glass and dynamic peak off a draw on the final shader is no slower than the
+  measured compute convert within the 780M's run-to-run noise: GPU sum p99 is 4.525 ms PQ (budget no slower than
+  4.743 ms) and 4.083 ms SDR against 3.913 ms (+0.17 ms, within noise); the RTX PQ peak-off GPU sum p99 of 1.449 ms
+  was one run's scale spike. The UI thread stays within 2 ms. The per-feature glow costs on both GPUs and the
+  ambient-sum cost with real frames on the AMD 780M are owner items (7.7: keep the exact box average or accept a
+  cheaper reduction only if it shows no shimmer).
 - V-89 is closed (2026-12-19): the scale pass is no slower after the compute write on either GPU (7.3,
   [verify register](../../verify-register.md)).
 - **[Verify]** V-88: every tier-1 surface Slint picks is `UNORM`, so Skia blurs sRGB-encoded values, and Skia's default

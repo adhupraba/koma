@@ -36,10 +36,14 @@ const FRAMES: usize = 600;
 const PASSES: usize = TIMESTAMP_COUNT as usize / 2;
 const PASS_NAMES: [&str; 5] = ["convert", "scale", "output", "ambient sum", "glass"];
 
-/// The Balanced ambient glow level (`ambient-balanced` theme token, 0.5) used by the glow case.
+/// The Balanced ambient glow level (`ambient-balanced` theme token, 0.5) used by the glow case. It mirrors
+/// `koma-viewer`'s Balanced level, a theme-token value copied under the owner's exception of 2026-12-19 (step 5
+/// design §7.7) until `koma-ui`'s theme exists.
 const GLOW_LEVEL: f32 = 0.5;
 
-/// The `glass` backdrop blur (24 px) in physical pixels at scale factor 1, used by the glass case.
+/// The `glass` backdrop blur (24 px) in physical pixels at scale factor 1, used by the glass case. It mirrors
+/// `koma-viewer`'s 24-pixel blur, a theme-token value copied under the owner's exception of 2026-12-19 (step 5 design
+/// §7.7) until `koma-ui`'s theme exists.
 const GLASS_SIGMA_PX: f32 = 24.0;
 
 /// What a direct-upload run draws.
