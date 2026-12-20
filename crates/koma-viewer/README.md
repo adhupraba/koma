@@ -22,14 +22,14 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw]
 
 ## Structure
 - `src/viewer.rs` — pure view-model (`Viewer`, `CliArgs`, `CliError`, `parse_args`, `Key`, `Action`, `RenderSettings`,
-  `glass_sigma_px`, `title_suffix`, `warmup_skip`, `tail_percentile`): CLI flag parsing, key-to-command and render
-  setting logic, seek target accumulation and clamping, initial window sizing (80 % of work area at display aspect
-  ratio), monitor refresh timing, redraw decision, render-error deduplication, and measurement percentile maths.
-  Unit-tested with 100 % coverage and mutation testing.
+  `glass_sigma_px`, `glass_panel_clip`, `title_suffix`, `warmup_skip`, `tail_percentile`): CLI flag parsing,
+  key-to-command and render setting logic, seek target accumulation and clamping, initial window sizing (80 % of work
+  area at display aspect ratio), monitor refresh timing, redraw decision, render-error deduplication, glass clip
+  arithmetic, and measurement percentile maths. Unit-tested with 100 % coverage and mutation testing.
 - `src/ui.rs`, `src/gpu.rs`, `src/window.rs`, `src/main.rs`, `build.rs` — generated Slint bindings and humble wiring
   files listed in [coverage-exclusions.md](../../docs/testing/coverage-exclusions.md).
 - `ui/viewer.slint` — bare `Window` with a full-bleed picture `Image`, the glass test panel `Image` over the right
-  third, and `FocusScope`; holds no colour, length or duration literals
+  third (source clip from `glass_panel_clip`), and `FocusScope`; holds no colour, length or duration literals
   ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)).
 
 ## Invariants

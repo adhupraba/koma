@@ -19,8 +19,8 @@ use slint::{ComponentHandle, GraphicsAPI, Image, LogicalSize, RenderingState, Ti
 use crate::gpu::GpuContext;
 use crate::ui::ViewerWindow;
 use crate::viewer::{
-    Action, Key, RenderSettings, Viewer, glass_sigma_px, needs_draw, tail_percentile, title_suffix,
-    warmup_skip,
+    Action, Key, RenderSettings, Viewer, glass_panel_clip, needs_draw, tail_percentile,
+    title_suffix, warmup_skip,
 };
 
 /// Timestamp pairs written per `--measure` draw: convert, scale, output, ambient sum and glass.
@@ -176,7 +176,7 @@ impl MeasureState {
 struct RenderState {
     renderer: Option<Renderer>,
     video_texture: Option<(wgpu::Texture, (u32, u32))>,
-    glass_texture: Option<(wgpu::Texture, (u32, u32))>,
+    glass_texture: Option<wgpu::Texture>,
     has_drawn: bool,
     settings_changed: bool,
     sized_from_monitor: bool,
@@ -294,10 +294,9 @@ fn build_output(
 ) -> Output<'_> {
     Output {
         ambient: settings.ambient,
-        glass: glass.filter(|_| settings.glass).map(|target| Glass {
-            target,
-            sigma_px: glass_sigma_px(scale_factor),
-        }),
+        glass: glass
+            .zip(settings.glass_sigma_px(scale_factor))
+            .map(|(target, sigma_px)| Glass { target, sigma_px }),
         dynamic_peak: settings.dynamic_peak,
         frame,
         ..Output::new(Scaler::Bicubic, Encoding::Srgb8)
@@ -521,9 +520,12 @@ pub fn run(
                         if let Ok(img) = Image::try_from(glass_tex.clone()) {
                             win.set_glass_image(img);
                         }
+                        let (clip_x, clip_width) = glass_panel_clip(glass_tex.width());
+                        win.set_glass_clip_x(clip_x);
+                        win.set_glass_clip_width(clip_width);
                         win.set_glass_visible(settings.glass);
                         rs.video_texture = Some((tex, (phys.width, phys.height)));
-                        rs.glass_texture = Some((glass_tex, (phys.width, phys.height)));
+                        rs.glass_texture = Some(glass_tex);
                         rs.has_drawn = true;
                     }
                 }
@@ -557,13 +559,10 @@ pub fn run(
                         return;
                     };
 
-                    let need_new_tex = video_texture
+                    let need_new_textures = video_texture
                         .as_ref()
-                        .is_none_or(|(_, size)| *size != (phys.width, phys.height))
-                        || glass_texture
-                            .as_ref()
-                            .is_none_or(|(_, size)| *size != (phys.width, phys.height));
-                    if need_new_tex {
+                        .is_none_or(|(_, size)| *size != (phys.width, phys.height));
+                    if need_new_textures {
                         let (tex, glass_tex) =
                             create_view_textures(device, phys.width, phys.height);
                         if let Ok(img) = Image::try_from(tex.clone()) {
@@ -572,8 +571,11 @@ pub fn run(
                         if let Ok(img) = Image::try_from(glass_tex.clone()) {
                             win.set_glass_image(img);
                         }
+                        let (clip_x, clip_width) = glass_panel_clip(glass_tex.width());
+                        win.set_glass_clip_x(clip_x);
+                        win.set_glass_clip_width(clip_width);
                         *video_texture = Some((tex, (phys.width, phys.height)));
-                        *glass_texture = Some((glass_tex, (phys.width, phys.height)));
+                        *glass_texture = Some(glass_tex);
                     }
 
                     let mut player_guard = player_cb.borrow_mut();
@@ -592,7 +594,7 @@ pub fn run(
                     let settings = viewer_ref.render_settings();
                     let needs = needs_draw(
                         fresh,
-                        need_new_tex,
+                        need_new_textures,
                         *has_drawn,
                         *settings_changed,
                         renderer.wants_redraw(),
@@ -611,8 +613,12 @@ pub fn run(
                             && let Some(gpu_pic) =
                                 picture.frame.and_then(|f| gpu_frame(f, sample_aspect))
                         {
-                            let glass = glass_texture.as_ref().map(|(target, _)| target);
-                            let output = build_output(settings, glass, scale_factor, frame_timing);
+                            let output = build_output(
+                                settings,
+                                glass_texture.as_ref(),
+                                scale_factor,
+                                frame_timing,
+                            );
                             let draw_res = if let Some(m) = measure.as_ref()
                                 && let Some(ts) = m.timestamps.as_ref()
                             {
@@ -696,8 +702,12 @@ pub fn run(
                         if let Some(mut encoder) = encoder
                             && let Some((tex, _)) = video_texture.as_ref()
                         {
-                            let glass = glass_texture.as_ref().map(|(target, _)| target);
-                            let output = build_output(settings, glass, scale_factor, frame_timing);
+                            let output = build_output(
+                                settings,
+                                glass_texture.as_ref(),
+                                scale_factor,
+                                frame_timing,
+                            );
                             timed = if let Some(m) = measure.as_ref()
                                 && let Some(ts) = m.timestamps.as_ref()
                             {

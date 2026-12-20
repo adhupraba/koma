@@ -130,6 +130,18 @@ pub struct RenderSettings {
     pub glass: bool,
 }
 
+impl RenderSettings {
+    /// Returns the physical-pixel glass blur sigma when glass is shown, or `None` when it is hidden.
+    #[must_use]
+    pub fn glass_sigma_px(self, scale_factor: f32) -> Option<f32> {
+        if self.glass {
+            Some(glass_sigma_px(scale_factor))
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScrubState {
     None,
@@ -383,6 +395,16 @@ pub fn needs_draw(
 #[must_use]
 pub fn glass_sigma_px(scale_factor: f32) -> f32 {
     GLASS_BLUR_LOGICAL_PX * scale_factor
+}
+
+/// Computes the glass panel's source clip `(x, width)` in glass texture texels for the right third of
+/// `glass_width`: the left edge is rounded to the nearest texel and the clip ends exactly at the right edge.
+#[must_use]
+pub fn glass_panel_clip(glass_width: u32) -> (i32, i32) {
+    let x = (u64::from(glass_width) * 2 + 1) / 3;
+    let width = u64::from(glass_width) - x;
+    let to_i32 = |value: u64| i32::try_from(value).unwrap_or(i32::MAX);
+    (to_i32(x), to_i32(width))
 }
 
 /// Window-title suffix shown while dynamic peak is switched off.
@@ -938,6 +960,36 @@ mod tests {
     fn glass_sigma_follows_scale_factor() {
         assert!((glass_sigma_px(1.0) - 24.0).abs() < f32::EPSILON);
         assert!((glass_sigma_px(2.5) - 60.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn glass_sigma_is_none_when_hidden() {
+        let hidden = RenderSettings {
+            ambient: 0.0,
+            dynamic_peak: true,
+            glass: false,
+        };
+        assert!(hidden.glass_sigma_px(2.5).is_none());
+        let shown = RenderSettings {
+            glass: true,
+            ..hidden
+        };
+        assert!((shown.glass_sigma_px(1.0).unwrap() - 24.0).abs() < f32::EPSILON);
+        assert!((shown.glass_sigma_px(2.5).unwrap() - 60.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn glass_panel_clip_rounds_and_ends_at_right_edge() {
+        assert_eq!(glass_panel_clip(640), (427, 213));
+        assert_eq!(glass_panel_clip(480), (320, 160));
+        assert_eq!(glass_panel_clip(1), (1, 0));
+        assert_eq!(glass_panel_clip(0), (0, 0));
+        for glass_width in 0_u32..=2048 {
+            let (x, clip_width) = glass_panel_clip(glass_width);
+            assert!(x >= 0);
+            assert!(clip_width >= 0);
+            assert_eq!(x + clip_width, i32::try_from(glass_width).unwrap());
+        }
     }
 
     #[test]
