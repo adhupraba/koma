@@ -213,10 +213,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   pixels each way, `ambient::sums_in_convert`) each convert invocation sums its pixels privately per cell and flushes
   them into `u32` workgroup atomics for R, G, B and a count only when its cell changes (and once after its loop), over
   the at most 5 × 5 cells its 64 × 64 tile overlaps; each workgroup writes one `vec4<u32>` per tile and overlapped cell
-  (a 64 × 64 tile of light up to 1 sums to at most 2^28). Cells are found once per column and once per row, never per
-  pixel. This per-lane sum replaced a contended workgroup atomic add
+  (a 64 × 64 tile of light up to 1 sums to at most 2^28). This per-lane sum replaced a contended workgroup atomic add
   per pixel on 2026-12-20: on the AMD 780M at 4K the glow cost fell from about 1.1-1.4 ms to about 0.23-0.25 ms at
-  p99 (synthetic frame). The ambient sum pass (one invocation per cell)
+  p99 (synthetic frame). Cells are found once per column and once per row, never per pixel. The ambient sum pass (one invocation per cell)
   adds the partial sums of the tiles overlapping its cell as whole units and 2^-16 steps in separate `u32`s, so no sum
   overflows at any texture size; smaller crops are read from the converted picture by the same pass, and a cell with no
   pixel of its own (crops below 48 × 24) takes the pixel at its centre. Workgroup memory of the convert shaders is

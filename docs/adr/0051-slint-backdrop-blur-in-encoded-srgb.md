@@ -38,12 +38,14 @@ linear light. Measurements on the RTX 4060 and the AMD 780M (Vulkan) were identi
   (a transparent or black tile mode would darken it).
 - Without the blur (blur 0 px) the edge is sharp (x255 = 0, x256 = 255): the readback is valid.
 
-Outcome: V-88 is confirmed on Linux Vulkan for both GPUs (encoded blur within 1 code, edge clamp). Windows (DX12) and
-macOS (Metal) were not run (no machines here) and are tracked as V-94.
+Outcome: V-88 is closed for Linux: reading Slint's source on 2026-12-19 shows Slint picks a `UNORM` surface on Linux
+(`wgpu_30_surface.rs:104-113`), and on Linux Vulkan for both GPUs the spike measured the blur colour space per format
+(encoded within 1 code, 73 codes from linear) and the edge clamp. Windows (DX12) and macOS (Metal) were not run (no
+machines here) and are tracked as V-94.
 
 ## Decision
 - `koma-render`'s glass keeps blurring the encoded backdrop, matching Skia's `backdrop-blur` on `UNORM` window surfaces.
-- `koma-ui` must keep `UNORM` (not sRGB) window formats for the glass over video to match the glass over the interface.
+- Koma relies on Slint's `UNORM` (not sRGB) window format choice; if it changes, reopen.
 - Re-check the same probe on Windows (DX12) and macOS (Metal) ([V-94](../verify-register.md)).
 
 ## Consequences

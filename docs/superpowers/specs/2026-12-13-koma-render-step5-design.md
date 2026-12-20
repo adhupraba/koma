@@ -858,23 +858,27 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
 - *Outcome (2026-12-20, glow cost follow-up, [performance](../../testing/performance.md#glow-cost-follow-up-2026-12-20),
   decided by Claude under the owner's delegation of 2026-12-20):* the exact box average is kept. Quarter sampling was
   rejected: measured error up to 6 codes on 4K footage with up to 4 codes of frame-to-frame change (about 2 to 3 codes
-  after the Balanced level 0.5), and up to about 105 codes on sharp low-resolution content, visible as flicker in the
-  bars, so the "not noticeable" condition fails; it would have cut the real-frame glow cost to about +0.06 ms. The
-  per-row/column ambient cell hoist is kept: with real 4K VA-API frames on the AMD 780M at p50 the glow cost falls from
-  +0.52 to +0.43 ms (convert 2.548 → 2.464 ms) and glow off is unchanged (convert p50 2.029 → 2.030 ms; GPU sum about
-  6.1 ms p50, inside one 120 Hz frame of 8.3 ms). The +0.43 ms remains, its cause is not known: V-92 stays open
-  (the cost reproduces on the synthetic P010 SDR frame, +0.83 ms convert p50, but not on NV12 SDR or P010 PQ; RADV
-  shader statistics rule out register pressure, 32 VGPRs and no spills), V-88 is confirmed on Linux Vulkan (see 7.6),
-  and the ruling accepts it. The ruling is unchanged: the exact box average stays because quarter sampling flickers.
-  The RTX 4060 is within the 0.25 + 0.1 ms per-feature budget in 28 runs with clocks
-  logged (P0, 2010 MHz; convert p99 +0.11 ms, convert + scale p99 about +0.18 ms); V-93 was not reproduced and is
-  closed, the cause of the earlier runs unknown. FXC stays the DX12 shader compiler: DXC saved about 27 s (25 %) on
-  Windows CI, but FXC is a partial cost and CI is inside the 900 s budget; it is revisited when a Windows shard nears
-  900 s or when first-frame shader compilation is measured on the owner's Windows PC.
+  after the Balanced level 0.5), 23 codes on SD footage and up to about 105 codes on synthetic 320 × 240 test clips,
+  visible as flicker in the bars, so the "not noticeable" condition fails; it would have cut the real-frame glow-on GPU
+  sum p50 cost to about +0.06 ms. The per-row/column ambient cell hoist is kept: with real 4K VA-API frames on the AMD
+  780M at p50 the glow cost falls from +0.52 to +0.43 ms in table C (convert 2.548 → 2.464 ms) and a later session
+  (table D) gives +0.63 ms (hoist off 1.833, hoist balanced 2.461), so the cost is quoted as +0.43 to +0.63 ms p50;
+  glow off is unchanged (convert p50 2.029 → 2.030 ms). That is over the 0.25 ms per-feature budget and is accepted
+  because the only cheap reduction, quarter sampling, flickers; its cause is not known. GPU sum p99 with glow is
+  7.47 ms, above the 6.06 ms period of the 165 Hz AMD panel (a redraw at every refresh can miss there) and far inside
+  the 33.4 ms period of the 29.97 fps video. V-92 stays open: in the A2 session the cost reproduces on the synthetic
+  P010 SDR frame (+0.83 ms convert p50) but not on NV12 SDR (section B) or on P010 PQ in the A2 session, and the `semi-pq` baseline moved between
+  sessions (convert p50 1.182 ms in table B, 2.328 ms in A2), so the P010 PQ no-rise result is qualified as in the A2
+  session; RADV shader statistics rule out register pressure (32 VGPRs, no spills), and the cause is not known. The
+  RTX 4060 is within the 0.25 + 0.1 ms per-feature budget in 28 runs with clocks logged (P0, 2010 MHz; with glow, glass
+  and dynamic peak on, convert p99 +0.11 ms, convert + scale p99 about +0.18 ms); V-93 was not reproduced and is
+  closed, the cause of the earlier runs unknown. FXC stays the DX12 shader compiler: DXC saved about 27 s of 107–111 s
+  on Windows CI, and CI is inside the 900 s budget; it is revisited when a Windows shard nears 900 s or when
+  first-frame shader compilation is measured on the owner's Windows PC.
 - V-89 is closed (2026-12-19): the scale pass is no slower after the compute write on either GPU (7.3,
   [verify register](../../verify-register.md)).
-- V-88 is closed for Linux (2026-12-20): every tier-1 surface Slint picks is `UNORM`, so Skia blurs sRGB-encoded values,
-  and Skia's default backdrop tile mode clamps (7.6). Confirmed on Linux Vulkan for both GPUs
-  ([ADR-0051](../../adr/0051-slint-backdrop-blur-in-encoded-srgb.md)): `Rgba8Unorm` and `Bgra8Unorm` match the encoded
-  Gaussian reference within 1 code (73 codes from the linear one) and the white half stays 255 up to the window edge.
+- V-88 is closed for Linux (2026-12-20): reading Slint's source (2026-12-19) shows Slint picks a `UNORM` surface on
+  Linux (`wgpu_30_surface.rs:104-113`); on Linux Vulkan for both GPUs the spike measured that Skia blurs in
+  sRGB-encoded values on `Rgba8Unorm` and `Bgra8Unorm` within 1 code of the encoded reference (73 codes from linear)
+  and clamps the backdrop at the window edge ([ADR-0051](../../adr/0051-slint-backdrop-blur-in-encoded-srgb.md)).
   Windows (DX12) and macOS (Metal) were not run and remain **[Verify]** ([V-94](../../verify-register.md)).
