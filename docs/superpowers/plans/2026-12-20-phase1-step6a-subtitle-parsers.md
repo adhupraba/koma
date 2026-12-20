@@ -113,7 +113,7 @@ Both plans follow this order. The second pull request to merge rebases the share
 - `markup.rs`: `pub(crate) fn parse_tagged(input: &str) -> Vec<Span>` supporting case-insensitive `<i>`, `<b>`, `<u>`, `<font ...>` with single-quoted, double-quoted or unquoted attributes and several attributes, their closing tags, `<br>`/`<br/>`, every newline as `LineBreak`, HTML entities `&amp; &lt; &gt; &quot; &nbsp; &lrm; &rlm;`, nested styles, unclosed tags applying to the end, unmatched closing tags ignored, and unknown `<...>` markup kept as literal text. Uses `Colour::parse_css`; recognised tags are always removed and a `<font>` without a valid colour starts no colour change (its text stays plain) but still pushes a style-stack entry so its `</font>` pops the matching level.
 - `error.rs`: `#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)] #[non_exhaustive] pub enum ParseError { TooLarge, Malformed { line: usize }, InvalidTiming { line: usize }, InvalidTime { line: usize }, InvalidXml, XmlLimit, MissingFrameRate, InvalidFrameRate }` with plain messages and no user data. `InvalidTime { line }` is TTML's cue-level bad time (first bad line when no valid cue survives); `InvalidFrameRate` is file/argument level (fps line or caller rate).
 
-- [ ] **Step 1: Write the failing tests** (in the test modules of `cue.rs`, `markup.rs`, `error.rs`)
+- [x] **Step 1: Write the failing tests** (in the test modules of `cue.rs`, `markup.rs`, `error.rs`)
   - `cues_sort_by_start_and_keep_overlaps`: input cues in order `[2..4, 1..3, 1..2]`; a stable sort by `start` yields `[1..3, 1..2, 2..4]` (equal starts keep input order: `1..3` before `1..2`), all three full cues kept; this also pins stability.
   - `percent_is_hundredths_of_a_percent_and_rejects_above_100`: `from_hundredths(5000) == Some(50 %)`, `10_000` valid, `10_001` and `u16::MAX` `None`.
   - `vertical_anchor_and_align_defaults`: `VerticalAnchor::default() == Bottom`, `Align::default() == Center`.
@@ -130,12 +130,12 @@ Both plans follow this order. The second pull request to merge rebases the share
   - `parse_timestamp_rejects_bad_fields_and_overflow`: `00:60:00,000`, `00:00:60,000`, `01:02:03`, `-00:00:01,000`, `00:00:00.1234`, `x`, and an overflowing hour string → `None`.
   - `every_parse_error_has_a_message`: every variant's `to_string()` is non-empty and has no path-like text.
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-subs` — Expected: compile errors because the crate/tests are not implemented yet.
-- [ ] **Step 3: Create the crate, stubs and the helpers** with the signatures and values above; keep `README.md` with purpose, public API ("filled in as 6a lands"), invariants and how to test so `check-docs` finds it.
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Create the crate, stubs and the helpers** with the signatures and values above; keep `README.md` with purpose, public API ("filled in as 6a lands"), invariants and how to test so `check-docs` finds it.
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-subs` — Expected: all tests in `cue`, `markup`, `error` pass; the other modules are empty.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add Cargo.toml Cargo.lock crates/koma-subs
   git commit -m "feat(subs): add subtitle crate skeleton" -m "- add cue model, markup and clock parsing
@@ -202,7 +202,7 @@ Both plans follow this order. The second pull request to merge rebases the share
   - SRT ASS override blocks: remove every `{`…`}` block whose first character after `{` is `\`; a leading block containing `\an1`..`\an9` sets `Placement { line: None, anchor, position: None, align }` from the numpad mapping (1–3 Bottom, 4–6 Center, 7–9 Top; 1/4/7 Start, 2/5/8 Center, 3/6/9 End; so `\an8` is Top/Center). Literal braces not followed by `\` stay text.
   - Lenient skip: a cue with a malformed timing line, `end <= start` or a missing end is skipped and scanning continues after its text block. Remember the first bad line. If at least one cue survives, return it sorted (`sort_cues`). If none survive: if any timing-looking line was bad → `Err(ParseError::InvalidTiming { line: first_bad })`; else if there is non-whitespace content → `Err(ParseError::Malformed { line: first_nonblank })`; else `Ok(vec![])`.
 
-- [ ] **Step 1: Write failing tests** (inline strings plus `include_str!` fixture)
+- [x] **Step 1: Write failing tests** (inline strings plus `include_str!` fixture)
   - `parses_standard_cues_with_crlf_and_comma_milliseconds`: two cues; indices ignored; `start`/`end` exact `MediaTime`s; text spans plain.
   - `accepts_dot_milliseconds_bom_and_missing_blank_lines`: BOM stripped; `00:00:01.000 --> 00:00:02.000` accepted; a second timing line immediately after text starts the next cue; a numeric index before that timing line does not become cue text.
   - `numeric_cue_text_that_is_not_an_index_is_kept`: a cue whose only text line is `42` parses with text `42` (it is not followed by a timing line); a numeric line immediately before the next timing line is still treated as an index and dropped.
@@ -216,12 +216,12 @@ Both plans follow this order. The second pull request to merge rebases the share
   - `zero_length_and_reversed_cues_are_skipped`: mixed good + `end == start`/`end < start` returns the good cues; only zero/reversed cues → `Err(ParseError::InvalidTiming { .. })` with the first bad line.
   - `cues_are_sorted_and_overlaps_are_kept`: out-of-order input sorted by start; overlapping kept.
   - `fixture_sample_srt_parses_expected_cues`: fixture gives 2 cues with exact times and first-cue italic span.
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-subs srt::` — Expected: compile error, `parse` missing.
-- [ ] **Step 3: Implement `parse`** as a line scanner over `cue::lines`; strip `\u{feff}` at the start; parse timing lines with `parse_timestamp` (first token after `-->`, ignoring coordinates); require `end > start`; collect text until a blank line, a timing line, or an index line immediately followed by a timing line (a numeric line not immediately followed by a timing line stays in the cue text); remove ASS override blocks and map a leading `\anN` to `Placement`; convert text with `markup::parse_tagged` and trim edge breaks with `cue::trim_breaks`; implement the skip/first-bad-line rule and finish with `sort_cues`.
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Implement `parse`** as a line scanner over `cue::lines`; strip `\u{feff}` at the start; parse timing lines with `parse_timestamp` (first token after `-->`, ignoring coordinates); require `end > start`; collect text until a blank line, a timing line, or an index line immediately followed by a timing line (a numeric line not immediately followed by a timing line stays in the cue text); remove ASS override blocks and map a leading `\anN` to `Placement`; convert text with `markup::parse_tagged` and trim edge breaks with `cue::trim_breaks`; implement the skip/first-bad-line rule and finish with `sort_cues`.
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-subs srt::` — Expected: all pass.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-subs/src/srt.rs crates/koma-subs/tests/fixtures/formats/sample.srt
   git commit -m "feat(subs): parse SubRip subtitles" -m "- accept comma/dot times, BOMs and missing blank lines
