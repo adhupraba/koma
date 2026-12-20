@@ -166,7 +166,7 @@ Modules (exact layout left to the builder):
 |---|---|---|
 | SRT, WebVTT, TTML, MicroDVD sidecar | Koma's Rust parsers | ASS script written by `ass_writer` (`ass_read_memory`) |
 | SSA/ASS sidecar | libass | the file bytes, after `text` decoding to UTF-8 (`ass_read_memory`) |
-| Embedded ASS/SSA | — | codec header (`ass_process_codec_private`) plus each packet (`ass_process_chunk` with its pts and duration), as mpv does |
+| Embedded ASS/SSA | — | codec header (`ass_process_codec_private`) plus each packet (`ass_process_chunk` with its pts and duration) |
 | Other embedded text (subrip, webvtt, mov_text, microdvd, …) | FFmpeg decoder | the decoder's `subtitle_header`, then its ASS event lines (`ass_process_chunk`); the user's style overrides the decoder's default style |
 | Embedded bitmap (PGS, VobSub, DVB) | FFmpeg decoder | not libass: indexed rectangles + palette, converted to premultiplied RGBA once per subtitle and scaled into the video rectangle on the canvas |
 
@@ -199,7 +199,7 @@ multi-part titles later).
   **[Call]**: the UI spec moves subtitles up and left when controls or panels show, which the viewer and later the
   player handle by shifting the canvas).
 - **Colour matrix:** when a script's `YCbCrMatrix` names a matrix other than the video's (and is not `None`), each
-  image's colour is adjusted once as libass's header describes (mpv's behaviour), in Rust, before blending.
+  image's colour is adjusted once as libass's header describes (the full matrix conversion), in Rust, before blending.
 - **Canvas:** one `SubtitleCanvas` per output size — premultiplied RGBA8 in sRGB encoding, gamma-space blending as libass
   and VSFilter assume — with the bounding box of what changed. `ass_render_frame`'s change flag (0 none, 1 position,
   2 content) skips work when nothing changed. Buffers are reused: no allocation per frame once sizes are stable.
@@ -323,7 +323,7 @@ documented in the crate README). Sidecars are discovered automatically in the fi
 | 6c | `koma-ffmpeg`, `koma-core`, `koma-player` | ~120, split ffmpeg+core from player if over |
 | 6d | `koma-render` pass, measure, `koma-viewer` | under ~60 (WARP-bound) |
 
-Code is written by OpenCode DeepSeek agents in parallel on disjoint files (one parser per agent in 6a); every task is
+The plans fix the final split into pull requests and the merge order (6a and 6b share `style.rs`, `fuzz/` and `scheduled.yml`, which the plans assign to one part each). Code is written by OpenCode DeepSeek agents in parallel on disjoint files (one parser per agent in 6a); every task is
 reviewed by Opus at high effort, with DeepSeek fixing the findings; each PR ends with a whole-branch review recorded on
 the PR (ADR-0036).
 
@@ -351,12 +351,12 @@ contents.
 4. One packet store for all subtitle streams (32 MiB) for instant switching; no re-seek on subtitle change.
 5. A subtitle thread renders ahead into a canvas ring; the UI thread only uploads.
 6. Subtitles stay in the video rectangle (not the letterbox bars) in phase 1; a stretched stale canvas during resize.
-12. Sidecars are discovered by the caller before `Open` and become tracks of the Playable; single-segment films only.
-13. Size scales with the video rectangle from the mock-up's reference; new token `subtitle-box` (ink at 75 %).
-14. The packet store survives seeks; no subtitle preroll after a seek into unread parts (deferred).
-15. ASS colours adjusted for `YCbCrMatrix` as libass documents.
-7. Default face Instrument Sans Medium (static files) with system fallback; style sizes scaled from a 1080-line reference.
-8. No subtitle shown by default unless forced-and-matching or marked default.
-9. Viewer keys: `C` track, `[`/`]` delay, `S`/`Y`/`B` style.
-10. Subtitle pass budget under 0.1 ms p50; the libass stack lives in the FFmpeg pins file and prefix.
-11. libass 0.17.5 with three upstream security patches carried until 0.17.6.
+7. Sidecars are discovered by the caller before `Open` and become tracks of the Playable; single-segment films only.
+8. Size scales with the video rectangle from the mock-up's reference; new token `subtitle-box` (ink at 75 %).
+9. The packet store survives seeks; no subtitle preroll after a seek into unread parts (deferred).
+10. ASS colours adjusted for `YCbCrMatrix` as libass documents.
+11. Default face Instrument Sans Medium (static files) with system fallback; style sizes scaled from a 1080-line reference.
+12. No subtitle shown by default unless forced-and-matching or marked default.
+13. Viewer keys: `C` track, `[`/`]` delay, `S`/`Y`/`B` style.
+14. Subtitle pass budget under 0.1 ms p50; the libass stack lives in the FFmpeg pins file and prefix.
+15. libass 0.17.5 with three upstream security patches carried until 0.17.6.

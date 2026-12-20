@@ -25,7 +25,6 @@ Phase 1 step 5c is complete, including the glow cost follow-up (pull request #71
 
 ## In flight
 - Step 6 documents (branch `docs/step6-subs-spec`): the step 6 design and the 6a and 6b plans, written by OpenCode DeepSeek agents and reviewed three times by Opus subagents at high effort; no code yet.
-- Pull request #71 (`perf/glow-cost`, glow cost follow-up): the ambient-cell hoist, the synthetic semi-planar and P010 SDR measurements, the V-88 spike closure in [ADR-0051](adr/0051-slint-backdrop-blur-in-encoded-srgb.md), the FXC/DXC probe and the glow cost follow-up docs ([performance](testing/performance.md#glow-cost-follow-up-2026-12-20)).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -48,6 +47,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 - **Timing-dependent coverage line in `koma-player` on Windows (pull request #71, 2026-12-20).** The first `gate` run on Windows failed the coverage check on one line of `crates/koma-player/src/worker.rs`, although #71 did not touch that crate; the rerun passed. The line depends on thread timing. If it fails again, make the test deterministic rather than rerunning.
+
 Glow cost follow-up, pull request #71 (2026-12-20):
 - **Exact box average kept.** Quarter sampling (sum only pixels with even x and y) would cut the real-frame glow-on GPU sum p50 cost to about +0.06 ms, but it errs by up to 6 codes on 4K footage with up to 4 codes of frame-to-frame change (about 2 to 3 codes after the Balanced level 0.5), by 23 codes on SD footage, and by up to about 105 codes on synthetic 320 × 240 test clips, visible as flicker in the bars; the owner's "not noticeable" condition fails ([performance](testing/performance.md#glow-cost-follow-up-2026-12-20), [step 5 design §9](superpowers/specs/2026-12-13-koma-render-step5-design.md#9-open-items)).
 - **Ambient-cell hoist kept.** Cells are found per row and column instead of per pixel; with real 4K VA-API frames on the AMD 780M at p50 the glow cost falls from +0.52 to +0.43 ms in table C (convert 2.548 → 2.464 ms), while a later session (table D) gives +0.63 ms (hoist off 1.833, hoist balanced 2.461), so the cost is quoted as +0.43 to +0.63 ms p50; glow off is unchanged (convert p50 2.029 → 2.030 ms). That is over the 0.25 ms per-feature budget and is accepted by the ruling because the only cheap reduction (quarter sampling) flickers; its cause is not known. GPU sum p99 with glow is 7.47 ms, above the 6.06 ms period of the 165 Hz AMD panel (a redraw at every refresh can miss there) and far inside the 33.4 ms period of the 29.97 fps video.
