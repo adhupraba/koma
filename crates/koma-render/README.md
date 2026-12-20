@@ -277,7 +277,8 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   Linux) and every mutant re-runs them, so each case uses the fewest pixels that still reach its code path (partial
   convert tiles, both ambient sum paths, bars on both axes, odd sizes); no code path depends on 4K sizes.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
-  per-pass GPU timings (all ten timestamps, plus convert + scale) for a PQ frame with the histogram counted, the same frame
-  with nothing counted, and an SDR frame. `... --example measure <case> [bicubic|bilinear]`, with `<case>` one of
-  `pq-counting`, `pq` or `sdr`, runs one case alone, so that every case starts from the same GPU clock state; compare
-  cases this way ([performance](../../docs/testing/performance.md)).
+  per-pass GPU timings (all ten timestamps, plus convert + scale) for planar PQ and SDR frames and semi-planar NV12 SDR and P010
+  PQ frames, with and without ambient glow and glass. `... --example measure <case> [bicubic|bilinear]`, with `<case>` one of
+  `pq-counting`, `pq`, `sdr`, `pq-glow-glass`, `sdr-glow`, `semi-sdr`, `semi-sdr-glow`, `semi-pq` or `semi-pq-glow`, runs one
+  case alone, so that every case starts from the same GPU clock state; compare cases this way
+  ([performance](../../docs/testing/performance.md)).

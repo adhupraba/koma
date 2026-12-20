@@ -1,7 +1,8 @@
 //! Measures 4K 10-bit 4:2:0 upload wall time and per-pass GPU timestamps over 600 frames (step 5a, Task 12).
 //!
 //! The direct-upload runs draw a PQ frame with the histogram counted on every frame, the same frame with nothing
-//! counted (dynamic peak off), an SDR frame, and a PQ frame with ambient glow and glass shown, and report every
+//! counted (dynamic peak off), an SDR frame, those planar frames with ambient glow, a PQ frame with ambient glow and
+//! glass shown, and semi-planar NV12 SDR and P010 PQ frames with and without ambient glow, and report every
 //! timestamp pair plus convert + scale (step 5c, V-89).
 //!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
@@ -17,11 +18,12 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
+use koma_core::hw::{CropRect, SemiPlanarFormat};
 use koma_core::{
     ChromaLocation, ColourDescription, ColourMatrix, ColourPrimaries, ColourRange, ColourTransfer,
     ContentLight, HdrMetadata, PixelFormat,
 };
-use koma_render::frame::{Plane, SourceFrame};
+use koma_render::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use koma_render::{
     Encoding, FrameTiming, Glass, Output, Renderer, Scaler, Staging, TIMESTAMP_COUNT, glass_size,
 };
@@ -57,14 +59,29 @@ enum Case {
     Sdr,
     /// The PQ frame with dynamic peak on, ambient glow at Balanced and glass shown.
     PqGlowGlass,
+    /// The planar SDR frame with ambient glow at Balanced and no glass.
+    SdrGlow,
+    /// An 8-bit NV12 frame with the SDR colour description, no ambient glow and no glass.
+    SemiSdr,
+    /// The same NV12 frame with ambient glow at Balanced and no glass.
+    SemiSdrGlow,
+    /// A P010 frame with the PQ colour description, dynamic peak off, no ambient glow and no glass.
+    SemiPq,
+    /// The same P010 frame with dynamic peak on, ambient glow at Balanced and no glass.
+    SemiPqGlow,
 }
 
 impl Case {
-    const ALL: [Case; 4] = [
+    const ALL: [Case; 9] = [
         Case::PqCounting,
         Case::PqNotCounting,
         Case::Sdr,
         Case::PqGlowGlass,
+        Case::SdrGlow,
+        Case::SemiSdr,
+        Case::SemiSdrGlow,
+        Case::SemiPq,
+        Case::SemiPqGlow,
     ];
 
     fn name(self) -> &'static str {
@@ -73,6 +90,11 @@ impl Case {
             Case::PqNotCounting => "pq",
             Case::Sdr => "sdr",
             Case::PqGlowGlass => "pq-glow-glass",
+            Case::SdrGlow => "sdr-glow",
+            Case::SemiSdr => "semi-sdr",
+            Case::SemiSdrGlow => "semi-sdr-glow",
+            Case::SemiPq => "semi-pq",
+            Case::SemiPqGlow => "semi-pq-glow",
         }
     }
 
@@ -84,17 +106,20 @@ impl Case {
     }
 
     fn output(self, scaler: Scaler, glass: &wgpu::Texture) -> Output<'_> {
+        let glow = matches!(
+            self,
+            Case::PqGlowGlass | Case::SdrGlow | Case::SemiSdrGlow | Case::SemiPqGlow
+        );
         Output {
-            ambient: if matches!(self, Case::PqGlowGlass) {
-                GLOW_LEVEL
-            } else {
-                0.0
-            },
+            ambient: if glow { GLOW_LEVEL } else { 0.0 },
             glass: matches!(self, Case::PqGlowGlass).then_some(Glass {
                 target: glass,
                 sigma_px: GLASS_SIGMA_PX,
             }),
-            dynamic_peak: matches!(self, Case::PqCounting | Case::PqGlowGlass),
+            dynamic_peak: matches!(
+                self,
+                Case::PqCounting | Case::PqGlowGlass | Case::SemiPqGlow
+            ),
             frame: FrameTiming {
                 new: true,
                 discontinuity: false,
@@ -158,6 +183,77 @@ fn make_4k_hdr10_planes() -> ([Vec<u8>; 3], [usize; 3]) {
         }
     }
     ([y, cb, cr], [y_stride, c_stride, c_stride])
+}
+
+/// Builds the 4K semi-planar luma ramp and mid-chroma buffers for `format`, using the same 10-bit codes as
+/// [`make_4k_hdr10_planes`] (NV12 stores them shifted right by 2; P010 stores them in the upper bits of 16-bit
+/// components).
+fn make_4k_semi_planar_planes(format: SemiPlanarFormat) -> ([Vec<u8>; 2], [usize; 2]) {
+    let bpc = format.bytes_per_component();
+    let (chroma_w, chroma_h) = SemiPlanarFormat::chroma_dimensions(SRC_W, SRC_H);
+    let y_stride = (SRC_W as usize) * bpc;
+    let uv_stride = (chroma_w as usize) * (2 * bpc);
+    let mut y = vec![0_u8; y_stride * SRC_H as usize];
+    let mut uv = vec![0_u8; uv_stride * chroma_h as usize];
+    match format {
+        SemiPlanarFormat::Nv12 => {
+            for (row, chunk) in y.chunks_exact_mut(y_stride).enumerate() {
+                let code = u8::try_from((64 + (row * 876) / SRC_H as usize) >> 2).unwrap_or(255);
+                chunk.fill(code);
+            }
+            uv.fill(128);
+        }
+        SemiPlanarFormat::P010 => {
+            for (row, chunk) in y.chunks_exact_mut(y_stride).enumerate() {
+                let code = u16::try_from(64 + (row * 876) / SRC_H as usize).unwrap_or(940) << 6;
+                let bytes = code.to_le_bytes();
+                for px in chunk.chunks_exact_mut(2) {
+                    px.copy_from_slice(&bytes);
+                }
+            }
+            let mid = (512_u16 << 6).to_le_bytes();
+            for px in uv.chunks_exact_mut(2) {
+                px.copy_from_slice(&mid);
+            }
+        }
+    }
+    ([y, uv], [y_stride, uv_stride])
+}
+
+/// A direct-upload source: a planar software frame or a semi-planar hardware-layout frame.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    /// Borrowed planar YUV frame uploaded with [`Renderer::upload`].
+    Planar(&'a SourceFrame<'a>),
+    /// Borrowed semi-planar NV12/P010 frame uploaded with [`Renderer::upload_semi_planar`].
+    Semi(&'a SemiPlanarFrame<'a>),
+}
+
+impl Source<'_> {
+    /// Uploads the frame to `renderer` for the next draw.
+    fn upload(
+        self,
+        renderer: &mut Renderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<(), Box<dyn Error>> {
+        match self {
+            Source::Planar(frame) => renderer.upload(device, queue, frame)?,
+            Source::Semi(frame) => renderer.upload_semi_planar(device, queue, frame)?,
+        }
+        Ok(())
+    }
+
+    /// The source layout name printed in the per-case header.
+    fn format_name(self) -> &'static str {
+        match self {
+            Source::Planar(_) => "Yuv420p10",
+            Source::Semi(frame) => match frame.format {
+                SemiPlanarFormat::Nv12 => "NV12",
+                SemiPlanarFormat::P010 => "P010",
+            },
+        }
+    }
 }
 
 struct Timestamps {
@@ -262,7 +358,7 @@ fn measure_scaler(
     queue: &wgpu::Queue,
     renderer: &mut Renderer,
     targets: (&wgpu::Texture, &wgpu::Texture),
-    frame: &SourceFrame<'_>,
+    source: Source<'_>,
     scaler: Scaler,
     case: Case,
 ) -> Result<(), Box<dyn Error>> {
@@ -278,7 +374,7 @@ fn measure_scaler(
 
     for step in 0..(WARMUP + FRAMES) {
         let t0 = Instant::now();
-        renderer.upload(device, queue, frame)?;
+        source.upload(renderer, device, queue)?;
         let up = t0.elapsed().as_secs_f64() * 1000.0;
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -315,8 +411,9 @@ fn measure_scaler(
     }
 
     let name = case.name();
+    let format = source.format_name();
     println!(
-        "\n=== {name} Scaler::{scaler:?} ({FRAMES} frames, {SRC_W}x{SRC_H} Yuv420p10 -> {TARGET_W}x{TARGET_H}, {counted} counted) ==="
+        "\n=== {name} Scaler::{scaler:?} ({FRAMES} frames, {SRC_W}x{SRC_H} {format} -> {TARGET_W}x{TARGET_H}, {counted} counted) ==="
     );
     print_summary("upload wall:", &mut upload_ms, true);
     print_summary("ui total:", &mut ui_ms, true);
@@ -413,10 +510,43 @@ fn open_device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
     );
     let pair = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("koma-render measure"),
-        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        required_features: adapter.features()
+            & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM),
         ..wgpu::DeviceDescriptor::default()
     }))?;
     Ok(pair)
+}
+
+/// The colour description used by the planar and semi-planar cases: BT.2020 PQ or BT.709 SDR, both limited range.
+fn frame_colour(pq: bool) -> ColourDescription {
+    if pq {
+        ColourDescription {
+            matrix: ColourMatrix::Bt2020Ncl,
+            range: ColourRange::Limited,
+            primaries: ColourPrimaries::Bt2020,
+            transfer: ColourTransfer::Pq,
+            chroma: ChromaLocation::TopLeft,
+        }
+    } else {
+        ColourDescription {
+            matrix: ColourMatrix::Bt709,
+            range: ColourRange::Limited,
+            primaries: ColourPrimaries::Bt709,
+            transfer: ColourTransfer::Bt709,
+            chroma: ChromaLocation::Left,
+        }
+    }
+}
+
+/// Static HDR metadata used by the planar and semi-planar cases: 1000/400 `MaxCLL`/`MaxFALL` for PQ, none for SDR.
+fn frame_hdr(pq: bool) -> HdrMetadata {
+    HdrMetadata {
+        content_light: pq.then_some(ContentLight {
+            max_cll: 1000,
+            max_fall: 400,
+        }),
+        mastering: None,
+    }
 }
 
 fn make_frame(planes: &[Vec<u8>; 3], strides: [usize; 3], pq: bool) -> SourceFrame<'_> {
@@ -439,30 +569,35 @@ fn make_frame(planes: &[Vec<u8>; 3], strides: [usize; 3], pq: bool) -> SourceFra
             },
         ],
         sample_aspect: (1, 1),
-        colour: if pq {
-            ColourDescription {
-                matrix: ColourMatrix::Bt2020Ncl,
-                range: ColourRange::Limited,
-                primaries: ColourPrimaries::Bt2020,
-                transfer: ColourTransfer::Pq,
-                chroma: ChromaLocation::TopLeft,
-            }
-        } else {
-            ColourDescription {
-                matrix: ColourMatrix::Bt709,
-                range: ColourRange::Limited,
-                primaries: ColourPrimaries::Bt709,
-                transfer: ColourTransfer::Bt709,
-                chroma: ChromaLocation::Left,
-            }
+        colour: frame_colour(pq),
+        hdr: frame_hdr(pq),
+    }
+}
+
+/// Wraps the 4K semi-planar buffers in a [`SemiPlanarFrame`] covering the full coded size with the planar case's
+/// colour description and HDR metadata.
+fn make_semi_frame(
+    format: SemiPlanarFormat,
+    planes: &[Vec<u8>; 2],
+    strides: [usize; 2],
+    pq: bool,
+) -> SemiPlanarFrame<'_> {
+    SemiPlanarFrame {
+        format,
+        coded_width: SRC_W,
+        coded_height: SRC_H,
+        crop: CropRect::full(SRC_W, SRC_H),
+        y_plane: Plane {
+            data: &planes[0],
+            stride: strides[0],
         },
-        hdr: HdrMetadata {
-            content_light: pq.then_some(ContentLight {
-                max_cll: 1000,
-                max_fall: 400,
-            }),
-            mastering: None,
+        uv_plane: Plane {
+            data: &planes[1],
+            stride: strides[1],
         },
+        sample_aspect: (1, 1),
+        colour: frame_colour(pq),
+        hdr: frame_hdr(pq),
     }
 }
 
@@ -471,6 +606,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (planes, strides) = make_4k_hdr10_planes();
     let frame = make_frame(&planes, strides, true);
     let sdr_frame = make_frame(&planes, strides, false);
+    let (nv12_planes, nv12_strides) = make_4k_semi_planar_planes(SemiPlanarFormat::Nv12);
+    let nv12_frame = make_semi_frame(SemiPlanarFormat::Nv12, &nv12_planes, nv12_strides, false);
+    let (p010_planes, p010_strides) = make_4k_semi_planar_planes(SemiPlanarFormat::P010);
+    let p010_frame = make_semi_frame(SemiPlanarFormat::P010, &p010_planes, p010_strides, true);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("measure target"),
         size: wgpu::Extent3d {
@@ -517,10 +656,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut renderer = Renderer::new(&device);
     for &scaler in &scalers {
         for &case in &cases {
-            let source = if matches!(case, Case::Sdr) {
-                &sdr_frame
-            } else {
-                &frame
+            let source = match case {
+                Case::Sdr | Case::SdrGlow => Source::Planar(&sdr_frame),
+                Case::SemiSdr | Case::SemiSdrGlow => Source::Semi(&nv12_frame),
+                Case::SemiPq | Case::SemiPqGlow => Source::Semi(&p010_frame),
+                Case::PqCounting | Case::PqNotCounting | Case::PqGlowGlass => {
+                    Source::Planar(&frame)
+                }
             };
             measure_scaler(
                 &device,
