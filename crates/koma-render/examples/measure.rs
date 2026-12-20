@@ -1,7 +1,8 @@
 //! Measures 4K 10-bit 4:2:0 upload wall time and per-pass GPU timestamps over 600 frames (step 5a, Task 12).
 //!
 //! The direct-upload runs draw a PQ frame with the histogram counted on every frame, the same frame with nothing
-//! counted (dynamic peak off), and an SDR frame, and report every timestamp pair plus convert + scale (step 5c, V-89).
+//! counted (dynamic peak off), an SDR frame, and a PQ frame with ambient glow and glass shown, and report every
+//! timestamp pair plus convert + scale (step 5c, V-89).
 //!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
@@ -21,7 +22,9 @@ use koma_core::{
     ContentLight, HdrMetadata, PixelFormat,
 };
 use koma_render::frame::{Plane, SourceFrame};
-use koma_render::{Encoding, FrameTiming, Output, Renderer, Scaler, Staging, TIMESTAMP_COUNT};
+use koma_render::{
+    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, Staging, TIMESTAMP_COUNT, glass_size,
+};
 
 const SRC_W: u32 = 3840;
 const SRC_H: u32 = 2160;
@@ -33,6 +36,16 @@ const FRAMES: usize = 600;
 const PASSES: usize = TIMESTAMP_COUNT as usize / 2;
 const PASS_NAMES: [&str; 5] = ["convert", "scale", "output", "ambient sum", "glass"];
 
+/// The Balanced ambient glow level (`ambient-balanced` theme token, 0.5) used by the glow case. It mirrors
+/// `koma-viewer`'s Balanced level, a theme-token value copied under the owner's exception of 2026-12-19 (step 5
+/// design §7.7) until `koma-ui`'s theme exists.
+const GLOW_LEVEL: f32 = 0.5;
+
+/// The `glass` backdrop blur (24 px) in physical pixels at scale factor 1, used by the glass case. It mirrors
+/// `koma-viewer`'s 24-pixel blur, a theme-token value copied under the owner's exception of 2026-12-19 (step 5 design
+/// §7.7) until `koma-ui`'s theme exists.
+const GLASS_SIGMA_PX: f32 = 24.0;
+
 /// What a direct-upload run draws.
 #[derive(Clone, Copy, Debug)]
 enum Case {
@@ -42,16 +55,24 @@ enum Case {
     PqNotCounting,
     /// The same picture tagged BT.709 SDR, which counts nothing.
     Sdr,
+    /// The PQ frame with dynamic peak on, ambient glow at Balanced and glass shown.
+    PqGlowGlass,
 }
 
 impl Case {
-    const ALL: [Case; 3] = [Case::PqCounting, Case::PqNotCounting, Case::Sdr];
+    const ALL: [Case; 4] = [
+        Case::PqCounting,
+        Case::PqNotCounting,
+        Case::Sdr,
+        Case::PqGlowGlass,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Case::PqCounting => "pq-counting",
             Case::PqNotCounting => "pq",
             Case::Sdr => "sdr",
+            Case::PqGlowGlass => "pq-glow-glass",
         }
     }
 
@@ -62,9 +83,18 @@ impl Case {
             .ok_or_else(|| format!("unknown case {arg}").into())
     }
 
-    fn output(self, scaler: Scaler) -> Output<'static> {
+    fn output(self, scaler: Scaler, glass: &wgpu::Texture) -> Output<'_> {
         Output {
-            dynamic_peak: matches!(self, Case::PqCounting),
+            ambient: if matches!(self, Case::PqGlowGlass) {
+                GLOW_LEVEL
+            } else {
+                0.0
+            },
+            glass: matches!(self, Case::PqGlowGlass).then_some(Glass {
+                target: glass,
+                sigma_px: GLASS_SIGMA_PX,
+            }),
+            dynamic_peak: matches!(self, Case::PqCounting | Case::PqGlowGlass),
             frame: FrameTiming {
                 new: true,
                 discontinuity: false,
@@ -231,12 +261,13 @@ fn measure_scaler(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut Renderer,
-    target: &wgpu::Texture,
+    targets: (&wgpu::Texture, &wgpu::Texture),
     frame: &SourceFrame<'_>,
     scaler: Scaler,
     case: Case,
 ) -> Result<(), Box<dyn Error>> {
-    let output = case.output(scaler);
+    let (target, glass) = targets;
+    let output = case.output(scaler, glass);
     let timestamps = Timestamps::new(device, queue, "measure timestamps");
     let mut upload_ms = Vec::with_capacity(FRAMES);
     let mut ui_ms = Vec::with_capacity(FRAMES);
@@ -454,6 +485,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
+    let glass_dims = glass_size((TARGET_W, TARGET_H));
+    let glass = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("measure glass"),
+        size: wgpu::Extent3d {
+            width: glass_dims.0,
+            height: glass_dims.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
 
     // `measure <case> [bicubic|bilinear]` runs one direct-upload case alone, so that every case starts from the same GPU
     // clock and temperature state; with no arguments all cases and the staged runs follow one another.
@@ -480,7 +526,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 &device,
                 &queue,
                 &mut renderer,
-                &target,
+                (&target, &glass),
                 source,
                 scaler,
                 case,

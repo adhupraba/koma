@@ -348,6 +348,25 @@ mod tests {
         }
     }
 
+    /// The count words of the ambient partial sums add up to every pixel of the visible crop exactly.
+    fn assert_partial_counts(renderer: &Renderer, size: (u32, u32)) {
+        let partials = renderer.partial_sums_for_test();
+        assert_eq!(
+            partials.len() as u64,
+            partial_sums(size) * 4,
+            "{size:?} partial words"
+        );
+        let total: u64 = partials
+            .chunks_exact(4)
+            .map(|cell| u64::from(cell[3]))
+            .sum();
+        assert_eq!(
+            total,
+            u64::from(size.0) * u64::from(size.1),
+            "{size:?} counted pixels"
+        );
+    }
+
     #[test]
     fn ambient_copy_is_the_exact_box_average() {
         let (device, queue) = device();
@@ -368,6 +387,9 @@ mod tests {
             let _ = draw(&mut renderer, &target, on);
             let expected = reference_ambient(&frame.as_source());
             assert_copy_near(&copy_of(&renderer), &expected, inputs, &format!("{size:?}"));
+            if sums_in_convert(size) {
+                assert_partial_counts(&renderer, size);
+            }
         }
         // The semi-planar convert sums its visible crop only, not the coded padding around it.
         let planar = busy_frame(800, 400);
@@ -385,6 +407,7 @@ mod tests {
         let _ = draw(&mut renderer, &target, on);
         let expected = reference_ambient(&planar.as_source());
         assert_copy_near(&copy_of(&renderer), &expected, 0.0, "semi-planar");
+        assert_partial_counts(&renderer, (800, 400));
     }
 
     /// The bars of the linear picture the scale pass drew from `source` into a `size` target match the reference glow at

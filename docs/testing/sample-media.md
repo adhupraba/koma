@@ -33,10 +33,10 @@ Spike S4 also used audio files from FFmpeg's test suite (`rsync://fate-suite.ffm
 ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)).
 
 ## Generated test clips (committed)
-The fourteen files in `crates/koma-ffmpeg/tests/media/` are synthetic: FFmpeg's `testsrc2` and `sine` sources, plus a
-DSF file written byte by byte by the script. They contain no third-party material and are licensed MIT with the
+The fifteen files in `crates/koma-ffmpeg/tests/media/` are synthetic: FFmpeg's `testsrc2`, `color` (with `geq`) and
+`sine` sources, plus a DSF file written byte by byte by the script. They contain no third-party material and are licensed MIT with the
 repository. The system FFmpeg is used only as a tool to make them; it is never linked or shipped. `generate.sh`
-recreates them (about 650 KB in total) and writes `generated.txt` (the FFmpeg version line and the encoders used).
+recreates them (about 680 KB in total) and writes `generated.txt` (the FFmpeg version line and the encoders used).
 
 | File | Content | Size (bytes) | SHA-256 |
 |---|---|---|---|
@@ -54,6 +54,7 @@ recreates them (about 650 KB in total) and writes `generated.txt` (the FFmpeg ve
 | `hlg.mkv` | 1 s, 10 frames, HEVC Main 10 320×240, BT.2020 and HLG, no static metadata | 19,464 | `5a8e99fc0c16a15164d5c89b4edf83915d80bc9980d1d8be5c44c0a22cd69f52` |
 | `sd601.mp4` | 1 s, 10 frames, H.264 720×576, BT.601 (`bt470bg`) matrix and primaries, limited, no stated transfer | 42,989 | `b6d44f86af3c57b628c1ca1197a3496f8310ef344b6474327dbbd5543d3c934e` |
 | `chroma-centre.mkv` | 1 s, 10 frames, H.264 320×240, centre chroma siting, limited range, no other colour code | 13,914 | `fbdabd737914206c590275a6cd84c50e785377bccd90271f3635352811801220` |
+| `hdr10-cuts.mkv` | 4 s, 96 frames at 24 fps, HEVC Main 10 640×360, BT.2020 and PQ, with x265's mastering display (BT.2020 primaries, D65, 0.0001 to 1000 cd/m²) and content light level (MaxCLL 1000, MaxFALL 1000). The pixel values are the source PQ codes (setparams only tags the stream): 5 cd/m² = 281, 100 cd/m² = 509, 1000 cd/m² = 723 (ST 2084 inverse EOTF; 10-bit limited luma). After CRF 32 encoding the decoded codes differ by up to about 7 (frame 59's box decodes to 716; the dark box to 506–508 and backgrounds to 280–283), so tests need a tolerance. A centred 320×180 box over X 160–479, Y 90–269 makes the scene. Frames 0–11: dark, 5 cd/m² background, 100 cd/m² box. Frame 12: hard cut to bright, 100 cd/m² background, 1000 cd/m² box, for frames 12–23. Frame 24: hard cut back to the dark scene for frames 24–35. Frame 36: the box begins growing from 100 to 1000 cd/m² over 1 s, frames 36–59, code `509 + floor((N−36)·214/23 + 0.5)`. Frames 60, 72 and 84: single-frame full-frame 1000 cd/m² flashes, 0.5 s apart; every other frame of 60–95 is the dark scene. Keyframes start at the cuts, the ramp start and the flashes (frames 0, 12, 24, 36, 60, 72, 84) | 27,524 | `eb75dacdd89a98c7814844cf92b877a8d018289c24a77f3826e8bcdc44d4f9b6` |
 
 Encoder output can differ between FFmpeg versions, so the committed files are the reference; regenerate only when a
 test needs a new clip, and update this table in the same commit.

@@ -20,7 +20,8 @@ struct ConvertUniforms {
 @group(1) @binding(2) var<storage, read_write> partials: array<vec4<u32>>;
 
 var<workgroup> tile_histogram: array<atomic<u32>, 1024>;
-// The tile's sums per ambient cell it overlaps (at most 5 x 5 cells), four words per cell as in `partials`.
+// The tile's sums per ambient cell it overlaps (at most 5 x 5 cells), four words per cell as in `partials`;
+// each invocation flushes its private running sum into them (step 5 design, 7.4).
 var<workgroup> tile_cells: array<atomic<u32>, 100>;
 
 // One workgroup of 16 x 16 invocations converts a 64 x 64 tile, 4 x 4 pixels per invocation (step 5 design, 7.4).
@@ -223,6 +224,15 @@ fn fixed_point(light: f32) -> u32 {
     return u32(clamp(light, 0.0, 1.0) * FIXED_POINT_SCALE + 0.5);
 }
 
+/// Adds one invocation's private running sum for `cell` to the tile's workgroup atomics (step 5 design, 7.4).
+fn flush_cell(cell: vec2<u32>, sum: vec3<u32>, count: u32) {
+    let base = (cell.y * TILE_CELLS + cell.x) * 4u;
+    atomicAdd(&tile_cells[base], sum.r);
+    atomicAdd(&tile_cells[base + 1u], sum.g);
+    atomicAdd(&tile_cells[base + 2u], sum.b);
+    atomicAdd(&tile_cells[base + 3u], count);
+}
+
 @compute @workgroup_size(16, 16)
 fn cs_main(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -237,6 +247,12 @@ fn cs_main(
     // The first ambient cell the tile overlaps; every pixel belongs to cell pixel * 48 / width (and so down).
     let first_cell = tile_origin * AMBIENT_CELLS / size;
     let origin = tile_origin + local.xy;
+    // Each invocation accumulates its ambient sums privately and flushes them atomically only when the
+    // cell changes and once after the loop (step 5 design, 7.4). An invocation visits at most 16 pixels
+    // (16 x 65536 per channel), and a tile cell receives at most 4096 pixels x 65536 = 2^28 < 2^32.
+    var sum = vec3<u32>(0u);
+    var sum_count = 0u;
+    var sum_cell = vec2<u32>(0u);
     for (var j = 0u; j < TILE / LANES; j++) {
         for (var i = 0u; i < TILE / LANES; i++) {
             let pixel = origin + vec2<u32>(i, j) * LANES;
@@ -251,14 +267,20 @@ fn cs_main(
                 }
                 if summing {
                     let cell = min(pixel * AMBIENT_CELLS / size - first_cell, vec2<u32>(TILE_CELLS - 1u));
-                    let base = (cell.y * TILE_CELLS + cell.x) * 4u;
-                    atomicAdd(&tile_cells[base], fixed_point(rgb.r));
-                    atomicAdd(&tile_cells[base + 1u], fixed_point(rgb.g));
-                    atomicAdd(&tile_cells[base + 2u], fixed_point(rgb.b));
-                    atomicAdd(&tile_cells[base + 3u], 1u);
+                    if sum_count != 0u && any(cell != sum_cell) {
+                        flush_cell(sum_cell, sum, sum_count);
+                        sum = vec3<u32>(0u);
+                        sum_count = 0u;
+                    }
+                    sum_cell = cell;
+                    sum += vec3<u32>(fixed_point(rgb.r), fixed_point(rgb.g), fixed_point(rgb.b));
+                    sum_count += 1u;
                 }
             }
         }
+    }
+    if summing && sum_count != 0u {
+        flush_cell(sum_cell, sum, sum_count);
     }
     workgroupBarrier();
     if counting {

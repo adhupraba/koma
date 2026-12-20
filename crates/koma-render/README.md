@@ -51,7 +51,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Output<'a> { scaler, encoding, ambient: f32, glass: Option<Glass<'a>>, dynamic_peak: bool, frame: FrameTiming }`
     (`Clone, Copy, Debug, PartialEq`); `Output::new(scaler, encoding)` gives ambient `0.0`, no glass, dynamic peak on and
     `FrameTiming::REPEAT`. `FrameTiming { new, discontinuity, elapsed }` says what a draw shows, filled from
-    `koma_player::Picture`. `ambient` is the glow level in the letterbox bars, clamped to 0 to 1 with NaN as 0 (off);
+    `koma_player::Picture`: `new` is whether the draw shows another frame, `discontinuity` whether the player's epoch
+    moved (a new film, a seek or a restart) and `elapsed` the media time since the previous shown picture. `ambient` is
+    the glow level in the letterbox bars, clamped to 0 to 1 with NaN as 0 (off);
     `koma-render` holds no level values (the levels are theme tokens). `Glass { target, sigma_px }` asks for the glass
     backdrop: `target` is the caller's `Rgba8Unorm` texture of `glass_size` of the draw's target with
     `RENDER_ATTACHMENT | TEXTURE_BINDING` usage, and `sigma_px` the blur's standard deviation in physical pixels of the
@@ -208,9 +210,12 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `(x · 48 / width, y · 24 / height)` in integers, so a crop that is not a multiple of 48 × 24 needs no area weights; each
   texel of the copy is the exact average of its cells' tone-mapped linear light within 2^-16 (fixed-point sums at
   2^16 units per unit of light) plus one `Rgba16Float` step. For crops of at least 768 × 384 (every cell at least 16
-  pixels each way, `ambient::sums_in_convert`) each convert workgroup adds its pixels into `u32` workgroup atomics for
-  R, G, B and a count over the at most 5 × 5 cells its 64 × 64 tile overlaps, and writes one `vec4<u32>` per tile and
-  overlapped cell (a 64 × 64 tile of light up to 1 sums to at most 2^28). The ambient sum pass (one invocation per cell)
+  pixels each way, `ambient::sums_in_convert`) each convert invocation sums its pixels privately per cell and flushes
+  them into `u32` workgroup atomics for R, G, B and a count only when its cell changes (and once after its loop), over
+  the at most 5 × 5 cells its 64 × 64 tile overlaps; each workgroup writes one `vec4<u32>` per tile and overlapped cell
+  (a 64 × 64 tile of light up to 1 sums to at most 2^28). This per-lane sum replaced a contended workgroup atomic add
+  per pixel on 2026-12-20: on the AMD 780M at 4K the glow cost fell from about 1.1-1.4 ms to about 0.23-0.25 ms at
+  p99 (synthetic frame). The ambient sum pass (one invocation per cell)
   adds the partial sums of the tiles overlapping its cell as whole units and 2^-16 steps in separate `u32`s, so no sum
   overflows at any texture size; smaller crops are read from the converted picture by the same pass, and a cell with no
   pixel of its own (crops below 48 × 24) takes the pixel at its centre. Workgroup memory of the convert shaders is

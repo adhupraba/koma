@@ -10,13 +10,21 @@ use anyhow::{Context, Result};
 use koma_core::{Command, MediaTime, PlayerEvent};
 use koma_player::{Player, gpu_frame, source_frame};
 use koma_render::frame::RenderError;
-use koma_render::{Encoding, FrameTiming, Output, Renderer, Scaler, TIMESTAMP_COUNT};
+use koma_render::{
+    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, TIMESTAMP_COUNT, glass_size,
+};
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, GraphicsAPI, Image, LogicalSize, RenderingState, Timer, TimerMode};
 
 use crate::gpu::GpuContext;
 use crate::ui::ViewerWindow;
-use crate::viewer::{Action, Key, Viewer, needs_draw, tail_percentile, warmup_skip};
+use crate::viewer::{
+    Action, GlowLevel, Key, RenderSettings, Viewer, glass_panel_clip, needs_draw, tail_percentile,
+    title_suffix, warmup_skip,
+};
+
+/// Timestamp pairs written per `--measure` draw: convert, scale, output, ambient sum and glass.
+const PASS_PAIRS: usize = TIMESTAMP_COUNT as usize / 2;
 
 /// Options for running the viewer window.
 pub struct WindowOptions {
@@ -30,6 +38,10 @@ pub struct WindowOptions {
     pub duration: Option<MediaTime>,
     /// Optional measurement duration for Task 15 benchmarks.
     pub measure_secs: Option<u64>,
+    /// Initial ambient glow level.
+    pub glow: GlowLevel,
+    /// Whether the glass test panel is shown at start-up.
+    pub glass: bool,
 }
 
 struct TimestampCollector {
@@ -73,7 +85,7 @@ impl TimestampCollector {
         })
     }
 
-    fn read_passes(&self, device: &wgpu::Device) -> Option<[f64; 3]> {
+    fn read_passes(&self, device: &wgpu::Device) -> Option<[f64; PASS_PAIRS]> {
         let slice = self.readback.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
@@ -82,7 +94,7 @@ impl TimestampCollector {
         device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
         rx.recv().ok()?.ok()?;
         let raw = slice.get_mapped_range().ok()?;
-        let s: [u64; 6] = std::array::from_fn(|i| {
+        let s: [u64; TIMESTAMP_COUNT as usize] = std::array::from_fn(|i| {
             let mut bytes = [0_u8; 8];
             bytes.copy_from_slice(&raw[i * 8..i * 8 + 8]);
             u64::from_le_bytes(bytes)
@@ -98,7 +110,7 @@ impl TimestampCollector {
                 b.saturating_sub(a) as f64 * self.period_ms
             }
         };
-        Some([ms(s[0], s[1]), ms(s[2], s[3]), ms(s[4], s[5])])
+        Some(std::array::from_fn(|i| ms(s[2 * i], s[2 * i + 1])))
     }
 }
 
@@ -109,6 +121,8 @@ struct MeasureState {
     convert_ms: Vec<f64>,
     scale_ms: Vec<f64>,
     output_ms: Vec<f64>,
+    ambient_sum_ms: Vec<f64>,
+    glass_ms: Vec<f64>,
     gpu_sum_ms: Vec<f64>,
     timestamps: Option<TimestampCollector>,
     printed: bool,
@@ -123,6 +137,8 @@ impl MeasureState {
             convert_ms: Vec::new(),
             scale_ms: Vec::new(),
             output_ms: Vec::new(),
+            ambient_sum_ms: Vec::new(),
+            glass_ms: Vec::new(),
             gpu_sum_ms: Vec::new(),
             timestamps: TimestampCollector::new(device, queue),
             printed: false,
@@ -150,6 +166,10 @@ impl MeasureState {
             gpu_scale_p99_ms = tail_percentile(&mut self.scale_ms, gpu_skip, 0.99),
             gpu_output_p50_ms = tail_percentile(&mut self.output_ms, gpu_skip, 0.50),
             gpu_output_p99_ms = tail_percentile(&mut self.output_ms, gpu_skip, 0.99),
+            gpu_ambient_sum_p50_ms = tail_percentile(&mut self.ambient_sum_ms, gpu_skip, 0.50),
+            gpu_ambient_sum_p99_ms = tail_percentile(&mut self.ambient_sum_ms, gpu_skip, 0.99),
+            gpu_glass_p50_ms = tail_percentile(&mut self.glass_ms, gpu_skip, 0.50),
+            gpu_glass_p99_ms = tail_percentile(&mut self.glass_ms, gpu_skip, 0.99),
             gpu_sum_p50_ms = tail_percentile(&mut self.gpu_sum_ms, gpu_skip, 0.50),
             gpu_sum_p99_ms = tail_percentile(&mut self.gpu_sum_ms, gpu_skip, 0.99),
             "viewer measurement summary"
@@ -160,7 +180,9 @@ impl MeasureState {
 struct RenderState {
     renderer: Option<Renderer>,
     video_texture: Option<(wgpu::Texture, (u32, u32))>,
+    glass_texture: Option<wgpu::Texture>,
     has_drawn: bool,
+    settings_changed: bool,
     sized_from_monitor: bool,
     measure: Option<MeasureState>,
 }
@@ -181,18 +203,38 @@ fn map_slint_key(text: &str) -> Key {
         Key::Right
     } else if ch == char::from(slint::platform::Key::Escape) {
         Key::Escape
+    } else if matches!(ch, 'a' | 'A') {
+        Key::Ambient
+    } else if matches!(ch, 'd' | 'D') {
+        Key::DynamicPeak
+    } else if matches!(ch, 'g' | 'G') {
+        Key::Glass
     } else {
         Key::Other
     }
 }
 
-fn dispatch_actions(actions: &[Action], player: &RefCell<Option<Player>>, window: &ViewerWindow) {
+fn dispatch_actions(
+    actions: &[Action],
+    player: &RefCell<Option<Player>>,
+    window: &ViewerWindow,
+    render_state: &RefCell<RenderState>,
+    viewer: &RefCell<Viewer>,
+    base_title: &str,
+) {
     for action in actions {
         match action {
             Action::Send(cmd) => {
                 if let Some(p) = player.borrow().as_ref() {
                     p.command(cmd.clone());
                 }
+            }
+            Action::Redraw => {
+                render_state.borrow_mut().settings_changed = true;
+                let settings = viewer.borrow().render_settings();
+                window.set_window_title(format!("{base_title}{}", title_suffix(settings)).into());
+                window.set_glass_visible(settings.glass);
+                window.window().request_redraw();
             }
             Action::Close => {
                 let _ = window.hide();
@@ -217,6 +259,52 @@ fn create_video_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu:
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     })
+}
+
+fn create_glass_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("koma-viewer glass texture"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+/// Creates the picture texture and its quarter-size glass texture together so they share one lifecycle.
+fn create_view_textures(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::Texture) {
+    (
+        create_video_texture(device, width, height),
+        create_glass_texture(device, glass_size((width, height))),
+    )
+}
+
+fn build_output(
+    settings: RenderSettings,
+    glass: Option<&wgpu::Texture>,
+    scale_factor: f32,
+    frame: FrameTiming,
+) -> Output<'_> {
+    Output {
+        ambient: settings.ambient,
+        glass: glass
+            .zip(settings.glass_sigma_px(scale_factor))
+            .map(|(target, sigma_px)| Glass { target, sigma_px }),
+        dynamic_peak: settings.dynamic_peak,
+        frame,
+        ..Output::new(Scaler::Bicubic, Encoding::Srgb8)
+    }
 }
 
 fn log_render_error(viewer: &mut Viewer, error: RenderError) {
@@ -247,16 +335,19 @@ pub fn run(
         .map_err(|err| anyhow::anyhow!("select Slint winit/skia-wgpu backend: {err}"))?;
 
     let window = ViewerWindow::new().context("create ViewerWindow")?;
-    window.set_window_title(options.title.into());
+    let base_title = Rc::new(options.title);
+    window.set_window_title(base_title.as_str().into());
 
-    let mut initial_viewer = Viewer::new();
+    let mut initial_viewer = Viewer::with_startup(options.glow, options.glass);
     initial_viewer.set_duration(options.duration);
     let viewer = Rc::new(RefCell::new(initial_viewer));
     let player = Rc::new(RefCell::new(Some(player)));
     let render_state = Rc::new(RefCell::new(RenderState {
         renderer: None,
         video_texture: None,
+        glass_texture: None,
         has_drawn: false,
+        settings_changed: false,
         sized_from_monitor: false,
         measure: None,
     }));
@@ -272,22 +363,40 @@ pub fn run(
     {
         let viewer = Rc::clone(&viewer);
         let player = Rc::clone(&player);
+        let render_state = Rc::clone(&render_state);
+        let base_title = Rc::clone(&base_title);
         let weak = window.as_weak();
         window.on_key_down(move |text, repeat| {
             let actions = viewer.borrow_mut().key_down(map_slint_key(&text), repeat);
             if let Some(win) = weak.upgrade() {
-                dispatch_actions(&actions, &player, &win);
+                dispatch_actions(
+                    &actions,
+                    &player,
+                    &win,
+                    &render_state,
+                    &viewer,
+                    base_title.as_str(),
+                );
             }
         });
     }
     {
         let viewer = Rc::clone(&viewer);
         let player = Rc::clone(&player);
+        let render_state = Rc::clone(&render_state);
+        let base_title = Rc::clone(&base_title);
         let weak = window.as_weak();
         window.on_key_up(move |text| {
             let actions = viewer.borrow_mut().key_up(map_slint_key(&text));
             if let Some(win) = weak.upgrade() {
-                dispatch_actions(&actions, &player, &win);
+                dispatch_actions(
+                    &actions,
+                    &player,
+                    &win,
+                    &render_state,
+                    &viewer,
+                    base_title.as_str(),
+                );
             }
         });
     }
@@ -394,22 +503,33 @@ pub fn run(
                     }
                     let phys = win.window().size();
                     if phys.width > 0 && phys.height > 0 {
-                        let tex = create_video_texture(device, phys.width, phys.height);
+                        let (tex, glass_tex) =
+                            create_view_textures(device, phys.width, phys.height);
+                        let settings = viewer_cb.borrow().render_settings();
                         let mut encoder = device
                             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                         if let Some(renderer) = rs.renderer.as_mut() {
-                            let _ = renderer.draw(
-                                device,
-                                &mut encoder,
-                                &tex,
-                                Output::new(Scaler::Bicubic, Encoding::Srgb8),
+                            let output = build_output(
+                                settings,
+                                Some(&glass_tex),
+                                win.window().scale_factor(),
+                                FrameTiming::REPEAT,
                             );
+                            let _ = renderer.draw(device, &mut encoder, &tex, output);
                         }
                         queue.submit([encoder.finish()]);
                         if let Ok(img) = Image::try_from(tex.clone()) {
                             win.set_video_image(img);
                         }
+                        if let Ok(img) = Image::try_from(glass_tex.clone()) {
+                            win.set_glass_image(img);
+                        }
+                        let (clip_x, clip_width) = glass_panel_clip(glass_tex.width());
+                        win.set_glass_clip_x(clip_x);
+                        win.set_glass_clip_width(clip_width);
+                        win.set_glass_visible(settings.glass);
                         rs.video_texture = Some((tex, (phys.width, phys.height)));
+                        rs.glass_texture = Some(glass_tex);
                         rs.has_drawn = true;
                     }
                 }
@@ -419,6 +539,7 @@ pub fn run(
                     if phys.width == 0 || phys.height == 0 {
                         return;
                     }
+                    let scale_factor = win.window().scale_factor();
                     let refresh_mhz = win
                         .window()
                         .with_winit_window(|w: &winit::window::Window| {
@@ -432,7 +553,9 @@ pub fn run(
                     let RenderState {
                         renderer,
                         video_texture,
+                        glass_texture,
                         has_drawn,
+                        settings_changed,
                         measure,
                         ..
                     } = &mut *rs;
@@ -440,15 +563,23 @@ pub fn run(
                         return;
                     };
 
-                    let need_new_tex = video_texture
+                    let need_new_textures = video_texture
                         .as_ref()
                         .is_none_or(|(_, size)| *size != (phys.width, phys.height));
-                    if need_new_tex {
-                        let tex = create_video_texture(device, phys.width, phys.height);
+                    if need_new_textures {
+                        let (tex, glass_tex) =
+                            create_view_textures(device, phys.width, phys.height);
                         if let Ok(img) = Image::try_from(tex.clone()) {
                             win.set_video_image(img);
                         }
+                        if let Ok(img) = Image::try_from(glass_tex.clone()) {
+                            win.set_glass_image(img);
+                        }
+                        let (clip_x, clip_width) = glass_panel_clip(glass_tex.width());
+                        win.set_glass_clip_x(clip_x);
+                        win.set_glass_clip_width(clip_width);
                         *video_texture = Some((tex, (phys.width, phys.height)));
+                        *glass_texture = Some(glass_tex);
                     }
 
                     let mut player_guard = player_cb.borrow_mut();
@@ -464,6 +595,14 @@ pub fn run(
                         elapsed: picture.elapsed,
                     };
                     let mut viewer_ref = viewer_cb.borrow_mut();
+                    let settings = viewer_ref.render_settings();
+                    let needs = needs_draw(
+                        fresh,
+                        need_new_textures,
+                        *has_drawn,
+                        *settings_changed,
+                        renderer.wants_redraw(),
+                    );
 
                     let mut timed = false;
                     let is_gpu_frame = picture
@@ -473,15 +612,17 @@ pub fn run(
 
                     if is_gpu_frame {
                         let mut submitted_gpu = false;
-                        if needs_draw(fresh, need_new_tex, *has_drawn)
+                        if needs
                             && let Some((tex, _)) = video_texture.as_ref()
                             && let Some(gpu_pic) =
                                 picture.frame.and_then(|f| gpu_frame(f, sample_aspect))
                         {
-                            let output = Output {
-                                frame: frame_timing,
-                                ..Output::new(Scaler::Bicubic, Encoding::Srgb8)
-                            };
+                            let output = build_output(
+                                settings,
+                                glass_texture.as_ref(),
+                                scale_factor,
+                                frame_timing,
+                            );
                             let draw_res = if let Some(m) = measure.as_ref()
                                 && let Some(ts) = m.timestamps.as_ref()
                             {
@@ -540,7 +681,7 @@ pub fn run(
                         }
                         drop(player_guard);
                     } else {
-                        let will_draw = needs_draw(fresh, need_new_tex, *has_drawn);
+                        let will_draw = needs;
                         let mut encoder = will_draw.then(|| {
                             device
                                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())
@@ -565,10 +706,12 @@ pub fn run(
                         if let Some(mut encoder) = encoder
                             && let Some((tex, _)) = video_texture.as_ref()
                         {
-                            let output = Output {
-                                frame: frame_timing,
-                                ..Output::new(Scaler::Bicubic, Encoding::Srgb8)
-                            };
+                            let output = build_output(
+                                settings,
+                                glass_texture.as_ref(),
+                                scale_factor,
+                                frame_timing,
+                            );
                             timed = if let Some(m) = measure.as_ref()
                                 && let Some(ts) = m.timestamps.as_ref()
                             {
@@ -611,22 +754,25 @@ pub fn run(
                             *has_drawn = true;
                         }
                     }
+                    *settings_changed = false;
                     let ui_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
                     if let Some(m) = measure.as_mut() {
                         m.ui_ms.push(ui_ms);
                         if timed
                             && let Some(ts) = m.timestamps.as_ref()
-                            && let Some([c, sc, o]) = ts.read_passes(device)
+                            && let Some([c, sc, o, a, g]) = ts.read_passes(device)
                         {
                             m.convert_ms.push(c);
                             m.scale_ms.push(sc);
                             m.output_ms.push(o);
-                            m.gpu_sum_ms.push(c + sc + o);
+                            m.ambient_sum_ms.push(a);
+                            m.glass_ms.push(g);
+                            m.gpu_sum_ms.push(c + sc + o + a + g);
                         }
                     }
 
-                    let request_next = viewer_ref.should_redraw(busy);
+                    let request_next = viewer_ref.should_redraw(busy) || renderer.wants_redraw();
                     drop(viewer_ref);
                     drop(rs);
                     if request_next {
@@ -639,7 +785,11 @@ pub fn run(
                         m.print_report(&adapter_for_cb, hw_decode_label);
                     }
                     win.set_video_image(Image::default());
+                    win.set_glass_image(Image::default());
+                    win.set_glass_visible(false);
                     rs.video_texture = None;
+                    rs.glass_texture = None;
+                    rs.settings_changed = false;
                     rs.renderer = None;
                     let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 }

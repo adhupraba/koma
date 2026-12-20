@@ -1,4 +1,5 @@
-//! Development video viewer (`koma-viewer <file> [--measure <secs>] [--no-hw]`, ADR-0046).
+//! Development video viewer (`koma-viewer <file> [--measure <secs>] [--no-hw] [--glow <level>] [--glass]`,
+//! ADR-0046).
 // Slint's generated `ItemTreeVTable_static!` macro emits `#[allow(unsafe_code)]`, which
 // conflicts with crate-level `#![forbid(unsafe_code)]`; every Koma module enforces `forbid`.
 #![deny(unsafe_code)]
@@ -89,11 +90,19 @@ fn run() -> Result<ExitCode> {
     let cli = match parse_args(std::env::args_os().skip(1)) {
         Ok(cli) => cli,
         Err(CliError::MissingFile) => {
-            tracing::error!("usage: koma-viewer <file> [--measure <seconds>] [--no-hw]");
+            tracing::error!(
+                "usage: koma-viewer <file> [--measure <seconds>] [--no-hw] \
+                 [--glow <off|subtle|balanced|vivid|max>] [--glass]"
+            );
             return Ok(ExitCode::from(2));
         }
         Err(CliError::InvalidMeasure) => {
             return Err(anyhow!("--measure requires an integer number of seconds"));
+        }
+        Err(CliError::InvalidGlow) => {
+            return Err(anyhow!(
+                "--glow requires one of: off, subtle, balanced, vivid, max"
+            ));
         }
         Err(CliError::UnknownOption) => return Err(anyhow!("unknown option")),
     };
@@ -141,6 +150,8 @@ fn run() -> Result<ExitCode> {
             sample_aspect: film.sample_aspect,
             duration: film.duration,
             measure_secs: cli.measure_secs,
+            glow: cli.glow,
+            glass: cli.glass,
         },
     );
     let _ = gpu_keepalive.1.poll(wgpu::PollType::wait_indefinitely());

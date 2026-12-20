@@ -9,6 +9,45 @@ use koma_core::{Command, MediaTime, PlayerEvent, PlayerState};
 use koma_render::frame::RenderError;
 use koma_render::layout::{Rect, letterbox};
 
+/// Ambient glow level chosen at start-up with `--glow`, in [`AMBIENT_LEVELS`] order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlowLevel {
+    /// Ambient glow off.
+    Off,
+    /// Subtle ambient glow.
+    Subtle,
+    /// Balanced ambient glow.
+    Balanced,
+    /// Vivid ambient glow.
+    Vivid,
+    /// Maximum ambient glow.
+    Max,
+}
+
+impl GlowLevel {
+    /// Returns this level's index in [`AMBIENT_LEVELS`].
+    fn index(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Subtle => 1,
+            Self::Balanced => 2,
+            Self::Vivid => 3,
+            Self::Max => 4,
+        }
+    }
+}
+
+fn parse_glow(name: &str) -> Option<GlowLevel> {
+    match name {
+        "off" => Some(GlowLevel::Off),
+        "subtle" => Some(GlowLevel::Subtle),
+        "balanced" => Some(GlowLevel::Balanced),
+        "vivid" => Some(GlowLevel::Vivid),
+        "max" => Some(GlowLevel::Max),
+        _ => None,
+    }
+}
+
 /// Parsed command-line options for `koma-viewer`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliArgs {
@@ -18,6 +57,10 @@ pub struct CliArgs {
     pub measure_secs: Option<u64>,
     /// Whether hardware decoding is disabled via `--no-hw`.
     pub no_hw: bool,
+    /// Initial ambient glow level (`--glow <level>`), off by default.
+    pub glow: GlowLevel,
+    /// Whether the glass test panel is shown at start-up (`--glass`).
+    pub glass: bool,
 }
 
 /// Errors from parsing `koma-viewer` command-line arguments.
@@ -27,6 +70,8 @@ pub enum CliError {
     MissingFile,
     /// `--measure` lacked a valid unsigned integer argument.
     InvalidMeasure,
+    /// `--glow` lacked one of the ambient level names.
+    InvalidGlow,
     /// An unrecognised flag was passed.
     UnknownOption,
 }
@@ -35,11 +80,14 @@ pub enum CliError {
 ///
 /// # Errors
 /// Returns [`CliError::MissingFile`] when no file argument is present, [`CliError::InvalidMeasure`]
-/// when `--measure` lacks a valid `u64`, or [`CliError::UnknownOption`] on unrecognised flags.
+/// when `--measure` lacks a valid `u64`, [`CliError::InvalidGlow`] when `--glow` lacks one of the
+/// ambient level names, or [`CliError::UnknownOption`] on unrecognised flags.
 pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, CliError> {
     let file = args.next().ok_or(CliError::MissingFile)?;
     let mut measure_secs = None;
     let mut no_hw = false;
+    let mut glow = GlowLevel::Off;
+    let mut glass = false;
     while let Some(arg) = args.next() {
         if arg == "--measure" {
             let secs = args
@@ -49,6 +97,13 @@ pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, C
             measure_secs = Some(secs);
         } else if arg == "--no-hw" {
             no_hw = true;
+        } else if arg == "--glow" {
+            glow = args
+                .next()
+                .and_then(|v| v.to_str().and_then(parse_glow))
+                .ok_or(CliError::InvalidGlow)?;
+        } else if arg == "--glass" {
+            glass = true;
         } else {
             return Err(CliError::UnknownOption);
         }
@@ -57,6 +112,8 @@ pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, C
         file,
         measure_secs,
         no_hw,
+        glow,
+        glass,
     })
 }
 
@@ -69,6 +126,24 @@ const DEFAULT_REFRESH_MHZ: u32 = 60_000;
 /// Fallback initial window dimensions when both film size and monitor work area are unknown.
 const FALLBACK_WINDOW_SIZE: (u32, u32) = (1280, 720);
 
+/// Ambient glow levels cycled by the `A` key: Off, Subtle, Balanced, Vivid and Max.
+///
+/// Theme token copies, kept here until `koma-ui` provides the tokens under the owner's exception approved on
+/// 2026-12-19 (ADR-0046).
+const AMBIENT_LEVELS: [f32; 5] = [
+    0.0,  // Off (no glow)
+    0.3,  // `ambient-subtle`
+    0.5,  // `ambient-balanced`
+    0.75, // `ambient-vivid`
+    1.0,  // `ambient-max`
+];
+
+/// Glass blur standard deviation in logical pixels before the window scale factor.
+///
+/// Theme token copy of the `glass` backdrop blur (24 px), kept here until `koma-ui` provides the tokens under the
+/// owner's exception approved on 2026-12-19 (ADR-0046).
+const GLASS_BLUR_LOGICAL_PX: f32 = 24.0;
+
 /// Keyboard input recognised by the development viewer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -80,6 +155,12 @@ pub enum Key {
     Right,
     /// Escape: stop playback and close the window.
     Escape,
+    /// `A`: cycle the ambient glow level.
+    Ambient,
+    /// `D`: toggle dynamic peak tone mapping.
+    DynamicPeak,
+    /// `G`: show or hide the glass test panel.
+    Glass,
     /// Any other key (ignored).
     Other,
 }
@@ -89,8 +170,33 @@ pub enum Key {
 pub enum Action {
     /// Forward a command to [`koma_player::Player`].
     Send(Command),
+    /// Redraw the current picture with the updated render settings.
+    Redraw,
     /// Close the viewer window.
     Close,
+}
+
+/// Renderer settings toggled by the viewer's keys.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderSettings {
+    /// Ambient glow level, from 0 (off) to 1.
+    pub ambient: f32,
+    /// Whether PQ frames follow the dynamic scene peak instead of the static peak.
+    pub dynamic_peak: bool,
+    /// Whether the glass test panel is drawn and shown.
+    pub glass: bool,
+}
+
+impl RenderSettings {
+    /// Returns the physical-pixel glass blur sigma when glass is shown, or `None` when it is hidden.
+    #[must_use]
+    pub fn glass_sigma_px(self, scale_factor: f32) -> Option<f32> {
+        if self.glass {
+            Some(glass_sigma_px(scale_factor))
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +216,9 @@ pub struct Viewer {
     duration: Option<MediaTime>,
     scrub: ScrubState,
     last_error: Option<Discriminant<RenderError>>,
+    ambient_level: usize,
+    dynamic_peak: bool,
+    glass: bool,
 }
 
 impl Default for Viewer {
@@ -119,15 +228,34 @@ impl Default for Viewer {
 }
 
 impl Viewer {
-    /// Creates a new idle viewer state.
+    /// Creates a new idle viewer state with the default render settings.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_startup(GlowLevel::Off, false)
+    }
+
+    /// Creates a new idle viewer state with the given ambient glow level and glass panel state.
+    #[must_use]
+    pub fn with_startup(glow: GlowLevel, glass: bool) -> Self {
         Self {
             state: PlayerState::Idle,
             position: MediaTime::ZERO,
             duration: None,
             scrub: ScrubState::None,
             last_error: None,
+            ambient_level: glow.index(),
+            dynamic_peak: true,
+            glass,
+        }
+    }
+
+    /// Returns the current render settings selected by the viewer's keys.
+    #[must_use]
+    pub fn render_settings(&self) -> RenderSettings {
+        RenderSettings {
+            ambient: AMBIENT_LEVELS[self.ambient_level],
+            dynamic_peak: self.dynamic_peak,
+            glass: self.glass,
         }
     }
 
@@ -164,6 +292,18 @@ impl Viewer {
                 vec![Action::Send(Command::Scrub(target))]
             }
             Key::Escape if !repeat => vec![Action::Send(Command::Stop), Action::Close],
+            Key::Ambient if !repeat => {
+                self.ambient_level = (self.ambient_level + 1) % AMBIENT_LEVELS.len();
+                vec![Action::Redraw]
+            }
+            Key::DynamicPeak if !repeat => {
+                self.dynamic_peak = !self.dynamic_peak;
+                vec![Action::Redraw]
+            }
+            Key::Glass if !repeat => {
+                self.glass = !self.glass;
+                vec![Action::Redraw]
+            }
             _ => Vec::new(),
         }
     }
@@ -300,10 +440,44 @@ impl Viewer {
     }
 }
 
-/// Whether the video texture must be drawn: a new picture, a new texture, or no successful draw yet.
+/// Whether the video texture must be drawn: a new picture, a new texture, no successful draw yet, a render-setting
+/// change, or a pending histogram readback (`Renderer::wants_redraw`).
 #[must_use]
-pub fn needs_draw(fresh: bool, new_texture: bool, has_drawn: bool) -> bool {
-    fresh || new_texture || !has_drawn
+#[allow(clippy::fn_params_excessive_bools)] // plan-fixed interface: five independent redraw reasons
+pub fn needs_draw(
+    fresh: bool,
+    new_texture: bool,
+    has_drawn: bool,
+    settings_changed: bool,
+    wants_redraw: bool,
+) -> bool {
+    fresh || new_texture || !has_drawn || settings_changed || wants_redraw
+}
+
+/// Converts the logical glass blur to the physical-pixel sigma that `koma_render::Glass` takes.
+#[must_use]
+pub fn glass_sigma_px(scale_factor: f32) -> f32 {
+    GLASS_BLUR_LOGICAL_PX * scale_factor
+}
+
+/// Computes the glass panel's source clip `(x, width)` in glass texture texels for the right third of
+/// `glass_width`: the left edge is rounded to the nearest texel and the clip ends exactly at the right edge.
+#[must_use]
+pub fn glass_panel_clip(glass_width: u32) -> (i32, i32) {
+    let x = (u64::from(glass_width) * 2 + 1) / 3;
+    let width = u64::from(glass_width) - x;
+    let to_i32 = |value: u64| i32::try_from(value).unwrap_or(i32::MAX);
+    (to_i32(x), to_i32(width))
+}
+
+/// Window-title suffix shown while dynamic peak is switched off.
+#[must_use]
+pub fn title_suffix(settings: RenderSettings) -> &'static str {
+    if settings.dynamic_peak {
+        ""
+    } else {
+        " (dynamic peak off)"
+    }
 }
 
 fn is_active_state(state: PlayerState) -> bool {
@@ -739,6 +913,8 @@ mod tests {
                 file: OsString::from("clip.mkv"),
                 measure_secs: None,
                 no_hw: false,
+                glow: GlowLevel::Off,
+                glass: false,
             })
         );
         assert_eq!(
@@ -747,6 +923,8 @@ mod tests {
                 file: OsString::from("clip.mkv"),
                 measure_secs: Some(8),
                 no_hw: true,
+                glow: GlowLevel::Off,
+                glass: false,
             })
         );
         assert_eq!(
@@ -755,6 +933,8 @@ mod tests {
                 file: OsString::from("clip.mkv"),
                 measure_secs: Some(12),
                 no_hw: true,
+                glow: GlowLevel::Off,
+                glass: false,
             })
         );
         assert_eq!(
@@ -772,10 +952,233 @@ mod tests {
     }
 
     #[test]
+    fn parse_args_parses_each_glow_level_and_rejects_a_bad_one() {
+        let parse = |raw: &[&str]| parse_args(raw.iter().map(OsString::from));
+        for (name, glow) in [
+            ("off", GlowLevel::Off),
+            ("subtle", GlowLevel::Subtle),
+            ("balanced", GlowLevel::Balanced),
+            ("vivid", GlowLevel::Vivid),
+            ("max", GlowLevel::Max),
+        ] {
+            assert_eq!(
+                parse(&["clip.mkv", "--glow", name]),
+                Ok(CliArgs {
+                    file: OsString::from("clip.mkv"),
+                    measure_secs: None,
+                    no_hw: false,
+                    glow,
+                    glass: false,
+                })
+            );
+        }
+        assert_eq!(parse(&["clip.mkv", "--glow"]), Err(CliError::InvalidGlow));
+        assert_eq!(
+            parse(&["clip.mkv", "--glow", "bogus"]),
+            Err(CliError::InvalidGlow)
+        );
+        assert_eq!(
+            parse(&["clip.mkv", "--glow", "Balanced"]),
+            Err(CliError::InvalidGlow)
+        );
+    }
+
+    #[test]
+    fn parse_args_accepts_glass_and_combines_all_flags_in_any_order() {
+        let parse = |raw: &[&str]| parse_args(raw.iter().map(OsString::from));
+        assert_eq!(
+            parse(&["clip.mkv", "--glass"]),
+            Ok(CliArgs {
+                file: OsString::from("clip.mkv"),
+                measure_secs: None,
+                no_hw: false,
+                glow: GlowLevel::Off,
+                glass: true,
+            })
+        );
+        let expected = CliArgs {
+            file: OsString::from("clip.mkv"),
+            measure_secs: Some(8),
+            no_hw: true,
+            glow: GlowLevel::Balanced,
+            glass: true,
+        };
+        assert_eq!(
+            parse(&[
+                "clip.mkv",
+                "--glow",
+                "balanced",
+                "--glass",
+                "--measure",
+                "8",
+                "--no-hw",
+            ]),
+            Ok(expected.clone())
+        );
+        assert_eq!(
+            parse(&[
+                "clip.mkv",
+                "--no-hw",
+                "--measure",
+                "8",
+                "--glass",
+                "--glow",
+                "balanced",
+            ]),
+            Ok(expected)
+        );
+    }
+
+    #[test]
     fn the_video_texture_is_drawn_for_a_new_picture_texture_or_failed_draw() {
-        assert!(!needs_draw(false, false, true));
-        assert!(needs_draw(true, false, true));
-        assert!(needs_draw(false, true, true));
-        assert!(needs_draw(false, false, false));
+        assert!(!needs_draw(false, false, true, false, false));
+        assert!(needs_draw(true, false, true, false, false));
+        assert!(needs_draw(false, true, true, false, false));
+        assert!(needs_draw(false, false, false, false, false));
+    }
+
+    #[test]
+    fn starts_with_glow_off_peak_on_glass_hidden() {
+        let viewer = Viewer::new();
+        let settings = viewer.render_settings();
+        assert_eq!(
+            settings,
+            RenderSettings {
+                ambient: 0.0,
+                dynamic_peak: true,
+                glass: false,
+            }
+        );
+        assert_eq!(title_suffix(settings), "");
+    }
+
+    #[test]
+    fn starts_from_the_startup_glow_level_and_glass_state() {
+        for (glow, expected_ambient) in [
+            (GlowLevel::Off, 0.0),
+            (GlowLevel::Subtle, 0.3),
+            (GlowLevel::Balanced, 0.5),
+            (GlowLevel::Vivid, 0.75),
+            (GlowLevel::Max, 1.0),
+        ] {
+            for glass in [false, true] {
+                let viewer = Viewer::with_startup(glow, glass);
+                let settings = viewer.render_settings();
+                assert!((settings.ambient - expected_ambient).abs() < f32::EPSILON);
+                assert!(settings.dynamic_peak);
+                assert_eq!(settings.glass, glass);
+            }
+        }
+
+        // `A` cycles on from the chosen level and wraps after Max.
+        let mut viewer = Viewer::with_startup(GlowLevel::Balanced, false);
+        assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+        assert!((viewer.render_settings().ambient - 0.75).abs() < f32::EPSILON);
+        assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+        assert!((viewer.render_settings().ambient - 1.0).abs() < f32::EPSILON);
+        assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+        assert!(viewer.render_settings().ambient.abs() < f32::EPSILON);
+
+        // `G` toggles from the chosen state.
+        let mut viewer = Viewer::with_startup(GlowLevel::Off, true);
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        assert!(!viewer.render_settings().glass);
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        assert!(viewer.render_settings().glass);
+    }
+
+    #[test]
+    fn a_cycles_ambient_levels() {
+        let mut viewer = Viewer::new();
+        assert!(viewer.render_settings().ambient.abs() < f32::EPSILON);
+        for level in [0.3, 0.5, 0.75, 1.0, 0.0] {
+            assert_eq!(viewer.key_down(Key::Ambient, false), vec![Action::Redraw]);
+            let settings = viewer.render_settings();
+            assert!((settings.ambient - level).abs() < f32::EPSILON);
+            assert!(viewer.key_down(Key::Ambient, true).is_empty());
+            assert_eq!(viewer.render_settings(), settings);
+            assert!(viewer.key_up(Key::Ambient).is_empty());
+        }
+    }
+
+    #[test]
+    fn d_toggles_dynamic_peak_and_title() {
+        let mut viewer = Viewer::new();
+        assert_eq!(title_suffix(viewer.render_settings()), "");
+        assert_eq!(
+            viewer.key_down(Key::DynamicPeak, false),
+            vec![Action::Redraw]
+        );
+        let settings = viewer.render_settings();
+        assert!(!settings.dynamic_peak);
+        assert_eq!(title_suffix(settings), " (dynamic peak off)");
+        assert!(viewer.key_down(Key::DynamicPeak, true).is_empty());
+        assert_eq!(viewer.render_settings(), settings);
+        assert!(viewer.key_up(Key::DynamicPeak).is_empty());
+        assert_eq!(
+            viewer.key_down(Key::DynamicPeak, false),
+            vec![Action::Redraw]
+        );
+        let settings = viewer.render_settings();
+        assert!(settings.dynamic_peak);
+        assert_eq!(title_suffix(settings), "");
+    }
+
+    #[test]
+    fn g_toggles_glass() {
+        let mut viewer = Viewer::new();
+        assert!(!viewer.render_settings().glass);
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        let settings = viewer.render_settings();
+        assert!(settings.glass);
+        assert!(viewer.key_down(Key::Glass, true).is_empty());
+        assert_eq!(viewer.render_settings(), settings);
+        assert!(viewer.key_up(Key::Glass).is_empty());
+        assert_eq!(viewer.key_down(Key::Glass, false), vec![Action::Redraw]);
+        assert!(!viewer.render_settings().glass);
+    }
+
+    #[test]
+    fn glass_sigma_follows_scale_factor() {
+        assert!((glass_sigma_px(1.0) - 24.0).abs() < f32::EPSILON);
+        assert!((glass_sigma_px(2.5) - 60.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn glass_sigma_is_none_when_hidden() {
+        let hidden = RenderSettings {
+            ambient: 0.0,
+            dynamic_peak: true,
+            glass: false,
+        };
+        assert!(hidden.glass_sigma_px(2.5).is_none());
+        let shown = RenderSettings {
+            glass: true,
+            ..hidden
+        };
+        assert!((shown.glass_sigma_px(1.0).unwrap() - 24.0).abs() < f32::EPSILON);
+        assert!((shown.glass_sigma_px(2.5).unwrap() - 60.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn glass_panel_clip_rounds_and_ends_at_right_edge() {
+        assert_eq!(glass_panel_clip(640), (427, 213));
+        assert_eq!(glass_panel_clip(480), (320, 160));
+        assert_eq!(glass_panel_clip(1), (1, 0));
+        assert_eq!(glass_panel_clip(0), (0, 0));
+        for glass_width in 0_u32..=2048 {
+            let (x, clip_width) = glass_panel_clip(glass_width);
+            assert!(x >= 0);
+            assert!(clip_width >= 0);
+            assert_eq!(x + clip_width, i32::try_from(glass_width).unwrap());
+        }
+    }
+
+    #[test]
+    fn needs_draw_on_settings_change_or_pending_readback() {
+        assert!(!needs_draw(false, false, true, false, false));
+        assert!(needs_draw(false, false, true, true, false));
+        assert!(needs_draw(false, false, true, false, true));
+        assert!(needs_draw(false, false, true, true, true));
     }
 }

@@ -1,6 +1,10 @@
 export component ViewerWindow inherits Window {
     in property <string> window-title;
     in property <image> video-image;
+    in property <image> glass-image;
+    in property <int> glass-clip-x;
+    in property <int> glass-clip-width;
+    in property <bool> glass-visible;
     callback key-down(string, bool);
     callback key-up(string);
 
@@ -26,6 +30,17 @@ export component ViewerWindow inherits Window {
             height: 100%;
             source: root.video-image;
             image-fit: fill;
+        }
+
+        Image {
+            x: parent.width * 2 / 3;
+            width: parent.width / 3;
+            height: 100%;
+            source: root.glass-image;
+            source-clip-x: root.glass-clip-x;
+            source-clip-width: root.glass-clip-width;
+            image-fit: fill;
+            visible: root.glass-visible;
         }
     }
 }
