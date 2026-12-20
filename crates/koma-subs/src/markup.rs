@@ -3,13 +3,13 @@
 use crate::cue::{Colour, Span, SpanStyle, push_break, push_text};
 
 static ENTITIES: [(&str, char); 7] = [
-    ("&amp;", '&'),
-    ("&lt;", '<'),
-    ("&gt;", '>'),
-    ("&quot;", '"'),
-    ("&nbsp;", '\u{00A0}'),
-    ("&lrm;", '\u{200E}'),
-    ("&rlm;", '\u{200F}'),
+    ("amp;", '&'),
+    ("lt;", '<'),
+    ("gt;", '>'),
+    ("quot;", '"'),
+    ("nbsp;", '\u{00A0}'),
+    ("lrm;", '\u{200E}'),
+    ("rlm;", '\u{200F}'),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,13 +229,15 @@ fn push_decoded_text(spans: &mut Vec<Span>, style: SpanStyle, text: &str) {
         push_text(spans, style, &rest[..offset]);
         let at = &rest[offset..];
         if let Some(after_ampersand) = at.strip_prefix('&') {
-            if let Some(&(name, decoded)) = decode_entity(at) {
+            rest = after_ampersand;
+            if let Some(&(body, decoded)) = decode_entity(after_ampersand) {
                 let mut buffer = [0_u8; 4];
                 push_text(spans, style, decoded.encode_utf8(&mut buffer));
-                rest = &at[name.len()..];
+                rest = after_ampersand
+                    .strip_prefix(body)
+                    .unwrap_or(after_ampersand);
             } else {
                 push_text(spans, style, "&");
-                rest = after_ampersand;
             }
         } else {
             push_break(spans);
