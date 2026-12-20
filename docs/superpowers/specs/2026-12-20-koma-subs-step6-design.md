@@ -50,7 +50,8 @@ text formats. `koma-viewer` gets keys to try it on real files; the Settings and 
 - Subtitles that flicker, jump on track change, lag the picture by a frame or appear blurred or aliased.
 - A second text renderer to maintain next to libass, or a second copy of FreeType in the process on Linux.
 - Any GPL code; FriBidi (LGPL-2.1) linked statically.
-- Parsing untrusted sidecar text in C (ADR-0026).
+- Parsing untrusted SRT, WebVTT, TTML or MicroDVD text in C (ADR-0026). ASS is the exception by design: libass parses
+  it, as it must for embedded ASS anyway; Koma fuzzes the bridge and the 16 MiB limit applies before libass sees a file.
 
 ## 3. Constraints (verified 2026-12-20)
 - **libass 0.17.5** (ISC; 2026-06-24) is the newest release. It needs FreeType, HarfBuzz and FriBidi, and a system font
@@ -120,12 +121,12 @@ supersedes ADR-0015 (section 4 lists what it keeps).
 | **6a** | `koma-subs` crate: encoding detection, SRT, WebVTT, TTML, MicroDVD parsers, cue-to-ASS writer, sidecar matching; directory listing in `koma-sources`; fuzz targets. Pure Rust. | — |
 | **6b** | The libass stack in `xtask` (pins, recipes, checks, CI caches, Flatpak module, notices); the libass FFI module in `koma-subs` and the subtitle canvas. ADR-0052. | crate skeleton from 6a |
 | **6c** | `koma-ffmpeg` subtitle decoder, attachments and codec header; `koma-core` track and command changes; `koma-player` packet store, subtitle thread, selection and delay. | 6a, 6b |
-| **6d** | `koma-render` subtitle pass with its f64 reference and measurement; `koma-viewer` keys, sidecar discovery and redraws; end-to-end check on real files. | 6c |
+| **6d** | `koma-render` subtitle pass with its f64 reference and measurement; `koma-viewer` keys, sidecar discovery before `Open` and redraws; end-to-end check on real files. | 6c |
 
 6a and 6b are built in parallel on separate branches (disjoint files once the crate skeleton is in `main`); the
 `koma-ffmpeg` and `koma-core` parts of 6c can start while 6b is in review.
 
-## 5. ADR-0052: subtitles rendered through libass (supersedes ADR-0015)
+## 5. ADR-0052: subtitles rendered through libass (supersedes ADR-0015, and ADR-0026 in part)
 Written as part of 6b and accepted with this spec. It keeps from ADR-0015: own Rust parsers for text files; bitmap
 formats through FFmpeg; sidecar matching from real layouts; OpenSubtitles in `koma-metadata`; drawing by
 `koma-render`; the Settings preview with Slint `Text`; no GPL auto-sync. It changes: every text subtitle is rendered by
@@ -133,7 +134,10 @@ libass (no `cosmic-text`/`swash` renderer, no renderer trait); embedded text tra
 decoders into ASS events (the container is already parsed by FFmpeg); ASS sidecar files are parsed by libass itself
 (ADR-0026's table is amended: "SSA/ASS files: parsed and rendered by libass"); on Linux the system's fontconfig,
 FreeType, HarfBuzz and FriBidi are used and only libass is built; on Windows and macOS the whole stack is built and
-bundled.
+bundled. It supersedes in part ADR-0026's input table (the text-subtitle row: SSA/ASS files are parsed by libass; the
+other text formats stay with Koma's parsers) and records why the subtitle face ships as static font files although
+ADR-0017 needs none for Slint (libass 0.17 picks no instance from a variable font). Design doc §7.6 is updated in the
+same pull request.
 
 ## 6. Design
 
@@ -174,8 +178,15 @@ file/folder kind; same safe join and Windows component checks as `open`; no path
 `.ass`, `.ssa`, `.vtt`, `.ttml`/`.dfxp`, `.sub` (MicroDVD only when the first cue line matches `{n}{n}`; VobSub
 `.idx/.sub` pairs are out of scope). `<lang>` is an ISO 639-1/2 code; `<Language>` an English language name
 (table in the crate). A file that matches no pattern but sits next to the film with its stem and a subtitle extension
-is still offered, without a language. Discovery runs on the subtitle thread when a film opens; each found file becomes
-a subtitle `Track` after the embedded ones.
+is still offered, without a language.
+
+Discovery runs **before `Open`, in the caller** **[Call]**: `koma-viewer` now (and the library scan later, which already
+lists folders) lists the film's folder and `Subs/` with `LocalSource::list`, asks `koma-subs::sidecar` which names
+match, and passes the matches to `resolve::playable(parts, sidecars)`, which appends them as subtitle tracks after the
+embedded ones and assigns their `TrackId`s. A `Playable` stays immutable; `koma-player` keeps reading files only
+through its `Opener` and gains no `koma-sources` dependency. A sidecar's times are Playable times; in phase 1
+`resolve` refuses sidecars for a Playable with more than one segment (per-part sidecars such as CD1/CD2 come with
+multi-part titles later).
 
 ### 6.4 libass bridge and the subtitle canvas
 - **`Library`** (`ASS_Library`), **`Renderer`** (`ASS_Renderer`) and **`Track`** (`ASS_Track`) owners in `ffi`,
@@ -187,6 +198,8 @@ a subtitle `Track` after the embedded ones.
   display size; margins so cues sit in the video rectangle (letterbox bars are not used for subtitles in phase 1
   **[Call]**: the UI spec moves subtitles up and left when controls or panels show, which the viewer and later the
   player handle by shifting the canvas).
+- **Colour matrix:** when a script's `YCbCrMatrix` names a matrix other than the video's (and is not `None`), each
+  image's colour is adjusted once as libass's header describes (mpv's behaviour), in Rust, before blending.
 - **Canvas:** one `SubtitleCanvas` per output size — premultiplied RGBA8 in sRGB encoding, gamma-space blending as libass
   and VSFilter assume — with the bounding box of what changed. `ass_render_frame`'s change flag (0 none, 1 position,
   2 content) skips work when nothing changed. Buffers are reused: no allocation per frame once sizes are stable.
@@ -197,11 +210,17 @@ a subtitle `Track` after the embedded ones.
   handoff (an `Arc` swap or a lock-free slot, as `FrameQueue` does).
 
 ### 6.5 Style settings and the default face
-- `TextStyle { size: Small | Medium | Large, colour: White | Yellow, background: Outline | Box }`. Sizes are the theme
-  tokens' 24 / 32 / 42 logical px times the window's scale factor at a 1080-line reference **[Call]**, outline 5 px
-  (`BorderStyle=1`, `Outline`), box `BorderStyle=3` with the theme's dark surface colour at its opacity. The values come
-  from the theme tokens through Rust constants generated from `theme-tokens.md` values, not literals in `koma-subs`
-  **[Call]**: the token file is the source, a test checks the constants match it.
+- `TextStyle { size: Small | Medium | Large, colour: White | Yellow, background: Outline | Box }`.
+- **Size [Call]:** the `type-subtitle` sizes (24 / 32 / 42) are font sizes (em, as in Slint and CSS) for the video
+  rectangle of the mock-up's player screen; the drawn size scales with the height of the video rectangle, so text keeps
+  its proportion to the picture in a small window and in full screen (as players do). The reference height is read from
+  the mock-up's player and written next to the token. ASS `Fontsize` is converted from the em size with the face's
+  metrics (libass sizes fonts by ascent plus descent), so the Settings preview in Slint and the player match.
+- **Outline and box:** outline 5 px at the reference size, scaled like the text (`BorderStyle=1`). The box needs a
+  colour the design source does not define yet: a token `subtitle-box` is added to `theme-tokens.md` and the UI spec
+  first (ink `#0C0609` at 75 % **[Call]**, padding from the ASS outline width), then used (`BorderStyle=3`).
+- The values come from the theme tokens through Rust constants with a test that checks them against
+  `theme-tokens.md` (no literals in `koma-subs` outside those constants).
 - The style applies to non-ASS text only. ASS tracks keep their authored styles (libass selective override stays off);
   the delay applies to every track.
 - **Default face:** Instrument Sans Medium (500, `type-subtitle` in the theme tokens) with its Medium Italic, Bold and
@@ -217,6 +236,9 @@ a subtitle `Track` after the embedded ones.
 - `Output` gains `subtitles: Option<Subtitles<'a>>` naming the canvas texture and the rectangle to upload or draw; the
   pass is skipped (and its timestamps written as zero length) when `None`. The canvas texture is `Rgba8Unorm`, updated
   with `queue.write_texture` of the changed rectangle only.
+- **Resize [Call]:** while a canvas for the new output size is not ready (one or two frames during a live resize), the
+  pass draws the newest canvas stretched to the new size with bilinear filtering, so subtitles neither vanish nor jump;
+  the f64 reference covers the 1:1 and the stretched case.
 - Shader: for each covered pixel, `a` = canvas alpha, colour un-premultiplied, sRGB-decoded to linear, then
   `out = colour_linear * a + dst * (1 - a)`. The f64 reference in `testing.rs` applies the same formula to the
   reference image before encoding; test pictures stay small (Windows WARP budget).
@@ -236,8 +258,11 @@ a subtitle `Track` after the embedded ones.
 - **`koma-player`:**
   - Demux activates every subtitle stream (and keeps Matroska attachments, read once at open) and routes subtitle packets
     to a `SubtitlePackets` store: per track, ordered by pts, bounded to 32 MiB in total **[Call]**; when full, the
-    oldest packets of unselected tracks go first, then those of the selected track behind the playhead. A sparse
-    subtitle lane never makes the demuxer wait (`must_wait` ignores it). A seek clears the store with the epoch.
+    packets farthest from the playhead go first, unselected tracks before the selected one. A sparse subtitle lane never
+    makes the demuxer wait (`must_wait` ignores it). The store survives seeks (packets are deduplicated by track and
+    pts, libass drops repeated events by `ReadOrder`), so seeking back or replaying shows every cue. **Known limit
+    [Call]:** after a seek into a part not yet read, a cue that started before the keyframe the demuxer lands on is not
+    shown (no subtitle preroll in phase 1); recorded as a deferred finding in `docs/progress.md`.
   - A `SubtitleWorker` thread (owns the libass `Session`, the FFmpeg subtitle decoders, sidecar loading): on selection
     it feeds the selected track's packets from the store (or the parsed sidecar) to libass or the bitmap path, and
     renders ahead as section 6.4 says. Delay and style changes re-render the canvases waiting in the ring.
@@ -324,7 +349,11 @@ contents.
 3. Linux uses the system fontconfig, FreeType, HarfBuzz and FriBidi; Windows and macOS bundle the stack.
 4. One packet store for all subtitle streams (32 MiB) for instant switching; no re-seek on subtitle change.
 5. A subtitle thread renders ahead into a canvas ring; the UI thread only uploads.
-6. Subtitles stay in the video rectangle (not the letterbox bars) in phase 1.
+6. Subtitles stay in the video rectangle (not the letterbox bars) in phase 1; a stretched stale canvas during resize.
+12. Sidecars are discovered by the caller before `Open` and become tracks of the Playable; single-segment films only.
+13. Size scales with the video rectangle from the mock-up's reference; new token `subtitle-box` (ink at 75 %).
+14. The packet store survives seeks; no subtitle preroll after a seek into unread parts (deferred).
+15. ASS colours adjusted for `YCbCrMatrix` as libass documents.
 7. Default face Instrument Sans Medium (static files) with system fallback; style sizes scaled from a 1080-line reference.
 8. No subtitle shown by default unless forced-and-matching or marked default.
 9. Viewer keys: `C` track, `[`/`]` delay, `S`/`Y`/`B` style.
