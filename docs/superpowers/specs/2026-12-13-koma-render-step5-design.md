@@ -837,7 +837,20 @@ staging ring's shape if 5.5 needs it; how the probe job of 5.7 is written.
   the RTX 4060 (7.7 estimates 0.3 to 0.6 ms on the 780M); with the glow, glass and dynamic peak off a draw is no slower
   than the measured compute convert (780M 4K Bicubic GPU sum 4.743 ms PQ, 3.913 ms SDR). The 3 ms whole-draw budget
   stays; the 780M still misses it on 4K (4.898 ms with counting), as in 5a. The UI thread stays within 2 ms.
+  *Outcome (2026-12-20, [performance](../../testing/performance.md#step-5c-passes-ambient-light-glass-and-the-viewer-2026-12-20)):*
+  the glass backdrop is within budget on both GPUs (AMD 780M 0.490 to 0.576 ms, RTX 4060 0.239 to 0.246 ms); the
+  ambient glow is within budget on the AMD 780M synthetic frame after the per-lane ambient sums (convert + scale p99
+  rise 0.23 to 0.25 ms, was 1.10 to 1.43 ms), but on the AMD 780M with real VA-API frames it raises convert p50 by
+  0.69 ms (over budget), and on the RTX 4060 convert + scale p99 rises about 0.7 ms (convert p99 about 1.2 ms in most
+  runs against 0.52 ms off, bimodal, the same before and after the per-lane change, so it predates it; total p99
+  1.8 ms stays within 3 ms); with glow, glass and dynamic peak off a draw is no slower than the measured compute
+  convert within the 780M's run-to-run noise; the UI thread stays within 2 ms. The ambient-sum cost with real frames
+  on the AMD 780M is an owner item (7.7: keep the exact box average or accept a cheaper reduction only if it shows no
+  shimmer).
 - V-89 is closed (2026-12-19): the scale pass is no slower after the compute write on either GPU (7.3,
   [verify register](../../verify-register.md)).
 - **[Verify]** V-88: every tier-1 surface Slint picks is `UNORM`, so Skia blurs sRGB-encoded values, and Skia's default
-  backdrop tile mode clamps (7.6).
+  backdrop tile mode clamps (7.6). A 2026-12-20 attempt could not read back the composited Skia surface of a
+  `koma-viewer` window on GNOME Wayland (it needs the interactive screenshot portal, there is no non-interactive
+  readback in the viewer, and Slint's headless testing backend uses the software renderer), so it stays open for the
+  owner's visual check of the glass panel against the mock-up.

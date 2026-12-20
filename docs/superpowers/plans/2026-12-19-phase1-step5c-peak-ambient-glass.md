@@ -232,7 +232,7 @@
 - [x] **Step 2: Run them to see them fail.**
 - [x] **Step 3: Implement** the keys (token copies `AMBIENT_LEVELS = [0.0, 0.3, 0.5, 0.75, 1.0]` and `GLASS_BLUR_LOGICAL_PX = 24.0`, each commented with its token name and the owner's exception of 2026-12-19); in `window.rs` build `Output` from `render_settings()`, create the glass texture with `glass_size` alongside the picture texture and recreate both together, pass `Glass { target, sigma_px: glass_sigma_px(window.scale_factor()) }` when shown; in `viewer.slint` add `in property <image> glass-image; in property <bool> glass-visible;` and an `Image` over the right third (`x: parent.width * 2 / 3`, `width: parent.width / 3`, `height: 100%`, clip x and width from viewer.rs's rounded `glass_panel_clip` via `glass-clip-x` and `glass-clip-width`, `image-fit: fill`, `visible: glass-visible`); `--measure` prints the ten timestamps.
 - [x] **Step 4: Run the tests to see them pass** — `cargo test -p koma-viewer`; `cargo xtask lint-tokens` → `[ok]`.
-- [ ] **Step 5: Commit** — `feat(viewer): add ambient, peak and glass keys`
+- [x] **Step 5: Commit** — `feat(viewer): add ambient, peak and glass keys`
 
 ### Task 9: HDR test clip, measurements and docs (PR 5c-5)
 
@@ -240,8 +240,8 @@
 - Modify: `crates/koma-ffmpeg/tests/media/{generate.sh, generated.txt}`, `docs/testing/{sample-media.md, performance.md}`, `docs/{progress.md, roadmap.md, verify-register.md}`, `crates/koma-render/README.md`, spec §9
 
 - [x] **Step 1: Add `hdr10-cuts.mkv` to `generate.sh`:** 3 s (built as 4 s, 96 frames: three flashes 0.5 s apart do not fit after 2.5 s of segments; ruling 2026-12-20), 24 fps, 640 × 360 HEVC Main 10 (`libx265`, BT.2020, PQ, mastering 1000 cd/m², MaxCLL 1000) built from `lavfi` segments: dark (≈ 100 cd/m² highlights) 0.5 s, cut to bright (≈ 1000 cd/m²) 0.5 s, cut back to dark 0.5 s, a highlight that grows over 1 s, three single-frame flashes 0.5 s apart; record its checksum in `generated.txt` and describe it in `sample-media.md` (the checksum went into `sample-media.md`'s table with the other clips; `generated.txt` lists only the tools).
-- [ ] **Step 2: Measure** the 5c passes on both GPUs with `measure` (synthetic 4K PQ) and `koma-viewer --measure 8` on the 4K sample with the glow at Balanced and glass shown; record p50/p99 per pass and UI-thread time in `performance.md`; check against the budgets set in Task 5.
-- [ ] **Step 3: Close V-88 if possible:** render a hard edge under a Slint `backdrop-blur` in `koma-viewer` (temporary local check, not committed) and compare with encoded and linear references; record the outcome and date, or leave it open with what was found.
-- [ ] **Step 4: Update docs:** `progress.md` (step 5c complete; the owner's check under Waiting on the owner: 5.7 visual check with `D` comparison, `hdr10-cuts.mkv`, glow levels against the mock-up, the glass test panel); `roadmap.md` step 5 status; the `koma-render` README API and invariants; spec §9 with the final [Call] values.
-- [ ] **Step 5: Commit** — `docs: record step 5c measurements`
+- [x] **Step 2: Measure** the 5c passes on both GPUs with `measure` (synthetic 4K PQ) and `koma-viewer --measure 8` on the 4K sample with the glow at Balanced and glass shown; record p50/p99 per pass and UI-thread time in `performance.md`; check against the budgets set in Task 5.
+- [x] **Step 3: Close V-88 if possible:** render a hard edge under a Slint `backdrop-blur` in `koma-viewer` (temporary local check, not committed) and compare with encoded and linear references; record the outcome and date, or leave it open with what was found (outcome 2026-12-20: the Skia surface could not be read back; V-88 stays open for the owner's visual check).
+- [x] **Step 4: Update docs:** `progress.md` (step 5c complete; the owner's check under Waiting on the owner: 5.7 visual check with `D` comparison, `hdr10-cuts.mkv`, glow levels against the mock-up, the glass test panel); `roadmap.md` step 5 status; the `koma-render` README API and invariants; spec §9 with the final [Call] values.
+- [x] **Step 5: Commit** — `docs: record step 5c measurements`
 - [ ] **Step 6: PR checkpoint (5c-5).**

@@ -10,10 +10,9 @@ use koma_render::frame::RenderError;
 use koma_render::layout::{Rect, letterbox};
 
 /// Ambient glow level chosen at start-up with `--glow`, in [`AMBIENT_LEVELS`] order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlowLevel {
     /// Ambient glow off.
-    #[default]
     Off,
     /// Subtle ambient glow.
     Subtle,

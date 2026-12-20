@@ -12,7 +12,7 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw] [--
 ```
 - Without a file argument, exits with code `2`.
 - `Space` toggles play/pause; `Left` and `Right` scrub by ±10 s while held and send an exact seek on release; `A`
-  cycles the ambient glow level (Off, Subtle, Balanced, Vivid, Max, starting at Off); `D` toggles dynamic peak and
+  cycles the ambient glow level (Off, Subtle, Balanced, Vivid, Max, starting at Off by default); `D` toggles dynamic peak and
   shows `(dynamic peak off)` in the window title while it is off; `G` shows or hides the glass test panel over the
   right third of the window; `Escape` or closing the window stops playback and exits. `A`, `D` and `G` redraw the
   current picture immediately, including while paused.
