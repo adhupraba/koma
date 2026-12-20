@@ -244,4 +244,4 @@
 - [x] **Step 3: Close V-88 if possible:** render a hard edge under a Slint `backdrop-blur` in `koma-viewer` (temporary local check, not committed) and compare with encoded and linear references; record the outcome and date, or leave it open with what was found (outcome 2026-12-20: the Skia surface could not be read back; V-88 stays open for the owner's visual check).
 - [x] **Step 4: Update docs:** `progress.md` (step 5c complete; the owner's check under Waiting on the owner: 5.7 visual check with `D` comparison, `hdr10-cuts.mkv`, glow levels against the mock-up, the glass test panel); `roadmap.md` step 5 status; the `koma-render` README API and invariants; spec §9 with the final [Call] values.
 - [x] **Step 5: Commit** — `docs: record step 5c measurements`
-- [ ] **Step 6: PR checkpoint (5c-5).**
+- [x] **Step 6: PR checkpoint (5c-5).**
