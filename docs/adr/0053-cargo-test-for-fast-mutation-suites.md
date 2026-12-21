@@ -64,7 +64,8 @@ tests in `attribute_count_limit_is_enforced`.
   measurement above shows about 31 % less time per mutant.
 - Mixed diffs run two cargo-mutants baselines one after the other, so both baselines count toward their shard budget;
   each shard still receives one of every two mutants of each group. `mutants-full` similarly pays two baselines, which
-  is acceptable for the weekly job.
+  is acceptable for the weekly job. Each invocation removes `mutants.out`, so only the last group's outcomes remain
+  after a mixed or full run.
 - Adding another crate to `CARGO_TEST_DIRS` requires measuring its suite and confirming that it has no multi-second
   waits or thread-race tests that need nextest's fail-fast and termination.
 - Contributors still need cargo-nextest for the remaining crates; `cargo test` is part of the pinned toolchain.

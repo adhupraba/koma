@@ -76,6 +76,9 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - The mutation diff is written with fixed `a/` and `b/` prefixes and unquoted paths, whatever the user's git
   config (`diff.mnemonicPrefix`, `diff.noprefix`, `core.quotePath`), because cargo-mutants reads only that form.
   A diff whose Rust files are all under `CARGO_TEST_DIRS` runs only the cargo-test group; a mixed diff also excludes
+  that glob from the nextest group and runs it after the first group. Each invocation removes `mutants.out`, so only
+  the last group's outcomes remain after a mixed or full run.
+  A diff whose Rust files are all under `CARGO_TEST_DIRS` runs only the cargo-test group; a mixed diff also excludes
   that glob from the nextest group and runs it after the first group.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - `--in-place` is off by default so local runs mutate a copy rather than tracked files. CI passes it only in its
@@ -168,6 +171,6 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   `[ok] ffmpeg: built FFmpeg 9.1 and the libass stack into .ffmpeg/install`.
 
 ## How to test
-`cargo test -p xtask`. Mutation testing: `cargo mutants --file 'xtask/src/*.rs' --exclude xtask/src/main.rs
---exclude xtask/src/real_system.rs` (flags `--in-diff`, `--exclude`, `--file`, `--in-place` checked in
-cargo-mutants 27.1.0 on 2026-12-03).
+`cargo test -p xtask`. Mutation testing: `cargo mutants --config .cargo/mutants-cargo.toml --file 'xtask/src/*.rs'
+--exclude xtask/src/main.rs --exclude xtask/src/real_system.rs` (flags `--config`, `--in-diff`, `--exclude`, `--file`,
+`--in-place` checked in cargo-mutants 27.1.0 on 2026-12-03).

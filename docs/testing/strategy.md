@@ -46,11 +46,14 @@ A change that fits CI may exceed the budget locally on a slower machine; `cargo 
 CI passes `--in-place` to both shards ([ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md)), so
 cargo-mutants tests mutants directly in the checkout and restores each file after its scenario. Local runs keep the
 default copy mode, because a forced interruption in-place could leave tracked files mutated. In-place runs must not be
-followed by a cargo build or test in the same job: the last mutant's build stays in the shared target folder.
+followed by a cargo build or test in the same job after the final invocation: a mixed diff starts a second
+cargo-mutants invocation whose baseline rebuilds the reverted files, and the last mutant's build stays in the shared
+target folder.
 cargo-mutants runs most mutants' tests with cargo-nextest and its `mutants` profile in `.config/nextest.toml`
 ([ADR-0042](../adr/0042-mutation-tests-with-nextest.md)): the run stops at the first failing test and stops the tests
 still running; doc tests and examples are not built per mutant (the gate builds them once). A mutant that only a
-doc test kills is therefore missed; cover that behaviour with a unit test. Each test runs in its own process.
+doc test kills is therefore missed; cover that behaviour with a unit test. For those crates, each test runs in its
+own process.
 For the fast pure suites (`koma-core`, `koma-sources`, `koma-subs` and `xtask`) it runs `cargo test` instead, through
 `.cargo/mutants-cargo.toml` ([ADR-0053](../adr/0053-cargo-test-for-fast-mutation-suites.md)): their many small tests
 run in one process per test binary, avoiding nextest's per-test process startup that dominates macOS mutation time.

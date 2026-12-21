@@ -1828,6 +1828,8 @@ mod tests {
     fn attribute_limit_scan_rejects_massive_attribute_counts_quickly() {
         let tag = element_with_attributes("e", 65_535);
         let input = format!("<tt>{tag}</tt>");
+        // Call the linear pre-scan directly: `parse` would hand this input to roxmltree when the
+        // pre-scan is disabled, whose pairwise duplicate check takes ~18 s (ADR-0053).
         let start = Instant::now();
         assert_eq!(check_attribute_count(&input), Err(ParseError::InvalidXml));
         let elapsed = start.elapsed();
