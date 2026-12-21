@@ -3,6 +3,10 @@
 #![deny(missing_docs)]
 
 mod error;
+// FFI to libass is confined to this module (ADR-0019, ADR-0052).
+#[allow(unsafe_code)]
+mod ffi;
+mod live;
 mod markup;
 
 pub mod ass_writer;
@@ -17,3 +21,7 @@ pub mod ttml;
 pub mod webvtt;
 
 pub use error::ParseError;
+pub use ffi::{
+    AssMatrix, Change, FfiError, Frame, Image, ImageKind, Images, MAX_SCRIPT_BYTES, Margins,
+    RendererConfig, Session,
+};

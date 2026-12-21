@@ -1,6 +1,6 @@
 #!/bin/sh
 # Regenerates the synthetic test clips of koma-ffmpeg in this folder.
-# Needs an ffmpeg with libx264, libx265, libaom-av1, libopus, aac, ac3, flac, srt and png.
+# Needs an ffmpeg with libx264, libx265, libaom-av1, libopus, aac, ac3, flac, srt, ass and png.
 # The system ffmpeg is used only as a tool: it is never linked or shipped.
 # Usage: sh generate.sh   (run from anywhere; files are written next to this script)
 set -eu
@@ -158,9 +158,82 @@ rep 16 "$tmp/ch1.unit" > "$tmp/ch1.block"                 # 4096 bytes
   cat "$tmp/ch0.block" "$tmp/ch1.block" "$tmp/ch0.block" "$tmp/ch1.block"
 } > square.dsf
 
+# --- subtitle sidecars and subs-ass-font.mkv -----------------------------
+cat > subs-srt.srt <<'EOF'
+1
+00:00:00,200 --> 00:00:00,800
+Hello, Koma.
+
+2
+00:00:01,000 --> 00:00:01,800
+Second line.
+EOF
+cat > subs-webvtt.vtt <<'EOF'
+WEBVTT
+
+00:00:00.200 --> 00:00:00.800
+Hello, Koma.
+
+00:00:01.000 --> 00:00:01.800
+Second line.
+EOF
+cat > subs-ass.ass <<'EOF'
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 240
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Instrument Sans,24,&H00FFFFFF,&H00FFFFFF,&H26000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,16,16,18,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.20,0:00:00.80,Default,,0,0,0,,Hello, Koma.
+Dialogue: 0,0:00:01.00,0:00:01.80,Default,,0,0,0,,Second line.
+EOF
+cat > subs-ttml.ttml <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en">
+  <body>
+    <div>
+      <p begin="0.2s" end="0.8s">Hello, Koma.</p>
+      <p begin="1.0s" end="1.8s">Second line.</p>
+    </div>
+  </body>
+</tt>
+EOF
+cat > subs-microdvd.sub <<'EOF'
+{5}{20}Hello, Koma.
+{25}{45}Second line.
+EOF
+python3 - <<'PY'
+from pathlib import Path
+cp1251 = "1\n00:00:00,200 --> 00:00:00,800\nПривет\n\n2\n00:00:01,000 --> 00:00:01,800\nSecond line.\n"
+shift_jis = "1\n00:00:00,200 --> 00:00:00,800\nこんにちは\n\n2\n00:00:01,000 --> 00:00:01,800\nSecond line.\n"
+utf16le = "1\n00:00:00,200 --> 00:00:00,800\nHello, Koma.\n\n2\n00:00:01,000 --> 00:00:01,800\nSecond line.\n"
+Path("subs-cp1251.srt").write_bytes(cp1251.encode("cp1251"))
+Path("subs-shift_jis.srt").write_bytes(shift_jis.encode("shift_jis"))
+Path("subs-utf16le.srt").write_bytes(b"\xff\xfe" + utf16le.encode("utf-16-le"))
+PY
+ff $V -i subs-ass.ass \
+  -map 0:v -map 1:s \
+  -c:v libx264 -preset veryfast -crf 30 -g 25 -keyint_min 25 -sc_threshold 0 -pix_fmt yuv420p \
+  -vf setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv \
+  -c:s ass \
+  -metadata:s:s:0 language=eng -metadata:s:s:0 title=Typeset \
+  -attach ../../../../assets/fonts/InstrumentSans-Medium.ttf \
+  -metadata:s:t:0 mimetype=application/x-truetype-font \
+  -metadata:s:t:0 filename=InstrumentSans-Medium.ttf \
+  -fflags +bitexact -bitexact \
+  subs-ass-font.mkv
+
 # --- generated.txt -------------------------------------------------------
 {
   ffmpeg -version | head -n 1
   ffmpeg -hide_banner -encoders 2>/dev/null |
-    awk '$2=="libx264"||$2=="libx265"||$2=="libaom-av1"||$2=="libopus"||$2=="aac"||$2=="ac3"||$2=="flac"||$2=="srt"||$2=="png"{print $2}' | sort
+    awk '$2=="libx264"||$2=="libx265"||$2=="libaom-av1"||$2=="libopus"||$2=="aac"||$2=="ac3"||$2=="flac"||$2=="srt"||$2=="ass"||$2=="png"{print $2}' | sort
 } > generated.txt

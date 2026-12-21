@@ -1,6 +1,7 @@
 ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers
 aac
 ac3
+ass
 flac
 libaom-av1
 libopus

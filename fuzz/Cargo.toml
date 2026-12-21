@@ -67,3 +67,17 @@ path = "fuzz_targets/microdvd.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "libass_script"
+path = "fuzz_targets/libass_script.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "libass_chunk"
+path = "fuzz_targets/libass_chunk.rs"
+test = false
+doc = false
+bench = false
