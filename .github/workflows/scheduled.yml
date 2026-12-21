@@ -141,6 +141,7 @@ jobs:
           cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=600
       - name: Seed the subtitle corpora
         id: seed_subs
+        if: ${{ !cancelled() }}
         run: |
           for target in subtitle_text srt webvtt ttml microdvd; do
             mkdir -p "fuzz/corpus/$target"
