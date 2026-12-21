@@ -368,7 +368,8 @@ the public part of the spec, codec mappings compared with FFmpeg's `spdif` muxer
   attachments are loaded. Player subtitles are composited by `koma-render` into the video picture; the Settings
   preview draws the chosen style with Slint `Text` and an outside stroke.
   libass pulls in FriBidi (LGPL-2.1 → dynamic linking), FreeType (choose the FreeType License; credit
-  required), HarfBuzz and, on Linux, fontconfig **[Verify]** licences at integration.
+  required), HarfBuzz and, on Linux, fontconfig (licences verified 2026-12-20 from the pinned tarballs;
+  see [THIRD_PARTY_NOTICES](../../../THIRD_PARTY_NOTICES.md), V-29 closed).
 - Sidecar matching (patterns seen in the owner's files, see [sample media](../../testing/sample-media.md)):
   `<video>.srt`, `<video>.<lang>.srt`, `Subs/<Language>.<lang>.srt`, `Subs/<Language>.srt`,
   `Subs/Forced.<lang>.srt`, `Subs/SDH.<lang>.HI.srt`, `Subs/<lang>.srt` → language, forced and SDH/HI flags.

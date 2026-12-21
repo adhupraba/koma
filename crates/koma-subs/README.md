@@ -1,9 +1,11 @@
 # koma-subs
 
-Subtitle formats for Koma: decode subtitle files to UTF-8, parse SubRip, WebVTT, TTML and MicroDVD into
-cues, match sidecar files next to a film, and write cues as an ASS script. This crate is the pure-Rust
-side of phase 1 step 6a; rendering through libass and the subtitle canvas arrive in step 6b. The input
-limits follow [ADR-0026](../../docs/adr/0026-security-model.md).
+Subtitle formats and libass rendering for Koma: decode subtitle files to UTF-8, parse SubRip, WebVTT,
+TTML and MicroDVD into cues, match sidecar files next to a film, write cues as an ASS script, render
+text subtitles through libass 0.17.5 with bundled static Instrument Sans faces, and composite rendered
+bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
+[ADR-0026](../../docs/adr/0026-security-model.md) and the rendering architecture follows
+[ADR-0052](../../docs/adr/0052-subtitles-rendered-through-libass.md).
 
 ## Public API
 - `ParseError`: the crate-root parse error shared by the format parsers (`TooLarge`, `Malformed`,
@@ -22,11 +24,8 @@ limits follow [ADR-0026](../../docs/adr/0026-security-model.md).
   rate or its error. TTML also exposes its limits `MAX_NODES` (100,000), `MAX_DEPTH` (64, root element
   depth 1) and `MAX_ATTRIBUTES` (256 per element).
 - `ass_writer::write(cues, style) -> String` writes one `Default` style and one `Dialogue` event per
-  cue, with libass escaping, inline override tags and placement.
-  **[Verify] V-95:** `ass_writer` escaping (`\{`, `\}`, `\` followed by U+2060, `\h`), placement tags and
-  the Default style render in libass 0.17.5 as the tests assume; U+2060 renders invisibly with the bundled
-  Instrument Sans (no tofu) and placement tags land as computed; basis checked 2026-12-20 against libass
-  0.17.5 `ass_parse.c`/`ass_render.c` and FFmpeg 9.1 `libavcodec/ass.c`.
+  cue, with libass escaping, inline override tags and placement (verified against libass 0.17.5 in
+  step 6b Task 5; V-95 closed 2026-12-22).
 - `sidecar`: `match_sidecars(film_name, folder_names, subs_folder, is_microdvd)` matches subtitle files in
   the film folder and its `Subs` folder and returns `SidecarTrack` values (relative name, BCP 47 primary
   language subtag or `None`, `forced`, `hearing_impaired`, `SubtitleFormat`). `SubtitleFormat::from_extension`,
@@ -34,14 +33,57 @@ limits follow [ADR-0026](../../docs/adr/0026-security-model.md).
   work and performs no IO.
 - `style`: the subtitle style constants derived from the design tokens: `PLAY_RES_X` (1920), `PLAY_RES_Y`
   (1080), `REFERENCE_HEIGHT` (1080), `FONT_NAME` (`Instrument Sans`), `SIZE_SMALL`/`SIZE_MEDIUM`/`SIZE_LARGE`
-  (24/32/42), `OUTLINE_WIDTH` (5), `MARGIN_HORIZONTAL` (48), `MARGIN_VERTICAL` (80), `WHITE`, `YELLOW`,
-  `OUTLINE_COLOUR`, `OUTLINE_ALPHA`, `BOX_COLOUR` and `BOX_ALPHA`.
+  (24/32/42 em), `OUTLINE_WIDTH` (5), `MARGIN_HORIZONTAL` (48), `MARGIN_VERTICAL` (80), `WHITE`, `YELLOW`,
+  `OUTLINE_COLOUR`, `OUTLINE_ALPHA`, `BOX_COLOUR`, `BOX_ALPHA`, the bundled face metrics
+  `UNITS_PER_EM` (1,000), `WIN_ASCENT` (986), `WIN_DESCENT` (350), and `fontsize_for_em(em: f32) -> f32`
+  (ratio 1.336, mapping 24/32/42 em to 32/43/56 ASS `Fontsize` points; V-101 closed 2026-12-22).
   **[Verify] V-97:** The subtitle style tokens (`subtitle-white` #FFFFFF, `subtitle-yellow` #FFE27A,
   `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42 em at the 1080-line
   reference) read well over real video; resolved by the owner's visual check in phase 1 step 6d/11.
+- `fonts`: `DEFAULT_FAMILY` (`Instrument Sans`), `BundledFont`, `BUNDLED_FONTS` (four static faces:
+  Medium, MediumItalic, Bold, BoldItalic from `assets/fonts/`), and allocation-free
+  `is_font_attachment(name, mime)` (ten MIME types confirmed 2026-12-21, plus `.ttf/.ttc/.otf/.otc`).
+- libass bridge (re-exported at the crate root; `Library`, `Renderer` and `Track` stay private to `ffi`):
+  `Session::{new, add_font, load_script, codec_private, chunk, flush_events, configure, render}`,
+  `Frame` (`change`, `matrix`, `images`), `Image` (private fields with `x`, `y`, `width`, `height`,
+  `colour`, `opacity`, `kind`, `row`), `Images`, `ImageKind`, `AssMatrix`, `Change`, `RendererConfig`,
+  `Margins`, `FfiError` and `MAX_SCRIPT_BYTES` (16 MiB). `Session::render` returns `Frame<'_>`.
+- `canvas`: `MAX_CANVAS_SIDE` (16,384), `Rect`, and `SubtitleCanvas::{new, width, height, pixels, dirty,
+  clear, compose}`.
+- Colour adjustment (module `colour` is private; `mangle_colour` is `pub(crate)`): `VideoMatrix`
+  (`Bt601`, `Bt709`, `Bt2020`), `VideoColour { matrix, full_range }` and
+  `video_colour(ColourMatrix, ColourRange) -> Option<VideoColour>`.
 
 ## Invariants
-- No `unsafe` and no `unwrap`/`expect`/`panic!` in non-test code; every library item is documented.
+- `#![deny(unsafe_code)]` crate-wide with one `#[allow(unsafe_code)] mod ffi;`; every `unsafe` block and
+  `unsafe impl` carries a `// SAFETY:` comment. No `unwrap`/`expect`/`panic!` in non-test code; every
+  library item is documented. `crates/koma-subs/build.rs` is logic-free link wiring excluded from
+  coverage (`docs/testing/coverage-exclusions.md`).
+- libass has no internal locking: `Library`, `Renderer` and `Track` stay private inside `Session` (drop
+  order `renderer`, `track`, `library`). `Session` is `Send` (moved once to the subtitle thread) and not
+  `Sync`; no libass call may run on the UI thread. Parallel tests each construct and drop their own
+  `Session`.
+- `MAX_SCRIPT_BYTES` (16 MiB) bounds scripts, `codec_private` headers and event chunks before libass;
+  font attachments are bounded by `c_int::MAX`.
+- ASS `[Fonts]` sections are not extracted (`ass_set_extract_fonts(lib, 0)`, **[Call]** in ADR-0052):
+  extracted fonts accumulate on `ASS_Library` across `load_script` calls with no removal API. Matroska
+  font attachments are registered explicitly via `Session::add_font`.
+- Static Instrument Sans instances ship because libass 0.17 picks no variable-font instance. Font sizes
+  convert from em using OS/2 `usWinAscent + usWinDescent` (GDI metrics, ratio 1.336).
+- `Image` fields are private and backed by one checked slice of `stride * (height - 1) + width` bytes,
+  so safe code never reads stride padding or past an unpadded last row. `ASS_Image.color` (`0xRRGGBBTT`)
+  decodes to straight `[R, G, B]` and opacity `255 - TT`.
+- `SubtitleCanvas` allocates once in `new` (side limit 16,384 px) and reuses its buffer with zero
+  allocation in `clear` and `compose`. It stores premultiplied RGBA8 in encoded sRGB with gamma-space
+  blending; `dirty()` is the current non-zero content box while `compose`/`clear` return old ∪ new.
+- ASS `YCbCrMatrix` adjustment composes RGB → header YCbCr → video RGB affine maps in `f64` and rounds
+  once (no 8-bit intermediate quantisation; differs from an 8-bit intermediate conversion by up to 2 codes
+  in extreme cases). `VideoMatrix` covers only `Bt601`/`Bt709`/`Bt2020`; step 6c maps
+  `koma_render::colour::Resolved` (`Matrix::{Bt601, Bt709, Bt2020}`, `full_range`). `Unspecified`,
+  `Identity`, `ICtCp` and `Other` return `None` from `video_colour` so the caller resolves them first.
+  `ColourRange::Unspecified` means limited.
+- No GPL dependencies; FriBidi is dynamically linked. The Flatpak libass entry is a build module only
+  (phase 1 installers still bundle no native libraries; V-44).
 - `text::decode` refuses inputs over `MAX_TEXT_BYTES` (16 MiB) before decoding, so no decoder allocation
   happens for an oversized file.
 - TTML refuses DTDs and entity expansion, documents over `MAX_NODES` nodes, elements deeper than `MAX_DEPTH`
@@ -71,9 +113,31 @@ limits follow [ADR-0026](../../docs/adr/0026-security-model.md).
   after eight definitions.
 
 ## How to test
-`cargo test -p koma-subs`.
+Build the pinned FFmpeg/libass stack once, export its environment, and run the tests:
 
-The fuzz targets (`subtitle_text`, `srt`, `webvtt`, `ttml` and `microdvd`) live in the separate, gated-out
-[`fuzz/` workspace](../../fuzz/README.md). Every build and run needs `cargo xtask ffmpeg build` and
-`eval "$(cargo xtask ffmpeg env)"`; the targets are seeded from the synthetic fixtures under
-`crates/koma-subs/tests/fixtures/formats/` (listed in [sample media](../../docs/testing/sample-media.md)).
+```sh
+cargo xtask ffmpeg build
+eval "$(cargo xtask ffmpeg env)"
+cargo test -p koma-subs
+```
+
+Synthetic test font `crates/koma-subs/tests/fonts/KomaTest.ttf` (family `Koma Test`, `.notdef` + solid
+`A`, MIT) is generated deterministically by `make_koma_test.py` (see its `README.md`).
+
+Manual fontconfig cold-start measurement (`tests/first_render.rs`, V-103 closed 2026-12-22):
+
+```sh
+eval "$(cargo xtask ffmpeg env)"
+FONTCONFIG_FILE=/tmp/opencode/koma-fontconfig/fonts.conf \
+  cargo test -p koma-subs --test first_render -- --ignored --nocapture
+```
+
+Measured 2026-12-22 on AMD Ryzen 7 7840HS w/ Radeon 780M Graphics (Ubuntu 26.04.1 LTS, Linux
+7.0.0-48-generic) with a minimal config listing `/usr/share/fonts`, `/usr/local/share/fonts` and an empty
+`<cachedir>/tmp/opencode/koma-fontconfig/cache</cachedir>`: cold first render **696.29 ms**, warm
+**7.37 ms** (1 image). This confirms `Session::new` must stay off the UI thread.
+
+The seven subtitle fuzz targets (`subtitle_text`, `srt`, `webvtt`, `ttml`, `microdvd`, `libass_script`
+and `libass_chunk`) live in the separate, gated-out [`fuzz/` workspace](../../fuzz/README.md). Every
+build and run needs `cargo xtask ffmpeg build` and `eval "$(cargo xtask ffmpeg env)"`; bitmap subtitle
+blending with bilinear scaling lands in step 6c.

@@ -32,6 +32,9 @@
 | MicroDVD | A frame-based text subtitle format with an `{1}{1}fps` frame-rate line, `{start}{end}` frame timings and vertical-bar line breaks; parsed by `koma-subs::microdvd` |
 | TTML | Timed Text Markup Language, an XML subtitle format (including IMSC- and DFXP-shaped documents); parsed by `koma-subs::ttml` without DTDs and with bounded nodes, depth and attributes |
 | VerticalAnchor | Which part of a subtitle cue's box sits at its placement line (`Top`, `Center` or `Bottom`); `koma-subs::cue::VerticalAnchor` |
+| libass Session | Single public owning handle in `koma-subs` that wraps private `Library`, `Renderer` and `Track` libass handles in safe drop order (`Send`, not `Sync`) ([ADR-0052](adr/0052-subtitles-rendered-through-libass.md)) |
+| Subtitle canvas | Reusable premultiplied RGBA8 buffer in encoded sRGB (`koma-subs::SubtitleCanvas`) where rendered subtitle bitmaps composite with gamma-space blending |
+| ASS `YCbCrMatrix` mangling | Adjusting subtitle RGB colours through the script's header YCbCr matrix and range into the video's YCbCr matrix and range (`koma-subs::colour`, composed in `f64`) |
 | Row (shelf) | Horizontal list on Home and detail pages (Continue watching, Recently added…) |
 | Marquee | Koma's visual design: a cinema house at showtime ([ADR-0024](adr/0024-marquee-visual-design.md)) |
 | House colour | Koma's own page colour, plum-black `house` |

@@ -30,7 +30,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
 | koma-render | shared GPU setup (`koma_render::open_device`, used by `koma-viewer` and `koma-app` per [ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)), wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
 | koma-audio | output, DSP, passthrough; since step 4a: channel layouts, mixing, resampling, speed at unchanged pitch, limiter, audio clock, sound device on Linux ([README](../../crates/koma-audio/README.md)) | **yes** (passthrough module) |
-| koma-subs | subtitle text decoding, SRT/WebVTT/TTML/MicroDVD parsers, sidecar matching and ASS writing since step 6a; the libass bridge and subtitle canvas follow in step 6b ([README](../../crates/koma-subs/README.md)) | no in 6a; **yes** with the libass module in 6b |
+| koma-subs | subtitle text decoding, SRT/WebVTT/TTML/MicroDVD parsers, sidecar matching and ASS writing (step 6a); libass 0.17.5 bridge behind private FFI owners and one sendable `Session`, bundled static Instrument Sans, `YCbCrMatrix` adjustment and reusable `SubtitleCanvas` (step 6b) ([README](../../crates/koma-subs/README.md)) | **yes** (`ffi` module) |
 | koma-platform | OS integrations: credentials, media keys, window chrome, reduced-motion preference (video-layer surfaces if phase 2 adopts them) | **yes** |
 | xtask | dev automation and gates | no |
 Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).
@@ -38,8 +38,10 @@ Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).
 ## FFmpeg build
 Koma links its own FFmpeg, not the system's ([ADR-0038](../adr/0038-ffmpeg-build-adds-libswresample.md), which supersedes [ADR-0032](../adr/0032-ffmpeg-build-and-shipping.md)).
 `cargo xtask ffmpeg build` builds FFmpeg 9.1 (LGPL only: never `--enable-gpl`, `--enable-version3` or
-`--enable-nonfree`) and dav1d as shared libraries, plus zlib on Windows, from sources pinned by version and SHA-256 in
-`xtask/ffmpeg.toml`. Downloads, sources and build trees live in the git-ignored `.ffmpeg/` folder and the result in
+`--enable-nonfree`), dav1d, the pinned libass 0.17.5 stack (three carried upstream patches; Linux builds only
+libass against system fontconfig/FreeType/HarfBuzz/FriBidi, while Windows and macOS build all four as shared
+libraries with FriBidi dynamic, [ADR-0052](../adr/0052-subtitles-rendered-through-libass.md)), and zlib on
+Windows, from sources pinned by version and SHA-256 in `xtask/ffmpeg.toml` (one prefix, stamp and CI cache). Downloads, sources and build trees live in the git-ignored `.ffmpeg/` folder and the result in
 `.ffmpeg/install`, which holds a stamp (the hash of the pin file) that the gates compare. `cargo xtask ffmpeg env`
 and `.cargo/config.toml` point cargo at the build through `FFMPEG_DIR`, and `koma-ffmpeg`'s build script puts it before the system's libraries. CI caches `.ffmpeg/install` by operating
 system, architecture and pin file hash ([xtask README](../../xtask/README.md)). The `koma-ffmpeg` crate links it;
