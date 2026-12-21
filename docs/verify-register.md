@@ -106,6 +106,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-59 | API access for the phase 4 cloud services | design §5 | phase 4 | Claude | Open |
 | V-60 | Feasibility and terms of AirPlay and Google Cast sending from desktop | design §5 | phase 4 | Claude | Open |
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
+| | **Subtitles** | | | | |
+| V-98 | HarfBuzz minimal options on MSVC and macOS (`-Dsubset/-Draster/-Dvector/-Dgpu` etc. plus `-Dgpu_demo=disabled` and `-Dauto_features=disabled`) build on both | [ffmpeg.toml](../xtask/ffmpeg.toml), [recipe.rs](../xtask/src/ffmpeg/recipe.rs) | 6b-1a CI jobs; close with run/date | Claude | Open |
+| V-99 | macOS install names and `LC_RPATH` (`@loader_path`) for Meson-built FreeType/HarfBuzz/FriBidi and autotools libass (`otool -D`/`otool -L` show `@rpath/...`, `otool -l` shows `@loader_path`) | [recipe.rs](../xtask/src/ffmpeg/recipe.rs) | 6b-1a macOS CI job; close with observed names | Claude | Open |
+| V-100 | GPG fingerprints of the pinned tarballs on the projects' own pages (keys checked from keyservers only; HarfBuzz/FriBidi publish no signature) | [ffmpeg.toml](../xtask/ffmpeg.toml), [pins.rs](../xtask/src/ffmpeg/pins.rs) | check each project's own key page | Claude | Open |
+| V-104 | Flatpak 26.08 development files/nasm for the libass build module (fallback: pinned `nasm` module before `libass`) | [Flatpak manifest](../packaging/flatpak/io.github.adhupraba.koma.yml) | Flatpak job; close with result | Claude | Open |
+| V-105 | Windows Meson libass build: `--wrap-mode=nofallback`, `-Dauto_features=disabled`, native `--pkg-config-path`, native UCRT64 `pkgconf.exe` (`C:\msys64\ucrt64\bin\pkgconf.exe`) selected by `PKG_CONFIG` works on Windows `.pc` paths, and libass options build under MSVC | [build.rs](../xtask/src/ffmpeg/build.rs), [recipe.rs](../xtask/src/ffmpeg/recipe.rs) | first green Windows 6b-1a CI run; close with run/date (fallback: pinned PyPI `pkgconf` wheel if UCRT64 fails) | Claude | Open |
+| V-107 | the macOS system `/usr/bin/patch` (Xcode command line tools) and Windows MSYS2 `patch` accept `--forward --batch --fuzz=0` | [recipe.rs](../xtask/src/ffmpeg/recipe.rs) | 6b-1a CI runs; close with result | Claude | Open |
 
 ## Closed on 2026-12-20
 Closed by the glow cost follow-up, pull request #71 (the V-88 spike lived in the git-ignored `spikes/` folder, not committed per ADR-0022, and is recorded in ADR-0051).

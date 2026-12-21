@@ -5,9 +5,13 @@
 # signing key (FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8), the VideoLAN release signing key
 # (65F7 C6B4 206B D057 A7EB 7378 7180 713B E58D 1ADC) and zlib's maintainer key
 # (5ED4 6A67 21D3 6558 7791 E2AA 783F CD8E 58BC AFBA). The build itself checks only the hash.
+# Checked on 2026-12-20 for the libass stack: libass 0.17.5 GitHub asset digest plus the detached `.asc`
+# signature by Oneric; FreeType 2.15.0 SourceForge digest plus the detached `.sig` by Werner Lemberg;
+# HarfBuzz 15.2.0 and FriBidi 1.0.18 GitHub asset digests only (no detached signature; their GPG fingerprint
+# cross-check is [Verify] V-100). The build itself checks only the hashes.
 # LGPL only: never add the GPL, version 3 or nonfree switches.
 
-revision = 3
+revision = 4
 
 [ffmpeg]
 url = "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
@@ -47,3 +51,67 @@ linux = [
 ]
 macos = ["--enable-pthreads", "--install-name-dir=@rpath", "--extra-ldsoflags=-Wl,-rpath,@loader_path"]
 windows = ["--toolchain=msvc", "--enable-w32threads"]
+
+# Windows and macOS only: FreeType 2.15.0 under the FreeType Licence (FTL); SHA-256 checked 2026-12-20 against
+# the SourceForge digest and detached `.sig` by Werner Lemberg. libass loads glyphs without colour bitmaps, so
+# PNG, brotli, bzip2 and zlib are disabled, as is FreeType's own optional HarfBuzz helper.
+[freetype]
+url = "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz"
+sha256 = "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"
+options = [
+  "-Dharfbuzz=disabled", "-Dpng=disabled", "-Dbrotli=disabled", "-Dbzip2=disabled",
+  "-Dzlib=disabled", "-Dtests=disabled", "-Dhvf=disabled", "-Dauto_features=disabled",
+]
+
+# Windows and macOS only: HarfBuzz 15.2.0 under the "Old MIT" licence (plus MIT for its ms-use tables);
+# SHA-256 checked 2026-12-20 against the GitHub release asset digest only (no detached signature; V-100).
+# [Verify] V-98: these minimal options (subset, raster, vector and gpu disabled, gpu_demo disabled and
+# auto_features disabled) build on MSVC and macOS.
+[harfbuzz]
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
+options = [
+  "-Dglib=disabled", "-Dgobject=disabled", "-Dcairo=disabled", "-Dchafa=disabled", "-Dicu=disabled",
+  "-Dfreetype=disabled", "-Dpng=disabled", "-Dzlib=disabled", "-Dgraphite2=disabled",
+  "-Dtests=disabled", "-Ddocs=disabled", "-Dintrospection=disabled", "-Dutilities=disabled",
+  "-Dbenchmark=disabled", "-Dsubset=disabled", "-Draster=disabled", "-Dvector=disabled",
+  "-Dgpu=disabled", "-Dgpu_demo=disabled", "-Dauto_features=disabled",
+]
+
+# Windows and macOS only: FriBidi 1.0.18 under LGPL-2.1-or-later, dynamically linked only; SHA-256 checked
+# 2026-12-20 against the GitHub release asset digest only (no detached signature; V-100).
+[fribidi]
+url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
+options = ["-Ddocs=false", "-Dbin=false", "-Dtests=false", "-Dauto_features=disabled"]
+
+# All three OSes: libass 0.17.5 under the ISC licence; SHA-256 checked 2026-12-20 against the GitHub release
+# asset digest and the detached `.asc` signature by Oneric. Windows uses Meson + MSVC; Linux and macOS use
+# the autotools build against the system libraries (Linux) or the pinned shared stack (macOS). The three
+# upstream commits carried as patches until 0.17.6 are listed in order below; each sha256 is the SHA-256 of
+# xtask/patches/libass/<commit>.patch. Each file is the upstream commit as `git format-patch` output with only the
+# author's e-mail address removed from the `From:` header (AGENTS.md section 1, privacy); the diff is unchanged and
+# applies to the 0.17.5 tarball with `patch -p1 --forward --batch --fuzz=0` (checked 2026-12-20).
+[libass]
+url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
+sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
+options = [
+  "-Dauto_features=disabled", "-Dtest=disabled", "-Dcompare=disabled", "-Dprofile=disabled",
+  "-Dfuzz=disabled", "-Dcheckasm=disabled", "-Dfontconfig=disabled", "-Ddirectwrite=enabled",
+  "-Dlibunibreak=disabled", "-Dasm=enabled",
+]
+configure_linux = [
+  "--enable-shared", "--disable-static", "--enable-fontconfig", "--disable-coretext",
+  "--disable-directwrite", "--disable-libunibreak", "--disable-test", "--disable-compare",
+  "--disable-profile", "--disable-fuzz", "--enable-asm",
+]
+configure_macos = [
+  "--enable-shared", "--disable-static", "--enable-coretext", "--disable-fontconfig",
+  "--disable-directwrite", "--disable-libunibreak", "--disable-test", "--disable-compare",
+  "--disable-profile", "--disable-fuzz", "--enable-asm",
+]
+patches = [
+  { commit = "89cc0f4e450d64f74281a17d7f11ed05229665e8", sha256 = "2a75db62e030d24dd18ae3c1a8d455c131ed00e45942d6eb876ec84466bd3f2f" },
+  { commit = "be773a5a24dcc678fe6c5c89abb8f0468da5cf22", sha256 = "3f80dfaacf650989d2226545663391992c0cfa66c585e4b2dd4a6def23398d76" },
+  { commit = "587bec52029c73d8f9a5fd8ce1663939d7991639", sha256 = "d7c745ae17eb54aa6ed3a65c087c075665bc17aa24e86fdfea81ba6d3dd1f873" },
+]

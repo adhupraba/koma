@@ -14,7 +14,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 | `check-docs` | In every Markdown file git lists: relative targets of inline links, images and reference definitions name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
 | `check-identity` | The identity in `crates/koma-app/Cargo.toml` (`[package.metadata.packager]`) equals its copies: the Flatpak manifest `id`, desktop file `Name` and `Icon`, metainfo `<id>`, `<name>` and developer `<name>`, `[package.metadata.winresource]` `CompanyName` and `ProductName`, and `authors` (= the publisher); the Flatpak files must exist, named after the identifier ([packaging/flatpak](../packaging/flatpak/README.md)). Validators (`desktop-file-validate`, `appstreamcli`) run in CI, not here |
 | `check-exclusions` | Every row of [coverage-exclusions.md](../docs/testing/coverage-exclusions.md) has a path in backticks, a reason and a date, appears once, and matches a file |
-| `ffmpeg build` | Builds FFmpeg 9.1 (LGPL; libavutil, libavcodec, libavformat and libswresample, with dav1d, Vulkan 1.4 headers + VA-API/libdrm on Linux, and zlib on Windows) from the sources pinned in `xtask/ffmpeg.toml` into `.ffmpeg/install`: checks the tools, downloads and hash-checks the archives, builds, checks `config.h` (including `CONFIG_SWRESAMPLE` and Linux Vulkan/VA-API/libdrm defines), `config_components.h` (`CONFIG_OPUS_DECODER` and Linux Vulkan/VA-API hwaccels) and the library's run path, then writes a stamp; does nothing when the stamp matches the pin file; refuses a workspace path that contains whitespace; on macOS gives libdav1d an `@rpath` install name; after a real build runs `cargo clean -p ffmpeg-sys-next`. `ffmpeg env` prints shell lines (`export` or PowerShell) that set `FFMPEG_DIR` and the run-time library path. `ci`, `mutants` and `mutants-full` refuse (`[FAILED] ffmpeg: ...`) unless the stamp matches the pin file, and give every child process that environment |
+| `ffmpeg build` | Builds FFmpeg 9.1 (LGPL; libavutil, libavcodec, libavformat and libswresample, with dav1d, Vulkan 1.4 headers + VA-API/libdrm on Linux, and zlib on Windows) and the pinned libass stack (libass 0.17.5 with three carried upstream patches, FreeType 2.15.0, HarfBuzz 15.2.0 and FriBidi 1.0.18 on Windows/macOS) from the sources pinned in `xtask/ffmpeg.toml` into `.ffmpeg/install`: verifies each patch file's SHA-256 before checking tools, downloading, removing or building anything, checks the tools, downloads and hash-checks the archives, applies the patches with `patch -p1 --forward --batch --fuzz=0`, builds (Linux builds only libass against the system libraries; Windows builds the stack with Meson/MSVC and DirectWrite; macOS builds FreeType/HarfBuzz/FriBidi with Meson and libass with autotools/Core Text), checks `config.h` (including `CONFIG_SWRESAMPLE`, Linux Vulkan/VA-API/libdrm defines, and libass's OS font provider and `CONFIG_ASM`), `config_components.h` (`CONFIG_OPUS_DECODER` and Linux Vulkan/VA-API hwaccels), libass's link (shared FriBidi and no install-prefix dependencies), the Windows DLLs (`ass-*.dll` and `fribidi-*.dll`) and the libraries' run paths, then writes a stamp; does nothing when the stamp matches the pin file; refuses a workspace path that contains whitespace; on macOS gives the stack libraries and libdav1d `@rpath` install names before the next library links them; after a real build runs `cargo clean -p ffmpeg-sys-next`. `ffmpeg env` prints shell lines (`export` or PowerShell) that set `FFMPEG_DIR` and the run-time library path. `ci`, `mutants` and `mutants-full` refuse (`[FAILED] ffmpeg: ...`) unless the stamp matches the pin file, and give every child process that environment |
 | `package` | Builds and checks the installable packages for this OS |
 | `release-check --tag <tag>` | The tag is `v` plus the workspace version (the error names both) and `HEAD` is an ancestor of `origin/main` (needs a full clone; the release workflow checks out with `fetch-depth: 0`) |
 | `sign-windows <path>` | Signs a file with a PFX certificate and verifies it (called by `cargo-packager` through `signCommand`). Uses `KOMA_SIGNTOOL`, `KOMA_WINDOWS_PFX`, `KOMA_WINDOWS_PFX_PASSWORD`, `KOMA_WINDOWS_TIMESTAMP_URL`; none set (or empty) skips with success, some set fails naming the missing ones. Errors never show the signtool command line, which holds the password. Publicly trusted CA code-signing keys have been hardware-bound since 2023-06-01 (CA/Browser Forum Code Signing Baseline Requirements §6.2.7.4.2, effective 2023-06-01, checked 2026-12-06) and cannot be exported as a PFX; provider-specific branches come later ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)) |
@@ -26,7 +26,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
 - `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
   `cargo-packager` would download, placed in its cache from SHA-256-pinned downloads ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)).
-- `ffmpeg::{build, env, pins, recipe}` — the FFmpeg build: pin file parsing and stamp, the pure recipe (commands, checks, tool lists), the ordered runner `build`, and `env::{environment, render, ready}` (the environment for FFmpeg and the stamp check the gates use).
+- `ffmpeg::{build, env, pins, recipe}` — the FFmpeg and libass stack build: pin file parsing and stamp, the pure recipe (commands, checks, tool lists), the ordered runner `build`, and `env::{environment, render, ready}` (the environment for FFmpeg and the stamp check the gates use).
 - `System::absolute` (a path below the workspace root, with the root's separator), `System::set_child_env` (variables every later child process gets) and `System::parallelism` (the job count for `make` and `ninja`).
 - `system::{normalize, absolute_path}` — lexical path normalisation and root-relative paths with the root's separator.
 - `package::{run, run_with, OUT_DIR, ENTITLEMENTS}` — builds the packages for the host OS and checks them against the identity and version.
@@ -43,10 +43,27 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - The gates refuse a stale FFmpeg build: `ci`, `mutants` and `mutants-full` fail with `[FAILED] ffmpeg: ...` unless
   `.ffmpeg/install/koma-ffmpeg.stamp` holds the SHA-256 of the current `xtask/ffmpeg.toml`, and every child process
   they start gets `FFMPEG_DIR` and the run-time library path from `ffmpeg::env::environment`. The build writes the
-  stamp last, after the `config.h`, `config_components.h` (`CONFIG_OPUS_DECODER`) and run-path checks pass. `.cargo/config.toml` also sets `FFMPEG_DIR` for plain cargo runs.
+  stamp last, after the `config.h`, `config_components.h` (`CONFIG_OPUS_DECODER`), libass `config.h`, link, run-path
+  and Windows DLL checks pass. `.cargo/config.toml` also sets `FFMPEG_DIR` for plain cargo runs.
+- The libass stack shares the FFmpeg pins file, install prefix, stamp and CI cache key. Its three patch files are
+  checked against the SHA-256s in `xtask/ffmpeg.toml` before any download, removal or build; each applies with
+  `patch -p1 --forward --batch --fuzz=0` from its absolute path inside the libass source directory (macOS uses the
+  Xcode command line tools' system `/usr/bin/patch`; Windows uses MSYS2 `patch`). On Windows and macOS every libass-stack
+  Meson setup (FreeType, HarfBuzz, FriBidi, and libass on Windows) passes `--wrap-mode=nofallback` and the install
+  prefix's `--pkg-config-path` in native form; `-Dauto_features=disabled` comes from each library's pinned option list.
+  Linux builds only libass against the system libraries; its `libass.so` must link the shared `libfribidi.so.0` and must
+  have no dependency inside the install prefix, and no RUNPATH is required. Windows and macOS build FreeType, HarfBuzz,
+  FriBidi and libass as shared libraries, with FriBidi dynamically linked (never static);
+  macOS fixes each library's install name to `@rpath/<name>` before the next library links it and gives libass
+  `LC_RPATH` `@loader_path`.
 - On Windows the build runs FFmpeg's `configure` and `make` through the MSYS2 login shell (`KOMA_MSYS2`, default
-  `C:\msys64`), and dav1d (meson) and zlib (CMake, static) with the MSVC tools; paths for MSYS2 are converted to
-  `/c/...` form.
+  `C:\msys64`), and dav1d (meson), the libass stack (meson/MSVC, with DirectWrite) and zlib (CMake, static) with
+  the MSVC tools; paths for MSYS2 are converted to `/c/...` form. Meson gets
+  `PKG_CONFIG={msys2_root}\ucrt64\bin\pkgconf.exe` (native UCRT64 `pkgconf`, installed by
+  `pacman -S mingw-w64-ucrt-x86_64-pkgconf`) and the native Windows
+  `--pkg-config-path`, because MSYS2's msys-2.0 `pkgconf` splits `PKG_CONFIG_PATH` on `:` and cannot read Windows
+  `.pc` paths; the MSYS2 `pkgconf` stays for FFmpeg's MSYS shell. The checks look for the real Meson/MSVC DLL names
+  `ass-9.dll` and `fribidi-0.dll` (by stem, without assuming a `lib` prefix).
 - Every decision is in pure, unit-tested code; `main.rs` and `real_system.rs` only pass parameters and are the
   only excluded files.
 - Output goes to the `out` writer; write errors to the terminal are ignored. One line per gate:
@@ -101,6 +118,52 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   so a real build runs `cargo clean -p ffmpeg-sys-next` (also for `target/llvm-cov-target`) and CI keys its cargo
   cache on `xtask/ffmpeg.toml`.
 - Cold build times on GitHub-hosted runners: Linux x64 4 min 17 s, Windows x64 6 min 56 s, macOS arm64 3 min 46 s.
+
+## Platform facts about the libass stack (checked 2026-12-20)
+- Linux builds only libass (autotools) against the system fontconfig, FreeType, HarfBuzz and FriBidi; CI and
+  contributors install `libfontconfig1-dev libfreetype-dev libharfbuzz-dev libfribidi-dev` and `patch`. The recipe
+  sets no `$ORIGIN` RUNPATH on libass: its link check requires a `(NEEDED)` entry for `libfribidi.so.0`, rejects
+  dependencies into the install prefix and does not require a RUNPATH. libass configure options:
+  `--enable-shared --disable-static --enable-fontconfig --disable-coretext --disable-directwrite
+  --disable-libunibreak --disable-test --disable-compare --disable-profile --disable-fuzz --enable-asm`.
+- Windows builds FreeType, HarfBuzz, FriBidi and libass with native Meson and MSVC, after zlib and before dav1d and
+  FFmpeg. Libass Meson options (`[libass].options` in `xtask/ffmpeg.toml`): `-Dauto_features=disabled -Dtest=disabled
+  -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled -Dfontconfig=disabled
+  -Ddirectwrite=enabled -Dlibunibreak=disabled -Dasm=enabled`. Each Meson setup also passes `--prefix=<install>
+  --buildtype=release --libdir=lib -Ddefault_library=shared --wrap-mode=nofallback --pkg-config-path=<native
+  prefix>/lib/pkgconfig` and the library's pinned option list. `build.rs` sets native Meson's
+  `PKG_CONFIG=C:\msys64\ucrt64\bin\pkgconf.exe` (UCRT64 `pkgconf`; `pacman -S mingw-w64-ucrt-x86_64-pkgconf`) while
+  MSYS2 `pkgconf` and MSYS-form `PKG_CONFIG_PATH` serve FFmpeg's MSYS shell. **[Verify] V-105**: UCRT64 `pkgconf`
+  on Windows `.pc` paths and the libass MSVC options are confirmed by the first green Windows 6b-1a CI run.
+- macOS builds FreeType, HarfBuzz and FriBidi with Meson and libass with its autotools `./configure`, in that order
+  and before dav1d and FFmpeg. Each installed stack dylib gets an `@rpath/<name>` install name with
+  `install_name_tool` on the versioned file before the next library links it; libass configure adds
+  `LDFLAGS=-Wl,-rpath,@loader_path` (`LC_RPATH @loader_path`), and `run_path_check` checks both `libavcodec.dylib`
+  and `libass.dylib`. Libass configure options on macOS: `--enable-shared --disable-static --enable-coretext
+  --disable-fontconfig --disable-directwrite --disable-libunibreak --disable-test --disable-compare
+  --disable-profile --disable-fuzz --enable-asm` plus `LDFLAGS=-Wl,-rpath,@loader_path`. macOS uses the Xcode
+  command line tools' system `/usr/bin/patch` (Homebrew has no `patch` formula; `brew install meson ninja pkgconf`
+  stays). No `nasm` is needed on macOS arm64: GNU-syntax libass `.S` assembly uses the compiler and `configure.ac`
+  skips the nasm check. **[Verify] V-99**, **[Verify] V-107**: install names/rpath and the system `patch` flags are
+  confirmed by the 6b-1a macOS CI job.
+- FreeType options: `-Dharfbuzz=disabled -Dpng=disabled -Dbrotli=disabled -Dbzip2=disabled -Dzlib=disabled
+  -Dtests=disabled -Dhvf=disabled -Dauto_features=disabled` (libass loads glyphs with `FT_LOAD_NO_BITMAP`, so PNG,
+  brotli, bzip2 and zlib fonts are unused). HarfBuzz options: `-Dglib=disabled -Dgobject=disabled -Dcairo=disabled
+  -Dchafa=disabled -Dicu=disabled -Dfreetype=disabled -Dpng=disabled -Dzlib=disabled -Dgraphite2=disabled
+  -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled -Dutilities=disabled -Dbenchmark=disabled
+  -Dsubset=disabled -Draster=disabled -Dvector=disabled -Dgpu=disabled -Dgpu_demo=disabled
+  -Dauto_features=disabled`; **[Verify] V-98** until the MSVC and macOS CI jobs build with these options. FriBidi
+  options: `-Ddocs=false -Dbin=false -Dtests=false -Dauto_features=disabled` (shared library only).
+- libass patches: `xtask/patches/libass/<commit>.patch` carries upstream commits `89cc0f4e45...`, `be773a5a24...`
+  and `587bec52029...` until libass 0.17.6; each is upstream `git format-patch` output with only the author's e-mail
+  removed from the `From:` header. They are applied in pin order with `patch -p1 --forward --batch --fuzz=0 -i
+  <absolute path>` (the patch path is workspace-absolute, MSYS2-form on Windows) in the libass source directory.
+  **[Verify] V-107**: the system `patch` on macOS and MSYS2 `patch` on Windows accept these flags.
+- libass checks: `config.h` is `{SRC}/libass-0.17.5/config.h` on Linux/macOS and `{BUILD}/libass/config.h` on
+  Windows; it must define `CONFIG_FONTCONFIG 1` (Linux), `CONFIG_CORETEXT 1` (macOS) or `CONFIG_DIRECTWRITE 1`
+  (Windows) and `CONFIG_ASM 1` on all three, and must not enable another OS's provider. Windows `bin` must contain
+  `ass-*.dll` and `fribidi-*.dll` (real names `ass-9.dll` and `fribidi-0.dll`). The success banner is
+  `[ok] ffmpeg: built FFmpeg 9.1 and the libass stack into .ffmpeg/install`.
 
 ## How to test
 `cargo test -p xtask`. Mutation testing: `cargo mutants --file 'xtask/src/*.rs' --exclude xtask/src/main.rs
