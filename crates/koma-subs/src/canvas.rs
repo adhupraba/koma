@@ -217,16 +217,13 @@ impl SubtitleCanvas {
                 (y1 - y0) as usize,
             );
 
-            for dy in 0..vis_h {
+            for (dy, row) in (0..vis_h).map_while(|dy| image.row(src_top + dy).map(|row| (dy, row)))
+            {
                 // `vis_h <= MAX_CANVAS_SIDE <= u32::MAX`.
                 #[allow(clippy::cast_possible_truncation)]
                 let dst_y = dst_top + dy as u32;
                 let dst_row_start = dst_y as usize * row_stride + dst_left as usize * 4;
-                let visible = image
-                    .row(src_top + dy)
-                    .into_iter()
-                    .flat_map(|row| row[src_left..src_left + vis_w].iter().copied());
-                for (dx, cov) in visible.enumerate() {
+                for (dx, &cov) in row[src_left..src_left + vis_w].iter().enumerate() {
                     let alpha = (u32::from(cov) * opacity + 127) / 255;
                     if alpha == 0 {
                         continue;
