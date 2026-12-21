@@ -222,7 +222,7 @@
   - update pixels only where rounded alpha != 0 and note whether the pixel value changed; `dirty()` after `compose` is the bounding box of pixels currently non-zero/new content only; `compose` returns the upload rect = old dirty ∪ new content bbox (None only when both are absent); no allocation after construction; `compose`/`clear` allocate nothing. (The GPU subtitle pass and canonical blend live in 6d; 6b tests the canvas CPU conversion against the `f64` reference.)
 - Canvas tests use a `#[cfg(test)] pub(crate)` contiguous `Image` fixture helper from Task 5 built from an exact `stride * (h - 1) + w` slice (non-last-row padding initialised, last row unpadded); no public test constructor.
 
-- [ ] **Step 1: Write the failing colour tests.** Add:
+- [x] **Step 1: Write the failing colour tests.** Add:
   - `matching_matrix_and_range_leaves_colour_alone` (BT.709 TV header vs video `Bt709`/limited returns input; same for BT.601 TV and 240M TV header).
   - `none_unknown_and_fcc_leave_colour_alone`; `unspecified_range_is_limited`; `video_colour_maps_explicit_matrices_and_rejects_unresolved` (`Bt601`→`Bt601`, `Bt709`→`Bt709`, `Bt2020Ncl`/`Bt2020Cl`→`Bt2020`, `Full`→`full_range: true`, `Limited`/`Unspecified`→false; `Unspecified`/`Identity`/`ICtCp`/`Other`→`None`; the `VideoColour` doc states the 6c `koma_render::colour::Resolved` mapping) and `unresolved_matrix_must_be_resolved_by_the_caller` (same contract through `compose`/`video_colour` returning `None`).
   - `missing_header_mangles_like_bt601_tv`: red `[255,0,0]` with `AssMatrix::Default` and video BT.709 limited → `[255,25,0]`.
@@ -233,7 +233,7 @@
   - `bt2020_video_matrix_is_supported`: BT.601 TV header → BT.2020 TV video red `[255,10,0]`, green `[0,225,0]`, blue `[0,20,255]`.
   - `illegal_components_clamp_to_u8` (black/white inputs never wrap).
   - Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-subs colour::` — Expected: compile errors/missing module or failing assertions.
-- [ ] **Step 2: Write the failing canvas tests.** Add:
+- [x] **Step 2: Write the failing canvas tests.** Add:
   - `new_canvas_is_transparent_black_with_no_dirty_rect`; `oversize_canvas_dimensions_are_refused` (`u32::MAX` and `MAX_CANVAS_SIDE + 1` sides return `TooLarge`); `checked_canvas_len_enforces_max_canvas_side` (boundary `MAX_CANVAS_SIDE` returns `Ok(MAX_CANVAS_SIDE * MAX_CANVAS_SIDE * 4)` without allocating; `MAX_CANVAS_SIDE + 1` or `u32::MAX` returns `TooLarge`); `allocate_zeroed_refuses_without_touching_memory` (`allocate_zeroed(usize::MAX)` returns `OutOfMemory`; a small request returns zeroed bytes; tests never allocate more than a few MiB).
   - `opaque_pixel_becomes_premultiplied_colour` (colour `[255,200,100]`, opacity 255, coverage 255 → `[255,200,100,255]` at the image pixel; pixels elsewhere zero).
   - `coverage_scales_colour_and_alpha` (coverage 128, colour `[255,200,100]`, opacity 255 → `[128,100,50,128]`).
@@ -248,10 +248,10 @@
   - `buffer_capacity_is_reused_across_frames` (`pixels.capacity()` unchanged after compose/clear/re-compose).
   - `compose_matches_an_f64_reference`: compare `compose` against an `f64` straight-alpha-over model in encoded sRGB (premultiplied output: `a = (coverage/255)*(opacity/255)`, `out_rgb = round(src*a + dst*(1-a))`, `out_a = round((a + dst_a/255*(1-a))*255)`) over a deterministic table plus a bounded proptest (e.g. 128 cases, `proptest` already a dev dependency) across coverage × opacity × src × dst premultiplied values; assert the stated maximum error ≤ 1 LSB and document the bound in the test comment.
   - Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-subs canvas::` — Expected: compile errors/missing module or assertions.
-- [ ] **Step 3: Implement `colour.rs`.** Keep coefficient tables and range conversion in small pure helpers; convert masked/chroma values with explicit finite outputs; use `round().clamp(0.0, 255.0)` then the justified cast; add `#[cfg(test)]` cases for private helpers needed for 100 % coverage.
-- [ ] **Step 4: Implement `canvas.rs`.** Store `width`, `height`, `pixels: Vec<u8>`, `dirty: Option<Rect>`; implement `checked_canvas_len` (side cap only) and `allocate_zeroed` and use them in `new`; `clear`/`compose` as specified; per image compute adjusted colour once, clip visible rows/columns using widened integer coordinate math within the canvas bounds (no unreachable overflow branches), call `image.row(row)` once per row, write only for rounded alpha != 0, track new content bbox and returned old ∪ new rect; use iterators; no allocation in `compose`/`clear`. Export `MAX_CANVAS_SIDE`, `Rect` and `SubtitleCanvas` from `lib.rs`; keep `mod colour` private.
-- [ ] **Step 5: Run the tests to see them pass.** Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-subs -- colour:: canvas::` — Expected: all pass.
-- [ ] **Step 6: Commit** — `feat(subs): add subtitle canvas and colour matrix`
+- [x] **Step 3: Implement `colour.rs`.** Keep coefficient tables and range conversion in small pure helpers; convert masked/chroma values with explicit finite outputs; use `round().clamp(0.0, 255.0)` then the justified cast; add `#[cfg(test)]` cases for private helpers needed for 100 % coverage.
+- [x] **Step 4: Implement `canvas.rs`.** Store `width`, `height`, `pixels: Vec<u8>`, `dirty: Option<Rect>`; implement `checked_canvas_len` (side cap only) and `allocate_zeroed` and use them in `new`; `clear`/`compose` as specified; per image compute adjusted colour once, clip visible rows/columns using widened integer coordinate math within the canvas bounds (no unreachable overflow branches), call `image.row(row)` once per row, write only for rounded alpha != 0, track new content bbox and returned old ∪ new rect; use iterators; no allocation in `compose`/`clear`. Export `MAX_CANVAS_SIDE`, `Rect` and `SubtitleCanvas` from `lib.rs`; keep `mod colour` private.
+- [x] **Step 5: Run the tests to see them pass.** Run: `eval "$(cargo xtask ffmpeg env)" && cargo test -p koma-subs -- colour:: canvas::` — Expected: all pass.
+- [x] **Step 6: Commit** — `feat(subs): add subtitle canvas and colour matrix`
 
 ### Task 7: `koma-subs` README, progress, verify register and architecture docs (PR 6b-2b)
 
