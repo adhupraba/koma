@@ -588,10 +588,10 @@ ROUTES.settings = (pg, section = 'general') => {
 function subStyle(el) {
   const size = {Small: 24, Medium: 32, Large: 42}[prefs.subSize];
   el.style.fontSize = size + 'px';
-  el.style.color = prefs.subColour === 'Yellow' ? '#FFE27A' : '#fff';
-  el.style.background = prefs.subBox ? 'rgba(0,0,0,.6)' : 'transparent';
-  el.style.padding = prefs.subBox ? '2px 10px' : '0';
-  el.style.webkitTextStroke = prefs.subBox ? '0' : '5px rgba(0,0,0,.85)';
+  el.style.color = prefs.subColour === 'Yellow' ? 'var(--subtitle-yellow)' : 'var(--subtitle-white)';
+  el.style.background = prefs.subBox ? 'var(--subtitle-box)' : 'transparent';
+  el.style.padding = prefs.subBox ? '5px' : '0';
+  el.style.webkitTextStroke = prefs.subBox ? '0' : '5px var(--subtitle-outline)';
 }
 function styleSubPreview(root) { const s = $('#subPrev', root); if (s) subStyle(s); }
 

@@ -157,8 +157,7 @@ grouped rows (title, one-line explanation, control on the right).
 - **Scrub preview:** hovering the bar shows a 256 × 128 thumbnail with the chapter name and time.
 - **Controls hide** after 3 s without input while playing (`motion-hud`), the cursor hides; subtitles move down.
   (Koma hides the cursor through the window itself: Slint applies a cursor change only on the next pointer event.)
-- **Subtitles:** bottom centre, `type-subtitle` with a 5 px outside stroke, or a dark box (Settings). They are drawn
-  by Koma's renderer with the video; the Settings preview draws the same style with Slint text.
+- **Subtitles:** bottom centre, `type-subtitle` at the 1080-line reference scaled with the video rectangle height, white (`subtitle-white`) or yellow (`subtitle-yellow`) with a 5 px (`subtitle-outline`) outside stroke, or a `subtitle-box` box (Settings; padding from the outline width). They are drawn by Koma's renderer with the video; the Settings preview draws the same style with Slint text.
 - **Menus** (glass, open under their button): Subtitles (Off, tracks, **Get more…**), Audio (tracks), gear:
   Subtitles ›, Audio ›, Playback speed › (2×, 1.75×, 1.5×, 1.25×, Normal, 0.75×, 0.5×, 0.25×), Volume boost ›
   (+300% … +50%, Off), Ambient light ›, Playback stats ›, **Advanced options…**.
