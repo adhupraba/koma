@@ -10,6 +10,7 @@
   --line:rgba(244,233,216,.12); --line-2:rgba(244,233,216,.22);
   --glass:rgba(42,24,32,.62); --glass-strong:rgba(34,19,26,.82); --scrim:rgba(12,6,9,.62);
   --go:#86BE84; --stop:#E2705F;
+  --subtitle-white:#FFFFFF; --subtitle-yellow:#FFE27A; --subtitle-outline:rgba(0,0,0,.85); --subtitle-box:rgba(12,6,9,.75);
   /* type */
   --display:'Big Shoulders Display',sans-serif; --ui:'Instrument Sans',sans-serif;
   --nlh-d:1.19; --nlh-u:1.22;  /* natural line heights; Slint line-height-factor = CSS line-height / natural */
@@ -412,7 +413,7 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .p-top .ico.on{color:var(--brass)}
 .cue{position:absolute;left:0;right:0;bottom:190px;text-align:center;pointer-events:none;transition:bottom var(--t-hud) var(--ease-out)}
 .player.idle .cue{bottom:80px}
-.cue span{font:500 32px var(--ui);color:#fff;-webkit-text-stroke:5px rgba(0,0,0,.85);paint-order:stroke fill}
+.cue span{font:500 32px var(--ui);color:var(--subtitle-white);-webkit-text-stroke:5px var(--subtitle-outline);paint-order:stroke fill}
 .p-bottom{position:absolute;left:40px;right:40px;bottom:30px}
 .scrub{position:relative;height:28px;cursor:pointer;touch-action:none}
 .scrub .rail{position:absolute;left:0;right:0;top:13px;height:2px;background:rgba(244,233,216,.22);transition:height 120ms var(--ease-out),top 120ms var(--ease-out)}
