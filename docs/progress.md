@@ -24,7 +24,7 @@ Phase 1 step 5c is complete, including the glow cost follow-up (pull request #71
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-- Step 6a-3b (branch `feat/subs-style-writer`): `TextStyle` in `koma-core`, subtitle style constants and design tokens, the ASS writer, and V-95/V-97 ([plan](superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md), Task 9). PR #73 (6a-1) and PR #74 (6b-1a) are merged.
+- Step 6a-2a (branch `feat/subs-encoding-webvtt`): subtitle text encoding detection (`text.rs`, V-96) and the WebVTT parser (`webvtt.rs`, `sample.vtt`) ([plan](superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md), Tasks 2 and 4). PR #73 (6a-1), PR #74 (6b-1a) and PR #76 (6a-3b) are merged.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
@@ -46,6 +46,7 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+- **Duplicated line/cap helpers in `koma-subs` (`webvtt.rs` vs `srt.rs`, PR 6a-2a Review 1 Minor 4, 2026-12-21).** `is_blank`, `is_timing_line`, and `append_capped_line` are copied between `srt.rs` and `webvtt.rs`. Move them into `cue.rs` as `pub(crate)` once the parallel step 6a parser PRs merge.
 - **Timing-dependent coverage line in `koma-player` on Windows (pull request #71, 2026-12-20).** The first `gate` run on Windows failed the coverage check on one line of `crates/koma-player/src/worker.rs`, although #71 did not touch that crate; the rerun passed. The line depends on thread timing. If it fails again, make the test deterministic rather than rerunning.
 
 Glow cost follow-up, pull request #71 (2026-12-20):
