@@ -16,3 +16,7 @@
 *.pdf   binary
 *.zip   binary
 *.db    binary
+
+# Patches and subtitle test sidecars must stay byte-exact for their pinned hashes and sidecar tests.
+xtask/patches/** -text
+crates/koma-ffmpeg/tests/media/subs-* -text

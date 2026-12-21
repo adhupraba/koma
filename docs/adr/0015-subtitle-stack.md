@@ -1,6 +1,6 @@
 # ADR-0015: Subtitle stack
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0052](0052-subtitles-rendered-through-libass.md) (2026-12-20)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 

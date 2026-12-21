@@ -1,4 +1,7 @@
-//! The pin file `xtask/ffmpeg.toml`: sources, hashes and configure options of the FFmpeg build.
+//! The pin file `xtask/ffmpeg.toml`: sources, hashes and options of the FFmpeg and libass stack build.
+//!
+//! [Verify] V-100: the GPG fingerprints of the pinned tarballs belong on the projects' own pages (the keys were
+//! checked from keyservers only, and `HarfBuzz` and `FriBidi` publish no signature).
 
 use crate::tools::{HostOs, sha256_hex};
 use anyhow::anyhow;
@@ -49,6 +52,15 @@ impl Archive {
     }
 }
 
+/// One carried upstream patch, with its commit and the expected SHA-256 of its patch file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch {
+    /// The upstream commit, 40 lowercase hex digits.
+    pub commit: String,
+    /// The expected SHA-256 of `xtask/patches/libass/<commit>.patch`, 64 lowercase hex digits.
+    pub sha256: String,
+}
+
 /// Everything `xtask/ffmpeg.toml` defines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pins {
@@ -72,6 +84,28 @@ pub struct Pins {
     pub configure_windows: Vec<String>,
     /// Meson options for dav1d.
     pub dav1d_options: Vec<String>,
+    /// `FreeType` (built on Windows and macOS only).
+    pub freetype: Archive,
+    /// `HarfBuzz` (built on Windows and macOS only).
+    pub harfbuzz: Archive,
+    /// `FriBidi` (built on Windows and macOS only).
+    pub fribidi: Archive,
+    /// libass (built on every OS).
+    pub libass: Archive,
+    /// Meson options for `FreeType`.
+    pub freetype_options: Vec<String>,
+    /// Meson options for `HarfBuzz`.
+    pub harfbuzz_options: Vec<String>,
+    /// Meson options for `FriBidi`.
+    pub fribidi_options: Vec<String>,
+    /// Meson options for libass on Windows.
+    pub libass_options: Vec<String>,
+    /// Autotools options for libass on Linux.
+    pub libass_configure_linux: Vec<String>,
+    /// Autotools options for libass on macOS.
+    pub libass_configure_macos: Vec<String>,
+    /// The carried upstream patches for libass, in application order.
+    pub libass_patches: Vec<Patch>,
 }
 
 impl Pins {
@@ -97,8 +131,8 @@ pub fn stamp(pins_text: &str) -> String {
 ///
 /// # Errors
 /// Fails when the text is not TOML, a key is missing or of the wrong type (the error names the dotted key), a
-/// hash is not 64 lowercase hex digits, an optional `folder` is empty or not a string, or a URL is not `https://`
-/// ending in `.tar.xz` or `.tar.gz`.
+/// hash is not 64 lowercase hex digits, a patch commit is not 40 lowercase hex digits, an optional `folder` is
+/// empty or not a string, or a URL is not `https://` ending in `.tar.xz` or `.tar.gz`.
 pub fn parse_pins(text: &str) -> anyhow::Result<Pins> {
     let table: toml::Table = text
         .parse()
@@ -119,6 +153,17 @@ pub fn parse_pins(text: &str) -> anyhow::Result<Pins> {
         configure_macos: strings(&table, "configure", "macos")?,
         configure_windows: strings(&table, "configure", "windows")?,
         dav1d_options: strings(&table, "dav1d", "options")?,
+        freetype: archive(&table, "freetype")?,
+        harfbuzz: archive(&table, "harfbuzz")?,
+        fribidi: archive(&table, "fribidi")?,
+        libass: archive(&table, "libass")?,
+        freetype_options: strings(&table, "freetype", "options")?,
+        harfbuzz_options: strings(&table, "harfbuzz", "options")?,
+        fribidi_options: strings(&table, "fribidi", "options")?,
+        libass_options: strings(&table, "libass", "options")?,
+        libass_configure_linux: strings(&table, "libass", "configure_linux")?,
+        libass_configure_macos: strings(&table, "libass", "configure_macos")?,
+        libass_patches: patches(&table, "libass")?,
     })
 }
 
@@ -152,6 +197,58 @@ fn strings(table: &toml::Table, section: &str, key: &str) -> anyhow::Result<Vec<
         .ok_or_else(|| anyhow!("`{section}.{key}` is not an array of strings in {PINS_PATH}"))
 }
 
+/// The patch list at `[section].patches`, with each commit and hash checked.
+fn patches(table: &toml::Table, section: &str) -> anyhow::Result<Vec<Patch>> {
+    let items = value(table, section, "patches")?
+        .as_array()
+        .ok_or_else(|| anyhow!("`{section}.patches` is not an array in {PINS_PATH}"))?;
+    let mut result = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let entry = item
+            .as_table()
+            .ok_or_else(|| anyhow!("`{section}.patches[{index}]` is not a table in {PINS_PATH}"))?;
+        let commit = entry
+            .get("commit")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| {
+                anyhow!(
+                    "`{section}.patches[{index}].commit` is missing or not a string in {PINS_PATH}"
+                )
+            })?;
+        let sha256 = entry
+            .get("sha256")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| {
+                anyhow!(
+                    "`{section}.patches[{index}].sha256` is missing or not a string in {PINS_PATH}"
+                )
+            })?;
+        if !is_lower_hex(commit, 40) {
+            return Err(anyhow!(
+                "`{section}.patches[{index}].commit` must be 40 lowercase hex digits in {PINS_PATH}"
+            ));
+        }
+        if !is_lower_hex(sha256, 64) {
+            return Err(anyhow!(
+                "`{section}.patches[{index}].sha256` must be 64 lowercase hex digits in {PINS_PATH}"
+            ));
+        }
+        result.push(Patch {
+            commit: commit.to_owned(),
+            sha256: sha256.to_owned(),
+        });
+    }
+    Ok(result)
+}
+
+/// Whether `text` is exactly `length` lowercase ASCII hex digits.
+fn is_lower_hex(text: &str, length: usize) -> bool {
+    text.len() == length
+        && text
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+}
+
 /// The archive in `[section]`, with its URL, hash and optional folder checked.
 fn archive(table: &toml::Table, section: &str) -> anyhow::Result<Archive> {
     let url = string(table, section, "url")?;
@@ -161,8 +258,7 @@ fn archive(table: &toml::Table, section: &str) -> anyhow::Result<Archive> {
             "`{section}.url` must start with https:// and end with .tar.xz or .tar.gz in {PINS_PATH}"
         ));
     }
-    let lowercase_hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
-    if sha256.len() != 64 || !sha256.chars().all(lowercase_hex) {
+    if !is_lower_hex(&sha256, 64) {
         return Err(anyhow!(
             "`{section}.sha256` must be 64 lowercase hex digits in {PINS_PATH}"
         ));
@@ -193,6 +289,7 @@ fn archive(table: &toml::Table, section: &str) -> anyhow::Result<Archive> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     const REAL: &str = include_str!("../../ffmpeg.toml");
 
@@ -217,15 +314,223 @@ mod tests {
             "Vulkan-Headers-vulkan-sdk-1.4.341.0"
         );
         assert_eq!(pins.vulkan_headers.tar_extract_flag(), "-xzf");
-        assert!(pins.revision >= 1);
+        assert_eq!(pins.freetype.file_name(), "freetype-2.15.0.tar.xz");
+        assert_eq!(pins.freetype.folder(), "freetype-2.15.0");
+        assert_eq!(pins.harfbuzz.file_name(), "harfbuzz-15.2.0.tar.xz");
+        assert_eq!(pins.harfbuzz.folder(), "harfbuzz-15.2.0");
+        assert_eq!(pins.fribidi.file_name(), "fribidi-1.0.18.tar.xz");
+        assert_eq!(pins.fribidi.folder(), "fribidi-1.0.18");
+        assert_eq!(pins.libass.file_name(), "libass-0.17.5.tar.xz");
+        assert_eq!(pins.libass.folder(), "libass-0.17.5");
+        assert!(pins.revision >= 4);
         assert!(REAL.contains(&revision_line()));
         assert!(pins.configure.contains(&"--disable-autodetect".to_owned()));
         assert!(
             pins.dav1d_options
                 .contains(&"-Denable_tools=false".to_owned())
         );
+        for option in [
+            "--enable-fontconfig",
+            "--enable-coretext",
+            "-Ddirectwrite=enabled",
+            "-Dharfbuzz=disabled",
+            "-Ddocs=false",
+            "-Dasm=enabled",
+            "-Dauto_features=disabled",
+            "-Dgpu_demo=disabled",
+        ] {
+            let found = [
+                &pins.freetype_options,
+                &pins.harfbuzz_options,
+                &pins.fribidi_options,
+                &pins.libass_options,
+                &pins.libass_configure_linux,
+                &pins.libass_configure_macos,
+            ]
+            .iter()
+            .any(|options| options.contains(&option.to_owned()));
+            assert!(found, "{option}");
+        }
+        assert_eq!(
+            pins.libass_patches
+                .iter()
+                .map(|patch| patch.commit.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "89cc0f4e450d64f74281a17d7f11ed05229665e8",
+                "be773a5a24dcc678fe6c5c89abb8f0468da5cf22",
+                "587bec52029c73d8f9a5fd8ce1663939d7991639",
+            ]
+        );
         for forbidden in ["--enable-gpl", "--enable-nonfree", "--enable-version3"] {
             assert!(!REAL.contains(forbidden));
+        }
+    }
+
+    fn replace_in_table(text: &str, section: &str, from: &str, to: &str) -> String {
+        let header = format!("[{section}]");
+        let start = text.find(&header).unwrap();
+        let body_start = start + header.len();
+        let end = text[body_start..]
+            .find("\n[")
+            .map_or(text.len(), |offset| body_start + offset);
+        let mut result = String::new();
+        result.push_str(&text[..start]);
+        result.push_str(&text[start..end].replacen(from, to, 1));
+        result.push_str(&text[end..]);
+        result
+    }
+
+    #[test]
+    fn every_new_key_is_required() {
+        for (section, from, to, named) in [
+            ("freetype", "[freetype]", "[freetypex]", "freetype.url"),
+            (
+                "freetype",
+                "options = [",
+                "optionsx = [",
+                "freetype.options",
+            ),
+            ("harfbuzz", "[harfbuzz]", "[harfbuzzx]", "harfbuzz.url"),
+            (
+                "harfbuzz",
+                "options = [",
+                "optionsx = [",
+                "harfbuzz.options",
+            ),
+            ("fribidi", "[fribidi]", "[fribidix]", "fribidi.url"),
+            ("fribidi", "options = [", "optionsx = [", "fribidi.options"),
+            ("libass", "[libass]", "[libassx]", "libass.url"),
+            ("libass", "options = [", "optionsx = [", "libass.options"),
+            (
+                "libass",
+                "configure_linux = [",
+                "configure_linuxx = [",
+                "libass.configure_linux",
+            ),
+            (
+                "libass",
+                "configure_macos = [",
+                "configure_macosx = [",
+                "libass.configure_macos",
+            ),
+            ("libass", "patches = [", "patchesx = [", "libass.patches"),
+        ] {
+            let text = replace_in_table(REAL, section, from, to);
+            let error = parse_pins(&text).unwrap_err().to_string();
+            assert!(error.contains(named), "{named}: {error}");
+        }
+    }
+
+    fn uppercase_hex(hash: &str) -> String {
+        let upper = hash.to_uppercase();
+        assert_ne!(upper, hash);
+        upper
+    }
+
+    #[test]
+    fn patch_commits_and_hashes_are_validated_by_index() {
+        let pins = parse_pins(REAL).unwrap();
+        let first = &pins.libass_patches[0];
+        let second = &pins.libass_patches[1];
+        let invalid_commit = REAL.replacen(&first.commit, &first.commit.to_uppercase(), 1);
+        let error = parse_pins(&invalid_commit).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].commit"), "{error}");
+        let short_commit = REAL.replacen(&first.commit, &first.commit[..39], 1);
+        let error = parse_pins(&short_commit).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].commit"), "{error}");
+        let non_hex_commit = REAL.replacen(&first.commit, &format!("{}g", &first.commit[..39]), 1);
+        let error = parse_pins(&non_hex_commit).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].commit"), "{error}");
+
+        let invalid_hash = REAL.replacen(&first.sha256, &uppercase_hex(&first.sha256), 1);
+        let error = parse_pins(&invalid_hash).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].sha256"), "{error}");
+        let short_hash = REAL.replacen(&first.sha256, &first.sha256[..63], 1);
+        let error = parse_pins(&short_hash).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].sha256"), "{error}");
+        let non_hex_hash = REAL.replacen(&first.sha256, &format!("{}g", &first.sha256[..63]), 1);
+        let error = parse_pins(&non_hex_hash).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].sha256"), "{error}");
+
+        let bad_second_commit = REAL.replacen(&second.commit, &second.commit.to_uppercase(), 1);
+        let error = parse_pins(&bad_second_commit).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[1].commit"), "{error}");
+        let second_entry = format!(
+            "{{ commit = \"{}\", sha256 = \"{}\" }}",
+            second.commit, second.sha256
+        );
+        let bad_second_hash = REAL.replacen(
+            &second_entry,
+            &format!(
+                "{{ commit = \"{}\", sha256 = \"{}\" }}",
+                second.commit,
+                uppercase_hex(&second.sha256)
+            ),
+            1,
+        );
+        let error = parse_pins(&bad_second_hash).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[1].sha256"), "{error}");
+    }
+
+    #[test]
+    fn malformed_patch_entries_are_named() {
+        let pins = parse_pins(REAL).unwrap();
+        let first = &pins.libass_patches[0];
+        let not_array = REAL.replacen("patches = [", "patches = 5\nunused = [", 1);
+        let error = parse_pins(&not_array).unwrap_err().to_string();
+        assert!(error.contains("libass.patches"), "{error}");
+
+        let entry = format!(
+            "{{ commit = \"{}\", sha256 = \"{}\" }}",
+            first.commit, first.sha256
+        );
+        let not_table = REAL.replacen(&entry, "\"x\"", 1);
+        let error = parse_pins(&not_table).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0]"), "{error}");
+
+        let missing_commit = REAL.replacen(
+            &format!("commit = \"{}\"", first.commit),
+            "commitx = \"x\"",
+            1,
+        );
+        let error = parse_pins(&missing_commit).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].commit"), "{error}");
+
+        let wrong_commit =
+            REAL.replacen(&format!("commit = \"{}\"", first.commit), "commit = 7", 1);
+        let error = parse_pins(&wrong_commit).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].commit"), "{error}");
+
+        let missing_hash_key = REAL.replacen(
+            &entry,
+            &format!(
+                "{{ commit = \"{}\", shax = \"{}\" }}",
+                first.commit, first.sha256
+            ),
+            1,
+        );
+        let error = parse_pins(&missing_hash_key).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].sha256"), "{error}");
+        let wrong_hash = REAL.replacen(
+            &entry,
+            &format!("{{ commit = \"{}\", sha256 = 7 }}", first.commit),
+            1,
+        );
+        let error = parse_pins(&wrong_hash).unwrap_err().to_string();
+        assert!(error.contains("libass.patches[0].sha256"), "{error}");
+    }
+
+    #[test]
+    fn libass_patch_files_match_their_pins() {
+        let pins = parse_pins(REAL).unwrap();
+        for patch in &pins.libass_patches {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("patches/libass")
+                .join(format!("{}.patch", patch.commit));
+            let bytes = std::fs::read(&path).unwrap();
+            let shown = path.display().to_string();
+            assert_eq!(sha256_hex(&bytes), patch.sha256, "{shown}");
         }
     }
 
