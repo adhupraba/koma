@@ -4,7 +4,8 @@
 gitignore = true
 
 # Run each mutant's tests with nextest and its `mutants` profile (ADR-0042): no doc tests per mutant (the gate runs them
-# once), and the run stops at the first failing test.
+# once), and the run stops at the first failing test. The fast pure crates use the cargo test config in
+# `.cargo/mutants-cargo.toml` instead (ADR-0053).
 test_tool = "nextest"
 additional_cargo_test_args = ["--profile", "mutants"]
 # Build no examples per mutant: the gate's clippy builds them, and on three cores this saves 8 % (ADR-0042).

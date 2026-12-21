@@ -1,6 +1,6 @@
 # ADR-0042: Mutants' tests run with cargo-nextest, stopping at the first failure
 
-- **Status:** Accepted
+- **Status:** Accepted (owner, 2026-12-13); superseded in part by [ADR-0053](0053-cargo-test-for-fast-mutation-suites.md) (2026-12-21)
 - **Date:** 2026-12-13
 - **Proposed by:** Claude · **Approval:** project owner asked for faster tests and mutation runs, 2026-12-13
 - **Related:** refines [ADR-0008](0008-testing-and-coverage.md) (the mutation gate); builds on
