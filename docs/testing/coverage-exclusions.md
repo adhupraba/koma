@@ -14,6 +14,7 @@ matches no file. Globs are relative to the workspace root: `*` matches within on
 | `crates/koma-app/src/main.rs` | Entry-point wiring: collects the arguments and calls `koma_app::main_with` with the embedded manifest and stdout; no branching. | 2026-12-06 |
 | `crates/koma-app/build.rs` | Build-time wiring: hands the Windows icon to `winresource`; Windows and other hosts are selected by `cfg` attributes, with no `if`; runs outside the test binaries. | 2026-12-06 |
 | `crates/koma-ffmpeg/build.rs` | Build-time wiring: links Koma's FFmpeg folder where the linker looks first; Unix and other hosts are selected by `cfg` attributes, with no `if`; runs outside the test binaries. | 2026-12-12 |
+| `crates/koma-subs/build.rs` | Logic-free build wiring; links Koma's libass folder where the linker looks first; Unix and non-Unix are selected by `cfg`, with no decisions. | 2026-12-20 |
 | `crates/koma-ffmpeg/src/ffi/hw_shim.rs` | Hardware-decoder FFI calls that need a real Linux Vulkan Video or VA-API GPU driver: passes values between FFmpeg and `hw.rs`, which holds every decision. | 2026-12-16 |
 | `crates/koma-render/src/interop/linux_shim.rs` | GPU setup and Linux Vulkan/wgpu-hal interop driver calls (`open_with_callback`, `VK_EXT_physical_device_drm`, `VkImage`/DMA-BUF import and barriers); every policy decision lives in `device_select.rs`. | 2026-12-16 |
 | `xtask/src/real_system.rs` | Process and file calls whose only logic is parameter passing; every decision lives in `system.rs` and the checks. | 2026-12-03 |

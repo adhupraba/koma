@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-20.
+2026-12-22.
 
 ## Open
 
@@ -104,7 +104,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-60 | Feasibility and terms of AirPlay and Google Cast sending from desktop | design §5 | phase 4 | Claude | Open |
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
 | | **Subtitles** | | | | |
-| V-95 | `ass_writer` escaping (`\{`, `\}`, `\` followed by U+2060, `\h`), placement tags and the Default style render in libass 0.17.5 as the tests assume; U+2060 renders invisibly with the bundled Instrument Sans (no tofu) and placement tags land as computed; basis checked 2026-12-20 against libass 0.17.5 `ass_parse.c`/`ass_render.c` and FFmpeg 9.1 `libavcodec/ass.c` | [ass_writer.rs](../crates/koma-subs/src/ass_writer.rs), [README](../crates/koma-subs/README.md) | 6b Task 5's libass round-trip render test (width equality proving U+2060 invisible and `\an`/`\pos` placement position assertions) and the spec §7 cue → writer → libass event count/time proptest, closed in the register by 6b Task 5 (PR 6b-2a) | Claude | Open |
 | V-96 | `chardetng` 1.0.0 detects real-world legacy subtitle files (Windows-1252, CP1251, Shift_JIS, GBK, Big5) as reliably as the generated multi-sentence test texts; UTF-16 BOM/NUL handling is test-covered | [text](../crates/koma-subs/src/text.rs), [README](../crates/koma-subs/README.md) | resolved on the owner's real subtitle samples | Claude | Open |
 | V-97 | The subtitle style tokens (`subtitle-white` #FFFFFF, `subtitle-yellow` #FFE27A, `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42 em at the 1080-line reference) read well over real video | [style.rs](../crates/koma-subs/src/style.rs), [README](../crates/koma-subs/README.md) (values from [theme tokens §1](design/theme-tokens.md#1-palette)) | the owner's visual check in phase 1 step 6d/11 | Owner | Open |
 | V-98 | HarfBuzz minimal options on MSVC and macOS (`-Dsubset/-Draster/-Dvector/-Dgpu` etc. plus `-Dgpu_demo=disabled` and `-Dauto_features=disabled`) build on both | [ffmpeg.toml](../xtask/ffmpeg.toml), [recipe.rs](../xtask/src/ffmpeg/recipe.rs) | 6b-1a CI jobs; close with run/date | Claude | Open |
@@ -115,6 +114,14 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-105 | Windows Meson libass build: `--wrap-mode=nofallback`, `-Dauto_features=disabled`, native `--pkg-config-path`, native UCRT64 `pkgconf.exe` (`C:\msys64\ucrt64\bin\pkgconf.exe`) selected by `PKG_CONFIG` works on Windows `.pc` paths, and libass options build under MSVC | [build.rs](../xtask/src/ffmpeg/build.rs), [recipe.rs](../xtask/src/ffmpeg/recipe.rs) | first green Windows 6b-1a CI run; close with run/date (fallback: pinned PyPI `pkgconf` wheel if UCRT64 fails) | Claude | Open |
 | V-106 | the ten font MIME types in `fonts.rs` match the IANA font registrations and the types real Matroska font attachments carry (confirm when `fonts.rs` lands in Task 4; mark `[Verify]` in the code until confirmed); record source and date and close if Task 4 confirmed it | [fonts.rs](../crates/koma-subs/src/fonts.rs) | Task 4 confirmed the list on 2026-12-21 against the IANA `font.csv` registry, the Matroska attachments specification, FFmpeg `codec_desc.c`, MKVToolNix 89.0 NEWS and mpv `sd_ass.c`; Task 7 closes it | Claude | Open |
 | V-107 | the macOS system `/usr/bin/patch` (Xcode command line tools) and Windows MSYS2 `patch` accept `--forward --batch --fuzz=0` | [recipe.rs](../xtask/src/ffmpeg/recipe.rs) | 6b-1a CI runs; close with result | Claude | Open |
+| V-108 | `koma-subs/build.rs` finds the libass import library/DLL installed by Meson/MSVC on Windows in `FFMPEG_DIR\lib` | [build.rs](../crates/koma-subs/build.rs) | 6b-2a Windows CI run; close with observed path | Claude | Open |
+
+## Closed on 2026-12-22
+Closed by step 6b Task 5 (PR 6b-2a), the libass 0.17.5 bridge round-trip tests.
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-95: `ass_writer` escaping (`\{`, `\}`, `\` followed by U+2060, `\h`), placement tags and the Default style render in libass 0.17.5 as the tests assume; U+2060 renders invisibly with the bundled Instrument Sans and placement tags land as computed | confirmed: `ass_writer_round_trip_renders_the_expected_events` verifies event count, timing, text, U+2060 invisibility (Character-image width equal within ±1 px against a raw `a\b` line) and `\an8\pos(960,270)` / `\an1\pos(384,864)` placement bounds; `ass_writer_events_round_trip_through_libass` (64-case proptest) verifies `n_events`, centisecond-rounded `Start`/`Duration` and escaped text through `ASS_Event` (accounting for libass 0.17.5 `ass.c:503-507` stripping trailing `' '`, `'\t'` and `'\r'`) | [ffi/mod.rs](../crates/koma-subs/src/ffi/mod.rs), [ass_writer.rs](../crates/koma-subs/src/ass_writer.rs) |
 
 ## Closed on 2026-12-20
 Closed by the glow cost follow-up, pull request #71 (the V-88 spike lived in the git-ignored `spikes/` folder, not committed per ADR-0022, and is recorded in ADR-0051).
