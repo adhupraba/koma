@@ -7,6 +7,7 @@ mod markup;
 
 pub mod ass_writer;
 pub mod cue;
+pub mod fonts;
 pub mod microdvd;
 pub mod sidecar;
 pub mod srt;

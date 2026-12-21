@@ -8,6 +8,11 @@
 //! `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42 em at
 //! the 1080-line reference) read well over real video; resolved by the owner's visual check in
 //! phase 1 step 6d/11.
+//!
+//! [Verify] V-101: libass 0.17.5 sizes `Fontsize` by OS/2 win ascent+descent (GDI metrics) and
+//! `fontsize_for_em` matches the em size in the round-trip render test (`H` against
+//! `OS/2.sCapHeight × em_px`); resolved by Task 5's measurement; record the measured ratio
+//! (expected 1.336) and close with date.
 
 use koma_core::{SubtitleBackground, SubtitleColour, SubtitleSize, TextStyle};
 
@@ -61,16 +66,34 @@ pub const BOX_COLOUR: (u8, u8, u8) = (12, 6, 9);
 /// ASS alpha byte for the background box: 75 % opacity, that is 25 % transparency.
 pub const BOX_ALPHA: u8 = 0x40;
 
+/// Units per em of the bundled Instrument Sans Medium face (`head.unitsPerEm`).
+pub const UNITS_PER_EM: u16 = 1_000;
+
+/// Windows ascent of the bundled Instrument Sans Medium face (`OS/2.usWinAscent`).
+pub const WIN_ASCENT: u16 = 986;
+
+/// Windows descent of the bundled Instrument Sans Medium face (`OS/2.usWinDescent`).
+pub const WIN_DESCENT: u16 = 350;
+
 const BORDER_STYLE_OUTLINE: u8 = 1;
 const BORDER_STYLE_BOX: u8 = 3;
 
-/// Returns the ASS `Fontsize` for `style` in points at the reference height.
+/// Converts an em size to the ASS `Fontsize` libass uses for the bundled face.
+#[must_use]
+pub fn fontsize_for_em(em: f32) -> f32 {
+    em * (f32::from(WIN_ASCENT) + f32::from(WIN_DESCENT)) / f32::from(UNITS_PER_EM)
+}
+
+/// Returns the ASS `Fontsize` for `style` in points at the reference height, converting the
+/// theme size in em with the bundled face's win ascent plus descent (V-101).
 pub(crate) fn size_points(style: TextStyle) -> u32 {
-    match style.size {
+    let em = match style.size {
         SubtitleSize::Small => SIZE_SMALL,
         SubtitleSize::Medium => SIZE_MEDIUM,
         SubtitleSize::Large => SIZE_LARGE,
-    }
+    };
+    (em * (u32::from(WIN_ASCENT) + u32::from(WIN_DESCENT)) + u32::from(UNITS_PER_EM) / 2)
+        / u32::from(UNITS_PER_EM)
 }
 
 /// Returns the sRGB text colour for `style`.
@@ -181,9 +204,9 @@ mod tests {
     #[test]
     fn size_points_maps_small_medium_large() {
         for (size, expected) in [
-            (SubtitleSize::Small, 24),
-            (SubtitleSize::Medium, 32),
-            (SubtitleSize::Large, 42),
+            (SubtitleSize::Small, 32),
+            (SubtitleSize::Medium, 43),
+            (SubtitleSize::Large, 56),
         ] {
             let style = TextStyle {
                 size,
@@ -191,6 +214,54 @@ mod tests {
             };
             assert_eq!(size_points(style), expected);
         }
+    }
+
+    #[test]
+    fn fontsize_for_em_uses_the_bundled_face_metrics() {
+        let font = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/fonts/InstrumentSans-Medium.ttf"
+        ));
+        let num_tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let table_offset = |tag: &[u8; 4]| -> usize {
+            let record = (0..num_tables)
+                .map(|index| 12 + index * 16)
+                .find(|&offset| &font[offset..offset + 4] == tag)
+                .unwrap();
+            let offset = u32::from_be_bytes([
+                font[record + 8],
+                font[record + 9],
+                font[record + 10],
+                font[record + 11],
+            ]);
+            usize::try_from(offset).unwrap()
+        };
+        let head = table_offset(b"head");
+        let units_per_em = u16::from_be_bytes([font[head + 18], font[head + 19]]);
+        let os2 = table_offset(b"OS/2");
+        let win_ascent = u16::from_be_bytes([font[os2 + 74], font[os2 + 75]]);
+        let win_descent = u16::from_be_bytes([font[os2 + 76], font[os2 + 77]]);
+        assert_eq!(
+            (units_per_em, win_ascent, win_descent),
+            (UNITS_PER_EM, WIN_ASCENT, WIN_DESCENT)
+        );
+        assert_eq!((UNITS_PER_EM, WIN_ASCENT, WIN_DESCENT), (1_000, 986, 350));
+
+        let expected = 32.0 * 1.336;
+        assert!((fontsize_for_em(32.0) - expected).abs() < 1e-4);
+
+        for (size, em, expected_points) in [
+            (SubtitleSize::Small, SIZE_SMALL, 32),
+            (SubtitleSize::Medium, SIZE_MEDIUM, 43),
+            (SubtitleSize::Large, SIZE_LARGE, 56),
+        ] {
+            let style = TextStyle {
+                size,
+                ..TextStyle::default()
+            };
+            assert_eq!(size_points(style), expected_points, "{em} em");
+        }
+        assert_eq!((SIZE_SMALL, SIZE_MEDIUM, SIZE_LARGE), (24, 32, 42));
     }
 
     #[test]
