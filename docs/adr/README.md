@@ -25,7 +25,7 @@ Claude with the owner's delegation.
 | [0012](0012-segment-based-playable-model.md) | Segment-based Playable model | Accepted |
 | [0013](0013-input-model-and-focus.md) | All input methods, one focus engine, desktop layout | Accepted |
 | [0014](0014-audio-output-and-passthrough.md) | Audio output and experimental passthrough | Accepted |
-| [0015](0015-subtitle-stack.md) | Subtitle stack | Accepted |
+| [0015](0015-subtitle-stack.md) | Subtitle stack | Superseded by 0052 (2026-12-20) |
 | [0016](0016-motion-system.md) | Motion system | Accepted |
 | [0017](0017-fonts-and-icons.md) | Fonts and icons | Accepted |
 | [0018](0018-no-telemetry.md) | No telemetry | Accepted |
@@ -36,7 +36,7 @@ Claude with the owner's delegation.
 | [0023](0023-release-signing-readiness.md) | Release signing readiness | Accepted; superseded in part by 0035 (Windows signing) |
 | [0024](0024-marquee-visual-design.md) | Marquee visual design | Accepted (owner, 2026-12-01); glass over video is rendered per 0025 |
 | [0025](0025-video-and-ui-composition.md) | Video and UI composition (one layer in phase 1; HDR output in phase 2) | Accepted for phase 1 (2026-12-06); HDR output is decided in phase 2 by a superseding ADR (S7 or S8) |
-| [0026](0026-security-model.md) | Security model | Accepted |
+| [0026](0026-security-model.md) | Security model | Accepted; superseded in part by 0052 (2026-12-20) |
 | [0027](0027-data-lifecycle.md) | Data lifecycle | Accepted |
 | [0028](0028-diagnostics-without-telemetry.md) | Diagnostics without telemetry | Accepted |
 | [0029](0029-network-tls-and-credentials.md) | Network, TLS and credentials | Accepted |
@@ -62,3 +62,4 @@ Claude with the owner's delegation.
 | [0049](0049-unforgeable-hardware-tokens-in-core.md) | Unforgeable hardware tokens in `koma-core` and shared GPU setup in `koma-render`; refines 0019 | Accepted (2026-12-15) |
 | [0050](0050-mutation-budget-900-s-and-in-place-ci.md) | Mutation gate budget of 900 s and in-place CI mutation runs; supersedes 0041 in part | Accepted (owner, 2026-12-17) |
 | [0051](0051-slint-backdrop-blur-in-encoded-srgb.md) | Slint backdrop blur in encoded sRGB on UNORM window surfaces | Accepted (2026-12-20, owner delegation 2026-12-20) |
+| [0052](0052-subtitles-rendered-through-libass.md) | Subtitles rendered through libass | Accepted (2026-12-20, owner approval 2026-12-20) |
