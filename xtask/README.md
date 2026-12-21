@@ -78,13 +78,11 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   A diff whose Rust files are all under `CARGO_TEST_DIRS` runs only the cargo-test group; a mixed diff also excludes
   that glob from the nextest group and runs it after the first group. Each invocation removes `mutants.out`, so only
   the last group's outcomes remain after a mixed or full run.
-  A diff whose Rust files are all under `CARGO_TEST_DIRS` runs only the cargo-test group; a mixed diff also excludes
-  that glob from the nextest group and runs it after the first group.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - `--in-place` is off by default so local runs mutate a copy rather than tracked files. CI passes it only in its
   throwaway checkout, where cargo-mutants restores each file after its scenario; with in-place mode the shared
   target folder keeps matching the workspace path, so the baseline does not rebuild workspace crates under a
-  scratch path. No cargo build or test may follow the mutation gate in the same job.
+  scratch path. No cargo build or test may follow the mutation gate in the same job after its final invocation.
 - The coverage regex uses syntax valid both for the `regex` crate and for LLVM's POSIX-style engine, which
   `llvm-cov` applies to `--ignore-filename-regex` (found 2026-12-03: a `(?:` group silently matched nothing).
 
