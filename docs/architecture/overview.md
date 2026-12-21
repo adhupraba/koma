@@ -25,12 +25,12 @@ koma-core ──► nothing in Koma (no IO)
 | koma-metadata | TMDB, Fanart.tv, MDBList, NFO providers; merge; OpenSubtitles search | no |
 | koma-artwork | fetch/decode/resize/cache, BlurHash, colours | no |
 | koma-net | HTTP, TLS, rate limits, retries, cache, offline mode | no |
-| koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath`; a call hanging inside the OS cannot be interrupted ([README](../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
+| koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath`; since step 6a: `LocalSource::list` lists folders for sidecar discovery; a call hanging inside the OS cannot be interrupted ([README](../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
 | koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts; since step 4b: plays files with sound and picture, seeks exactly or while dragging, and goes on without a sound device; subtitles and hardware decoding follow ([README](../../crates/koma-player/README.md)) | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
 | koma-render | shared GPU setup (`koma_render::open_device`, used by `koma-viewer` and `koma-app` per [ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)), wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
 | koma-audio | output, DSP, passthrough; since step 4a: channel layouts, mixing, resampling, speed at unchanged pitch, limiter, audio clock, sound device on Linux ([README](../../crates/koma-audio/README.md)) | **yes** (passthrough module) |
-| koma-subs | parsers, renderer, libass bridge, sidecar matching | **yes** (libass module) |
+| koma-subs | subtitle text decoding, SRT/WebVTT/TTML/MicroDVD parsers, sidecar matching and ASS writing since step 6a; the libass bridge and subtitle canvas follow in step 6b ([README](../../crates/koma-subs/README.md)) | no in 6a; **yes** with the libass module in 6b |
 | koma-platform | OS integrations: credentials, media keys, window chrome, reduced-motion preference (video-layer surfaces if phase 2 adopts them) | **yes** |
 | xtask | dev automation and gates | no |
 Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).

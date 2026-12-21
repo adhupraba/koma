@@ -1,11 +1,17 @@
 # koma-fuzz
 
-Fuzz targets for `koma-ffmpeg` ([ADR-0026](../docs/adr/0026-security-model.md)), built with `cargo-fuzz` on a dated
-nightly toolchain. `fuzz/` is a workspace of its own, excluded from the gated one (root `Cargo.toml`), so the
-gates of `cargo xtask ci` (clippy, coverage, mutants, `cargo deny`) do not see it; its `Cargo.lock` is committed.
-`libfuzzer-sys` 0.4.13 is licensed `(MIT OR Apache-2.0) AND NCSA`; NCSA, for the vendored libFuzzer, is admitted for this
-crate only by [ADR-0039](../docs/adr/0039-ncsa-for-the-fuzz-crate.md) (the fuzz binaries are never shipped). Check the
-licences with `cargo deny --manifest-path fuzz/Cargo.toml check licenses`.
+Fuzz targets for `koma-ffmpeg` and `koma-subs` ([ADR-0026](../docs/adr/0026-security-model.md)), built with
+`cargo-fuzz` on a dated nightly toolchain. `fuzz/` is a workspace of its own, excluded from the gated one (root
+`Cargo.toml`), so the gates of `cargo xtask ci` (clippy, coverage, mutants, `cargo deny`) do not see it; its
+`Cargo.lock` is committed. `libfuzzer-sys` 0.4.13 is licensed `(MIT OR Apache-2.0) AND NCSA`; NCSA, for the vendored
+libFuzzer, is admitted for this crate only by [ADR-0039](../docs/adr/0039-ncsa-for-the-fuzz-crate.md) (the fuzz
+binaries are never shipped). Check the licences with
+`cargo deny --manifest-path fuzz/Cargo.toml check licenses`.
+
+The workspace depends on `koma-ffmpeg`, so every build and run needs the pinned FFmpeg build and its environment:
+`cargo xtask ffmpeg build` followed by `eval "$(cargo xtask ffmpeg env)"`. Step 6b Task 9 adds the
+`libass_script` and `libass_chunk` targets and libass to this build later, so that pull request rebases these shared
+fuzz files.
 
 ## Targets
 - `demux`: the input's bytes go into a `MemoryRandomAccess` (`koma-core`'s `fakes` feature) and through
@@ -15,6 +21,13 @@ licences with `cargo deny --manifest-path fuzz/Cargo.toml check licenses`.
 - `probe_mapping`: `ProbeData` built from `arbitrary::Unstructured` (at most 64 streams, 2,000 chapters and 64 custom
   channel ids per stream; enumeration codes near FFmpeg's values, every other field arbitrary), then `map_probe`.
   It reaches the mapping through `koma-ffmpeg`'s `fuzz` feature.
+- `subtitle_text`: passes arbitrary bytes to `koma_subs::text::decode` and discards the result.
+- `srt`, `webvtt`, `ttml`: decode arbitrary bytes with `koma_subs::text::decode` (returning early on an error), then
+  parse with the matching parser (`koma_subs::srt::parse`, `koma_subs::webvtt::parse`,
+  `koma_subs::ttml::parse`) and discard the result.
+- `microdvd`: decodes arbitrary bytes with `koma_subs::text::decode`, then calls
+  `koma_subs::microdvd::parse` and `koma_subs::microdvd::parse_with_frame_rate` with 25 fps and discards both
+  results.
 
 Only Koma's code is instrumented: FFmpeg's C code runs on the crafted bytes but is built without sanitizers or
 coverage, since FFmpeg is fuzzed upstream ([step 3 design](../docs/superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md#fuzzing-adr-0026)).
@@ -24,22 +37,45 @@ Install the toolchain and the tool once: `rustup toolchain install nightly-2026-
 `cargo install --locked cargo-fuzz@0.13.2`. Then, from the repository root, after `cargo xtask ffmpeg build`:
 
 ```sh
+cargo xtask ffmpeg build
 eval "$(cargo xtask ffmpeg env)"
+cargo +nightly-2026-12-10 check --manifest-path fuzz/Cargo.toml
 mkdir -p fuzz/corpus/demux
 find crates/koma-ffmpeg/tests/media -type f ! -name 'generate*' -exec cp {} fuzz/corpus/demux/ \;
-cargo +nightly-2026-12-10 fuzz run demux -- -max_total_time=60
-cargo +nightly-2026-12-10 fuzz run probe_mapping -- -max_total_time=60
+for target in subtitle_text srt webvtt ttml microdvd; do
+  mkdir -p "fuzz/corpus/$target"
+done
+cp crates/koma-subs/tests/fixtures/formats/* fuzz/corpus/subtitle_text/
+cp crates/koma-subs/tests/fixtures/formats/sample.srt fuzz/corpus/srt/
+cp crates/koma-subs/tests/fixtures/formats/sample.vtt fuzz/corpus/webvtt/
+cp crates/koma-subs/tests/fixtures/formats/sample.ttml fuzz/corpus/ttml/
+cp crates/koma-subs/tests/fixtures/formats/sample.sub fuzz/corpus/microdvd/
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu demux -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu subtitle_text -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu srt -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu webvtt -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu ttml -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu microdvd -- -max_total_time=60
 ```
 
+The `subtitle_text` corpus is seeded from all four fixture files under
+`crates/koma-subs/tests/fixtures/formats/`; each parser target is seeded from its own fixture (`sample.srt`,
+`sample.vtt`, `sample.ttml` and `sample.sub`). The explicit target is needed because the prebuilt `cargo-fuzz` is a
+musl binary and would otherwise build for its own target.
+
 `fuzz/target/`, `fuzz/corpus/` and `fuzz/artifacts/` are git-ignored. The weekly `fuzz` job of
-[`scheduled.yml`](../.github/workflows/scheduled.yml) runs each target for 10 minutes the same way and uploads
-`fuzz/artifacts/` when it fails.
+[`scheduled.yml`](../.github/workflows/scheduled.yml) runs all seven targets for 10 minutes each the same way and
+uploads `fuzz/artifacts/` when it fails; 6b Task 9 adds two libass targets (nine in total).
 
 A 60-second run on the Linux development machine (2026-12-12, seeded with the test clips for `demux`) found no crash:
 `demux` made 8,252 runs (135 per second, libFuzzer's `cov` 676), `probe_mapping` 457,817 runs (7,505 per second,
-`cov` 499).
+`cov` 499). On 2026-12-21, smoke runs of the five subtitle targets with `-runs=1000` each and their seeded fixtures
+found no crash (`cov` at the end: `subtitle_text` 1,901, `srt` 2,461, `webvtt` 2,727, `ttml` 3,691, `microdvd`
+2,369).
 
 ## A crash
-Reproduce it with `cargo +nightly-2026-12-10 fuzz run <target> fuzz/artifacts/<target>/<file>`, fix it, and add a
-regression test to `koma-ffmpeg` that feeds the same input (from memory, as the other tests do). Never commit an
-input that holds personal data or third-party media.
+Reproduce it with
+`cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu <target> fuzz/artifacts/<target>/<file>`, fix it,
+and add a regression test to `koma-ffmpeg` or `koma-subs` that feeds the same input (from memory, as the other tests
+do). Never commit an input that holds personal data or third-party media.

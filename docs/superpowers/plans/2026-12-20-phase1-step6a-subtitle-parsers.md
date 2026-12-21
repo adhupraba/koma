@@ -303,7 +303,7 @@ Both plans follow this order. The second pull request to merge rebases the share
   - **Placement:** a region's `tts:origin="X% Y%"`, `tts:extent="W% H%"`, `tts:displayAlign` (`before` default → anchor Top at `line = origin_y`; `after` → anchor Bottom at `line = origin_y + extent_h`; `center` → anchor Center at `line = origin_y + extent_h / 2`, matched case-insensitively) and `tts:textAlign` (`start`/`left` → Start, `center` → Center, `end`/`right` → End; default Center; `middle` is not accepted). Horizontal `position` is computed from the region's box using the alignment that applies to the paragraph: `origin_x` for Start, `origin_x + extent_w / 2` for Center, `origin_x + extent_w` for End, so a paragraph or container `tts:textAlign` override moves the position to that edge or centre of the region while keeping the region's `line`/vertical anchor (review 1 M4). Percent values accept integer or up-to-2-decimal numbers; sums saturate at 100%; all values are integer hundredths of a percent and midpoints (`extent_h / 2`, `extent_w / 2`) round half up (e.g. `origin="20% 20%"`, `extent="60% 15.01%"`, `displayAlign="center"` gives `line = 27.51 %`). A missing `tts:extent` is treated as zero height (deliberate simplification; document in rustdoc). A region without percent geometry (a missing or non-percent `tts:origin`, or a non-percent `tts:extent`) is ignored for placement: the cue still parses without region `line`/`position`, while the region styles and text alignment still apply (document in rustdoc). `tts:textAlign` with no region yields `Some(Placement { line: None, anchor: Bottom, position: None, align })`. Apply region/styles to `p` and inherited containers.
   - Lenient skip: an element with an invalid `begin`/`end`/`dur` or resolved `end <= start`, or a `<p>` with no resolvable end, is skipped with its subtree and its line remembered. If at least one cue survives, return it sorted with overlaps kept. If none survives: non-empty TTML with at least one bad timed element → `Err(ParseError::InvalidTime { line: first_bad })`; a valid document with no cues → `Ok(vec![])`.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
   - `parses_clock_and_offset_times_with_begin_end_dur`: `begin="00:00:01.250" end="00:00:03.500"`, `begin="1.5s" dur="2s"`, `begin="500ms" end="2s"`; container `begin` adds to descendants; `end` and `dur` produce exact `MediaTime`s.
   - `parses_frame_and_tick_time_metrics`: `ttp:frameRate="25"` with `begin="00:00:01:12"` = 1.48 s; `begin="50f"` = 2 s; `ttp:tickRate="10000000"` with `begin="123456789t"` = 12.3456789 s; `begin="5t"` with no parameters = 5 s (1 tick per second); `ttp:frameRateMultiplier="1000 1001"` with frameRate 24 and `begin="10f"` = `MediaTime::from_nanos(417_083_333)` (10 × 1001 / 24000 s = 417_083_333.3 ns rounded half away from zero); a container `begin` adds to a child offset.
   - `text_inherits_and_clips_container_end`: `<div begin="0s" end="5s"><p begin="1s">A</p><p begin="1s" end="8s">B</p></div>` gives A `1..5` (inherits container end) and B `1..5` (clipped to it); a `<p begin="1s">` with no end and no container end is skipped, and if it is the only timed element the error is `InvalidTime`.
@@ -320,12 +320,12 @@ Both plans follow this order. The second pull request to merge rebases the share
   - `bad_cue_is_skipped_and_good_cues_kept`: one `<p>` with `begin="soon"` or `end <= begin` among good ones returns the good cues; all bad → `Err(ParseError::InvalidTime { line: first_bad })`.
   - `cues_are_sorted_and_overlaps_are_kept`.
   - `fixture_sample_ttml_parses_expected_cues`.
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-subs ttml::` — Expected: compile error, `parse` missing.
-- [ ] **Step 3: Implement `parse`** following the behaviour above; keep pure helpers for time parsing (clock/frame/offset, tick-rate default, container end inheritance/clipping), percent parsing with half-up midpoint rounding, whitespace collapsing and region placement (missing or non-percent origins ignored, missing extent zero height); use `i128` checked/rational math; check depth before recursing; trim edge breaks with `trim_breaks`; track the first bad line for the skip rule; finish with `sort_cues`.
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Implement `parse`** following the behaviour above; keep pure helpers for time parsing (clock/frame/offset, tick-rate default, container end inheritance/clipping), percent parsing with half-up midpoint rounding, whitespace collapsing and region placement (missing or non-percent origins ignored, missing extent zero height); use `i128` checked/rational math; check depth before recursing; trim edge breaks with `trim_breaks`; track the first bad line for the skip rule; finish with `sort_cues`.
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-subs ttml::` — Expected: all pass.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-subs/src/ttml.rs crates/koma-subs/tests/fixtures/formats/sample.ttml
   git commit -m "feat(subs): parse TTML subtitles" -m "- handle clock/offset times, styles and regions
@@ -351,7 +351,7 @@ Both plans follow this order. The second pull request to merge rebases the share
   - Text: `|` → `LineBreak`; a leading `/` at the start of each line makes that line italic (removed); lowercase `{y:i}`/`{y:b}`/`{y:u}` and `{c:$BBGGRR}` apply to the rest of the current line only (reset at the next `|`); uppercase `{Y:i}`/`{Y:b}`/`{Y:u}` and `{C:$BBGGRR}` apply to the rest of the cue (reset at the next cue); colour is `BB` blue, `GG` green, `RR` red hex pairs; any other `{X:...}` block is dropped; unknown text is kept; `push_text`/`push_break` build spans and `trim_breaks` removes edge breaks when finalising the cue.
   - Lenient skip: malformed or reversed cue lines are skipped, remembering the first bad line and whether it was a timing error as defined above. If at least one cue survives, return it sorted with overlaps kept. If none survives: `Err(ParseError::InvalidTiming { line })` if any line was a timing error, else `Err(ParseError::Malformed { line: first_bad })` for non-empty garbage content; `parse` without an fps line is `Err(ParseError::MissingFrameRate)` as stated above unless a valid fps line exists.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
   - `fps_line_sets_the_frame_rate_and_is_not_a_cue`: `{1}{1}25.000` first line + one cue starting at frame 25 → `1 s`; fps line not returned.
   - `explicit_frame_rate_is_used_when_no_fps_line_exists`: `parse_with_frame_rate("...", 25.0)` and `29.97`; an fps line overrides the argument.
   - `frames_convert_to_media_time_rounded_to_the_nearest_nanosecond`: frame 24 at 23.976 fps → `MediaTime::from_nanos(1_001_001_001)`, frame 1 at 25 fps → `40_000_000`, frame 0 → `0`; overflow frame count → `Err(ParseError::InvalidTiming { line })`.
@@ -365,12 +365,12 @@ Both plans follow this order. The second pull request to merge rebases the share
   - `cr_only_files_parse_like_lf`: a CR-only file parses like the LF one.
   - `cues_are_sorted_and_overlaps_are_kept`.
   - `fixture_sample_sub_parses_expected_cues`.
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-subs microdvd::` — Expected: compile error, functions missing.
-- [ ] **Step 3: Implement** line scanning with `cue::lines`, fps detection/validation, entry sorting and open-end resolution, style code parsing with line/cue scope resets, the timing/malformed classification and the lenient skip rule, `I64_LIMIT` range check and `trim_breaks`; finish with `sort_cues`.
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Implement** line scanning with `cue::lines`, fps detection/validation, entry sorting and open-end resolution, style code parsing with line/cue scope resets, the timing/malformed classification and the lenient skip rule, `I64_LIMIT` range check and `trim_breaks`; finish with `sort_cues`.
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-subs microdvd::` — Expected: all pass.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-subs/src/microdvd.rs crates/koma-subs/tests/fixtures/formats/sample.sub
   git commit -m "feat(subs): parse MicroDVD subtitles" -m "- convert frames with the fps line or a caller rate
@@ -549,13 +549,13 @@ Both plans follow this order. The second pull request to merge rebases the share
 - Add each as a `[[bin]]` with `name`, `path = "fuzz_targets/<name>.rs"`, `test = false`, `doc = false`, `bench = false`. Update `fuzz/Cargo.toml`'s `description` to cover `koma-ffmpeg` and `koma-subs`; update `fuzz/README.md`'s intro and targets.
 - `.github/workflows/scheduled.yml` fuzz job: **the fuzz workspace depends on `koma-ffmpeg`, so every build and run needs `cargo xtask ffmpeg build` and `eval "$(cargo xtask ffmpeg env)"`**; add a `Seed the subtitle corpora` step (`id: seed_subs`) that creates `fuzz/corpus/<target>` and copies fixtures: `subtitle_text` from all four `crates/koma-subs/tests/fixtures/formats/*`; `srt` from `formats/sample.srt`; `webvtt` from `formats/sample.vtt`; `ttml` from `formats/sample.ttml`; `microdvd` from `formats/sample.sub`. Run each new target with `eval "$(cargo xtask ffmpeg env)" && cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu <target> -- -max_total_time=600` (the prebuilt cargo-fuzz is musl and needs the explicit target, as the existing steps do); increase `timeout-minutes` to 120 so all seven targets fit (the existing `demux`/`probe_mapping` plus the five new parser targets); let later targets run after an earlier failure with `if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.seed_subs.outcome == 'success' }}`, matching the existing demux/probe_mapping pattern. Note in the workflow/README comment that 6b Task 9 adds the two libass targets (`libass_script`, `libass_chunk`) and libass to this build, so the job must keep using the built stack and the second PR rebases the shared files.
 
-- [ ] **Step 1: Add the targets, manifest entries and workflow steps**
-- [ ] **Step 2: Build the fuzz workspace**
+- [x] **Step 1: Add the targets, manifest entries and workflow steps**
+- [x] **Step 2: Build the fuzz workspace**
   Run: `cargo xtask ffmpeg build && eval "$(cargo xtask ffmpeg env)" && cargo +nightly-2026-12-10 check --manifest-path fuzz/Cargo.toml` (install the dated nightly as [fuzz/README.md](../../../fuzz/README.md) says) — Expected: PASS after updating `fuzz/Cargo.lock`; a missing API or wrong target name fails here.
-- [ ] **Step 3: Smoke-run each target for a short bounded time** (after the one-time `cargo install --locked cargo-fuzz@0.13.2`, with `eval "$(cargo xtask ffmpeg env)"`, and seeding the corpora as above)
+- [x] **Step 3: Smoke-run each target for a short bounded time** (after the one-time `cargo install --locked cargo-fuzz@0.13.2`, with `eval "$(cargo xtask ffmpeg env)"`, and seeding the corpora as above)
   Run: `cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu <target> -- -runs=1000` for `subtitle_text`, `srt`, `webvtt`, `ttml`, `microdvd` — Expected: no crash or artifact for each.
-- [ ] **Step 4: Update `fuzz/README.md`** with the five targets, per-target seed commands/mapping, the FFmpeg env requirement and that a crash becomes a `koma-subs` regression test; note that 6b Task 9 adds `libass_script` and `libass_chunk` later; keep the description of the excluded fuzz workspace accurate.
-- [ ] **Step 5: Commit**
+- [x] **Step 4: Update `fuzz/README.md`** with the five targets, per-target seed commands/mapping, the FFmpeg env requirement and that a crash becomes a `koma-subs` regression test; note that 6b Task 9 adds `libass_script` and `libass_chunk` later; keep the description of the excluded fuzz workspace accurate.
+- [x] **Step 5: Commit**
   ```bash
   git add fuzz/Cargo.toml fuzz/Cargo.lock fuzz/README.md fuzz/fuzz_targets .github/workflows/scheduled.yml
   git commit -m "test(subs): add subtitle parser fuzz targets" -m "- fuzz text decoding and each text parser
@@ -579,26 +579,26 @@ Both plans follow this order. The second pull request to merge rebases the share
 
 **Parallel:** After Tasks 2–10; only docs. (Task 10 owns `fuzz/README.md` and `scheduled.yml`, so keep them disjoint.)
 
-- [ ] **Step 1: Update the crate READMEs**
+- [x] **Step 1: Update the crate READMEs**
   - `crates/koma-subs/README.md`: purpose (pure Rust side of step 6a; libass bridge/canvas arrive in 6b), public API for `text::decode`, `Cue`/`Span`/`Placement`/`VerticalAnchor`, all four parsers (`parse` and `microdvd::parse_with_frame_rate`), `ass_writer::write`, `sidecar::match_sidecars` (BCP 47 primary subtags), `style` constants; invariants (16 MiB limit before decoding, DTD/depth/node limits, lenient skipping with an error only when no valid cue survives, sorted cues with overlaps kept, no style literals outside `style.rs`, stable sidecar order, no paths in errors); how to test (`cargo test -p koma-subs`, fuzz commands from `fuzz/README.md` with `cargo xtask ffmpeg env`).
   - Add the three **[Verify]** markers next to their invariants/API in this README: V-95 (narrowed: U+2060 renders invisibly with the bundled Instrument Sans; placement tags land as computed), V-96 real-world `chardetng` accuracy, V-97 subtitle style tokens over real video. The code files (`crates/koma-subs/src/text.rs`, `ass_writer.rs`, `style.rs`) already carry the markers and their register rows were added by Tasks 2 and 9; this step adds `crates/koma-subs/README.md` to the `Where` column of each of V-95..V-97.
   - Check/complete `crates/koma-sources/README.md`: `LocalSource::list(Option<&VPath>) -> Result<Vec<Entry>, SourceError>`, `Entry`/`EntryKind`, root via `None`, sorted names, `NotFound` for missing/non-directory, Windows checks, non-UTF-8 names skipped, symlinks not followed (symlinked folders listed as `File`, so the 6d caller tries `list(Some("Subs"))` on any `Subs` entry regardless of `EntryKind`), no paths in errors, same OS-hang limitation as `open`.
   - Check/complete `crates/koma-core/README.md`: the `subtitle` module (`TextStyle`, `SubtitleSize`, `SubtitleColour`, `SubtitleBackground`).
-- [ ] **Step 2: Update `docs/testing/sample-media.md`**
+- [x] **Step 2: Update `docs/testing/sample-media.md`**
   - Add a section after "Generated test clips (committed)": "Synthetic subtitle fixtures (`crates/koma-subs/tests/fixtures/`)" with a table of the four committed fixtures (`formats/sample.srt`, `sample.vtt`, `sample.ttml`, `sample.sub`), its synthetic content, encoding (UTF-8), byte size and SHA-256. Fill sizes/hashes from `wc -c` and `sha256sum`; state that they contain no third-party material and are MIT. The encoding tests build their inputs in code; no encoded text files are committed in 6a (6b Task 8 adds encoded FFmpeg sidecar clips).
   - Do not edit the existing Gaps list: it has no "WebVTT/SRT sidecars and non-UTF-8 sample" line; leave the FFmpeg clip gaps (ASS with font attachment, bitmap clip) for 6b/6c.
-- [ ] **Step 3: Check and finish the verify-register rows (V-95..V-97; 6b uses V-98 onward)**
+- [x] **Step 3: Check and finish the verify-register rows (V-95..V-97; 6b uses V-98 onward)**
   - Rows for V-95 and V-97 were added by Task 9 (PR 6a-3b) and V-96 by Task 2 (PR 6a-2a), each in the PR that added its `[Verify]` marker (the `Subtitles` group after Slint UI is created once by whichever of 6a-2a/6a-3b lands first and appended to by the other). Confirm their text and add `crates/koma-subs/README.md` to each `Where` column (markers are now in both code and README); keep the IDs disjoint from 6b's V-98 onward:
     - `V-95`: "`ass_writer` escaping (`\{`, `\}`, `\` followed by U+2060, `\h`), placement tags and the Default style render in libass 0.17.5 as the tests assume; U+2060 renders invisibly with the bundled Instrument Sans (no tofu) and placement tags land as computed; basis checked 2026-12-20 against libass 0.17.5 `ass_parse.c`/`ass_render.c` and FFmpeg 9.1 `libavcodec/ass.c`" — where `crates/koma-subs/src/ass_writer.rs`, `crates/koma-subs/README.md` — resolved by 6b Task 5's libass round-trip render test (width equality for a backslash cue vs the same cue without U+2060 proving U+2060 invisible, and placement assertions for the `\an`/`\pos` tags) and the spec §7 cue → writer → libass event count/time proptest, closed in the register by 6b Task 5 (PR 6b-2a) — Claude — Open.
     - `V-96`: "`chardetng` 1.0.0 detects real-world legacy subtitle files (Windows-1252, CP1251, Shift_JIS, GBK, Big5) as reliably as the generated multi-sentence test texts; UTF-16 BOM/NUL handling is test-covered" — where `crates/koma-subs/src/text.rs`, `crates/koma-subs/README.md` — resolved on the owner's real subtitle samples — Claude — Open.
     - `V-97`: "The subtitle style tokens (`subtitle-white` #FFFFFF, `subtitle-yellow` #FFE27A, `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42 em at the 1080-line reference) read well over real video" — where `crates/koma-subs/src/style.rs`, `crates/koma-subs/README.md` (values from `docs/design/theme-tokens.md` §1 Palette; link it from the register row as `[theme tokens §1](design/theme-tokens.md#1-palette)`) — resolved by the owner's visual check in phase 1 step 6d/11 — Owner — Open.
-- [ ] **Step 4: Update progress, architecture, roadmap, glossary and strategy**
+- [x] **Step 4: Update progress, architecture, roadmap, glossary and strategy**
   - `docs/progress.md`: Now says 6a is complete (pull requests 6a-1, 6a-2a, 6a-2b, 6a-3a, 6a-3b and 6a-4) with `koma-subs` parsers/writer/sidecar, `LocalSource::list`, fuzz targets and the fixture table; Next action says 6b-1a (`libass` stack, ADR-0052, CI/Flatpak packages) and 6b-1b (fonts/style additions after 6a-3b), then ffi/canvas and 6c follow; In flight cleared for 6a; Deferred findings notes: (a) `ass_writer` writes the em size constants and 6b-1b Task 4 replaces `size_points` with the face-metric Instrument Sans conversion (`fontsize_for_em` parsed from the bundled face's OS/2 win ascent+descent metrics; integer arithmetic, no `u32`↔`f32` casts; 24/32/42 logical px become 32/43/56; no `size_for_height`/`outline_for_height` because libass scales to the configured frame size) (spec §6.5); (b) escaping uses U+2060 and awaits 6b Task 5's libass round-trip render test and spec §7 cue → writer → libass proptest (V-95, closed by 6b Task 5 in PR 6b-2a); (c) ADR-0026's "fuzz target when a parser is written" is met by the shared PR 6a-4 because the fuzz manifest is one file; (d) encoding tests generate their inputs in code and 6b Task 8 adds encoded sidecar media.
   - `docs/architecture/overview.md`: `koma-subs` row mentions the 6a pure parsers/matching/writer, with the libass bridge/canvas from 6b still to come; `koma-sources` row mentions `LocalSource::list` for sidecar discovery.
   - `docs/roadmap.md`: step 6 status line records 6a done and 6b–6d pending.
   - `docs/glossary.md`: add Sidecar, SDH (hearing-impaired), MicroDVD, TTML and VerticalAnchor (cue box vertical anchor) terms.
   - `docs/testing/strategy.md`: fuzz row lists the existing `demux`/`probe_mapping` targets and the five 6a parser targets (`subtitle_text`, `srt`, `webvtt`, `ttml`, `microdvd`) (seven in all) and their fixture seeds, and states that 6b Task 9 adds `libass_script` and `libass_chunk` (nine targets in total); note the fuzz job runs `cargo xtask ffmpeg build` and `eval "$(cargo xtask ffmpeg env)"`.
-- [ ] **Step 5: Verify docs and commit**
+- [x] **Step 5: Verify docs and commit**
   Run: `cargo xtask check-docs` — Expected: `[ok]`; `cargo xtask lint-tokens` remains `[ok]` (it checks `.slint` files only; the `style.rs` token test is the check for `koma-subs`).
   ```bash
   git add crates/koma-subs/README.md crates/koma-sources/README.md crates/koma-core/README.md docs/progress.md docs/verify-register.md docs/testing/sample-media.md docs/testing/strategy.md docs/architecture/overview.md docs/roadmap.md docs/glossary.md docs/superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md

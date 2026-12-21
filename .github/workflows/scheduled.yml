@@ -85,12 +85,14 @@ jobs:
           CARGO_INCREMENTAL: "1"
         run: cargo xtask mutants-full
 
-  # Fuzzes koma-ffmpeg (ADR-0026) on a dated nightly toolchain; not a required check. A crash fails the run and
-  # uploads its input, which becomes a regression test (docs/testing/strategy.md).
+  # Fuzzes koma-ffmpeg and koma-subs (ADR-0026) on a dated nightly toolchain; not a required check. A crash fails the
+  # run and uploads its input, which becomes a regression test (docs/testing/strategy.md). The fuzz workspace depends
+  # on koma-ffmpeg, so every build and run uses cargo xtask ffmpeg build and its env. Step 6b Task 9 adds the
+  # libass_script and libass_chunk targets and libass to this build, so later changes rebase these shared fuzz files.
   fuzz:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 4 * * 0'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-03)
       - name: Install the pinned and the fuzzing toolchains
@@ -137,6 +139,44 @@ jobs:
         run: |
           eval "$(cargo xtask ffmpeg env)"
           cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=600
+      - name: Seed the subtitle corpora
+        id: seed_subs
+        if: ${{ !cancelled() }}
+        run: |
+          for target in subtitle_text srt webvtt ttml microdvd; do
+            mkdir -p "fuzz/corpus/$target"
+          done
+          cp crates/koma-subs/tests/fixtures/formats/* fuzz/corpus/subtitle_text/
+          cp crates/koma-subs/tests/fixtures/formats/sample.srt fuzz/corpus/srt/
+          cp crates/koma-subs/tests/fixtures/formats/sample.vtt fuzz/corpus/webvtt/
+          cp crates/koma-subs/tests/fixtures/formats/sample.ttml fuzz/corpus/ttml/
+          cp crates/koma-subs/tests/fixtures/formats/sample.sub fuzz/corpus/microdvd/
+      # The subtitle targets run even when an earlier target found a crash, so one run reports every target.
+      - name: Fuzz subtitle_text
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.seed_subs.outcome == 'success' }}
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu subtitle_text -- -max_total_time=600
+      - name: Fuzz srt
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.seed_subs.outcome == 'success' }}
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu srt -- -max_total_time=600
+      - name: Fuzz webvtt
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.seed_subs.outcome == 'success' }}
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu webvtt -- -max_total_time=600
+      - name: Fuzz ttml
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.seed_subs.outcome == 'success' }}
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu ttml -- -max_total_time=600
+      - name: Fuzz microdvd
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.seed_subs.outcome == 'success' }}
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu microdvd -- -max_total_time=600
       - name: Upload the crashing inputs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)

@@ -27,6 +27,11 @@
 | Run | The stretch of sound between two silences at the audio output; inside a run the audio clock moves evenly (`koma-audio`) |
 | WSOLA | Waveform-similarity overlap-add: changes the speed of sound by joining blocks where their waveforms match, so the pitch stays ([ADR-0040](adr/0040-pcm-audio-pipeline.md)) |
 | VPath | A file inside a source: the source's id and a `/`-separated relative path that cannot climb out of it by `..` or `\`; each source joins the components safely for its own system (`koma-core`) |
+| Sidecar | A subtitle file next to a video file, or in a `Subs` folder beside it, named after the video's stem with optional language, forced or hearing-impaired flags; matched by `koma-subs::sidecar` |
+| SDH (hearing-impaired) | Subtitles for the deaf and hard of hearing: text that also names sounds and speakers; sidecar names mark them with `SDH` or `HI` (`koma-subs`) |
+| MicroDVD | A frame-based text subtitle format with an `{1}{1}fps` frame-rate line, `{start}{end}` frame timings and vertical-bar line breaks; parsed by `koma-subs::microdvd` |
+| TTML | Timed Text Markup Language, an XML subtitle format (including IMSC- and DFXP-shaped documents); parsed by `koma-subs::ttml` without DTDs and with bounded nodes, depth and attributes |
+| VerticalAnchor | Which part of a subtitle cue's box sits at its placement line (`Top`, `Center` or `Bottom`); `koma-subs::cue::VerticalAnchor` |
 | Row (shelf) | Horizontal list on Home and detail pages (Continue watching, Recently added…) |
 | Marquee | Koma's visual design: a cinema house at showtime ([ADR-0024](adr/0024-marquee-visual-design.md)) |
 | House colour | Koma's own page colour, plum-black `house` |

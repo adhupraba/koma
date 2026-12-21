@@ -59,6 +59,20 @@ recreates them (about 680 KB in total) and writes `generated.txt` (the FFmpeg ve
 Encoder output can differ between FFmpeg versions, so the committed files are the reference; regenerate only when a
 test needs a new clip, and update this table in the same commit.
 
+## Synthetic subtitle fixtures (`crates/koma-subs/tests/fixtures/`)
+The four files in `crates/koma-subs/tests/fixtures/formats/` are synthetic subtitle fixtures for the step 6a
+parsers. They contain no third-party material and are licensed MIT with the repository.
+
+| File | Content | Encoding | Size (bytes) | SHA-256 |
+|---|---|---|---|---|
+| `formats/sample.srt` | Two overlapping cues, one with `<i>` | UTF-8 | 129 | `165c65aee1dcdb37a1f3197e9717558d2d4320ee102fa7833e7da9c8d39def36` |
+| `formats/sample.vtt` | `WEBVTT` header, `NOTE`, `STYLE` and `REGION` blocks, one cue with settings and inline tags | UTF-8 | 331 | `87aa3c3c0cda2d7c1f8a0ae38b31e6404cc344c6e2e337606584c606d1febc37` |
+| `formats/sample.ttml` | TTML2/IMSC-shaped document with two cues, a style reference and a region with origin, extent and display alignment | UTF-8 | 797 | `dbfa4dd00131e77fadfc1b834c96f1e6b41071093136bd149438abf160b32201` |
+| `formats/sample.sub` | MicroDVD frame-rate marker and two cues with style codes | UTF-8 | 104 | `333483564dda69eab5e9cd91cca6756dbd1a16c65fd6b1fa6b369a2f4c133db0` |
+
+The encoding tests build their inputs in code; no encoded text files are committed in 6a (6b Task 8 adds encoded
+FFmpeg sidecar clips).
+
 ## Gaps to fill with public samples (owner: "collect public samples")
 HDR10, HLG, Dolby Vision (profiles 5, 7, 8), HDR10+, AV1, VP9, VC-1, MPEG-2, MKV with ASS + embedded
 fonts, PGS, VobSub, DVB subtitles, TrueHD/Atmos, DTS/DTS-HD MA, E-AC-3 (Atmos), FLAC/Opus multichannel,

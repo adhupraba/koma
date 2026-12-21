@@ -354,6 +354,40 @@ pub(crate) fn trim_breaks(spans: &mut Vec<Span>) {
     spans.truncate(spans.len() - trailing);
 }
 
+/// Returns whether a line contains only whitespace.
+pub(crate) fn is_blank(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+/// Returns whether a line contains the `-->` cue timing arrow.
+pub(crate) fn is_timing_line(line: &str) -> bool {
+    line.contains("-->")
+}
+
+/// Appends one line of cue text to `text`, keeping at most [`MAX_CUE_TEXT_BYTES`] bytes.
+///
+/// Returns whether further lines may still fit. A line that crosses the cap is truncated at a
+/// character boundary and stops further appends.
+pub(crate) fn append_capped_line(text: &mut String, line: &str) -> bool {
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let remaining = MAX_CUE_TEXT_BYTES - text.len();
+    if line.len() <= remaining {
+        text.push_str(line);
+        return text.len() < MAX_CUE_TEXT_BYTES;
+    }
+    let mut end = 0;
+    for (index, _) in line.char_indices() {
+        if index > remaining {
+            break;
+        }
+        end = index;
+    }
+    text.push_str(&line[..end]);
+    false
+}
+
 /// A lazy iterator over the logical lines of a subtitle document.
 #[derive(Clone)]
 pub(crate) struct Lines<'a> {
