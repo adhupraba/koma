@@ -2195,7 +2195,7 @@ mod tests {
 
     #[test]
     fn region_placement_follows_effective_alignment_within_the_region_box() {
-        let head = "<region xml:id=\"r\" tts:origin=\"15% 70%\" tts:extent=\"50% 20%\"/>";
+        let head = "<region xml:id=\"r\" tts:origin=\"15% 70%\" tts:extent=\"50% 20%\" tts:displayAlign=\"before\"/>";
         let body = concat!(
             "<p begin=\"0s\" end=\"1s\" region=\"r\" tts:textAlign=\"start\">Start</p>",
             "<p begin=\"0s\" end=\"1s\" region=\"r\" tts:textAlign=\"center\">Center</p>",
@@ -2889,6 +2889,7 @@ mod tests {
         assert_eq!(parse_percent("0%").unwrap().hundredths(), 0);
         assert_eq!(parse_percent("100%").unwrap().hundredths(), 10_000);
         assert_eq!(parse_percent("15.01%").unwrap().hundredths(), 1_501);
+        assert_eq!(parse_percent("15.25%").unwrap().hundredths(), 1_525);
         assert_eq!(parse_percent("5.5%").unwrap().hundredths(), 550);
         assert_eq!(parse_percent("20%").unwrap().hundredths(), 2_000);
         for invalid in [
