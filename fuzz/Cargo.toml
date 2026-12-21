@@ -1,6 +1,6 @@
 [package]
 name = "koma-fuzz"
-description = "Fuzz targets for koma-ffmpeg (ADR-0026), built with cargo-fuzz on a nightly toolchain"
+description = "Fuzz targets for koma-ffmpeg and koma-subs (ADR-0026), built with cargo-fuzz on a nightly toolchain"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -17,6 +17,7 @@ members = ["."]
 libfuzzer-sys = "0.4.13"
 koma-core = { path = "../crates/koma-core", features = ["fakes"] }
 koma-ffmpeg = { path = "../crates/koma-ffmpeg", features = ["fuzz"] }
+koma-subs = { path = "../crates/koma-subs" }
 
 [[bin]]
 name = "demux"
@@ -28,6 +29,41 @@ bench = false
 [[bin]]
 name = "probe_mapping"
 path = "fuzz_targets/probe_mapping.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "subtitle_text"
+path = "fuzz_targets/subtitle_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "srt"
+path = "fuzz_targets/srt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webvtt"
+path = "fuzz_targets/webvtt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ttml"
+path = "fuzz_targets/ttml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "microdvd"
+path = "fuzz_targets/microdvd.rs"
 test = false
 doc = false
 bench = false
