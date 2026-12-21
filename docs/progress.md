@@ -24,7 +24,7 @@ Phase 1 step 5c is complete, including the glow cost follow-up (pull request #71
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-- Step 6a-3a (MicroDVD, branch `feat/subs-microdvd`): the MicroDVD parser (`microdvd.rs`, `sample.sub`) ([plan](superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md), Task 6), split from PR #78 for the macOS mutation budget. PR #73 (6a-1), PR #74 (6b-1a), PR #75 (6a-2a) and PR #76 (6a-3b) are merged.
+- Step 6a-3a (MicroDVD, branch `feat/subs-microdvd`): the MicroDVD parser (`microdvd.rs`, `sample.sub`) ([plan](superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md), Task 6), split from PR #78 for the macOS mutation budget. PR #73 (6a-1), PR #74 (6b-1a), PR #75 (6a-2a), PR #76 (6a-3b) and PR #77 (6a-2b) are merged.
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
