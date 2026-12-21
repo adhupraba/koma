@@ -13,6 +13,7 @@ pub mod media;
 pub mod playable;
 pub mod playback;
 pub mod source;
+pub mod subtitle;
 pub mod time;
 
 pub use location::{SourceId, VPath, VPathError};
@@ -24,4 +25,5 @@ pub use media::{
 pub use playable::{Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind};
 pub use playback::{Command, PlaybackError, PlayerEvent, PlayerState, Speed, gain};
 pub use source::{Interrupt, RandomAccess, SourceError};
+pub use subtitle::{SubtitleBackground, SubtitleColour, SubtitleSize, TextStyle};
 pub use time::{MediaTime, TimeBase};

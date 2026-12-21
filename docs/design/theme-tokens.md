@@ -32,6 +32,10 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `bulb-off` | `accent` @ 18% | `--bulb-off` | unlit bulbs |
 | `positive` | #86BE84 | `--go` | add buttons (Edit Home) |
 | `negative` | #E2705F | `--stop` | remove, destructive actions, close caption hover |
+| `subtitle-white` | #FFFFFF | `--subtitle-white` | player subtitle text, White (spec §6.5) |
+| `subtitle-yellow` | #FFE27A | `--subtitle-yellow` | player subtitle text, Yellow (spec §6.5) |
+| `subtitle-outline` | #000000 @ 85% | `--subtitle-outline` | player subtitle 5 px outside stroke (spec §6.5) |
+| `subtitle-box` | #0C0609 @ 75% | `--subtitle-box` | player subtitle background box; padding from the outline width (spec §6.5) |
 
 ## 2. Page colour from artwork (`room`)
 
@@ -129,7 +133,7 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `type-card-subtitle` | Sans 400 | 13 | 1 | card subtitles, hints |
 | `type-label` | Sans 500 | 13 | 1 | field labels, spec labels (12.5) |
 | `type-badge` | Sans 500 | 12 | 1 | certificate and picture badges |
-| `type-subtitle` | Sans 500 | 24 / 32 / 42 | 1 | player subtitles (Small/Medium/Large), white or yellow, 5 px outside stroke |
+| `type-subtitle` | Sans 500 | 24 / 32 / 42 | 1 | player subtitles (Small/Medium/Large), 24 / 32 / 42 em at a 1080-line reference video rectangle, white or yellow, 5 px outside stroke or `subtitle-box` box |
 
 ## 6. Space and size
 
