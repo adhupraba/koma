@@ -156,7 +156,7 @@ Both plans follow this order. The second pull request to merge rebases the share
 - Detection order: reject over-limit before any decoding; UTF-8 BOM; UTF-16 LE/BE BOM (`encoding_rs::Encoding::for_bom`); BOM-less UTF-16 from the first 4 KiB (`bytes[..min(len, 4096)]`) by NUL parity: at least 4 NULs total in the window, and the dominant parity count is **strictly more than** 8× the other parity's count → LE when odd offsets dominate, BE when even offsets dominate; strict UTF-8; else `chardetng::EncodingDetector::new(Iso2022JpDetection::Deny)` (ISO-2022-JP is 7-bit and already accepted by strict UTF-8, so `Allow` is dead), `feed(bytes, true)`, `guess(None, Utf8Detection::Allow)`, decode through `encoding_rs`. BOMs are removed.
 - **[Verify] V-96:** accuracy on real-world legacy files beyond the generated test texts; mark in the module doc comment and add the row to `docs/verify-register.md` in this PR (create the `Subtitles` group after Slint UI if it is absent; otherwise append to it): "`chardetng` 1.0.0 detects real-world legacy subtitle files (Windows-1252, CP1251, Shift_JIS, GBK, Big5) as reliably as the generated multi-sentence test texts; UTF-16 BOM/NUL handling is test-covered" — where `crates/koma-subs/src/text.rs` (Task 11 also adds the marker to `crates/koma-subs/README.md` and extends `Where`) — resolved on the owner's real subtitle samples — Claude — Open.
 
-- [ ] **Step 1: Write the failing tests** (all inputs built in the tests; no binary fixture files)
+- [x] **Step 1: Write the failing tests** (all inputs built in the tests; no binary fixture files)
   - Helper `legacy_sample()` returns per-encoding source text (plain synthetic SRT lines, `.srt`-shaped, CRLF line ends, MIT). Per-encoding minimums: at least 300 non-ASCII characters and at least 5 distinct sentences for CP1251, Shift_JIS, GBK and Big5; at least 60 accented letters across at least 8 distinct sentences for Windows-1252 (accented letters are only 3–8 % of French/Spanish text, so 300 would need padding):
     - Windows-1252: `Café, déjà vu — señor…` sentences (≥ 8 distinct sentences, ≥ 60 accented letters, e.g. about a lantern, a rainy street, a letter, a window and a song).
     - CP1251: `Привет, мир! Это проверка кодировки.…` (5 sentences, ≥ 300 non-ASCII characters).
@@ -171,12 +171,12 @@ Both plans follow this order. The second pull request to merge rebases the share
     - `utf8_with_a_null_byte_stays_utf8` (valid UTF-8 containing one NUL is not treated as UTF-16).
     - `legacy_encodings_are_guessed_and_decoded`: for each of the five encodings, assert `detect(&bytes)?.name()` is `windows-1252`, `windows-1251`, `Shift_JIS`, `GBK` or `Big5` respectively and `decode(&bytes)? == expected`. If chardetng misdetects a generated sample, change the sample text (never the code or the test) and say so in the README.
     - `input_over_16_mib_is_refused_before_decoding` (`vec![0; MAX_TEXT_BYTES + 1]` → `Err(ParseError::TooLarge)`; `MAX_TEXT_BYTES` ASCII input decodes).
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-subs text::` — Expected: compile error, `decode`/`MAX_TEXT_BYTES` missing.
-- [ ] **Step 3: Implement `decode`** following the detection order above; no panic on odd-length or malformed UTF-16 (encoding_rs replacement is acceptable); no allocation before the size check; unit-test every branch of the NUL heuristic with the boundary cases. Add the V-96 row to `docs/verify-register.md`.
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Implement `decode`** following the detection order above; no panic on odd-length or malformed UTF-16 (encoding_rs replacement is acceptable); no allocation before the size check; unit-test every branch of the NUL heuristic with the boundary cases. Add the V-96 row to `docs/verify-register.md`.
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-subs text::` — Expected: all pass.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-subs/src/text.rs docs/verify-register.md
   git commit -m "feat(subs): detect subtitle text encoding" -m "- handle BOMs, BOM-less UTF-16, UTF-8 and legacy code pages
@@ -247,7 +247,7 @@ Both plans follow this order. The second pull request to merge rebases the share
   - Inline markup preprocessing before `markup::parse_tagged`: drop karaoke timestamp tags `<HH:MM:SS.mmm>`/`<MM:SS.mmm>`; drop `<rt>…</rt>` content (keep the ruby base text); strip WebVTT structural start/end tags (`<v...>`/`</v>`, `<lang...>`/`</lang>`, `<ruby>`/`</ruby>`); strip class suffixes from `<i>`, `<b>`, `<u>` (`<i.x>` → `<i>`, `</i>` unchanged); rewrite every `<c>`/`<c.classes>` start tag to `<font color=...>` when one of the WebVTT default colour classes (`white`, `lime`, `cyan`, `red`, `yellow`, `magenta`, `blue`, `black`) is present (ignoring `bg_*` and unknown classes) or to a colour-less `<font>` otherwise, and rewrite every `</c>` to `</font>` (the colour-less `<font>` pushes and pops a no-op stack entry, so nested colour spans stay balanced); leave `<font>` tags for `markup::parse_tagged`. Then call `markup::parse_tagged` (entities include `&lrm;`, `&rlm;`) and finalise with `cue::trim_breaks`.
   - Lenient skip: a malformed cue timing or `end <= start` is skipped and scanning continues; remember the first bad line. If at least one cue survives, return it sorted. If none survive: `Err(ParseError::InvalidTiming { line: first_bad })` if any timing line was bad; else if the header is followed only by blanks or NOTE/STYLE/REGION blocks → `Ok(vec![])`; else → `Err(ParseError::Malformed { line: first_text_line })` where `first_text_line` is the first non-blank line after the header that is not part of a skipped block.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
   - `parses_header_identifiers_short_timestamps_and_cue_settings`: header `WEBVTT` plus metadata ignored, optional identifier lines, `MM:SS.mmm` and `HH:MM:SS.mmm`; `line:80% position:20% align:start` → `Some(Placement { line: Some(80 %), anchor: Top, position: Some(20 %), align: Start })`; `line:80%,end` → anchor `Bottom`; `line:80%,center` → anchor `Center`; `align:end`/`center`; no settings → `position: None`.
   - `numeric_line_and_vertical_settings_are_ignored_without_failing`: `line:-1 vertical:rl` yields `position: None`; adding `align:center` yields `Some(Placement { line: None, anchor: Bottom, position: None, align: Center })`.
   - `ignores_note_style_and_region_blocks_even_with_arrows`: NOTE containing `00:00:01.000 --> 00:00:02.000`, STYLE CSS and REGION header are not cues; parsing continues after the next blank line.
@@ -264,12 +264,12 @@ Both plans follow this order. The second pull request to merge rebases the share
   - `zero_length_and_reversed_cues_are_skipped`: mixed good + zero/reversed returns the good cue; only bad → `Err(ParseError::InvalidTiming { .. })`.
   - `cues_are_sorted_and_overlaps_are_kept`.
   - `fixture_sample_vtt_parses_expected_placement_and_spans`.
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-subs webvtt::` — Expected: compile error, `parse` missing.
-- [ ] **Step 3: Implement `parse`** following the behaviour above; reuse `cue::lines`, `parse_timestamp`, `sort_cues`, `trim_breaks`; preprocess cue text for WebVTT structural/timestamp/ruby/class tags (rewriting `<c...>`/`</c>` to `<font>`/`</font>` and stripping `<i>`/`<b>`/`<u>` class suffixes) before `markup::parse_tagged`; track the first bad timing line and the first non-blank text line for the skip/error rule.
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Implement `parse`** following the behaviour above; reuse `cue::lines`, `parse_timestamp`, `sort_cues`, `trim_breaks`; preprocess cue text for WebVTT structural/timestamp/ruby/class tags (rewriting `<c...>`/`</c>` to `<font>`/`</font>` and stripping `<i>`/`<b>`/`<u>` class suffixes) before `markup::parse_tagged`; track the first bad timing line and the first non-blank text line for the skip/error rule.
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-subs webvtt::` — Expected: all pass.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-subs/src/webvtt.rs crates/koma-subs/tests/fixtures/formats/sample.vtt
   git commit -m "feat(subs): parse WebVTT subtitles" -m "- skip NOTE, STYLE and REGION blocks

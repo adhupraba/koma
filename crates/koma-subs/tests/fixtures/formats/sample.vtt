@@ -1,0 +1,19 @@
+WEBVTT - Synthetic sample
+
+NOTE
+This note mentions 00:00:01.000 --> 00:00:02.000 and must be skipped.
+
+STYLE
+::cue {
+  color: yellow;
+}
+
+REGION
+id:sample
+width:50%
+lines:2
+
+sample-cue
+00:00:01.000 --> 00:00:04.000 line:80% position:20% align:start
+<v Narrator><i>A quiet street</i> <c.yellow>in the rain</c></v>
+Second <b>line</b>
