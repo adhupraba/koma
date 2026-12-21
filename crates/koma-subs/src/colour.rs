@@ -22,7 +22,7 @@ pub enum VideoMatrix {
     Bt2020,
 }
 
-/// Resolved video matrix and range passed to `SubtitleCanvas::compose`.
+/// Resolved video matrix and range passed to [`crate::SubtitleCanvas::compose`].
 ///
 /// Callers in step 6c build this from `koma_render::colour::Resolved` (`Matrix::Bt601`/`Bt709`/
 /// `Bt2020` -> [`VideoMatrix`], `full_range: resolved.full_range`).
@@ -124,7 +124,6 @@ pub fn video_colour(matrix: ColourMatrix, range: ColourRange) -> Option<VideoCol
 /// Adjusts a straight sRGB subtitle colour for an ASS script's `YCbCr Matrix` header over
 /// `video`, composing the RGB -> header YCbCr -> video RGB affine maps in `f64` and rounding
 /// once.
-#[cfg_attr(not(test), allow(dead_code))] // consumed by canvas.rs in PR 6b-2c
 pub(crate) fn mangle_colour(rgb: [u8; 3], header: AssMatrix, video: VideoColour) -> [u8; 3] {
     let Some((src, src_full)) = header_spec(header) else {
         return rgb;

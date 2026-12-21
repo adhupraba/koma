@@ -1,4 +1,4 @@
-//! Subtitle decoding, parsing, sidecar matching and ASS writing for Koma.
+//! Subtitle decoding, parsing, sidecar matching, ASS writing and libass rendering for Koma.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -11,6 +11,7 @@ mod live;
 mod markup;
 
 pub mod ass_writer;
+pub mod canvas;
 pub mod cue;
 pub mod fonts;
 pub mod microdvd;
@@ -21,6 +22,7 @@ pub mod text;
 pub mod ttml;
 pub mod webvtt;
 
+pub use canvas::{MAX_CANVAS_SIDE, Rect, SubtitleCanvas};
 pub use colour::{VideoColour, VideoMatrix, video_colour};
 pub use error::ParseError;
 pub use ffi::{
