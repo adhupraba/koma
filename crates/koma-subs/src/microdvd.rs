@@ -339,9 +339,12 @@ fn parse_text(raw: &str) -> Vec<Span> {
                 }
             }
             _ => {
-                let first_len = first.len_utf8();
-                let (chunk, tail) = match rest[first_len..].find(['{', '|']) {
-                    Some(offset) => rest.split_at(first_len + offset),
+                let after_first = &rest[first.len_utf8()..];
+                let (chunk, tail) = match after_first.find(['{', '|']) {
+                    Some(offset) => {
+                        let tail = &after_first[offset..];
+                        (&rest[..rest.len() - tail.len()], tail)
+                    }
                     None => (rest, ""),
                 };
                 out.push_text(merged_style(cue_style, line_style), chunk);
