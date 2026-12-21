@@ -356,14 +356,19 @@ PipeWire desktops) with a fixed buffer, falling back to its ALSA host (spike S4,
 the public part of the spec, codec mappings compared with FFmpeg's `spdif` muxer, ADR-0037) + per-OS bitstream output; **experimental** until a tester with a receiver verifies it.
 
 ### 7.6 Subtitles — [ADR-0015](../../adr/0015-subtitle-stack.md)
-- Parsers (Rust, own): SRT, WebVTT, SSA/ASS, TTML, MicroDVD **[Call]**. Bitmap formats (PGS, VobSub, DVB)
+- Parsers: SRT, WebVTT, TTML and MicroDVD in Koma's Rust parsers; SSA/ASS by libass (decoded to UTF-8 first);
+  embedded text through FFmpeg's subtitle decoders into ASS events **[Call]**. Bitmap formats (PGS, VobSub, DVB)
   decoded via FFmpeg into textures.
-- Rendering: text via `cosmic-text`/`swash` into a glyph atlas; full ASS fidelity via **libass** (ISC) FFI. Player
-  subtitles are composited by `koma-render` into the video picture; the Settings preview draws the chosen style with
-  Slint `Text` and an outside stroke.
+- Rendering: every text subtitle through **libass** (ISC) FFI
+  ([ADR-0052](../../adr/0052-subtitles-rendered-through-libass.md)); no `cosmic-text`/`swash` renderer and no
+  renderer trait. The default face is static Instrument Sans Medium with its italic, bold and bold-italic static
+  instances, with per-glyph system fallback through the OS font provider (fontconfig on Linux, DirectWrite on
+  Windows, Core Text on macOS). Linux uses the system fontconfig, FreeType, HarfBuzz and FriBidi and builds only
+  libass; Windows and macOS bundle the stack as shared libraries, with FriBidi dynamic. Embedded MKV font
+  attachments are loaded. Player subtitles are composited by `koma-render` into the video picture; the Settings
+  preview draws the chosen style with Slint `Text` and an outside stroke.
   libass pulls in FriBidi (LGPL-2.1 → dynamic linking), FreeType (choose the FreeType License; credit
-  required), HarfBuzz and, on Linux, fontconfig **[Verify]** licences at integration. Embedded MKV font
-  attachments are loaded.
+  required), HarfBuzz and, on Linux, fontconfig **[Verify]** licences at integration.
 - Sidecar matching (patterns seen in the owner's files, see [sample media](../../testing/sample-media.md)):
   `<video>.srt`, `<video>.<lang>.srt`, `Subs/<Language>.<lang>.srt`, `Subs/<Language>.srt`,
   `Subs/Forced.<lang>.srt`, `Subs/SDH.<lang>.HI.srt`, `Subs/<lang>.srt` → language, forced and SDH/HI flags.
