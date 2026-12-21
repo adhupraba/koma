@@ -40,9 +40,9 @@ const NANOS_PER_SECOND: i128 = 1_000_000_000;
 /// followed at most eight definitions deep, and reference cycles are ignored. When both `end` and
 /// `dur` are present the earlier bound applies. A region's text alignment sets the cue position
 /// within the region's box, so an alignment override on a paragraph moves the position to that
-/// edge or centre of the region. Regions whose `tts:origin` or `tts:extent` is not in percent are
-/// ignored for placement, so their cues keep no `line` or `position`, while their styles and text
-/// alignment still apply.
+/// edge or centre of the region. Regions without percent geometry (a missing or non-percent
+/// `tts:origin`, or a non-percent `tts:extent`) are ignored for placement, so their cues keep no
+/// `line` or `position`, while their styles and text alignment still apply.
 ///
 /// `DOCTYPE` declarations and documents exceeding [`MAX_NODES`] nodes, [`MAX_DEPTH`] element
 /// levels or [`MAX_ATTRIBUTES`] attributes on one element are refused. Invalid time expressions
