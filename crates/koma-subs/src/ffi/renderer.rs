@@ -202,7 +202,7 @@ pub struct Images<'a> {
     _lifetime: PhantomData<&'a AssImage>,
 }
 
-impl<'a> Images<'a> {
+impl Images<'_> {
     pub(super) fn from_raw(head: *mut AssImage) -> Self {
         Self {
             next: head,

@@ -45,7 +45,7 @@ pub enum FfiError {
 /// Values mirror libass 0.17.5 `ASS_YCbCrMatrix` in `ass_types.h` (checked 2026-12-20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssMatrix {
-    /// Header absent; classic VSFilter defaults to BT.601 limited range.
+    /// Header absent; classic `VSFilter` defaults to BT.601 limited range.
     Default,
     /// Header present but not recognised.
     Unknown,
@@ -888,18 +888,16 @@ mod tests {
     #[test]
     fn session_load_script_replaces_the_track() {
         let first = small_ass("Instrument Sans", "&H00FFFFFF", "First");
-        let second = format!(
-            "[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n\n\
+        let second = "[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\n\n\
              [V4+ Styles]\n\
              Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
              Style: Default,Instrument Sans,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1\n\n\
              [Events]\n\
              Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-             Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Second\n"
-        );
+             Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Second\n";
         let mut session = Session::new(SMALL_CONFIG, Some(&first)).unwrap();
         assert!(session.render(500).images().count() > 0);
-        session.load_script(&second).unwrap();
+        session.load_script(second).unwrap();
         assert_eq!(session.render(500).images().count(), 0);
         assert!(session.render(2_500).images().count() > 0);
     }
@@ -1068,6 +1066,109 @@ mod tests {
         }
     }
 
+    fn assert_v95_and_v101(session: &mut Session) {
+        // V-95 (a): U+2060 renders invisibly with Instrument Sans (width equal within +-1 px).
+        let escaped_cue = simple_cue(0, 1_000_000_000, "a\\b", None);
+        let mut u2060_script = ass_writer::write(&[escaped_cue], TextStyle::default());
+        u2060_script.push_str("Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,a\\b\n");
+        session.load_script(&u2060_script).unwrap();
+        let (ex0, _, ex1, _) = render_char_bbox(session, 500);
+        let (rx0, _, rx1, _) = render_char_bbox(session, 2_500);
+        assert!(
+            ((ex1 - ex0) - (rx1 - rx0)).abs() <= 1,
+            "U+2060 changed width: escaped={} raw={}",
+            ex1 - ex0,
+            rx1 - rx0
+        );
+
+        // V-95 (b): placement tags land near requested coordinates.
+        let top_cue = simple_cue(
+            0,
+            1_000_000_000,
+            "Top",
+            Some(Placement {
+                line: Some(percent(2500)),
+                anchor: VerticalAnchor::Top,
+                position: None,
+                align: Align::Center,
+            }),
+        );
+        session
+            .load_script(&ass_writer::write(&[top_cue], TextStyle::default()))
+            .unwrap();
+        let (tx0, ty0, tx1, _) = render_char_bbox(session, 500);
+        assert!(
+            (ty0 - 270).abs() <= 12,
+            "top edge {ty0} not within 12 px of 270"
+        );
+        let centre = i32::midpoint(tx0, tx1);
+        assert!(
+            (centre - 960).abs() <= 2,
+            "centre {centre} not within 2 px of 960"
+        );
+
+        let bottom_cue = simple_cue(
+            0,
+            1_000_000_000,
+            "Bottom",
+            Some(Placement {
+                line: Some(percent(8000)),
+                anchor: VerticalAnchor::Bottom,
+                position: Some(percent(2000)),
+                align: Align::Start,
+            }),
+        );
+        session
+            .load_script(&ass_writer::write(&[bottom_cue], TextStyle::default()))
+            .unwrap();
+        let (bx0, _, _, by1) = render_char_bbox(session, 500);
+        assert!(
+            (by1 - 864).abs() <= 12,
+            "bottom edge {by1} not within 12 px of 864"
+        );
+        assert!(
+            (bx0 - 384).abs() <= 4,
+            "left edge {bx0} not within 4 px of 384"
+        );
+
+        // V-101: measure 'H' cap height with TextStyle Large (Fontsize 56) at 1920x1080.
+        let large_style = TextStyle {
+            size: SubtitleSize::Large,
+            ..TextStyle::default()
+        };
+        let h_cue = simple_cue(0, 1_000_000_000, "H", None);
+        session
+            .load_script(&ass_writer::write(&[h_cue], large_style))
+            .unwrap();
+        let (_, hy0, _, hy1) = render_char_bbox(session, 500);
+        let measured_cap_h = f64::from(hy1 - hy0);
+        let font = include_bytes!("../../../../assets/fonts/InstrumentSans-Medium.ttf");
+        let num_tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let os2_off = (0..num_tables)
+            .map(|i| 12 + i * 16)
+            .find(|&off| &font[off..off + 4] == b"OS/2")
+            .map(|off| {
+                usize::try_from(u32::from_be_bytes([
+                    font[off + 8],
+                    font[off + 9],
+                    font[off + 10],
+                    font[off + 11],
+                ]))
+                .unwrap()
+            })
+            .unwrap();
+        let s_cap_height = f64::from(i16::from_be_bytes([font[os2_off + 88], font[os2_off + 89]]));
+        let fontsize = f64::from(style::size_points(large_style));
+        let ratio = (f64::from(style::WIN_ASCENT) + f64::from(style::WIN_DESCENT))
+            / f64::from(style::UNITS_PER_EM);
+        let em_px = fontsize / ratio;
+        let expected_cap_h = s_cap_height / f64::from(style::UNITS_PER_EM) * em_px;
+        assert!(
+            (measured_cap_h - expected_cap_h).abs() <= 1.0,
+            "cap height {measured_cap_h} differs from expected {expected_cap_h:.3} by > 1 px"
+        );
+    }
+
     #[test]
     fn ass_writer_round_trip_renders_the_expected_events() {
         let cues = vec![
@@ -1121,106 +1222,7 @@ mod tests {
         assert_eq!(session.render(1_700).images().count(), 0);
         assert!(session.render(2_500).images().count() > 0);
 
-        // V-95 (a): U+2060 renders invisibly with Instrument Sans (width equal within +-1 px).
-        let escaped_cue = simple_cue(0, 1_000_000_000, "a\\b", None);
-        let mut u2060_script = ass_writer::write(&[escaped_cue], TextStyle::default());
-        u2060_script.push_str("Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,a\\b\n");
-        session.load_script(&u2060_script).unwrap();
-        let (ex0, _, ex1, _) = render_char_bbox(&mut session, 500);
-        let (rx0, _, rx1, _) = render_char_bbox(&mut session, 2_500);
-        assert!(
-            ((ex1 - ex0) - (rx1 - rx0)).abs() <= 1,
-            "U+2060 changed width: escaped={} raw={}",
-            ex1 - ex0,
-            rx1 - rx0
-        );
-
-        // V-95 (b): placement tags land near requested coordinates.
-        let top_cue = simple_cue(
-            0,
-            1_000_000_000,
-            "Top",
-            Some(Placement {
-                line: Some(percent(2500)),
-                anchor: VerticalAnchor::Top,
-                position: None,
-                align: Align::Center,
-            }),
-        );
-        session
-            .load_script(&ass_writer::write(&[top_cue], TextStyle::default()))
-            .unwrap();
-        let (tx0, ty0, tx1, _) = render_char_bbox(&mut session, 500);
-        assert!(
-            (ty0 - 270).abs() <= 12,
-            "top edge {ty0} not within 12 px of 270"
-        );
-        let centre = (tx0 + tx1) / 2;
-        assert!(
-            (centre - 960).abs() <= 2,
-            "centre {centre} not within 2 px of 960"
-        );
-
-        let bottom_cue = simple_cue(
-            0,
-            1_000_000_000,
-            "Bottom",
-            Some(Placement {
-                line: Some(percent(8000)),
-                anchor: VerticalAnchor::Bottom,
-                position: Some(percent(2000)),
-                align: Align::Start,
-            }),
-        );
-        session
-            .load_script(&ass_writer::write(&[bottom_cue], TextStyle::default()))
-            .unwrap();
-        let (bx0, _, _, by1) = render_char_bbox(&mut session, 500);
-        assert!(
-            (by1 - 864).abs() <= 12,
-            "bottom edge {by1} not within 12 px of 864"
-        );
-        assert!(
-            (bx0 - 384).abs() <= 4,
-            "left edge {bx0} not within 4 px of 384"
-        );
-
-        // V-101: measure 'H' cap height with TextStyle Large (Fontsize 56) at 1920x1080.
-        let large_style = TextStyle {
-            size: SubtitleSize::Large,
-            ..TextStyle::default()
-        };
-        let h_cue = simple_cue(0, 1_000_000_000, "H", None);
-        session
-            .load_script(&ass_writer::write(&[h_cue], large_style))
-            .unwrap();
-        let (_, hy0, _, hy1) = render_char_bbox(&mut session, 500);
-        let measured_cap_h = f64::from(hy1 - hy0);
-        let font = include_bytes!("../../../../assets/fonts/InstrumentSans-Medium.ttf");
-        let num_tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
-        let os2_off = (0..num_tables)
-            .map(|i| 12 + i * 16)
-            .find(|&off| &font[off..off + 4] == b"OS/2")
-            .map(|off| {
-                usize::try_from(u32::from_be_bytes([
-                    font[off + 8],
-                    font[off + 9],
-                    font[off + 10],
-                    font[off + 11],
-                ]))
-                .unwrap()
-            })
-            .unwrap();
-        let s_cap_height = f64::from(i16::from_be_bytes([font[os2_off + 88], font[os2_off + 89]]));
-        let fontsize = f64::from(style::size_points(large_style));
-        let ratio = (f64::from(style::WIN_ASCENT) + f64::from(style::WIN_DESCENT))
-            / f64::from(style::UNITS_PER_EM);
-        let em_px = fontsize / ratio;
-        let expected_cap_h = s_cap_height / f64::from(style::UNITS_PER_EM) * em_px;
-        assert!(
-            (measured_cap_h - expected_cap_h).abs() <= 1.0,
-            "cap height {measured_cap_h} differs from expected {expected_cap_h:.3} by > 1 px"
-        );
+        assert_v95_and_v101(&mut session);
     }
 
     fn round_ms(nanos: i64) -> i64 {
