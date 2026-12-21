@@ -1,6 +1,7 @@
-//! The build recipe: the commands, checks and tool lists of the FFmpeg build, as pure functions.
+//! The build recipe: the commands, checks and tool lists of the FFmpeg and libass stack build, as pure
+//! functions.
 
-use super::pins::Pins;
+use super::pins::{Archive, Pins};
 use crate::tools::HostOs;
 
 /// Downloaded archives, relative to the workspace root.
@@ -13,6 +14,10 @@ pub const BUILD: &str = ".ffmpeg/build";
 pub const INSTALL: &str = ".ffmpeg/install";
 /// The stamp file: the hash of the pin file the installed build was made from.
 pub const STAMP: &str = ".ffmpeg/install/koma-ffmpeg.stamp";
+/// The programs the Windows build runs through MSYS2's shell.
+pub const WINDOWS_MSYS_PROGRAMS: [&str; 4] = ["make", "nasm", "patch", "pkgconf"];
+/// The pacman advice for the native MSYS2 UCRT64 `pkgconf` that Meson uses on Windows.
+pub const WINDOWS_UCRT64_PKGCONF_HINT: &str = "pacman -S mingw-w64-ucrt-x86_64-pkgconf";
 
 /// One command to run: a program and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,14 +138,15 @@ pub fn dav1d_steps(pins: &Pins, root: &str) -> Vec<Step> {
     ]
 }
 
-/// The versioned dylib dav1d installed (`libdav1d.7.dylib`), not the `libdav1d.dylib` symlink.
+/// The versioned dylib with `prefix` (`libdav1d.7.dylib` for `libdav1d.`, `libass.9.dylib` for `libass.`), not
+/// the unversioned symlink.
 #[must_use]
-pub fn dav1d_dylib_name(lib_listing: &[String]) -> Option<String> {
+pub fn dylib_name(prefix: &str, lib_listing: &[String]) -> Option<String> {
     lib_listing
         .iter()
         .find(|name| {
             // `libdav1d.dylib` has no version between the dots, so it does not match.
-            name.strip_prefix("libdav1d.")
+            name.strip_prefix(prefix)
                 .and_then(|rest| rest.strip_suffix(".dylib"))
                 .is_some_and(|version| !version.is_empty())
         })
@@ -149,9 +155,13 @@ pub fn dav1d_dylib_name(lib_listing: &[String]) -> Option<String> {
 
 /// The command that gives the installed dylib `name` an `@rpath` install name (macOS only).
 ///
-/// Meson's install step rewrites the id of every dylib to its absolute path, which FFmpeg would then record.
+/// Meson's install step rewrites the id of every dylib to its absolute path, which FFmpeg would then record;
+/// autotools libass also records an absolute install name, fixed the same way; its configure adds
+/// `-Wl,-rpath,@loader_path` so its `@rpath` dependencies resolve next to it.
+/// [Verify] V-99: macOS install names and `LC_RPATH` (`@loader_path`) for Meson-built `FreeType`, `HarfBuzz`
+/// and `FriBidi` and autotools libass.
 #[must_use]
-pub fn dav1d_install_name_step(root: &str, name: &str) -> Step {
+pub fn install_name_step(root: &str, name: &str) -> Step {
     step(
         "install_name_tool",
         &[
@@ -160,6 +170,173 @@ pub fn dav1d_install_name_step(root: &str, name: &str) -> Step {
             below(root, &format!("{INSTALL}/lib/{name}")),
         ],
     )
+}
+
+/// The commands that build and install a Meson stack library into the prefix.
+///
+/// Every Meson setup disables wraps and auto features and receives the prefix's pkg-config directory in native
+/// path form, so no unpinned wrap or host package is picked up.
+///
+/// [Verify] V-105: the Windows Meson libass build uses `--wrap-mode=nofallback`, `-Dauto_features=disabled`,
+/// the native `--pkg-config-path` and the native UCRT64 `pkgconf.exe` selected by `PKG_CONFIG`, and its options
+/// build under MSVC.
+fn meson_stack_steps(archive: &Archive, options: &[String], name: &str, root: &str) -> Vec<Step> {
+    let build = below(root, &format!("{BUILD}/{name}"));
+    let source = format!(
+        "{}{}{}",
+        below(root, SRC),
+        separator(root),
+        archive.folder()
+    );
+    let install = below(root, INSTALL);
+    let pkgconfig = below(root, &format!("{INSTALL}/lib/pkgconfig"));
+    let mut setup = vec![
+        "setup".to_owned(),
+        build.clone(),
+        source,
+        format!("--prefix={install}"),
+        "--buildtype=release".to_owned(),
+        "--libdir=lib".to_owned(),
+        "-Ddefault_library=shared".to_owned(),
+        "--wrap-mode=nofallback".to_owned(),
+        format!("--pkg-config-path={pkgconfig}"),
+    ];
+    setup.extend(options.iter().cloned());
+    vec![
+        step("meson", &setup),
+        step("meson", &["install".to_owned(), "-C".to_owned(), build]),
+    ]
+}
+
+/// The commands that build and install `FreeType` into the prefix (Windows and macOS only).
+#[must_use]
+pub fn freetype_steps(pins: &Pins, root: &str) -> Vec<Step> {
+    meson_stack_steps(&pins.freetype, &pins.freetype_options, "freetype", root)
+}
+
+/// The commands that build and install `HarfBuzz` into the prefix (Windows and macOS only).
+///
+/// [Verify] V-98: the minimal options build on MSVC and macOS.
+#[must_use]
+pub fn harfbuzz_steps(pins: &Pins, root: &str) -> Vec<Step> {
+    meson_stack_steps(&pins.harfbuzz, &pins.harfbuzz_options, "harfbuzz", root)
+}
+
+/// The commands that build and install `FriBidi` into the prefix (Windows and macOS only).
+#[must_use]
+pub fn fribidi_steps(pins: &Pins, root: &str) -> Vec<Step> {
+    meson_stack_steps(&pins.fribidi, &pins.fribidi_options, "fribidi", root)
+}
+
+/// Converts a path to its MSYS2 form on Windows; other paths stay as they are.
+fn msys_on_windows(os: HostOs, path: String) -> String {
+    if os == HostOs::Windows {
+        msys_path(&path)
+    } else {
+        path
+    }
+}
+
+/// The commands that apply the carried libass patches in the libass source directory.
+///
+/// The patch path is absolute from the workspace root on every OS. [Verify] V-107: the macOS system
+/// `/usr/bin/patch` (Xcode command line tools) and Windows MSYS2 `patch` accept `--forward --batch --fuzz=0`.
+#[must_use]
+pub fn libass_patch_steps(os: HostOs, pins: &Pins, root: &str, shell: &Shell) -> Vec<Step> {
+    let directory = msys_on_windows(os, below(root, &format!("{SRC}/{}", pins.libass.folder())));
+    pins.libass_patches
+        .iter()
+        .map(|patch| {
+            let patch_path = msys_on_windows(
+                os,
+                below(
+                    root,
+                    &format!("xtask/patches/libass/{}.patch", patch.commit),
+                ),
+            );
+            in_dir(
+                shell,
+                &directory,
+                &[
+                    "patch".to_owned(),
+                    "-p1".to_owned(),
+                    "--forward".to_owned(),
+                    "--batch".to_owned(),
+                    "--fuzz=0".to_owned(),
+                    "-i".to_owned(),
+                    patch_path,
+                ],
+            )
+        })
+        .collect()
+}
+
+fn autotools_libass_steps(
+    pins: &Pins,
+    root: &str,
+    jobs: usize,
+    shell: &Shell,
+    configure_flags: &[String],
+) -> Vec<Step> {
+    let source = below(root, &format!("{SRC}/{}", pins.libass.folder()));
+    let install = below(root, INSTALL);
+    let mut configure = words(&["./configure"]);
+    configure.push(format!("--prefix={install}"));
+    configure.extend(configure_flags.iter().cloned());
+    vec![
+        in_dir(shell, &source, &configure),
+        in_dir(shell, &source, &["make".to_owned(), format!("-j{jobs}")]),
+        in_dir(shell, &source, &words(&["make", "install"])),
+    ]
+}
+
+/// The commands that build and install libass: Meson with MSVC on Windows, autotools on Linux and macOS.
+#[must_use]
+pub fn libass_steps(os: HostOs, pins: &Pins, root: &str, jobs: usize, shell: &Shell) -> Vec<Step> {
+    let mut steps = libass_patch_steps(os, pins, root, shell);
+    match os {
+        HostOs::Windows => {
+            let build = below(root, &format!("{BUILD}/libass"));
+            let source = format!(
+                "{}{}{}",
+                below(root, SRC),
+                separator(root),
+                pins.libass.folder()
+            );
+            let install = below(root, INSTALL);
+            let pkgconfig = below(root, &format!("{INSTALL}/lib/pkgconfig"));
+            let mut setup = vec![
+                "setup".to_owned(),
+                build.clone(),
+                source,
+                format!("--prefix={install}"),
+                "--buildtype=release".to_owned(),
+                "--libdir=lib".to_owned(),
+                "--wrap-mode=nofallback".to_owned(),
+                format!("--pkg-config-path={pkgconfig}"),
+                "-Ddefault_library=shared".to_owned(),
+            ];
+            setup.extend(pins.libass_options.iter().cloned());
+            steps.push(step("meson", &setup));
+            steps.push(step(
+                "meson",
+                &["install".to_owned(), "-C".to_owned(), build],
+            ));
+        }
+        HostOs::Linux => steps.extend(autotools_libass_steps(
+            pins,
+            root,
+            jobs,
+            shell,
+            &pins.libass_configure_linux,
+        )),
+        HostOs::MacOs => {
+            let mut configure = pins.libass_configure_macos.clone();
+            configure.push("LDFLAGS=-Wl,-rpath,@loader_path".to_owned());
+            steps.extend(autotools_libass_steps(pins, root, jobs, shell, &configure));
+        }
+    }
+    steps
 }
 
 /// The commands that drop cargo's cached FFmpeg bindings so the next build regenerates them from the new headers.
@@ -366,15 +543,15 @@ pub fn link_check(os: HostOs, root: &str) -> Option<Step> {
     }
 }
 
-/// The command that lists the load commands of the built libavcodec (macOS only), to check its run path.
+/// The command that lists the load commands of the built library (macOS only), to check its run path.
 #[must_use]
-pub fn run_path_check(os: HostOs, root: &str) -> Option<Step> {
+pub fn run_path_check(os: HostOs, root: &str, library: &str) -> Option<Step> {
     (os == HostOs::MacOs).then(|| {
         step(
             "otool",
             &[
                 "-l".to_owned(),
-                below(root, &format!("{INSTALL}/lib/libavcodec.dylib")),
+                below(root, &format!("{INSTALL}/lib/{library}")),
             ],
         )
     })
@@ -384,7 +561,7 @@ pub fn run_path_check(os: HostOs, root: &str) -> Option<Step> {
 ///
 /// `otool -l` prints each load command as `cmd LC_RPATH` followed by an indented `path <dir> (offset N)` line.
 #[must_use]
-pub fn run_path_problem(os: HostOs, output: &str) -> Option<String> {
+pub fn run_path_problem(os: HostOs, output: &str, library: &str) -> Option<String> {
     if os != HostOs::MacOs {
         return None;
     }
@@ -397,7 +574,7 @@ pub fn run_path_problem(os: HostOs, output: &str) -> Option<String> {
             found |= path.split(" (").next() == Some("@loader_path");
         }
     }
-    (!found).then(|| "libavcodec.dylib has no LC_RPATH of @loader_path".to_owned())
+    (!found).then(|| format!("{library} has no LC_RPATH of @loader_path"))
 }
 
 /// What is wrong with the output of the `link_check` command, if anything.
@@ -410,32 +587,168 @@ pub fn link_problem(os: HostOs, output: &str) -> Option<String> {
                 .any(|line| line.contains("RUNPATH") && line.contains("[$ORIGIN]"));
             (!relocatable).then(|| "libavcodec.so has no RUNPATH of $ORIGIN".to_owned())
         }
-        HostOs::MacOs => macos_link_problem(output),
+        HostOs::MacOs => macos_link_problem(output, "libavcodec.dylib"),
         HostOs::Windows => None,
     }
 }
 
-/// Reads `otool -L`: a header line, the library's own install name, then its dependencies.
-fn macos_link_problem(output: &str) -> Option<String> {
-    let mut names = output
+/// Reads the non-empty lines of `otool -L` output and strips the compatibility-version suffix.
+fn otool_dependencies(output: &str) -> Vec<&str> {
+    output
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .skip(1)
-        .map(|line| line.split(" (").next().unwrap_or(line));
-    let id = names.next().unwrap_or("");
+        .map(|line| line.split(" (").next().unwrap_or(line))
+        .collect()
+}
+
+/// Reads `otool -L`: a header line, the library's own install name, then its dependencies.
+fn macos_link_problem(output: &str, library_name: &str) -> Option<String> {
+    let names = otool_dependencies(output);
+    let id = names.first().copied().unwrap_or("");
     if !id.starts_with("@rpath/") {
         return Some(format!(
-            "libavcodec.dylib install name is not @rpath/...: {id}"
+            "{library_name} install name is not @rpath/...: {id}"
         ));
     }
     names
+        .iter()
+        .skip(1)
         .find(|name| {
             !(name.starts_with("@rpath/")
                 || name.starts_with("/usr/lib/")
                 || name.starts_with("/System/"))
         })
-        .map(|name| format!("libavcodec.dylib references {name} by a path that is not @rpath/..."))
+        .map(|name| format!("{library_name} references {name} by a path that is not @rpath/..."))
+}
+
+/// What is wrong with libass's `config.h` on `os`: one message per missing, wrong or extra provider define.
+#[must_use]
+pub fn libass_config_problems(os: HostOs, config_h: &str) -> Vec<String> {
+    let (required, provider) = font_provider(os);
+    let mut problems = Vec::new();
+    if !config_h.contains(&format!("#define {required} 1")) {
+        problems.push(format!(
+            "libass config.h lacks the {provider} font provider ({required} is not 1)"
+        ));
+    }
+    if !config_h.contains("#define CONFIG_ASM 1") {
+        problems.push("libass config.h lacks assembly (CONFIG_ASM is not 1)".to_owned());
+    }
+    for other in [HostOs::Linux, HostOs::MacOs, HostOs::Windows] {
+        let (define, name) = font_provider(other);
+        if other != os && config_h.contains(&format!("#define {define} 1")) {
+            problems.push(format!(
+                "libass config.h enables the {name} font provider on {os:?} ({define} is 1)"
+            ));
+        }
+    }
+    problems
+}
+
+/// The config define and display name of the font provider libass uses on `os`.
+fn font_provider(os: HostOs) -> (&'static str, &'static str) {
+    match os {
+        HostOs::Linux => ("CONFIG_FONTCONFIG", "fontconfig"),
+        HostOs::MacOs => ("CONFIG_CORETEXT", "Core Text"),
+        HostOs::Windows => ("CONFIG_DIRECTWRITE", "DirectWrite"),
+    }
+}
+
+/// The command that prints how the built libass finds its dependencies (none on Windows).
+#[must_use]
+pub fn libass_link_check(os: HostOs, root: &str, dylib: &str) -> Option<Step> {
+    let lib = |name: &str| below(root, &format!("{INSTALL}/lib/{name}"));
+    match os {
+        HostOs::Linux => Some(step("readelf", &["-d".to_owned(), lib("libass.so")])),
+        HostOs::MacOs => Some(step("otool", &["-L".to_owned(), lib(dylib)])),
+        HostOs::Windows => None,
+    }
+}
+
+/// What is wrong with the output of the `libass_link_check` command, if anything.
+///
+/// Linux requires the shared `FriBidi` and rejects a dependency into the install prefix; it does not require a
+/// RUNPATH. macOS requires an `@rpath/libass...` install name and `@rpath/libfribidi...`, with no absolute
+/// dependency.
+#[must_use]
+pub fn libass_link_problem(
+    os: HostOs,
+    output: &str,
+    library_name: &str,
+    install_prefix: &str,
+) -> Option<String> {
+    match os {
+        HostOs::Linux => {
+            let mut has_fribidi = false;
+            for line in output.lines() {
+                if line.contains("(NEEDED)") {
+                    if line.contains("[libfribidi.so.0]") {
+                        has_fribidi = true;
+                    }
+                    if line.contains(install_prefix) {
+                        return Some(format!(
+                            "{library_name} links a library from the install prefix: {}",
+                            line.trim()
+                        ));
+                    }
+                }
+            }
+            (!has_fribidi).then(|| {
+                format!(
+                    "{library_name} does not link the shared FriBidi (no NEEDED entry for libfribidi.so.0)"
+                )
+            })
+        }
+        HostOs::MacOs => {
+            if let Some(problem) = macos_link_problem(output, library_name) {
+                return Some(problem);
+            }
+            let names = otool_dependencies(output);
+            let id = names.first().copied().unwrap_or("");
+            if !id.starts_with("@rpath/libass") {
+                return Some(format!(
+                    "{library_name} install name is not @rpath/libass...: {id}"
+                ));
+            }
+            if !names
+                .iter()
+                .skip(1)
+                .any(|name| name.starts_with("@rpath/libfribidi"))
+            {
+                return Some(format!(
+                    "{library_name} does not link the shared FriBidi (no @rpath/libfribidi... dependency)"
+                ));
+            }
+            None
+        }
+        HostOs::Windows => None,
+    }
+}
+
+/// What is wrong with the DLLs libass and `FriBidi` installed in `bin` on Windows: one message per missing DLL.
+#[must_use]
+pub fn libass_bin_problems(os: HostOs, listing: &[String]) -> Vec<String> {
+    if os != HostOs::Windows {
+        return Vec::new();
+    }
+    let has_dll = |needle: &str| {
+        listing.iter().any(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower
+                .strip_suffix(".dll")
+                .is_some_and(|stem| stem.contains(needle))
+        })
+    };
+    let mut problems = Vec::new();
+    if !has_dll("ass") {
+        problems.push("libass installed no ass*.dll in bin".to_owned());
+    }
+    if !has_dll("fribidi") {
+        problems.push("FriBidi installed no fribidi*.dll in bin".to_owned());
+    }
+    problems
 }
 
 /// The programs the build needs on `os` (MSYS2's are checked separately).
@@ -448,7 +761,7 @@ pub fn required_tools(os: HostOs) -> Vec<Tool> {
     };
     match os {
         HostOs::Linux => {
-            let apt = "sudo apt install nasm meson ninja-build";
+            let apt = "sudo apt install nasm meson ninja-build patch";
             vec![
                 tool("curl", "sudo apt install curl"),
                 tool("tar", "sudo apt install tar"),
@@ -457,6 +770,7 @@ pub fn required_tools(os: HostOs) -> Vec<Tool> {
                 tool("nasm", apt),
                 tool("meson", apt),
                 tool("ninja", apt),
+                tool("patch", apt),
                 tool("pkg-config", "sudo apt install pkg-config"),
                 tool("readelf", "sudo apt install binutils"),
             ]
@@ -471,6 +785,8 @@ pub fn required_tools(os: HostOs) -> Vec<Tool> {
                 tool("meson", brew),
                 tool("ninja", brew),
                 tool("pkg-config", brew),
+                // macOS's system /usr/bin/patch ships with the Xcode command line tools; Homebrew has no formula.
+                tool("patch", "xcode-select --install"),
                 tool("otool", "xcode-select --install"),
             ]
         }
@@ -901,37 +1217,68 @@ mod tests {
     }
 
     #[test]
-    fn dav1d_dylib_name_is_the_versioned_file_not_the_symlink() {
+    fn dylib_name_is_the_versioned_file_not_the_symlink() {
         assert_eq!(
-            dav1d_dylib_name(&strings(&[
-                "libdav1d.dylib",
-                "libdav1d.7.dylib",
-                "pkgconfig"
-            ])),
+            dylib_name(
+                "libdav1d.",
+                &strings(&["libdav1d.dylib", "libdav1d.7.dylib", "pkgconfig"])
+            ),
             Some("libdav1d.7.dylib".to_owned())
         );
         assert_eq!(
-            dav1d_dylib_name(&strings(&["libdav1d.7.dylib", "libdav1d.dylib"])),
+            dylib_name(
+                "libdav1d.",
+                &strings(&["libdav1d.7.dylib", "libdav1d.dylib"])
+            ),
             Some("libdav1d.7.dylib".to_owned())
         );
         assert_eq!(
-            dav1d_dylib_name(&strings(&["libdav1d.dylib", "libdav1d.a"])),
+            dylib_name("libass.", &strings(&["libass.dylib", "libass.9.dylib"])),
+            Some("libass.9.dylib".to_owned())
+        );
+        assert_eq!(
+            dylib_name(
+                "libfreetype.",
+                &strings(&["libfreetype.6.dylib", "libharfbuzz.0.dylib"])
+            ),
+            Some("libfreetype.6.dylib".to_owned())
+        );
+        assert_eq!(
+            dylib_name("libdav1d.", &strings(&["libdav1d..dylib"])),
             None
         );
-        assert_eq!(dav1d_dylib_name(&strings(&["libother.7.dylib"])), None);
-        assert_eq!(dav1d_dylib_name(&[]), None);
+        assert_eq!(
+            dylib_name("libdav1d.", &strings(&["libdav1d.dylib", "libdav1d.a"])),
+            None
+        );
+        assert_eq!(
+            dylib_name("libdav1d.", &strings(&["libother.7.dylib"])),
+            None
+        );
+        assert_eq!(dylib_name("libdav1d.", &[]), None);
     }
 
     #[test]
-    fn dav1d_install_name_step_sets_an_rpath_id() {
+    fn install_name_step_sets_an_rpath_id() {
         assert_eq!(
-            dav1d_install_name_step("/ws", "libdav1d.7.dylib"),
+            install_name_step("/ws", "libdav1d.7.dylib"),
             Step {
                 program: "install_name_tool".to_owned(),
                 args: strings(&[
                     "-id",
                     "@rpath/libdav1d.7.dylib",
                     "/ws/.ffmpeg/install/lib/libdav1d.7.dylib"
+                ])
+            }
+        );
+        assert_eq!(
+            install_name_step("/ws", "libass.9.dylib"),
+            Step {
+                program: "install_name_tool".to_owned(),
+                args: strings(&[
+                    "-id",
+                    "@rpath/libass.9.dylib",
+                    "/ws/.ffmpeg/install/lib/libass.9.dylib"
                 ])
             }
         );
@@ -1025,35 +1372,71 @@ Load command 15
     #[test]
     fn run_path_check_reads_the_load_commands_on_macos_only() {
         assert_eq!(
-            run_path_check(HostOs::MacOs, "/ws"),
+            run_path_check(HostOs::MacOs, "/ws", "libavcodec.dylib"),
             Some(Step {
                 program: "otool".to_owned(),
                 args: strings(&["-l", "/ws/.ffmpeg/install/lib/libavcodec.dylib"])
             })
         );
-        assert_eq!(run_path_check(HostOs::Linux, "/ws"), None);
-        assert_eq!(run_path_check(HostOs::Windows, r"C:\ws"), None);
+        assert_eq!(
+            run_path_check(HostOs::MacOs, "/ws", "libass.dylib"),
+            Some(Step {
+                program: "otool".to_owned(),
+                args: strings(&["-l", "/ws/.ffmpeg/install/lib/libass.dylib"])
+            })
+        );
+        assert_eq!(
+            run_path_check(HostOs::Linux, "/ws", "libavcodec.dylib"),
+            None
+        );
+        assert_eq!(
+            run_path_check(HostOs::Windows, r"C:\ws", "libavcodec.dylib"),
+            None
+        );
     }
 
     #[test]
     fn run_path_problem_requires_a_loader_path_rpath() {
-        assert_eq!(run_path_problem(HostOs::MacOs, OTOOL_L_OK), None);
+        assert_eq!(
+            run_path_problem(HostOs::MacOs, OTOOL_L_OK, "libavcodec.dylib"),
+            None
+        );
+        assert_eq!(
+            run_path_problem(HostOs::MacOs, OTOOL_L_OK, "libass.dylib"),
+            None
+        );
         let other = OTOOL_L_OK.replace("@loader_path", "/Users/runner/lib");
         assert!(
-            run_path_problem(HostOs::MacOs, &other)
+            run_path_problem(HostOs::MacOs, &other, "libavcodec.dylib")
                 .unwrap()
                 .contains("@loader_path")
         );
-        assert!(run_path_problem(HostOs::MacOs, "").is_some());
+        assert!(
+            run_path_problem(HostOs::MacOs, &other, "libass.dylib")
+                .unwrap()
+                .contains("libass.dylib")
+        );
+        assert!(run_path_problem(HostOs::MacOs, "", "libavcodec.dylib").is_some());
+        assert!(
+            run_path_problem(HostOs::MacOs, "", "libass.dylib")
+                .unwrap()
+                .contains("libass.dylib")
+        );
         // An install name that merely contains the text is not an LC_RPATH.
         let lookalike =
             "Load command 3\n          cmd LC_ID_DYLIB\n         name @loader_path (offset 24)\n";
-        assert!(run_path_problem(HostOs::MacOs, lookalike).is_some());
+        assert!(run_path_problem(HostOs::MacOs, lookalike, "libavcodec.dylib").is_some());
         // A path line after a different command does not count.
         let stray = "Load command 3\n          cmd LC_RPATH\n      cmdsize 32\n         path /x (offset 12)\nLoad command 4\n          cmd LC_ID_DYLIB\n         path @loader_path (offset 12)\n";
-        assert!(run_path_problem(HostOs::MacOs, stray).is_some());
-        assert_eq!(run_path_problem(HostOs::Linux, ""), None);
-        assert_eq!(run_path_problem(HostOs::Windows, ""), None);
+        assert!(run_path_problem(HostOs::MacOs, stray, "libavcodec.dylib").is_some());
+        assert_eq!(
+            run_path_problem(HostOs::Linux, "", "libavcodec.dylib"),
+            None
+        );
+        assert_eq!(
+            run_path_problem(HostOs::Windows, "", "libavcodec.dylib"),
+            None
+        );
     }
 
     #[test]
@@ -1098,6 +1481,7 @@ Load command 15
                 "nasm",
                 "meson",
                 "ninja",
+                "patch",
                 "pkg-config",
                 "readelf"
             ]
@@ -1112,6 +1496,7 @@ Load command 15
                 "meson",
                 "ninja",
                 "pkg-config",
+                "patch",
                 "otool"
             ]
         );
@@ -1138,6 +1523,505 @@ Load command 15
         assert!(windows[1].hint.contains("Developer PowerShell"));
         assert_eq!(windows[1].version_arg, "/?");
         assert!(windows.iter().any(|t| t.hint == "pip install meson ninja"));
+    }
+
+    #[test]
+    fn required_tools_include_patch() {
+        let linux = required_tools(HostOs::Linux);
+        let patch = linux.iter().find(|t| t.program == "patch").unwrap();
+        assert_eq!(patch.hint, "sudo apt install nasm meson ninja-build patch");
+        for name in ["nasm", "meson", "ninja"] {
+            let tool = linux.iter().find(|t| t.program == name).unwrap();
+            assert!(tool.hint.contains("patch"), "{name}");
+        }
+        let macos = required_tools(HostOs::MacOs);
+        let patch = macos.iter().find(|t| t.program == "patch").unwrap();
+        assert_eq!(patch.hint, "xcode-select --install");
+        assert!(macos.iter().all(|t| t.program != "nasm"));
+        for name in ["meson", "ninja", "pkg-config"] {
+            let tool = macos.iter().find(|t| t.program == name).unwrap();
+            assert_eq!(tool.hint, "brew install meson ninja pkgconf");
+        }
+        assert!(macos.iter().all(|t| !t.hint.contains("brew install patch")));
+        assert!(WINDOWS_MSYS_PROGRAMS.contains(&"make"));
+        assert!(WINDOWS_MSYS_PROGRAMS.contains(&"nasm"));
+        assert!(WINDOWS_MSYS_PROGRAMS.contains(&"patch"));
+        assert!(WINDOWS_MSYS_PROGRAMS.contains(&"pkgconf"));
+        assert_eq!(
+            WINDOWS_UCRT64_PKGCONF_HINT,
+            "pacman -S mingw-w64-ucrt-x86_64-pkgconf"
+        );
+    }
+
+    fn tail(step: &Step, count: usize) -> Vec<String> {
+        step.args[step.args.len() - count..].to_vec()
+    }
+
+    fn libass_good_config(os: HostOs) -> String {
+        use std::fmt::Write as _;
+        let provider = match os {
+            HostOs::Linux => "CONFIG_FONTCONFIG",
+            HostOs::MacOs => "CONFIG_CORETEXT",
+            HostOs::Windows => "CONFIG_DIRECTWRITE",
+        };
+        let mut text = format!("#define {provider} 1\n#define CONFIG_ASM 1\n");
+        for (define, owner) in [
+            ("CONFIG_FONTCONFIG", HostOs::Linux),
+            ("CONFIG_CORETEXT", HostOs::MacOs),
+            ("CONFIG_DIRECTWRITE", HostOs::Windows),
+        ] {
+            if owner != os {
+                let _ = writeln!(text, "#define {define} 0");
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn linux_builds_only_libass_against_system_libraries() {
+        let pins = pins();
+        let sh = shell(HostOs::Linux, "");
+        let steps = libass_steps(HostOs::Linux, &pins, "/ws", 7, &sh);
+        assert_eq!(steps.len(), 6);
+        assert!(steps.iter().all(|step| step.program == "sh"));
+        assert!(steps.iter().all(|step| step.program != "meson"));
+        for step in &steps {
+            assert!(
+                step.args
+                    .contains(&"/ws/.ffmpeg/src/libass-0.17.5".to_owned())
+            );
+        }
+        let configure = &steps[3].args;
+        for flag in [
+            "./configure",
+            "--prefix=/ws/.ffmpeg/install",
+            "--enable-fontconfig",
+            "--disable-coretext",
+            "--disable-directwrite",
+            "--enable-asm",
+        ] {
+            assert!(configure.contains(&flag.to_owned()), "{flag}");
+        }
+        assert_eq!(steps[4].args[4..], strings(&["make", "-j7"])[..]);
+        assert_eq!(steps[5].args[4..], strings(&["make", "install"])[..]);
+    }
+
+    #[test]
+    fn windows_builds_the_stack_with_meson_msvc() {
+        let pins = pins();
+        let root = r"C:\ws";
+        let sh = shell(HostOs::Windows, r"C:\msys64");
+        let mut plan = freetype_steps(&pins, root);
+        plan.extend(harfbuzz_steps(&pins, root));
+        plan.extend(fribidi_steps(&pins, root));
+        plan.extend(libass_steps(HostOs::Windows, &pins, root, 4, &sh));
+        let setups: Vec<&Step> = plan
+            .iter()
+            .filter(|step| {
+                step.program == "meson" && step.args.first().map(String::as_str) == Some("setup")
+            })
+            .collect();
+        assert_eq!(
+            setups
+                .iter()
+                .map(|step| step.args[1].as_str())
+                .collect::<Vec<_>>(),
+            [
+                r"C:\ws\.ffmpeg\build\freetype",
+                r"C:\ws\.ffmpeg\build\harfbuzz",
+                r"C:\ws\.ffmpeg\build\fribidi",
+                r"C:\ws\.ffmpeg\build\libass",
+            ]
+        );
+        for setup in &setups {
+            for flag in [
+                "--buildtype=release",
+                "--libdir=lib",
+                "-Ddefault_library=shared",
+                r"--prefix=C:\ws\.ffmpeg\install",
+                "--wrap-mode=nofallback",
+                r"--pkg-config-path=C:\ws\.ffmpeg\install\lib\pkgconfig",
+                "-Dauto_features=disabled",
+            ] {
+                assert!(setup.args.contains(&flag.to_owned()), "{flag}");
+            }
+        }
+        assert!(setups[0].args.contains(&"-Dharfbuzz=disabled".to_owned()));
+        assert!(setups[1].args.contains(&"-Dgpu_demo=disabled".to_owned()));
+        assert!(setups[2].args.contains(&"-Ddocs=false".to_owned()));
+        let libass = setups[3];
+        for flag in [
+            "-Ddirectwrite=enabled",
+            "-Dfontconfig=disabled",
+            "-Dasm=enabled",
+            "-Dtest=disabled",
+        ] {
+            assert!(libass.args.contains(&flag.to_owned()), "{flag}");
+        }
+        let install = |build: &str| {
+            plan.iter()
+                .position(|step| {
+                    step.program == "meson"
+                        && step.args.first().map(String::as_str) == Some("install")
+                        && step.args.iter().any(|arg| arg == build)
+                })
+                .unwrap()
+        };
+        let freetype_install = install(r"C:\ws\.ffmpeg\build\freetype");
+        let harfbuzz_setup = plan
+            .iter()
+            .position(|step| {
+                step.program == "meson"
+                    && step.args.first().map(String::as_str) == Some("setup")
+                    && step.args.get(1).map(String::as_str) == Some(r"C:\ws\.ffmpeg\build\harfbuzz")
+            })
+            .unwrap();
+        let harfbuzz_install = install(r"C:\ws\.ffmpeg\build\harfbuzz");
+        let fribidi_setup = plan
+            .iter()
+            .position(|step| {
+                step.program == "meson"
+                    && step.args.first().map(String::as_str) == Some("setup")
+                    && step.args.get(1).map(String::as_str) == Some(r"C:\ws\.ffmpeg\build\fribidi")
+            })
+            .unwrap();
+        let fribidi_install = install(r"C:\ws\.ffmpeg\build\fribidi");
+        let first_patch = plan
+            .iter()
+            .position(|step| step.args.contains(&"patch".to_owned()))
+            .unwrap();
+        let libass_setup = plan
+            .iter()
+            .position(|step| {
+                step.program == "meson"
+                    && step.args.first().map(String::as_str) == Some("setup")
+                    && step.args.get(1).map(String::as_str) == Some(r"C:\ws\.ffmpeg\build\libass")
+            })
+            .unwrap();
+        assert!(freetype_install < harfbuzz_setup);
+        assert!(harfbuzz_install < fribidi_setup);
+        assert!(fribidi_install < first_patch);
+        assert!(first_patch < libass_setup);
+    }
+
+    #[test]
+    fn macos_builds_libass_with_autotools_coretext() {
+        let pins = pins();
+        let sh = shell(HostOs::MacOs, "");
+        for steps in [
+            freetype_steps(&pins, "/ws"),
+            harfbuzz_steps(&pins, "/ws"),
+            fribidi_steps(&pins, "/ws"),
+        ] {
+            let setup = &steps[0];
+            assert_eq!(setup.program, "meson");
+            assert_eq!(setup.args[0], "setup");
+            for flag in [
+                "--wrap-mode=nofallback",
+                "-Dauto_features=disabled",
+                "--pkg-config-path=/ws/.ffmpeg/install/lib/pkgconfig",
+                "--buildtype=release",
+                "--libdir=lib",
+                "-Ddefault_library=shared",
+                "--prefix=/ws/.ffmpeg/install",
+            ] {
+                assert!(setup.args.contains(&flag.to_owned()), "{flag}");
+            }
+        }
+        let steps = libass_steps(HostOs::MacOs, &pins, "/ws", 5, &sh);
+        assert_eq!(steps.len(), 6);
+        assert!(steps.iter().all(|step| step.program == "sh"));
+        let configure = &steps[3].args;
+        let configure_start = configure
+            .iter()
+            .position(|arg| arg == "./configure")
+            .unwrap();
+        let mut expected = strings(&["./configure", "--prefix=/ws/.ffmpeg/install"]);
+        expected.extend(pins.libass_configure_macos.iter().cloned());
+        expected.push("LDFLAGS=-Wl,-rpath,@loader_path".to_owned());
+        assert_eq!(&configure[configure_start..], expected.as_slice());
+        assert!(!configure.contains(&"env".to_owned()));
+        for flag in [
+            "--enable-coretext",
+            "--disable-fontconfig",
+            "--enable-shared",
+            "--disable-static",
+            "--enable-asm",
+        ] {
+            assert!(configure.contains(&flag.to_owned()), "{flag}");
+        }
+        assert_eq!(steps[4].args[4..], strings(&["make", "-j5"])[..]);
+        assert_eq!(steps[5].args[4..], strings(&["make", "install"])[..]);
+        assert_eq!(
+            install_name_step("/ws", "libass.9.dylib"),
+            Step {
+                program: "install_name_tool".to_owned(),
+                args: strings(&[
+                    "-id",
+                    "@rpath/libass.9.dylib",
+                    "/ws/.ffmpeg/install/lib/libass.9.dylib"
+                ])
+            }
+        );
+        assert_eq!(
+            dylib_name("libass.", &strings(&["libass.dylib", "libass.9.dylib"])),
+            Some("libass.9.dylib".to_owned())
+        );
+        assert_eq!(
+            run_path_check(HostOs::MacOs, "/ws", "libass.dylib"),
+            Some(Step {
+                program: "otool".to_owned(),
+                args: strings(&["-l", "/ws/.ffmpeg/install/lib/libass.dylib"])
+            })
+        );
+        assert!(
+            run_path_problem(HostOs::MacOs, "", "libass.dylib")
+                .unwrap()
+                .contains("libass.dylib")
+        );
+    }
+
+    #[test]
+    fn libass_patch_steps_use_patch_flags() {
+        let pins = pins();
+        let linux = shell(HostOs::Linux, "");
+        let steps = libass_patch_steps(HostOs::Linux, &pins, "/ws", &linux);
+        assert_eq!(steps.len(), pins.libass_patches.len());
+        assert_eq!(steps.len(), 3);
+        for (step, patch) in steps.iter().zip(&pins.libass_patches) {
+            assert_eq!(step.program, "sh");
+            assert!(
+                step.args
+                    .contains(&"/ws/.ffmpeg/src/libass-0.17.5".to_owned())
+            );
+            let patch_path = format!("/ws/xtask/patches/libass/{}.patch", patch.commit);
+            let expected = strings(&[
+                "patch",
+                "-p1",
+                "--forward",
+                "--batch",
+                "--fuzz=0",
+                "-i",
+                &patch_path,
+            ]);
+            assert_eq!(tail(step, expected.len()), expected);
+        }
+        let mac = shell(HostOs::MacOs, "");
+        let steps = libass_patch_steps(HostOs::MacOs, &pins, "/ws", &mac);
+        let patch_path = format!(
+            "/ws/xtask/patches/libass/{}.patch",
+            pins.libass_patches[0].commit
+        );
+        assert_eq!(
+            tail(&steps[0], 7),
+            strings(&[
+                "patch",
+                "-p1",
+                "--forward",
+                "--batch",
+                "--fuzz=0",
+                "-i",
+                &patch_path,
+            ])
+        );
+        let windows = shell(HostOs::Windows, r"C:\msys64");
+        let steps = libass_patch_steps(HostOs::Windows, &pins, r"C:\ws", &windows);
+        assert_eq!(steps.len(), 3);
+        for (step, patch) in steps.iter().zip(&pins.libass_patches) {
+            assert_eq!(step.program, r"C:\msys64\usr\bin\bash.exe");
+            assert!(
+                step.args
+                    .contains(&"/c/ws/.ffmpeg/src/libass-0.17.5".to_owned())
+            );
+            let patch_path = format!("/c/ws/xtask/patches/libass/{}.patch", patch.commit);
+            let expected = strings(&[
+                "patch",
+                "-p1",
+                "--forward",
+                "--batch",
+                "--fuzz=0",
+                "-i",
+                &patch_path,
+            ]);
+            assert_eq!(tail(step, expected.len()), expected);
+        }
+    }
+
+    #[test]
+    fn libass_config_problems_require_the_os_provider() {
+        for os in [HostOs::Linux, HostOs::MacOs, HostOs::Windows] {
+            let good = libass_good_config(os);
+            assert!(libass_config_problems(os, &good).is_empty(), "{os:?}");
+            let (define, provider) = match os {
+                HostOs::Linux => ("CONFIG_FONTCONFIG", "fontconfig"),
+                HostOs::MacOs => ("CONFIG_CORETEXT", "Core Text"),
+                HostOs::Windows => ("CONFIG_DIRECTWRITE", "DirectWrite"),
+            };
+            let wrong = good.replace(
+                &format!("#define {define} 1"),
+                &format!("#define {define} 0"),
+            );
+            let problems = libass_config_problems(os, &wrong);
+            assert_eq!(problems.len(), 1, "{os:?}");
+            assert!(problems[0].contains(define));
+            assert!(problems[0].contains(provider));
+            let missing = good.replace(&format!("#define {define} 1\n"), "");
+            let problems = libass_config_problems(os, &missing);
+            assert_eq!(problems.len(), 1, "{os:?}");
+            assert!(problems[0].contains(define));
+            assert!(problems[0].contains(provider));
+            let no_asm = good.replace("#define CONFIG_ASM 1", "#define CONFIG_ASM 0");
+            let problems = libass_config_problems(os, &no_asm);
+            assert_eq!(problems.len(), 1, "{os:?}");
+            assert!(problems[0].contains("CONFIG_ASM"));
+            for (other_define, other_os) in [
+                ("CONFIG_FONTCONFIG", HostOs::Linux),
+                ("CONFIG_CORETEXT", HostOs::MacOs),
+                ("CONFIG_DIRECTWRITE", HostOs::Windows),
+            ] {
+                if other_os == os {
+                    continue;
+                }
+                let enabled = good.replace(
+                    &format!("#define {other_define} 0"),
+                    &format!("#define {other_define} 1"),
+                );
+                let problems = libass_config_problems(os, &enabled);
+                assert_eq!(problems.len(), 1, "{os:?} {other_define}");
+                assert!(problems[0].contains(other_define));
+            }
+        }
+    }
+
+    #[test]
+    fn libass_link_problem_requires_shared_fribidi() {
+        let linux_good = " 0x0000000000000001 (NEEDED) Shared library: [libfribidi.so.0]\n 0x0000000000000002 (NEEDED) Shared library: [libfreetype.so.6]\n 0x0000000000000003 (NEEDED) Shared library: [libm.so.6]\n";
+        assert_eq!(
+            libass_link_problem(
+                HostOs::Linux,
+                linux_good,
+                "libass.so",
+                "/ws/.ffmpeg/install"
+            ),
+            None
+        );
+        for bad in [
+            " 0x0000000000000001 (NEEDED) Shared library: [libfribidi.so]\n",
+            " 0x0000000000000001 (SONAME) Library soname: [libfribidi.so.0]\n",
+            "",
+        ] {
+            let problem =
+                libass_link_problem(HostOs::Linux, bad, "libass.so", "/ws/.ffmpeg/install")
+                    .unwrap();
+            assert!(problem.contains("libass.so"));
+            assert!(problem.contains("libfribidi.so.0"));
+        }
+        let prefixed = " 0x0000000000000001 (NEEDED) Shared library: [libfribidi.so.0]\n 0x0000000000000002 (NEEDED) Shared library: [/ws/.ffmpeg/install/lib/libfreetype.so.6]\n";
+        let problem =
+            libass_link_problem(HostOs::Linux, prefixed, "libass.so", "/ws/.ffmpeg/install")
+                .unwrap();
+        assert!(problem.contains("/ws/.ffmpeg/install/lib/libfreetype.so.6"));
+
+        let mac_good = "libass.9.dylib:\n\t@rpath/libass.9.dylib (compatibility version 9.0.0)\n\t@rpath/libfribidi.0.dylib (compatibility version 0.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n";
+        assert_eq!(
+            libass_link_problem(
+                HostOs::MacOs,
+                mac_good,
+                "libass.dylib",
+                "/ws/.ffmpeg/install"
+            ),
+            None
+        );
+        let mac_absolute = "libass.9.dylib:\n\t@rpath/libass.9.dylib (compatibility version 9.0.0)\n\t/ws/.ffmpeg/install/lib/libfribidi.0.dylib (compatibility version 0.0.0)\n";
+        let problem = libass_link_problem(
+            HostOs::MacOs,
+            mac_absolute,
+            "libass.dylib",
+            "/ws/.ffmpeg/install",
+        )
+        .unwrap();
+        assert!(problem.contains("/ws/.ffmpeg/install/lib/libfribidi.0.dylib"));
+        let mac_no_fribidi = "libass.9.dylib:\n\t@rpath/libass.9.dylib (compatibility version 9.0.0)\n\t@rpath/libavutil.60.dylib (compatibility version 60.0.0)\n";
+        let problem = libass_link_problem(
+            HostOs::MacOs,
+            mac_no_fribidi,
+            "libass.dylib",
+            "/ws/.ffmpeg/install",
+        )
+        .unwrap();
+        assert!(problem.contains("libass.dylib"));
+        assert!(problem.contains("libfribidi"));
+        let mac_wrong_id = "libother.9.dylib:\n\t@rpath/libother.9.dylib (compatibility version 9.0.0)\n\t@rpath/libfribidi.0.dylib (compatibility version 0.0.0)\n";
+        let problem = libass_link_problem(
+            HostOs::MacOs,
+            mac_wrong_id,
+            "libass.dylib",
+            "/ws/.ffmpeg/install",
+        )
+        .unwrap();
+        assert!(problem.contains("@rpath/libass"));
+        assert_eq!(
+            libass_link_problem(HostOs::Windows, "anything", "libass.dll", "/ws"),
+            None
+        );
+
+        assert!(
+            libass_bin_problems(HostOs::Windows, &strings(&["ass-9.dll", "fribidi-0.dll"]))
+                .is_empty()
+        );
+        let missing_fribidi = libass_bin_problems(HostOs::Windows, &strings(&["ass-9.dll"]));
+        assert_eq!(missing_fribidi.len(), 1);
+        assert!(missing_fribidi[0].contains("fribidi"));
+    }
+
+    #[test]
+    fn libass_bin_problems_checks_the_windows_dll_names() {
+        assert!(
+            libass_bin_problems(HostOs::Windows, &strings(&["ASS-9.DLL", "FRIBIDI-0.DLL"]))
+                .is_empty()
+        );
+        let missing_ass = libass_bin_problems(HostOs::Windows, &strings(&["fribidi-0.dll"]));
+        assert_eq!(missing_ass.len(), 1);
+        assert!(missing_ass[0].contains("ass"));
+        let both = libass_bin_problems(HostOs::Windows, &strings(&["ass-9.lib", "readme.txt"]));
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().any(|problem| problem.contains("ass")));
+        assert!(both.iter().any(|problem| problem.contains("fribidi")));
+        for os in [HostOs::Linux, HostOs::MacOs] {
+            assert!(libass_bin_problems(os, &strings(&["ass-9.dll"])).is_empty());
+        }
+    }
+
+    #[test]
+    fn libass_link_check_reads_the_installed_library() {
+        assert_eq!(
+            libass_link_check(HostOs::Linux, "/ws", ""),
+            Some(Step {
+                program: "readelf".to_owned(),
+                args: strings(&["-d", "/ws/.ffmpeg/install/lib/libass.so"])
+            })
+        );
+        assert_eq!(
+            libass_link_check(HostOs::MacOs, "/ws", "libass.9.dylib"),
+            Some(Step {
+                program: "otool".to_owned(),
+                args: strings(&["-L", "/ws/.ffmpeg/install/lib/libass.9.dylib"])
+            })
+        );
+        assert_eq!(
+            libass_link_check(HostOs::Windows, r"C:\ws", "libass.dll"),
+            None
+        );
+    }
+
+    #[test]
+    fn macos_link_problem_names_the_library() {
+        let bad = "libass.dylib:\n/usr/local/lib/libass.9.dylib\n";
+        let problem = macos_link_problem(bad, "libass.dylib").unwrap();
+        assert!(problem.contains("libass.dylib"));
+        assert!(problem.contains("/usr/local/lib/libass.9.dylib"));
+        let problem = macos_link_problem("", "libass.dylib").unwrap();
+        assert!(problem.contains("libass.dylib"));
     }
 
     #[test]

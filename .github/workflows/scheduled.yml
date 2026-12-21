@@ -57,10 +57,10 @@ jobs:
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2 (checked 2026-12-19)
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.136
-      # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; Linux FFmpeg links VA-API/libdrm (step 5b).
-      - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype, VA-API, libdrm)
+      # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; libass configure uses fontconfig, freetype, harfbuzz and fribidi (step 6b); Linux FFmpeg links VA-API/libdrm (step 5b).
+      - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype, harfbuzz, fribidi, VA-API, libdrm)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers libfontconfig1-dev libfreetype-dev libva-dev libdrm-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers libfontconfig1-dev libfreetype-dev libharfbuzz-dev libfribidi-dev libva-dev libdrm-dev
       # Restore and save are split so a built FFmpeg is cached even when a later gate step fails.
       - name: Restore the FFmpeg build
         id: ffmpeg-cache
@@ -70,7 +70,7 @@ jobs:
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
       - name: Install the FFmpeg build tools (Linux)
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y nasm meson ninja-build zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y nasm meson ninja-build zlib1g-dev patch
       - name: Build FFmpeg
         run: cargo xtask ffmpeg build
       - name: Save the FFmpeg build
@@ -100,9 +100,9 @@ jobs:
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2 (checked 2026-12-19)
         with:
           tool: cargo-fuzz@0.13.2
-      # Linux FFmpeg links libva and libdrm at build and run time (step 5b).
-      - name: Install Linux runtime/dev libraries (VA-API, libdrm)
-        run: sudo apt-get update && sudo apt-get install -y libva-dev libdrm-dev
+      # Linux FFmpeg links libva and libdrm at build and run time (step 5b); libass configure uses fontconfig, freetype, harfbuzz and fribidi (step 6b).
+      - name: Install Linux runtime/dev libraries (fontconfig, freetype, harfbuzz, fribidi, VA-API, libdrm)
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libfreetype-dev libharfbuzz-dev libfribidi-dev libva-dev libdrm-dev
       # The FFmpeg steps match the mutants job's, so both share one cache entry.
       - name: Restore the FFmpeg build
         id: ffmpeg-cache
@@ -112,7 +112,7 @@ jobs:
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/ffmpeg.toml') }}
       - name: Install the FFmpeg build tools (Linux)
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y nasm meson ninja-build zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y nasm meson ninja-build zlib1g-dev patch
       - name: Build FFmpeg
         run: cargo xtask ffmpeg build
       - name: Save the FFmpeg build
