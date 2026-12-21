@@ -1829,7 +1829,7 @@ mod tests {
         let tag = element_with_attributes("e", 65_535);
         let input = format!("<tt>{tag}</tt>");
         let start = Instant::now();
-        assert_eq!(parse(&input), Err(ParseError::InvalidXml));
+        assert_eq!(check_attribute_count(&input), Err(ParseError::InvalidXml));
         let elapsed = start.elapsed();
         assert!(elapsed < Duration::from_secs(2), "scan took {elapsed:?}");
     }

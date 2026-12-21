@@ -36,7 +36,11 @@ against 0.612 s. Stable Rust 1.95.0 has no `--fail-fast` for `cargo test` (`--fa
 nightly compiler with `-Z unstable-options`, checked 2026-12-21), so `cargo test` runs the whole crate suite for
 every mutant. That is cheap for these four suites because none has multi-second waits or thread races, but it is not
 acceptable globally: `koma-player` and `koma-audio` depend on nextest's fail-fast and immediate termination for
-their timed thread tests ([ADR-0042](0042-mutation-tests-with-nextest.md)).
+their timed thread tests ([ADR-0042](0042-mutation-tests-with-nextest.md)). One test needed tightening for this:
+`attribute_limit_scan_rejects_massive_attribute_counts_quickly` now calls the linear `check_attribute_count` pre-scan
+directly instead of `parse`, so a mutant that disables the pre-scan fails at once rather than entering roxmltree's
+pairwise duplicate-attribute check for 17.9 s on Linux; the `parse` integration is still covered by the over-limit
+tests in `attribute_count_limit_is_enforced`.
 
 ## Decision
 - `.cargo/mutants.toml` remains the default cargo-mutants configuration: cargo-nextest with the `mutants` profile and
