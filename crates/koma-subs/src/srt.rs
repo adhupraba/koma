@@ -2,8 +2,8 @@
 
 use crate::ParseError;
 use crate::cue::{
-    Align, Cue, Lines, MAX_CUE_TEXT_BYTES, Placement, VerticalAnchor, lines, parse_timestamp,
-    sort_cues, strip_bom, trim_breaks,
+    Align, Cue, Lines, Placement, VerticalAnchor, append_capped_line, is_blank, is_timing_line,
+    lines, parse_timestamp, sort_cues, strip_bom, trim_breaks,
 };
 use crate::markup::parse_tagged;
 use koma_core::MediaTime;
@@ -80,42 +80,10 @@ pub fn parse(input: &str) -> Result<Vec<Cue>, ParseError> {
     }
 }
 
-/// Appends one line of cue text to `text`, keeping at most [`MAX_CUE_TEXT_BYTES`] bytes.
-///
-/// Returns whether further lines may still fit. A line that crosses the cap is truncated at a
-/// character boundary and stops further appends.
-fn append_capped_line(text: &mut String, line: &str) -> bool {
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    let remaining = MAX_CUE_TEXT_BYTES - text.len();
-    if line.len() <= remaining {
-        text.push_str(line);
-        return text.len() < MAX_CUE_TEXT_BYTES;
-    }
-    let mut end = 0;
-    for (index, _) in line.char_indices() {
-        if index > remaining {
-            break;
-        }
-        end = index;
-    }
-    text.push_str(&line[..end]);
-    false
-}
-
 fn parse_timing(start: &str, end: &str) -> Option<(MediaTime, MediaTime)> {
     let start = parse_timestamp(start)?;
     let end = parse_timestamp(end.split_whitespace().next()?)?;
     (end > start).then_some((start, end))
-}
-
-fn is_blank(line: &str) -> bool {
-    line.trim().is_empty()
-}
-
-fn is_timing_line(line: &str) -> bool {
-    line.contains("-->")
 }
 
 fn is_index_line(line: &str) -> bool {
@@ -196,7 +164,9 @@ fn placement_for_numpad(digit: char) -> Option<Placement> {
 mod tests {
     use super::*;
     use crate::ParseError;
-    use crate::cue::{Align, Colour, Placement, Span, SpanStyle, VerticalAnchor};
+    use crate::cue::{
+        Align, Colour, MAX_CUE_TEXT_BYTES, Placement, Span, SpanStyle, VerticalAnchor,
+    };
     use koma_core::MediaTime;
 
     fn ms(millis: i64) -> MediaTime {
