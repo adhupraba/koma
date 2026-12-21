@@ -36,7 +36,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `exclusions::{parse_table, load, validate, coverage_regex, check}`.
 - `docs::{slug, anchors, links, link_problems, missing_readmes, adr_index_problems, check}`, `Link`.
 - `tokens::{lint_source, is_theme_file, check}`, `LiteralKind`, `Violation`.
-- `gates::{ci(os, .., base, shard, in_place), mutants(os, .., base, shard, in_place), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget, unviable_logs}`, `MUTATION_BUDGET` (900 s, for each shard). Every mutation run passes `--output .`, starts without `mutants.out`, and fails when no line of an unviable mutant's log starts with `error: could not compile` ([ADR-0043](../docs/adr/0043-mutation-gate-checks-unviable-builds.md)).
+- `gates::{ci(os, .., base, shard, in_place), mutants(os, .., base, shard, in_place), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget, unviable_logs}`, `MUTATION_BUDGET` (900 s, for each shard). Every mutation run passes `--output .`, starts without `mutants.out`, and fails when no line of an unviable mutant's log starts with `error: could not compile` ([ADR-0043](../docs/adr/0043-mutation-gate-checks-unviable-builds.md)). The diff and full runs split the fast pure suites (`koma-core`, `koma-sources`, `koma-subs`, `xtask`) into a `cargo test` invocation with `.cargo/mutants-cargo.toml` and the rest into a cargo-nextest invocation; both get the same shard and their elapsed times add against the budget ([ADR-0053](../docs/adr/0053-cargo-test-for-fast-mutation-suites.md)).
 - `cli::{parse, Command, USAGE}` — `ci` and `mutants` take `--base <rev>`, `--shard <k/n>` (counted from 0) and `--in-place`, each at most once, in any order.
 
 ## Invariants
@@ -75,6 +75,8 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   not fetched. Repeated headings get GitHub's smallest unused `-N` suffix.
 - The mutation diff is written with fixed `a/` and `b/` prefixes and unquoted paths, whatever the user's git
   config (`diff.mnemonicPrefix`, `diff.noprefix`, `core.quotePath`), because cargo-mutants reads only that form.
+  A diff whose Rust files are all under `CARGO_TEST_DIRS` runs only the cargo-test group; a mixed diff also excludes
+  that glob from the nextest group and runs it after the first group.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - `--in-place` is off by default so local runs mutate a copy rather than tracked files. CI passes it only in its
   throwaway checkout, where cargo-mutants restores each file after its scenario; with in-place mode the shared

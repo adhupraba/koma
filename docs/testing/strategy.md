@@ -47,10 +47,14 @@ CI passes `--in-place` to both shards ([ADR-0050](../adr/0050-mutation-budget-90
 cargo-mutants tests mutants directly in the checkout and restores each file after its scenario. Local runs keep the
 default copy mode, because a forced interruption in-place could leave tracked files mutated. In-place runs must not be
 followed by a cargo build or test in the same job: the last mutant's build stays in the shared target folder.
-cargo-mutants runs each mutant's tests with cargo-nextest and its `mutants` profile in `.config/nextest.toml`
+cargo-mutants runs most mutants' tests with cargo-nextest and its `mutants` profile in `.config/nextest.toml`
 ([ADR-0042](../adr/0042-mutation-tests-with-nextest.md)): the run stops at the first failing test and stops the tests
 still running; doc tests and examples are not built per mutant (the gate builds them once). A mutant that only a
 doc test kills is therefore missed; cover that behaviour with a unit test. Each test runs in its own process.
+For the fast pure suites (`koma-core`, `koma-sources`, `koma-subs` and `xtask`) it runs `cargo test` instead, through
+`.cargo/mutants-cargo.toml` ([ADR-0053](../adr/0053-cargo-test-for-fast-mutation-suites.md)): their many small tests
+run in one process per test binary, avoiding nextest's per-test process startup that dominates macOS mutation time.
+`xtask` splits a diff between the two groups and sums their elapsed times against the shard budget.
 A run fails when a mutant did not build and no line of its log starts with `error: could not compile` (ADR-0043): that means broken
 cargo-mutants settings, which would otherwise pass without testing anything.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
@@ -67,6 +71,7 @@ Settings that keep the mutation gate inside its budget on the slower runners:
   `--in-place`, and run no build or test after the mutation gate.
 - `[profile.dev.build-override] debug = false` in the root `Cargo.toml`: `--workspace` and `--package` builds share
   one build of bindgen and the FFmpeg bindings.
+- `cargo test` for the fast pure suites and cargo-nextest for the others ([ADR-0053](../adr/0053-cargo-test-for-fast-mutation-suites.md)): on 2026-12-21 a local Linux run of 32 `ttml.rs` mutants took 1.374 s per mutant with nextest and 0.942 s with `cargo test`, and the 198 `koma-subs` tests took 0.56 s under `cargo test` on macOS CI against 6 to 7 s for the nextest baseline. PR #80's 142-mutant macOS shard had taken 1040.7 s against the 900 s budget.
 - `opt-level = 1` for `koma-audio` with `lto = "off"` in the dev profile, also in the root `Cargo.toml`: its sample loops are slow
   unoptimised, and with link-time optimisation a small change rebuilds the whole crate. For 236 mutants the macOS gate
   took 774 s before, 802 s with the first setting alone, and 424 s with both. Overflow checks and debug assertions stay on.

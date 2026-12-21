@@ -17,8 +17,9 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 ## Development setup
 - Rust: install `rustup`; `rust-toolchain.toml` pins the toolchain and `rustup` installs it automatically.
 - Gate tools: `cargo install --locked cargo-llvm-cov cargo-mutants cargo-nextest cargo-deny` (CI pins the versions
-  in `.github/workflows/ci.yml`). The mutation gate runs each mutant's tests with cargo-nextest
-  ([ADR-0042](docs/adr/0042-mutation-tests-with-nextest.md)).
+  in `.github/workflows/ci.yml`). The mutation gate runs most mutants' tests with cargo-nextest
+  ([ADR-0042](docs/adr/0042-mutation-tests-with-nextest.md)) and the fast pure suites (`koma-core`, `koma-sources`,
+  `koma-subs` and `xtask`) with `cargo test` ([ADR-0053](docs/adr/0053-cargo-test-for-fast-mutation-suites.md)).
 - Sound, on Linux: `sudo apt install libasound2-dev`. `koma-audio` needs it to build, also when a sound server runs.
 - FFmpeg and libass: Koma builds its own LGPL FFmpeg 9.1, dav1d and the pinned libass stack from pinned sources
   ([ADR-0038](docs/adr/0038-ffmpeg-build-adds-libswresample.md), superseding ADR-0032), so install the build tools once, then run the build.
