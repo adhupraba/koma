@@ -41,7 +41,8 @@ const NANOS_PER_SECOND: i128 = 1_000_000_000;
 /// `dur` are present the earlier bound applies. A region's text alignment sets the cue position
 /// within the region's box, so an alignment override on a paragraph moves the position to that
 /// edge or centre of the region. Regions whose `tts:origin` or `tts:extent` is not in percent are
-/// ignored for placement; the cue still parses.
+/// ignored for placement, so their cues keep no `line` or `position`, while their styles and text
+/// alignment still apply.
 ///
 /// `DOCTYPE` declarations and documents exceeding [`MAX_NODES`] nodes, [`MAX_DEPTH`] element
 /// levels or [`MAX_ATTRIBUTES`] attributes on one element are refused. Invalid time expressions
@@ -534,20 +535,21 @@ fn apply_overrides(node: Node<'_, '_>, styles: &HashMap<String, StyleOverrides>)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RegionPlacement {
+struct RegionGeometry {
     line: Percent,
     anchor: VerticalAnchor,
     start: Percent,
     center: Percent,
     end: Percent,
-    align: Align,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Region {
+    geometry: Option<RegionGeometry>,
     style: StyleOverrides,
 }
 
-fn parse_region(
-    node: Node<'_, '_>,
-    styles: &HashMap<String, StyleOverrides>,
-) -> Option<RegionPlacement> {
+fn parse_region_geometry(node: Node<'_, '_>) -> Option<RegionGeometry> {
     let origin_text = node.attribute("origin")?;
     let (left, top) = parse_percent_pair(origin_text)?;
     let origin_x = left.hundredths();
@@ -568,30 +570,28 @@ fn parse_region(
         }
         _ => (VerticalAnchor::Top, origin_y),
     };
-    let style = apply_overrides(node, styles);
-    let align = style.align.unwrap_or(Align::Center);
     // `10_000` is always a valid percent; `left` is a never-used fallback placeholder.
     let full = Percent::from_hundredths(10_000).unwrap_or(left);
     let line = Percent::from_hundredths(line_raw).unwrap_or(full);
     let center = Percent::from_hundredths(origin_x + extent_width.div_ceil(2)).unwrap_or(full);
     let end = Percent::from_hundredths(origin_x + extent_width).unwrap_or(full);
-    Some(RegionPlacement {
+    Some(RegionGeometry {
         line,
         anchor,
         start: left,
         center,
         end,
-        align,
-        style,
     })
 }
 
-fn collect_head(
-    root: Node<'_, '_>,
-) -> (
-    HashMap<String, StyleOverrides>,
-    HashMap<String, RegionPlacement>,
-) {
+fn parse_region(node: Node<'_, '_>, styles: &HashMap<String, StyleOverrides>) -> Region {
+    Region {
+        geometry: parse_region_geometry(node),
+        style: apply_overrides(node, styles),
+    }
+}
+
+fn collect_head(root: Node<'_, '_>) -> (HashMap<String, StyleOverrides>, HashMap<String, Region>) {
     let mut style_nodes: Vec<(String, Node<'_, '_>)> = Vec::new();
     let mut region_nodes: Vec<(String, Node<'_, '_>)> = Vec::new();
     for head in root
@@ -655,9 +655,7 @@ fn collect_head(
     }
     let mut regions = HashMap::with_capacity(region_nodes.len());
     for (id, node) in region_nodes {
-        if let Some(region) = parse_region(node, &styles) {
-            regions.insert(id, region);
-        }
+        regions.insert(id, parse_region(node, &styles));
     }
     (styles, regions)
 }
@@ -809,14 +807,14 @@ struct Inherited {
     parent_start: MediaTime,
     container_end: Option<MediaTime>,
     overrides: StyleOverrides,
-    region: Option<RegionPlacement>,
+    region: Option<Region>,
     space: SpaceMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ElementState {
     overrides: StyleOverrides,
-    region: Option<RegionPlacement>,
+    region: Option<Region>,
     space: SpaceMode,
 }
 
@@ -862,18 +860,20 @@ fn resolve_time(
     Some((start, end))
 }
 
-fn placement_for(region: Option<RegionPlacement>, align: Option<Align>) -> Option<Placement> {
-    match region {
-        Some(region) => {
-            let align = align.unwrap_or(region.align);
+fn placement_for(region: Option<Region>, align: Option<Align>) -> Option<Placement> {
+    let region_align = region.and_then(|region| region.style.align);
+    let align = align.or(region_align);
+    match region.and_then(|region| region.geometry) {
+        Some(geometry) => {
+            let align = align.unwrap_or(Align::Center);
             let position = match align {
-                Align::Start => region.start,
-                Align::Center => region.center,
-                Align::End => region.end,
+                Align::Start => geometry.start,
+                Align::Center => geometry.center,
+                Align::End => geometry.end,
             };
             Some(Placement {
-                line: Some(region.line),
-                anchor: region.anchor,
+                line: Some(geometry.line),
+                anchor: geometry.anchor,
                 position: Some(position),
                 align,
             })
@@ -894,7 +894,7 @@ fn line_at(node: Node<'_, '_>) -> usize {
 struct Parser {
     params: TimeParams,
     styles: HashMap<String, StyleOverrides>,
-    regions: HashMap<String, RegionPlacement>,
+    regions: HashMap<String, Region>,
     cues: Vec<Cue>,
     first_bad: Option<usize>,
 }
@@ -962,6 +962,10 @@ impl Parser {
             self.record_bad(node);
             return;
         };
+        if end.is_some_and(|end| end <= start) {
+            self.record_bad(node);
+            return;
+        }
         let state = self.element_state(node, inherited);
         let child_inherited = Inherited {
             parent_start: start,
@@ -1037,6 +1041,10 @@ impl Parser {
                     self.record_bad(child);
                     continue;
                 };
+                if end.is_some_and(|end| end <= start) {
+                    self.record_bad(child);
+                    continue;
+                }
                 match child.tag_name().name() {
                     "br" => text.push_break(),
                     "span" => {
@@ -1684,6 +1692,55 @@ mod tests {
     }
 
     #[test]
+    fn non_percent_region_geometry_keeps_style_and_alignment() {
+        let head = concat!(
+            "<style xml:id=\"s\" tts:color=\"#ff0000\"/>",
+            "<region xml:id=\"r_origin\" style=\"s\" tts:origin=\"20px 30px\" \
+             tts:textAlign=\"end\" tts:fontStyle=\"italic\"/>",
+            "<region xml:id=\"r_extent\" tts:origin=\"20% 30%\" tts:extent=\"10px 10px\" \
+             tts:color=\"#00ff00\"/>",
+        );
+        let body = concat!(
+            "<p begin=\"0s\" end=\"1s\" region=\"r_origin\">Origin</p>",
+            "<p begin=\"0s\" end=\"1s\" region=\"r_extent\">Extent</p>",
+        );
+        assert_eq!(
+            parse(&tt_with_head(head, body)).unwrap(),
+            vec![
+                cue_ms(
+                    0,
+                    1_000,
+                    vec![text(
+                        "Origin",
+                        SpanStyle {
+                            italic: true,
+                            ..red()
+                        }
+                    )],
+                    Some(Placement {
+                        line: None,
+                        anchor: VerticalAnchor::Bottom,
+                        position: None,
+                        align: Align::End,
+                    }),
+                ),
+                cue_ms(
+                    0,
+                    1_000,
+                    vec![text(
+                        "Extent",
+                        SpanStyle {
+                            colour: Some(colour(0, 255, 0)),
+                            ..SpanStyle::default()
+                        }
+                    )],
+                    None,
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn doctype_is_refused_with_xml_limit() {
         assert_eq!(parse("<!DOCTYPE tt><tt/>"), Err(ParseError::XmlLimit));
         assert_eq!(
@@ -2304,7 +2361,17 @@ mod tests {
                     }),
                 ),
                 cue_ms(0, 1_000, vec![plain("Bad extent")], None),
-                cue_ms(0, 1_000, vec![plain("No origin")], None),
+                cue_ms(
+                    0,
+                    1_000,
+                    vec![plain("No origin")],
+                    Some(Placement {
+                        line: None,
+                        anchor: VerticalAnchor::Bottom,
+                        position: None,
+                        align: Align::Start,
+                    }),
+                ),
             ]
         );
     }
@@ -2411,6 +2478,48 @@ mod tests {
             "</tt>\n",
         );
         assert_eq!(parse(only_bad), Err(ParseError::InvalidTime { line: 3 }));
+    }
+
+    #[test]
+    fn reversed_timed_elements_are_skipped() {
+        let mixed = tt(concat!(
+            "<div begin=\"5s\" end=\"3s\"><p begin=\"0s\" end=\"1s\">Hidden</p></div>",
+            "<p begin=\"0s\" end=\"1s\">Good</p>",
+            "<p begin=\"0s\" end=\"1s\">a<span begin=\"2s\" end=\"1s\">bad</span>b</p>",
+            "<p begin=\"0s\" end=\"1s\">c<span begin=\"1s\" end=\"1s\">equal</span>d</p>",
+            "<p begin=\"0s\" end=\"1s\">e<span begin=\"2s\">late</span>f</p>",
+            "<p begin=\"0s\" end=\"1s\">g<br begin=\"2s\" end=\"1s\"/>h</p>",
+        ));
+        assert_eq!(
+            parse(&mixed).unwrap(),
+            vec![
+                cue_ms(0, 1_000, vec![plain("Good")], None),
+                cue_ms(0, 1_000, vec![plain("ab")], None),
+                cue_ms(0, 1_000, vec![plain("cd")], None),
+                cue_ms(0, 1_000, vec![plain("ef")], None),
+                cue_ms(0, 1_000, vec![plain("gh")], None),
+            ]
+        );
+
+        let reversed_container = tt(concat!(
+            "<div begin=\"5s\" end=\"3s\">",
+            "<p begin=\"0s\" end=\"1s\">Hidden</p>",
+            "</div>",
+        ));
+        assert_eq!(
+            parse(&reversed_container),
+            Err(ParseError::InvalidTime { line: 1 })
+        );
+
+        let equal_container = tt(concat!(
+            "<div begin=\"5s\" end=\"5s\">",
+            "<p begin=\"5s\" end=\"6s\">Hidden</p>",
+            "</div>",
+        ));
+        assert_eq!(
+            parse(&equal_container),
+            Err(ParseError::InvalidTime { line: 1 })
+        );
     }
 
     #[test]
