@@ -177,6 +177,11 @@ impl<'a> Image<'a> {
         kind: ImageKind,
         bitmap: &'a [u8],
     ) -> Self {
+        assert!(width > 0 && height > 0 && stride >= width as usize);
+        assert_eq!(
+            bitmap.len(),
+            stride * (height as usize - 1) + width as usize
+        );
         Self {
             x,
             y,

@@ -10,6 +10,7 @@ use super::{
 use crate::fonts::BUNDLED_FONTS;
 use crate::live;
 
+// Order must stay aligned with `crate::fonts::BUNDLED_FONTS` (checked in `ffi::tests`).
 const BUNDLED_FONT_NAMES: [&CStr; 4] = [
     c"InstrumentSans-Medium.ttf",
     c"InstrumentSans-MediumItalic.ttf",
@@ -96,4 +97,9 @@ impl Drop for Library {
         }
         live::closed();
     }
+}
+
+#[cfg(test)]
+pub(super) fn bundled_font_names() -> [&'static CStr; 4] {
+    BUNDLED_FONT_NAMES
 }

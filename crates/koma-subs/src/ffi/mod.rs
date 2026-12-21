@@ -163,12 +163,7 @@ impl Session {
     ///
     /// # Errors
     /// Returns [`FfiError::TooLarge`] if `data` exceeds [`MAX_SCRIPT_BYTES`].
-    pub fn chunk(
-        &mut self,
-        data: &[u8],
-        start_ms: i64,
-        duration_ms: i64,
-    ) -> Result<(), FfiError> {
+    pub fn chunk(&mut self, data: &[u8], start_ms: i64, duration_ms: i64) -> Result<(), FfiError> {
         self.track.process_chunk(data, start_ms, duration_ms)
     }
 
@@ -275,12 +270,8 @@ pub(super) const ASS_FONTPROVIDER_AUTODETECT: c_int = 1;
 pub(super) const ASS_HINTING_NONE: c_int = 0;
 pub(super) const ASS_OVERRIDE_DEFAULT: c_int = 0;
 
-pub(super) type MessageCallback = unsafe extern "C" fn(
-    level: c_int,
-    fmt: *const c_char,
-    args: *mut c_void,
-    data: *mut c_void,
-);
+pub(super) type MessageCallback =
+    unsafe extern "C" fn(level: c_int, fmt: *const c_char, args: *mut c_void, data: *mut c_void);
 
 unsafe extern "C" {
     pub(super) fn ass_library_init() -> *mut AssLibrary;
@@ -301,13 +292,7 @@ unsafe extern "C" {
     pub(super) fn ass_renderer_done(priv_: *mut AssRenderer);
     pub(super) fn ass_set_frame_size(priv_: *mut AssRenderer, w: c_int, h: c_int);
     pub(super) fn ass_set_storage_size(priv_: *mut AssRenderer, w: c_int, h: c_int);
-    pub(super) fn ass_set_margins(
-        priv_: *mut AssRenderer,
-        t: c_int,
-        b: c_int,
-        l: c_int,
-        r: c_int,
-    );
+    pub(super) fn ass_set_margins(priv_: *mut AssRenderer, t: c_int, b: c_int, l: c_int, r: c_int);
     pub(super) fn ass_set_use_margins(priv_: *mut AssRenderer, use_: c_int);
     pub(super) fn ass_set_fonts(
         priv_: *mut AssRenderer,
@@ -332,11 +317,7 @@ unsafe extern "C" {
         bufsize: usize,
         codepage: *const c_char,
     ) -> *mut AssTrack;
-    pub(super) fn ass_process_codec_private(
-        track: *mut AssTrack,
-        data: *const c_char,
-        size: c_int,
-    );
+    pub(super) fn ass_process_codec_private(track: *mut AssTrack, data: *const c_char, size: c_int);
     pub(super) fn ass_process_chunk(
         track: *mut AssTrack,
         data: *const c_char,
@@ -512,7 +493,10 @@ mod tests {
                 }
             }
         }
-        assert!(min_x < max_x && min_y < max_y, "no visible character pixels");
+        assert!(
+            min_x < max_x && min_y < max_y,
+            "no visible character pixels"
+        );
         (min_x, min_y, max_x, max_y)
     }
 
@@ -544,10 +528,7 @@ mod tests {
 
     #[test]
     fn null_pointers_become_errors() {
-        assert_eq!(
-            non_null(ptr::null_mut::<u8>()),
-            Err(FfiError::OutOfMemory)
-        );
+        assert_eq!(non_null(ptr::null_mut::<u8>()), Err(FfiError::OutOfMemory));
         assert_eq!(
             present(ptr::null_mut::<u8>(), FfiError::InvalidScript),
             Err(FfiError::InvalidScript)
@@ -772,13 +753,7 @@ mod tests {
                 for row in 0..image.height() as usize {
                     pixels.extend_from_slice(image.row(row).unwrap());
                 }
-                (
-                    image.x(),
-                    image.y(),
-                    image.width(),
-                    image.height(),
-                    pixels,
-                )
+                (image.x(), image.y(), image.width(), image.height(), pixels)
             })
             .collect()
     }
@@ -804,13 +779,7 @@ mod tests {
                 for row in 0..image.height() as usize {
                     pixels.extend_from_slice(image.row(row).unwrap());
                 }
-                (
-                    image.x(),
-                    image.y(),
-                    image.width(),
-                    image.height(),
-                    pixels,
-                )
+                (image.x(), image.y(), image.width(), image.height(), pixels)
             })
             .collect();
         assert_ne!(sig_without, sig_with);
@@ -841,6 +810,12 @@ mod tests {
 
     #[test]
     fn bundled_default_face_renders() {
+        for (font, name) in crate::fonts::BUNDLED_FONTS
+            .iter()
+            .zip(library::bundled_font_names())
+        {
+            assert_eq!(name.to_str().unwrap(), font.name);
+        }
         let script = small_ass("Instrument Sans", "&H00FFFFFF", "Bundled");
         let mut session = Session::new(SMALL_CONFIG, Some(&script)).unwrap();
         let frame = session.render(500);
@@ -893,7 +868,9 @@ mod tests {
             Format: ReadOrder, Layer, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
         let mut session = Session::new(SMALL_CONFIG, None).unwrap();
         session.codec_private(header).unwrap();
-        session.chunk(b"0,0,Default,,0,0,0,,Streamed", 100, 900).unwrap();
+        session
+            .chunk(b"0,0,Default,,0,0,0,,Streamed", 100, 900)
+            .unwrap();
         assert_eq!(session.render(50).images().count(), 0);
         assert!(session.render(500).images().count() > 0);
         assert_eq!(session.render(1_500).images().count(), 0);
@@ -955,7 +932,17 @@ mod tests {
     fn image_rows_exclude_stride_padding() {
         // Exact 12-byte slice for 4x2 stride 8: row 0 = [0..4], padding = [4..8], row 1 = [8..12].
         let bytes: [u8; 12] = [1, 2, 3, 4, 0xFF, 0xFF, 0xFF, 0xFF, 5, 6, 7, 8];
-        let image = Image::from_test_slice(10, 20, 4, 2, 8, [255, 255, 255], 255, ImageKind::Character, &bytes);
+        let image = Image::from_test_slice(
+            10,
+            20,
+            4,
+            2,
+            8,
+            [255, 255, 255],
+            255,
+            ImageKind::Character,
+            &bytes,
+        );
         assert_eq!(image.x(), 10);
         assert_eq!(image.y(), 20);
         assert_eq!(image.width(), 4);

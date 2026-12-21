@@ -56,8 +56,11 @@ fn split_input(data: &[u8]) -> (&[u8], Vec<&[u8]>) {
     }
     let chunk_size = (data.len() / 4).max(1);
     let slices: Vec<&[u8]> = data.chunks(chunk_size).take(4).collect();
-    let prefix = slices.first().copied().unwrap_or(&[]);
-    (prefix, slices)
+    if slices.len() > 1 {
+        (slices[0], slices[1..].to_vec())
+    } else {
+        (slices.first().copied().unwrap_or(&[]), slices)
+    }
 }
 
 fuzz_target!(|data: &[u8]| {
