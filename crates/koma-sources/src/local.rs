@@ -1,6 +1,7 @@
 //! The local-disk source: safe joining of a `VPath` onto a root directory, and positional reads from the file.
 
-use std::fs::File;
+use std::ffi::OsString;
+use std::fs::{File, FileType};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -111,6 +112,27 @@ fn read_positional(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize
     }
 }
 
+/// Whether a directory entry is a file or a folder.
+///
+/// Symbolic links are not followed while listing: a link to a folder is reported as [`EntryKind::File`],
+/// because the link itself is not a directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    /// An entry that is not a directory (a regular file, a symbolic link, or another special entry).
+    File,
+    /// A directory.
+    Folder,
+}
+
+/// One entry in a directory listed by [`LocalSource::list`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The entry's name, without a parent path.
+    pub name: String,
+    /// Whether the entry is a file or a folder.
+    pub kind: EntryKind,
+}
+
 /// Opens files below one root directory.
 #[derive(Clone, Debug)]
 pub struct LocalSource {
@@ -136,6 +158,51 @@ impl LocalSource {
         self.open_checked(path, interrupt, cfg!(windows))
     }
 
+    /// Lists the entries in `dir` below the root, or in the source root when `dir` is `None`, sorted by
+    /// byte-wise name order. Entries whose names are not valid UTF-8 are skipped.
+    ///
+    /// A `VPath` cannot name the source root, so `None` lists the root and `Some(dir)` lists a directory
+    /// below it. Joining and the Windows component check are the same as for [`LocalSource::open`].
+    ///
+    /// Symbolic links are not followed while listing: an entry's kind comes from the link itself, so a
+    /// symbolic link to a folder is reported as [`EntryKind::File`]. A caller that looks for a directory with
+    /// a known name (for example sidecar discovery looking for `Subs`) must therefore try
+    /// [`list`](LocalSource::list) on that name regardless of its reported kind. Listing such a link directly
+    /// (`Some(&path)`) resolves it and returns the linked directory's entries.
+    ///
+    /// Like [`LocalSource::open`], neither this call nor the directory listing it performs can interrupt an
+    /// operating-system call that hangs, for example on a dead network mount.
+    ///
+    /// # Errors
+    /// `InvalidPath` for a component Windows refuses (on Windows), `NotFound` when the directory is missing
+    /// or is not a directory (including a path below a file), otherwise the mapped IO error. Error messages
+    /// carry no paths or other user data.
+    pub fn list(&self, dir: Option<&VPath>) -> Result<Vec<Entry>, SourceError> {
+        self.list_checked(dir, cfg!(windows))
+    }
+
+    /// `list` with the Windows component check chosen by the caller, so every system can test it.
+    fn list_checked(&self, dir: Option<&VPath>, windows: bool) -> Result<Vec<Entry>, SourceError> {
+        let joined = match dir {
+            Some(dir) => join(&self.root, dir, windows)?,
+            None => self.root.clone(),
+        };
+        let metadata = std::fs::metadata(&joined).map_err(below_a_file_is_missing)?;
+        if !metadata.is_dir() {
+            return Err(SourceError::NotFound);
+        }
+        std::fs::read_dir(joined)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| {
+                        entry.and_then(|entry| entry_from(entry.file_name(), entry.file_type()))
+                    })
+                    .collect::<io::Result<Vec<_>>>()
+            })
+            .map(sorted_entries)
+            .map_err(SourceError::from)
+    }
+
     /// `open` with the Windows name check chosen by the caller, so every system can test it.
     fn open_checked(
         &self,
@@ -147,6 +214,28 @@ impl LocalSource {
         let file = open_regular(&joined)?;
         Ok(LocalFile { file, interrupt })
     }
+}
+
+/// Drops skipped entries and sorts the rest by byte-wise name order.
+fn sorted_entries(entries: Vec<Option<Entry>>) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = entries.into_iter().flatten().collect();
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    entries
+}
+
+/// Turns one directory entry into an [`Entry`], skipping names that are not valid UTF-8 before looking at
+/// the entry's type.
+fn entry_from(name: OsString, kind: io::Result<FileType>) -> io::Result<Option<Entry>> {
+    let Ok(name) = name.into_string() else {
+        return Ok(None);
+    };
+    let kind = kind?;
+    let kind = if kind.is_dir() {
+        EntryKind::Folder
+    } else {
+        EntryKind::File
+    };
+    Ok(Some(Entry { name, kind }))
 }
 
 /// Opens `path` if it is a regular file; anything else is `NotFound`, including a path below a file (Unix
@@ -277,6 +366,7 @@ mod tests {
     }
 
     use std::cell::Cell;
+    use std::ffi::OsString;
     use std::io::{Error, ErrorKind, Write};
 
     fn source_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, LocalSource) {
@@ -286,6 +376,206 @@ mod tests {
         }
         let source = LocalSource::new(dir.path());
         (dir, source)
+    }
+
+    fn touch(root: &Path, relative: &str) {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+        std::fs::write(path, []).expect("write file");
+    }
+
+    fn entry(name: &str, kind: EntryKind) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn lists_the_source_root_and_a_subdirectory_sorted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // Creation order is neither sorted nor its reverse, so filesystem order cannot pass by luck.
+        for path in [
+            "a.mkv",
+            "Subs/fr.srt",
+            "b.srt",
+            "Subs/English.srt",
+            "Subs/de.srt",
+        ] {
+            touch(dir.path(), path);
+        }
+        let source = LocalSource::new(dir.path());
+        assert_eq!(
+            source.list(None),
+            Ok(vec![
+                entry("Subs", EntryKind::Folder),
+                entry("a.mkv", EntryKind::File),
+                entry("b.srt", EntryKind::File),
+            ])
+        );
+        assert_eq!(
+            source.list(Some(&vpath("Subs"))),
+            Ok(vec![
+                entry("English.srt", EntryKind::File),
+                entry("de.srt", EntryKind::File),
+                entry("fr.srt", EntryKind::File),
+            ])
+        );
+    }
+
+    #[test]
+    fn sorted_entries_drops_skipped_names_and_sorts() {
+        assert_eq!(
+            sorted_entries(vec![
+                Some(entry("b.srt", EntryKind::File)),
+                None,
+                Some(entry("Subs", EntryKind::Folder)),
+            ]),
+            vec![
+                entry("Subs", EntryKind::Folder),
+                entry("b.srt", EntryKind::File),
+            ]
+        );
+    }
+
+    #[test]
+    fn non_utf8_names_are_skipped() {
+        #[cfg(unix)]
+        let invalid = {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![b'a', 0xff])
+        };
+        #[cfg(windows)]
+        let invalid = {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[0xd800])
+        };
+        let failed_kind = || Err(Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(
+            entry_from(invalid, failed_kind()).expect("name skipped"),
+            None
+        );
+        let error = entry_from(OsString::from("name"), failed_kind()).expect_err("file type error");
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        touch(dir.path(), "a.mkv");
+        std::fs::create_dir(dir.path().join("Subs")).expect("mkdir");
+        let file_kind = std::fs::metadata(dir.path().join("a.mkv"))
+            .expect("file metadata")
+            .file_type();
+        let folder_kind = std::fs::metadata(dir.path().join("Subs"))
+            .expect("folder metadata")
+            .file_type();
+        assert_eq!(
+            entry_from(OsString::from("a.mkv"), Ok(file_kind)).expect("entry"),
+            Some(entry("a.mkv", EntryKind::File))
+        );
+        assert_eq!(
+            entry_from(OsString::from("Subs"), Ok(folder_kind)).expect("entry"),
+            Some(entry("Subs", EntryKind::Folder))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn entry_from_skips_a_non_utf8_unix_name() {
+        use std::os::unix::ffi::OsStringExt;
+        let invalid = OsString::from_vec(vec![0xff]);
+        assert_eq!(
+            entry_from(invalid, Err(Error::from(ErrorKind::NotFound))).expect("name skipped"),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn entry_from_skips_an_unpaired_windows_surrogate() {
+        use std::os::windows::ffi::OsStringExt;
+        let invalid = OsString::from_wide(&[0xd800]);
+        assert_eq!(
+            entry_from(invalid, Err(Error::from(ErrorKind::NotFound))).expect("name skipped"),
+            None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn listing_skips_a_real_non_utf8_file_name() {
+        use std::os::unix::ffi::OsStringExt;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let bad_name = OsString::from_vec(b"bad\xff.srt".to_vec());
+        std::fs::write(dir.path().join(&bad_name), []).expect("write bad");
+        touch(dir.path(), "good.srt");
+        let source = LocalSource::new(dir.path());
+        assert_eq!(
+            source.list(None),
+            Ok(vec![entry("good.srt", EntryKind::File)])
+        );
+    }
+
+    #[test]
+    fn listing_missing_directory_or_file_is_not_found() {
+        let (dir, source) = source_with(&[("a.bin", &hundred())]);
+        assert_eq!(
+            source.list(Some(&vpath("none"))).err(),
+            Some(SourceError::NotFound)
+        );
+        assert_eq!(
+            source.list(Some(&vpath("a.bin"))).err(),
+            Some(SourceError::NotFound)
+        );
+        assert_eq!(
+            source.list(Some(&vpath("a.bin/x"))).err(),
+            Some(SourceError::NotFound)
+        );
+        let file_root = LocalSource::new(dir.path().join("a.bin"));
+        assert_eq!(file_root.list(None).err(), Some(SourceError::NotFound));
+    }
+
+    #[test]
+    fn listing_checks_windows_component_names_before_io() {
+        let source = LocalSource::new(Path::new("missing-root"));
+        let result = source.list_checked(Some(&vpath("CON")), true);
+        assert_eq!(result.err(), Some(SourceError::InvalidPath));
+    }
+
+    #[test]
+    fn list_errors_carry_no_paths() {
+        let (dir, source) = source_with(&[("a.bin", &hundred())]);
+        let root = dir.path().display().to_string();
+        let results = [
+            source.list(Some(&vpath("missing.srt"))),
+            source.list(Some(&vpath("a.bin"))),
+            source.list_checked(Some(&vpath("CON")), true),
+        ];
+        for result in results {
+            let message = result.expect_err("listing fails").to_string();
+            assert!(!message.contains(&root), "{message}");
+            assert!(!message.contains("missing.srt"), "{message}");
+            assert!(!message.contains("a.bin"), "{message}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listing_reports_a_symlink_to_a_folder_as_a_file() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("temp dir");
+        touch(dir.path(), "real/en.srt");
+        symlink(dir.path().join("real"), dir.path().join("link")).expect("symlink");
+        let source = LocalSource::new(dir.path());
+        assert_eq!(
+            source.list(None),
+            Ok(vec![
+                entry("link", EntryKind::File),
+                entry("real", EntryKind::Folder),
+            ])
+        );
+        assert_eq!(
+            source.list(Some(&vpath("link"))),
+            Ok(vec![entry("en.srt", EntryKind::File)])
+        );
     }
 
     fn hundred() -> Vec<u8> {
