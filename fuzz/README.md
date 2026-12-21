@@ -8,10 +8,8 @@ libFuzzer, is admitted for this crate only by [ADR-0039](../docs/adr/0039-ncsa-f
 binaries are never shipped). Check the licences with
 `cargo deny --manifest-path fuzz/Cargo.toml check licenses`.
 
-The workspace depends on `koma-ffmpeg`, so every build and run needs the pinned FFmpeg build and its environment:
-`cargo xtask ffmpeg build` followed by `eval "$(cargo xtask ffmpeg env)"`. Step 6b Task 9 adds the
-`libass_script` and `libass_chunk` targets and libass to this build later, so that pull request rebases these shared
-fuzz files.
+The workspace depends on `koma-ffmpeg` and `koma-subs` (which links libass), so every build and run needs the pinned
+FFmpeg/libass build and its environment: `cargo xtask ffmpeg build` followed by `eval "$(cargo xtask ffmpeg env)"`.
 
 ## Targets
 - `demux`: the input's bytes go into a `MemoryRandomAccess` (`koma-core`'s `fakes` feature) and through
@@ -28,9 +26,16 @@ fuzz files.
 - `microdvd`: decodes arbitrary bytes with `koma_subs::text::decode`, then calls
   `koma_subs::microdvd::parse` and `koma_subs::microdvd::parse_with_frame_rate` with 25 fps and discards both
   results.
+- `libass_script`: reuses one `koma_subs::Session` per fuzz process (320×180, zero margins), interprets valid UTF-8
+  inputs as ASS scripts via `Session::load_script`, renders at fixed (0, 1,000, 10,000 ms) and three input-derived
+  timestamps, and ignores typed errors.
+- `libass_chunk`: reuses one `koma_subs::Session` per fuzz process, resets the track with a minimal ASS header per
+  input, splits the input at NUL bytes (or into up to four slices) into a `codec_private` prefix and up to four
+  1,000 ms chunks, renders at fixed and input-derived timestamps, and ignores typed errors.
 
-Only Koma's code is instrumented: FFmpeg's C code runs on the crafted bytes but is built without sanitizers or
-coverage, since FFmpeg is fuzzed upstream ([step 3 design](../docs/superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md#fuzzing-adr-0026)).
+Only Koma's Rust code is instrumented: FFmpeg's C code and libass itself are built without sanitizers or coverage,
+since FFmpeg is fuzzed upstream ([step 3 design](../docs/superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md#fuzzing-adr-0026)).
+The two libass targets therefore mainly guard the Rust bridge and its size/error limits.
 
 ## How to run
 Install the toolchain and the tool once: `rustup toolchain install nightly-2026-12-10 --profile minimal` and
@@ -42,7 +47,7 @@ eval "$(cargo xtask ffmpeg env)"
 cargo +nightly-2026-12-10 check --manifest-path fuzz/Cargo.toml
 mkdir -p fuzz/corpus/demux
 find crates/koma-ffmpeg/tests/media -type f ! -name 'generate*' -exec cp {} fuzz/corpus/demux/ \;
-for target in subtitle_text srt webvtt ttml microdvd; do
+for target in subtitle_text srt webvtt ttml microdvd libass_script libass_chunk; do
   mkdir -p "fuzz/corpus/$target"
 done
 cp crates/koma-subs/tests/fixtures/formats/* fuzz/corpus/subtitle_text/
@@ -50,6 +55,9 @@ cp crates/koma-subs/tests/fixtures/formats/sample.srt fuzz/corpus/srt/
 cp crates/koma-subs/tests/fixtures/formats/sample.vtt fuzz/corpus/webvtt/
 cp crates/koma-subs/tests/fixtures/formats/sample.ttml fuzz/corpus/ttml/
 cp crates/koma-subs/tests/fixtures/formats/sample.sub fuzz/corpus/microdvd/
+cp crates/koma-ffmpeg/tests/media/subs-ass.ass fuzz/corpus/libass_script/
+cp crates/koma-ffmpeg/tests/media/subs-ass.ass fuzz/corpus/libass_chunk/
+printf '%s\0%s' "$(cat crates/koma-ffmpeg/tests/media/subs-ass.ass)" "0,0,Default,,0,0,0,,Hello" > fuzz/corpus/libass_chunk/chunk.bin
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu demux -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu subtitle_text -- -max_total_time=60
@@ -57,22 +65,27 @@ cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu srt -- -max
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu webvtt -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu ttml -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu microdvd -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu libass_script -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu libass_chunk -- -max_total_time=60
 ```
 
 The `subtitle_text` corpus is seeded from all four fixture files under
 `crates/koma-subs/tests/fixtures/formats/`; each parser target is seeded from its own fixture (`sample.srt`,
-`sample.vtt`, `sample.ttml` and `sample.sub`). The explicit target is needed because the prebuilt `cargo-fuzz` is a
+`sample.vtt`, `sample.ttml` and `sample.sub`). `libass_script` is seeded from
+`crates/koma-ffmpeg/tests/media/subs-ass.ass`; `libass_chunk` is seeded from `subs-ass.ass` plus a synthetic
+Matroska-style event line after a NUL separator. The explicit target is needed because the prebuilt `cargo-fuzz` is a
 musl binary and would otherwise build for its own target.
 
 `fuzz/target/`, `fuzz/corpus/` and `fuzz/artifacts/` are git-ignored. The weekly `fuzz` job of
-[`scheduled.yml`](../.github/workflows/scheduled.yml) runs all seven targets for 10 minutes each the same way and
-uploads `fuzz/artifacts/` when it fails; 6b Task 9 adds two libass targets (nine in total).
+[`scheduled.yml`](../.github/workflows/scheduled.yml) runs all nine targets for 10 minutes each the same way and
+uploads `fuzz/artifacts/` when it fails.
 
 A 60-second run on the Linux development machine (2026-12-12, seeded with the test clips for `demux`) found no crash:
 `demux` made 8,252 runs (135 per second, libFuzzer's `cov` 676), `probe_mapping` 457,817 runs (7,505 per second,
 `cov` 499). On 2026-12-21, smoke runs of the five subtitle targets with `-runs=1000` each and their seeded fixtures
 found no crash (`cov` at the end: `subtitle_text` 1,901, `srt` 2,461, `webvtt` 2,727, `ttml` 3,691, `microdvd`
-2,369).
+2,369). On 2026-12-22, smoke runs of the two libass targets with `-runs=1000` each found no crash (`cov` at the end:
+`libass_script` 87, `libass_chunk` 129).
 
 ## A crash
 Reproduce it with
