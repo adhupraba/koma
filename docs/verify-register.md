@@ -109,7 +109,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-102 | PGS subtitle test coverage without an encoder (hand-built PGS packets in decoder tests) | [progress](progress.md#deferred-findings) | phase 1 step 6c/6d | Claude | Open |
 
 ## Closed on 2026-12-22
-Closed by step 6b completion (PRs #74, #81, #84, 6b-2b and 6b-2c).
+Closed by step 6b completion (PRs #74, #81, #84, #85 and 6b-2c).
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|

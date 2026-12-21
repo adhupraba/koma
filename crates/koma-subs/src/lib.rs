@@ -1,4 +1,4 @@
-//! Subtitle decoding, parsing, sidecar matching and ASS writing for Koma.
+//! Subtitle decoding, parsing, sidecar matching, ASS writing and libass rendering for Koma.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 

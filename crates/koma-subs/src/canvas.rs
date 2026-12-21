@@ -58,7 +58,7 @@ fn union_rect(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
 
 fn blend_pixel(dst: &mut [u8], src: [u32; 3], alpha: u32) {
     let inv = 255 - alpha;
-    // All products are bounded by 255 * 255 + 127, so outputs fit in 0..=255.
+    // Each numerator is bounded by 255 * 255 + 127, so outputs fit in 0..=255.
     #[allow(clippy::cast_possible_truncation)]
     {
         dst[0] = ((src[0] * alpha + u32::from(dst[0]) * inv + 127) / 255) as u8;
@@ -84,7 +84,7 @@ impl Bounds {
     }
 
     fn into_rect(self) -> Option<Rect> {
-        if self.min_x < self.max_x {
+        if self.max_x > 0 {
             Some(Rect {
                 x: self.min_x,
                 y: self.min_y,
@@ -555,13 +555,52 @@ mod tests {
                 height: 1,
             })
         );
+
+        let block = [255_u8; 6];
+        canvas.compose(
+            [img(1, 2, 2, 3, 2, [255, 255, 255], 255, &block)],
+            AssMatrix::None,
+            BT709_TV,
+        );
+        let r4 = canvas.compose(
+            [img(2, 2, 1, 1, 1, [255, 255, 255], 255, &dot)],
+            AssMatrix::None,
+            BT709_TV,
+        );
+        assert_eq!(
+            r4,
+            Some(Rect {
+                x: 1,
+                y: 2,
+                width: 2,
+                height: 3,
+            })
+        );
+        assert_eq!(
+            canvas.dirty(),
+            Some(Rect {
+                x: 2,
+                y: 2,
+                width: 1,
+                height: 1,
+            })
+        );
     }
 
     #[test]
     fn image_outside_canvas_draws_nothing() {
         let mut canvas = SubtitleCanvas::new(4, 4).unwrap();
         let dot = [255_u8];
-        for (x, y) in [(-1, 0), (0, -1), (4, 0), (0, 4)] {
+        for (x, y) in [
+            (-1, 0),
+            (0, -1),
+            (4, 0),
+            (0, 4),
+            (-2, 1),
+            (5, 1),
+            (1, -2),
+            (1, 5),
+        ] {
             let rect = canvas.compose(
                 [img(x, y, 1, 1, 1, [255, 255, 255], 255, &dot)],
                 AssMatrix::None,
@@ -574,6 +613,7 @@ mod tests {
 
     #[test]
     fn zero_size_images_are_skipped() {
+        // Zero-size Image values are rejected at construction, so this covers zero-coverage bitmaps.
         let mut canvas = SubtitleCanvas::new(4, 4).unwrap();
         let zero = [0_u8; 4];
         let rect = canvas.compose(
@@ -621,6 +661,24 @@ mod tests {
         assert_eq!(canvas.dirty(), None);
         assert_eq!(pixel(&canvas, 2, 2), [0, 0, 0, 0]);
         assert_eq!(canvas.compose([], AssMatrix::None, BT709_TV), None);
+
+        let top = canvas.compose(
+            [img(1, 0, 1, 1, 1, [255, 255, 255], 255, &dot)],
+            AssMatrix::None,
+            BT709_TV,
+        );
+        assert_eq!(
+            top,
+            Some(Rect {
+                x: 1,
+                y: 0,
+                width: 1,
+                height: 1,
+            })
+        );
+        assert_eq!(canvas.clear(), top);
+        assert_eq!(canvas.dirty(), None);
+        assert_eq!(pixel(&canvas, 1, 0), [0, 0, 0, 0]);
     }
 
     #[test]
@@ -644,17 +702,20 @@ mod tests {
         assert_eq!(canvas.pixels.capacity(), cap);
     }
 
-    // Compares integer premultiplied sRGB over against an f64 reference; rounding differs by <= 1 LSB.
+    // Compares integer premultiplied sRGB over against an f64 reference (<= 1 LSB per layer,
+    // <= 2 LSB chained across two layers).
     fn reference_over(dst: [u8; 4], src: [u8; 3], cov: u8, opacity: u8) -> [u8; 4] {
         let a = (f64::from(cov) / 255.0) * (f64::from(opacity) / 255.0);
         let inv = 1.0 - a;
         let out_c = |s: u8, d: u8| -> u8 {
+            // clamped to 0.0..=255.0 after rounding
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let v = (f64::from(s) * a + f64::from(d) * inv)
                 .round()
                 .clamp(0.0, 255.0) as u8;
             v
         };
+        // clamped to 0.0..=255.0 after rounding
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let out_a = ((a + f64::from(dst[3]) / 255.0 * inv) * 255.0)
             .round()
