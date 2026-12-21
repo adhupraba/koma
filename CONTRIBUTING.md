@@ -47,7 +47,7 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
     libass stack into `.ffmpeg/install`. Linux builds only libass against the system fontconfig, FreeType, HarfBuzz
     and FriBidi; Windows and macOS build the whole stack as shared libraries (Windows with Meson and MSVC, macOS
     with Meson for FreeType, HarfBuzz and FriBidi and autotools for libass), with `--wrap-mode=nofallback` on every
-    FreeType, HarfBuzz and FriBidi Meson setup so no unpinned fallback is used. The first run takes a few minutes on a CI runner (4 to 7 minutes on
+    libass-stack Meson setup (FreeType, HarfBuzz, FriBidi, and libass on Windows) so no unpinned fallback is used. The first run takes a few minutes on a CI runner (4 to 7 minutes on
     2026-12-09) and longer on slower machines; later runs do nothing until `xtask/ffmpeg.toml` changes.
     `cargo xtask ci` refuses to run without a current build.
   - For a plain `cargo test` or `cargo build` of a crate that links FFmpeg, set the environment first:

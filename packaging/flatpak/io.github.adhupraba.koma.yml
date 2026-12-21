@@ -11,8 +11,8 @@ build-options:
   env:
     CARGO_HOME: /run/build/koma/cargo
 modules:
-  # Flatpak build module: builds libass into /app against the runtime's libraries once koma-app links koma-subs; the
-  # phase 1 cargo-packager installers still bundle no native library (FFmpeg included, V-44). [Verify] V-104: the 26.08 runtime/SDK provides the
+  # Flatpak build module: builds and installs libass into /app against the runtime's libraries (unused until koma-app
+  # links koma-subs); the phase 1 cargo-packager installers still bundle no native library (FFmpeg included, V-44). [Verify] V-104: the 26.08 runtime/SDK provides the
   # fontconfig, FreeType, HarfBuzz and FriBidi development files and nasm. Fallback if the SDK lacks nasm: add
   # a pinned nasm build module (URL/SHA-256) before libass rather than dropping --enable-asm.
   - name: libass
