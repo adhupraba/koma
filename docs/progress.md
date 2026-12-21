@@ -2,7 +2,7 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
 
 ## Now
 - Phase 1 step 5c (dynamic peak, ambient light and the glass backdrop) is complete, including the glow cost follow-up (pull requests #64 to #70 and #71): #64 added the `peak` tracker and readback ring, #65 and #66 the compute convert with histogram counting and per-draw uniforms, #67 the ambient-light copy and glow, #68 and #69 the glass blur kernel and glass passes, 5c-5 (#70) the `koma-viewer` keys for ambient light (`A`), dynamic peak (`D`) and the glass test panel (`G`), the `--glow`/`--glass` start flags, `--measure` over all five pass pairs, the generated `hdr10-cuts.mkv` clip and the measurements in [performance](testing/performance.md#step-5c-passes-ambient-light-glass-and-the-viewer-2026-12-20), and #71 the glow cost follow-up ([performance](testing/performance.md#glow-cost-follow-up-2026-12-20)). The owner's visual check of 5a and 5c is recommended before step 11 (the player), on both displays (see [Waiting on the owner](#waiting-on-the-owner)).
@@ -24,7 +24,7 @@ Phase 1 step 5c is complete, including the glow cost follow-up (pull request #71
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-- Step 6a-1 (branch `feat/subs-skeleton-srt`): the `koma-subs` crate skeleton, cue model, shared markup and timestamp helpers, and the SRT parser ([plan](superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md), Tasks 1 and 3).
+- Step 6a-2b (branch `feat/sources-list`): `LocalSource::list` and sidecar subtitle matching (`sidecar.rs`) ([plan](superpowers/plans/2026-12-20-phase1-step6a-subtitle-parsers.md), Tasks 7 and 8).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):

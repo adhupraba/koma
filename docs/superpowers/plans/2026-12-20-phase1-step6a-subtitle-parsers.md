@@ -399,7 +399,7 @@ Both plans follow this order. The second pull request to merge rebases the share
     - Extensions: `.srt`, `.ass`, `.ssa`, `.vtt`, `.ttml`, `.dfxp`, `.sub`; VobSub `.idx` is not a subtitle extension.
   - `language` is `Option<String>` mapped to the BCP 47 primary subtag as above.
 
-- [ ] **Step 1: Write failing tests** (inline arrays; include a small test map for `is_microdvd`)
+- [x] **Step 1: Write failing tests** (inline arrays; include a small test map for `is_microdvd`)
   - `matches_video_language_flags_and_extensions`: `Movie.mkv` + names `Movie.srt`, `Movie.en.srt`, `Movie.fr.forced.srt`, `Movie.de.sdh.srt`, `Movie.es.hi.srt`, `Movie.en.vtt`, `Movie.ttml`, `Movie.dfxp`, `Movie.ass`, `Movie.ssa`; assert `language` (`Some("en")`, `Some("fr")`, `Some("de")`, `Some("es")`, `None` for `Movie.srt`), flags, formats and names.
   - `matches_subs_folder_patterns_case_insensitively`: `Subs` names `English.en.srt`, `English.srt`, `Forced.fr.srt`, `SDH.de.HI.srt`, `ja.srt`; actual folder `"SUBS"` and `"subs"` accepted; folder `"Extras"` ignored; output names keep the actual folder spelling.
   - `language_table_maps_names_and_codes_to_bcp47_primary_subtags`: film `Movie.mkv` with `Movie.eng.srt` → `"en"`, `Movie.fre.srt` → `"fr"`, `Movie.ger.srt` → `"de"`, `Movie.chi.srt` → `"zh"`, `Movie.zho.srt` → `"zh"`; `Subs` with `French.fr.srt` → `"fr"`, `Japanese.ja.srt` → `"ja"`, `English.srt` → `"en"`; unknown `Movie.the.srt` falls back with `language: None`.
@@ -413,12 +413,12 @@ Both plans follow this order. The second pull request to merge rebases the share
   - `duplicate_names_are_listed_once`: repeated folder entries and the same name in the Subs list produce one track per name.
   - `results_sort_by_language_forced_sdh_name`: mixed list in scrambled order produces the documented order, including `en` before `fr`, non-forced before forced, non-SDH before SDH, `None` last, names ascending.
   - `a_folder_without_subs_still_matches_film_folder_files`.
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-subs sidecar::` — Expected: compile error, types/functions missing.
-- [ ] **Step 3: Implement** pure string matching over film stem, folder names, `Subs` list and the language table; no IO; use checked splits of extension and suffix tokens; accept flag-only names (`forced`/`sdh`, with `hi` as Hindi when alone and as the HI flag when another flag is present); apply the predicate only for `.sub`; deduplicate equal names; sort with the documented key.
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Implement** pure string matching over film stem, folder names, `Subs` list and the language table; no IO; use checked splits of extension and suffix tokens; accept flag-only names (`forced`/`sdh`, with `hi` as Hindi when alone and as the HI flag when another flag is present); apply the predicate only for `.sub`; deduplicate equal names; sort with the documented key.
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-subs sidecar::` — Expected: all pass.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-subs/src/sidecar.rs
   git commit -m "feat(subs): match sidecar subtitle files" -m "- cover film-folder and Subs patterns with flags
@@ -448,18 +448,18 @@ Both plans follow this order. The second pull request to merge rebases the share
     - Symlinks are not followed: `DirEntry::file_type()` reports the symlink itself, so a symlinked directory is listed as `File`. **Recorded choice for 6d:** the 6d caller must attempt `list(Some(&vpath("Subs")))` on any entry named `Subs` regardless of `EntryKind`, so a symlinked `Subs` folder is still discovered. Document this in the rustdoc and README. Errors map through `SourceError::from` and carry no paths.
   - Same OS-call hang limitation as `open` (document in rustdoc and README).
 
-- [ ] **Step 1: Write failing tests** (in `local.rs` tests, using existing `source_with` pattern/temp dirs; no Windows reserved-name IO test)
+- [x] **Step 1: Write failing tests** (in `local.rs` tests, using existing `source_with` pattern/temp dirs; no Windows reserved-name IO test)
   - `lists_the_source_root_and_a_subdirectory_sorted`: create `b.srt`, `a.mkv`, `Subs` folder and `Subs/fr.srt`, `Subs/English.srt`; `list(None)` returns `[Subs Folder, a.mkv File, b.srt File]` (byte-wise order); `list(Some(&vpath("Subs")))` returns `[English.srt File, fr.srt File]` without root files.
   - `non_utf8_names_are_skipped`: `entry_from` with an invalid `OsString` and an `Err` file-type returns `Ok(None)` (does no IO); `entry_from` with a valid name and an `Err` file-type returns `Err`; a real file/folder gives `File`/`Folder`. Add a pure `#[cfg(unix)]` `entry_from` test with a non-UTF-8 `OsString` and a `#[cfg(windows)]` test with an unpaired surrogate `OsString` so every OS covers the skip branch. Add a real-file test only under `#[cfg(target_os = "linux")]` creating a non-UTF-8 file name and asserting it is omitted (macOS APFS refuses non-UTF-8 names, so a `cfg(unix)` real-file test breaks the macOS CI runner).
   - `listing_missing_directory_or_file_is_not_found`: missing `Some(&vpath("none"))` and a path to a file → `Err(SourceError::NotFound)`; a file path below a file component also maps to `NotFound`.
   - `listing_checks_windows_component_names_before_io`: `list_checked(Some(&vpath("CON")), true)` → `Err(SourceError::InvalidPath)` with no fixture and no IO; do not call `list_checked(..., false)` on a reserved name.
   - `list_errors_carry_no_paths`: error `to_string()` contains neither the temp root nor the test path.
-- [ ] **Step 2: Run tests to verify they fail**
+- [x] **Step 2: Run tests to verify they fail**
   Run: `cargo test -p koma-sources local::tests::lists_the_source_root_and_a_subdirectory_sorted` — Expected: compile error, `list`/`Entry` missing.
-- [ ] **Step 3: Implement** `Entry`, `EntryKind`, `entry_from`, `list` and `list_checked`; update `lib.rs` re-export and `crates/koma-sources/README.md` (API, `None` root, symlink rule and the 6d caller's `list(Some("Subs"))` fallback for a symlinked `Subs`, errors without paths, OS-call hang limit).
-- [ ] **Step 4: Run tests to verify they pass**
+- [x] **Step 3: Implement** `Entry`, `EntryKind`, `entry_from`, `list` and `list_checked`; update `lib.rs` re-export and `crates/koma-sources/README.md` (API, `None` root, symlink rule and the 6d caller's `list(Some("Subs"))` fallback for a symlinked `Subs`, errors without paths, OS-call hang limit).
+- [x] **Step 4: Run tests to verify they pass**
   Run: `cargo test -p koma-sources` — Expected: existing and new tests pass.
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
   ```bash
   git add crates/koma-sources/src/local.rs crates/koma-sources/src/lib.rs crates/koma-sources/README.md
   git commit -m "feat(sources): list local directory entries" -m "- list the root or a subdirectory with sorted names
