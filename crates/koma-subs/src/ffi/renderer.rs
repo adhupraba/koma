@@ -259,25 +259,30 @@ pub(super) struct Renderer(NonNull<AssRenderer>);
 impl Renderer {
     pub(super) fn new(library: &Library, config: RendererConfig) -> Result<Self, FfiError> {
         // SAFETY: `library.as_ptr()` is a live `ASS_Library`.
-        let raw = non_null(unsafe { ass_renderer_init(library.as_ptr()) })?;
-        live::opened();
-        let mut renderer = Self(raw);
-        renderer.configure(config)?;
-        // SAFETY: `renderer.0` is a live `ASS_Renderer`; the default family is a static
-        // NUL-terminated string.
-        unsafe {
-            ass_set_fonts(
-                renderer.0.as_ptr(),
-                ptr::null(),
-                c"Instrument Sans".as_ptr(),
-                ASS_FONTPROVIDER_AUTODETECT,
-                ptr::null(),
-                1,
-            );
-            ass_set_hinting(renderer.0.as_ptr(), ASS_HINTING_NONE);
-            ass_set_selective_style_override_enabled(renderer.0.as_ptr(), ASS_OVERRIDE_DEFAULT);
-        }
-        Ok(renderer)
+        non_null(unsafe { ass_renderer_init(library.as_ptr()) }).and_then(|raw| {
+            live::opened();
+            let mut renderer = Self(raw);
+            renderer.configure(config).map(|()| {
+                // SAFETY: `renderer.0` is a live `ASS_Renderer`; the default family is a static
+                // NUL-terminated string.
+                unsafe {
+                    ass_set_fonts(
+                        renderer.0.as_ptr(),
+                        ptr::null(),
+                        c"Instrument Sans".as_ptr(),
+                        ASS_FONTPROVIDER_AUTODETECT,
+                        ptr::null(),
+                        1,
+                    );
+                    ass_set_hinting(renderer.0.as_ptr(), ASS_HINTING_NONE);
+                    ass_set_selective_style_override_enabled(
+                        renderer.0.as_ptr(),
+                        ASS_OVERRIDE_DEFAULT,
+                    );
+                }
+                renderer
+            })
+        })
     }
 
     pub(super) fn configure(&mut self, config: RendererConfig) -> Result<(), FfiError> {

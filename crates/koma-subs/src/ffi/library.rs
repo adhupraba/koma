@@ -32,36 +32,38 @@ pub(super) struct Library(NonNull<AssLibrary>);
 impl Library {
     pub(super) fn new() -> Result<Self, FfiError> {
         // SAFETY: `ass_library_init` takes no arguments and returns a new owned handle or NULL.
-        let raw = non_null(unsafe { ass_library_init() })?;
-        live::opened();
+        non_null(unsafe { ass_library_init() }).map(|raw| {
+            live::opened();
 
-        // SAFETY: `raw` is a live `ASS_Library`. The callback declares `va_list` as a
-        // pointer-sized `*mut c_void` (valid on x86_64 SysV array decay, Windows x64 `char*` and
-        // Apple arm64 `char*`), never reads `_args` or `_fmt`, never panics and holds no state.
-        unsafe {
-            ass_set_message_cb(raw.as_ptr(), Some(discard_message), ptr::null_mut());
-        }
-
-        // [Call] (ADR-0052): disable extraction of ASS `[Fonts]` sections because extracted
-        // fonts accumulate on `ASS_Library` across `load_script` calls with no per-track removal
-        // API; Matroska font attachments are registered explicitly via `add_font`.
-        // SAFETY: `raw` is a live `ASS_Library`.
-        unsafe {
-            ass_set_extract_fonts(raw.as_ptr(), 0);
-        }
-
-        for (font, name) in BUNDLED_FONTS.iter().zip(BUNDLED_FONT_NAMES) {
-            // Each bundled Instrument Sans face is ~87 KiB, well below `c_int::MAX`.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-            let len = font.bytes.len() as c_int;
-            // SAFETY: `raw` is live; `name` and `font.bytes` are static and valid for `len` bytes.
-            // libass copies both buffers inside `ass_add_font`.
+            // SAFETY: `raw` is a live `ASS_Library`. The callback declares `va_list` as a
+            // pointer-sized `*mut c_void` (valid on x86_64 SysV array decay, Windows x64 `char*`
+            // and Apple arm64 `char*`), never reads `_args` or `_fmt`, never panics and holds no
+            // state.
             unsafe {
-                ass_add_font(raw.as_ptr(), name.as_ptr(), font.bytes.as_ptr().cast(), len);
+                ass_set_message_cb(raw.as_ptr(), Some(discard_message), ptr::null_mut());
             }
-        }
 
-        Ok(Self(raw))
+            // [Call] (ADR-0052): disable extraction of ASS `[Fonts]` sections because extracted
+            // fonts accumulate on `ASS_Library` across `load_script` calls with no per-track
+            // removal API; Matroska font attachments are registered explicitly via `add_font`.
+            // SAFETY: `raw` is a live `ASS_Library`.
+            unsafe {
+                ass_set_extract_fonts(raw.as_ptr(), 0);
+            }
+
+            for (font, name) in BUNDLED_FONTS.iter().zip(BUNDLED_FONT_NAMES) {
+                // Each bundled Instrument Sans face is ~87 KiB, well below `c_int::MAX`.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                let len = font.bytes.len() as c_int;
+                // SAFETY: `raw` is live; `name` and `font.bytes` are static and valid for `len`
+                // bytes. libass copies both buffers inside `ass_add_font`.
+                unsafe {
+                    ass_add_font(raw.as_ptr(), name.as_ptr(), font.bytes.as_ptr().cast(), len);
+                }
+            }
+
+            Self(raw)
+        })
     }
 
     pub(super) fn as_ptr(&self) -> *mut AssLibrary {
@@ -73,18 +75,18 @@ impl Library {
             return Err(FfiError::InvalidName);
         }
         let c_name = CString::new(name).map_err(|_| FfiError::InvalidName)?;
-        let len = font_len(data.len())?;
-        // SAFETY: `self.0` is live; `c_name` is NUL-terminated and `data` is readable for `len`
-        // bytes (`len <= c_int::MAX`). libass copies both buffers.
-        unsafe {
-            ass_add_font(
-                self.0.as_ptr(),
-                c_name.as_ptr(),
-                data.as_ptr().cast::<c_char>(),
-                len,
-            );
-        }
-        Ok(())
+        font_len(data.len()).map(|len| {
+            // SAFETY: `self.0` is live; `c_name` is NUL-terminated and `data` is readable for
+            // `len` bytes (`len <= c_int::MAX`). libass copies both buffers.
+            unsafe {
+                ass_add_font(
+                    self.0.as_ptr(),
+                    c_name.as_ptr(),
+                    data.as_ptr().cast::<c_char>(),
+                    len,
+                );
+            }
+        })
     }
 }
 

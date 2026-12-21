@@ -119,16 +119,18 @@ impl Session {
     /// [`FfiError::TooLarge`] if renderer dimensions or the script exceed their limits, or
     /// [`FfiError::InvalidScript`] if `initial_script` is empty or invalid.
     pub fn new(config: RendererConfig, initial_script: Option<&str>) -> Result<Self, FfiError> {
-        let library = Library::new()?;
-        let track = match initial_script {
-            Some(script) => Track::from_script(&library, script)?,
-            None => Track::new(&library)?,
-        };
-        let renderer = Renderer::new(&library, config)?;
-        Ok(Self {
-            renderer,
-            track,
-            library,
+        Library::new().and_then(|library| {
+            let track = match initial_script {
+                Some(script) => Track::from_script(&library, script),
+                None => Track::new(&library),
+            };
+            track.and_then(|track| {
+                Renderer::new(&library, config).map(|renderer| Self {
+                    renderer,
+                    track,
+                    library,
+                })
+            })
         })
     }
 
@@ -147,8 +149,9 @@ impl Session {
     /// Returns [`FfiError::TooLarge`] if `script` exceeds [`MAX_SCRIPT_BYTES`], or
     /// [`FfiError::InvalidScript`] if `script` is empty or lacks a valid ASS/SSA header.
     pub fn load_script(&mut self, script: &str) -> Result<(), FfiError> {
-        self.track = Track::from_script(&self.library, script)?;
-        Ok(())
+        Track::from_script(&self.library, script).map(|track| {
+            self.track = track;
+        })
     }
 
     /// Feeds Matroska `CodecPrivate` ASS header bytes into the current track.
@@ -612,11 +615,26 @@ mod tests {
 
     #[test]
     fn oversize_renderer_dimensions_are_refused() {
-        let bad = RendererConfig {
-            width: u32::MAX,
-            ..SMALL_CONFIG
-        };
-        assert_eq!(Session::new(bad, None).err(), Some(FfiError::TooLarge));
+        for bad in [
+            RendererConfig {
+                width: u32::MAX,
+                ..SMALL_CONFIG
+            },
+            RendererConfig {
+                height: u32::MAX,
+                ..SMALL_CONFIG
+            },
+            RendererConfig {
+                storage_width: u32::MAX,
+                ..SMALL_CONFIG
+            },
+            RendererConfig {
+                storage_height: u32::MAX,
+                ..SMALL_CONFIG
+            },
+        ] {
+            assert_eq!(Session::new(bad, None).err(), Some(FfiError::TooLarge));
+        }
         let mut session = Session::new(SMALL_CONFIG, None).unwrap();
         let bad_storage = RendererConfig {
             storage_height: u32::MAX,
@@ -636,13 +654,10 @@ mod tests {
         for image in &images {
             assert!(image.x() >= 0 && image.x() < 384);
             assert!(image.y() >= 0 && image.y() < 288);
-            if image.kind() == ImageKind::Character {
-                assert_eq!(image.colour(), [255, 255, 255]);
-                assert_eq!(image.opacity(), 255);
-                if has_nonzero_alpha(image) {
-                    found_white_char = true;
-                }
-            }
+            assert_eq!(image.kind(), ImageKind::Character);
+            assert_eq!(image.colour(), [255, 255, 255]);
+            assert_eq!(image.opacity(), 255);
+            found_white_char |= has_nonzero_alpha(image);
         }
         assert!(found_white_char);
     }
@@ -1074,12 +1089,7 @@ mod tests {
         session.load_script(&u2060_script).unwrap();
         let (ex0, _, ex1, _) = render_char_bbox(session, 500);
         let (rx0, _, rx1, _) = render_char_bbox(session, 2_500);
-        assert!(
-            ((ex1 - ex0) - (rx1 - rx0)).abs() <= 1,
-            "U+2060 changed width: escaped={} raw={}",
-            ex1 - ex0,
-            rx1 - rx0
-        );
+        assert!(((ex1 - ex0) - (rx1 - rx0)).abs() <= 1);
 
         // V-95 (b): placement tags land near requested coordinates.
         let top_cue = simple_cue(
@@ -1207,15 +1217,15 @@ mod tests {
         assert_eq!(session.track.event_count(), 2);
         assert_eq!(
             session.track.event(0),
-            Some((
+            (
                 500,
                 1_000,
                 "{\\an8\\pos(960,270)}{\\i1\\c&H7AE2FF&}Hello {\\i0\\c&HFFFFFF&}world".to_owned()
-            ))
+            )
         );
         assert_eq!(
             session.track.event(1),
-            Some((2_000, 1_000, "\\h\\h\\{a\\}\\\u{2060}b".to_owned()))
+            (2_000, 1_000, "\\h\\h\\{a\\}\\\u{2060}b".to_owned())
         );
         assert_eq!(session.render(100).images().count(), 0);
         assert!(session.render(700).images().count() > 0);
@@ -1290,7 +1300,7 @@ mod tests {
                     let trimmed = expected_text.trim_end_matches(' ');
                     prop_assert_eq!(
                         session.track.event(index),
-                        Some((start_ms, duration_ms, trimmed.to_owned()))
+                        (start_ms, duration_ms, trimmed.to_owned())
                     );
                 }
                 Ok(())
