@@ -47,7 +47,6 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 - **Duplicated line/cap helpers in `koma-subs` (`webvtt.rs` vs `srt.rs`, PR 6a-2a Review 1 Minor 4, 2026-12-21).** `is_blank`, `is_timing_line`, and `append_capped_line` are copied between `srt.rs` and `webvtt.rs`. Move them into `cue.rs` as `pub(crate)` once the parallel step 6a parser PRs merge.
-- **Timing-dependent coverage line in `koma-player` on Windows (pull request #71, 2026-12-20).** The first `gate` run on Windows failed the coverage check on one line of `crates/koma-player/src/worker.rs`, although #71 did not touch that crate; the rerun passed. The line depends on thread timing. If it fails again, make the test deterministic rather than rerunning.
 
 Glow cost follow-up, pull request #71 (2026-12-20):
 - **Exact box average kept.** Quarter sampling (sum only pixels with even x and y) would cut the real-frame glow-on GPU sum p50 cost to about +0.06 ms, but it errs by up to 6 codes on 4K footage with up to 4 codes of frame-to-frame change (about 2 to 3 codes after the Balanced level 0.5), by 23 codes on SD footage, and by up to about 105 codes on synthetic 320 × 240 test clips, visible as flicker in the bars; the owner's "not noticeable" condition fails ([performance](testing/performance.md#glow-cost-follow-up-2026-12-20), [step 5 design §9](superpowers/specs/2026-12-13-koma-render-step5-design.md#9-open-items)).

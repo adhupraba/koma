@@ -506,9 +506,15 @@ pub(crate) mod tests {
         let interrupt = Interrupt::new();
         let mailbox = Mailbox::new(interrupt.clone());
         let count = 100_000_u32;
+        let (go, wait_for_go) = mpsc::channel();
+        let (sent, wait_for_sent) = mpsc::channel();
         thread::scope(|scope| {
-            scope.spawn(|| {
-                for command in 0..count {
+            let mailbox = &mailbox;
+            scope.spawn(move || {
+                wait_for_go.recv_timeout(LONG).unwrap();
+                mailbox.send(0);
+                sent.send(()).unwrap();
+                for command in 1..count {
                     mailbox.send(command);
                 }
                 mailbox.close();
@@ -517,12 +523,18 @@ pub(crate) mod tests {
             let mut seen = 0;
             let mut open = true;
             let start = Instant::now();
+            let mut first = true;
             while open {
                 assert!(start.elapsed() < LONG);
                 open = mailbox.take(&mut taken);
                 for command in taken.drain(..) {
                     assert_eq!(command, seen);
                     seen += 1;
+                }
+                if first {
+                    go.send(()).unwrap();
+                    wait_for_sent.recv_timeout(LONG).unwrap();
+                    first = false;
                 }
                 // Set again only with a command or the end, which the next take brings.
                 if interrupt.is_triggered() {
