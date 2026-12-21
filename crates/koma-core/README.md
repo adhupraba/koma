@@ -11,6 +11,9 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `from_ticks(ticks, base)` and `to_ticks(base)`.
 - `TimeBase` — a container's time unit `num / den` seconds: `new(num, den)` (`None` unless both are positive),
   `num()`, `den()`.
+- `subtitle` — the shared subtitle style setting `TextStyle { size, colour, background }`: `SubtitleSize::{Small,
+  Medium, Large}`, `SubtitleColour::{White, Yellow}` and `SubtitleBackground::{Outline, Box}` (all `Copy`, `Hash`);
+  default is Medium, White, Outline.
 - `SourceId(i64)` — a source's id in the library database.
 - `VPath` — a file inside a source: `new(source, path)` (`Err(VPathError)` for an empty path, NUL, a backslash, a
   leading `/`, or an empty, `.` or `..` component), `source()`, `path()`.
