@@ -154,11 +154,12 @@ impl Packet {
         })
     }
 
-    /// Gives the packet a buffer of its own that is no larger than its data, for a packet that is kept for a long
-    /// time. The data, times, flags, stream index and side data stay.
+    /// Gives the packet a buffer of its own that holds its data plus FFmpeg's padding, for a packet that is kept for
+    /// a long time. The data, times, flags, stream index and side data stay.
     ///
     /// # Errors
-    /// [`FfmpegError::OutOfMemory`] when an allocation fails; the packet then stays as it was.
+    /// [`FfmpegError::Ffmpeg`] with `AVERROR(EINVAL)` when the data is too long for FFmpeg (a C `int`, less its
+    /// padding); [`FfmpegError::OutOfMemory`] when an allocation fails. The packet then stays as it was.
     pub fn own_data(&mut self) -> Result<(), FfmpegError> {
         Packet::from_data(self.data()).and_then(|mut own| {
             // SAFETY: both packets are live and they are two, so the call writes `own` alone and only reads `self`.

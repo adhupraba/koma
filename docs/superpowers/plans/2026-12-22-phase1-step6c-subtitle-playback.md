@@ -347,8 +347,9 @@ Demux rules:
 - [ ] **Step 1: Write the failing tests.**
   - `store.rs`: `re_read_packets_are_not_stored_twice`, `events_at_one_time_with_other_bytes_are_kept`, `the_farthest_packet_of_an_unselected_track_goes_first`, `the_selected_track_goes_last`, `side_data_counts_against_the_limit` (a packet of the `h264-aac.ts` clip: `size() > data().len()` and the cost is `size() + 512`), `batches_are_bounded_and_resume` (100 packets: 64, then 36), `a_source_is_handed_out_once`, `the_first_description_and_fonts_count`, `the_geometry_of_the_part_at_a_time_is_given`, `a_later_geometry_of_a_part_replaces_the_first`.
   - `demux/tests.rs`: `every_subtitle_track_is_read` (all three tracks of `subs-bitmap.mkv` have packets, first at 200 ms), `fonts_video_and_sources_are_described` (`subs-ass-font.mkv`: one font, 320x240, `Ass`), `fonts_over_the_total_limit_are_left_out` (limit 1), `geometry_is_set_again_for_a_reused_file`, `subtitle_packets_found_while_seeking_are_stored` (seek to 1.5 s), `a_sparse_subtitle_track_never_makes_reading_wait`.
-- [ ] **Step 2:** fails. **Step 3:** implement (mark the read side for task 8; `window` and the decoder inside `Bitmap` for task 12, `frame_rate` for task 9, `set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): store subtitle packets`. Open PR 6c-3.
+- [x] **Step 2:** fails. **Step 3:** implement (mark the read side for task 8; `window` and the decoder inside `Bitmap` for task 12, `frame_rate` for task 9, `set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): store subtitle packets`.
+- [ ] **Step 6:** Open PR 6c-3.
 
 ### Task 7: Canvas queue, upcoming picture times and layout
 
