@@ -55,6 +55,8 @@ struct Packets {
     /// The track that is shown, and where.
     selected: Option<TrackId>,
     playhead: MediaTime,
+    /// The epoch of the last `Go`.
+    epoch: u32,
 }
 
 #[derive(Default)]
@@ -175,17 +177,21 @@ impl SubtitleStore {
         true
     }
 
-    /// Says what is shown and where, which decides what goes first.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
-    pub(crate) fn watch(&self, selected: Option<TrackId>, playhead: MediaTime) {
+    /// Says what is shown and where, which decides what goes first. `at` is the epoch of a picture and its time; one from
+    /// before the last `Go` does not move the playhead, and neither does `None`.
+    pub(crate) fn watch(&self, selected: Option<TrackId>, at: Option<(u32, MediaTime)>) {
         let mut packets = lock(&self.packets);
         packets.selected = selected;
-        packets.playhead = playhead;
+        if let Some((_, playhead)) = at.filter(|(epoch, _)| *epoch >= packets.epoch) {
+            packets.playhead = playhead;
+        }
     }
 
-    /// Says where playback goes, before the packets from there arrive.
-    pub(crate) fn set_playhead(&self, playhead: MediaTime) {
-        lock(&self.packets).playhead = playhead;
+    /// Says where playback goes in `epoch`, before the packets from there arrive.
+    pub(crate) fn set_playhead(&self, epoch: u32, playhead: MediaTime) {
+        let mut packets = lock(&self.packets);
+        packets.epoch = epoch;
+        packets.playhead = playhead;
     }
 
     /// Whether the fonts of the film are kept.
@@ -199,7 +205,6 @@ impl SubtitleStore {
     }
 
     /// The thread to wake after every change.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn set_wake(&self, wake: Wake) {
         *lock(&self.wake) = wake;
     }
@@ -216,7 +221,6 @@ impl SubtitleStore {
     }
 
     /// The fonts of the film.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn fonts(&self) -> Vec<Font> {
         self.fonts.get().cloned().unwrap_or_default()
     }
@@ -234,7 +238,6 @@ impl SubtitleStore {
     }
 
     /// Hands out how `track` is decoded in `segment`, once.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn take_source(&self, track: TrackId, segment: usize) -> Option<SubtitleSource> {
         let mut sources = lock(&self.sources);
         sources.get_mut(&(track, segment)).and_then(Option::take)
@@ -247,7 +250,6 @@ impl SubtitleStore {
     }
 
     /// The video of the last segment that starts at or before `time`, else of the first one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn video_at(&self, time: MediaTime) -> Option<VideoGeometry> {
         let parts = lock(&self.video);
         let begun = parts.values().rev().find(|(start, _)| *start <= time);
@@ -258,7 +260,6 @@ impl SubtitleStore {
 
     /// Puts into `out`, in place of what it holds, up to [`BATCH`] packets of `track` that arrived after number `after`, in
     /// the order of arrival. Returns the last number copied, else `after`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn arrived(
         &self,
         track: TrackId,
@@ -281,7 +282,6 @@ impl SubtitleStore {
 
     /// Puts into `out`, in place of what it holds, up to [`BATCH`] packets of `track` with `from <= (start, number)` and
     /// `start <= to`, in that order. Returns where to go on.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 12"))]
     pub(crate) fn window(
         &self,
         track: TrackId,
@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn the_farthest_packet_of_an_unselected_track_goes_first() {
         let store = room(4);
-        store.watch(Some(ONE), ms(1_000));
+        store.watch(Some(ONE), Some((0, ms(1_000))));
         for (track, millis) in [(ONE, 9_000), (TWO, 1_200), (TWO, 400), (TWO, 1_900)] {
             assert!(store.push(track, small(millis)));
         }
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn the_selected_track_goes_last() {
         let store = room(2);
-        store.watch(Some(ONE), ms(0));
+        store.watch(Some(ONE), Some((0, ms(0))));
         store.push(ONE, small(5_000));
         store.push(ONE, small(6_000));
         // What is not selected goes at once, however near it is.
@@ -430,7 +430,7 @@ mod tests {
         store.push(ONE, small(100));
         assert_eq!(starts(&store, ONE), [100, 5_000]);
         // With nothing selected all are alike.
-        store.watch(None, ms(5_000));
+        store.watch(None, Some((0, ms(5_000))));
         store.push(TWO, small(4_000));
         assert_eq!(starts(&store, ONE), [5_000]);
         assert_eq!(starts(&store, TWO), [4_000]);
@@ -542,14 +542,43 @@ mod tests {
     #[test]
     fn the_playhead_moves_without_the_selection() {
         let store = room(2);
-        store.watch(Some(ONE), ms(0));
+        store.watch(Some(ONE), Some((0, ms(0))));
         store.push(ONE, small(0));
         store.push(ONE, small(100));
-        store.set_playhead(ms(10_000));
+        store.set_playhead(1, ms(10_000));
         store.push(ONE, small(9_000));
         assert_eq!(starts(&store, ONE), [100, 9_000]);
         store.push(TWO, small(10_000));
         assert!(starts(&store, TWO).is_empty());
+    }
+
+    #[test]
+    fn a_picture_from_before_the_last_go_does_not_move_the_playhead() {
+        let store = room(2);
+        store.set_playhead(2, ms(10_000));
+        // The selection changes, and the playhead stays.
+        store.watch(Some(ONE), Some((1, ms(0))));
+        store.push(ONE, small(0));
+        store.push(ONE, small(9_000));
+        store.push(ONE, small(10_000));
+        assert_eq!(starts(&store, ONE), [9_000, 10_000]);
+        store.push(TWO, small(10_000));
+        assert!(starts(&store, TWO).is_empty());
+        // Without a picture it stays too.
+        store.watch(Some(ONE), None);
+        store.push(ONE, small(0));
+        assert_eq!(starts(&store, ONE), [9_000, 10_000]);
+        // From the epoch of the Go on it moves.
+        for (epoch, millis) in [(2, 0), (3, 0)] {
+            store.set_playhead(2, ms(10_000));
+            store.watch(Some(ONE), Some((epoch, ms(millis))));
+            store.push(ONE, small(100 + i64::from(epoch)));
+            let held = starts(&store, ONE);
+            assert!(
+                held.contains(&(100 + i64::from(epoch))),
+                "{epoch}: {held:?}"
+            );
+        }
     }
 
     #[test]
@@ -656,7 +685,7 @@ mod tests {
         store.push(ONE, small(0));
         store.set_fonts(Vec::new());
         store.describe(ONE, 0, SubtitleSource::Ass([1].into()));
-        store.watch(Some(ONE), ms(0));
+        store.watch(Some(ONE), Some((0, ms(0))));
         store.take_source(ONE, 0);
         assert!(!was_woken());
     }

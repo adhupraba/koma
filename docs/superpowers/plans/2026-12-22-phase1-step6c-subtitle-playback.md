@@ -70,10 +70,10 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 | 6c-1 `feat/subs-decode` | 1 to 3 | `koma-ffmpeg` APIs, test clips, `koma-core` types | about 100 (5) |
 | 6c-2 `feat/subs-tracks` | 4, 5 | `koma-subs` bitmap and header functions, sidecar tracks | about 155 (20; `koma-subs` runs under `cargo test`) |
 | 6c-3 `feat/subs-store` | 6 | packet store and demux routing | 111 (108); kept whole because the store is one unit |
-| 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | about 55 (55) |
-| 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | about 75 (75) |
-| 6c-6 `feat/subs-sidecar` | 9 | sidecar files | about 30 (30) |
-| 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | about 60 (60) |
+| 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | 64 (64) |
+| 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | 101 (101), kept in one pull request |
+| 6c-6 `feat/subs-sidecar` | 9 | sidecar files | 32 (32) |
+| 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | 49 (49) |
 | 6c-8 `feat/subs-bitmap` | 12, 13 | bitmap subtitles, measurement, docs | about 45 (45) |
 
 The cap is about 75 `koma-player` mutants per pull request, set from #61, whose macOS shards took 824 s of the 900 s budget for 37 mutants each of `koma-render`, `koma-player` and `koma-viewer`. The spec estimated 120 mutants for 6c; the design is about 600, about 365 of them in `koma-player`. Two neighbouring pull requests may be merged when `cargo mutants --list` shows at most 75 player mutants for both together.
@@ -283,7 +283,8 @@ Callers pass no sidecars until 6d; a listed sidecar track plays from task 11 on.
 
 - [x] **Step 1: Write the failing tests:** `sidecars_follow_the_embedded_tracks`, `a_sidecar_for_two_parts_is_refused`, `languages_become_bcp_47` (`fre` to `fr`, `ger-CH` to `de-CH`, `und` and `""` to `None`, `FIL` to `fil`). Update existing expectations (`eng` to `en`, `jpn` to `ja`).
 - [x] **Step 2:** fails. **Step 3:** implement; add `Sidecar` to `lib.rs`. **Step 4:** `cargo test -p koma-player` passes.
-- [x] **Step 5:** Commit `feat(player): add sidecar tracks and BCP 47 tags`. Open PR 6c-2.
+- [x] **Step 5:** Commit `feat(player): add sidecar tracks and BCP 47 tags`.
+- [ ] **Step 6:** Open PR 6c-2.
 
 ### Task 6: Packet store and demux routing
 
@@ -387,11 +388,12 @@ Rules:
 - `take` applies, in order, every waiting change of the picture's epoch with `from <= media`, drops changes of older epochs, and returns replaced and dropped canvases to the spares; it wakes the worker when it returns a canvas or frees room. When the picture's epoch differs from `visible.epoch` and no change applies, nothing shows. `fresh` is true only when what shows has changed.
 - `collapse` drops the first waiting change while the second one is of the same epoch and has `from < first_waiting`: a hidden window has taken neither, and only the later one can still show. The dropped canvas goes back to the spares.
 - `FrameQueue::take` records the shown picture's time in the queue's state. `upcoming` gives the queue's epoch, that time (only when it belongs to the epoch) and the waiting ones. `restart` keeps the follower, as it keeps the producer.
-- `layout`: display size = width times sample aspect, rounded, by height, computed in `u64`. Without an output the output is the display size, scaled down with its aspect kept when a side is above `MAX_CANVAS_SIDE`. The video rectangle is `koma_render::layout::letterbox((width, height), sample_aspect, output)`; margins are the space around it; storage size is the display size, clamped the same way.
+- `layout`: display size = width times sample aspect, rounded, by height, computed in `u64`. Without an output the output is the display size, scaled down with its aspect kept when a side is above `MAX_CANVAS_SIDE`, and the video rectangle is all of it, with zero margins. The video rectangle is `koma_render::layout::letterbox((width, height), sample_aspect, output)`; margins are the space around it; storage size is the display size, clamped the same way.
 
-- [ ] **Step 1: Write the failing tests:** `a_change_shows_from_its_time_on`, `late_changes_are_applied_in_order`, `an_older_epoch_shows_nothing`, `taking_never_waits` (lock held elsewhere: nothing changes and `true`), `replaced_canvases_return_and_wake_the_worker`, `passed_changes_collapse_to_the_last_one`, `a_change_for_the_shown_picture_stays_while_the_next_one_waits`, `upcoming_times_start_with_the_shown_picture`, `the_follower_is_woken_and_survives_a_restart`, `layout_places_margins_around_the_letterboxed_picture` (1920x1080 into 2560x1600: top and bottom 80), `layout_uses_the_display_size_of_anamorphic_video` (720x576 at 64:45: 1024x576), `layout_clamps_a_huge_display_size` (1000x10 at 100:1: 16384x2), `layout_of_an_empty_output_is_none`.
-- [ ] **Step 2:** fails. **Step 3:** implement (mark for task 8; `set_follower` and `CanvasQueue::set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): add the subtitle canvas queue`. Open PR 6c-4.
+- [x] **Step 1: Write the failing tests:** `a_change_shows_from_its_time_on`, `late_changes_are_applied_in_order`, `an_older_epoch_shows_nothing`, `taking_never_waits` (lock held elsewhere: nothing changes and `true`), `replaced_canvases_return_and_wake_the_worker`, `passed_changes_collapse_to_the_last_one`, `a_change_for_the_shown_picture_stays_while_the_next_one_waits`, `upcoming_times_start_with_the_shown_picture`, `the_follower_is_woken_and_survives_a_restart`, `layout_places_margins_around_the_letterboxed_picture` (1920x1080 into 2560x1600: top and bottom 80), `layout_uses_the_display_size_of_anamorphic_video` (720x576 at 64:45: 1024x576), `layout_clamps_a_huge_display_size` (1000x10 at 100:1: 16384x2), `layout_of_an_empty_output_is_none`.
+- [x] **Step 2:** fails. **Step 3:** implement (mark for task 8; `set_follower` and `CanvasQueue::set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): add the subtitle canvas queue`.
+- [ ] **Step 6:** Open PR 6c-4.
 
 ### Task 8: The subtitle worker for ASS and decoded text
 
@@ -435,12 +437,13 @@ Behaviour:
 - A failure of `Session::new`, `configure`, `reset_track`, `codec_private` or `SubtitleCanvas::new` tells `Failed(PlaybackError::Failed)` once per selection and publishes nothing for it; a new `Output` tries again, without telling a second failure. An `Unsupported` source tells its error once.
 - Until task 12 a `Bitmap` source tells `Failed(PlaybackError::UnsupportedCodec)` once.
 
-- [ ] **Step 1: Write the failing tests** (`subtitles/tests.rs`: real clips, real libass, the worker stepped by hand with frames pushed into a `FrameQueue` as `frames.rs` tests do).
+- [x] **Step 1: Write the failing tests** (`subtitles/tests.rs`: real clips, real libass, the worker stepped by hand with frames pushed into a `FrameQueue` as `frames.rs` tests do).
   - `an_embedded_ass_cue_is_drawn_and_cleared` (`subs-ass-font.mkv`: visible content at 400 ms, `canvas: None` at 900 ms), `an_srt_track_is_drawn_with_the_viewers_style` (yellow gives yellow pixels), `a_mov_text_track_is_drawn`.
   - `switching_tracks_draws_the_other_one_at_once`, `seeking_back_draws_the_same_canvas_again` (equal pixels), `selecting_while_paused_draws_the_cue_and_says_so`, `a_delay_change_redraws_while_paused` (delay +500 ms hides the cue at 400 ms), `unchanged_content_is_published_once`, `no_render_without_room`, `a_hidden_window_does_not_stall_the_worker` (push and `trim` without `take` across both cues; the next `take` shows the current one), `a_new_output_size_replaces_the_canvases`, `switching_off_frees_the_canvases`, `evicted_and_read_again_lines_are_fed_once`, `the_end_of_the_stream_clears_the_last_cue`.
   - `a_canvas_that_cannot_be_made_fails_the_track_once` (output 20000x20), `a_new_output_size_retries_after_a_canvas_failure`, `a_bitmap_track_is_not_supported_yet` (removed in task 12), `a_track_that_cannot_be_decoded_is_reported_once`, `renumbering_replaces_only_the_read_order`.
-- [ ] **Step 2:** fails. **Step 3:** implement (the module carries the `dead_code` mark until task 11; remove each mark of tasks 6 and 7 whose code is now used, and keep the others, such as the one on `window`, until first use). **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): render text subtitles ahead`. Open PR 6c-5.
+- [x] **Step 2:** fails. **Step 3:** implement (the module carries the `dead_code` mark until task 11; remove each mark of tasks 6 and 7 whose code is now used, and keep the others, such as the one on `window`, until first use). **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): render text subtitles ahead`.
+- [ ] **Step 6:** Open PR 6c-5.
 
 ### Task 9: Sidecar files
 
@@ -451,8 +454,8 @@ Behaviour:
 
 Behaviour: a selected sidecar is read whole through the opener (more than `koma_subs::text::MAX_TEXT_BYTES` is `InvalidData`) and decoded with `text::decode`. `.ass` and `.ssa` go to `load_script`; SRT, WebVTT, TTML and MicroDVD (with the video frame rate) are parsed and written with `ass_writer::write(cues, style)`. An interrupted read is tried again at the next step. Failures map to `Source`, `InvalidData` or `UnsupportedCodec` and are told once with the film number. Sidecar times are already Playable times; nothing shifts them. A style change reloads the non-ASS ones.
 
-- [ ] **Step 1: Write the failing tests:** one per format (`subs-srt.srt`, `subs-webvtt.vtt`, `subs-ass.ass`, `subs-ttml.ttml`, `subs-microdvd.sub`), `a_cp1251_sidecar_is_decoded`, `a_missing_sidecar_fails_only_its_track`, `a_too_large_sidecar_is_invalid`, `an_interrupted_sidecar_is_read_again`, `a_style_change_rewrites_a_sidecar`.
-- [ ] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 1: Write the failing tests:** one per format (`subs-srt.srt`, `subs-webvtt.vtt`, `subs-ass.ass`, `subs-ttml.ttml`, `subs-microdvd.sub`), `a_cp1251_sidecar_is_decoded`, `a_missing_sidecar_fails_only_its_track`, `a_too_large_sidecar_is_invalid`, `an_interrupted_sidecar_is_read_again`, `a_style_change_rewrites_a_sidecar`.
+- [x] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
 - [ ] **Step 5:** Commit `feat(player): load sidecar subtitles`. Open PR 6c-6.
 
 ### Task 10: Subtitle selection, delay and style in the core
@@ -464,9 +467,9 @@ Behaviour: a selected sidecar is read whole through the opener (more than `koma_
 
 Default selection, after the audio track is chosen: the first forced subtitle track whose language equals the audio track's (both known); else the first one marked default; else none. `SelectTrack` for subtitles tells `Tracks` and `Action::Subtitle` and never starts a new epoch. Delay and style persist across films. `Core::replace` itself pushes `Replace`, `SubtitleDelay`, `SubtitleStyle` and `Subtitle(film.subtitle)`, so the replacement of a hung demux thread in `tick` sends them too. `SubtitleFailed` tells `TrackFailed` once per selection and keeps the selection.
 
-- [ ] **Step 1: Write the failing tests:** `a_forced_track_in_the_sound_language_is_selected`, `else_the_default_subtitle_is_selected`, `else_no_subtitle_is_selected`, `choosing_subtitles_does_not_seek` (no `Go`), `subtitle_settings_reach_each_new_film`, `a_hung_demux_thread_is_replaced_with_the_subtitle_settings`, `a_failed_subtitle_track_is_told_once`. In `player/tests.rs` the `features` clip now reports its forced track as selected.
-- [ ] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): select subtitle tracks`.
+- [x] **Step 1: Write the failing tests:** `a_forced_track_in_the_sound_language_is_selected`, `else_the_default_subtitle_is_selected`, `else_no_subtitle_is_selected`, `choosing_subtitles_does_not_seek` (no `Go`), `subtitle_settings_reach_each_new_film`, `a_hung_demux_thread_is_replaced_with_the_subtitle_settings`, `a_failed_subtitle_track_is_told_once`. In `player/tests.rs` the `features` clip now reports its forced track as selected.
+- [x] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): select subtitle tracks`.
 
 ### Task 11: Engine wiring and the player API
 
@@ -490,9 +493,11 @@ pub use koma_subs::{Rect, SubtitleCanvas};
 
 The engine gains `Thread::Subtitles` (`koma-subtitles`), started with the others. On every `Replace` it sends `Film` with the new number and store before the three actions of task 10 arrive; it keeps `Output` for a restarted thread and sends `Close` on `Halt`. `SubtitleNote::Changed` becomes `PlayerEvent::Subtitles` (not `Picture`, which ends a scrub); `Failed` becomes `Input::SubtitleFailed` only when the film number is current. A crash is handled like the other workers' (ADR-0031). The README records that a text event without a duration shows for 5 s.
 
-- [ ] **Step 1: Write the failing tests** (`player/tests.rs`, add the clips to `FILES` and `koma-subtitles` to the thread names): `subtitles_follow_the_picture`, `a_film_with_a_forced_track_shows_it_without_asking`, `a_viewer_that_draws_only_on_events_sees_subtitles` (the helper calls `frame_at` only after `Picture`, `State` or `Subtitles`, while busy or while the state is active: paused, then select, then delay, then seek; the canvas is right after each), `switching_subtitles_off_clears_them`, `a_seek_never_shows_the_old_subtitle`, `stop_and_open_clear_subtitles`, `a_hung_demux_thread_keeps_the_subtitles` (`hang("koma-demux")`, past the answer time, the cue is drawn from the new store), `a_subtitle_failure_is_told_and_playback_goes_on`, `a_failure_of_the_last_film_is_ignored`, `a_crashed_subtitle_thread_is_an_error`.
-- [ ] **Step 2:** fails. **Step 3:** implement; remove the remaining `dead_code` marks. **Step 4:** `cargo test -p koma-player -p koma-viewer` passes.
+- [x] **Step 1: Write the failing tests** (`player/tests.rs`, add the clips to `FILES` and `koma-subtitles` to the thread names): `subtitles_follow_the_picture`, `a_film_with_a_forced_track_shows_it_without_asking`, `a_viewer_that_draws_only_on_events_sees_subtitles` (the helper calls `frame_at` only after `Picture`, `State` or `Subtitles`, while busy or while the state is active: paused, then select, then delay, then seek; the canvas is right after each), `switching_subtitles_off_clears_them`, `a_seek_never_shows_the_old_subtitle`, `stop_and_open_clear_subtitles`, `a_hung_demux_thread_keeps_the_subtitles` (`hang("koma-demux")`, past the answer time, the cue is drawn from the new store), `a_subtitle_failure_is_told_and_playback_goes_on`, `a_failure_of_the_last_film_is_ignored`, `a_crashed_subtitle_thread_is_an_error`.
+- [x] **Step 2:** fails. **Step 3:** implement; remove the remaining `dead_code` marks. **Step 4:** `cargo test -p koma-player -p koma-viewer` passes.
 - [ ] **Step 5:** Commit `feat(player): show subtitles with the picture`. Open PR 6c-7.
+
+The squash message of PR 6c-7 says "send selection, delay and style again with each new demux thread".
 
 ### Task 12: Bitmap subtitles
 
@@ -519,9 +524,9 @@ impl Timeline {
 
 A cue is active from its start until its end, or until the next cue starts. Its start is the decoder's `pts()` plus the packet's `shift` (without one, the packet's `start`) plus `start_offset`; the end comes from `end_offset`, else the packet's duration, else none. The decode time only orders packets and bounds the window; it is never the display time. `source` is `frame_size()`, else the video's coded size. `push` forgets every cue that ended before `at`, so the look-back holds no dead images; a cue that would take the images over the limit is kept without them. `at` is the cue time of the picture being drawn (picture time minus delay). The worker decodes the packets with decode time in `[at - LOOK_BACK, cue time of the latest upcoming picture + LOOK_AHEAD]`, each once; a new epoch or an `at` before the last one flushes the decoder, clears the timeline and decodes the window again. A change is published when the active cue differs from the one last drawn, or when forced; no active cue publishes `canvas: None`. Add V-109 to the register: "60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files **[Verify]**", resolved with the owner's files in 6d.
 
-- [ ] **Step 1: Write the failing tests:** `bitmap.rs`: `a_cue_lasts_until_its_end_or_the_next`, `an_empty_cue_clears`, `ended_cues_are_forgotten_at_once`, `a_cue_over_the_timeline_limit_shows_nothing`. Worker: `pgs_vobsub_and_dvb_tracks_are_drawn_and_cleared` (white pixels inside (40,180,64,16) at 400 ms, none at 900 ms), `a_display_set_in_several_packets_shows_at_its_presentation_time` (the packets and decoder of `subs-pgs.sup` put into a store), `a_bitmap_cue_scales_with_the_output` (output 640x480: (80,360,128,32) within one pixel), `decoding_stops_shortly_after_the_last_upcoming_picture`, `a_negative_delay_shows_a_later_bitmap_cue` (the `subs-pgs.sup` packets stored 2 s later, delay -2 s: drawn at picture time 400 ms, not at 900 ms), `a_seek_back_rebuilds_the_bitmap`, `a_damaged_bitmap_packet_is_skipped`.
-- [ ] **Step 2:** fails. **Step 3:** implement; replace the `UnsupportedCodec` answer of task 8 and remove the last marks on `window` and `Bitmap`. **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): show bitmap subtitles`.
+- [x] **Step 1: Write the failing tests:** `bitmap.rs`: `a_cue_lasts_until_its_end_or_the_next`, `an_empty_cue_clears`, `ended_cues_are_forgotten_at_once`, `a_cue_over_the_timeline_limit_shows_nothing`. Worker: `pgs_vobsub_and_dvb_tracks_are_drawn_and_cleared` (white pixels inside (40,180,64,16) at 400 ms, none at 900 ms), `a_display_set_in_several_packets_shows_at_its_presentation_time` (the packets and decoder of `subs-pgs.sup` put into a store), `a_bitmap_cue_scales_with_the_output` (output 640x480: (80,360,128,32) within one pixel), `decoding_stops_shortly_after_the_last_upcoming_picture`, `a_negative_delay_shows_a_later_bitmap_cue` (the `subs-pgs.sup` packets stored 2 s later, delay -2 s: drawn at picture time 400 ms, not at 900 ms), `a_seek_back_rebuilds_the_bitmap`, `a_damaged_bitmap_packet_is_skipped`.
+- [x] **Step 2:** fails. **Step 3:** implement; replace the `UnsupportedCodec` answer of task 8 and remove the last marks on `window` and `Bitmap`. **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): show bitmap subtitles`.
 
 ### Task 13: Render-time measurement and closing documents
 
@@ -529,9 +534,9 @@ A cue is active from its start until its end, or until the next cue starts. Its 
 - Create: `crates/koma-subs/tests/render_time.rs`
 - Modify: `docs/testing/performance.md`, `crates/koma-player/README.md`, `crates/koma-subs/README.md`, `docs/progress.md`, `docs/roadmap.md`
 
-- [ ] **Step 1:** Write the ignored test `typeset_render_time`: a generated script of 20 simultaneous events at 1920x1080 with `\pos`, `\blur2`, `\t(\frz360)` and `\k`, rendered and composed for 240 frames at 24 fps; it prints mean, 95th percentile and maximum milliseconds and asserts that content was drawn. A second ignored case, `bitmap_render_time`, composes bitmap cues into a 3840x2160 canvas with `compose_bitmaps` (a 1200x140 caption and a full 1920x1080 rectangle of noise, 240 frames each) and prints the same figures; task 4 review measured up to 118 ms for a full-frame noise rectangle, so record whether a full-frame image that changes every frame meets 41.7 ms.
-- [ ] **Step 2:** `cargo test --release -p koma-subs --test render_time -- --ignored --nocapture`; record the figures, machine and date in `performance.md` and the pull request, and compare them with the 41.7 ms of a 24 fps frame. Record the ring size that spec §6.4 leaves to measurement: two waiting canvases, the memory of four canvases at 1920x1080 and 3840x2160, and that two frame intervals cover the maximum render time (else raise `READY`).
-- [ ] **Step 3:** Record in `progress.md` under deferred findings: after a seek into unread parts of a file, a cue that began before the seek's keyframe is missing until the next cue; subtitle times after an MPEG-TS time jump use the correction of the sound and picture read so far; a negative delay longer than the demuxer's read-ahead shows cues late; a multi-part film uses the fonts of the first part opened. Set 6c done in `progress.md` and `roadmap.md`.
+- [x] **Step 1:** Write the ignored test `typeset_render_time`: a generated script of 20 simultaneous events at 1920x1080 with `\pos`, `\blur2`, `\t(\frz360)` and `\k`, rendered and composed for 240 frames at 24 fps; it prints mean, 95th percentile and maximum milliseconds and asserts that content was drawn. A second ignored case, `bitmap_render_time`, composes bitmap cues into a 3840x2160 canvas with `compose_bitmaps` (a 1200x140 caption and a full 1920x1080 rectangle of noise, 240 frames each) and prints the same figures; task 4 review measured up to 118 ms for a full-frame noise rectangle, so record whether a full-frame image that changes every frame meets 41.7 ms.
+- [x] **Step 2:** `cargo test --release -p koma-subs --test render_time -- --ignored --nocapture`; record the figures, machine and date in `performance.md` and the pull request, and compare them with the 41.7 ms of a 24 fps frame. Record the ring size that spec §6.4 leaves to measurement: two waiting canvases, the memory of four canvases at 1920x1080 and 3840x2160, and that two frame intervals cover the maximum render time (else raise `READY`).
+- [x] **Step 3:** Record in `progress.md` under deferred findings: after a seek into unread parts of a file, a cue that began before the seek's keyframe is missing until the next cue; subtitle times after an MPEG-TS time jump use the correction of the sound and picture read so far; a negative delay longer than the demuxer's read-ahead shows cues late; a multi-part film uses the fonts of the first part opened. Set 6c done in `progress.md` and `roadmap.md`.
 - [ ] **Step 4:** Commit `docs(subs): record step 6c results`. Open PR 6c-8.
 
 ### Rulings from the task 6 reviews (binding for tasks 8, 11 and 12)
@@ -540,6 +545,19 @@ These replace the (start, hash) fed-set and the `watch` signature where the task
 
 - **Replaced lines (tasks 8 and 12).** The store may replace a line, or take back an evicted one at another start. The worker keeps a map from identity (segment, `start - shift`, duration, hash) to the start it fed, for text and ASS. Unknown identity: feed it and record the start. Same start: skip. Different start: mark the track stale and, after draining `arrived`, reload once (`reset_track`, clear the map, feed again from number 0, reset the canvas queue, force a render). Bitmap keeps the same map for packets decoded since the last flush and reads `arrived` as well as `window`; a known identity at another start flushes the decoder, clears the timeline and decodes the window again. Tests: a replaced line shows only at its new start (text, ASS, bitmap); an evicted line read again at another start shows once.
 - **Playhead epoch (tasks 8 and 11).** `set_playhead(epoch, to)` records the epoch of the `Go`. `watch(selected, at: Option<(u32, MediaTime)>)` always updates the selection and moves the playhead only when the epoch is not older than the recorded one. The worker passes `upcoming().epoch` with the cue time, or `None` with no picture waiting. Test: `set_playhead(2, 10 s)` then `watch` with `(1, 0 s)` changes the selection and keeps 10 s.
+
+### Rulings from the task 7 review (binding for tasks 8 and 11)
+
+- **Canvas of another epoch (task 11).** `CanvasQueue::take` changes nothing while the queue is in use, so `visible` can still hold the canvas of an earlier epoch. `frame_at` passes the canvas on only when `visible.epoch` equals the shown picture's epoch, and reports its disappearance as fresh. Test with the lock held.
+- **Change for the shown picture (task 8).** After a push, the worker reads `upcoming()` again and sends `SubtitleNote::Changed` also when the change's `from` is at or before `upcoming().shown`. Test while paused.
+- **Spare of another size (task 8).** A canvas returns to the spares with the size it was made with, also after `free()`. The worker compares a spare's width and height with the configuration and drops a mismatch. Test with a visible canvas returned after an output change.
+- **Far-ahead picture time (task 8).** When the newest waiting time is earlier than the last rendered one in the same epoch, the worker resets the queue and renders again, so that one wrong time does not stall the subtitles.
+
+### Ruling from the task 8 review (binding for task 8)
+
+This replaces "ReadOrder is left as it is" in the `Ass` bullet of task 8.
+
+- **ASS in a film of several parts.** All parts share one `libass` track, which drops a `ReadOrder` that it has seen, and each part counts from 0. Segment 0 is fed unchanged. A later segment is fed `segment * 2^20` plus the original `ReadOrder` cut to 20 bits; a field that is no number is fed unchanged. The arrival counter of decoded text is not used, so that the repeats within a part are still dropped. Test: the same packets as segments 0 and 1, the second shifted, show both cues.
 
 ## Rulings
 

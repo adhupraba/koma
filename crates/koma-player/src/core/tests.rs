@@ -1,6 +1,8 @@
 use std::mem;
 
-use koma_core::{Segment, SourceId, Track, TrackKind, TrackSource, VPath};
+use koma_core::{
+    Segment, SourceId, SubtitleColour, TextStyle, Track, TrackKind, TrackSource, VPath,
+};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
@@ -15,22 +17,82 @@ fn ms(millis: i64) -> MediaTime {
 
 /// A film of 100 s with tracks of these kinds; the second value says whether the file marks the track as default.
 fn film(tracks: &[(TrackKind, bool)]) -> Playable {
+    let tracks = (0..).zip(tracks).map(|(id, (kind, default))| Track {
+        default: *default,
+        ..track(id, *kind)
+    });
+    playable(tracks.collect())
+}
+
+/// A track without a language or a mark.
+fn track(id: u32, kind: TrackKind) -> Track {
+    Track {
+        id: TrackId(id),
+        kind,
+        language: None,
+        title: None,
+        default: false,
+        forced: false,
+        hearing_impaired: false,
+        source: TrackSource::Embedded(vec![Some(id)]),
+    }
+}
+
+/// A film of 100 s with these tracks.
+fn playable(tracks: Vec<Track>) -> Playable {
     let segment = Segment {
         location: VPath::new(SourceId(1), "a.mkv").unwrap(),
         start: ms(0),
         end: ms(100_000),
     };
-    let tracks = (0..).zip(tracks).map(|(id, (kind, default))| Track {
-        id: TrackId(id),
-        kind: *kind,
-        language: None,
-        title: None,
-        default: *default,
-        forced: false,
-        hearing_impaired: false,
-        source: TrackSource::Embedded(vec![Some(id)]),
-    });
-    Playable::new(vec![segment], vec![], tracks.collect()).unwrap()
+    Playable::new(vec![segment], vec![], tracks).unwrap()
+}
+
+/// The language of a sound track, and whether it is the default.
+type Sound = (Option<&'static str>, bool);
+
+/// The language of a subtitle track, and whether it is forced and the default.
+type Subtitle = (Option<&'static str>, bool, bool);
+
+/// A film with a picture (track 0), then these sound tracks, then these subtitle tracks.
+fn subtitled(sounds: &[Sound], subtitles: &[Subtitle]) -> Playable {
+    let mut tracks = vec![track(0, TrackKind::Video)];
+    for &(language, default) in sounds {
+        let id = u32::try_from(tracks.len()).unwrap();
+        tracks.push(Track {
+            language: language.map(str::to_owned),
+            default,
+            ..track(id, TrackKind::Audio)
+        });
+    }
+    for &(language, forced, default) in subtitles {
+        let id = u32::try_from(tracks.len()).unwrap();
+        tracks.push(Track {
+            language: language.map(str::to_owned),
+            forced,
+            default,
+            ..track(id, TrackKind::Subtitle)
+        });
+    }
+    playable(tracks)
+}
+
+fn open(playable: Playable) -> Command {
+    Command::Open {
+        playable,
+        at: ms(0),
+        paused: false,
+    }
+}
+
+/// The subtitle track that a new film starts with, as the viewer and the thread are told.
+fn chosen(sounds: &[Sound], subtitles: &[Subtitle]) -> Option<u32> {
+    let out = Rig::new().command(open(subtitled(sounds, subtitles)));
+    let Action::Tell(PlayerEvent::Tracks { subtitle, .. }) = out[0] else {
+        panic!("{out:?}");
+    };
+    assert!(out.contains(&Action::Subtitle(subtitle)), "{out:?}");
+    subtitle.map(|id| id.0)
 }
 
 const VIDEO: (TrackKind, bool) = (TrackKind::Video, false);
@@ -163,6 +225,9 @@ fn opening_starts_the_threads_and_the_device() {
                 subtitle: None
             }),
             Action::Replace(Arc::new(playable)),
+            Action::SubtitleDelay(MediaTime::ZERO),
+            Action::SubtitleStyle(TextStyle::default()),
+            Action::Subtitle(None),
             Action::Speed(Speed::NORMAL),
             Action::OpenOutput(1),
             Action::Go(Go {
@@ -371,9 +436,12 @@ fn a_second_film_takes_the_place_of_the_first() {
         paused: false,
     });
     assert_eq!(
-        out[1..4],
+        out[1..7],
         [
             Action::Replace(Arc::new(second)),
+            Action::SubtitleDelay(MediaTime::ZERO),
+            Action::SubtitleStyle(TextStyle::default()),
+            Action::Subtitle(None),
             Action::Speed(Speed::NORMAL),
             Action::Run(false),
         ]
@@ -867,7 +935,7 @@ fn another_track_goes_on_at_the_same_position() {
         // Not a sound track, and no track at all.
         select(TrackKind::Audio, Some(0)),
         select(TrackKind::Audio, Some(9)),
-        select(TrackKind::Subtitle, Some(3)),
+        select(TrackKind::Subtitle, None),
     ] {
         assert_eq!(rig.command(nothing), []);
     }
@@ -1172,6 +1240,228 @@ fn choosing_a_broken_track_tells_its_failure_again() {
     rig.level(Lane::Video, Level::Broken(DAMAGED));
     rig.command(choose(2));
     assert_eq!(rig.level(Lane::Video, Level::Broken(DAMAGED)), []);
+}
+
+#[test]
+fn a_forced_track_in_the_sound_language_is_selected() {
+    let subtitles = [
+        (Some("fr"), true, false),
+        (Some("en"), false, true),
+        (Some("en"), true, false),
+        (Some("en"), true, false),
+    ];
+    assert_eq!(chosen(&[(Some("en"), false)], &subtitles), Some(4));
+    // The sound that plays counts, not the first one.
+    let sounds = [(Some("en"), false), (Some("fr"), true)];
+    assert_eq!(chosen(&sounds, &subtitles), Some(3));
+    // The case of a tag does not count.
+    let subtitle = [(Some("zh-hant"), true, false)];
+    assert_eq!(chosen(&[(Some("zh-Hant"), false)], &subtitle), Some(2));
+}
+
+#[test]
+fn else_the_default_subtitle_is_selected() {
+    let english = [(Some("en"), false)];
+    let subtitles = [
+        (Some("fr"), true, false),
+        (Some("de"), false, true),
+        (Some("es"), false, true),
+    ];
+    assert_eq!(chosen(&english, &subtitles), Some(3));
+    // Two unknown languages are not equal.
+    let subtitles = [(None, true, false), (None, false, true)];
+    assert_eq!(chosen(&[(None, false)], &subtitles), Some(3));
+    assert_eq!(chosen(&english, &subtitles), Some(3));
+    // Without sound.
+    let subtitles = [(Some("en"), true, false), (Some("en"), false, true)];
+    assert_eq!(chosen(&[], &subtitles), Some(2));
+}
+
+#[test]
+fn else_no_subtitle_is_selected() {
+    let english = [(Some("en"), false)];
+    let subtitles = [(Some("fr"), true, false), (Some("en"), false, false)];
+    assert_eq!(chosen(&english, &subtitles), None);
+    assert_eq!(chosen(&[(None, false)], &[(None, true, false)]), None);
+    assert_eq!(chosen(&english, &[]), None);
+}
+
+#[test]
+fn choosing_subtitles_does_not_seek() {
+    let two = [(None, false, false), (None, false, false)];
+    let mut rig = Rig::new();
+    rig.command(open(subtitled(&[(None, false)], &two)));
+    rig.answer(Ok(()));
+    rig.fill();
+    assert_eq!(rig.state(), Playing);
+    let select = |id: Option<u32>| Command::SelectTrack {
+        kind: TrackKind::Subtitle,
+        id: id.map(TrackId),
+    };
+    let told = |subtitle: Option<u32>| {
+        let subtitle = subtitle.map(TrackId);
+        [
+            Action::Tell(PlayerEvent::Tracks {
+                video: Some(TrackId(0)),
+                audio: Some(TrackId(1)),
+                subtitle,
+            }),
+            Action::Subtitle(subtitle),
+        ]
+    };
+    assert_eq!(rig.command(select(Some(3))), told(Some(3)));
+    // The same again, a sound track and no track at all.
+    for nothing in [Some(3), Some(1), Some(9)] {
+        assert_eq!(rig.command(select(nothing)), []);
+    }
+    assert_eq!(rig.command(select(None)), told(None));
+    assert_eq!(rig.state(), Playing);
+}
+
+#[test]
+fn choosing_subtitles_is_the_same_while_dragging_and_after_an_error() {
+    let two = [(None, false, false), (None, false, false)];
+    let mut rig = Rig::new();
+    rig.command(open(subtitled(&[(None, false)], &two)));
+    rig.answer(Ok(()));
+    rig.fill();
+    let kind = TrackKind::Subtitle;
+    let choose = |rig: &mut Rig, subtitle: u32| {
+        let subtitle = Some(TrackId(subtitle));
+        let out = rig.command(Command::SelectTrack { kind, id: subtitle });
+        let tracks = PlayerEvent::Tracks {
+            video: Some(TrackId(0)),
+            audio: Some(TrackId(1)),
+            subtitle,
+        };
+        assert_eq!(out, [Action::Tell(tracks), Action::Subtitle(subtitle)]);
+    };
+    rig.command(Command::Scrub(ms(20_000)));
+    choose(&mut rig, 2);
+    rig.send(Input::Crashed);
+    assert_eq!(rig.state(), failed(PlaybackError::Failed));
+    choose(&mut rig, 3);
+}
+
+#[test]
+fn a_failure_of_a_track_that_is_not_shown_is_ignored() {
+    let two = [(None, false, true), (None, false, false)];
+    let mut rig = Rig::new();
+    rig.command(open(subtitled(&[], &two)));
+    let (id, error) = (TrackId(1), DAMAGED);
+    let kind = TrackKind::Subtitle;
+    // The report of the track before can come after another was chosen, or none.
+    for shown in [Some(TrackId(2)), None] {
+        rig.command(Command::SelectTrack { kind, id: shown });
+        assert_eq!(rig.send(Input::SubtitleFailed { id, error }), []);
+    }
+    rig.command(Command::SelectTrack { kind, id: Some(id) });
+    assert_eq!(
+        rig.send(Input::SubtitleFailed { id, error }),
+        [Action::Tell(PlayerEvent::TrackFailed { id, error })]
+    );
+}
+
+#[test]
+fn subtitle_settings_reach_each_new_film() {
+    let delay = ms(-500);
+    let style = TextStyle {
+        colour: SubtitleColour::Yellow,
+        ..TextStyle::default()
+    };
+    let mut rig = Rig::new();
+    assert_eq!(
+        rig.command(Command::SetSubtitleDelay(delay)),
+        [Action::SubtitleDelay(delay)]
+    );
+    assert_eq!(
+        rig.command(Command::SetSubtitleStyle(style)),
+        [Action::SubtitleStyle(style)]
+    );
+    for _ in 0..2 {
+        let playable = subtitled(&[], &[(None, false, true)]);
+        let out = rig.command(open(playable.clone()));
+        assert_eq!(
+            out[1..5],
+            [
+                Action::Replace(Arc::new(playable)),
+                Action::SubtitleDelay(delay),
+                Action::SubtitleStyle(style),
+                Action::Subtitle(Some(TrackId(1))),
+            ]
+        );
+        rig.command(Command::Stop);
+    }
+    // To an open film too, and nothing else happens.
+    rig.command(open(film(&[VIDEO])));
+    let delay = ms(40);
+    assert_eq!(
+        rig.command(Command::SetSubtitleDelay(delay)),
+        [Action::SubtitleDelay(delay)]
+    );
+    let style = TextStyle::default();
+    assert_eq!(
+        rig.command(Command::SetSubtitleStyle(style)),
+        [Action::SubtitleStyle(style)]
+    );
+}
+
+#[test]
+fn a_hung_demux_thread_is_replaced_with_the_subtitle_settings() {
+    let delay = ms(250);
+    let style = TextStyle {
+        colour: SubtitleColour::Yellow,
+        ..TextStyle::default()
+    };
+    let mut rig = Rig::new();
+    let playable = subtitled(&[], &[(None, false, true), (None, false, false)]);
+    rig.command(open(playable.clone()));
+    rig.command(Command::SetSubtitleDelay(delay));
+    rig.command(Command::SetSubtitleStyle(style));
+    let id = Some(TrackId(2));
+    let kind = TrackKind::Subtitle;
+    rig.command(Command::SelectTrack { kind, id });
+    rig.send(Input::Taken { epoch: 1 });
+    rig.command(Command::Seek(ms(20_000)));
+    let out = rig.later(100);
+    assert_eq!(
+        out[..4],
+        [
+            Action::Replace(Arc::new(playable)),
+            Action::SubtitleDelay(delay),
+            Action::SubtitleStyle(style),
+            Action::Subtitle(id),
+        ]
+    );
+}
+
+#[test]
+fn a_failed_subtitle_track_is_told_once() {
+    let two = [(None, false, true), (None, false, false)];
+    let mut rig = Rig::new();
+    rig.command(open(subtitled(&[], &two)));
+    let fail = |rig: &mut Rig| {
+        let (id, error) = (TrackId(1), DAMAGED);
+        rig.send(Input::SubtitleFailed { id, error })
+    };
+    let select = |id| Command::SelectTrack {
+        kind: TrackKind::Subtitle,
+        id: Some(TrackId(id)),
+    };
+    let (id, error) = (TrackId(1), DAMAGED);
+    let told = Action::Tell(PlayerEvent::TrackFailed { id, error });
+    assert_eq!(fail(&mut rig), std::slice::from_ref(&told));
+    assert_eq!(fail(&mut rig), []);
+    // It stays selected, also after a seek.
+    assert_eq!(rig.command(select(1)), []);
+    rig.command(Command::Seek(ms(20_000)));
+    assert_eq!(fail(&mut rig), []);
+    // Chosen again, its failure is news again.
+    rig.command(select(2));
+    rig.command(select(1));
+    assert_eq!(fail(&mut rig), [told]);
+    rig.command(Command::Stop);
+    assert_eq!(fail(&mut rig), []);
 }
 
 #[test]

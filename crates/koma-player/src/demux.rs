@@ -143,7 +143,7 @@ impl DemuxWorker {
     fn go(&mut self, feed: Feed) {
         let go = feed.go;
         // The store lets go of what is farthest from here, so it has to know before the packets from here arrive.
-        self.store.set_playhead(go.to);
+        self.store.set_playhead(go.epoch, go.to);
         match self.place(&go) {
             Ok((file, streams, held)) => {
                 let span = self.span(&file);

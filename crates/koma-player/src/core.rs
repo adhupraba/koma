@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use koma_audio::{OutputError, Position};
 use koma_core::{
-    Command, MediaTime, Playable, PlaybackError, PlayerEvent, PlayerState, Speed, TrackId, gain,
+    Command, MediaTime, Playable, PlaybackError, PlayerEvent, PlayerState, Speed, TextStyle,
+    TrackId, TrackKind, gain,
 };
 
 use self::film::{Film, Phase, Scrub};
@@ -84,6 +85,8 @@ pub(crate) enum Input {
     },
     /// The device of this request is gone.
     OutputLost { device: u32 },
+    /// The subtitle track of the open film cannot be shown.
+    SubtitleFailed { id: TrackId, error: PlaybackError },
     /// A thread crashed.
     Crashed,
     /// The [`Core::deadline`] has come.
@@ -119,6 +122,12 @@ pub(crate) enum Action {
     Speed(Speed),
     Gain(f32),
     Delay(MediaTime),
+    /// The subtitle track to show, or none.
+    Subtitle(Option<TrackId>),
+    /// How much later than their times the subtitles show.
+    SubtitleDelay(MediaTime),
+    /// The style of subtitles that have none of their own.
+    SubtitleStyle(TextStyle),
     /// The clock that counts; `None` for the sound's.
     Clock(Option<SystemClock>),
     Tell(PlayerEvent),
@@ -130,6 +139,8 @@ pub(crate) struct Core {
     volume: u8,
     boost: u16,
     delay: MediaTime,
+    subtitle_delay: MediaTime,
+    style: TextStyle,
     epoch: u32,
     film: Option<Film>,
     output: Output,
@@ -165,6 +176,8 @@ impl Core {
             volume: 100,
             boost: 0,
             delay: MediaTime::ZERO,
+            subtitle_delay: MediaTime::ZERO,
+            style: TextStyle::default(),
             epoch: 0,
             film: None,
             output: Output::Closed,
@@ -243,6 +256,14 @@ impl Core {
                 self.delay = delay;
                 out.push(Action::Delay(delay));
             }
+            Command::SetSubtitleDelay(delay) => {
+                self.subtitle_delay = delay;
+                out.push(Action::SubtitleDelay(delay));
+            }
+            Command::SetSubtitleStyle(style) => {
+                self.style = style;
+                out.push(Action::SubtitleStyle(style));
+            }
             _ => {}
         }
     }
@@ -302,6 +323,12 @@ impl Core {
                     self.lost(now, film, out);
                 }
             }
+            // A report about the track shown before can still come.
+            Input::SubtitleFailed { id, error } => {
+                if film.subtitle == Some(id) {
+                    film.track_failed(id, error, out);
+                }
+            }
             Input::Crashed => {
                 film.fail(self.position(now, film), PlaybackError::Failed);
                 self.halt(out);
@@ -332,8 +359,11 @@ impl Core {
                 let position = self.position(now, film);
                 if film.select(kind, id) {
                     out.push(film.tracks());
-                    // While the viewer drags, the seek that follows uses the track.
-                    if film.scrub.is_none() {
+                    if kind == TrackKind::Subtitle {
+                        // The demux thread reads every subtitle track, so nothing has to seek.
+                        out.push(Action::Subtitle(film.subtitle));
+                    } else if film.scrub.is_none() {
+                        // While the viewer drags, the seek that follows uses the track.
                         self.begin(now, film, position, false, out);
                     }
                 }
@@ -382,9 +412,14 @@ impl Core {
         }
     }
 
-    /// Starts a new demux thread.
+    /// Starts a new demux thread. It reads into a new subtitle store, so the subtitle thread gets everything again.
     fn replace(&mut self, film: &Film, out: &mut Vec<Action>) {
-        out.push(Action::Replace(film.playable.clone()));
+        out.extend([
+            Action::Replace(film.playable.clone()),
+            Action::SubtitleDelay(self.subtitle_delay),
+            Action::SubtitleStyle(self.style),
+            Action::Subtitle(film.subtitle),
+        ]);
         self.new_since = Some(self.epoch + 1);
         self.taken_by = None;
     }
