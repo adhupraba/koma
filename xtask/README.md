@@ -25,7 +25,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `run(args, sys, out) -> ExitCode` — parses and runs a command; 0 = pass, 1 = fail or error, 2 = usage error.
 - `runner::{install, run, COMMAND, FOLDER}` — copies xtask to `target/xtask/runner` and names it in `CARGO_TARGET_<TRIPLE>_RUNNER` (host triple from `rustc -vV`); `run` is the runner itself; `TEST_ARGS` are the gate's test binary arguments; `ABNORMAL_EXIT`, `reports_failure` and `shows_failure` are the lines it and the gate look for.
 - `System` — the boundary to the machine (`run`, `run_here`, `current_exe`, `capture`, `read_to_string`, `write`, `read_bytes`, `create_dir_all`,
-  `remove_dir_all`, `copy`, `env_var`, `list_dir`, `exists`, `absolute`, `set_child_env`, `parallelism`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
+  `remove_dir_all`, `copy`, `env_var`, `list_dir`, `modified`, `exists`, `absolute`, `set_child_env`, `parallelism`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
   `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
 - `system::{ChildProcess, supervise, relay, Ended, Exit}` — passing on a child's output and killing it at a given line.
 - `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
