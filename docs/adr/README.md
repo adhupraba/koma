@@ -64,3 +64,4 @@ Claude with the owner's delegation.
 | [0051](0051-slint-backdrop-blur-in-encoded-srgb.md) | Slint backdrop blur in encoded sRGB on UNORM window surfaces | Accepted (2026-12-20, owner delegation 2026-12-20) |
 | [0052](0052-subtitles-rendered-through-libass.md) | Subtitles rendered through libass | Accepted (2026-12-20, owner approval 2026-12-20) |
 | [0053](0053-cargo-test-for-fast-mutation-suites.md) | cargo test for fast crates in the mutation gate; supersedes 0042 in part | Accepted (2026-12-21, owner request 2026-12-21) |
+| [0055](0055-shared-test-build.md) | Test builds share dependency features (`koma-features`) and use lighter profiles | Proposed |

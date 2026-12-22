@@ -61,3 +61,7 @@ FileDescription = "Koma"
 LegalCopyright = "Copyright © 2026 Koma contributors"
 OriginalFilename = "koma.exe"
 InternalName = "koma"
+
+[dev-dependencies]
+# Test builds only, so the program gains nothing: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }

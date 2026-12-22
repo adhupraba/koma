@@ -19,3 +19,7 @@ wgpu = { version = "=30.0.2", default-features = false, features = ["std", "park
 [target.'cfg(target_os = "linux")'.dependencies]
 ash = "0.38"
 libc = "0.2"
+
+[dev-dependencies]
+# Test builds only, so the program gains nothing: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }

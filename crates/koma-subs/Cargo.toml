@@ -19,4 +19,6 @@ roxmltree = "0.21.3"
 thiserror = "2.0.21"
 
 [dev-dependencies]
+# Test builds only, so the program gains nothing: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }
 proptest = "1.12.0"
