@@ -84,9 +84,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   decoder gives, else the video's coded size, into the rectangle of the picture on the canvas. A cue shows from the
   decoder's presentation time until its end, its packet's end or the next cue. The packets from 60 s before the first
   picture that can still be drawn to 1 s after the latest upcoming one, which counts no further than 10 s past that first
-  one (**[Call]**), are decoded once each. A seek, a longer delay, a packet that arrives among those decoded and one that
-  now has another start flush the decoder and decode the window again (V-109); other redraws only compose again. Decoded
-  pictures are kept up to **[Call]** 64 MiB; a cue over that shows nothing, and ends the one before.
+  one (**[Call]**), are decoded once each. A seek, a longer delay, a jump of more than 60 s forward, a packet that
+  arrives among those decoded and one that now has another start flush the decoder and decode the window again (V-109);
+  other redraws only compose again. Decoded pictures are kept up to **[Call]** 64 MiB; a cue over that shows nothing,
+  and ends the one before.
   A film can have bitmaps in one part and text in another: the part of the picture on the screen decides.
   A sidecar is read whole through the `Opener`, at most 16 MiB (`koma_subs::text::MAX_TEXT_BYTES`), and decoded from
   its encoding. ASS and SSA files are loaded as they are; SRT, WebVTT, TTML and MicroDVD (at the video's frame rate,

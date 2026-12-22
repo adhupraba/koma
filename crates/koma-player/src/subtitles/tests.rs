@@ -1622,6 +1622,27 @@ fn a_redraw_keeps_the_cue_that_has_ended_further_ahead() {
 }
 
 #[test]
+fn a_jump_past_the_look_back_decodes_from_the_window_as_a_seek_does() {
+    // As after a long time in a hidden window. The cue has no end, and starts 70 s before the second picture.
+    let store = bitmap_store(STORE_LIMIT, SUBS_BITMAP_MKV, 1, vec![bare(20_000)]);
+    let mut sources = Sources::default();
+    let mut bitmaps = Bitmaps::default();
+    for at in [400, 90_000] {
+        let supply = Supply {
+            track: BITMAP,
+            store: &store,
+            sources: &mut sources,
+            epoch: 0,
+            at: ms(at),
+            latest: ms(at),
+            drawn: None,
+        };
+        bitmaps.supply(supply).unwrap();
+    }
+    assert!(bitmaps.timeline.active(ms(90_000)).is_none());
+}
+
+#[test]
 fn a_wrong_time_decodes_at_most_ten_seconds_past_the_picture() {
     // To 10 s past the picture, and the 1 s that every window has.
     for (start, decoded) in [(11_400, true), (11_401, false)] {

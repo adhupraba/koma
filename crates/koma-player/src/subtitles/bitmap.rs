@@ -1,8 +1,9 @@
 //! Bitmap subtitles: the pictures a decoder gives, and when each of them shows.
 //!
 //! The packets of the selected track are decoded as far as shortly after the last upcoming picture, each once, from
-//! [`LOOK_BACK`] before the picture to draw. A decoder builds on the packets before, so going back, a new epoch and a
-//! packet that turns up among those already decoded start all over. All times here are cue times.
+//! [`LOOK_BACK`] before the picture to draw. A decoder builds on the packets before, so going back, a jump of more than
+//! [`LOOK_BACK`] forward, a new epoch and a packet that turns up among those already decoded start all over. All times
+//! here are cue times.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -209,10 +210,14 @@ impl Bitmaps {
     /// What [`Sources::flush`] gives; the next call tries it again.
     pub(crate) fn supply(&mut self, mut supply: Supply<'_>) -> Result<bool, FfmpegError> {
         let stale = self.arrived(&supply);
-        let kept = self
-            .pass
-            .take()
-            .filter(|pass| !stale && pass.epoch == supply.epoch && pass.at <= supply.at);
+        // A picture can stay on the screen of a hidden window for long, and then the time jumps. What lies between is not
+        // decoded past the look-back: the decoders start afresh, as for a seek.
+        let kept = self.pass.take().filter(|pass| {
+            !stale
+                && pass.epoch == supply.epoch
+                && pass.at <= supply.at
+                && pass.at >= floor(supply.at)
+        });
         let start = || {
             self.timeline.clear();
             supply.sources.flush(supply.track).map(|()| Pass {
