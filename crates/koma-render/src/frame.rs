@@ -116,6 +116,10 @@ pub enum RenderError {
     /// The glass target texture does not suit the draw (step 5 design, section 7.7).
     #[error("glass target does not suit the draw")]
     GlassTarget,
+    /// A subtitle image's byte length or content box does not fit its size, or a side exceeds the device's texture
+    /// limit.
+    #[error("subtitle image does not fit its size")]
+    SubtitleImage,
 }
 
 fn check_plane_bounds(
@@ -403,6 +407,10 @@ mod tests {
         assert_eq!(
             RenderError::GlassTarget.to_string(),
             "glass target does not suit the draw"
+        );
+        assert_eq!(
+            RenderError::SubtitleImage.to_string(),
+            "subtitle image does not fit its size"
         );
     }
 

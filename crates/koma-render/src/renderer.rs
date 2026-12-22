@@ -17,6 +17,7 @@ use crate::interop::{self, GpuImportCache};
 use crate::peak::{FrameStats, HISTOGRAM_BINS};
 use crate::staging::{Slot, return_slot};
 use crate::stats::Stats;
+use crate::subtitles::{SubtitleImage, SubtitleLayer};
 use crate::textures::{
     ActiveFrame, ConvertTargets, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses,
     SemiPlanarKey, SemiPlanarTextures, SourceKey, SourceViews, TargetKey, TargetTextures,
@@ -139,8 +140,8 @@ impl Tone {
 }
 
 /// Number of timestamp query slots written by [`Renderer::draw_timed`]: begin and end for convert, scale, output, the
-/// ambient sum and the glass passes. A pass that does not run still writes its pair.
-pub const TIMESTAMP_COUNT: u32 = 10;
+/// ambient sum, the glass and the subtitle passes. A pass that does not run still writes its pair.
+pub const TIMESTAMP_COUNT: u32 = 12;
 
 /// What a convert pass gathers besides the converted picture.
 #[derive(Clone, Copy)]
@@ -181,6 +182,7 @@ pub struct Renderer {
     ambient_sum_pipeline: wgpu::ComputePipeline,
     ambient_sum_layout: wgpu::BindGroupLayout,
     glass: GlassPasses,
+    pub(crate) subtitles: SubtitleLayer,
     /// The 48 × 24 `Rgba16Float` ambient copy, made once with the renderer.
     #[cfg(test)]
     ambient: wgpu::Texture,
@@ -291,6 +293,7 @@ impl Renderer {
             ambient_sum_pipeline,
             ambient_sum_layout,
             glass: GlassPasses::new(device),
+            subtitles: SubtitleLayer::new(device),
             #[cfg(test)]
             ambient,
             ambient_view,
@@ -512,6 +515,23 @@ impl Renderer {
             },
             tone,
         ));
+    }
+
+    /// Takes the subtitles to show over the picture until the next call; `None`, or an image without content, shows
+    /// none. Only the box that differs from the last uploaded image is uploaded, so call this when the subtitles
+    /// change rather than on every draw.
+    ///
+    /// # Errors
+    /// Returns [`RenderError::SubtitleImage`] when the image has a zero side or one above the device's
+    /// `max_texture_dimension_2d`, a byte length other than `width * height * 4`, or a content box that is empty or
+    /// leaves it; the subtitles are then unchanged.
+    pub fn set_subtitles(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: Option<&SubtitleImage<'_>>,
+    ) -> Result<(), RenderError> {
+        self.subtitles.set(device, queue, image)
     }
 
     /// Records the rendering passes for the last uploaded frame into `encoder`, targeting `target`.
@@ -762,6 +782,11 @@ impl Renderer {
             &*target_tex,
             glow,
             timestamps,
+        );
+        skipped_pass(
+            encoder,
+            "koma subtitles (skipped)",
+            compute_timestamps(timestamps, 10),
         );
 
         let Encoding::Srgb8 = output.encoding;
@@ -2282,6 +2307,7 @@ mod tests {
             ("output", [stamps[4], stamps[5]]),
             ("ambient sum", [stamps[6], stamps[7]]),
             ("glass", [stamps[8], stamps[9]]),
+            ("subtitles", [stamps[10], stamps[11]]),
         ] {
             // A query that no pass wrote resolves to 0 and one never resolved keeps the sentinel.
             assert!(
