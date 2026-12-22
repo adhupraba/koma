@@ -138,13 +138,18 @@ fn add_sidecars(tracks: &mut Vec<Track>, sidecars: &[Sidecar]) {
     }
 }
 
-/// The BCP 47 tag of a language as a container or a file name gives it, or `None` when it names none. The part before the
-/// first `-` can be a code or an English name. A tag that is not known is kept, in lower case.
+/// The BCP 47 tag of a language as a container or a file name gives it, or `None` when it names none. The whole string,
+/// or else its part before the first `-`, can be a code or an English name. A tag that is not known is kept, in lower
+/// case.
 fn bcp_47(found: &str) -> Option<String> {
-    if found.is_empty() || found.eq_ignore_ascii_case("und") {
-        return None;
+    let found = found.trim_end_matches('-');
+    if let Some(code) = language_from_token(found) {
+        return Some(code.to_owned());
     }
     let (primary, rest) = found.split_at(found.find('-').unwrap_or(found.len()));
+    if primary.is_empty() || primary.eq_ignore_ascii_case("und") {
+        return None;
+    }
     Some(match language_from_token(primary) {
         Some(code) => format!("{code}{rest}"),
         None => found.to_lowercase(),
@@ -453,6 +458,12 @@ mod tests {
             ("pt-BR", Some("pt-BR")),
             ("und", None),
             ("UND", None),
+            ("und-US", None),
+            ("Und-Latn-US", None),
+            ("Luba-Katanga", Some("lu")),
+            ("ger-", Some("de")),
+            ("xyz-", Some("xyz")),
+            ("-", None),
             ("", None),
             ("FIL", Some("fil")),
             ("FIL-PH", Some("fil-ph")),
