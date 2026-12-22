@@ -1,5 +1,7 @@
 //! Subtitles: what the demux thread hands on to the thread that draws them.
 
+mod layout;
+mod queue;
 mod store;
 
 use std::sync::Arc;

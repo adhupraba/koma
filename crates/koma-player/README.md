@@ -57,6 +57,10 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   64 MiB of copied font attachments, taken in file order up to the first that does not fit. A packet read again after a seek is stored once: the same track,
   segment, time in its file, duration and bytes. Where a jump of the times now gives it another start, the new one replaces the old. Each `Go` sets the
   playhead before its packets arrive, so that a far seek does not lose them to a full store.
+- `subtitles::queue::CanvasQueue` carries at most two subtitle changes, each with its epoch and first picture time, to the thread that shows the
+  pictures, and canvases back to be drawn in again. That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
+  `set_follower` wakes the drawing thread when one comes or is taken. `subtitles::layout` gives the canvas size (the output, else the display size
+  within `MAX_CANVAS_SIDE`) and the rectangle of the picture in it.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.
