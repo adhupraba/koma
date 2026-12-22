@@ -5,12 +5,14 @@
 pub mod cli;
 pub mod docs;
 pub mod exclusions;
+pub mod features;
 pub mod ffmpeg;
 pub mod gates;
 pub mod identity;
 pub mod package;
 pub mod real_system;
 pub mod release;
+pub mod runner;
 pub mod sign;
 pub mod system;
 pub mod tokens;
@@ -54,6 +56,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         }
         cli::Command::CheckDocs => docs::check(sys, out),
         cli::Command::CheckIdentity => identity::check(sys, out),
+        cli::Command::CheckFeatures => features::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => {
             tools::HostOs::current().and_then(|os| gates::mutants_full(os, sys, out))
@@ -72,6 +75,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             release::check(&tag, env!("CARGO_PKG_VERSION"), sys, out)
         }
         cli::Command::SignWindows { path } => sign::windows(&path, sys, out),
+        cli::Command::TestRunner { program, args } => runner::run(sys, &program, &args, out),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -151,6 +155,19 @@ mod tests {
     }
 
     #[test]
+    fn run_dispatches_the_test_runner() {
+        let mut sys = FakeSystem::default().with_run("t --quiet", false, 0);
+        let mut out = Vec::new();
+        let code = run(&args(&["test-runner", "t", "--quiet"]), &mut sys, &mut out);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(String::from_utf8(out).unwrap().contains("exit status: 101"));
+        assert_eq!(
+            sys.commands,
+            ["[env] RUSTC_BOOTSTRAP=1", "[here] t --quiet"]
+        );
+    }
+
+    #[test]
     fn run_dispatches_sign_windows() {
         let mut out = Vec::new();
         let code = run(
@@ -199,6 +216,22 @@ mod tests {
         let code = run(&args(&["ci"]), &mut sys, &mut out);
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(sys.commands.last().unwrap(), "cargo fmt --all --check");
+    }
+
+    #[test]
+    fn run_dispatches_check_features() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["check-features"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read Cargo.lock")
+        );
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! The boundary between the checks and the machine.
 
 use anyhow::{Context, bail};
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
+use std::process::Child;
 use std::time::Duration;
 
 /// How a command whose output went to the terminal ended.
@@ -11,6 +12,87 @@ pub struct RunOutcome {
     pub success: bool,
     /// How long it ran.
     pub elapsed: Duration,
+}
+
+/// How a child process that was waited for ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exit {
+    /// Whether it exited successfully.
+    pub success: bool,
+    /// The exit status in words, such as `exit status: 101` or `signal: 11 (SIGSEGV)`.
+    pub status: String,
+}
+
+/// How a child under [`supervise`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// Whether it counts as successful.
+    pub success: bool,
+    /// The exit status of a child that ended by itself; `None` when it was killed at a line of its output.
+    pub status: Option<String>,
+}
+
+/// A started process whose standard output is piped to this one.
+pub trait ChildProcess {
+    /// Passes its standard output on with [`relay`] and says whether `stop` ended that.
+    fn relay(&mut self, to: &mut dyn Write, stop: fn(&[u8]) -> bool) -> bool;
+
+    /// Ends the process.
+    ///
+    /// # Errors
+    /// Fails when it cannot be ended.
+    fn kill(&mut self) -> io::Result<()>;
+
+    /// Waits for the process to end.
+    ///
+    /// # Errors
+    /// Fails when it cannot be waited for.
+    fn wait(&mut self) -> io::Result<Exit>;
+}
+
+impl ChildProcess for Child {
+    fn relay(&mut self, to: &mut dyn Write, stop: fn(&[u8]) -> bool) -> bool {
+        self.stdout
+            .take()
+            .is_some_and(|from| relay(&mut BufReader::new(from), to, stop))
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        Child::kill(self)
+    }
+
+    fn wait(&mut self) -> io::Result<Exit> {
+        Child::wait(self).map(|status| Exit {
+            success: status.success(),
+            status: status.to_string(),
+        })
+    }
+}
+
+/// Passes the output of `child` on until it ends. A child for whose output line `stop` is true is killed at that
+/// line and counts as unsuccessful, whatever its exit status would have been.
+///
+/// # Errors
+/// Fails when the child cannot be waited for.
+pub fn supervise(
+    child: &mut dyn ChildProcess,
+    to: &mut dyn Write,
+    stop: fn(&[u8]) -> bool,
+) -> io::Result<Ended> {
+    if child.relay(to, stop) {
+        // It may already have ended; `wait` reports what matters.
+        let _ = child.kill();
+        child.wait()?;
+        return Ok(Ended {
+            success: false,
+            status: None,
+        });
+    }
+    let exit = child.wait()?;
+    Ok(Ended {
+        success: exit.success,
+        status: Some(exit.status),
+    })
 }
 
 /// The result of a command whose output was captured.
@@ -33,6 +115,24 @@ pub trait System {
     /// # Errors
     /// Fails when the program cannot be started.
     fn run(&mut self, program: &str, args: &[String]) -> io::Result<RunOutcome>;
+
+    /// Runs `program` with `args` in this process's current folder instead of the workspace root, under
+    /// [`supervise`] with its standard output on this process's.
+    ///
+    /// # Errors
+    /// Fails when the program cannot be started or waited for.
+    fn run_here(
+        &mut self,
+        program: &str,
+        args: &[String],
+        stop: fn(&[u8]) -> bool,
+    ) -> io::Result<Ended>;
+
+    /// The path of the running program.
+    ///
+    /// # Errors
+    /// Fails when the operating system cannot tell.
+    fn current_exe(&self) -> io::Result<String>;
 
     /// Runs `program` with `args` and captures its output.
     ///
@@ -96,6 +196,23 @@ pub trait System {
 
     /// How many jobs a build should run in parallel (at least 1).
     fn parallelism(&self) -> usize;
+}
+
+/// Copies lines from `from` to `to` until the input ends or cannot be read, or `stop` is true for a line, which is
+/// still copied; says whether `stop` ended it. Write errors are ignored.
+pub fn relay(from: &mut dyn BufRead, to: &mut dyn Write, stop: fn(&[u8]) -> bool) -> bool {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match from.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return false,
+            Ok(_) => {}
+        }
+        let _ = to.write_all(&line).and_then(|()| to.flush());
+        if stop(&line) {
+            return true;
+        }
+    }
 }
 
 /// Removes `.` and `..` components from a path without touching the file system; keeps the path's separator
@@ -195,7 +312,9 @@ pub fn list_files(sys: &mut dyn System) -> anyhow::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_system::FakeSystem;
+    use crate::fake_system::{FakeChild, FakeSystem, exit};
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
 
     #[test]
     fn remove_dir_if_present_treats_a_missing_folder_as_removed() {
@@ -221,6 +340,140 @@ mod tests {
         let mut sys = FakeSystem::default().with_unwritable("target/x");
         let error = remove_dir_if_present(&mut sys, "target/x").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn relay_passes_every_line_through_until_the_end() {
+        let mut out = Vec::new();
+        let mut from: &[u8] = b"a\n\xff\nlast";
+        assert!(!relay(&mut from, &mut out, |_| false));
+        assert_eq!(out, b"a\n\xff\nlast");
+    }
+
+    #[test]
+    fn relay_stops_after_the_first_line_the_predicate_accepts() {
+        let mut out = Vec::new();
+        let mut from: &[u8] = b"a\nstop\nafter\n";
+        assert!(relay(&mut from, &mut out, |line| line == b"stop\n"));
+        assert_eq!(out, b"a\nstop\n");
+    }
+
+    #[test]
+    fn relay_ends_when_reading_fails() {
+        struct Broken;
+        impl io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+        }
+        let mut from = io::BufReader::new(Broken);
+        assert!(!relay(&mut from, &mut Vec::new(), |_| true));
+    }
+
+    fn failed_summary(line: &[u8]) -> bool {
+        line.starts_with(b"test result: FAILED.")
+    }
+
+    #[test]
+    fn a_child_stopped_at_a_line_is_killed_and_fails() {
+        // It would have exited successfully: the line decides, not the exit status.
+        let mut child = FakeChild::new(
+            b"test result: FAILED.\n",
+            Some(exit(true, "exit status: 0")),
+        );
+        let mut out = Vec::new();
+        let ended = supervise(&mut child, &mut out, failed_summary).unwrap();
+        assert_eq!(
+            ended,
+            Ended {
+                success: false,
+                status: None
+            }
+        );
+        assert!(child.killed);
+        assert_eq!(out, b"test result: FAILED.\n");
+    }
+
+    #[test]
+    fn a_child_left_to_end_keeps_its_own_status() {
+        for success in [true, false] {
+            let mut child = FakeChild::new(b"ok\n", Some(exit(success, "exit status: 7")));
+            let ended = supervise(&mut child, &mut Vec::new(), failed_summary).unwrap();
+            assert_eq!(
+                ended,
+                Ended {
+                    success,
+                    status: Some("exit status: 7".to_owned())
+                }
+            );
+            assert!(!child.killed);
+        }
+    }
+
+    #[test]
+    fn a_child_that_cannot_be_waited_for_is_an_error() {
+        for output in [&b"ok\n"[..], b"test result: FAILED.\n"] {
+            let mut child = FakeChild::new(output, None);
+            assert!(supervise(&mut child, &mut Vec::new(), failed_summary).is_err());
+        }
+    }
+
+    /// A shell that prints the summary of a failed libtest run and then does not end for ten seconds.
+    #[cfg(not(windows))]
+    fn hangs_after_the_summary() -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo 'test result: FAILED.'; exec sleep 10"]);
+        command
+    }
+
+    #[cfg(windows)]
+    fn hangs_after_the_summary() -> Command {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "echo test result: FAILED.& ping -n 11 127.0.0.1 >nul"]);
+        command
+    }
+
+    #[cfg(not(windows))]
+    fn exits_with_three() -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", "exit 3"]);
+        command
+    }
+
+    #[cfg(windows)]
+    fn exits_with_three() -> Command {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "exit 3"]);
+        command
+    }
+
+    #[test]
+    fn a_real_process_that_hangs_after_the_summary_is_killed() {
+        let started = Instant::now();
+        let mut child = hangs_after_the_summary()
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = Vec::new();
+        let ended = supervise(&mut child, &mut out, failed_summary).unwrap();
+        assert_eq!(
+            ended,
+            Ended {
+                success: false,
+                status: None
+            }
+        );
+        assert!(failed_summary(&out));
+        assert!(started.elapsed() < Duration::from_secs(8), "not killed");
+    }
+
+    #[test]
+    fn a_real_process_that_fails_reports_its_status() {
+        let mut child = exits_with_three().stdout(Stdio::piped()).spawn().unwrap();
+        let ended = supervise(&mut child, &mut Vec::new(), failed_summary).unwrap();
+        assert!(!ended.success);
+        let status = ended.status.unwrap();
+        assert!(status.ends_with(": 3"), "{status}");
     }
 
     #[test]

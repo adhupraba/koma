@@ -46,3 +46,7 @@ i-slint-common = { version = "~1.19.1", features = ["fontconfig-dlopen"] }
 
 [build-dependencies]
 slint-build = "~1.19.1"
+
+[dev-dependencies]
+# A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }

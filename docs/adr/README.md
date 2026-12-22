@@ -52,7 +52,7 @@ Claude with the owner's delegation.
 | [0039](0039-ncsa-for-the-fuzz-crate.md) | NCSA for the fuzz crate (`libfuzzer-sys`, never shipped) | Accepted (2026-12-11) |
 | [0040](0040-pcm-audio-pipeline.md) | PCM audio pipeline: own tempo stage, `rubato` and `rtrb` | Accepted (2026-12-12) |
 | [0041](0041-mutation-gate-shards.md) | Mutation gate split in two shards in CI; refines 0008 and 0030 | Accepted (owner, 2026-12-13); superseded in part by 0050 (2026-12-17) |
-| [0042](0042-mutation-tests-with-nextest.md) | Mutants' tests run with cargo-nextest, stopping at the first failure; refines 0008 | Accepted (owner, 2026-12-13); superseded in part by [0053](0053-cargo-test-for-fast-mutation-suites.md) (2026-12-21) |
+| [0042](0042-mutation-tests-with-nextest.md) | Mutants' tests run with cargo-nextest, stopping at the first failure; refines 0008 | Accepted (owner, 2026-12-13); superseded in part by [0053](0053-cargo-test-for-fast-mutation-suites.md) (2026-12-21); superseded in part by [0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) (2026-12-23) |
 | [0043](0043-mutation-gate-checks-unviable-builds.md) | The mutation gate fails when a mutant did not build for another reason than rustc; refines 0008 | Accepted (owner, 2026-12-13) |
 | [0044](0044-flatpak-check-on-every-pull-request.md) | The Flatpak check runs on every pull request and is required; supersedes part of 0034 | Accepted (owner, 2026-12-13) |
 | [0045](0045-gpu-code-tested-against-a-reference.md) | GPU code is tested against an `f64` reference and counts toward coverage; refines 0008 | Accepted (2026-12-13) |
@@ -63,4 +63,6 @@ Claude with the owner's delegation.
 | [0050](0050-mutation-budget-900-s-and-in-place-ci.md) | Mutation gate budget of 900 s and in-place CI mutation runs; supersedes 0041 in part | Accepted (owner, 2026-12-17) |
 | [0051](0051-slint-backdrop-blur-in-encoded-srgb.md) | Slint backdrop blur in encoded sRGB on UNORM window surfaces | Accepted (2026-12-20, owner delegation 2026-12-20) |
 | [0052](0052-subtitles-rendered-through-libass.md) | Subtitles rendered through libass | Accepted (2026-12-20, owner approval 2026-12-20) |
-| [0053](0053-cargo-test-for-fast-mutation-suites.md) | cargo test for fast crates in the mutation gate; supersedes 0042 in part | Accepted (2026-12-21, owner request 2026-12-21) |
+| [0053](0053-cargo-test-for-fast-mutation-suites.md) | cargo test for fast crates in the mutation gate; supersedes 0042 in part | Accepted (2026-12-21, owner request 2026-12-21); superseded in part by [0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) (2026-12-23) |
+| [0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) | cargo test with fail-fast for every mutant; supersedes 0042 and 0053 in part | Accepted (2026-12-23, owner approval of the merge) |
+| [0055](0055-shared-test-build.md) | Test builds share dependency features (`koma-features`) and use lighter profiles | Accepted (2026-12-23, owner approval of the merge) |

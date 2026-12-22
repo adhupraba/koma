@@ -36,6 +36,9 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 - **CPU-only benchmarks** (parser, scheduler, database queries) run in a scheduled CI job against the stored
   baseline; a regression of more than 15 % **[Call]** fails that job, not the commit gate, because shared runners
   are noisy. GitHub-hosted runners have no GPU, so GPU budgets are measured only on the hardware matrix.
+- **Examples:** `cargo run --release --example …` activates dev-dependencies, so an example is built with the unified
+  third-party features of `koma-features` ([ADR-0055](../adr/0055-shared-test-build.md)); the program and its packages
+  are not.
 
 ## Results
 ### Engine without a window, software decoding (2026-12-13)

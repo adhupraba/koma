@@ -15,6 +15,9 @@ Adapters ──► koma-core (traits) ; helpers as listed:
   koma-library ──► (DB, metadata, sources only through koma-core traits)
 koma-core ──► nothing in Koma (no IO)
 ```
+One exception: every crate, `koma-core` included, has `koma-features` as a **dev-dependency**. It holds no code and only
+unifies third-party features between test builds ([ADR-0055](../adr/0055-shared-test-build.md)).
+
 | Crate | Responsibility | unsafe |
 |---|---|---|
 | koma-app | composition root, startup, shared GPU setup via `koma_render::open_device`, single instance, command line (today a skeleton that carries the application identity used by packaging) | no ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)) |
@@ -32,6 +35,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-audio | output, DSP, passthrough; since step 4a: channel layouts, mixing, resampling, speed at unchanged pitch, limiter, audio clock, sound device on Linux ([README](../../crates/koma-audio/README.md)) | **yes** (passthrough module) |
 | koma-subs | subtitle text decoding, SRT/WebVTT/TTML/MicroDVD parsers, sidecar matching and ASS writing (step 6a); libass 0.17.5 bridge behind private FFI owners and one sendable `Session`, bundled static Instrument Sans, `YCbCrMatrix` adjustment and reusable `SubtitleCanvas` (step 6b), bitmap subtitle composition and the header for decoded text (step 6c) ([README](../../crates/koma-subs/README.md)) | **yes** (`ffi` module) |
 | koma-platform | OS integrations: credentials, media keys, window chrome, reduced-motion preference (video-layer surfaces if phase 2 adopts them) | **yes** |
+| koma-features | no code: the dev-dependency that gives per-crate test builds the workspace's dependency features ([README](../../crates/koma-features/README.md)) | no |
 | xtask | dev automation and gates | no |
 Planned: `koma-servers` (phase 2), `koma-cast` (phase 4), `koma-sync` (later).
 

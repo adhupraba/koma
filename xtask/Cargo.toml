@@ -11,8 +11,18 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# No tests in the program itself (they are in the library), so tests do not link a harness for it.
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 anyhow = "1.0.105"
 regex = "1.13.2"
 sha2 = "0.11.3"
 toml = "1.2.3"
+
+[dev-dependencies]
+# A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
+koma-features = { path = "../crates/koma-features" }

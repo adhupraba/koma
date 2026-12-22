@@ -27,10 +27,13 @@ jobs:
         include:
           - { os: ubuntu-latest, label: linux, job: gate }
           - { os: windows-latest, label: windows, job: gate }
-          - { os: macos-latest, label: macos, job: gate }
+          # macOS is temporarily disabled 2026-12-23 by owner request. To restore, uncomment both macOS entries here and the one in
+          # package.yml, and add gate, mutants and package / macos back to the required checks of the
+          # "main protection" ruleset.
+          # - { os: macos-latest, label: macos, job: gate }
           - { os: ubuntu-latest, label: linux, job: mutants }
           - { os: windows-latest, label: windows, job: mutants }
-          - { os: macos-latest, label: macos, job: mutants }
+          # - { os: macos-latest, label: macos, job: mutants }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -44,10 +47,11 @@ jobs:
           # ffmpeg-sys-next's generated bindings depend on the FFmpeg headers, not on Cargo.lock.
           key: ${{ hashFiles('xtask/ffmpeg.toml') }}
           # Both jobs of an OS share the key; the gate's target folder holds more (clippy, coverage, doc tests).
-          save-if: ${{ matrix.job == 'gate' }}
+          # Only main saves: pull request copies fill the repository's cache quota and evict main's.
+          save-if: ${{ matrix.job == 'gate' && github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2 (checked 2026-12-19)
         with:
-          tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-nextest@0.9.136,cargo-deny@0.19.4
+          tool: cargo-llvm-cov@0.8.7,cargo-mutants@27.1.0,cargo-deny@0.19.4
       # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; libass configure uses fontconfig, freetype, harfbuzz and fribidi (step 6b); Linux FFmpeg links VA-API/libdrm (step 5b).
       - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype, harfbuzz, fribidi, VA-API, libdrm)
         if: runner.os == 'Linux'
@@ -111,6 +115,17 @@ jobs:
           else
             cargo xtask mutants --base "$BASE" --shard 1/2 --in-place
           fi
+      # cargo-mutants passes --verbose to cargo, so these logs show why the baseline rebuilt a crate (V-86).
+      - name: Upload the mutation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-22)
+        with:
+          name: mutants-logs-${{ matrix.label }}-${{ matrix.job }}
+          path: |
+            mutants.out/log/baseline.log
+            mutants.out/debug.log
+          if-no-files-found: ignore
+          overwrite: true
       - name: Verify --in-place left tracked files unchanged
         if: success()
         shell: bash

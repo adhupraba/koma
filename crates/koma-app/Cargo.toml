@@ -16,6 +16,8 @@ workspace = true
 [[bin]]
 name = "koma"
 path = "src/main.rs"
+# No tests in the program itself (they are in the library), so tests do not link a harness for it.
+test = false
 
 [dependencies]
 anyhow = "1.0.105"
@@ -59,3 +61,7 @@ FileDescription = "Koma"
 LegalCopyright = "Copyright © 2026 Koma contributors"
 OriginalFilename = "koma.exe"
 InternalName = "koma"
+
+[dev-dependencies]
+# A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }

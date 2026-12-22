@@ -25,6 +25,8 @@ pub enum Command {
     CheckDocs,
     /// Checks that every copy of the app identity agrees.
     CheckIdentity,
+    /// Checks that no entry of `koma-features` was left behind by a dependency change.
+    CheckFeatures,
     /// Validates `docs/testing/coverage-exclusions.md`.
     CheckExclusions,
     /// Lints `.slint` files for literals that must be theme tokens.
@@ -42,6 +44,13 @@ pub enum Command {
     FfmpegBuild,
     /// Prints the environment that makes the built FFmpeg usable.
     FfmpegEnv,
+    /// Runs one test binary for the mutation gate; cargo calls it as the target runner.
+    TestRunner {
+        /// The test binary.
+        program: String,
+        /// The arguments cargo passes to it.
+        args: Vec<String>,
+    },
     /// Signs one Windows file when a certificate is configured.
     SignWindows {
         /// The file to sign.
@@ -59,6 +68,7 @@ commands:
                      the source tree, so use it only in a throwaway CI checkout
   check-docs         check links, anchors, crate READMEs and the ADR index
   check-identity     check that the Flatpak files, authors and Windows metadata match the identity
+  check-features     check that every koma-features entry is a dependency another crate has
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
   ffmpeg build       build FFmpeg from the pinned sources into .ffmpeg/install
@@ -68,7 +78,8 @@ commands:
   mutants-full       mutation-test the whole workspace
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
-  sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set";
+  sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set
+  test-runner <program> [args]  run a test binary (cargo's target runner in the mutation gate)";
 
 /// Parses the arguments that follow the program name.
 ///
@@ -95,6 +106,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         }
         ["check-docs"] => Ok(Command::CheckDocs),
         ["check-identity"] => Ok(Command::CheckIdentity),
+        ["check-features"] => Ok(Command::CheckFeatures),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["ffmpeg", "build"] => Ok(Command::FfmpegBuild),
@@ -103,6 +115,10 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["package"] => Ok(Command::Package),
         ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
             tag: (*tag).to_owned(),
+        }),
+        [crate::runner::COMMAND, program, args @ ..] => Ok(Command::TestRunner {
+            program: (*program).to_owned(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         }),
         ["sign-windows", path] => Ok(Command::SignWindows {
             path: (*path).to_owned(),
@@ -227,6 +243,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_test_runner_with_its_arguments() {
+        assert_eq!(
+            parse(&args(&[
+                "test-runner",
+                "t",
+                "-Zunstable-options",
+                "--fail-fast"
+            ])),
+            Ok(Command::TestRunner {
+                program: "t".to_owned(),
+                args: args(&["-Zunstable-options", "--fail-fast"]),
+            })
+        );
+        assert!(parse(&args(&["test-runner"])).is_err());
+    }
+
+    #[test]
     fn parses_mutants() {
         assert_eq!(
             parse(&args(&["mutants"])),
@@ -334,6 +367,14 @@ mod tests {
         assert_eq!(parse(&args(&["ffmpeg", "env"])), Ok(Command::FfmpegEnv));
         assert!(parse(&args(&["ffmpeg"])).is_err());
         assert!(parse(&args(&["ffmpeg", "build", "x"])).is_err());
+    }
+
+    #[test]
+    fn parses_check_features() {
+        assert_eq!(
+            parse(&args(&["check-features"])),
+            Ok(Command::CheckFeatures)
+        );
     }
 
     #[test]

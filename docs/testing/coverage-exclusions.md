@@ -19,6 +19,7 @@ matches no file. Globs are relative to the workspace root: `*` matches within on
 | `crates/koma-render/src/interop/linux_shim.rs` | GPU setup and Linux Vulkan/wgpu-hal interop driver calls (`open_with_callback`, `VK_EXT_physical_device_drm`, `VkImage`/DMA-BUF import and barriers); every policy decision lives in `device_select.rs`. | 2026-12-16 |
 | `xtask/src/real_system.rs` | Process and file calls whose only logic is parameter passing; every decision lives in `system.rs` and the checks. | 2026-12-03 |
 | `crates/koma-audio/src/cpal_output.rs` | Sound device calls that need real hardware: passes values between `cpal` and `device.rs`, which holds the decisions. What stays here is the attempt to reach the sound server before ALSA, and `cfg` attributes that select Linux or the other hosts. | 2026-12-12 |
+| `crates/koma-features/build.rs` | An empty `main`: the file only makes Cargo compile the `[build-dependencies]` of a crate without code (ADR-0055). | 2026-12-23 |
 | `crates/koma-viewer/build.rs` | Build-time wiring: compiles `ui/viewer.slint` through `slint-build` and creates `OUT_DIR` font symlinks on Linux hosts lacking `-dev` symlinks; runs outside the test binaries. | 2026-12-14 |
 | `crates/koma-viewer/src/ui.rs` | Generated Slint bindings (`slint::include_modules!()`) for `ui/viewer.slint` (ADR-0046). | 2026-12-14 |
 | `crates/koma-viewer/src/main.rs` | Entry-point wiring: reads CLI arguments, opens the film, builds the shared GPU/hardware-decode context and hands off to `gpu` and `window` (ADR-0046). | 2026-12-14 |

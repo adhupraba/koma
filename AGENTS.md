@@ -28,7 +28,7 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    [ADR-0011](docs/adr/0011-trunk-based-development.md)): every change is developed on a branch from `main`
    and reaches `main` only through a squash-merged pull request. Batch related plan tasks into PRs sized for
    the per-shard macOS mutation budget ([ADR-0050](docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md),
-   [ADR-0042](docs/adr/0042-mutation-tests-with-nextest.md)). Ten CI checks (`gate`, `mutants`, `package` on
+   [ADR-0054](docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)). Ten CI checks (`gate`, `mutants`, `package` on
    Linux, Windows and macOS, plus `flatpak`, [ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md))
    and a recorded independent review ([ADR-0036](docs/adr/0036-review-requirement-with-one-maintainer.md)) are
    required before merge.
