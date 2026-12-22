@@ -41,7 +41,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   (`SemiPlanarFrame::check`), and zero-copy hardware picture (`GpuFrame::from_surface` wraps an optional surface with its
   metadata), with `RenderError` variants
   `UnsupportedFormat`, `PlaneMismatch { plane }`, `EmptyTarget`, `StagingFull`, `NoAdapter`, `DeviceOpen`,
-  `HardwareImport`, and `GlassTarget`.
+  `HardwareImport`, `GlassTarget`, and `SubtitleImage`.
 - `interop::{HwDecodeCap, SharedGpu, open_device}` (re-exported at the crate root alongside `pub use wgpu;`) — opens
   Koma's shared OS-native `wgpu` instance, adapter, device and queue (honouring `WGPU_ADAPTER_NAME` and `DRI_PRIME`,
   falling back to `DeviceType::Cpu` software adapters such as `lavapipe` or `WARP` when no hardware GPU exists) and
@@ -93,15 +93,21 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     dropped; the caller draws once more when it is set, so a paused picture shows the tracked curve. A counting draw that
     finds every slot busy (a reset while the GPU is behind) still leaves it `true`: a slot is awaited exactly while it is
     not free, and the next draw frees the slots whose readbacks landed and claims one for the counting the reset owes.
-  - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] = 10
+  - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] = 12
     pass timestamps (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass, begun
-    by the reduction and ended by the vertical blur; a pass that does not run, such as the ambient sum when the copy is
+    by the reduction and ended by the vertical blur, `10..12` subtitles, an empty compute pass while nothing draws them;
+    a pass that does not run, such as the ambient sum when the copy is
     not remade or the glass when none is asked for, still writes its pair with an empty compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
     to black).
   - `Renderer::draw_gpu(device, queue, frame, target, output) -> Result<wgpu::SubmissionIndex, RenderError>` and
     `Renderer::draw_gpu_timed(..., query_set)` import (cached by `(pool_id, handle)` with stale-pool eviction),
     synchronise (timeline semaphores + layout barriers for Vulkan Video; `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire/release
     barriers for VA-API DMA-BUF), convert, scale, dither and submit a zero-copy hardware `GpuFrame`.
+- `SubtitleImage` (re-exported at the crate root) and `Renderer::set_subtitles(device, queue, image)` — the subtitle canvas
+  (premultiplied sRGB RGBA8 with the box holding its non-zero pixels) is kept in a texture; an upload covers the box around
+  the old and new content, and `None` or an image without content shows none. A zero or oversized side, a wrong byte
+  length or a bad content box returns `RenderError::SubtitleImage`. Nothing draws the texture yet: the subtitle pipeline
+  arrives with the next pull request.
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
 
@@ -277,7 +283,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   Linux) and every mutant re-runs them, so each case uses the fewest pixels that still reach its code path (partial
   convert tiles, both ambient sum paths, bars on both axes, odd sizes); no code path depends on 4K sizes.
 - `DRI_PRIME=0 cargo run --release -p koma-render --example measure` (AMD) and `DRI_PRIME=1 ...` (NVIDIA) measure 4K upload and
-  per-pass GPU timings (all ten timestamps, plus convert + scale) for planar PQ and SDR frames, semi-planar NV12 SDR and
+  per-pass GPU timings (all twelve timestamps, plus convert + scale) for planar PQ and SDR frames, semi-planar NV12 SDR and
   P010 SDR/PQ frames with and without ambient glow, and a PQ frame with glow and glass. `... --example measure <case> [bicubic|bilinear]`,
   with `<case>` one of `pq-counting`, `pq`, `sdr`, `pq-glow-glass`, `sdr-glow`, `semi-sdr`, `semi-sdr-glow`, `semi-pq`,
   `semi-pq-glow`, `semi10-sdr` or `semi10-sdr-glow`, runs one case alone, so that every case starts from the same GPU clock

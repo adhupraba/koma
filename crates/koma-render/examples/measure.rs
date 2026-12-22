@@ -34,7 +34,7 @@ const TARGET_W: u32 = 2560;
 const TARGET_H: u32 = 1600;
 const WARMUP: usize = 30;
 const FRAMES: usize = 600;
-/// Timestamp pairs written per draw: convert, scale, output, ambient sum, glass.
+/// Timestamp pairs written per draw, one for each of six passes: convert, scale, output, ambient sum, glass, subtitles.
 const PASSES: usize = TIMESTAMP_COUNT as usize / 2;
 const PASS_NAMES: [&str; 6] = [
     "convert",

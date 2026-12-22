@@ -20,7 +20,7 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw] [--
   on from that level.
 - `--glass` shows the glass test panel at start-up (default hidden); `G` then toggles from that state.
 - `--measure <seconds>` records UI-thread wall time and per-pass GPU timestamps (when supported by the adapter) for the
-  given duration and logs p50/p99 summaries via `tracing` for the convert, scale, output, ambient sum and glass passes.
+  given duration and logs p50/p99 summaries via `tracing` for the convert, scale, output, ambient sum, glass and subtitle passes.
 - `--no-hw` disables hardware video decoding so staged software playback can be exercised and measured directly.
 
 ## Structure
