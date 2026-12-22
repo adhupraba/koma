@@ -46,9 +46,8 @@ pub struct Demuxer {
 // Nothing else holds those pointers (`stream_parameters`, `codec_private` and `attachments` lend read-only ones for
 // the length of a borrow), and FFmpeg ties none of them to the thread that made them, so they can move to another
 // thread together. The stream-limit flag is thread-local, but only `open` uses it, before the `Demuxer` exists.
-// `Demuxer` stays
-// `!Sync` (its raw pointers make it so, and nothing implements `Sync`): FFmpeg's contexts are not safe for
-// concurrent use, and `Io::take_error` relies on no other thread calling into the AVIO context.
+// `Demuxer` stays `!Sync` (its raw pointers make it so, and nothing implements `Sync`): FFmpeg's contexts are not safe
+// for concurrent use, and `Io::take_error` relies on no other thread calling into the AVIO context.
 unsafe impl Send for Demuxer {}
 
 impl Demuxer {
@@ -694,6 +693,13 @@ mod tests {
         let header = std::str::from_utf8(header).unwrap();
         assert!(header.starts_with("[Script Info]"), "{header}");
         assert!(header.contains("[Events]"), "{header}");
+    }
+
+    #[test]
+    fn a_stream_without_the_tag_and_a_missing_stream_have_no_tag() {
+        let demuxer = open(HEVC10_FEATURES_MKV).unwrap();
+        assert!(demuxer.stream_tag(0, c"filename").is_empty());
+        assert!(demuxer.stream_tag(99, c"filename").is_empty());
     }
 
     #[test]

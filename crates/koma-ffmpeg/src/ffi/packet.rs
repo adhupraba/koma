@@ -1,4 +1,5 @@
-//! A packet: one `AVPacket`, allocated once and refilled by `Demuxer::read_packet`.
+//! A packet: one `AVPacket`, allocated once and refilled by `Demuxer::read_packet`, or made from bytes by
+//! `Packet::from_data`.
 
 use std::ptr::{self, NonNull};
 use std::slice;
@@ -14,9 +15,9 @@ use crate::guard::non_null;
 use crate::live;
 use crate::time::{media_duration, media_time};
 
-/// One compressed packet of a stream, filled by [`Demuxer::read_packet`](crate::Demuxer::read_packet). A packet is
-/// allocated once and reused: each read releases what it held before, so reading allocates nothing in Koma's code.
-/// Its times are in the file's time.
+/// One compressed packet of a stream, filled by [`Demuxer::read_packet`](crate::Demuxer::read_packet) or made from
+/// bytes by [`Packet::from_data`]. A packet for reading is allocated once and reused: each read releases what it held
+/// before, so reading allocates nothing in Koma's code. A read packet's times are in the file's time.
 ///
 /// A `Packet` can move to another thread (the decode thread) and be read from several at once; changing it needs
 /// `&mut`.
@@ -74,7 +75,8 @@ impl Packet {
         })
     }
 
-    /// The index of the packet's stream in [`MediaInfo::streams`](crate::MediaInfo::streams).
+    /// The index of the packet's stream in [`MediaInfo::streams`](crate::MediaInfo::streams); 0 for a packet no
+    /// demuxer filled.
     #[must_use]
     pub fn stream_index(&self) -> usize {
         // FFmpeg never returns a negative index (`handle_new_packet` in `libavformat/demux.c` asserts it is below the
@@ -160,7 +162,7 @@ impl Packet {
         self.packet.as_ptr()
     }
 
-    /// The packet, for `av_read_frame`.
+    /// The packet, for the calls in which FFmpeg writes it (`av_read_frame`, `av_new_packet`, `av_packet_unref`).
     pub(crate) fn as_mut_ptr(&mut self) -> *mut sys::AVPacket {
         self.packet.as_ptr()
     }
@@ -172,7 +174,7 @@ impl Packet {
 
     /// The packet's fields.
     fn raw(&self) -> &sys::AVPacket {
-        // SAFETY: the packet is live while `self` is; FFmpeg writes it only inside `read_packet`, which takes
+        // SAFETY: the packet is live while `self` is; FFmpeg writes it only in calls given `as_mut_ptr`, which takes
         // `&mut self`.
         unsafe { self.packet.as_ref() }
     }

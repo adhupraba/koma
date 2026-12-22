@@ -1,5 +1,5 @@
-//! Opens arbitrary bytes as a media file, reads at most 10,000 packets and feeds each video and audio stream's
-//! decoder until it has given 8 frames, then drains the decoders. A crash here becomes a regression test in
+//! Opens arbitrary bytes as a media file, reads its attachments and codec headers, then reads at most 10,000 packets
+//! and feeds each video and audio stream's decoder until it has given 8 frames, then drains the decoders. A crash here becomes a regression test in
 //! `koma-ffmpeg` (docs/testing/strategy.md).
 #![no_main]
 
@@ -48,6 +48,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mut demuxer) = Demuxer::open(Box::new(source), interrupt) else {
         return;
     };
+    read_headers(&demuxer);
     let mut streams = decoders(&demuxer);
     let (Ok(mut packet), Ok(video), Ok(audio)) =
         (Packet::new(), VideoFrame::new(), AudioFrame::new())
@@ -79,6 +80,18 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 });
+
+/// Reads every attachment and every stream's codec header, touching their first and last bytes.
+fn read_headers(demuxer: &Demuxer) {
+    for attachment in demuxer.attachments() {
+        std::hint::black_box((attachment.name, attachment.mime));
+        std::hint::black_box((attachment.data.first(), attachment.data.last()));
+    }
+    for stream in &demuxer.info().streams {
+        let header = demuxer.codec_private(stream.index);
+        std::hint::black_box((header.first(), header.last()));
+    }
+}
 
 /// A single-threaded decoder for each video and audio stream FFmpeg can decode, by stream index.
 fn decoders(demuxer: &Demuxer) -> Vec<Option<Stream>> {
