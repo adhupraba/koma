@@ -65,8 +65,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `subtitles::worker::SubtitleWorker` draws the selected ASS or text track ahead of the pictures that wait, at the cue
   time (picture time minus the delay), and publishes a canvas only when it differs or has to be seen. It draws all of
   them again after a new epoch, track, delay, style, output size or video size, and after a line arrives that starts at
-  or before the last picture drawn. ASS packets go to `libass` as they are; decoded text gets a `ReadOrder` of its own,
-  and a line read again is fed once. A canvas or renderer that cannot be made is told once, and a new output size tries
+  or before the last picture drawn. ASS packets of the first part go to `libass` as they are, and those of later parts get
+  a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. A canvas or renderer that cannot be made is told once, and a new output size tries
   again; a track that cannot be decoded is told once, and bitmap tracks are not drawn yet. A decoded line without a
   duration shows for 5 s. The engine does not start the thread yet.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before

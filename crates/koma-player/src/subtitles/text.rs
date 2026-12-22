@@ -1,5 +1,5 @@
-//! Feeding the packets of the selected track to `libass`: ASS packets as they are, and the lines that `FFmpeg` decodes
-//! from text, numbered anew.
+//! Feeding the packets of the selected track to `libass`: ASS packets as they are, except that those of later parts
+//! get a new `ReadOrder` (`part_order`), and the lines that `FFmpeg` decodes from text, numbered anew.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

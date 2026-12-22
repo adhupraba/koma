@@ -283,7 +283,8 @@ Callers pass no sidecars until 6d; a listed sidecar track plays from task 11 on.
 
 - [x] **Step 1: Write the failing tests:** `sidecars_follow_the_embedded_tracks`, `a_sidecar_for_two_parts_is_refused`, `languages_become_bcp_47` (`fre` to `fr`, `ger-CH` to `de-CH`, `und` and `""` to `None`, `FIL` to `fil`). Update existing expectations (`eng` to `en`, `jpn` to `ja`).
 - [x] **Step 2:** fails. **Step 3:** implement; add `Sidecar` to `lib.rs`. **Step 4:** `cargo test -p koma-player` passes.
-- [x] **Step 5:** Commit `feat(player): add sidecar tracks and BCP 47 tags`. Open PR 6c-2.
+- [x] **Step 5:** Commit `feat(player): add sidecar tracks and BCP 47 tags`.
+- [ ] **Step 6:** Open PR 6c-2.
 
 ### Task 6: Packet store and demux routing
 
@@ -391,7 +392,8 @@ Rules:
 
 - [x] **Step 1: Write the failing tests:** `a_change_shows_from_its_time_on`, `late_changes_are_applied_in_order`, `an_older_epoch_shows_nothing`, `taking_never_waits` (lock held elsewhere: nothing changes and `true`), `replaced_canvases_return_and_wake_the_worker`, `passed_changes_collapse_to_the_last_one`, `a_change_for_the_shown_picture_stays_while_the_next_one_waits`, `upcoming_times_start_with_the_shown_picture`, `the_follower_is_woken_and_survives_a_restart`, `layout_places_margins_around_the_letterboxed_picture` (1920x1080 into 2560x1600: top and bottom 80), `layout_uses_the_display_size_of_anamorphic_video` (720x576 at 64:45: 1024x576), `layout_clamps_a_huge_display_size` (1000x10 at 100:1: 16384x2), `layout_of_an_empty_output_is_none`.
 - [x] **Step 2:** fails. **Step 3:** implement (mark for task 8; `set_follower` and `CanvasQueue::set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
-- [x] **Step 5:** Commit `feat(player): add the subtitle canvas queue`. Open PR 6c-4.
+- [x] **Step 5:** Commit `feat(player): add the subtitle canvas queue`.
+- [ ] **Step 6:** Open PR 6c-4.
 
 ### Task 8: The subtitle worker for ASS and decoded text
 
@@ -440,7 +442,8 @@ Behaviour:
   - `switching_tracks_draws_the_other_one_at_once`, `seeking_back_draws_the_same_canvas_again` (equal pixels), `selecting_while_paused_draws_the_cue_and_says_so`, `a_delay_change_redraws_while_paused` (delay +500 ms hides the cue at 400 ms), `unchanged_content_is_published_once`, `no_render_without_room`, `a_hidden_window_does_not_stall_the_worker` (push and `trim` without `take` across both cues; the next `take` shows the current one), `a_new_output_size_replaces_the_canvases`, `switching_off_frees_the_canvases`, `evicted_and_read_again_lines_are_fed_once`, `the_end_of_the_stream_clears_the_last_cue`.
   - `a_canvas_that_cannot_be_made_fails_the_track_once` (output 20000x20), `a_new_output_size_retries_after_a_canvas_failure`, `a_bitmap_track_is_not_supported_yet` (removed in task 12), `a_track_that_cannot_be_decoded_is_reported_once`, `renumbering_replaces_only_the_read_order`.
 - [x] **Step 2:** fails. **Step 3:** implement (the module carries the `dead_code` mark until task 11; remove each mark of tasks 6 and 7 whose code is now used, and keep the others, such as the one on `window`, until first use). **Step 4:** `cargo test -p koma-player` passes.
-- [x] **Step 5:** Commit `feat(player): render text subtitles ahead`. Open PR 6c-5.
+- [x] **Step 5:** Commit `feat(player): render text subtitles ahead`.
+- [ ] **Step 6:** Open PR 6c-5.
 
 ### Task 9: Sidecar files
 
