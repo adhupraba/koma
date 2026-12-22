@@ -672,21 +672,22 @@ mod tests {
     #[test]
     fn every_change_wakes_the_reader() {
         let store = SubtitleStore::new(STORE_LIMIT);
-        store.set_wake(wakes_me());
+        let wake = wakes_me();
+        store.set_wake(wake.clone());
         store.push(ONE, small(0));
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         store.set_fonts(Vec::new());
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         store.describe(ONE, 0, SubtitleSource::Ass([1].into()));
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         store.set_video(0, ms(0), geometry(1));
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         // What changes nothing, and what the reader does itself, does not.
         store.push(ONE, small(0));
         store.set_fonts(Vec::new());
         store.describe(ONE, 0, SubtitleSource::Ass([1].into()));
         store.watch(Some(ONE), Some((0, ms(0))));
         store.take_source(ONE, 0);
-        assert!(!was_woken());
+        assert!(!was_woken(&wake));
     }
 }

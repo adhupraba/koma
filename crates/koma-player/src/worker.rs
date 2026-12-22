@@ -233,18 +233,26 @@ impl<C> Mailbox<C> {
 /// Wakes a worker thread that has nothing to do. The thread registers itself before it looks for work, so a wake-up that comes
 /// earlier loses nothing.
 #[derive(Clone, Default)]
-pub(crate) struct Wake(Arc<OnceLock<Thread>>);
+pub(crate) struct Wake {
+    thread: Arc<OnceLock<Thread>>,
+    /// Set by a wake-up. Tests look at this, because a park can also end with no wake-up.
+    #[cfg(test)]
+    notified: Arc<std::sync::atomic::AtomicBool>,
+}
 
 impl Wake {
     /// Makes the calling thread the one to wake.
     pub(crate) fn register(&self) {
         // A worker registers once, at its start.
-        let _ = self.0.set(thread::current());
+        let _ = self.thread.set(thread::current());
     }
 
     /// Wakes the thread, or lets its next park return at once.
     pub(crate) fn notify(&self) {
-        if let Some(thread) = self.0.get() {
+        if let Some(thread) = self.thread.get() {
+            #[cfg(test)]
+            self.notified
+                .store(true, std::sync::atomic::Ordering::Release);
             thread.unpark();
         }
     }
@@ -268,27 +276,16 @@ pub(crate) fn try_lock<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 pub(crate) mod tests {
     use std::iter;
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
     use std::time::Instant;
 
     use super::*;
 
-    /// Whether something has woken this thread since its last park, or does within `wait`. A busy machine can only make a wake-up look
-    /// late, so a test that expects one gives it long. Windows ends a wait up to a clock tick (16 ms) early, so the park takes longer than that.
-    fn woken_within(wait: Duration) -> bool {
-        let start = Instant::now();
-        thread::park_timeout(wait + Duration::from_millis(30));
-        start.elapsed() < wait
-    }
-
-    /// Whether something has woken this thread since its last park.
-    pub(crate) fn was_woken() -> bool {
-        woken_within(Duration::from_secs(1))
-    }
-
-    /// Whether nothing has woken this thread since its last park.
-    pub(crate) fn was_left_alone() -> bool {
-        !woken_within(Duration::from_millis(10))
+    /// Whether `wake` or a clone of it has woken its thread since the last call. It does not wait, so the wake-up has to come before the
+    /// call. The time a park takes would not tell, because a park can end early with no wake-up.
+    pub(crate) fn was_woken(wake: &Wake) -> bool {
+        wake.notified.swap(false, Ordering::Acquire)
     }
 
     /// A [`Wake`] for the calling thread.
@@ -301,11 +298,18 @@ pub(crate) mod tests {
     #[test]
     fn a_wake_reaches_the_registered_thread() {
         // Nobody to wake yet.
-        Wake::default().notify();
+        let nobody = Wake::default();
+        nobody.notify();
+        assert!(!was_woken(&nobody));
         let wake = wakes_me();
+        assert!(!was_woken(&wake));
         wake.clone().notify();
-        assert!(was_woken());
-        assert!(was_left_alone());
+        assert!(was_woken(&wake));
+        assert!(!was_woken(&wake));
+        // The thread itself is woken too: its next park returns.
+        let start = Instant::now();
+        thread::park_timeout(LONG);
+        assert!(start.elapsed() < LONG / 2);
     }
 
     #[test]
@@ -389,11 +393,20 @@ pub(crate) mod tests {
         let (handle, received, _end) = probe();
         let next = || received.recv_timeout(LONG).unwrap();
         assert_eq!(next(), Report::Step);
+        // A park can end with no wake-up, so there may be steps in between, but few: the thread rests.
+        let mut early = 0;
         for command in 1..4 {
             handle.send(command);
-            assert_eq!(next(), Report::Command(command));
+            let first = iter::repeat_with(next).find(|report| {
+                early += usize::from(*report == Report::Step);
+                *report != Report::Step
+            });
+            assert_eq!(first, Some(Report::Command(command)));
             assert_eq!(next(), Report::Step);
         }
+        thread::sleep(Duration::from_millis(10));
+        early += received.try_iter().count();
+        assert!(early < 100, "{early}");
         handle.wake().notify();
         assert_eq!(next(), Report::Step);
     }
