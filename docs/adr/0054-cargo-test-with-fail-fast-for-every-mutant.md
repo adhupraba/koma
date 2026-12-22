@@ -1,9 +1,9 @@
 # ADR-0054: cargo test with fail-fast for every mutant
 
-- **Status:** Proposed (2026-12-22)
+- **Status:** Accepted (2026-12-23, owner approval of the merge)
 - **Date:** 2026-12-22
-- **Proposed by:** Claude · **Approval:** pending: the project owner accepts it by approving the merge of the pull request
-  that carries it (the owner asked for faster tests in CI on 2026-12-22)
+- **Proposed by:** Claude · **Approval:** the project owner approved merging this work, 2026-12-23 (and asked for faster
+  tests in CI on 2026-12-22)
 - **Supersedes in part:** [ADR-0042](0042-mutation-tests-with-nextest.md) (cargo-nextest for mutants) and
   [ADR-0053](0053-cargo-test-for-fast-mutation-suites.md) (two test-runner groups)
 - **Related:** [ADR-0008](0008-testing-and-coverage.md), [ADR-0043](0043-mutation-gate-checks-unviable-builds.md),

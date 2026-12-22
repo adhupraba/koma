@@ -24,6 +24,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 | Mutation | `cargo mutants --in-diff <file>` on the diff of the change against `HEAD`, written by `xtask`, within a time budget (15 min **[Call]**, per shard in CI; [ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md)); full run scheduled | 0 missed and 0 timed-out mutants; every unviable mutant rejected by rustc ([ADR-0043](../adr/0043-mutation-gate-checks-unviable-builds.md)) |
 | Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
 | Tokens | `cargo xtask lint-tokens` | no colour/length/duration literals outside `ui/theme/` |
+| Shared features | `cargo xtask check-features` | every entry of [`koma-features`](../../crates/koma-features/README.md) is a version that another package depends on ([ADR-0055](../adr/0055-shared-test-build.md)) |
 | Licenses/advisories | `cargo deny check` | pass ([ADR-0010](../adr/0010-licensing-policy.md)) |
 | Docs | `cargo xtask check-docs` | every crate has README; ADR index up to date; links resolve |
 
@@ -31,7 +32,7 @@ Branch coverage in `cargo llvm-cov` requires nightly; the CI may add a nightly b
 but the blocking gates run on the pinned stable toolchain.
 
 `cargo xtask ci` runs the gates in this order and stops at the first failure: fmt, clippy, check-exclusions,
-lint-tokens, check-docs, deny, coverage, doc tests, mutants. Doc tests run on their own because `cargo llvm-cov`
+lint-tokens, check-docs, check-identity, check-features, deny, coverage, doc tests, mutants. Doc tests run on their own because `cargo llvm-cov`
 measures them only on nightly. In its default copy mode (local runs), cargo-mutants copies only files git does not
 ignore (`.cargo/mutants.toml`), so `spikes/` and its build output stay out of its scratch tree; CI runs in place in a
 checkout that contains only tracked files. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
@@ -80,6 +81,15 @@ Settings that keep the mutation gate inside its budget on the slower runners:
 - `opt-level = 1` for `koma-audio` with `lto = "off"` in the dev profile, also in the root `Cargo.toml`: its sample loops are slow
   unoptimised, and with link-time optimisation a small change rebuilds the whole crate. For 236 mutants the macOS gate
   took 774 s before, 802 s with the first setting alone, and 424 s with both. Overflow checks and debug assertions stay on.
+- `opt-level = 1` for `naga`, `wgpu-core`, `wgpu-hal` and `koma-render`: the GPU tests spend their time in shader
+  translation, wgpu's checks and the `f64` reference.
+- `[profile.dev.package."*"] debug = false`: dependencies carry no debug information, which makes `target/`, the CI
+  cache and the links smaller; backtraces name their functions without file and line.
+- `koma-features`, a crate without code that every crate has as a dev-dependency: a `--package` test build resolves the
+  same third-party features as a `--workspace` one and reuses what it built ([ADR-0055](../adr/0055-shared-test-build.md)).
+  Check it after changing dependencies as its [README](../../crates/koma-features/README.md) says. Because it hides a
+  feature that a crate forgot to ask for, the weekly workflow also checks each crate on its own.
+  [ADR-0055](../adr/0055-shared-test-build.md) has the measurements of these three.
 
 ## 3. Test layers
 | Layer | Where | Counts toward unit coverage | When |

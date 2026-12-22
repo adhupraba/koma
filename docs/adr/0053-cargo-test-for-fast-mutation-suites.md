@@ -1,6 +1,6 @@
 # ADR-0053: cargo test for fast crates in the mutation gate
 
-- **Status:** Accepted (2026-12-21); to be superseded in part by [ADR-0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) (Proposed, 2026-12-22)
+- **Status:** Accepted (2026-12-21); superseded in part by [ADR-0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) (2026-12-23)
 - **Date:** 2026-12-21
 - **Proposed by:** Claude · **Approval:** project owner asked for the mutation-test optimisation on 2026-12-21
 - **Supersedes in part:** [ADR-0042](0042-mutation-tests-with-nextest.md) (nextest for every mutated crate)
