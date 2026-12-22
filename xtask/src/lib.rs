@@ -5,6 +5,7 @@
 pub mod cli;
 pub mod docs;
 pub mod exclusions;
+pub mod features;
 pub mod ffmpeg;
 pub mod gates;
 pub mod identity;
@@ -55,6 +56,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         }
         cli::Command::CheckDocs => docs::check(sys, out),
         cli::Command::CheckIdentity => identity::check(sys, out),
+        cli::Command::CheckFeatures => features::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => {
             tools::HostOs::current().and_then(|os| gates::mutants_full(os, sys, out))
@@ -214,6 +216,22 @@ mod tests {
         let code = run(&args(&["ci"]), &mut sys, &mut out);
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(sys.commands.last().unwrap(), "cargo fmt --all --check");
+    }
+
+    #[test]
+    fn run_dispatches_check_features() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["check-features"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("error: cannot read Cargo.lock")
+        );
     }
 
     #[test]

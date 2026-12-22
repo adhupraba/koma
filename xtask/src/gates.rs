@@ -5,7 +5,7 @@ use crate::exclusions::{self, Exclusion, coverage_regex};
 use crate::ffmpeg::env;
 use crate::system::{System, remove_dir_if_present, stdout_of};
 use crate::tools::HostOs;
-use crate::{docs, identity, runner, tokens};
+use crate::{docs, features, identity, runner, tokens};
 use anyhow::Context;
 use regex::Regex;
 use std::io::{self, Write};
@@ -102,6 +102,7 @@ pub fn ci(
         ("lint-tokens", Gate::Check(tokens::check)),
         ("check-docs", Gate::Check(docs::check)),
         ("check-identity", Gate::Check(identity::check)),
+        ("check-features", Gate::Check(features::check)),
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
         (
@@ -486,6 +487,7 @@ pub(crate) mod tests {
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_file(identity::MANIFEST, IDENTITY_MANIFEST)
+            .with_file(features::LOCK, "[[package]]\nname = \"koma-features\"\n")
             .with_file(&format!("{FLATPAK}.yml"), "id: io.example.koma\n")
             .with_file(
                 &format!("{FLATPAK}.desktop"),
@@ -555,7 +557,7 @@ pub(crate) mod tests {
         assert_eq!(
             output(out),
             "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity\n\
-             [ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
+             [ok] check-features\n[ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
         );
     }
 
@@ -615,7 +617,19 @@ pub(crate) mod tests {
             None,
         )
         .unwrap();
-        assert!(output(out).contains("[ok] check-docs\n[ok] check-identity\n[ok] deny"));
+        assert!(output(out).contains("[ok] check-docs\n[ok] check-identity\n[ok] check-features"));
+    }
+
+    #[test]
+    fn a_stale_feature_entry_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_file(
+            features::LOCK,
+            "[[package]]\nname = \"koma-features\"\ndependencies = [\"old\"]\n",
+        );
+        let mut out = Vec::new();
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
+        assert!(output(out).ends_with("[FAILED] check-features\n"));
+        assert!(!sys.commands.contains(&"cargo deny check".to_owned()));
     }
 
     #[test]
