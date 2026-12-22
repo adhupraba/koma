@@ -39,5 +39,11 @@ debug = false
 [profile.dev]
 lto = "off"
 
+# No debug information for third-party crates: a smaller `target/` and CI cache, a faster cold build and faster links.
+# Backtraces still name their functions, without file and line. Measured on Linux, 4 cores, 2026-12-22: cold test build
+# 172 s to 142 s, target 4.9 GB to 3.5 GB (compressed 976 MB to 674 MB). The release profile is not affected.
+[profile.dev.package."*"]
+debug = false
+
 [profile.dev.package.koma-audio]
 opt-level = 1
