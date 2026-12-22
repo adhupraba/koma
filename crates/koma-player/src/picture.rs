@@ -1,7 +1,11 @@
-//! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] or [`GpuFrame`] for [`koma_render`].
+//! Describes a decoded [`VideoFrame`] as a [`SourceFrame`] or [`GpuFrame`], and a [`SubtitleCanvas`] as a
+//! [`SubtitleImage`], for [`koma_render`].
 
 use koma_ffmpeg::VideoFrame;
+use koma_render::SubtitleImage;
 use koma_render::frame::{GpuFrame, Plane, SourceFrame};
+use koma_render::layout::Rect;
+use koma_subs::SubtitleCanvas;
 
 /// Borrows `frame`'s zero-copy hardware surface and colour/HDR metadata as a [`GpuFrame`], or returns
 /// `None` when `frame` is a software picture or empty.
@@ -41,6 +45,23 @@ pub fn source_frame(frame: &VideoFrame, sample_aspect: (u32, u32)) -> SourceFram
     }
 }
 
+/// Borrows `canvas`'s pixels as a [`SubtitleImage`], with its dirty box as the content, so that
+/// [`koma_render::Renderer::set_subtitles`] can upload it without copying.
+#[must_use]
+pub fn subtitle_image(canvas: &SubtitleCanvas) -> SubtitleImage<'_> {
+    SubtitleImage {
+        pixels: canvas.pixels(),
+        width: canvas.width(),
+        height: canvas.height(),
+        content: canvas.dirty().map(|area| Rect {
+            x: area.x,
+            y: area.y,
+            width: area.width,
+            height: area.height,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use koma_core::{
@@ -49,6 +70,7 @@ mod tests {
     };
     use koma_ffmpeg::{Packet, ReceiveOutcome, StreamKind, VideoDecoder, VideoFrame};
     use koma_render::frame::RenderError;
+    use koma_subs::bitmap::BitmapImage;
 
     use super::*;
     use crate::test_media::{H264_AAC_MP4, HDR10_META_MKV, HEVC10_FEATURES_MKV, demuxer};
@@ -149,6 +171,35 @@ mod tests {
             assert_eq!(plane.stride, 0);
         }
         assert_eq!(src.check(), Err(RenderError::UnsupportedFormat));
+    }
+
+    #[test]
+    fn a_canvas_is_lent_as_a_subtitle_image() {
+        let mut canvas = SubtitleCanvas::new(6, 4).unwrap();
+        let image = subtitle_image(&canvas);
+        assert_eq!((image.width, image.height), (6, 4));
+        assert_eq!(image.pixels.len(), 96);
+        assert_eq!(image.content, None);
+
+        let opaque = BitmapImage::from_indexed(3, 2, 2, 1, 2, &[0, 0], &[u32::MAX]).unwrap();
+        let video = koma_subs::Rect {
+            x: 0,
+            y: 0,
+            width: 6,
+            height: 4,
+        };
+        canvas.compose_bitmaps(&[opaque], (6, 4), video);
+        let image = subtitle_image(&canvas);
+        assert_eq!(
+            image.content,
+            Some(Rect {
+                x: 3,
+                y: 2,
+                width: 2,
+                height: 1,
+            })
+        );
+        assert!(std::ptr::eq(image.pixels, canvas.pixels()));
     }
 
     #[test]

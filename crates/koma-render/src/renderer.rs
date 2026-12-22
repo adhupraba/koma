@@ -518,7 +518,7 @@ impl Renderer {
     }
 
     /// Takes the subtitles to show over the picture until the next call; `None`, or an image without content, shows
-    /// none. Drawing them arrives with the next pull request; this call only uploads. The upload is the box around the
+    /// none. The next draw blends them over the picture. The upload is the box around the
     /// old and new content, so call this when the subtitles change rather than on every draw.
     ///
     /// # Errors
@@ -540,8 +540,9 @@ impl Renderer {
     /// opaque black. With `output.glass`, the blurred backdrop is rendered into its texture as well (step 5 design,
     /// section 7.6).
     ///
-    /// The uniforms that change per draw (the tone curve and the scale passes) are written through `encoder`, so a
-    /// paused picture redraws with new settings; their staging chunks return once `encoder` is submitted.
+    /// The uniforms that change per draw (the tone curve, the scale passes and the subtitle pass's canvas-to-target
+    /// ratio) are written through `encoder`, so a paused picture redraws with new settings; their staging chunks return
+    /// once `encoder` is submitted.
     ///
     /// # Errors
     /// Returns [`RenderError::UnsupportedFormat`] when `target`'s format does not match the requested output, or
@@ -559,8 +560,8 @@ impl Renderer {
     }
 
     /// Records the same rendering passes as [`Renderer::draw`], writing [`TIMESTAMP_COUNT`] GPU timestamps into
-    /// `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass; a pass
-    /// that does not run still writes its pair).
+    /// `query_set` (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass,
+    /// `10..12` subtitles; a pass that does not run still writes its pair).
     ///
     /// Returns `Ok(true)` when the passes ran and wrote all [`TIMESTAMP_COUNT`] timestamps, or `Ok(false)` when
     /// no frame is uploaded (in which case `target` is cleared to opaque black and no timestamps are written, so the
@@ -783,11 +784,23 @@ impl Renderer {
             glow,
             timestamps,
         );
-        skipped_pass(
-            encoder,
-            "koma subtitles (skipped)",
-            compute_timestamps(timestamps, 10),
-        );
+        let size = (target.width(), target.height());
+        if let Some(drawable) = self.subtitles.drawable(size) {
+            self.subtitles.record(
+                drawable,
+                &mut self.belt,
+                encoder,
+                &target_tex.scaled_view,
+                size,
+                timestamps,
+            );
+        } else {
+            skipped_pass(
+                encoder,
+                "koma subtitles (skipped)",
+                compute_timestamps(timestamps, 10),
+            );
+        }
 
         let Encoding::Srgb8 = output.encoding;
         stage(
@@ -1476,6 +1489,7 @@ mod tests {
 
     use crate::colour::{self, Matrix};
     use crate::frame::Plane;
+    use crate::layout::Rect;
     use crate::peak::FrameStats;
     use crate::staging::Staging;
     use crate::testing::{
@@ -2441,6 +2455,22 @@ mod tests {
                 target: &glass_target,
                 sigma_px: 24.0,
             });
+            // Only the bicubic draw has subtitles, so their pair is written once by the pass and once without it.
+            let white = [255; 16];
+            let image = SubtitleImage {
+                pixels: &white,
+                width: 2,
+                height: 2,
+                content: Some(Rect {
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                }),
+            };
+            renderer
+                .set_subtitles(device, queue, (scaler == Scaler::Bicubic).then_some(&image))
+                .unwrap();
             let timed = renderer
                 .draw_timed(
                     device,

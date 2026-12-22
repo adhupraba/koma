@@ -5,6 +5,9 @@
 //! shown, and semi-planar NV12 SDR and P010 SDR/PQ frames with and without ambient glow, and report every timestamp
 //! pair plus convert + scale (step 5c, V-89).
 //!
+//! The `sub` case draws the PQ frame with nothing counted under a two-line subtitle cue, and also reports the UI-thread
+//! time of uploading that cue's box and a full 3840 x 2160 canvas (step 6d). Run it with `measure sub`.
+//!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
 
@@ -24,8 +27,10 @@ use koma_core::{
     ContentLight, HdrMetadata, PixelFormat,
 };
 use koma_render::frame::{Plane, SemiPlanarFrame, SourceFrame};
+use koma_render::layout::Rect;
 use koma_render::{
-    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, Staging, TIMESTAMP_COUNT, glass_size,
+    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, Staging, SubtitleImage,
+    TIMESTAMP_COUNT, glass_size,
 };
 
 const SRC_W: u32 = 3840;
@@ -55,6 +60,20 @@ const GLOW_LEVEL: f32 = 0.5;
 /// §7.7) until `koma-ui`'s theme exists.
 const GLASS_SIGMA_PX: f32 = 24.0;
 
+/// The `sub` case's canvas, as large as the target.
+const SUB_CANVAS: (u32, u32) = (TARGET_W, TARGET_H);
+/// A full-width box as high as two lines of medium text, near the bottom of [`SUB_CANVAS`].
+const SUB_CUE: Rect = Rect {
+    x: 0,
+    y: 1440,
+    width: TARGET_W,
+    height: 120,
+};
+/// The canvas whose whole area is uploaded for the worst-case `set_subtitles` time.
+const FULL_CANVAS: (u32, u32) = (3840, 2160);
+/// Timed `set_subtitles` calls per box.
+const UPLOADS: usize = 100;
+
 /// What a direct-upload run draws.
 #[derive(Clone, Copy, Debug)]
 enum Case {
@@ -80,10 +99,12 @@ enum Case {
     Semi10Sdr,
     /// The same P010 SDR frame with ambient glow at Balanced and no glass.
     Semi10SdrGlow,
+    /// The PQ frame with dynamic peak off under a two-line subtitle cue.
+    PqSubtitles,
 }
 
 impl Case {
-    const ALL: [Case; 11] = [
+    const ALL: [Case; 12] = [
         Case::PqCounting,
         Case::PqNotCounting,
         Case::Sdr,
@@ -95,6 +116,7 @@ impl Case {
         Case::SemiPqGlow,
         Case::Semi10Sdr,
         Case::Semi10SdrGlow,
+        Case::PqSubtitles,
     ];
 
     fn name(self) -> &'static str {
@@ -110,6 +132,7 @@ impl Case {
             Case::SemiPqGlow => "semi-pq-glow",
             Case::Semi10Sdr => "semi10-sdr",
             Case::Semi10SdrGlow => "semi10-sdr-glow",
+            Case::PqSubtitles => "sub",
         }
     }
 
@@ -168,7 +191,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 fn percentile(samples: &mut [f64], p: f64) -> f64 {
     samples.sort_by(f64::total_cmp);
-    // sample count (600) and p in [0.0, 1.0] fit exactly in f64 and usize
+    // sample counts (at most 600) and p in [0.0, 1.0] fit exactly in f64 and usize
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
@@ -369,6 +392,70 @@ fn print_summary(label: &str, samples: &mut [f64], show_max: bool) {
     }
 }
 
+/// Premultiplied sRGB RGBA8 pixels of a canvas of `size`, clear outside `content` and filled inside it with an
+/// 8 x 8 glyph-like tile: from the edge of the tile inwards clear, 85 % black, a half-transparent white edge and opaque
+/// white. `shift` moves the tile sideways, so that two canvases differ.
+fn subtitle_pixels(size: (u32, u32), content: Rect, shift: u32) -> Vec<u8> {
+    let (width, height) = (size.0 as usize, size.1 as usize);
+    let mut pixels = vec![0_u8; width * height * 4];
+    let rows = pixels
+        .chunks_exact_mut(width * 4)
+        .zip(0_u32..)
+        .skip(content.y as usize)
+        .take(content.height as usize);
+    for (row, y) in rows {
+        let columns = row
+            .chunks_exact_mut(4)
+            .zip(0_u32..)
+            .skip(content.x as usize)
+            .take(content.width as usize);
+        for (pixel, x) in columns {
+            let (u, v) = ((x + shift) % 8, y % 8);
+            let ring = u.min(7 - u).min(v).min(7 - v);
+            pixel.copy_from_slice(&match ring {
+                0 => [0, 0, 0, 0],
+                1 => [0, 0, 0, 217],
+                2 => [128, 128, 128, 128],
+                _ => [255, 255, 255, 255],
+            });
+        }
+    }
+    pixels
+}
+
+/// Prints the UI-thread time of one `set_subtitles` of `content`, alternating between two canvases. The submit that
+/// sends the upload and the wait for the GPU are not timed.
+fn measure_subtitle_upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    size: (u32, u32),
+    content: Rect,
+) -> Result<(), Box<dyn Error>> {
+    let canvases = [0, 4].map(|shift| subtitle_pixels(size, content, shift));
+    let mut renderer = Renderer::new(device);
+    let mut samples = Vec::with_capacity(UPLOADS);
+    // The first call creates the texture, so it is not timed; the timed calls start with the other canvas.
+    for (step, pixels) in canvases.iter().cycle().take(UPLOADS + 1).enumerate() {
+        let image = SubtitleImage {
+            pixels,
+            width: size.0,
+            height: size.1,
+            content: Some(content),
+        };
+        let t0 = Instant::now();
+        renderer.set_subtitles(device, queue, Some(&image))?;
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        queue.submit([]);
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        if step > 0 {
+            samples.push(ms);
+        }
+    }
+    print_summary(label, &mut samples, true);
+    Ok(())
+}
+
 fn measure_scaler(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -380,6 +467,15 @@ fn measure_scaler(
 ) -> Result<(), Box<dyn Error>> {
     let (target, glass) = targets;
     let output = case.output(scaler, glass);
+    let subtitles =
+        matches!(case, Case::PqSubtitles).then(|| subtitle_pixels(SUB_CANVAS, SUB_CUE, 0));
+    let image = subtitles.as_deref().map(|pixels| SubtitleImage {
+        pixels,
+        width: SUB_CANVAS.0,
+        height: SUB_CANVAS.1,
+        content: Some(SUB_CUE),
+    });
+    renderer.set_subtitles(device, queue, image.as_ref())?;
     let timestamps = Timestamps::new(device, queue, "measure timestamps");
     let mut upload_ms = Vec::with_capacity(FRAMES);
     let mut ui_ms = Vec::with_capacity(FRAMES);
@@ -442,6 +538,16 @@ fn measure_scaler(
     } else {
         println!("  gpu timestamps: unsupported by adapter");
     }
+    if image.is_some() {
+        measure_subtitle_upload(device, queue, "set cue box:", SUB_CANVAS, SUB_CUE)?;
+        let full = Rect {
+            x: 0,
+            y: 0,
+            width: FULL_CANVAS.0,
+            height: FULL_CANVAS.1,
+        };
+        measure_subtitle_upload(device, queue, "set full 4K box:", FULL_CANVAS, full)?;
+    }
     Ok(())
 }
 
@@ -459,6 +565,8 @@ fn measure_staged(
     let mut write_ms = Vec::with_capacity(FRAMES);
     let mut ui_ms = Vec::with_capacity(FRAMES);
     let mut gpu_total_ms = Vec::with_capacity(FRAMES);
+    // The `sub` case leaves its subtitles on the renderer.
+    renderer.set_subtitles(device, queue, None)?;
 
     for step in 0..(WARMUP + FRAMES) {
         let w0 = Instant::now();
@@ -678,7 +786,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Case::SemiSdr | Case::SemiSdrGlow => Source::Semi(&nv12_frame),
                 Case::SemiPq | Case::SemiPqGlow => Source::Semi(&p010_frame),
                 Case::Semi10Sdr | Case::Semi10SdrGlow => Source::Semi(&p010_sdr_frame),
-                Case::PqCounting | Case::PqNotCounting | Case::PqGlowGlass => {
+                Case::PqCounting | Case::PqNotCounting | Case::PqGlowGlass | Case::PqSubtitles => {
                     Source::Planar(&frame)
                 }
             };

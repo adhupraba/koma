@@ -9,7 +9,7 @@ use super::*;
 use crate::clock::{Clock, SharedClock, SystemClock};
 use crate::frames::Shown;
 use crate::packets::{Item, Part};
-use crate::test_media::{H264_AAC_MP4, HEVC10_FEATURES_MKV, damaged, demuxer};
+use crate::test_media::{H264_AAC_MP4, HEVC10_FEATURES_MKV, damaged, demuxer, shared_gpu};
 use crate::worker::Wake;
 
 fn ms(millis: i64) -> MediaTime {
@@ -541,7 +541,7 @@ fn accurate_seek_skipping_non_ref_matches_unskipped_frame_and_pts() {
 #[test]
 fn staging_stages_software_frames_rebuilds_on_format_change_and_handles_full_ring() {
     assert_eq!(STAGING_SLOTS, 8, "ROOM waiting + shown + being written");
-    let gpu = koma_render::open_device().expect("test GPU adapter");
+    let gpu = shared_gpu();
     let mut bench = Bench::with_staging(Some(gpu.device.clone()));
     bench.attach(1, None);
     // Switch from 8-bit Yuv420p to 10-bit Yuv420p10 across two parts to exercise staging rebuild.
@@ -610,7 +610,7 @@ fn staging_stages_software_frames_rebuilds_on_format_change_and_handles_full_rin
 
 #[test]
 fn a_full_staging_ring_still_advances_software_pictures_for_direct_upload() {
-    let gpu = koma_render::open_device().expect("test GPU adapter");
+    let gpu = shared_gpu();
     let mut bench = Bench::with_staging(Some(gpu.device.clone()));
     bench.attach(1, None);
     fill(&bench.queue, H264_AAC_MP4, 0, None, 0..99);

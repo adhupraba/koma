@@ -39,6 +39,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   reports them. The video stream's `VideoInfo::sample_aspect_ratio` gives the sample aspect ratio (`(0, 1)` when unknown).
 - `gpu_frame(frame, sample_aspect) -> Option<GpuFrame<'_>>` — borrows a hardware-decoded [`VideoFrame`](../koma-ffmpeg/README.md)'s zero-copy
   surface together with its colour and HDR metadata as a [`GpuFrame`](../koma-render/README.md), returning `None` for software or empty frames.
+- `subtitle_image(canvas) -> SubtitleImage<'_>` — borrows a `SubtitleCanvas`'s pixels and size for
+  [`Renderer::set_subtitles`](../koma-render/README.md) without copying; the content box is the canvas's dirty box.
 
 ## Internals
 - `Player` is a handle: the engine thread runs `engine::Engine`, which gives the `Core` every message and the time, and performs its actions on the demux,
@@ -170,3 +172,7 @@ shared GPU hardware decoder (Vulkan Video or VA-API on Linux). Results:
 ([sample media](../../docs/testing/sample-media.md)). The tests of `player` run all workers on one thread with a time of their own, so they say the same on a
 slow machine; only hanging, closing and waking each other is tried with real threads. A property test sends the core random events: 64 sequences by
 default, because mutation testing repeats them, so run it with `PROPTEST_CASES=300000` and `--release` (12 s) after a change to `core`.
+
+The tests that need a GPU take it from `test_media::shared_gpu()`, which opens one device for the whole test binary and lends it to one test at a time.
+They must not call `open_device()` themselves: a second Vulkan instance can crash the loader
+([ADR-0057](../../docs/adr/0057-one-test-device-from-open-device.md)).

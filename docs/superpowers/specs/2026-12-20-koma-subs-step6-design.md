@@ -233,9 +233,10 @@ multi-part titles later).
 - After `record_scale`, before the output pass and the glass pass: blend the canvas into `scaled_view` (Rgba16Float,
   linear light, 1.0 = SDR white). Glass samples the picture after subtitles, so subtitles under glass are blurred like
   the video they sit on (ADR-0025: subtitles are part of the picture).
-- `Output` gains `subtitles: Option<Subtitles<'a>>` naming the canvas texture and the rectangle to upload or draw; the
-  pass is skipped (and its timestamps written as zero length) when `None`. The canvas texture is `Rgba8Unorm`, updated
-  with `queue.write_texture` of the changed rectangle only.
+- Subtitles are set on the renderer with `Renderer::set_subtitles`, not carried in `Output`: it takes the canvas as a
+  `SubtitleImage` (pixels, size and content box) and shows it until the next call. The pass is skipped (and its
+  timestamps written as zero length) when there is none. The renderer owns the `Rgba8Unorm` canvas texture and updates
+  it with `queue.write_texture` of the box around the old and the new content only.
 - **Resize [Call]:** while a canvas for the new output size is not ready (one or two frames during a live resize), the
   pass draws the newest canvas stretched to the new size with bilinear filtering, so subtitles neither vanish nor jump;
   the f64 reference covers the 1:1 and the stretched case.

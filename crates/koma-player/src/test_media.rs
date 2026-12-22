@@ -1,7 +1,7 @@
 //! The generated test clips of `koma-ffmpeg` (docs/testing/sample-media.md), opened from memory.
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Instant;
 
 use koma_audio::device::{DeviceInfo, Ended, StreamPlan};
@@ -10,6 +10,7 @@ use koma_audio::{Backend, OutputError, Renderer, Stream};
 use koma_core::fakes::MemoryRandomAccess;
 use koma_core::{Interrupt, SourceId, VPath};
 use koma_ffmpeg::{Demuxer, MediaInfo, Packet};
+use koma_render::SharedGpu;
 
 use crate::worker::lock;
 
@@ -53,6 +54,19 @@ pub(crate) const SUBS_MICRODVD: &[u8] =
 /// The first line is Russian for "hello", in Windows-1251.
 pub(crate) const SUBS_CP1251: &[u8] =
     include_bytes!("../../koma-ffmpeg/tests/media/subs-cp1251.srt");
+
+/// The one GPU device of the test process, held by one test at a time.
+///
+/// Tests must not open another one: a second Vulkan instance can crash the loader (ADR-0057). The lock is needed because
+/// a poll in one test can take another test's finished buffer mappings and run their callbacks after that test's own
+/// poll has returned.
+///
+/// Panics when no usable adapter exists (ADR-0045: GPU tests never skip).
+pub(crate) fn shared_gpu() -> MutexGuard<'static, SharedGpu> {
+    static GPU: LazyLock<Mutex<SharedGpu>> =
+        LazyLock::new(|| Mutex::new(koma_render::open_device().expect("test GPU adapter")));
+    lock(&GPU)
+}
 
 /// A demuxer over a copy of `clip`.
 pub(crate) fn demuxer(clip: &[u8]) -> Demuxer {
