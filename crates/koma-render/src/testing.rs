@@ -1267,11 +1267,10 @@ mod tests {
         assert_eq!(actual.len(), expected.len());
         for (index, (got, want)) in actual.iter().zip(expected).enumerate() {
             for c in 0..3 {
+                let off = (got[c] - want[c]).abs();
                 assert!(
-                    (got[c] - want[c]).abs() <= 1e-9,
-                    "px {index} ch {c}: {} instead of {}",
-                    got[c],
-                    want[c]
+                    off <= 1e-9,
+                    "px {index} ch {c}: {got:?} instead of {want:?}"
                 );
             }
         }
