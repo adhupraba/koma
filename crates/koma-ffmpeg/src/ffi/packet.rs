@@ -2,7 +2,7 @@
 //! `Packet::from_data`.
 
 use std::ptr::{self, NonNull};
-use std::slice;
+use std::{mem, slice};
 
 use ffmpeg_sys_next as sys;
 use koma_core::{MediaTime, TimeBase};
@@ -143,6 +143,33 @@ impl Packet {
         side.fold(self.data().len(), usize::saturating_add)
     }
 
+    /// The bytes of the buffer behind the data, which can be far larger than the data: a demuxer can read into a
+    /// buffer of a fixed size, or give several packets parts of one. 0 without a buffer.
+    #[must_use]
+    pub fn buffer_size(&self) -> usize {
+        NonNull::new(self.raw().buf).map_or(0, |buffer| {
+            // SAFETY: the packet holds a reference to its buffer until it is released, which needs `&mut self`; the
+            // size of a reference does not change meanwhile.
+            unsafe { buffer.as_ref() }.size
+        })
+    }
+
+    /// Gives the packet a buffer of its own that is no larger than its data, for a packet that is kept for a long
+    /// time. The data, times, flags, stream index and side data stay.
+    ///
+    /// # Errors
+    /// [`FfmpegError::OutOfMemory`] when an allocation fails; the packet then stays as it was.
+    pub fn own_data(&mut self) -> Result<(), FfmpegError> {
+        Packet::from_data(self.data()).and_then(|mut own| {
+            // SAFETY: both packets are live and they are two, so the call writes `own` alone and only reads `self`.
+            // `own` holds nothing but its data, so no side data is overwritten.
+            check(unsafe { sys::av_packet_copy_props(own.as_mut_ptr(), self.as_ptr()) }).map(|_| {
+                own.time_base = self.time_base;
+                mem::swap(self, &mut own);
+            })
+        })
+    }
+
     /// Moves the packet's times by `by`, rounded to the unit of its stream, so that its decoder gives frames with the new times.
     pub fn shift(&mut self, by: MediaTime) {
         let ticks = self
@@ -195,7 +222,7 @@ impl Drop for Packet {
 mod tests {
     use super::*;
     use crate::Demuxer;
-    use crate::test_media::{H264_AAC_MP4, memory};
+    use crate::test_media::{H264_AAC_MP4, H264_AAC_TS, memory};
 
     #[test]
     fn a_cleared_packet_is_empty_and_can_be_filled_again() {
@@ -262,6 +289,32 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_can_be_given_a_buffer_no_larger_than_its_data() {
+        let (source, interrupt) = memory(H264_AAC_TS);
+        let mut demuxer = Demuxer::open(source, interrupt).unwrap();
+        let mut packet = Packet::new().unwrap();
+        // MPEG-TS reads into buffers far larger than what some packets hold.
+        loop {
+            assert!(demuxer.read_packet(&mut packet).unwrap(), "no such packet");
+            if packet.stream_index() == 1 && packet.buffer_size() > packet.data().len() + 512 {
+                break;
+            }
+        }
+        let fields = |packet: &Packet| {
+            let times = (packet.pts(), packet.dts(), packet.duration());
+            let flags = (packet.is_keyframe(), packet.stream_index());
+            // The size counts the side data, which MPEG-TS adds.
+            (packet.data().to_vec(), packet.size(), times, flags)
+        };
+        let before = fields(&packet);
+        assert!(before.1 > before.0.len() && before.2.0.is_some());
+        packet.own_data().unwrap();
+        assert_eq!(fields(&packet), before);
+        // FFmpeg pads every buffer with 64 zero bytes (`AV_INPUT_BUFFER_PADDING_SIZE`).
+        assert_eq!(packet.buffer_size(), before.0.len() + 64);
+    }
+
+    #[test]
     fn an_empty_packet_holds_nothing() {
         let packet = Packet::new().unwrap();
         assert_eq!(packet.stream_index(), 0);
@@ -271,6 +324,11 @@ mod tests {
         );
         assert!(!packet.is_keyframe());
         assert!(packet.data().is_empty());
+        assert_eq!(packet.buffer_size(), 0);
+        let mut packet = Packet::from_data(&[1, 2, 3]).unwrap();
+        assert_eq!(packet.buffer_size(), 67);
+        packet.own_data().unwrap();
+        assert_eq!((packet.data(), packet.pts()), (&[1, 2, 3][..], None));
     }
 
     #[test]

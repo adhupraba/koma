@@ -49,7 +49,9 @@ seeking) and decoding.
   `AVERROR(EINVAL)` for more bytes than FFmpeg takes, `OutOfMemory`); `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
   none; `duration` also when it is not positive), `is_keyframe()`, `data()` and `size()` (data and side data, for memory limits). `shift(by)` moves both
   times, for a caller that takes such a jump out; a time that is missing stays so. `clear()` releases the data early, so a packet
-  kept for later takes no memory beyond itself.
+  kept for later takes no memory beyond itself. `buffer_size()` is what the buffer behind the data takes, which can be far
+  more than the data (an MPEG-TS packet of unstated length, the frames of a laced Matroska block); `own_data()` copies the data
+  into a buffer of its own and keeps everything else, for a packet that is stored.
 - `HardwareDevice` (`Clone`, `Send + Sync`): shared, reference-counted FFmpeg `AVHWDeviceContext` wrapper (`av_buffer_ref` /
   `av_buffer_unref`). `HardwareDevice::vulkan(&VulkanDevice)` wraps `koma-render`'s shared Vulkan device in
   `AV_HWDEVICE_TYPE_VULKAN` on Linux (storing the extension arrays and Vulkan 1.1/1.2/1.3/video feature `pNext` chain in
