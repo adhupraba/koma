@@ -3,7 +3,7 @@
 use anyhow::{Context, bail};
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::Child;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// How a command whose output went to the terminal ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,6 +184,12 @@ pub trait System {
     /// # Errors
     /// Fails when the folder cannot be read.
     fn list_dir(&self, path: &str) -> io::Result<Vec<String>>;
+
+    /// When a file was last written.
+    ///
+    /// # Errors
+    /// Fails when the file system cannot tell.
+    fn modified(&self, path: &str) -> io::Result<SystemTime>;
 
     /// Whether a file or folder exists.
     fn exists(&self, path: &str) -> bool;

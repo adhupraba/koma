@@ -7,7 +7,7 @@ use crate::system::{Captured, Ended, RunOutcome, System, absolute_path, normaliz
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 /// Runs processes and reads files relative to `root`.
 pub struct RealSystem {
@@ -109,6 +109,10 @@ impl System for RealSystem {
             .collect::<io::Result<Vec<_>>>()?;
         names.sort();
         Ok(names)
+    }
+
+    fn modified(&self, path: &str) -> io::Result<SystemTime> {
+        std::fs::metadata(self.root.join(path))?.modified()
     }
 
     fn exists(&self, path: &str) -> bool {

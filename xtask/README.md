@@ -10,7 +10,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 | `ci [--base <rev>] [--shard <k/n>] [--in-place]` | Every gate in order, stopping at the first failure: fmt, clippy, check-exclusions, lint-tokens, check-docs, check-identity, check-features, deny, coverage (100 % lines and regions, unit tests), doc tests, mutants on the diff from the merge base of `<rev>` (default `HEAD`) within 15 minutes; with `--shard`, only that shard of the mutants; `--in-place` runs cargo-mutants in the source tree (CI only, [ADR-0050](../docs/adr/0050-mutation-budget-900-s-and-in-place-ci.md)) |
 | `mutants [--base <rev>] [--shard <k/n>] [--in-place]` | The mutation gate of `ci` alone, with the same budget (the second shard in CI); `--in-place` runs cargo-mutants in the source tree |
 | `mutants-full` | Mutation testing of the whole workspace, no time budget (weekly schedule) |
-| `test-runner <program> [args]` | Runs a test binary with `RUSTC_BOOTSTRAP=1` in the current folder; cargo calls it as the target runner during the mutation gate, not meant to be typed ([ADR-0054](../docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)) |
+| `test-runner <program> [args]` | Runs a test binary with `RUSTC_BOOTSTRAP=1` in the current folder, the mutated module's tests first ([ADR-0056](../docs/adr/0056-mutated-module-tests-first.md)); cargo calls it as the target runner during the mutation gate, not meant to be typed ([ADR-0054](../docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)) |
 | `lint-tokens` | No colour (`#rgb`, `rgb(`, `hsv(`, `Colors.x`), length (`px`, `phx`, `pt`, `in`, `mm`, `cm`, `rem`) or duration (`ms`, `s`) literal other than zero in `.slint` files outside `crates/koma-ui/ui/theme/` ([ADR-0007](../docs/adr/0007-centralised-theme-tokens.md)); comments and strings are ignored, `%`, `deg` and plain numbers are allowed |
 | `check-docs` | In every Markdown file git lists: relative targets of inline links, images and reference definitions name an existing file or folder, and anchors into Markdown files match a heading as GitHub slugs it; every folder with a `Cargo.toml` (other than the root) has a `README.md`; every ADR is in [the index](../docs/adr/README.md) with the same first status word |
 | `check-identity` | The identity in `crates/koma-app/Cargo.toml` (`[package.metadata.packager]`) equals its copies: the Flatpak manifest `id`, desktop file `Name` and `Icon`, metainfo `<id>`, `<name>` and developer `<name>`, `[package.metadata.winresource]` `CompanyName` and `ProductName`, and `authors` (= the publisher); the Flatpak files must exist, named after the identifier ([packaging/flatpak](../packaging/flatpak/README.md)). Validators (`desktop-file-validate`, `appstreamcli`) run in CI, not here |
@@ -23,9 +23,9 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 
 ## Public API
 - `run(args, sys, out) -> ExitCode` — parses and runs a command; 0 = pass, 1 = fail or error, 2 = usage error.
-- `runner::{install, run, COMMAND, FOLDER}` — copies xtask to `target/xtask/runner` and names it in `CARGO_TARGET_<TRIPLE>_RUNNER` (host triple from `rustc -vV`); `run` is the runner itself; `ABNORMAL_EXIT`, `reports_failure` and `shows_failure` are the lines it and the gate look for.
+- `runner::{install, run, COMMAND, FOLDER}` — copies xtask to `target/xtask/runner` and names it in `CARGO_TARGET_<TRIPLE>_RUNNER` (host triple from `rustc -vV`); `run` is the runner itself; `TEST_ARGS` are the gate's test binary arguments; `ABNORMAL_EXIT`, `reports_failure` and `shows_failure` are the lines it and the gate look for.
 - `System` — the boundary to the machine (`run`, `run_here`, `current_exe`, `capture`, `read_to_string`, `write`, `read_bytes`, `create_dir_all`,
-  `remove_dir_all`, `copy`, `env_var`, `list_dir`, `exists`, `absolute`, `set_child_env`, `parallelism`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
+  `remove_dir_all`, `copy`, `env_var`, `list_dir`, `modified`, `exists`, `absolute`, `set_child_env`, `parallelism`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
   `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
 - `system::{ChildProcess, supervise, relay, Ended, Exit}` — passing on a child's output and killing it at a given line.
 - `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
@@ -85,6 +85,10 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   must be Koma's own program: macOS removes `DYLD_LIBRARY_PATH` from system programs, and Windows has no `env`. It
   runs in the folder cargo started it in (the package folder). Cargo splits the runner string at spaces, so the
   workspace path must have none (`ffmpeg build` already refuses one).
+- With the gate's arguments the runner starts a test binary twice: the tests of the module of the newest `src/**/*.rs`
+  file (cargo-mutants' mutated file), then, if they pass, all others
+  ([ADR-0056](../docs/adr/0056-mutated-module-tests-first.md)). Every `tests` module must therefore pass on its own,
+  and the other tests without it; otherwise the mutants of that module count as caught whatever they change.
 - The runner reads the standard output of a test binary line by line. Code under test must not write a line starting
   with `test result: FAILED.` straight to the process's output, past libtest's capture: the runner would kill the binary
   and report a failure. Tests of the runner therefore write to a buffer. Killing a binary does not end processes it
