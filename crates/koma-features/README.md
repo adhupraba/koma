@@ -8,8 +8,10 @@ does, so a per-crate build (every mutant and every mutation baseline) reuses wha
 None.
 
 ## Invariants
-- Other crates depend on it under `[dev-dependencies]` only, so the program and its packages gain no features.
-- It adds no crate or version to `Cargo.lock` that the workspace does not already use.
+- Other crates depend on it under `[dev-dependencies]` only, so the program and its packages gain no features. Tests
+  and examples of a crate do get them.
+- It adds no crate or version to `Cargo.lock` that the workspace does not already use. `cargo xtask check-features`, part
+  of `cargo xtask ci`, fails on an entry that no other package depends on.
 - Every workspace crate has the dev-dependency; a new crate needs it too.
 
 ## How to test

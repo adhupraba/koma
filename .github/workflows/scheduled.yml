@@ -85,6 +85,15 @@ jobs:
           # rust-cache turns incremental builds off, but this run rebuilds the crates hundreds of times.
           CARGO_INCREMENTAL: "1"
         run: cargo xtask mutants-full
+      # Test builds share the features of the whole workspace (ADR-0055), so only this shows a crate that uses a feature
+      # none of its manifests asks for. One crate per command: several -p options would unify their features.
+      - name: Check each crate on its own
+        if: ${{ !cancelled() }}
+        run: |
+          eval "$(cargo xtask ffmpeg env)"
+          for crate in $(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name'); do
+            cargo check --locked -p "$crate"
+          done
 
   # Fuzzes koma-ffmpeg and koma-subs (ADR-0026) on a dated nightly toolchain; not a required check. A crash fails the
   # run and uploads its input, which becomes a regression test (docs/testing/strategy.md). The fuzz workspace depends

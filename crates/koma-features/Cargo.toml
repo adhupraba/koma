@@ -11,6 +11,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# No code, so no test harness and no doc tests.
+[lib]
+test = false
+doctest = false
+
 # Every entry is the feature set that `cargo test --workspace` resolves for that crate; nothing here is used by code.
 # Other crates depend on this one only as a dev-dependency. README.md tells how to check and update the list.
 # `[dependencies]` also holds crates that the workspace build uses both in the program and in build scripts: it then
