@@ -6,12 +6,19 @@ use std::{iter, slice};
 use koma_core::fakes::MemoryRandomAccess;
 use koma_core::{PlaybackError, TrackKind, TrackSource};
 use koma_ffmpeg::{ReceiveOutcome, VideoFrame};
+use koma_subs::{VideoColour, VideoMatrix};
 
 use super::*;
 use crate::core::Lane;
 use crate::packets::Load;
 use crate::resolve::playable;
-use crate::test_media::{H264_AAC_MP4, H264_AAC_TS, HEVC10_FEATURES_MKV, demuxer, info, path, ts};
+use crate::subtitles::{
+    FONT_LIMIT, STORE_LIMIT, StoredPacket, SubtitleSource, VideoGeometry, fonts,
+};
+use crate::test_media::{
+    H264_AAC_MP4, H264_AAC_TS, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV,
+    SUBS_MOVTEXT_MP4, demuxer, info, path, ts,
+};
 use crate::worker::{OwnThreads, Wake, spawn};
 
 const VIDEO: Option<TrackId> = Some(TrackId(0));
@@ -147,6 +154,7 @@ struct Bench {
     video: Arc<PacketQueue<VideoDecoder>>,
     audio: Arc<PacketQueue<AudioDecoder>>,
     shifts: (i64, i64),
+    store: Arc<SubtitleStore>,
 }
 
 impl Bench {
@@ -170,8 +178,19 @@ impl Bench {
         let (interrupt, opened) = (Interrupt::new(), Arc::default());
         let tell = move |input| tell.send(input).unwrap();
         let open = opener(clips, Arc::clone(&opened), hook);
+        let store = Arc::new(SubtitleStore::new(STORE_LIMIT));
+        let worker = DemuxWorker::new(
+            Arc::new(film),
+            open,
+            interrupt.clone(),
+            limits,
+            None,
+            store.clone(),
+            tell,
+        );
         Self {
-            worker: DemuxWorker::new(Arc::new(film), open, interrupt.clone(), limits, None, tell),
+            worker,
+            store,
             interrupt,
             told,
             opened,
@@ -697,8 +716,14 @@ fn a_track_that_does_not_decode_is_broken_alone() {
         .iter()
         .find(|track| track.kind == TrackKind::Subtitle);
     let text = text.unwrap().stream(0);
-    for (track, lane) in [(0, Lane::Video), (1, Lane::Audio)] {
-        let film = with_streams(&whole, track, &[text]);
+    // And for the picture the second sound stream, whose packets are read and go nowhere.
+    let cases = [
+        (0, text, Lane::Video),
+        (1, text, Lane::Audio),
+        (0, Some(2), Lane::Video),
+    ];
+    for (track, stream, lane) in cases {
+        let film = with_streams(&whole, track, &[stream]);
         let hook = free();
         let mut bench = Bench::with(film, clips.clone(), Limits::NORMAL, hook);
         let (video, audio) = bench.play(0);
@@ -1089,7 +1114,9 @@ fn a_blocked_read_ends_when_a_command_comes() {
         let interrupt = interrupt.clone();
         move |_| {
             let tell = move |input| drop(tell.send(input));
-            DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, None, tell)
+            let store = Arc::new(SubtitleStore::new(STORE_LIMIT));
+            let limits = Limits::NORMAL;
+            DemuxWorker::new(playable, opener, interrupt, limits, None, store, tell)
         }
     };
     let handle = spawn(&OwnThreads, "demux", interrupt, build, |_| ()).unwrap();
@@ -1166,9 +1193,9 @@ fn a_place_inside_a_jump_plays_what_follows_the_jump() {
     }
 }
 
-/// The MP4 clip without the index of its pictures. FFmpeg reads its sound, and refuses every seek.
-fn without_index() -> Vec<u8> {
-    let mut clip = H264_AAC_MP4.to_vec();
+/// An MP4 clip without the index of its pictures. FFmpeg reads its other streams, and refuses every seek.
+fn without_index(clip: &[u8]) -> Vec<u8> {
+    let mut clip = clip.to_vec();
     let at = clip.windows(4).position(|name| name == b"stsz").unwrap();
     clip[at + 4..at + 16].fill(0);
     assert!((0..4).all(|n| demuxer(&clip).seek(ms(n * 500)).is_err()));
@@ -1177,7 +1204,7 @@ fn without_index() -> Vec<u8> {
 
 #[test]
 fn a_file_that_cannot_seek_is_read_from_its_start() {
-    let clip = without_index();
+    let clip = without_index(H264_AAC_MP4);
     let mut bench = Bench::new(&[&clip]);
     let (_, whole) = bench.play(0);
     assert_eq!(times(&whole).len(), 95);
@@ -1205,5 +1232,220 @@ fn a_file_that_cannot_seek_is_read_from_its_start() {
     assert_eq!(read_until(&bench.told()), (ms(1_500), Then::Fail(gone)));
     bench.worker.opener = opener;
     bench.play(1_500);
+    assert_eq!(read_until(&bench.told()).1, Then::Finish);
+}
+
+/// The packets of a subtitle track in the store: where each starts in milliseconds, and its segment.
+fn subtitles(bench: &Bench, track: u32) -> Vec<(i64, usize)> {
+    let (mut all, mut batch, mut after) = (Vec::new(), Vec::new(), 0);
+    loop {
+        after = bench.store.arrived(TrackId(track), after, &mut batch);
+        if batch.is_empty() {
+            all.sort_unstable();
+            return all;
+        }
+        let at = batch.iter().map(|packet| {
+            // The packet keeps the times of its file.
+            let file = packet.packet.pts().unwrap().as_nanos();
+            assert_eq!(packet.start.as_nanos() - packet.shift, file);
+            (packet.start.as_millis(), packet.segment)
+        });
+        all.extend(at);
+    }
+}
+
+#[test]
+fn every_subtitle_track_is_read() {
+    let mut bench = Bench::new(&[SUBS_BITMAP_MKV]);
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    let in_first = |times: &[i64]| times.iter().map(|at| (*at, 0)).collect::<Vec<_>>();
+    assert_eq!(subtitles(&bench, 1), in_first(&[200, 800, 1_000, 1_800]));
+    assert_eq!(subtitles(&bench, 2), in_first(&[200, 1_000]));
+    assert_eq!(subtitles(&bench, 3), in_first(&[200, 800, 1_000, 1_800]));
+    let mut batch = Vec::new();
+    bench.store.arrived(TrackId(2), 0, &mut batch);
+    assert_eq!(batch[0].duration, Some(ms(600)));
+    // Nothing of them is in a queue of picture or sound.
+    assert_eq!(times(&bench.take().0).len(), 50);
+}
+
+#[test]
+fn fonts_video_and_sources_are_described() {
+    let mut bench = Bench::new(&[SUBS_ASS_FONT_MKV]);
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    let fonts = bench.store.fonts();
+    let [font] = &fonts[..] else {
+        panic!("{fonts:?}");
+    };
+    assert_eq!(font.name, "InstrumentSans-Medium.ttf");
+    assert_eq!(font.data.len(), 86_924);
+    let video = VideoGeometry {
+        width: 320,
+        height: 240,
+        sample_aspect: (1, 1),
+        colour: VideoColour {
+            matrix: VideoMatrix::Bt709,
+            full_range: false,
+        },
+        frame_rate: Some(25.0),
+    };
+    assert_eq!(bench.store.video_at(ms(0)), Some(video));
+    let source = bench.store.take_source(TrackId(1), 0);
+    assert!(
+        matches!(source, Some(SubtitleSource::Ass(header)) if header.starts_with(b"[Script Info]"))
+    );
+    assert_eq!(subtitles(&bench, 1), [(200, 0), (1_000, 0)]);
+}
+
+#[test]
+fn fonts_over_the_total_limit_are_left_out() {
+    let file = demuxer(SUBS_ASS_FONT_MKV);
+    assert!(fonts(file.attachments(), 1).is_empty());
+    assert_eq!(fonts(file.attachments(), FONT_LIMIT).len(), 1);
+    assert_eq!((STORE_LIMIT, FONT_LIMIT), (32 << 20, 64 << 20));
+}
+
+#[test]
+fn geometry_is_set_again_for_a_reused_file() {
+    let mut bench = Bench::new(&[SUBS_ASS_FONT_MKV]);
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    let video = bench.store.video_at(ms(0)).unwrap();
+    let other = VideoGeometry { width: 1, ..video };
+    bench.store.set_video(0, ms(0), other);
+    bench.go(1_000, true, VIDEO, None);
+    bench.run();
+    assert_eq!(bench.opened(), 1);
+    assert_eq!(bench.store.video_at(ms(0)), Some(video));
+    // Without a picture there is nothing to tell.
+    bench.store.set_video(0, ms(0), other);
+    bench.go(0, true, None, None);
+    bench.run();
+    assert_eq!(bench.store.video_at(ms(0)), Some(other));
+}
+
+#[test]
+fn each_part_brings_its_geometry_sources_and_times() {
+    let mut bench = Bench::new(&[SUBS_ASS_FONT_MKV, HEVC10_FEATURES_MKV]);
+    let start = bench.worker.playable.segment_start(1).unwrap();
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    bench.take();
+    assert_eq!(start, ms(2_000));
+    let matrix = |time| bench.store.video_at(time).unwrap().colour.matrix;
+    assert_eq!(matrix(ms(1_999)), VideoMatrix::Bt709);
+    assert_eq!(matrix(start), VideoMatrix::Bt2020);
+    let source = |segment| bench.store.take_source(TrackId(1), segment);
+    assert!(matches!(source(0), Some(SubtitleSource::Ass(_))));
+    assert!(matches!(source(1), Some(SubtitleSource::Text(_))));
+    assert_eq!(
+        subtitles(&bench, 1),
+        [(200, 0), (1_000, 0), (2_200, 1), (3_000, 1)]
+    );
+}
+
+#[test]
+fn a_track_without_a_stream_gets_nothing() {
+    let clips = vec![SUBS_BITMAP_MKV.to_vec()];
+    let film = with_streams(&film(&clips), 1, &[None]);
+    let mut bench = Bench::with(film, clips, Limits::NORMAL, free());
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    assert!(bench.store.take_source(TrackId(1), 0).is_none());
+    assert!(subtitles(&bench, 1).is_empty());
+    let source = bench.store.take_source(TrackId(2), 0);
+    assert!(matches!(source, Some(SubtitleSource::Bitmap(_))));
+    assert_eq!(subtitles(&bench, 2).len(), 2);
+}
+
+#[test]
+fn a_subtitle_track_that_does_not_decode_says_so() {
+    let clips = vec![SUBS_ASS_FONT_MKV.to_vec()];
+    // The picture in place of the subtitles.
+    let film = with_streams(&film(&clips), 1, &[Some(0)]);
+    let mut bench = Bench::with(film, clips, Limits::NORMAL, free());
+    bench.play(0);
+    let source = bench.store.take_source(TrackId(1), 0);
+    assert!(matches!(
+        source,
+        Some(SubtitleSource::Unsupported(PlaybackError::Failed))
+    ));
+    assert_eq!(read_until(&bench.told()).1, Then::Finish);
+}
+
+#[test]
+fn subtitle_packets_found_while_seeking_are_stored() {
+    // FFmpeg cannot seek in it, so the place is searched from the start, and all lines are passed on the way.
+    let clip = without_index(SUBS_MOVTEXT_MP4);
+    let mut bench = Bench::new(&[&clip]);
+    bench.go(1_500, true, VIDEO, None);
+    bench.run();
+    let stored = subtitles(&bench, 1);
+    assert!(stored.contains(&(200, 0)), "{stored:?}");
+    assert!(stored.contains(&(800, 0)), "{stored:?}");
+}
+
+#[test]
+fn what_an_interrupted_seek_set_aside_is_not_stored() {
+    let mut bench = Bench::new(&[SUBS_ASS_FONT_MKV]);
+    bench.go(0, false, VIDEO, None);
+    bench.run();
+    // As a search far ahead leaves the file when a command interrupts it.
+    let mut lines = demuxer(SUBS_ASS_FONT_MKV);
+    lines.set_active_streams(&[1]);
+    let file = bench.worker.file.as_mut().unwrap();
+    assert!(lines.read_packet(&mut file.packet).unwrap());
+    file.packet.shift(ms(100_000));
+    file.set_aside();
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    assert_eq!(subtitles(&bench, 1), [(200, 0), (1_000, 0)]);
+}
+
+#[test]
+fn a_far_seek_keeps_its_lines_in_a_full_store() {
+    let mut bench = Bench::new(&[SUBS_ASS_FONT_MKV]);
+    // Room for two lines, filled with some from the start of the film.
+    let store = Arc::new(SubtitleStore::new(1_100));
+    bench.worker.store = Arc::clone(&store);
+    bench.store = store;
+    for data in [b"one", b"two"] {
+        let line = StoredPacket {
+            start: MediaTime::ZERO,
+            shift: 0,
+            duration: None,
+            segment: 0,
+            packet: Packet::from_data(data).unwrap(),
+            number: 0,
+            hash: 0,
+        };
+        bench.store.push(TrackId(7), line);
+    }
+    bench.go(1_000, true, VIDEO, None);
+    bench.run();
+    assert_eq!(subtitles(&bench, 1), [(1_000, 0)]);
+}
+
+#[test]
+fn a_sparse_subtitle_track_never_makes_reading_wait() {
+    let clips = vec![SUBS_ASS_FONT_MKV.to_vec()];
+    let limits = Limits {
+        bytes: 1,
+        length: Duration::from_mins(1),
+        most: 1 << 20,
+    };
+    let mut bench = Bench::with(film(&clips), clips, limits, free());
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    // The picture is full before the first line, and that is enough to wait.
+    assert_eq!(bench.video.load().unwrap().packets, 1);
+    assert!(subtitles(&bench, 1).is_empty());
+    for _ in 0..200 {
+        bench.take();
+        bench.run();
+    }
+    assert_eq!(subtitles(&bench, 1).len(), 2);
     assert_eq!(read_until(&bench.told()).1, Then::Finish);
 }

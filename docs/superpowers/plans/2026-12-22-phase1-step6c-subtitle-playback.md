@@ -69,7 +69,7 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 |---|---|---|---|
 | 6c-1 `feat/subs-decode` | 1 to 3 | `koma-ffmpeg` APIs, test clips, `koma-core` types | about 100 (5) |
 | 6c-2 `feat/subs-tracks` | 4, 5 | `koma-subs` bitmap and header functions, sidecar tracks | about 155 (20; `koma-subs` runs under `cargo test`) |
-| 6c-3 `feat/subs-store` | 6 | packet store and demux routing | about 75 (75) |
+| 6c-3 `feat/subs-store` | 6 | packet store and demux routing | 111 (108); kept whole because the store is one unit |
 | 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | about 55 (55) |
 | 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | about 75 (75) |
 | 6c-6 `feat/subs-sidecar` | 9 | sidecar files | about 30 (30) |
@@ -344,11 +344,12 @@ Demux rules:
 - `Reading` converts them with a copy of `Times` (so they never move the jump correction), sets `start` and `shift` and pushes them; a packet without a time, or starting at or after the part's end, is dropped. `must_wait` does not look at subtitles.
 - The engine creates a new store on every `Action::Replace`, also when a hung demux thread is replaced; the old thread keeps only the old store.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `store.rs`: `re_read_packets_are_not_stored_twice`, `events_at_one_time_with_other_bytes_are_kept`, `the_farthest_packet_of_an_unselected_track_goes_first`, `the_selected_track_goes_last`, `side_data_counts_against_the_limit` (a packet of the `h264-aac.ts` clip: `size() > data().len()` and the cost is `size() + 512`), `batches_are_bounded_and_resume` (100 packets: 64, then 36), `a_source_is_handed_out_once`, `the_first_description_and_fonts_count`, `the_geometry_of_the_part_at_a_time_is_given`, `a_later_geometry_of_a_part_replaces_the_first`.
   - `demux/tests.rs`: `every_subtitle_track_is_read` (all three tracks of `subs-bitmap.mkv` have packets, first at 200 ms), `fonts_video_and_sources_are_described` (`subs-ass-font.mkv`: one font, 320x240, `Ass`), `fonts_over_the_total_limit_are_left_out` (limit 1), `geometry_is_set_again_for_a_reused_file`, `subtitle_packets_found_while_seeking_are_stored` (seek to 1.5 s), `a_sparse_subtitle_track_never_makes_reading_wait`.
-- [ ] **Step 2:** fails. **Step 3:** implement (mark the read side for task 8; `window` and the decoder inside `Bitmap` for task 12, `frame_rate` for task 9, `set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): store subtitle packets`. Open PR 6c-3.
+- [x] **Step 2:** fails. **Step 3:** implement (mark the read side for task 8; `window` and the decoder inside `Bitmap` for task 12, `frame_rate` for task 9, `set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): store subtitle packets`.
+- [ ] **Step 6:** Open PR 6c-3.
 
 ### Task 7: Canvas queue, upcoming picture times and layout
 
@@ -532,6 +533,13 @@ A cue is active from its start until its end, or until the next cue starts. Its 
 - [ ] **Step 2:** `cargo test --release -p koma-subs --test render_time -- --ignored --nocapture`; record the figures, machine and date in `performance.md` and the pull request, and compare them with the 41.7 ms of a 24 fps frame. Record the ring size that spec §6.4 leaves to measurement: two waiting canvases, the memory of four canvases at 1920x1080 and 3840x2160, and that two frame intervals cover the maximum render time (else raise `READY`).
 - [ ] **Step 3:** Record in `progress.md` under deferred findings: after a seek into unread parts of a file, a cue that began before the seek's keyframe is missing until the next cue; subtitle times after an MPEG-TS time jump use the correction of the sound and picture read so far; a negative delay longer than the demuxer's read-ahead shows cues late; a multi-part film uses the fonts of the first part opened. Set 6c done in `progress.md` and `roadmap.md`.
 - [ ] **Step 4:** Commit `docs(subs): record step 6c results`. Open PR 6c-8.
+
+### Rulings from the task 6 reviews (binding for tasks 8, 11 and 12)
+
+These replace the (start, hash) fed-set and the `watch` signature where the task text differs.
+
+- **Replaced lines (tasks 8 and 12).** The store may replace a line, or take back an evicted one at another start. The worker keeps a map from identity (segment, `start - shift`, duration, hash) to the start it fed, for text and ASS. Unknown identity: feed it and record the start. Same start: skip. Different start: mark the track stale and, after draining `arrived`, reload once (`reset_track`, clear the map, feed again from number 0, reset the canvas queue, force a render). Bitmap keeps the same map for packets decoded since the last flush and reads `arrived` as well as `window`; a known identity at another start flushes the decoder, clears the timeline and decodes the window again. Tests: a replaced line shows only at its new start (text, ASS, bitmap); an evicted line read again at another start shows once.
+- **Playhead epoch (tasks 8 and 11).** `set_playhead(epoch, to)` records the epoch of the `Go`. `watch(selected, at: Option<(u32, MediaTime)>)` always updates the selection and moves the playhead only when the epoch is not older than the recorded one. The worker passes `upcoming().epoch` with the cue time, or `None` with no picture waiting. Test: `set_playhead(2, 10 s)` then `watch` with `(1, 0 s)` changes the selection and keeps 10 s.
 
 ## Rulings
 

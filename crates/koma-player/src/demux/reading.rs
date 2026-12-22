@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use koma_core::MediaTime;
+use koma_core::{MediaTime, Playable, TrackKind};
 use koma_ffmpeg::{
     AudioDecoder, Demuxer, FfmpegError, HardwareDevice, Packet, StreamKind, VideoDecoder,
 };
@@ -12,6 +12,7 @@ use super::file::{File, Streams, time};
 use super::{Feed, Limits};
 use crate::core::{Input, Lane, Level, Then};
 use crate::packets::{Item, Load, PacketQueue, Part};
+use crate::subtitles::{StoredPacket, SubtitleStore};
 
 /// Extra hardware surfaces beyond FFmpeg's DPB size: `FrameQueue::ROOM` 6 waiting + 1 shown + 3 in-flight GPU
 /// submissions + the video thread's `frame` and `kept` + a margin of 2. A spare frame keeps its last surface until it
@@ -38,6 +39,13 @@ pub(super) struct Span {
     pub(super) end: Option<MediaTime>,
 }
 
+/// Where the subtitle packets of a film go.
+#[derive(Clone)]
+pub(super) struct Sink {
+    pub(super) playable: Arc<Playable>,
+    pub(super) store: Arc<SubtitleStore>,
+}
+
 /// A part while it is read.
 pub(super) struct Reading {
     pub(super) file: File,
@@ -46,6 +54,7 @@ pub(super) struct Reading {
     audio: Option<Side<AudioDecoder>>,
     /// Packets that come before those still in the file.
     held: VecDeque<Packet>,
+    sink: Sink,
     times: Times,
     /// Up to where silence was sent.
     quiet: MediaTime,
@@ -71,6 +80,7 @@ struct Side<D> {
 }
 
 /// What the packets of both streams share.
+#[derive(Clone, Copy)]
 struct Times {
     span: Span,
     /// The format lets times jump.
@@ -95,6 +105,7 @@ impl Reading {
         span: Span,
         held: VecDeque<Packet>,
         hardware: Option<&HardwareDevice>,
+        sink: Sink,
     ) -> (Self, Vec<(Lane, FfmpegError)>) {
         let go = feed.go;
         let demuxer = &file.demuxer;
@@ -130,6 +141,7 @@ impl Reading {
             video,
             audio,
             held,
+            sink,
             times,
             quiet: go.to,
             blind: false,
@@ -169,8 +181,10 @@ impl Reading {
         self.times.far || video && audio
     }
 
-    /// Hands the decoders over.
+    /// Hands the decoders over, and stores the subtitles found on the way here.
     pub(super) fn begin(&mut self) {
+        // Before anything else is read, while no time is known that would look like a jump from theirs.
+        self.keep_subtitles();
         let until = self.until();
         if let Some(side) = &mut self.video {
             side.begin();
@@ -209,8 +223,21 @@ impl Reading {
         more
     }
 
-    /// Puts the packet into its queue. Only the streams that play are read.
+    /// Stores the subtitle packets set aside.
+    fn keep_subtitles(&mut self) {
+        while let Some(packet) = self.file.subtitles.pop() {
+            self.sink.keep(self.file.segment, self.times, packet);
+        }
+    }
+
+    /// Puts the packet into its queue, or into the store. Only the streams that play and the subtitles are read.
     fn take(&mut self) {
+        // A subtitle adds nothing to the picture or the sound.
+        if self.file.is_subtitle(self.file.packet.stream_index()) {
+            self.file.set_aside();
+            self.keep_subtitles();
+            return;
+        }
         let packet = &mut self.file.packet;
         let stream = Some(packet.stream_index());
         if let Some(side) = self.video.as_mut().filter(|side| side.stream == stream) {
@@ -411,9 +438,42 @@ impl Times {
     fn playable(&self, at: i64) -> MediaTime {
         MediaTime::from_nanos(at.saturating_add(self.span.shift))
     }
+
+    /// Where a subtitle packet of the file time `at` starts in the Playable, and what that adds to its file time; `None` at
+    /// or after the end of the part. It takes a copy, so that a subtitle never moves what closes the jumps.
+    fn subtitle(mut self, at: MediaTime) -> Option<(MediaTime, i64)> {
+        let closed = self.close(at, None);
+        let start = self.playable(closed);
+        let is_inside = self.span.end.is_none_or(|end| start < end);
+        is_inside.then(|| (start, start.as_nanos().saturating_sub(at.as_nanos())))
+    }
 }
 
-fn video_sample_aspect(demuxer: &Demuxer, stream: usize) -> (u32, u32) {
+impl Sink {
+    /// Stores a subtitle packet of the file of `segment`. One without a time, past the part or of no track is dropped.
+    fn keep(&self, segment: usize, times: Times, packet: Packet) {
+        let is_its = |stream| usize::try_from(stream) == Ok(packet.stream_index());
+        let track = self.playable.tracks().iter().find(|track| {
+            track.kind == TrackKind::Subtitle && track.stream(segment).is_some_and(is_its)
+        });
+        let placed = time(&packet).and_then(|at| times.subtitle(at));
+        if let Some((track, (start, shift))) = track.zip(placed) {
+            let stored = StoredPacket {
+                start,
+                shift,
+                duration: packet.duration(),
+                segment,
+                packet,
+                number: 0,
+                hash: 0,
+            };
+            // One read again is there already.
+            self.store.push(track.id, stored);
+        }
+    }
+}
+
+pub(super) fn video_sample_aspect(demuxer: &Demuxer, stream: usize) -> (u32, u32) {
     demuxer
         .info()
         .streams
@@ -427,8 +487,14 @@ fn video_sample_aspect(demuxer: &Demuxer, stream: usize) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    use koma_core::fakes::MemoryRandomAccess;
+    use koma_core::{Interrupt, TrackId, TrackSource};
+
     use super::*;
-    use crate::test_media::{H264_AAC_MP4, demuxer};
+    use crate::core::Go;
+    use crate::resolve::playable;
+    use crate::subtitles::STORE_LIMIT;
+    use crate::test_media::{H264_AAC_MP4, SUBS_ASS_FONT_MKV, demuxer, info, path};
 
     const SECOND: i64 = 1_000_000_000;
 
@@ -613,6 +679,110 @@ mod tests {
         assert_eq!(queue.load().unwrap().packets, 1);
         assert_eq!((side.last, side.next, side.over), (last, None, false));
         assert_eq!((times.next, side.until), (None, MediaTime::ZERO));
+    }
+
+    #[test]
+    fn a_subtitle_time_is_closed_and_shifted_like_the_others() {
+        let seconds = |at| MediaTime::from_nanos(at * SECOND);
+        let mut times = times(true);
+        times.span.shift = 10 * SECOND;
+        times.span.end = Some(seconds(200));
+        times.next = Some(100 * SECOND);
+        let placed = |times: Times, at| {
+            let placed = times.subtitle(seconds(at));
+            placed.map(|(start, shift)| (start.as_nanos() / SECOND, shift / SECOND))
+        };
+        assert_eq!(placed(times, 105), Some((115, 10)));
+        // After a jump, where the other streams are.
+        assert_eq!(placed(times, 501), Some((110, -391)));
+        assert_eq!((times.closed, times.next), (0, Some(100 * SECOND)));
+        // Nothing at or after the end of the part.
+        times.next = Some(189 * SECOND);
+        assert_eq!(placed(times, 189), Some((199, 10)));
+        assert_eq!(placed(times, 190), None);
+        assert_eq!(placed(times, 191), None);
+        times.span.end = None;
+        assert_eq!(placed(times, 191), Some((201, 10)));
+    }
+
+    /// A film with one subtitle track, which is the stream `stream` of its one file.
+    fn sink(stream: u32) -> Sink {
+        let part = (path("part 0"), info(SUBS_ASS_FONT_MKV));
+        let film = playable(&[part], &[]).unwrap();
+        let mut tracks = film.tracks().to_vec();
+        tracks[1].source = TrackSource::Embedded(vec![Some(stream)]);
+        let segments = film.segments().to_vec();
+        Sink {
+            playable: Arc::new(Playable::new(segments, Vec::new(), tracks).unwrap()),
+            store: Arc::new(SubtitleStore::new(STORE_LIMIT)),
+        }
+    }
+
+    /// The first subtitle packet of the clip.
+    fn line() -> Packet {
+        let mut file = demuxer(SUBS_ASS_FONT_MKV);
+        file.set_active_streams(&[1]);
+        let mut packet = Packet::new().unwrap();
+        assert!(file.read_packet(&mut packet).unwrap());
+        packet
+    }
+
+    fn stored(sink: &Sink) -> Vec<Arc<StoredPacket>> {
+        let mut out = Vec::new();
+        sink.store.arrived(TrackId(1), 0, &mut out);
+        out
+    }
+
+    #[test]
+    fn only_a_subtitle_with_a_time_and_a_track_is_kept() {
+        let kept = sink(1);
+        kept.keep(0, times(false), line());
+        let out = stored(&kept);
+        let millis = |time: MediaTime| time.as_millis();
+        let got = (millis(out[0].start), out[0].duration.map(millis));
+        assert_eq!(
+            (got, out[0].shift, out[0].segment),
+            ((200, Some(600)), 0, 0)
+        );
+        // No time, and a stream that no track has. A packet made here is of stream 0, as the video is.
+        let other = sink(0);
+        other.keep(0, times(false), Packet::from_data(b"line").unwrap());
+        other.keep(0, times(false), line());
+        assert!(stored(&other).is_empty());
+    }
+
+    #[test]
+    fn what_was_set_aside_is_stored_before_anything_else() {
+        koma_ffmpeg::init().unwrap();
+        let interrupt = Interrupt::new();
+        let source = MemoryRandomAccess::new(SUBS_ASS_FONT_MKV.to_vec(), interrupt.clone());
+        let mut file = File::open(0, Box::new(source), interrupt).unwrap();
+        file.packet = line();
+        file.set_aside();
+        let wake = crate::worker::Wake::default;
+        let feed = Feed {
+            go: Go {
+                epoch: 1,
+                to: MediaTime::ZERO,
+                exact: true,
+                video: None,
+                audio: None,
+            },
+            video: Arc::new(PacketQueue::new(wake(), wake())),
+            audio: Arc::new(PacketQueue::new(wake(), wake())),
+        };
+        let streams = Streams {
+            video: None,
+            audio: None,
+        };
+        let span = times(false).span;
+        let sink = sink(1);
+        let held = VecDeque::new();
+        let (mut reading, _) = Reading::new(feed, file, streams, span, held, None, sink.clone());
+        assert!(stored(&sink).is_empty());
+        reading.begin();
+        assert_eq!(stored(&sink).len(), 1);
+        assert!(reading.file.subtitles.pop().is_none());
     }
 
     #[test]

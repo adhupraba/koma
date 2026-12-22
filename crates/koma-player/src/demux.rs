@@ -10,15 +10,18 @@ use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use koma_core::{Interrupt, MediaTime, Playable, RandomAccess, SourceError, TrackId, VPath};
-use koma_ffmpeg::{AudioDecoder, FfmpegError, HardwareDevice, Packet, VideoDecoder};
+use koma_core::{
+    Interrupt, MediaTime, Playable, RandomAccess, SourceError, TrackId, TrackKind, VPath,
+};
+use koma_ffmpeg::{AudioDecoder, FfmpegError, HardwareDevice, Packet, StreamKind, VideoDecoder};
 
 use self::file::{File, Streams};
-use self::reading::{Reading, Span};
+use self::reading::{Reading, Sink, Span, video_sample_aspect};
 use crate::core::{Go, Input, Level, Then};
 use crate::decode::playback_error;
 use crate::packets::{Item, PacketQueue};
 use crate::resolve::runs_to_end;
+use crate::subtitles::{FONT_LIMIT, SubtitleSource, SubtitleStore, VideoGeometry, fonts};
 use crate::worker::{Step, Worker};
 
 /// Opens a file. Its reads must end soon after the [`Interrupt`] is triggered. One that does not keeps a thread until it returns.
@@ -63,6 +66,8 @@ impl Limits {
 /// The demux thread's work.
 pub(crate) struct DemuxWorker {
     playable: Arc<Playable>,
+    /// Takes the subtitles, fonts and geometry of the film.
+    store: Arc<SubtitleStore>,
     opener: Opener,
     interrupt: Interrupt,
     limits: Limits,
@@ -117,10 +122,12 @@ impl DemuxWorker {
         interrupt: Interrupt,
         limits: Limits,
         hardware: Option<HardwareDevice>,
+        store: Arc<SubtitleStore>,
         tell: impl Fn(Input) + Send + 'static,
     ) -> Self {
         Self {
             playable,
+            store,
             opener,
             interrupt,
             limits,
@@ -135,11 +142,14 @@ impl DemuxWorker {
     /// Opens the file and finds the place. On an interrupt nothing more happens, because a newer command waits.
     fn go(&mut self, feed: Feed) {
         let go = feed.go;
+        // The store lets go of what is farthest from here, so it has to know before the packets from here arrive.
+        self.store.set_playhead(go.to);
         match self.place(&go) {
             Ok((file, streams, held)) => {
                 let span = self.span(&file);
+                let (hardware, sink) = (self.hardware.as_ref(), self.sink());
                 let (mut reading, broken) =
-                    Reading::new(feed, file, streams, span, held, self.hardware.as_ref());
+                    Reading::new(feed, file, streams, span, held, hardware, sink);
                 for (lane, error) in broken {
                     let level = Level::Broken(playback_error(error));
                     let epoch = go.epoch;
@@ -185,6 +195,7 @@ impl DemuxWorker {
         }
         let mut file = opened?;
         let streams = self.streams(go, at.segment);
+        self.describe_video(&file, streams);
         let target = MediaTime::from_nanos(target);
         let mut held = file.place(target, streams, go.exact);
         if !matches!(
@@ -235,8 +246,8 @@ impl DemuxWorker {
             feed.go.to = start;
             if let Ok((file, streams, held)) = self.place(&feed.go) {
                 let span = self.span(&file);
-                let (mut next, _) =
-                    Reading::new(feed, file, streams, span, held, self.hardware.as_ref());
+                let (hardware, sink) = (self.hardware.as_ref(), self.sink());
+                let (mut next, _) = Reading::new(feed, file, streams, span, held, hardware, sink);
                 if next.is_complete() {
                     next.begin();
                     self.work = Work::Read(Box::new(next));
@@ -253,6 +264,50 @@ impl DemuxWorker {
         (self.opener)(location, self.interrupt.clone())
             .map_err(source_error)
             .and_then(|source| File::open(segment, source, self.interrupt.clone()))
+            .inspect(|file| self.describe(file))
+    }
+
+    /// Tells the store what the file brings for subtitles: its fonts, and how each track is decoded. The first time counts.
+    fn describe(&self, file: &File) {
+        // Both are costly, and the store keeps only what comes first.
+        if !self.store.has_fonts() {
+            self.store
+                .set_fonts(fonts(file.demuxer.attachments(), FONT_LIMIT));
+        }
+        for track in self.playable.tracks() {
+            let stream = track.stream(file.segment).map(usize::try_from);
+            if let (TrackKind::Subtitle, Some(Ok(stream))) = (track.kind, stream)
+                && !self.store.is_described(track.id, file.segment)
+            {
+                let source = SubtitleSource::open(&file.demuxer, stream);
+                self.store.describe(track.id, file.segment, source);
+            }
+        }
+    }
+
+    /// Tells the store the video that the part of `file` shows, if one plays.
+    fn describe_video(&self, file: &File, streams: Streams) {
+        let video = streams.video.and_then(|stream| {
+            let sample_aspect = video_sample_aspect(&file.demuxer, stream);
+            let info = file.info().streams.get(stream);
+            info.and_then(|info| match &info.kind {
+                StreamKind::Video(video) => VideoGeometry::new(video, sample_aspect),
+                _ => None,
+            })
+        });
+        if let Some(video) = video {
+            // The next part opens a while before it shows, so the time it starts at goes with it.
+            let start = self.playable.segment_start(file.segment);
+            self.store
+                .set_video(file.segment, start.unwrap_or_default(), video);
+        }
+    }
+
+    fn sink(&self) -> Sink {
+        Sink {
+            playable: self.playable.clone(),
+            store: self.store.clone(),
+        }
     }
 
     /// The streams of the tracks that play, in the file of `segment`.
