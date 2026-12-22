@@ -46,19 +46,18 @@ A change that fits CI may exceed the budget locally on a slower machine; `cargo 
 CI passes `--in-place` to both shards ([ADR-0050](../adr/0050-mutation-budget-900-s-and-in-place-ci.md)), so
 cargo-mutants tests mutants directly in the checkout and restores each file after its scenario. Local runs keep the
 default copy mode, because a forced interruption in-place could leave tracked files mutated. In-place runs must not be
-followed by a cargo build or test in the same job after the final invocation: a mixed diff starts a second
-cargo-mutants invocation whose baseline rebuilds the reverted files, and the last mutant's build stays in the shared
-target folder.
-cargo-mutants runs most mutants' tests with cargo-nextest and its `mutants` profile in `.config/nextest.toml`
-([ADR-0042](../adr/0042-mutation-tests-with-nextest.md)): the run stops at the first failing test and stops the tests
-still running; doc tests and examples are not built per mutant (the gate builds them once). A mutant that only a
-doc test kills is therefore missed; cover that behaviour with a unit test. For those crates, each test runs in its
-own process.
-For the fast pure suites (`koma-core`, `koma-sources`, `koma-subs` and `xtask`) it runs `cargo test` instead, through
-`.cargo/mutants-cargo.toml` ([ADR-0053](../adr/0053-cargo-test-for-fast-mutation-suites.md)): their many small tests
-run in one process per test binary, avoiding nextest's per-test process startup that dominates macOS mutation time.
-`xtask` splits a diff between the two groups and sums their elapsed times against the shard budget.
-A run fails when a mutant did not build and no line of its log starts with `error: could not compile` (ADR-0043): that means broken
+followed by a cargo build or test in the same job: the last mutant's build stays in the shared target folder.
+cargo-mutants runs each mutant's tests with `cargo test`, one process per test binary, for every crate
+([ADR-0054](../adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)); doc tests and examples are not built per mutant
+(the gate builds them once). A mutant that only a doc test kills is therefore missed; cover that behaviour with a unit
+test. `xtask` passes libtest `--fail-fast`, so a binary stops at its first failing test without waiting for the tests
+still running. The pinned stable toolchain accepts that unstable flag only when `RUSTC_BOOTSTRAP` is set, so `xtask`
+starts each test binary through a copy of itself (`cargo xtask test-runner`) that sets the variable for the test process
+alone, never for cargo, rustc or build scripts. It kills a binary once it has printed the summary of a failed run, and
+says how a binary exited that failed without one. A run fails when the log of a caught mutant holds neither line, so
+that a test binary that cannot run does not count as a failed test.
+A run also fails when a mutant did not build and its log shows a linker failure, or no line of it starts with
+`error: could not compile` (ADR-0043): that means broken
 cargo-mutants settings, which would otherwise pass without testing anything.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
@@ -74,7 +73,10 @@ Settings that keep the mutation gate inside its budget on the slower runners:
   `--in-place`, and run no build or test after the mutation gate.
 - `[profile.dev.build-override] debug = false` in the root `Cargo.toml`: `--workspace` and `--package` builds share
   one build of bindgen and the FFmpeg bindings.
-- `cargo test` for the fast pure suites and cargo-nextest for the others ([ADR-0053](../adr/0053-cargo-test-for-fast-mutation-suites.md)): on 2026-12-21 a local Linux run of 32 `ttml.rs` mutants took 1.374 s per mutant with nextest and 0.942 s with `cargo test`, and the 198 `koma-subs` tests took 0.56 s under `cargo test` on macOS CI against 6 to 7 s for the nextest baseline. PR #80's 142-mutant macOS shard had taken 1040.7 s against the 900 s budget.
+- `cargo test` with `--fail-fast` for every crate ([ADR-0054](../adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)):
+  cargo-nextest started one process per test, which cost process startup, FFmpeg loading and, for GPU tests, a new device
+  each time. Local Linux samples of 776 mutants of four crates took 937 s instead of 1592 s, with the same outcomes
+  (2026-12-22).
 - `opt-level = 1` for `koma-audio` with `lto = "off"` in the dev profile, also in the root `Cargo.toml`: its sample loops are slow
   unoptimised, and with link-time optimisation a small change rebuilds the whole crate. For 236 mutants the macOS gate
   took 774 s before, 802 s with the first setting alone, and 424 s with both. Overflow checks and debug assertions stay on.

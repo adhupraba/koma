@@ -1,8 +1,8 @@
 //! A scripted [`System`] for tests.
 
-use crate::system::{Captured, RunOutcome, System};
+use crate::system::{Captured, ChildProcess, Ended, Exit, RunOutcome, System, supervise};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::io::{self, Write};
 use std::time::Duration;
 
 /// Answers from scripts and records every command it is asked to run.
@@ -22,6 +22,53 @@ pub struct FakeSystem {
     windows_root: bool,
     root: Option<String>,
     uncreatable: BTreeSet<String>,
+    no_current_exe: bool,
+    /// The standard output of a command run by `run_here`.
+    outputs: BTreeMap<String, Vec<u8>>,
+}
+
+/// A child's exit.
+pub fn exit(success: bool, status: &str) -> Exit {
+    Exit {
+        success,
+        status: status.to_owned(),
+    }
+}
+
+/// A child process that prints `output` and ends as `exit` says.
+pub struct FakeChild {
+    output: Vec<u8>,
+    /// `None` means it cannot be waited for.
+    exit: Option<Exit>,
+    /// Whether it was killed.
+    pub killed: bool,
+}
+
+impl FakeChild {
+    pub fn new(output: &[u8], exit: Option<Exit>) -> Self {
+        Self {
+            output: output.to_vec(),
+            exit,
+            killed: false,
+        }
+    }
+}
+
+impl ChildProcess for FakeChild {
+    fn relay(&mut self, to: &mut dyn Write, stop: fn(&[u8]) -> bool) -> bool {
+        crate::system::relay(&mut self.output.as_slice(), to, stop)
+    }
+
+    fn kill(&mut self) -> io::Result<()> {
+        self.killed = true;
+        Ok(())
+    }
+
+    fn wait(&mut self) -> io::Result<Exit> {
+        self.exit
+            .clone()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 impl FakeSystem {
@@ -43,6 +90,18 @@ impl FakeSystem {
     pub fn with_run_writing(mut self, command: &str, path: &str, contents: &str) -> Self {
         self.run_writes
             .insert(command.to_owned(), (path.to_owned(), contents.to_owned()));
+        self
+    }
+
+    /// Makes `run_here` of the command print `output`.
+    pub fn with_output(mut self, command: &str, output: &[u8]) -> Self {
+        self.outputs.insert(command.to_owned(), output.to_vec());
+        self
+    }
+
+    /// Makes `current_exe` fail.
+    pub fn without_current_exe(mut self) -> Self {
+        self.no_current_exe = true;
         self
     }
 
@@ -150,6 +209,36 @@ impl System for FakeSystem {
             Some(Some(outcome)) => Ok(*outcome),
             Some(None) => Err(io::Error::new(io::ErrorKind::NotFound, command)),
         }
+    }
+
+    /// Records the command with `[here]` in front; scripted like `run`, and supervises a child with its scripted
+    /// output.
+    fn run_here(
+        &mut self,
+        program: &str,
+        args: &[String],
+        stop: fn(&[u8]) -> bool,
+    ) -> io::Result<Ended> {
+        let outcome = self.run(program, args)?;
+        // `run` has just recorded the command.
+        let last = self.commands.len() - 1;
+        let command = &self.commands[last];
+        let output = self.outputs.get(command).map_or(&[][..], Vec::as_slice);
+        let status = if outcome.success {
+            "exit status: 0"
+        } else {
+            "exit status: 101"
+        };
+        let mut child = FakeChild::new(output, Some(exit(outcome.success, status)));
+        self.commands[last] = format!("[here] {command}");
+        supervise(&mut child, &mut Vec::new(), stop)
+    }
+
+    fn current_exe(&self) -> io::Result<String> {
+        if self.no_current_exe {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+        Ok("/ws/target/debug/xtask".to_owned())
     }
 
     fn capture(&mut self, program: &str, args: &[String]) -> io::Result<Captured> {

@@ -1,6 +1,0 @@
-# cargo-mutants settings for the fast crates (ADR-0053). They run with `cargo test`, which keeps all
-# tests of a crate in one process per test binary; cargo-nextest starts one process per test and its
-# startup cost dominates these many small tests on macOS.
-gitignore = true
-test_tool = "cargo"
-additional_cargo_args = ["--tests"]
