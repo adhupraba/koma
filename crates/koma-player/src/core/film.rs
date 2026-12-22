@@ -7,11 +7,33 @@ use koma_core::{MediaTime, Playable, PlaybackError, PlayerEvent, PlayerState, Tr
 use super::lanes::{Lane, Lanes, Level};
 use super::{Action, Then};
 
+/// The subtitle track that shows without being asked for: the first forced one in the language of the sound, else the
+/// first default one, else none.
+fn default_subtitle(playable: &Playable, audio: Option<TrackId>) -> Option<TrackId> {
+    let sound = playable
+        .tracks()
+        .iter()
+        .find(|track| Some(track.id) == audio);
+    let language = sound.and_then(|track| track.language.as_deref());
+    let subtitles = || {
+        let tracks = playable.tracks().iter();
+        tracks.filter(|track| track.kind == TrackKind::Subtitle)
+    };
+    let forced = subtitles().find(|track| {
+        let languages = language.zip(track.language.as_deref());
+        // The case of a tag can differ from its source's.
+        track.forced && languages.is_some_and(|(sound, own)| sound.eq_ignore_ascii_case(own))
+    });
+    let default = || subtitles().find(|track| track.default);
+    forced.or_else(default).map(|track| track.id)
+}
+
 /// What is open.
 pub(super) struct Film {
     pub(super) playable: Arc<Playable>,
     pub(super) video: Option<TrackId>,
     pub(super) audio: Option<TrackId>,
+    pub(super) subtitle: Option<TrackId>,
     pub(super) paused: bool,
     pub(super) error: Option<PlaybackError>,
     pub(super) phase: Phase,
@@ -49,7 +71,7 @@ pub(super) struct Scrub {
 }
 
 impl Film {
-    /// With the default track of each kind, else the first.
+    /// With the default picture and sound track, else the first, and the subtitle track that [`default_subtitle`] gives.
     pub(super) fn new(playable: Playable, paused: bool) -> Self {
         let track = |kind| {
             let mut tracks = playable.tracks().iter().filter(|track| track.kind == kind);
@@ -57,9 +79,12 @@ impl Film {
             let default = tracks.find(|track| track.default);
             default.or(first).map(|track| track.id)
         };
+        let video = track(TrackKind::Video);
+        let audio = track(TrackKind::Audio);
         Self {
-            video: track(TrackKind::Video),
-            audio: track(TrackKind::Audio),
+            video,
+            audio,
+            subtitle: default_subtitle(&playable, audio),
             playable: Arc::new(playable),
             paused,
             error: None,
@@ -75,12 +100,10 @@ impl Film {
 
     /// Tells which tracks play.
     pub(super) fn tracks(&self) -> Action {
-        let (video, audio) = (self.video, self.audio);
-        // Subtitle selection is not wired up yet, so no subtitle track is reported.
         Action::Tell(PlayerEvent::Tracks {
-            video,
-            audio,
-            subtitle: None,
+            video: self.video,
+            audio: self.audio,
+            subtitle: self.subtitle,
         })
     }
 
@@ -91,8 +114,7 @@ impl Film {
         let selected = match kind {
             TrackKind::Video => &mut self.video,
             TrackKind::Audio => &mut self.audio,
-            // Subtitles come with phase 1 step 6.
-            TrackKind::Subtitle => return false,
+            TrackKind::Subtitle => &mut self.subtitle,
         };
         if !known || *selected == id {
             return false;
@@ -142,11 +164,21 @@ impl Film {
         match (level, track) {
             (Level::Arrived, _) => out.push(Action::Tell(PlayerEvent::Picture)),
             (Level::Ready, Some(track)) => self.failed.retain(|failed| *failed != track),
-            (Level::Broken(error), Some(id)) if !self.failed.contains(&id) => {
-                self.failed.push(id);
-                out.push(Action::Tell(PlayerEvent::TrackFailed { id, error }));
-            }
+            (Level::Broken(error), Some(id)) => self.track_failed(id, error, out),
             _ => {}
+        }
+    }
+
+    /// Tells the viewer that a track cannot be played, once until it is chosen again.
+    pub(super) fn track_failed(
+        &mut self,
+        id: TrackId,
+        error: PlaybackError,
+        out: &mut Vec<Action>,
+    ) {
+        if !self.failed.contains(&id) {
+            self.failed.push(id);
+            out.push(Action::Tell(PlayerEvent::TrackFailed { id, error }));
         }
     }
 

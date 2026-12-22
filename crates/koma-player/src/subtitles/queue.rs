@@ -45,6 +45,8 @@ pub(crate) struct CanvasQueue {
 
 struct State {
     waiting: VecDeque<CanvasChange>,
+    /// What shows goes with the next take, before any change that waits.
+    cleared: bool,
     /// Canvases for the next changes. They still hold their last drawing. It has room for [`SPARES`] from the start.
     spare: Vec<SubtitleCanvas>,
     /// The worker, woken when it can go on.
@@ -55,6 +57,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             waiting: VecDeque::new(),
+            cleared: false,
             spare: Vec::with_capacity(SPARES),
             wake: Wake::default(),
         }
@@ -79,9 +82,15 @@ impl CanvasQueue {
 
     /// Drops the changes that wait, and keeps their canvases as spares.
     pub(crate) fn reset(&self) {
+        lock(&self.state).drop_waiting();
+    }
+
+    /// Takes what shows off the screen with the next take, whatever the epoch of the picture, and drops the changes
+    /// that wait. Changes pushed afterwards show.
+    pub(crate) fn clear(&self) {
         let mut state = lock(&self.state);
-        let State { waiting, spare, .. } = &mut *state;
-        spare.extend(waiting.drain(..).filter_map(|change| change.canvas));
+        state.drop_waiting();
+        state.cleared = true;
     }
 
     /// Drops the changes that are over before `first_waiting`, the time of the first picture of `epoch` that waits, because the one after
@@ -98,6 +107,18 @@ impl CanvasQueue {
         }
     }
 
+    /// Keeps the queue in use until the guard is dropped.
+    #[cfg(test)]
+    pub(crate) fn hold(&self) -> impl Drop + '_ {
+        lock(&self.state)
+    }
+
+    /// How many spare canvases there are.
+    #[cfg(test)]
+    pub(crate) fn spares(&self) -> usize {
+        lock(&self.state).spare.len()
+    }
+
     /// Drops every spare canvas.
     pub(crate) fn free(&self) {
         let empty = Vec::with_capacity(SPARES);
@@ -107,14 +128,12 @@ impl CanvasQueue {
     }
 
     /// Sets the worker to wake when a canvas comes back or there is room.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn set_wake(&self, wake: Wake) {
         lock(&self.state).wake = wake;
     }
 
     /// Puts on `visible` what shows with `picture`, its epoch and time: every change due by then, in order. Nothing shows without a
     /// picture, or before the first change of its epoch. Never waits: `true` when the queue was in use, so ask again.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn take(&self, visible: &mut Visible, picture: Option<(u32, MediaTime)>) -> bool {
         visible.fresh = false;
         let Some(mut state) = try_lock(&self.state) else {
@@ -123,6 +142,9 @@ impl CanvasQueue {
         let before = (state.waiting.len(), state.spare.len());
         let shown_before = visible.canvas.is_some();
         let mut applied = false;
+        if mem::take(&mut state.cleared) {
+            state.spare.extend(visible.canvas.take());
+        }
         if let Some((epoch, media)) = picture {
             // Changes of older epochs are due too, but they only return their canvases.
             while let Some(change) = state.due(epoch, media) {
@@ -151,6 +173,12 @@ impl CanvasQueue {
 }
 
 impl State {
+    /// Drops the changes that wait, and keeps their canvases as spares.
+    fn drop_waiting(&mut self) {
+        let canvases = self.waiting.drain(..).filter_map(|change| change.canvas);
+        self.spare.extend(canvases);
+    }
+
     /// Takes the first change, when it is of an older epoch, or of `epoch` and from `media` or before.
     fn due(&mut self, epoch: u32, media: MediaTime) -> Option<CanvasChange> {
         let first = self.waiting.front()?;
@@ -235,6 +263,40 @@ mod tests {
         push(&queue, 1, 80, None);
         assert_eq!(take(&queue, &mut visible, 1, 900), (None, false));
         assert_eq!(spares(&queue), [8]);
+    }
+
+    #[test]
+    fn clearing_takes_what_shows_off_whatever_the_picture() {
+        for picture in [Some((1, ms(0))), Some((9, ms(0))), None] {
+            let (queue, mut visible) = (CanvasQueue::default(), Visible::default());
+            push(&queue, 1, 0, Some(8));
+            assert_eq!(take(&queue, &mut visible, 1, 0), (Some(8), true));
+            push(&queue, 1, 40, Some(16));
+            queue.clear();
+            assert!(!queue.take(&mut visible, picture));
+            assert_eq!((width(&visible), visible.fresh), (None, true));
+            assert_eq!((waiting(&queue), spares(&queue)), (0, vec![8, 16]));
+        }
+    }
+
+    #[test]
+    fn a_clear_takes_no_later_change_off() {
+        let (queue, mut visible) = (CanvasQueue::default(), Visible::default());
+        push(&queue, 1, 0, Some(8));
+        assert_eq!(take(&queue, &mut visible, 1, 0), (Some(8), true));
+        queue.clear();
+        push(&queue, 1, 40, Some(16));
+        assert_eq!(take(&queue, &mut visible, 1, 0), (None, true));
+        assert_eq!(take(&queue, &mut visible, 1, 40), (Some(16), true));
+        assert_eq!(take(&queue, &mut visible, 1, 80), (Some(16), false));
+        // Both wait for the same take.
+        queue.clear();
+        push(&queue, 1, 80, Some(4));
+        assert_eq!(take(&queue, &mut visible, 1, 80), (Some(4), true));
+        // A reset does not take a clear back.
+        queue.clear();
+        queue.reset();
+        assert_eq!(take(&queue, &mut visible, 1, 80), (None, true));
     }
 
     #[test]

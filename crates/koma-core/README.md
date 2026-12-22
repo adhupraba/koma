@@ -40,8 +40,8 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   with "Centre") plus `Unknown`. Names only; the FFmpeg ids live in the wrapper crate.
 - `Command`, `PlayerState`, `PlayerEvent` and `PlaybackError` — what the player is asked and what it reports; every time is Playable time.
   Subtitles have `Command::SetSubtitleDelay` (positive shows them later) and `SetSubtitleStyle(TextStyle)`,
-  `PlayerEvent::Tracks` names the subtitle track too, and `PlayerEvent::Subtitles` asks for one redraw. The player
-  acts on these commands and events from later step 6c pull requests on.
+  `PlayerEvent::Tracks` names the subtitle track too, and `PlayerEvent::Subtitles` asks for one redraw: the subtitles
+  to show have changed, also while paused.
   `Speed::new(thousandths)` takes 250 to 2,000. `gain(volume, boost)` turns two percentages into the factor for the samples, at most 4.0.
 - `fakes::MemoryRandomAccess` (feature `fakes`; always built for this crate's tests) — bytes in memory:
   `new(data, interrupt)`, `with_max_read(n)` for short reads, `failing_at(offset, error)`.

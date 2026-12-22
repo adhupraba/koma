@@ -26,7 +26,7 @@ koma-core ──► nothing in Koma (no IO)
 | koma-artwork | fetch/decode/resize/cache, BlurHash, colours | no |
 | koma-net | HTTP, TLS, rate limits, retries, cache, offline mode | no |
 | koma-sources | VFS + protocol clients, RandomAccess; since step 3b: the local file source with safe joining of a `VPath`; since step 6a: `LocalSource::list` lists folders for sidecar discovery; a call hanging inside the OS cannot be interrupted ([README](../../crates/koma-sources/README.md)) | no (a protocol needing FFI requires an ADR) |
-| koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts; since step 4b: plays files with sound and picture, seeks exactly or while dragging, and goes on without a sound device; since step 6c: sidecar subtitle tracks and BCP 47 language tags in `resolve` (subtitle playback and hardware decoding follow) ([README](../../crates/koma-player/README.md)) | no |
+| koma-player | engine FSM, clock, threads, Playable/segments, frame scheduler, interrupts; since step 4b: plays files with sound and picture, seeks exactly or while dragging, and goes on without a sound device; since step 6c: sidecar subtitle tracks and BCP 47 language tags in `resolve`, and ASS and text subtitles drawn into a canvas that follows the picture (bitmap subtitles, and hardware decoding on Windows and macOS, follow) ([README](../../crates/koma-player/README.md)) | no |
 | koma-ffmpeg | FFmpeg bindings wrapper, decoder surface pools | **yes** |
 | koma-render | shared GPU setup (`koma_render::open_device`, used by `koma-viewer` and `koma-app` per [ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)), wgpu pipeline, shaders, HW interop, the video texture that Slint draws | **yes** (interop module) |
 | koma-audio | output, DSP, passthrough; since step 4a: channel layouts, mixing, resampling, speed at unchanged pitch, limiter, audio clock, sound device on Linux ([README](../../crates/koma-audio/README.md)) | **yes** (passthrough module) |
@@ -56,8 +56,8 @@ or a Koma-owned swap chain, decided by spike); ADR-0025 lists the rules that kee
 
 ## Threads
 UI (Slint event loop; draws the interface; never blocks) · Tokio pool (IO) and its blocking pool (SQLite, artwork
-decode) · demux · video decode · audio decode · audio callback (real-time) · background jobs (scan, thumbnails) on
-Tokio. In phase 1 the video is drawn on the UI thread, in Slint's before-rendering notifier. Bridges, cancellation,
+decode) · demux · video decode · audio decode · subtitles (renders ahead of the pictures) · audio callback (real-time)
+· background jobs (scan, thumbnails) on Tokio. In phase 1 the video is drawn on the UI thread, in Slint's before-rendering notifier. Bridges, cancellation,
 shutdown order and panic policy: [ADR-0031](../adr/0031-concurrency-and-lifecycle.md).
 
 ## Main flows

@@ -6,7 +6,6 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod text;
-#[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
 mod worker;
 
 use std::sync::Arc;
@@ -19,7 +18,9 @@ use koma_subs::{VideoColour, VideoMatrix};
 
 use crate::decode::playback_error;
 
+pub(crate) use self::queue::{CanvasQueue, Visible};
 pub(crate) use self::store::{StoredPacket, SubtitleStore};
+pub(crate) use self::worker::{SubtitleCommand, SubtitleNote, SubtitleWorker};
 
 /// The most bytes of subtitle packets kept, over all tracks of a film: 32 MiB.
 pub(crate) const STORE_LIMIT: usize = 33_554_432;

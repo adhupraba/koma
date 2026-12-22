@@ -73,7 +73,7 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 | 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | 64 (64) |
 | 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | 101 (101), kept in one pull request |
 | 6c-6 `feat/subs-sidecar` | 9 | sidecar files | 32 (32) |
-| 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | about 60 (60) |
+| 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | 49 (49) |
 | 6c-8 `feat/subs-bitmap` | 12, 13 | bitmap subtitles, measurement, docs | about 45 (45) |
 
 The cap is about 75 `koma-player` mutants per pull request, set from #61, whose macOS shards took 824 s of the 900 s budget for 37 mutants each of `koma-render`, `koma-player` and `koma-viewer`. The spec estimated 120 mutants for 6c; the design is about 600, about 365 of them in `koma-player`. Two neighbouring pull requests may be merged when `cargo mutants --list` shows at most 75 player mutants for both together.
@@ -467,9 +467,9 @@ Behaviour: a selected sidecar is read whole through the opener (more than `koma_
 
 Default selection, after the audio track is chosen: the first forced subtitle track whose language equals the audio track's (both known); else the first one marked default; else none. `SelectTrack` for subtitles tells `Tracks` and `Action::Subtitle` and never starts a new epoch. Delay and style persist across films. `Core::replace` itself pushes `Replace`, `SubtitleDelay`, `SubtitleStyle` and `Subtitle(film.subtitle)`, so the replacement of a hung demux thread in `tick` sends them too. `SubtitleFailed` tells `TrackFailed` once per selection and keeps the selection.
 
-- [ ] **Step 1: Write the failing tests:** `a_forced_track_in_the_sound_language_is_selected`, `else_the_default_subtitle_is_selected`, `else_no_subtitle_is_selected`, `choosing_subtitles_does_not_seek` (no `Go`), `subtitle_settings_reach_each_new_film`, `a_hung_demux_thread_is_replaced_with_the_subtitle_settings`, `a_failed_subtitle_track_is_told_once`. In `player/tests.rs` the `features` clip now reports its forced track as selected.
-- [ ] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): select subtitle tracks`.
+- [x] **Step 1: Write the failing tests:** `a_forced_track_in_the_sound_language_is_selected`, `else_the_default_subtitle_is_selected`, `else_no_subtitle_is_selected`, `choosing_subtitles_does_not_seek` (no `Go`), `subtitle_settings_reach_each_new_film`, `a_hung_demux_thread_is_replaced_with_the_subtitle_settings`, `a_failed_subtitle_track_is_told_once`. In `player/tests.rs` the `features` clip now reports its forced track as selected.
+- [x] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): select subtitle tracks`.
 
 ### Task 11: Engine wiring and the player API
 
@@ -493,9 +493,11 @@ pub use koma_subs::{Rect, SubtitleCanvas};
 
 The engine gains `Thread::Subtitles` (`koma-subtitles`), started with the others. On every `Replace` it sends `Film` with the new number and store before the three actions of task 10 arrive; it keeps `Output` for a restarted thread and sends `Close` on `Halt`. `SubtitleNote::Changed` becomes `PlayerEvent::Subtitles` (not `Picture`, which ends a scrub); `Failed` becomes `Input::SubtitleFailed` only when the film number is current. A crash is handled like the other workers' (ADR-0031). The README records that a text event without a duration shows for 5 s.
 
-- [ ] **Step 1: Write the failing tests** (`player/tests.rs`, add the clips to `FILES` and `koma-subtitles` to the thread names): `subtitles_follow_the_picture`, `a_film_with_a_forced_track_shows_it_without_asking`, `a_viewer_that_draws_only_on_events_sees_subtitles` (the helper calls `frame_at` only after `Picture`, `State` or `Subtitles`, while busy or while the state is active: paused, then select, then delay, then seek; the canvas is right after each), `switching_subtitles_off_clears_them`, `a_seek_never_shows_the_old_subtitle`, `stop_and_open_clear_subtitles`, `a_hung_demux_thread_keeps_the_subtitles` (`hang("koma-demux")`, past the answer time, the cue is drawn from the new store), `a_subtitle_failure_is_told_and_playback_goes_on`, `a_failure_of_the_last_film_is_ignored`, `a_crashed_subtitle_thread_is_an_error`.
-- [ ] **Step 2:** fails. **Step 3:** implement; remove the remaining `dead_code` marks. **Step 4:** `cargo test -p koma-player -p koma-viewer` passes.
+- [x] **Step 1: Write the failing tests** (`player/tests.rs`, add the clips to `FILES` and `koma-subtitles` to the thread names): `subtitles_follow_the_picture`, `a_film_with_a_forced_track_shows_it_without_asking`, `a_viewer_that_draws_only_on_events_sees_subtitles` (the helper calls `frame_at` only after `Picture`, `State` or `Subtitles`, while busy or while the state is active: paused, then select, then delay, then seek; the canvas is right after each), `switching_subtitles_off_clears_them`, `a_seek_never_shows_the_old_subtitle`, `stop_and_open_clear_subtitles`, `a_hung_demux_thread_keeps_the_subtitles` (`hang("koma-demux")`, past the answer time, the cue is drawn from the new store), `a_subtitle_failure_is_told_and_playback_goes_on`, `a_failure_of_the_last_film_is_ignored`, `a_crashed_subtitle_thread_is_an_error`.
+- [x] **Step 2:** fails. **Step 3:** implement; remove the remaining `dead_code` marks. **Step 4:** `cargo test -p koma-player -p koma-viewer` passes.
 - [ ] **Step 5:** Commit `feat(player): show subtitles with the picture`. Open PR 6c-7.
+
+The squash message of PR 6c-7 says "send selection, delay and style again with each new demux thread".
 
 ### Task 12: Bitmap subtitles
 

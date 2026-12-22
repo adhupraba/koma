@@ -205,7 +205,6 @@ impl SubtitleStore {
     }
 
     /// The thread to wake after every change.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn set_wake(&self, wake: Wake) {
         *lock(&self.wake) = wake;
     }
