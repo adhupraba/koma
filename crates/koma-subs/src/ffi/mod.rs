@@ -903,8 +903,17 @@ mod tests {
         assert_eq!(session.render(1_500).images().count(), 0);
     }
 
+    /// `script` from `ass_writer`, refused before libass renders it when its font size is absurd: libass would
+    /// allocate gigabytes for it.
+    fn sized(script: String) -> String {
+        let style = script.split("Style: Default,").nth(1).unwrap();
+        let size: f64 = style.split(',').nth(1).unwrap().parse().unwrap();
+        assert!(size <= 100.0, "font size {size}");
+        script
+    }
+
     fn streaming_session() -> (Session, String) {
-        let header = ass_writer::stream_header(TextStyle::default(), (384, 288));
+        let header = sized(ass_writer::stream_header(TextStyle::default(), (384, 288)));
         let mut session = Session::new(SMALL_CONFIG, None).unwrap();
         session.codec_private(header.as_bytes()).unwrap();
         (session, header)
@@ -1150,7 +1159,7 @@ mod tests {
     fn assert_v95_and_v101(session: &mut Session) {
         // V-95 (a): U+2060 renders invisibly with Instrument Sans (width equal within +-1 px).
         let escaped_cue = simple_cue(0, 1_000_000_000, "a\\b", None);
-        let mut u2060_script = ass_writer::write(&[escaped_cue], TextStyle::default());
+        let mut u2060_script = sized(ass_writer::write(&[escaped_cue], TextStyle::default()));
         u2060_script.push_str("Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,a\\b\n");
         session.load_script(&u2060_script).unwrap();
         let (ex0, _, ex1, _) = render_char_bbox(session, 500);
@@ -1170,7 +1179,7 @@ mod tests {
             }),
         );
         session
-            .load_script(&ass_writer::write(&[top_cue], TextStyle::default()))
+            .load_script(&sized(ass_writer::write(&[top_cue], TextStyle::default())))
             .unwrap();
         let (tx0, ty0, tx1, _) = render_char_bbox(session, 500);
         assert!(
@@ -1195,7 +1204,10 @@ mod tests {
             }),
         );
         session
-            .load_script(&ass_writer::write(&[bottom_cue], TextStyle::default()))
+            .load_script(&sized(ass_writer::write(
+                &[bottom_cue],
+                TextStyle::default(),
+            )))
             .unwrap();
         let (bx0, _, _, by1) = render_char_bbox(session, 500);
         assert!(
@@ -1214,7 +1226,7 @@ mod tests {
         };
         let h_cue = simple_cue(0, 1_000_000_000, "H", None);
         session
-            .load_script(&ass_writer::write(&[h_cue], large_style))
+            .load_script(&sized(ass_writer::write(&[h_cue], large_style)))
             .unwrap();
         let (_, hy0, _, hy1) = render_char_bbox(session, 500);
         let measured_cap_h = f64::from(hy1 - hy0);
@@ -1278,7 +1290,7 @@ mod tests {
             },
             simple_cue(2_000_000_000, 3_000_000_000, "  {a}\\b", None),
         ];
-        let script = ass_writer::write(&cues, TextStyle::default());
+        let script = sized(ass_writer::write(&cues, TextStyle::default()));
         let mut session = Session::new(HD_CONFIG, Some(&script)).unwrap();
         assert_eq!(session.track.event_count(), 2);
         assert_eq!(
