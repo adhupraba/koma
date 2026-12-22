@@ -43,7 +43,8 @@ pub use ffi::packet::Packet;
 pub use ffi::{compiled_versions, runtime_versions};
 pub use formats::{SampleFormat, SampleKind};
 pub use info::{
-    AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind, VideoInfo,
+    Attachment, AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind,
+    VideoInfo,
 };
 pub use version::{Versions, check_versions};
 

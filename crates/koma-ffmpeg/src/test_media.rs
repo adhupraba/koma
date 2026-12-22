@@ -32,6 +32,8 @@ pub(crate) const SINE_1000_500_S16LE_RAW: &[u8] =
 pub(crate) const SQUARE_DSF: &[u8] = include_bytes!("../tests/media/square.dsf");
 /// 257 subtitle streams, over the 256-stream limit.
 pub(crate) const STREAMS_257_MKV: &[u8] = include_bytes!("../tests/media/streams-257.mkv");
+/// 1 s of H.264 with an ASS subtitle stream and an attached font in Matroska.
+pub(crate) const SUBS_ASS_FONT_MKV: &[u8] = include_bytes!("../tests/media/subs-ass-font.mkv");
 
 /// More packets than a test reads from any clip (the largest, `hevc10-features.mkv`, holds 211), so a test that reads
 /// to the end of a file stops there and fails, instead of hanging, when the demuxer never reports the end.
@@ -210,12 +212,13 @@ mod tests {
             SINE_1000_500_S16LE_RAW.len(),
             SQUARE_DSF.len(),
             STREAMS_257_MKV.len(),
+            SUBS_ASS_FONT_MKV.len(),
         ];
         assert_eq!(
             sizes,
             [
                 38_430, 3_925, 13_914, 2_249, 66_694, 80_840, 22_130, 103_994, 19_464, 1_929,
-                42_989, 192_000, 16_476, 44_699
+                42_989, 192_000, 16_476, 44_699, 128_197
             ]
         );
     }

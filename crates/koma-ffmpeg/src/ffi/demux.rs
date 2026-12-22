@@ -3,6 +3,7 @@
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
+use std::slice;
 
 use ffmpeg_sys_next as sys;
 use koma_core::{Interrupt, MediaTime, RandomAccess, SourceError};
@@ -16,11 +17,11 @@ use crate::ffi::packet::Packet;
 use crate::ffi::read_u32;
 use crate::formats::{RawColour, channels_to_read, has_flag};
 use crate::guard::{guarded, non_null};
-use crate::info::MediaInfo;
+use crate::info::{Attachment, MediaInfo, StreamKind};
 use crate::io::IoState;
 use crate::live;
 use crate::probe::{ChapterData, ProbeData, StreamData, chapters_to_copy, map_probe};
-use crate::text::TAG_BYTES;
+use crate::text::{TAG_BYTES, TITLE_MAX, bounded_text};
 
 /// The most streams FFmpeg creates for one file (ADR-0026); it refuses the next one.
 const MAX_STREAMS: c_int = 256;
@@ -42,9 +43,10 @@ pub struct Demuxer {
 // SAFETY: a `Demuxer` owns everything its pointers reach: the format context with its streams and buffered packets,
 // the AVIO context with its boxed `IoState` (whose source is `RandomAccess: Send`), and the boxed `Interrupt` (`Send`
 // and `Sync`). Packets it fills hold their own references to the bytes they share with it (see `Packet`).
-// Nothing else holds those pointers (`stream_parameters` lends read-only ones for the length of a borrow), and
-// FFmpeg ties none of them to the thread that made them, so they can move to another thread together. The
-// stream-limit flag is thread-local, but only `open` uses it, before the `Demuxer` exists. `Demuxer` stays
+// Nothing else holds those pointers (`stream_parameters`, `codec_private` and `attachments` lend read-only ones for
+// the length of a borrow), and FFmpeg ties none of them to the thread that made them, so they can move to another
+// thread together. The stream-limit flag is thread-local, but only `open` uses it, before the `Demuxer` exists.
+// `Demuxer` stays
 // `!Sync` (its raw pointers make it so, and nothing implements `Sync`): FFmpeg's contexts are not safe for
 // concurrent use, and `Io::take_error` relies on no other thread calling into the AVIO context.
 unsafe impl Send for Demuxer {}
@@ -96,6 +98,30 @@ impl Demuxer {
     #[must_use]
     pub fn info(&self) -> &MediaInfo {
         &self.info
+    }
+
+    /// The files attached to the container, such as fonts, in stream order. A picture attached as a video stream
+    /// (cover art) is not one of them.
+    pub fn attachments(&self) -> impl Iterator<Item = Attachment<'_>> {
+        self.info
+            .streams
+            .iter()
+            .filter(|stream| stream.kind == StreamKind::Attachment)
+            .map(|stream| Attachment {
+                name: self.stream_tag(stream.index, c"filename"),
+                mime: self.stream_tag(stream.index, c"mimetype"),
+                data: self.codec_private(stream.index),
+            })
+    }
+
+    /// The stream's codec header (extradata); empty when there is none or no such stream.
+    #[must_use]
+    pub fn codec_private(&self, stream: usize) -> &[u8] {
+        self.stream_parameters(stream)
+            // SAFETY: the parameters are the open context's, which FFmpeg changes only in calls that take
+            // `&mut self`, so the bytes stay as they are while `self` is borrowed.
+            .map(|(parameters, _)| unsafe { extradata(parameters) })
+            .unwrap_or_default()
     }
 
     /// Whether the format allows its times to jump in the middle of a file, as MPEG-TS does where a broadcast switches
@@ -218,14 +244,29 @@ impl Demuxer {
         &self,
         stream: usize,
     ) -> Option<(*const sys::AVCodecParameters, sys::AVRational)> {
-        self.info.streams.get(stream).map(|_| {
-            // SAFETY: the context is open and has at least as many streams as `info` lists (FFmpeg only adds
-            // streams), so `stream` is in bounds; every stream has codec parameters.
-            unsafe {
-                let stream = *(*self.context.format.0).streams.add(stream);
-                ((*stream).codecpar.cast_const(), (*stream).time_base)
-            }
+        self.stream(stream).map(|stream| {
+            // SAFETY: the stream is one of the open context's; every stream has codec parameters.
+            unsafe { ((*stream).codecpar.cast_const(), (*stream).time_base) }
         })
+    }
+
+    /// Stream `index` of the file, or `None` when `info` lists no such stream. The pointer is valid while `self` is
+    /// borrowed.
+    fn stream(&self, index: usize) -> Option<*const sys::AVStream> {
+        self.info.streams.get(index).map(|_| {
+            // SAFETY: the context is open and has at least as many streams as `info` lists (FFmpeg only adds
+            // streams), so `index` is in bounds.
+            unsafe { (*(*self.context.format.0).streams.add(index)).cast_const() }
+        })
+    }
+
+    /// The `key` tag of stream `index`, cut at [`TITLE_MAX`]; empty when there is no such tag or stream.
+    fn stream_tag(&self, index: usize, key: &CStr) -> String {
+        self.stream(index)
+            // SAFETY: the stream is one of the open context's, so its metadata is that context's dictionary.
+            .and_then(|stream| unsafe { tag((*stream).metadata, key) })
+            .map(|bytes| bounded_text(&bytes, TITLE_MAX))
+            .unwrap_or_default()
     }
 }
 
@@ -521,6 +562,22 @@ unsafe fn custom_ids(map: *const sys::AVChannelCustom, count: c_int) -> Vec<i32>
     })
 }
 
+/// The codec header (extradata) of `parameters`; empty when there is none.
+///
+/// # Safety
+/// `parameters` are a stream's codec parameters, and they stay unchanged for `'a`.
+unsafe fn extradata<'a>(parameters: *const sys::AVCodecParameters) -> &'a [u8] {
+    // SAFETY: the caller's contract. Only these two fields are read; no reference to the whole struct is made.
+    let (data, size) = unsafe { ((*parameters).extradata, (*parameters).extradata_size) };
+    NonNull::new(data)
+        .zip(usize::try_from(size).ok())
+        .map(|(data, size)| {
+            // SAFETY: `extradata` holds `extradata_size` bytes until the parameters change.
+            unsafe { slice::from_raw_parts(data.as_ptr(), size) }
+        })
+        .unwrap_or_default()
+}
+
 /// A rational as (numerator, denominator).
 fn pair(value: sys::AVRational) -> (i32, i32) {
     (value.num, value.den)
@@ -580,7 +637,7 @@ mod tests {
     use crate::test_media::{
         AV1_FLAC_MKV, CHANNELS_FR_FL_MOV, CHROMA_CENTRE_MKV, COVER_PNG, FailingAfter, H264_AAC_MP4,
         H264_AAC_TS, HEVC10_FEATURES_MKV, OPUS_OGG, PanickingAfter, SQUARE_DSF, STREAMS_257_MKV,
-        Unsized, memory,
+        SUBS_ASS_FONT_MKV, Unsized, memory,
     };
 
     /// Opens `bytes` after `init()`, which the stream limit needs.
@@ -596,6 +653,55 @@ mod tests {
         for clip in [H264_AAC_MP4, HEVC10_FEATURES_MKV] {
             assert!(!open(clip).unwrap().times_can_jump());
         }
+    }
+
+    /// The index of the file's ASS subtitle stream.
+    fn ass_stream(demuxer: &Demuxer) -> usize {
+        let streams = &demuxer.info().streams;
+        streams.iter().position(|s| s.codec == "ass").unwrap()
+    }
+
+    #[test]
+    fn the_attached_font_is_listed() {
+        let demuxer = open(SUBS_ASS_FONT_MKV).unwrap();
+        let attachments: Vec<_> = demuxer.attachments().collect();
+        assert_eq!(
+            attachments,
+            [Attachment {
+                name: "InstrumentSans-Medium.ttf".into(),
+                mime: "application/x-truetype-font".into(),
+                data: include_bytes!("../../../../assets/fonts/InstrumentSans-Medium.ttf"),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_file_without_attachments_lists_none() {
+        assert_eq!(open(H264_AAC_MP4).unwrap().attachments().count(), 0);
+    }
+
+    #[test]
+    fn an_image_attachment_is_not_listed() {
+        let demuxer = open(HEVC10_FEATURES_MKV).unwrap();
+        assert!(demuxer.info().streams[4].disposition.attached_pic);
+        assert_eq!(demuxer.attachments().count(), 0);
+    }
+
+    #[test]
+    fn codec_private_of_an_ass_stream_is_its_header() {
+        let demuxer = open(SUBS_ASS_FONT_MKV).unwrap();
+        let header = demuxer.codec_private(ass_stream(&demuxer));
+        let header = std::str::from_utf8(header).unwrap();
+        assert!(header.starts_with("[Script Info]"), "{header}");
+        assert!(header.contains("[Events]"), "{header}");
+    }
+
+    #[test]
+    fn codec_private_of_a_missing_stream_is_empty() {
+        let demuxer = open(HEVC10_FEATURES_MKV).unwrap();
+        assert!(demuxer.codec_private(99).is_empty());
+        // Its SubRip stream has no codec header.
+        assert!(demuxer.codec_private(3).is_empty());
     }
 
     /// Opens `bytes` behind a source whose reads fail with `error` from `limit` on, wherever they start.

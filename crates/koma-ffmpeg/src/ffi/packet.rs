@@ -7,6 +7,8 @@ use ffmpeg_sys_next as sys;
 use koma_core::{MediaTime, TimeBase};
 
 use crate::FfmpegError;
+use crate::demux::packet_size;
+use crate::error::check;
 use crate::formats::has_flag;
 use crate::guard::non_null;
 use crate::live;
@@ -16,7 +18,8 @@ use crate::time::{media_duration, media_time};
 /// allocated once and reused: each read releases what it held before, so reading allocates nothing in Koma's code.
 /// Its times are in the file's time.
 ///
-/// A `Packet` can move to another thread (the decode thread) but cannot be shared between threads.
+/// A `Packet` can move to another thread (the decode thread) and be read from several at once; changing it needs
+/// `&mut`.
 pub struct Packet {
     packet: NonNull<sys::AVPacket>,
     /// The time base of the packet's stream, set by `read_packet`: `av_read_frame` leaves `AVPacket.time_base`
@@ -26,10 +29,13 @@ pub struct Packet {
 
 // SAFETY: a `Packet` owns its `AVPacket`, and nothing else holds the pointer. The bytes it refers to are
 // reference-counted (`av_read_frame` makes every packet it returns reference-counted: `ff_read_packet` and
-// `parse_packet` in `libavformat/demux.c`, FFmpeg 9.1), the counts are atomic and nobody writes shared bytes, so the
-// packet can be read and released on another thread while the demuxer reads on. `Packet` stays `!Sync` (its raw
-// pointer makes it so, and nothing implements `Sync`): nothing needs to share one.
+// `parse_packet` in `libavformat/demux.c`, FFmpeg 9.1; `av_new_packet` in `from_data` does too), the counts are atomic
+// and nobody writes shared bytes, so the packet can be read and released on another thread while the demuxer reads on.
 unsafe impl Send for Packet {}
+
+// SAFETY: every `&self` method only reads the packet (`avcodec_send_packet`, given `as_ptr`, only reads it too and
+// takes its own atomically counted reference), and every change needs `&mut self`.
+unsafe impl Sync for Packet {}
 
 impl Packet {
     /// An empty packet, for [`Demuxer::read_packet`](crate::Demuxer::read_packet) to fill.
@@ -44,6 +50,27 @@ impl Packet {
                 packet,
                 time_base: None,
             }
+        })
+    }
+
+    /// A packet holding a copy of `data`, without times.
+    ///
+    /// # Errors
+    /// [`FfmpegError::Ffmpeg`] with `AVERROR(EINVAL)` when `data` is too long for FFmpeg (a C `int`, less its padding);
+    /// [`FfmpegError::OutOfMemory`] when an allocation fails.
+    pub fn from_data(data: &[u8]) -> Result<Packet, FfmpegError> {
+        packet_size(data.len()).and_then(|size| {
+            Packet::new().and_then(|mut packet| {
+                // SAFETY: the packet is live, blank and this is its only use.
+                check(unsafe { sys::av_new_packet(packet.as_mut_ptr(), size) }).map(|_| {
+                    // SAFETY: `av_new_packet` gave the packet a buffer of its own of `size`, that is `data.len()`,
+                    // bytes, which cannot overlap `data`.
+                    unsafe {
+                        ptr::copy_nonoverlapping(data.as_ptr(), packet.raw().data, data.len());
+                    }
+                    packet
+                })
+            })
         })
     }
 
@@ -253,14 +280,26 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_from_bytes_holds_a_copy() {
+        let mut bytes = vec![1, 2, 3];
+        let packet = Packet::from_data(&bytes).unwrap();
+        bytes[0] = 9;
+        assert_eq!(packet.data(), [1, 2, 3]);
+        assert_eq!(
+            (packet.pts(), packet.dts(), packet.duration()),
+            (None, None, None)
+        );
+        assert!(Packet::from_data(&[]).unwrap().data().is_empty());
+    }
+
+    #[test]
+    fn packets_are_shared_between_threads() {
+        fn shared<T: Sync>() {}
+        shared::<Packet>();
+    }
+
+    #[test]
     fn packet_is_send() {
-        /// `check` resolves only while `Packet` is not `Sync`: if it were, both impls would apply.
-        trait NotSync<A> {
-            fn check() {}
-        }
-        impl<T: ?Sized> NotSync<()> for T {}
-        impl<T: ?Sized + Sync> NotSync<u8> for T {}
-        <Packet as NotSync<_>>::check();
         let packet = Packet::new().unwrap();
         let empty = std::thread::spawn(move || packet.data().is_empty())
             .join()

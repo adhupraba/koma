@@ -113,7 +113,8 @@ fn track_kind(stream: &StreamInfo) -> Option<TrackKind> {
         StreamKind::Video(_) if !stream.disposition.attached_pic => Some(TrackKind::Video),
         StreamKind::Audio(_) => Some(TrackKind::Audio),
         StreamKind::Subtitle => Some(TrackKind::Subtitle),
-        StreamKind::Video(_) | StreamKind::Other => None,
+        // Cover art, attachments, data and whatever `koma-ffmpeg` adds later are not tracks.
+        _ => None,
     }
 }
 

@@ -96,7 +96,7 @@ fn decoders(demuxer: &Demuxer) -> Vec<Option<Stream>> {
                 StreamKind::Audio(_) => AudioDecoder::open(demuxer, info.index)
                     .ok()
                     .map(Decoder::Audio),
-                StreamKind::Subtitle | StreamKind::Other => None,
+                _ => None,
             };
             decoder.map(|decoder| Stream { decoder, frames: 0 })
         })

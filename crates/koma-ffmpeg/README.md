@@ -29,6 +29,11 @@ seeking) and decoding.
   inactive stream or of a stream FFmpeg adds after opening (a new MPEG-TS PID), so a packet's stream index is always
   one of `info().streams`. It reads on over a stretch in which FFmpeg finds no MPEG-TS packet. After an error, clear the interrupt if it was
   triggered and seek to read on.
+- `Demuxer::attachments()`: the files attached to the container, such as fonts, in stream order, each an
+  `Attachment { name, mime, data }`: `name` (the `filename` tag) and `mime` (`mimetype`) are cut at 1 KiB and empty when
+  absent; `data` borrows the demuxer's copy. A picture FFmpeg reads as a video stream (`attached_pic`) is not one.
+- `Demuxer::codec_private(stream) -> &[u8]`: the stream's codec header (extradata), such as an ASS script's
+  `[Script Info]` and styles; empty when there is none or no such stream.
 - `Demuxer::times_can_jump()`: whether the format lets its times jump in the middle of a file (`AVFMT_TS_DISCONT`), as MPEG-TS does. In other formats a
   large step is a real gap.
 - `Demuxer::set_active_streams(&[usize])`: FFmpeg discards every stream not listed (`AVDISCARD_ALL`); indices without a
@@ -39,8 +44,9 @@ seeking) and decoding.
   exception: there it lands on the last packet decoded at or before the target, keyframe or not (see Invariants).
   Errors: `Source` or `Interrupted` when a read made while seeking failed and FFmpeg could not seek; FFmpeg's error
   otherwise. Accurate seeking (decoding and dropping frames up to the target) is `koma-player`'s.
-- `Packet` (`Send`, not `Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
-  read reuses; `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
+- `Packet` (`Send + Sync`): `Packet::new()` allocates one `AVPacket` (`OutOfMemory` if that fails), which every
+  read reuses; `Packet::from_data(&[u8])` gives a packet holding a copy of the bytes, without times (`Ffmpeg` with
+  `AVERROR(EINVAL)` for more bytes than FFmpeg takes, `OutOfMemory`); `stream_index()`, `pts()`, `dts()` and `duration()` (`Option<MediaTime>`, `None` when the file gives
   none; `duration` also when it is not positive), `is_keyframe()`, `data()` and `size()` (data and side data, for memory limits). `shift(by)` moves both
   times, for a caller that takes such a jump out; a time that is missing stays so. `clear()` releases the data early, so a packet
   kept for later takes no memory beyond itself.
@@ -92,8 +98,8 @@ seeking) and decoding.
   written, so `out` is then left alone).
 - `SampleFormat { kind: SampleKind, planar: bool }` and `SampleKind` (`U8`, `S16`, `S32`, `S64`, `F32`, `F64`;
   `bytes()` gives a sample's size).
-- `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (`Video(VideoInfo)`,
-  `Audio(AudioInfo)`, `Subtitle`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
+- `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (non-exhaustive: `Video(VideoInfo)`,
+  `Audio(AudioInfo)`, `Subtitle`, `Attachment`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
   file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
   channel count is 0 and an unknown pixel format is `Other` (see Internals). `Demuxer::info` returns one.
 - `FfmpegError` (non-exhaustive; `Clone`, `Copy`, `PartialEq`, `Eq`): `VersionMismatch`, `Source(SourceError)` (the
@@ -314,8 +320,9 @@ seeking) and decoding.
   first packet is at -21 ms, so the file's start time is 0.
 - `Packet` is `Send` (it owns its `AVPacket`; the bytes it refers to are reference-counted with atomic counts, because
   `av_read_frame` makes every packet it returns reference-counted, `ff_read_packet` and `parse_packet` in
-  `libavformat/demux.c`, FFmpeg 9.1) and not `Sync`. Reading allocates nothing in Koma's code: a `Packet` is
-  allocated once and each read releases its previous data.
+  `libavformat/demux.c`, FFmpeg 9.1, as `av_new_packet` does) and `Sync` (every `&self` method only reads it, and every
+  change needs `&mut`). Reading allocates nothing in Koma's code: a `Packet` is allocated once and each read releases its
+  previous data.
 - A `VideoDecoder` is `Send` (it owns its codec context, the copied parameters, the buffer pools and the worker threads
   FFmpeg starts and joins itself) and not `Sync`. A `VideoFrame` is `Send` (its buffers are reference-counted with
   atomic counts, and a decoder's pool takes them back under its own mutex, `pool_release_buffer` in
