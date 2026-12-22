@@ -1295,6 +1295,9 @@ mod tests {
         let got = blended(0.0, (1, 1), &canvas(&[[64, 0, 0, 128]], 1));
         let red = transfer::to_linear(Transfer::Srgb, 0.5) * 128.0 / 255.0;
         assert_light(&got, &[[red, 0.0, 0.0]]);
+        // A colour above its alpha is clamped to full.
+        let got = blended(0.0, (1, 1), &canvas(&[[255, 0, 0, 128]], 1));
+        assert_light(&got, &[[128.0 / 255.0, 0.0, 0.0]]);
     }
 
     #[test]
@@ -1304,6 +1307,20 @@ mod tests {
         // Across a 2 × 1 canvas, then down a 1 × 2 one.
         assert_light(&blended(0.0, (4, 1), &canvas(&pixels, 2)), &expected);
         assert_light(&blended(0.0, (1, 4), &canvas(&pixels, 1)), &expected);
+    }
+
+    #[test]
+    fn reference_mixes_samples_before_decoding_them() {
+        let (black, white) = ([0, 0, 0, 255], [255; 4]);
+        let decoded = |v| [transfer::to_linear(Transfer::Srgb, v); 3];
+        let across = blended(0.0, (4, 1), &canvas(&[black, white], 2));
+        assert_light(&across, &[0.0, 0.25, 0.75, 1.0].map(decoded));
+        // Only the fourth tap is white: (1, 1) takes a sixteenth of it and (2, 2) nine sixteenths.
+        let square = blended(0.0, (4, 4), &canvas(&[black, black, black, white], 2));
+        assert_light(
+            &[square[5], square[10]],
+            &[1.0 / 16.0, 9.0 / 16.0].map(decoded),
+        );
     }
 
     #[test]
