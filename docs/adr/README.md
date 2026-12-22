@@ -67,3 +67,4 @@ Claude with the owner's delegation.
 | [0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) | cargo test with fail-fast for every mutant; supersedes 0042 and 0053 in part | Accepted (2026-12-23, owner approval of the merge) |
 | [0055](0055-shared-test-build.md) | Test builds share dependency features (`koma-features`) and use lighter profiles | Accepted (2026-12-23, owner approval of the merge) |
 | [0056](0056-mutated-module-tests-first.md) | The mutation gate runs the mutated module's tests first; builds on 0054 | Accepted (2026-12-23, owner approval to merge CI work) |
+| [0057](0057-one-test-device-from-open-device.md) | GPU tests take their device from `open_device`; supersedes 0045 in part | Accepted (2026-12-23, approval to merge completed work) |
