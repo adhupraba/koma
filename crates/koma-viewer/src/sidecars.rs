@@ -14,6 +14,9 @@ const HEAD_BYTES: usize = 4096;
 
 /// The subtitle files next to `film`, which lies in the root of `source`, and in its `Subs` folder. A folder that cannot
 /// be listed gives none.
+///
+/// A symbolic link is listed as a file, so one that leads nowhere or to a folder fails only when it is loaded. The
+/// film's stem must match exactly, case included.
 pub fn discover(source: &LocalSource, film: &VPath) -> Vec<Sidecar> {
     let Ok(root) = source.list(None) else {
         return Vec::new();
@@ -155,6 +158,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn is_microdvd_reads_utf16_and_a_cut_head() {
+        let utf16: Vec<u8> = "\u{feff}{5}{20}Hello\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(is_microdvd(&utf16));
+        // The head ends between the two bytes of an `é`.
+        let text = format!("{{5}}{{20}}{}", "é".repeat(3000));
+        let head = &text.as_bytes()[..HEAD_BYTES];
+        assert!(std::str::from_utf8(head).is_err());
+        assert!(is_microdvd(head));
+    }
+
     /// Gives at most three bytes per read.
     struct Trickle(Vec<u8>);
 
@@ -198,6 +215,8 @@ mod tests {
             Some(&bytes[..10])
         );
         assert_eq!(read_head(&mut Broken), None);
+        assert_eq!(Trickle(Vec::new()).size(), None);
+        assert_eq!(Broken.size(), None);
     }
 
     #[test]
