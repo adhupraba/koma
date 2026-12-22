@@ -144,6 +144,17 @@ mod tests {
     }
 
     #[test]
+    fn check_fails_on_a_lock_file_it_does_not_understand() {
+        let mut sys = FakeSystem::default().with_file(LOCK, "version = 4\n");
+        let (result, printed) = run(&mut sys);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Cargo.lock lists no packages"
+        );
+        assert_eq!(printed, "");
+    }
+
+    #[test]
     fn check_fails_without_a_lock_file() {
         let (result, _) = run(&mut FakeSystem::default());
         assert_eq!(result.unwrap_err().to_string(), "cannot read Cargo.lock");
