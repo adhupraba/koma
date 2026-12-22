@@ -70,7 +70,7 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 | 6c-1 `feat/subs-decode` | 1 to 3 | `koma-ffmpeg` APIs, test clips, `koma-core` types | about 100 (5) |
 | 6c-2 `feat/subs-tracks` | 4, 5 | `koma-subs` bitmap and header functions, sidecar tracks | about 155 (20; `koma-subs` runs under `cargo test`) |
 | 6c-3 `feat/subs-store` | 6 | packet store and demux routing | 111 (108); kept whole because the store is one unit |
-| 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | about 55 (55) |
+| 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | 64 (64) |
 | 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | about 75 (75) |
 | 6c-6 `feat/subs-sidecar` | 9 | sidecar files | about 30 (30) |
 | 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | about 60 (60) |
@@ -389,9 +389,9 @@ Rules:
 - `FrameQueue::take` records the shown picture's time in the queue's state. `upcoming` gives the queue's epoch, that time (only when it belongs to the epoch) and the waiting ones. `restart` keeps the follower, as it keeps the producer.
 - `layout`: display size = width times sample aspect, rounded, by height, computed in `u64`. Without an output the output is the display size, scaled down with its aspect kept when a side is above `MAX_CANVAS_SIDE`, and the video rectangle is all of it, with zero margins. The video rectangle is `koma_render::layout::letterbox((width, height), sample_aspect, output)`; margins are the space around it; storage size is the display size, clamped the same way.
 
-- [ ] **Step 1: Write the failing tests:** `a_change_shows_from_its_time_on`, `late_changes_are_applied_in_order`, `an_older_epoch_shows_nothing`, `taking_never_waits` (lock held elsewhere: nothing changes and `true`), `replaced_canvases_return_and_wake_the_worker`, `passed_changes_collapse_to_the_last_one`, `a_change_for_the_shown_picture_stays_while_the_next_one_waits`, `upcoming_times_start_with_the_shown_picture`, `the_follower_is_woken_and_survives_a_restart`, `layout_places_margins_around_the_letterboxed_picture` (1920x1080 into 2560x1600: top and bottom 80), `layout_uses_the_display_size_of_anamorphic_video` (720x576 at 64:45: 1024x576), `layout_clamps_a_huge_display_size` (1000x10 at 100:1: 16384x2), `layout_of_an_empty_output_is_none`.
-- [ ] **Step 2:** fails. **Step 3:** implement (mark for task 8; `set_follower` and `CanvasQueue::set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): add the subtitle canvas queue`. Open PR 6c-4.
+- [x] **Step 1: Write the failing tests:** `a_change_shows_from_its_time_on`, `late_changes_are_applied_in_order`, `an_older_epoch_shows_nothing`, `taking_never_waits` (lock held elsewhere: nothing changes and `true`), `replaced_canvases_return_and_wake_the_worker`, `passed_changes_collapse_to_the_last_one`, `a_change_for_the_shown_picture_stays_while_the_next_one_waits`, `upcoming_times_start_with_the_shown_picture`, `the_follower_is_woken_and_survives_a_restart`, `layout_places_margins_around_the_letterboxed_picture` (1920x1080 into 2560x1600: top and bottom 80), `layout_uses_the_display_size_of_anamorphic_video` (720x576 at 64:45: 1024x576), `layout_clamps_a_huge_display_size` (1000x10 at 100:1: 16384x2), `layout_of_an_empty_output_is_none`.
+- [x] **Step 2:** fails. **Step 3:** implement (mark for task 8; `set_follower` and `CanvasQueue::set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): add the subtitle canvas queue`. Open PR 6c-4.
 
 ### Task 8: The subtitle worker for ASS and decoded text
 
