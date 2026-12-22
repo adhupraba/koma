@@ -380,9 +380,11 @@ fn read_logs(
     logs.iter()
         .map(|log| {
             let path = format!("{MUTANTS_OUT}/{log}");
-            let text = sys
-                .read_to_string(&path)
+            // A test may print any bytes, and they end up in the log.
+            let bytes = sys
+                .read_bytes(&path)
                 .with_context(|| format!("cannot read {path}"))?;
+            let text = String::from_utf8_lossy(&bytes);
             let plain = COLOUR.replace_all(&text, "").into_owned();
             Ok((path, plain))
         })
@@ -1146,6 +1148,17 @@ pub(crate) mod tests {
                     .to_owned()
             )
         );
+    }
+
+    #[test]
+    fn a_log_with_bytes_that_are_not_utf8_is_still_read() {
+        let log = [
+            b"\xff\xfe printed by a test\n".as_slice(),
+            TEST_FAILED.as_bytes(),
+        ]
+        .concat();
+        let sys = caught_with("").with_raw_file("mutants.out/log/caught.log", &log);
+        assert!(gate_of(sys).0);
     }
 
     #[test]

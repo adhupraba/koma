@@ -35,8 +35,8 @@ Two facts found while trying it (Linux, AMD GPU, 2026-12-22):
 - `xtask` sets `CARGO_TARGET_<TRIPLE>_RUNNER` to a copy of itself (`cargo xtask test-runner`), which sets
   `RUSTC_BOOTSTRAP=1` for the test binary only. cargo, rustc and build scripts never see the variable.
 - The runner passes the binary's output through and kills it at the line that starts with `test result: FAILED.`, and
-  reports failure. A binary without that line ends by itself and keeps its own exit status.
-- A binary that fails without that line ends by itself, and the runner adds a line that gives its exit status.
+  reports failure. A binary without that line ends by itself and keeps its own exit status; when that is a failure, the
+  runner adds a line that gives it.
 - After a run that passed, `xtask` reads the log of every caught mutant and fails the gate unless one of its lines
   starts with `test result: FAILED.` or is the runner's line, as ADR-0043 does for unviable mutants. It also fails when
   an unviable mutant's log shows a linker failure.

@@ -11,6 +11,8 @@ pub struct FakeSystem {
     /// Each command as `"program arg arg"`, in order.
     pub commands: Vec<String>,
     files: BTreeMap<String, String>,
+    /// What `read_bytes` gives instead of a file's text; the bytes need not be UTF-8.
+    raw_files: BTreeMap<String, Vec<u8>>,
     captures: BTreeMap<String, Captured>,
     /// `None` means the program cannot be started; unscripted commands succeed instantly.
     runs: BTreeMap<String, Option<RunOutcome>>,
@@ -174,6 +176,11 @@ impl FakeSystem {
         self
     }
 
+    pub fn with_raw_file(mut self, path: &str, contents: &[u8]) -> Self {
+        self.raw_files.insert(path.to_owned(), contents.to_vec());
+        self
+    }
+
     pub fn with_capture(mut self, command: &str, stdout: &str) -> Self {
         let captured = Captured {
             success: true,
@@ -269,7 +276,10 @@ impl System for FakeSystem {
     }
 
     fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
-        self.read_to_string(path).map(String::into_bytes)
+        match self.raw_files.get(path) {
+            Some(bytes) => Ok(bytes.clone()),
+            None => self.read_to_string(path).map(String::into_bytes),
+        }
     }
 
     fn create_dir_all(&mut self, path: &str) -> io::Result<()> {
