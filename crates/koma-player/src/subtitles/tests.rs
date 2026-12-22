@@ -1163,6 +1163,20 @@ fn a_new_output_size_retries_after_a_canvas_failure() {
 }
 
 #[test]
+fn a_cue_goes_after_a_failure_that_drops_the_change_that_waits() {
+    // Without the cue, and with the next one.
+    for next in [900, 1_100] {
+        let mut bench = Bench::selected(ASS);
+        assert!(bench.draw(400).is_some());
+        bench.push(next);
+        bench.run();
+        output(&mut bench, 20_000, 20);
+        bench.run();
+        assert!(bench.take(400).is_none(), "{next}");
+    }
+}
+
+#[test]
 fn a_renderer_that_cannot_be_made_or_resized_fails_the_track() {
     let mut bench = Bench::selected(ASS);
     output(&mut bench, u32::MAX, 240);

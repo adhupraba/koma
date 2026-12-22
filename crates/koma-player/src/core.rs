@@ -86,7 +86,6 @@ pub(crate) enum Input {
     /// The device of this request is gone.
     OutputLost { device: u32 },
     /// The subtitle track of the open film cannot be shown.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     SubtitleFailed { id: TrackId, error: PlaybackError },
     /// A thread crashed.
     Crashed,

@@ -34,6 +34,7 @@
 | VerticalAnchor | Which part of a subtitle cue's box sits at its placement line (`Top`, `Center` or `Bottom`); `koma-subs::cue::VerticalAnchor` |
 | libass Session | Single public owning handle in `koma-subs` that wraps private `Library`, `Renderer` and `Track` libass handles in safe drop order (`Send`, not `Sync`) ([ADR-0052](adr/0052-subtitles-rendered-through-libass.md)) |
 | Subtitle canvas | Reusable premultiplied RGBA8 buffer in encoded sRGB (`koma-subs::SubtitleCanvas`) where rendered subtitle bitmaps composite with gamma-space blending |
+| Cue time | The time of a picture minus the subtitle delay; what every time of a subtitle packet or cue is compared with |
 | ASS `YCbCrMatrix` mangling | Adjusting subtitle RGB colours through the script's header YCbCr matrix and range into the video's YCbCr matrix and range (`koma-subs::colour`, composed in `f64`) |
 | Row (shelf) | Horizontal list on Home and detail pages (Continue watching, Recently added…) |
 | Marquee | Koma's visual design: a cinema house at showtime ([ADR-0024](adr/0024-marquee-visual-design.md)) |

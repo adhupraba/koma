@@ -12,12 +12,14 @@ use koma_audio::Backend;
 use koma_core::{Command, Interrupt, MediaTime, PlaybackError, PlayerEvent, PlayerState, Speed};
 use koma_ffmpeg::{HardwareDevice, VideoFrame};
 use koma_render::{Slot, wgpu};
+use koma_subs::SubtitleCanvas;
 
 use crate::clock::{Clock, LocalClock, SharedClock, SystemClock};
 use crate::core::Input;
 use crate::demux::Opener;
 use crate::engine::{Engine, Events, Message, SharedBackend, Tools, VideoExit};
 use crate::frames::{FrameQueue, ReleaseTicket, Shown};
+use crate::subtitles::{CanvasQueue, Visible};
 use crate::video::TimeSource;
 use crate::worker::{Handle, OwnThreads, Threads, lock, spawn};
 
@@ -36,6 +38,10 @@ pub struct Player {
     frames: Arc<FrameQueue>,
     clock: LocalClock,
     shown: Shown,
+    canvases: Arc<CanvasQueue>,
+    visible: Visible,
+    /// Whether the last picture given had subtitles.
+    subtitled: bool,
     /// Zero on the player's clock.
     origin: Instant,
     _closing: Closing,
@@ -51,6 +57,7 @@ pub struct VideoConfig {
 }
 
 /// What [`Player::frame_at`] gives.
+#[allow(clippy::struct_excessive_bools)] // independent facts about one picture
 pub struct Picture<'a> {
     /// The picture to show; `None` when no film has shown one yet.
     pub frame: Option<&'a VideoFrame>,
@@ -63,10 +70,17 @@ pub struct Picture<'a> {
     /// The media time since the picture before, when both belong to one epoch; zero at a discontinuity, for the first
     /// picture and when it is not another one.
     pub elapsed: Duration,
-    /// Whether the next picture could not be looked for at this moment. Ask again soon, also while paused.
+    /// Whether the next picture or its subtitles could not be looked for at this moment. Ask again soon, also while
+    /// paused.
     pub busy: bool,
     /// How many pictures of this film came too late to be shown.
     pub skipped: u64,
+    /// The `Playable` time of the picture; `None` without one.
+    pub media: Option<MediaTime>,
+    /// The subtitles to draw over the picture, when something shows.
+    pub subtitles: Option<&'a SubtitleCanvas>,
+    /// Whether the subtitles are another thing than the last time, also when they are gone.
+    pub fresh_subtitles: bool,
 }
 
 impl Player {
@@ -118,6 +132,7 @@ impl Player {
         now: TimeSource,
     ) -> io::Result<Player> {
         let frames = Arc::new(FrameQueue::new());
+        let canvases = Arc::new(CanvasQueue::default());
         let stands = SystemClock::new(0, MediaTime::ZERO, Speed::NORMAL);
         let clock = Arc::new(SharedClock::new(Clock::System(stands)));
         let (alive, gone) = mpsc::channel();
@@ -139,6 +154,7 @@ impl Player {
             opener,
             backend: SharedBackend::new(backend),
             frames: frames.clone(),
+            canvases: canvases.clone(),
             hardware: video.hardware,
             staging_device: video.staging_device,
             clock: clock.clone(),
@@ -155,6 +171,9 @@ impl Player {
             frames,
             clock: LocalClock::new(clock),
             shown: Shown::default(),
+            canvases,
+            visible: Visible::default(),
+            subtitled: false,
             origin,
             _closing: Closing {
                 all: gone,
@@ -168,19 +187,40 @@ impl Player {
         self.engine.send(Message::Input(Input::Command(command)));
     }
 
+    /// The size of the surface the picture is shown in, in physical pixels, which subtitles are drawn for; the
+    /// video's display size until called.
+    pub fn set_subtitle_output(&self, size: (u32, u32)) {
+        self.engine.send(Message::SubtitleOutput(size));
+    }
+
     /// The picture for the instant `at`, when the next one of the display begins. It never waits.
     pub fn frame_at(&mut self, at: Instant) -> Picture<'_> {
         let at = nanos(at.saturating_duration_since(self.origin));
         let clock = self.clock.position(at);
         self.frames.take(&mut self.shown, clock);
+        let shown = &self.shown;
+        let picture = shown.frame.as_ref().map(|_| (shown.epoch, shown.media));
+        let busy = self.canvases.take(&mut self.visible, picture);
+        // While the queue is in use, the canvas of the place before is still there.
+        let current = picture.is_some_and(|(epoch, _)| epoch == self.visible.epoch);
+        let subtitles = self.visible.canvas.as_ref().filter(|_| current);
+        let fresh_subtitles = if subtitles.is_some() {
+            self.visible.fresh
+        } else {
+            self.subtitled
+        };
+        self.subtitled = subtitles.is_some();
         Picture {
             frame: self.shown.frame.as_ref(),
             staged: self.shown.staged.take(),
             fresh: self.shown.fresh,
             discontinuity: self.shown.discontinuity,
             elapsed: self.shown.elapsed,
-            busy: self.shown.busy,
+            busy: self.shown.busy || busy,
             skipped: self.shown.skipped,
+            media: picture.map(|(_, media)| media),
+            subtitles,
+            fresh_subtitles,
         }
     }
 

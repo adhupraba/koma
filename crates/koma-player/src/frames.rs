@@ -203,7 +203,6 @@ impl FrameQueue {
     }
 
     /// Sets the thread that follows the pictures, woken when one comes or is taken.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn set_follower(&self, follower: Wake) {
         lock(&self.state).follower = follower;
     }

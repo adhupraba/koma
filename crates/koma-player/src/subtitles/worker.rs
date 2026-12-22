@@ -104,7 +104,8 @@ struct Selected {
 struct Screen {
     /// Nothing is selected any more, which has to be published.
     blank: bool,
-    /// The last change published has a canvas.
+    /// A canvas was published since the last blank. One may still be on the screen, because a change that clears it
+    /// can be dropped from the queue before it is taken.
     drawn: bool,
     /// What waits is wrong: drop it and draw all pictures again.
     redraw: bool,
@@ -330,7 +331,7 @@ impl SubtitleWorker {
                     self.screen.held = Some(canvas);
                     None
                 };
-                self.screen.drawn = canvas.is_some();
+                self.screen.drawn |= canvas.is_some();
                 self.canvases.push(CanvasChange {
                     epoch,
                     from: target,

@@ -98,6 +98,18 @@ impl CanvasQueue {
         }
     }
 
+    /// Keeps the queue in use until the guard is dropped.
+    #[cfg(test)]
+    pub(crate) fn hold(&self) -> impl Drop + '_ {
+        lock(&self.state)
+    }
+
+    /// How many spare canvases there are.
+    #[cfg(test)]
+    pub(crate) fn spares(&self) -> usize {
+        lock(&self.state).spare.len()
+    }
+
     /// Drops every spare canvas.
     pub(crate) fn free(&self) {
         let empty = Vec::with_capacity(SPARES);
@@ -107,14 +119,12 @@ impl CanvasQueue {
     }
 
     /// Sets the worker to wake when a canvas comes back or there is room.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn set_wake(&self, wake: Wake) {
         lock(&self.state).wake = wake;
     }
 
     /// Puts on `visible` what shows with `picture`, its epoch and time: every change due by then, in order. Nothing shows without a
     /// picture, or before the first change of its epoch. Never waits: `true` when the queue was in use, so ask again.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn take(&self, visible: &mut Visible, picture: Option<(u32, MediaTime)>) -> bool {
         visible.fresh = false;
         let Some(mut state) = try_lock(&self.state) else {

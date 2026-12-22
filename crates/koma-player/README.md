@@ -9,10 +9,17 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   optionally with a [`HardwareDevice`](../koma-ffmpeg/README.md) and a shared `wgpu::Device` (`VideoConfig`) for off-UI-thread
   staged software uploads. `Player::command(Command)` asks for something and returns at once; the answers are `PlayerEvent`s,
   given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
+  Draw again also after `PlayerEvent::Subtitles`.
 - `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
   `staged` carries a pre-filled [`Slot`](../koma-render/README.md) on the first call for a staged software picture, `busy` that the caller should ask again soon,
   and `skipped` how many of this film came too late. `discontinuity` marks the first picture of another epoch than the picture before (a new film, a seek or a restart),
   and `elapsed` is the media time since the picture before within one epoch (zero at a discontinuity, for the first picture and when the picture is not another one). After `Stop`, and when another film opens, there is none until the next one arrives; after a seek the old one stays.
+  `media` is the picture's `Playable` time. `subtitles` is the `SubtitleCanvas` to draw over it, `None` when nothing
+  shows, and `fresh_subtitles` says that it is another thing than the last time, also when it is gone. Subtitles of
+  another epoch than the picture are never given; `busy` is also set while their queue is in use.
+- `Player::set_subtitle_output((width, height))` — the size in physical pixels of the surface the picture is shown in,
+  which subtitles are drawn for; the video's display size until called. `SubtitleCanvas` and `Rect` are `koma-subs`'s,
+  exported here.
 - `Player::defer_release() -> Option<ReleaseTicket>` — keeps the currently shown `VideoFrame` alive in `FrameQueue`'s pre-allocated
   in-flight ring until `ReleaseTicket::complete()` runs (for example from `wgpu::Queue::on_submitted_work_done`), so hardware surfaces
   never return to the decoder pool while the GPU is still reading them. Dropping an uncompleted ticket on shutdown releases cleanly too.
@@ -23,8 +30,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
   file continues the n-th of the first, or that part lacks the track.
   A `Sidecar` is a subtitle file the caller found next to the film (`path`, `language`, `title`, `forced`, `hearing_impaired`). Sidecars follow the
-  embedded tracks with the next ids, are never the default, and are refused for a film of several files. The subtitle thread reads a selected sidecar, but only once the engine
-  starts that thread (plan task 11).
+  embedded tracks with the next ids, are never the default, and are refused for a film of several files. The subtitle thread reads a selected sidecar.
   Languages from both become BCP 47 tags: `und`, also with subtags, and an empty tag give none; the whole string, or else the part before the first
   `-`, can be an ISO 639 code or an English name (`ger-CH` becomes `de-CH`), and a tag that is not known is kept in lower case. A trailing `-` is
   dropped. Matching a language must ignore case.
@@ -36,7 +42,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Internals
 - `Player` is a handle: the engine thread runs `engine::Engine`, which gives the `Core` every message and the time, and performs its actions on the demux,
-  video and sound threads. It decides nothing. Every open, seek and track change gets new packet queues, so nothing of the old place is left in them.
+  video, sound and subtitle threads. It decides nothing. Every open, seek and track change gets new packet queues, so nothing of the old place is left in them.
 - `core::Core` takes every decision: an input and the time go in, actions come out. It knows no thread, device or clock, so its tests move the time themselves.
   The public state is never set. It follows from a few facts after each input (an error, what has arrived, whether the user paused, whether both lanes are
   ready), so no two of these can contradict the state. `film::Film` holds what is open, `lanes::Lanes` whether sound and picture are ready, and
@@ -71,13 +77,18 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   or before the last picture drawn. ASS packets of the first part go to `libass` as they are, and those of later parts get
   a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. A canvas or renderer that cannot be made is told once, and a new output size tries
   again; a track that cannot be decoded is told once, and bitmap tracks are not drawn yet. A decoded line without a
-  duration shows for 5 s. The engine does not start the thread yet.
+  duration shows for 5 s.
   A sidecar is read whole through the `Opener`, at most 16 MiB (`koma_subs::text::MAX_TEXT_BYTES`), and decoded from
   its encoding. ASS and SSA files are loaded as they are; SRT, WebVTT, TTML and MicroDVD (at the video's frame rate,
   unless the file names one) are written as ASS in the viewer's style, and again after a style change. Its times are
   `Playable` times. A read that a command interrupts starts over at the next step. A file that cannot be used is told
   once and draws nothing. So is a file whose script is larger than `libass` takes (16 MiB): a non-ASS file as it is
   written, or an ASS or SSA file in a legacy encoding after its conversion to UTF-8.
+- The engine starts the subtitle thread with the others and, with each new demux thread, hands it the film, its number
+  and the new store before the delay, style and track. It keeps the output size for a thread that starts later and closes
+  the film when everything halts. A change that has to be seen becomes `PlayerEvent::Subtitles`, not `Picture`, which
+  would end a drag. A failure counts only with the current number, and the core tells it only for the selected track.
+  A crash of the thread is an error like that of any other.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.

@@ -17,7 +17,9 @@ use crate::core::{Action, Core, Go, Input, Now};
 use crate::demux::{DemuxWorker, Feed, Limits, Opener};
 use crate::frames::FrameQueue;
 use crate::packets::PacketQueue;
-use crate::subtitles::{STORE_LIMIT, SubtitleStore};
+use crate::subtitles::{
+    CanvasQueue, STORE_LIMIT, SubtitleCommand, SubtitleNote, SubtitleStore, SubtitleWorker,
+};
 use crate::video::{TimeSource, VideoCommand, VideoWorker};
 use crate::worker::{Address, Handle, Step, Threads, Wake, Worker, lock, spawn};
 
@@ -30,6 +32,10 @@ pub(crate) enum Message {
     Input(Input),
     /// A device has opened.
     Sound(Sound),
+    /// The size of the surface the picture is shown in.
+    SubtitleOutput((u32, u32)),
+    /// What the subtitle thread tells.
+    Subtitles(SubtitleNote),
     /// A thread has ended by a panic, or could not start.
     Crashed(Thread),
 }
@@ -48,6 +54,7 @@ pub(crate) enum Thread {
     Demux(u32),
     Video,
     Audio,
+    Subtitles,
 }
 
 impl Thread {
@@ -56,6 +63,7 @@ impl Thread {
             Thread::Demux(_) => "koma-demux",
             Thread::Video => "koma-video",
             Thread::Audio => "koma-audio",
+            Thread::Subtitles => "koma-subtitles",
         }
     }
 }
@@ -109,6 +117,8 @@ pub(crate) struct Tools {
     pub(crate) opener: Opener,
     pub(crate) backend: SharedBackend,
     pub(crate) frames: Arc<FrameQueue>,
+    /// Takes the subtitles that are drawn.
+    pub(crate) canvases: Arc<CanvasQueue>,
     pub(crate) hardware: Option<HardwareDevice>,
     pub(crate) staging_device: Option<wgpu::Device>,
     pub(crate) clock: Arc<SharedClock>,
@@ -165,8 +175,11 @@ pub(crate) struct Engine {
     number: u32,
     video: Option<Handle<VideoCommand>>,
     audio: Option<Handle<AudioCommand>>,
+    subtitles: Option<Handle<SubtitleCommand>>,
     /// The device opened last.
     sound: Option<Sound>,
+    /// The size of the surface asked for last, for a subtitle thread that starts later.
+    surface: Option<(u32, u32)>,
 }
 
 impl Worker for Engine {
@@ -181,6 +194,27 @@ impl Worker for Engine {
                 let result = Ok(());
                 Input::Output { device, result }
             }
+            Message::SubtitleOutput(size) => {
+                self.surface = Some(size);
+                self.subtitle_thread(SubtitleCommand::Output(size));
+                return;
+            }
+            // Not `Picture`, which ends a drag.
+            Message::Subtitles(SubtitleNote::Changed) => {
+                (*lock(&self.tools.on_event))(PlayerEvent::Subtitles);
+                return;
+            }
+            Message::Subtitles(SubtitleNote::Failed {
+                number,
+                track,
+                error,
+            }) => {
+                // The film has another number since each new demux thread, and the thread got it again.
+                if number != self.number {
+                    return;
+                }
+                Input::SubtitleFailed { id: track, error }
+            }
             Message::Crashed(thread) => {
                 match thread {
                     // It hung, and another one has its work.
@@ -188,6 +222,7 @@ impl Worker for Engine {
                     Thread::Demux(_) => self.demux = None,
                     Thread::Video => self.video = None,
                     Thread::Audio => self.audio = None,
+                    Thread::Subtitles => self.subtitles = None,
                 }
                 Input::Crashed
             }
@@ -229,7 +264,9 @@ impl Engine {
             number: 0,
             video: None,
             audio: None,
+            subtitles: None,
             sound: None,
+            surface: None,
         }
     }
 
@@ -264,6 +301,7 @@ impl Engine {
                 self.demux = None;
                 send(self.video.as_ref(), VideoCommand::Detach);
                 self.sound_thread(AudioCommand::Close);
+                self.subtitle_thread(SubtitleCommand::Close);
             }
             Action::OpenOutput(device) => self.sound_thread(AudioCommand::Open(device)),
             Action::Suspend => self.sound_thread(AudioCommand::Suspend),
@@ -277,13 +315,18 @@ impl Engine {
                 self.tools.clock.set(Clock::Sound(sound.reader.clone()));
             }),
             Action::Tell(event) => (*lock(&self.tools.on_event))(event),
-            // The subtitle thread, which takes these, is not started yet.
-            Action::Subtitle(_) | Action::SubtitleDelay(_) | Action::SubtitleStyle(_) => {}
+            Action::Subtitle(track) => self.subtitle_thread(SubtitleCommand::Select(track)),
+            Action::SubtitleDelay(delay) => self.subtitle_thread(SubtitleCommand::Delay(delay)),
+            Action::SubtitleStyle(style) => self.subtitle_thread(SubtitleCommand::Style(style)),
         }
     }
 
     fn sound_thread(&self, command: AudioCommand) {
         send(self.audio.as_ref(), command);
+    }
+
+    fn subtitle_thread(&self, command: SubtitleCommand) {
+        send(self.subtitles.as_ref(), command);
     }
 
     /// Does something with the open device, if there is one.
@@ -296,13 +339,22 @@ impl Engine {
     /// Starts a new demux thread, and the others when they do not run. The old one ends by itself.
     fn replace(&mut self, playable: Arc<Playable>) {
         self.number += 1;
+        if self.subtitles.is_none() {
+            self.start_subtitles();
+        }
+        // Each demux thread has a store of its own: a hung one keeps only the old store.
+        let store = Arc::new(SubtitleStore::new(STORE_LIMIT));
+        store.set_wake(wake(self.subtitles.as_ref()));
+        self.subtitle_thread(SubtitleCommand::Film {
+            number: self.number,
+            playable: playable.clone(),
+            store: store.clone(),
+        });
         let interrupt = Interrupt::new();
         let build = {
             let (opener, interrupt) = (self.tools.opener.clone(), interrupt.clone());
             let hardware = self.tools.hardware.clone();
             let tell = self.tell();
-            // Each demux thread has a store of its own: a hung one keeps only the old store.
-            let store = Arc::new(SubtitleStore::new(STORE_LIMIT));
             move |_| {
                 let limits = Limits::NORMAL;
                 DemuxWorker::new(playable, opener, interrupt, limits, hardware, store, tell)
@@ -330,6 +382,26 @@ impl Engine {
                 move |_| AudioWorker::new(Box::new(backend), origin, tell)
             };
             self.audio = self.start(Thread::Audio, Interrupt::new(), build);
+        }
+    }
+
+    /// Starts the subtitle thread, which the pictures and the canvases coming back wake.
+    fn start_subtitles(&mut self) {
+        // Its reads and its mailbox share it, so a command ends a read.
+        let interrupt = Interrupt::new();
+        let build = {
+            let (frames, canvases) = (self.tools.frames.clone(), self.tools.canvases.clone());
+            let (opener, interrupt) = (self.tools.opener.clone(), interrupt.clone());
+            let address = self.address.clone();
+            let tell = move |note| address.send(Message::Subtitles(note));
+            move |_| SubtitleWorker::new(frames, canvases, opener, interrupt, tell)
+        };
+        self.subtitles = self.start(Thread::Subtitles, interrupt, build);
+        let wake = wake(self.subtitles.as_ref());
+        self.tools.frames.set_follower(wake.clone());
+        self.tools.canvases.set_wake(wake);
+        if let Some(size) = self.surface {
+            self.subtitle_thread(SubtitleCommand::Output(size));
         }
     }
 
