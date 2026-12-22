@@ -50,7 +50,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 6c, pull request 6c-2 (2026-12-22):
-- `compose_bitmaps` takes 38 to 118 ms in the worst case, a full-frame image of noise scaled to 4K, above the 41.7 ms of a 24 fps frame; plan task 13 measures it.
+- `compose_bitmaps` takes about 38 ms for one opaque full-frame image scaled to 4K and 100 to 118 ms for one of noise, and grows with each overlapping image; a 24 fps frame lasts 41.7 ms. Plan task 13 measures it.
 - Sidecar tracks are listed but do not play until plan task 11, and no caller passes sidecars until step 6d.
 
 Step 6c, pull request 6c-1 (2026-12-22):
