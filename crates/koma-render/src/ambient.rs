@@ -117,7 +117,7 @@ mod tests {
     use crate::renderer::{Encoding, FrameTiming, Output, Renderer, Scaler};
     use crate::testing::{
         OwnedFrame, OwnedSemiPlanarFrame, device, make_rgba8_target, read_rgba8, read_rgba16f,
-        reference_ambient, reference_glow, rgb_to_yuv_codes,
+        reference_ambient, reference_glow, renderer, rgb_to_yuv_codes,
     };
 
     const NEW: FrameTiming = FrameTiming {
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn ambient_copy_is_the_exact_box_average() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let target = make_rgba8_target(device, 64, 32);
         let on = glow_output(Scaler::Bilinear, 0.5, NEW);
         // The two crops at or above 768 × 384 are summed in the convert pass (cells just over 16 pixels, so a tile
@@ -410,24 +410,25 @@ mod tests {
         assert_partial_counts(&renderer, (800, 400));
     }
 
-    /// The bars of the linear picture the scale pass drew from `source` into a `size` target match the reference glow at
-    /// `level` within the fixed point's 2^-16 and one 16-bit float step each of the copy and of the drawn picture.
+    /// The bars of the linear picture the scale pass drew from `source`, whose reference ambient copy is `copy`, into a
+    /// `size` target match the reference glow at `level` within the fixed point's 2^-16 and one 16-bit float step
+    /// each of the copy and of the drawn picture.
     fn assert_bars_glow(
         renderer: &Renderer,
         source: &SourceFrame<'_>,
+        copy: &[[f64; 3]],
         size: (u32, u32),
         level: f32,
         label: &str,
     ) {
         let (device, queue) = device();
         let scaled = read_rgba16f(device, queue, renderer.scaled_texture().unwrap());
-        let copy = reference_ambient(source);
         let rect =
             layout::letterbox((source.width, source.height), source.sample_aspect, size).unwrap();
         let mut bars = 0;
         for y in (0..size.1).filter(|y| !(rect.y..rect.y + rect.height).contains(y)) {
             for x in 0..size.0 {
-                let expected = reference_glow(&copy, size, level, x, y);
+                let expected = reference_glow(copy, size, level, x, y);
                 let gpu = scaled[(y * size.0 + x) as usize];
                 for c in 0..3 {
                     let tolerance = 1.0 / FIXED_POINT_SCALE + expected[c] * 3.0 / 1024.0;
@@ -445,23 +446,25 @@ mod tests {
     #[test]
     fn glow_in_the_bars_matches_reference() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         // The smallest 16:9 crop summed in the convert pass, into 16:10 with bars of 8 rows.
         let frame = busy_frame(768, 432);
         let source = frame.as_source();
         let size = (256, 160);
         let target = make_rgba8_target(device, size.0, size.1);
         renderer.upload(device, queue, &source).unwrap();
+        // The reference copy walks every source pixel, so it is made once for both scalers.
+        let copy = reference_ambient(&source);
         for scaler in [Scaler::Bilinear, Scaler::Bicubic] {
             let _ = draw(&mut renderer, &target, glow_output(scaler, 0.5, NEW));
-            assert_bars_glow(&renderer, &source, size, 0.5, &format!("{scaler:?}"));
+            assert_bars_glow(&renderer, &source, &copy, size, 0.5, &format!("{scaler:?}"));
         }
     }
 
     #[test]
     fn glow_off_leaves_black_bars_and_the_picture() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         // The smallest crop summed in the convert pass, which the partial sums below need.
         let frame = busy_frame(768, 384);
         let size = (96, 64);
@@ -512,7 +515,7 @@ mod tests {
     #[test]
     fn glow_switched_on_while_paused_appears_on_the_next_draw() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let size = (256, 160);
         let target = make_rgba8_target(device, size.0, size.1);
         let first = busy_frame(768, 384);
@@ -537,12 +540,20 @@ mod tests {
             &target,
             glow_output(Scaler::Bicubic, 0.75, FrameTiming::REPEAT),
         );
+        let copy = reference_ambient(&source);
         assert_copy_near(
             &copy_of(&renderer),
-            &reference_ambient(&source),
+            &copy,
             1.0 / 1024.0,
             "copy made on that draw",
         );
-        assert_bars_glow(&renderer, &source, size, 0.75, "switched on while paused");
+        assert_bars_glow(
+            &renderer,
+            &source,
+            &copy,
+            size,
+            0.75,
+            "switched on while paused",
+        );
     }
 }
