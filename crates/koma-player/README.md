@@ -40,7 +40,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `core::Core` takes every decision: an input and the time go in, actions come out. It knows no thread, device or clock, so its tests move the time themselves.
   The public state is never set. It follows from a few facts after each input (an error, what has arrived, whether the user paused, whether both lanes are
   ready), so no two of these can contradict the state. `film::Film` holds what is open, `lanes::Lanes` whether sound and picture are ready, and
-  `output::Output` the sound device.
+  `output::Output` the sound device. A film starts with the first forced subtitle track in the language of its sound
+  track, else the first default one, else none. Choosing subtitles starts no new epoch, and their delay and style hold
+  from film to film.
 - `PacketQueue` carries packets, the decoder of each part and the end of the data from the demux thread to one decoder thread. `FrameQueue` carries at most
   6 pictures of one epoch to the thread that shows them. Both swap packets and frames with spare ones, so nothing is allocated once enough are in use.
 - `frames::choose` picks the picture: the last one that is due, and the first one of an epoch at once, also while paused. Damaged recordings hold pictures

@@ -277,6 +277,8 @@ impl Engine {
                 self.tools.clock.set(Clock::Sound(sound.reader.clone()));
             }),
             Action::Tell(event) => (*lock(&self.tools.on_event))(event),
+            // The subtitle thread, which takes these, is not started yet.
+            Action::Subtitle(_) | Action::SubtitleDelay(_) | Action::SubtitleStyle(_) => {}
         }
     }
 

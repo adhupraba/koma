@@ -385,7 +385,14 @@ fn another_sound_track_goes_on_at_the_position() {
     let mut bench = Bench::new();
     bench.command(open("features", 0, false));
     bench.play(500);
-    bench.events();
+    // The forced track in the language of the sound shows without asking.
+    let first = PlayerEvent::Tracks {
+        video: Some(TrackId(0)),
+        audio: Some(TrackId(1)),
+        subtitle: Some(TrackId(3)),
+    };
+    let events = bench.events();
+    assert_eq!(events[0], first);
     let before = bench.position().as_millis();
     let other = Command::SelectTrack {
         kind: TrackKind::Audio,
@@ -398,7 +405,7 @@ fn another_sound_track_goes_on_at_the_position() {
     let tracks = PlayerEvent::Tracks {
         video: Some(TrackId(0)),
         audio: Some(TrackId(2)),
-        subtitle: None,
+        subtitle: Some(TrackId(3)),
     };
     assert!(events.contains(&tracks), "{events:?}");
     assert!(!is_silent(&heard));
