@@ -59,7 +59,7 @@ pub struct Track {
     pub id: TrackId,
     /// What the track carries.
     pub kind: TrackKind,
-    /// The language as a BCP 47 tag; the container's tag as found until phase 1 step 6c normalises it.
+    /// The language as a BCP 47 tag; a tag that is not known is kept as found, in lower case.
     pub language: Option<String>,
     /// The container's track title.
     pub title: Option<String>,

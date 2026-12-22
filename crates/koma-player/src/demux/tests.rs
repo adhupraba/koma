@@ -120,7 +120,7 @@ fn film(clips: &[Vec<u8>]) -> Playable {
         .zip(clips)
         .map(|(n, clip)| (name(n), info(clip)))
         .collect();
-    playable(&parts).unwrap()
+    playable(&parts, &[]).unwrap()
 }
 
 /// `film` with the end of a segment moved.
