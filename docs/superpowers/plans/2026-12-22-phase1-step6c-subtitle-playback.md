@@ -71,7 +71,7 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 | 6c-2 `feat/subs-tracks` | 4, 5 | `koma-subs` bitmap and header functions, sidecar tracks | about 155 (20; `koma-subs` runs under `cargo test`) |
 | 6c-3 `feat/subs-store` | 6 | packet store and demux routing | 111 (108); kept whole because the store is one unit |
 | 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | 64 (64) |
-| 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | about 75 (75) |
+| 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | 101 (101), kept in one pull request |
 | 6c-6 `feat/subs-sidecar` | 9 | sidecar files | about 30 (30) |
 | 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | about 60 (60) |
 | 6c-8 `feat/subs-bitmap` | 12, 13 | bitmap subtitles, measurement, docs | about 45 (45) |
@@ -435,12 +435,12 @@ Behaviour:
 - A failure of `Session::new`, `configure`, `reset_track`, `codec_private` or `SubtitleCanvas::new` tells `Failed(PlaybackError::Failed)` once per selection and publishes nothing for it; a new `Output` tries again, without telling a second failure. An `Unsupported` source tells its error once.
 - Until task 12 a `Bitmap` source tells `Failed(PlaybackError::UnsupportedCodec)` once.
 
-- [ ] **Step 1: Write the failing tests** (`subtitles/tests.rs`: real clips, real libass, the worker stepped by hand with frames pushed into a `FrameQueue` as `frames.rs` tests do).
+- [x] **Step 1: Write the failing tests** (`subtitles/tests.rs`: real clips, real libass, the worker stepped by hand with frames pushed into a `FrameQueue` as `frames.rs` tests do).
   - `an_embedded_ass_cue_is_drawn_and_cleared` (`subs-ass-font.mkv`: visible content at 400 ms, `canvas: None` at 900 ms), `an_srt_track_is_drawn_with_the_viewers_style` (yellow gives yellow pixels), `a_mov_text_track_is_drawn`.
   - `switching_tracks_draws_the_other_one_at_once`, `seeking_back_draws_the_same_canvas_again` (equal pixels), `selecting_while_paused_draws_the_cue_and_says_so`, `a_delay_change_redraws_while_paused` (delay +500 ms hides the cue at 400 ms), `unchanged_content_is_published_once`, `no_render_without_room`, `a_hidden_window_does_not_stall_the_worker` (push and `trim` without `take` across both cues; the next `take` shows the current one), `a_new_output_size_replaces_the_canvases`, `switching_off_frees_the_canvases`, `evicted_and_read_again_lines_are_fed_once`, `the_end_of_the_stream_clears_the_last_cue`.
   - `a_canvas_that_cannot_be_made_fails_the_track_once` (output 20000x20), `a_new_output_size_retries_after_a_canvas_failure`, `a_bitmap_track_is_not_supported_yet` (removed in task 12), `a_track_that_cannot_be_decoded_is_reported_once`, `renumbering_replaces_only_the_read_order`.
-- [ ] **Step 2:** fails. **Step 3:** implement (the module carries the `dead_code` mark until task 11; remove each mark of tasks 6 and 7 whose code is now used, and keep the others, such as the one on `window`, until first use). **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): render text subtitles ahead`. Open PR 6c-5.
+- [x] **Step 2:** fails. **Step 3:** implement (the module carries the `dead_code` mark until task 11; remove each mark of tasks 6 and 7 whose code is now used, and keep the others, such as the one on `window`, until first use). **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): render text subtitles ahead`. Open PR 6c-5.
 
 ### Task 9: Sidecar files
 
