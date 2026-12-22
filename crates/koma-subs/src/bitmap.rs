@@ -32,10 +32,58 @@ fn premultiplied(colour: u32) -> [u8; 4] {
     [scale(red), scale(green), scale(blue), alpha]
 }
 
-fn mix(from: [u8; 4], to: [u8; 4], weight: f64) -> [f64; 4] {
-    std::array::from_fn(|channel| {
-        f64::from(from[channel]) * (1.0 - weight) + f64::from(to[channel]) * weight
-    })
+/// The whole of a [`Tap`] weight.
+pub(crate) const ONE: u32 = 1 << 16;
+
+/// The two neighbouring image pixels that one canvas pixel samples along one axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Tap {
+    /// The first of the two. `u32::MAX` is the pixel before the image, so the second is pixel 0.
+    pub(crate) first: u32,
+    /// The share of the second, out of [`ONE`].
+    pub(crate) weight: u32,
+}
+
+/// The two image rows that one canvas row samples.
+pub(crate) struct Rows<'a> {
+    upper: &'a [[u8; 4]],
+    lower: &'a [[u8; 4]],
+    weight: u32,
+}
+
+impl Rows<'_> {
+    /// Bilinear sample of the premultiplied pixels, transparent outside the image. `None` if all
+    /// four pixels are fully transparent.
+    pub(crate) fn sample(&self, column: Tap) -> Option<[u8; 4]> {
+        let left = column.first as usize;
+        let right = column.first.wrapping_add(1) as usize;
+        let texel = |row: &[[u8; 4]], x: usize| row.get(x).copied().unwrap_or_default();
+        let [a, b, c, d] = [
+            texel(self.upper, left),
+            texel(self.upper, right),
+            texel(self.lower, left),
+            texel(self.lower, right),
+        ];
+        if [a, b, c, d] == [[0; 4]; 4] {
+            return None;
+        }
+        // The weighted mean of four equal pixels is that pixel.
+        if a == b && a == c && a == d {
+            return Some(a);
+        }
+        let across = |from: u8, to: u8| {
+            u32::from(from) * (ONE - column.weight) + u32::from(to) * column.weight
+        };
+        Some(std::array::from_fn(|channel| {
+            let upper = u64::from(across(a[channel], b[channel]));
+            let lower = u64::from(across(c[channel], d[channel]));
+            let sum = upper * u64::from(ONE - self.weight) + lower * u64::from(self.weight);
+            // A weighted mean of bytes, rounded half up, is a byte.
+            #[allow(clippy::cast_possible_truncation)]
+            let value = ((sum + (1 << 31)) >> 32) as u8;
+            value
+        }))
+    }
 }
 
 impl BitmapImage {
@@ -86,37 +134,22 @@ impl BitmapImage {
         })
     }
 
-    /// The pixel at (`x`, `y`) of the image, transparent outside it.
-    fn texel(&self, x: i64, y: i64) -> [u8; 4] {
+    /// Row `y` of the image, empty outside it.
+    fn row(&self, y: u32) -> &[[u8; 4]] {
         let width = self.width as usize;
-        match (usize::try_from(x), usize::try_from(y)) {
-            (Ok(x), Ok(y)) if x < width => self
-                .rgba
-                .chunks_exact(4)
-                .nth(y.saturating_mul(width).saturating_add(x))
-                .map_or([0; 4], |pixel| [pixel[0], pixel[1], pixel[2], pixel[3]]),
-            _ => [0; 4],
-        }
+        let (pixels, _) = self.rgba.as_chunks::<4>();
+        pixels
+            .get((y as usize).saturating_mul(width)..)
+            .map_or(&[], |rest| &rest[..rest.len().min(width)])
     }
 
-    /// Bilinear sample of the premultiplied pixels at (`u`, `v`), where whole numbers are pixel
-    /// centres and everything outside the image is transparent.
-    pub(crate) fn sample(&self, u: f64, v: f64) -> [u8; 4] {
-        let (left, top) = (u.floor(), v.floor());
-        // `u` and `v` come from `u32` coordinates scaled by `u32` ratios; the cast saturates.
-        #[allow(clippy::cast_possible_truncation)]
-        let (x, y) = (left as i64, top as i64);
-        let right = x.saturating_add(1);
-        let bottom = y.saturating_add(1);
-        let upper = mix(self.texel(x, y), self.texel(right, y), u - left);
-        let lower = mix(self.texel(x, bottom), self.texel(right, bottom), u - left);
-        let weight = v - top;
-        std::array::from_fn(|channel| {
-            // A weighted mean of bytes lies in 0..=255.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let value = (upper[channel] * (1.0 - weight) + lower[channel] * weight).round() as u8;
-            value
-        })
+    /// The two rows that `tap` samples down the image.
+    pub(crate) fn rows(&self, tap: Tap) -> Rows<'_> {
+        Rows {
+            upper: self.row(tap.first),
+            lower: self.row(tap.first.wrapping_add(1)),
+            weight: tap.weight,
+        }
     }
 }
 
@@ -158,12 +191,22 @@ impl Axis {
         pixel(first)..pixel(end)
     }
 
-    /// The image coordinate sampled by canvas pixel `pixel` (at or after `start`) for an image at
-    /// `position` in the source picture.
-    pub(crate) fn sample(self, pixel: u32, position: u32) -> f64 {
-        (f64::from(pixel - self.start) + 0.5) * f64::from(self.source) / f64::from(self.length)
-            - 0.5
-            - f64::from(position)
+    /// Where canvas pixel `pixel` (inside [`Axis::covered`]) samples an image at `position` in the
+    /// source picture: `(pixel - start + 0.5) * source / length - 0.5 - position`, in integers.
+    pub(crate) fn tap(self, pixel: u32, position: u32) -> Tap {
+        let video = i128::from(self.length);
+        let centre = (2 * i128::from(pixel - self.start) + 1) * i128::from(self.source)
+            - (2 * i128::from(position) + 1) * video;
+        let whole = centre.div_euclid(2 * video);
+        let rest = centre.rem_euclid(2 * video);
+        // A covered pixel has `whole` in `-1..length` of the image, and -1 wraps to `u32::MAX`.
+        // `rest < 2 * video`, so the weight is at most `ONE`.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let tap = Tap {
+            first: whole as u32,
+            weight: (((rest << 16) + video) / (2 * video)) as u32,
+        };
+        tap
     }
 }
 
@@ -231,22 +274,44 @@ mod tests {
         assert!(BitmapImage::from_indexed(0, 0, 3841, 2160, 3841, &data, &PALETTE).is_none());
     }
 
+    // The position `quarters / 4` in image pixels.
+    fn at(quarters: i32) -> Tap {
+        Tap {
+            first: quarters.div_euclid(4).cast_unsigned(),
+            weight: quarters.rem_euclid(4).unsigned_abs() * (ONE / 4),
+        }
+    }
+
+    fn sample(image: &BitmapImage, u: i32, v: i32) -> [u8; 4] {
+        image.rows(at(v)).sample(at(u)).unwrap_or_default()
+    }
+
     #[test]
     fn samples_are_bilinear_and_transparent_outside_the_image() {
         let image = square();
-        assert_eq!(image.sample(0.0, 0.0), [255, 0, 0, 255]);
-        assert_eq!(image.sample(1.0, 0.0), [0, 255, 0, 255]);
-        assert_eq!(image.sample(0.0, 1.0), [0, 0, 255, 255]);
-        assert_eq!(image.sample(1.0, 1.0), [128, 128, 128, 128]);
-        assert_eq!(image.sample(0.25, 0.0), [191, 64, 0, 255]);
-        assert_eq!(image.sample(0.0, 0.25), [191, 0, 64, 255]);
-        assert_eq!(image.sample(-0.25, 0.0), [191, 0, 0, 191]);
-        assert_eq!(image.sample(0.0, -0.25), [191, 0, 0, 191]);
+        assert_eq!(sample(&image, 0, 0), [255, 0, 0, 255]);
+        assert_eq!(sample(&image, 4, 0), [0, 255, 0, 255]);
+        assert_eq!(sample(&image, 0, 4), [0, 0, 255, 255]);
+        assert_eq!(sample(&image, 4, 4), [128, 128, 128, 128]);
+        assert_eq!(sample(&image, 1, 0), [191, 64, 0, 255]);
+        assert_eq!(sample(&image, 0, 1), [191, 0, 64, 255]);
+        assert_eq!(sample(&image, -1, 0), [191, 0, 0, 191]);
+        assert_eq!(sample(&image, 0, -1), [191, 0, 0, 191]);
         // Right of the last column: the next row does not wrap in.
-        assert_eq!(image.sample(1.5, 0.0), [0, 128, 0, 128]);
-        assert_eq!(image.sample(0.0, 1.5), [0, 0, 128, 128]);
-        for (u, v) in [(-1.0, 0.0), (0.0, -1.0), (2.0, 0.0), (0.0, 2.0)] {
-            assert_eq!(image.sample(u, v), [0; 4], "({u}, {v})");
+        assert_eq!(sample(&image, 6, 0), [0, 128, 0, 128]);
+        assert_eq!(sample(&image, 0, 6), [0, 0, 128, 128]);
+        for (u, v) in [(-4, 0), (0, -4), (8, 0), (0, 8)] {
+            assert_eq!(sample(&image, u, v), [0; 4], "({u}, {v})");
+        }
+    }
+
+    #[test]
+    fn four_transparent_pixels_give_no_sample() {
+        let image = square();
+        assert_eq!(image.rows(at(0)).sample(at(8)), None);
+        assert_eq!(image.rows(at(8)).sample(at(0)), None);
+        for (u, v) in [(-1, -1), (7, -1), (-1, 7), (7, 7)] {
+            assert!(image.rows(at(v)).sample(at(u)).is_some(), "({u}, {v})");
         }
     }
 
@@ -255,20 +320,35 @@ mod tests {
         let mut image = square();
         image.width = u32::MAX;
         image.height = u32::MAX;
-        assert_eq!(image.sample(0.0, f64::from(u32::MAX - 1)), [0; 4]);
+        let far = Tap {
+            first: u32::MAX - 1,
+            weight: 0,
+        };
+        assert_eq!(image.rows(far).sample(at(0)), None);
+        image.width = 0;
+        assert_eq!(image.rows(at(0)).sample(at(0)), None);
     }
 
     #[test]
-    fn the_sample_position_maps_pixel_centres_into_the_image() {
-        let axis = Axis {
-            source: 100,
-            start: 10,
-            length: 200,
-            canvas: 640,
+    fn a_tap_maps_a_pixel_centre_into_the_image() {
+        let tap = |source, start, length, pixel, position| {
+            let axis = Axis {
+                source,
+                start,
+                length,
+                canvas: 640,
+            };
+            let Tap { first, weight } = axis.tap(pixel, position);
+            (first.cast_signed(), weight)
         };
-        assert!((axis.sample(10, 0) - -0.25).abs() < 1e-12);
-        assert!((axis.sample(11, 0) - 0.25).abs() < 1e-12);
-        assert!((axis.sample(15, 2) - 0.25).abs() < 1e-12);
+        assert_eq!(tap(100, 10, 200, 10, 0), (-1, 49_152));
+        assert_eq!(tap(100, 10, 200, 11, 0), (0, 16_384));
+        assert_eq!(tap(100, 10, 200, 15, 2), (0, 16_384));
+        // Weights are rounded: -1/3, 0 and 1/3.
+        assert_eq!(tap(1, 0, 3, 0, 0), (-1, 43_691));
+        assert_eq!(tap(1, 0, 3, 1, 0), (0, 0));
+        assert_eq!(tap(1, 0, 3, 2, 0), (0, 21_845));
+        assert_eq!(tap(u32::MAX, 0, 1, 0, 0), (i32::MAX, 0));
     }
 
     #[test]

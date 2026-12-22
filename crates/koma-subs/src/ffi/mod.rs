@@ -176,7 +176,8 @@ impl Session {
     }
 
     /// Replaces the current track with an empty one, as [`Session::new`] without a script makes it:
-    /// no header, no events and no `ReadOrder` seen, with the `ReadOrder` check on.
+    /// no header, no events and no `ReadOrder` seen, with the `ReadOrder` check on. Fonts added with
+    /// [`Session::add_font`] are kept.
     ///
     /// # Errors
     /// Returns [`FfiError::OutOfMemory`] if libass fails to allocate the track.
@@ -935,6 +936,25 @@ mod tests {
         session.chunk(chunk, 0, 1_000).unwrap();
         assert_eq!(session.track.event_count(), 1);
         assert!(session.render(500).images().count() > 0);
+    }
+
+    #[test]
+    fn a_reset_track_keeps_added_fonts() {
+        let font = include_bytes!("../../tests/fonts/KomaTest.ttf");
+        let signature = |session: &mut Session, header: &str| {
+            session.codec_private(header.as_bytes()).unwrap();
+            session
+                .chunk(b"0,0,Default,,0,0,0,,{\\fnKoma Test}A", 0, 1_000)
+                .unwrap();
+            raster_signature(session)
+        };
+        let (mut without, header) = streaming_session();
+        let sig_without = signature(&mut without, &header);
+
+        let (mut with_font, header) = streaming_session();
+        with_font.add_font("KomaTest.ttf", font).unwrap();
+        with_font.reset_track().unwrap();
+        assert_ne!(signature(&mut with_font, &header), sig_without);
     }
 
     #[test]

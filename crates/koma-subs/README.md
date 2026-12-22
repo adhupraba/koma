@@ -27,8 +27,9 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   cue, with libass escaping, inline override tags and placement (verified against libass 0.17.5 in
   step 6b Task 5; V-95 closed 2026-12-22). `ass_writer::stream_header(style, play_res)` is the same
   script up to the `[Events]` `Format:` line, scaled to `play_res`, for decoded text fed to libass in
-  chunks; `ass_writer::play_res(header)` reads `PlayResX`/`PlayResY` from an ASS header (384 and 288 for
-  what is missing or zero).
+  chunks; `ass_writer::play_res(header)` reads `PlayResX`/`PlayResY` from the `[Script Info]` section of a
+  text decoder's ASS header (384 and 288 for what is missing or not in `1..=i32::MAX`; unlike libass it
+  does not derive one axis from the other).
 - `bitmap`: `BitmapImage` (`x`, `y`, `width`, `height` and private premultiplied RGBA8 pixels),
   `BitmapImage::from_indexed(x, y, width, height, stride, indices, palette)` for a palette rectangle
   with straight-alpha `0xAARRGGBB` colours, and `MAX_BITMAP_PIXELS` (3840 x 2160).
@@ -51,7 +52,7 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   `is_font_attachment(name, mime)` (ten MIME types confirmed 2026-12-21, plus `.ttf/.ttc/.otf/.otc`).
 - libass bridge (re-exported at the crate root; `Library`, `Renderer` and `Track` stay private to `ffi`):
   `Session::{new, add_font, load_script, reset_track, codec_private, chunk, flush_events, configure,
-  render}` (`reset_track` gives an empty track with the `ReadOrder` check on),
+  render}` (`reset_track` gives an empty track with the `ReadOrder` check on and keeps added fonts),
   `Frame` (`change`, `matrix`, `images`), `Image` (private fields with `x`, `y`, `width`, `height`,
   `colour`, `opacity`, `kind`, `row`), `Images`, `ImageKind`, `AssMatrix`, `Change`, `RendererConfig`,
   `Margins`, `FfiError` and `MAX_SCRIPT_BYTES` (16 MiB). `Session::render` returns `Frame<'_>`.
@@ -87,7 +88,9 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
 - Bitmap rectangles over `MAX_BITMAP_PIXELS` or that do not fit their data are refused (**[Call]**: one
   rectangle is at most 3840 x 2160 pixels); a palette index past the palette is transparent.
   `compose_bitmaps` samples bilinearly over premultiplied values (pixels outside the image are
-  transparent), blends source-over and clips to the canvas and the video rectangle.
+  transparent), blends source-over and clips to the canvas and the video rectangle. It works in integers
+  with 16-bit weights (within one code of an `f64` reference) and reuses a column buffer reserved in
+  `SubtitleCanvas::new`.
 - ASS `YCbCrMatrix` adjustment composes RGB → header YCbCr → video RGB affine maps in `f64` and rounds
   once (no 8-bit intermediate quantisation; differs from an 8-bit intermediate conversion by up to 2 codes
   in extreme cases). `VideoMatrix` covers only `Bt601`/`Bt709`/`Bt2020`; step 6c maps

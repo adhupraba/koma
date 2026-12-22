@@ -1,6 +1,6 @@
 //! Reusable premultiplied RGBA8 subtitle canvas with sRGB gamma-space blending.
 
-use crate::bitmap::{Axis, BitmapImage};
+use crate::bitmap::{Axis, BitmapImage, Tap};
 use crate::colour::VideoColour;
 use crate::{AssMatrix, FfiError, Image};
 
@@ -127,6 +127,8 @@ pub struct SubtitleCanvas {
     height: u32,
     pixels: Vec<u8>,
     dirty: Option<Rect>,
+    // Scratch of `compose_bitmaps`, one entry per drawn column; holds `width` without growing.
+    columns: Vec<Tap>,
 }
 
 impl SubtitleCanvas {
@@ -142,6 +144,7 @@ impl SubtitleCanvas {
                 height,
                 pixels,
                 dirty: None,
+                columns: Vec::with_capacity(width as usize),
             })
         })
     }
@@ -283,12 +286,15 @@ impl SubtitleCanvas {
         };
         let row_stride = self.width as usize * 4;
         for image in images {
-            let columns = horizontal.covered(image.x, image.width);
+            let span = horizontal.covered(image.x, image.width);
+            self.columns.clear();
+            self.columns
+                .extend(span.clone().map(|x| horizontal.tap(x, image.x)));
             for y in vertical.covered(image.y, image.height) {
-                let v = vertical.sample(y, image.y);
+                let rows = image.rows(vertical.tap(y, image.y));
                 let row_start = y as usize * row_stride;
-                for x in columns.clone() {
-                    let src = image.sample(horizontal.sample(x, image.x), v);
+                for (x, &column) in span.clone().zip(&self.columns) {
+                    let src = rows.sample(column).unwrap_or_default();
                     if src[3] == 0 {
                         continue;
                     }
@@ -858,6 +864,77 @@ mod tests {
         assert_eq!(drawn, Some(rect(11, 20, 6, 5)));
     }
 
+    // Composes a 4x3 picture-filling image into `video` and compares every canvas pixel with the
+    // f64 reference. One code of difference is allowed: the canvas uses 16-bit weights, so a value
+    // that lies on a rounding tie may round the other way.
+    fn assert_scaled_like_the_reference(video: Rect) {
+        let colours = [
+            0xFFFF_0000,
+            0xFF00_FF00,
+            0xFF00_00FF,
+            0xFFFF_FFFF,
+            0x80FF_FF00,
+            0x00FF_FFFF,
+            0x4000_FFFF,
+            0xC0FF_00FF,
+            0xFF00_0000,
+            0x20FF_FFFF,
+            0xFF80_8080,
+            0xE010_2030,
+        ];
+        let image = bitmap(0, 0, 4, 3, &colours);
+        let mut canvas = SubtitleCanvas::new(16, 12).unwrap();
+        canvas.compose_bitmaps(&[image], (4, 3), video);
+        let texel = |column: u32, row: u32| {
+            let [alpha, red, green, blue] = colours[(row * 4 + column) as usize].to_be_bytes();
+            let scale = |c: u8| f64::from(c) * f64::from(alpha) / 255.0;
+            [
+                scale(red).round(),
+                scale(green).round(),
+                scale(blue).round(),
+                f64::from(alpha),
+            ]
+        };
+        for y in 0..12 {
+            for x in 0..16 {
+                let inside = (video.x..video.x + video.width).contains(&x)
+                    && (video.y..video.y + video.height).contains(&y);
+                let mut expected = [0.0_f64; 4];
+                if inside {
+                    let u = (f64::from(x - video.x) + 0.5) * 4.0 / f64::from(video.width) - 0.5;
+                    let v = (f64::from(y - video.y) + 0.5) * 3.0 / f64::from(video.height) - 0.5;
+                    for row in 0..3 {
+                        for column in 0..4 {
+                            let weight = (1.0 - (u - f64::from(column)).abs()).max(0.0)
+                                * (1.0 - (v - f64::from(row)).abs()).max(0.0);
+                            for (sum, value) in expected.iter_mut().zip(texel(column, row)) {
+                                *sum += weight * value;
+                            }
+                        }
+                    }
+                }
+                let actual = pixel(&canvas, x, y);
+                for (channel, value) in actual.into_iter().zip(expected) {
+                    assert!(
+                        (f64::from(channel) - value.round()).abs() <= 1.0,
+                        "({x}, {y}) of {video:?}: {actual:?} {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bitmaps_scale_by_different_fractions_per_axis() {
+        assert_scaled_like_the_reference(rect(3, 2, 10, 5));
+        assert_scaled_like_the_reference(rect(0, 0, 7, 11));
+    }
+
+    #[test]
+    fn bitmaps_scale_down() {
+        assert_scaled_like_the_reference(rect(1, 1, 3, 2));
+    }
+
     #[test]
     fn bitmaps_are_clipped_to_the_video_rectangle_and_the_canvas() {
         let mut canvas = SubtitleCanvas::new(4, 4).unwrap();
@@ -903,6 +980,7 @@ mod tests {
     fn bitmaps_blend_over_each_other_and_report_the_dirty_union() {
         let mut canvas = SubtitleCanvas::new(8, 8).unwrap();
         let capacity = canvas.pixels.capacity();
+        let columns = canvas.columns.capacity();
         let whole = rect(0, 0, 8, 8);
         let below = bitmap(1, 1, 1, 1, &[0xFF40_8020]);
         let above = bitmap(1, 1, 1, 1, &[0x80C0_C0C0]);
@@ -934,6 +1012,7 @@ mod tests {
         );
         assert_eq!(canvas.compose_bitmaps(&[], (8, 8), whole), None);
         assert_eq!(canvas.pixels.capacity(), capacity);
+        assert_eq!(canvas.columns.capacity(), columns);
     }
 
     // Compares integer premultiplied sRGB over against an f64 reference (<= 1 LSB per layer,

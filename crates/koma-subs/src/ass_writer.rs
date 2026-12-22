@@ -82,23 +82,38 @@ pub fn stream_header(style: TextStyle, play_res: (u32, u32)) -> String {
     out
 }
 
-/// The `PlayResX` and `PlayResY` of an ASS header, with 384 and 288 for what is missing, zero or not
-/// a number.
+/// The `PlayResX` and `PlayResY` in the `[Script Info]` section of an ASS header, with 384 and 288
+/// for what is missing or not in `1..=i32::MAX`.
+///
+/// This is for the headers of FFmpeg's text subtitle decoders, which state both: unlike libass, it
+/// does not derive a missing axis from the other one.
 #[must_use]
 pub fn play_res(header: &[u8]) -> (u32, u32) {
-    let value = |key: &[u8], default: u32| {
-        header
-            .split(|&byte| byte == b'\n')
-            .filter_map(|line| line.trim_ascii().strip_prefix(key))
-            .next_back()
-            .and_then(|text| std::str::from_utf8(text.trim_ascii()).ok())
-            .and_then(|text| text.parse().ok())
+    let number = |text: &[u8]| {
+        std::str::from_utf8(text.trim_ascii())
+            .ok()
+            .and_then(|text| text.parse::<i32>().ok())
+            .and_then(|number| u32::try_from(number).ok())
             .filter(|&number| number > 0)
-            .unwrap_or(default)
     };
+    let (mut width, mut height) = (None, None);
+    let mut in_script_info = false;
+    let header = header.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(header);
+    for line in header.split(|&byte| byte == b'\n') {
+        let line = line.trim_ascii();
+        if line.starts_with(b"[") {
+            in_script_info = line.eq_ignore_ascii_case(b"[Script Info]");
+        } else if in_script_info {
+            if let Some(text) = line.strip_prefix(b"PlayResX:") {
+                width = number(text);
+            } else if let Some(text) = line.strip_prefix(b"PlayResY:") {
+                height = number(text);
+            }
+        }
+    }
     (
-        value(b"PlayResX:", DEFAULT_PLAY_RES.0),
-        value(b"PlayResY:", DEFAULT_PLAY_RES.1),
+        width.unwrap_or(DEFAULT_PLAY_RES.0),
+        height.unwrap_or(DEFAULT_PLAY_RES.1),
     )
 }
 
@@ -795,21 +810,40 @@ mod tests {
 
     #[test]
     fn play_res_is_read_or_defaulted() {
-        let cases: [(&[u8], (u32, u32)); 9] = [
+        let cases: [(&[u8], (u32, u32)); 13] = [
             (
                 b"[Script Info]\r\nPlayResX: 640\r\nPlayResY: 480\r\n",
                 (640, 480),
             ),
-            (b"PlayResX:1280\nPlayResY:  720 ", (1280, 720)),
+            (
+                b"\xEF\xBB\xBF[script info]\nPlayResX:1280\nPlayResY:  720 ",
+                (1280, 720),
+            ),
             (b"", (384, 288)),
             (b"[Script Info]\nPlayResX: 640\n", (640, 288)),
-            (b"PlayResY: 480", (384, 480)),
-            (b"PlayResX: 0\nPlayResY: 0\n", (384, 288)),
-            (b"PlayResX: -1\nPlayResY: tall\n", (384, 288)),
-            (b"; PlayResX: 5\nTitle: PlayResY: 6\n", (384, 288)),
+            (b"[Script Info]\nPlayResY: 480", (384, 480)),
+            (b"[Script Info]\nPlayResX: 0\nPlayResY: 0\n", (384, 288)),
+            (b"[Script Info]\nPlayResX: -1\nPlayResY: tall\n", (384, 288)),
             (
-                b"Title: \xFF\nPlayResX: 1\nPlayResX: 2\nPlayResY: \xFF\n",
+                b"[Script Info]\n; PlayResX: 5\nTitle: PlayResY: 6\n",
+                (384, 288),
+            ),
+            (
+                b"[Script Info]\nTitle: \xFF\nPlayResX: 1\nPlayResX: 2\nPlayResY: \xFF\n",
                 (2, 288),
+            ),
+            (
+                b"[Script Info]\nPlayResX: 2147483647\nPlayResY: 2147483648\n",
+                (2_147_483_647, 288),
+            ),
+            (b"PlayResX: 640\nPlayResY: 480\n", (384, 288)),
+            (
+                b"[V4+ Styles]\nPlayResX: 640\n[Events]\nPlayResY: 480\n",
+                (384, 288),
+            ),
+            (
+                b"[Script Info]\nPlayResX: 640\n[V4+ Styles]\nPlayResX: 9\n",
+                (640, 288),
             ),
         ];
         for (header, expected) in cases {
