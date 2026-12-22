@@ -3,7 +3,7 @@
 use crate::system::{Captured, ChildProcess, Ended, Exit, RunOutcome, System, supervise};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Answers from scripts and records every command it is asked to run.
 #[derive(Default)]
@@ -27,6 +27,8 @@ pub struct FakeSystem {
     no_current_exe: bool,
     /// The standard output of a command run by `run_here`.
     outputs: BTreeMap<String, Vec<u8>>,
+    /// When files were written, in seconds after the epoch.
+    modified: BTreeMap<String, u64>,
 }
 
 /// A child's exit.
@@ -98,6 +100,12 @@ impl FakeSystem {
     /// Makes `run_here` of the command print `output`.
     pub fn with_output(mut self, command: &str, output: &[u8]) -> Self {
         self.outputs.insert(command.to_owned(), output.to_vec());
+        self
+    }
+
+    /// Says the file was written `seconds` after the epoch.
+    pub fn with_modified(mut self, path: &str, seconds: u64) -> Self {
+        self.modified.insert(path.to_owned(), seconds);
         self
     }
 
@@ -331,6 +339,14 @@ impl System for FakeSystem {
             .map(str::to_owned)
             .collect();
         Ok(names.into_iter().collect())
+    }
+
+    /// Only files with a time from `with_modified` have one.
+    fn modified(&self, path: &str) -> io::Result<SystemTime> {
+        self.modified
+            .get(path)
+            .map(|&seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.to_owned()))
     }
 
     fn exists(&self, path: &str) -> bool {

@@ -8,6 +8,7 @@ use crate::tools::HostOs;
 use crate::{docs, features, identity, runner, tokens};
 use anyhow::Context;
 use regex::Regex;
+use runner::TEST_ARGS;
 use std::io::{self, Write};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -47,10 +48,6 @@ static CAUGHT_LOG: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Where the diff for `cargo mutants --in-diff` is written.
 pub const DIFF_PATH: &str = "target/xtask/mutants.diff";
-
-/// The arguments cargo test gets for each mutant: libtest stops at the first failing test (ADR-0054). They need the
-/// runner of [`runner::install`].
-const TEST_ARGS: &[&str] = &["-Zunstable-options", "--fail-fast"];
 
 type Check = fn(&mut dyn System, &mut dyn Write) -> anyhow::Result<bool>;
 

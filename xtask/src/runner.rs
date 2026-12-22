@@ -10,6 +10,7 @@ use crate::system::{System, remove_dir_if_present, stdout_of};
 use crate::tools::HostOs;
 use anyhow::Context;
 use std::io::Write;
+use std::time::SystemTime;
 
 /// The xtask command cargo starts test binaries with.
 pub const COMMAND: &str = "test-runner";
@@ -64,6 +65,81 @@ pub fn shows_failure(line: &str) -> bool {
     line.starts_with(FAILED_SUMMARY) || line.starts_with(ABNORMAL_EXIT)
 }
 
+/// The arguments the mutation gate gives every test binary.
+pub const TEST_ARGS: &[&str] = &["-Zunstable-options", "--fail-fast"];
+
+/// The argument lists to start a test binary with, one after the other.
+///
+/// A mutant is mostly caught by the tests of the module it is in, so the gate's arguments become two runs: the tests
+/// of the module written last, then all others. libtest matches the filter and `--skip` the same way, as parts of the
+/// full test name, so the two runs hold every test exactly once. A wrong module only costs time.
+fn runs(sys: &dyn System, args: &[String]) -> Vec<Vec<String>> {
+    let module = (args == TEST_ARGS).then(|| module_to_run_first(sys));
+    let Some(module) = module.flatten() else {
+        return vec![args.to_vec()];
+    };
+    let filter = format!("{module}::tests::");
+    vec![
+        [args, std::slice::from_ref(&filter)].concat(),
+        [args, &["--skip".to_owned(), filter.clone()]].concat(),
+    ]
+}
+
+/// The module of the package's source file written last, which under cargo-mutants is the mutated one (`None`
+/// outside a package, or when there is no module to name). cargo names the package folder in `CARGO_MANIFEST_DIR`.
+fn module_to_run_first(sys: &dyn System) -> Option<String> {
+    let src = format!("{}/src", sys.env_var("CARGO_MANIFEST_DIR")?);
+    let mut files = Vec::new();
+    source_files(sys, &src, "", &mut files);
+    let (_, newest) = files.into_iter().max()?;
+    module_with_tests(sys, &src, &newest)
+}
+
+/// Adds each `.rs` file below `folder` with the time it was written; `prefix` is the folder's path inside `src`,
+/// and the names are without `.rs`.
+fn source_files(
+    sys: &dyn System,
+    folder: &str,
+    prefix: &str,
+    found: &mut Vec<(SystemTime, String)>,
+) {
+    // A file that is not Rust source cannot be listed and adds nothing.
+    for name in sys.list_dir(folder).unwrap_or_default() {
+        let path = format!("{folder}/{name}");
+        if let Some(stem) = name.strip_suffix(".rs") {
+            if let Ok(written) = sys.modified(&path) {
+                found.push((written, format!("{prefix}{stem}")));
+            }
+        } else {
+            source_files(sys, &path, &format!("{prefix}{name}/"), found);
+        }
+    }
+}
+
+/// The module of `file`, or its closest parent, that declares a `tests` module; `None` for the crate root, whose
+/// filter would match every module's tests.
+fn module_with_tests(sys: &dyn System, src: &str, file: &str) -> Option<String> {
+    let mut parts: Vec<&str> = file.split('/').collect();
+    if parts.last() == Some(&"mod") {
+        parts.pop();
+    }
+    if matches!(parts[..], ["lib" | "main"]) {
+        return None;
+    }
+    let declares_tests = |file: String| {
+        sys.read_to_string(&file)
+            .is_ok_and(|text| text.contains("mod tests"))
+    };
+    while !parts.is_empty() {
+        let path = format!("{src}/{}", parts.join("/"));
+        if declares_tests(format!("{path}.rs")) || declares_tests(format!("{path}/mod.rs")) {
+            return Some(parts.join("::"));
+        }
+        parts.pop();
+    }
+    None
+}
+
 /// Runs a test binary in the folder cargo started the runner in, with `RUSTC_BOOTSTRAP` set, and says whether it
 /// passed.
 ///
@@ -81,6 +157,20 @@ pub fn run(
     out: &mut dyn Write,
 ) -> anyhow::Result<bool> {
     sys.set_child_env("RUSTC_BOOTSTRAP", "1");
+    for args in runs(sys, args) {
+        if !run_once(sys, program, &args, out)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn run_once(
+    sys: &mut dyn System,
+    program: &str,
+    args: &[String],
+    out: &mut dyn Write,
+) -> anyhow::Result<bool> {
     let ended = sys
         .run_here(program, args, reports_failure)
         .with_context(|| format!("cannot run {program}"))?;
@@ -238,6 +328,156 @@ mod tests {
         assert!(!shows_failure("test result: ok. 1 passed"));
         assert!(!shows_failure("-test result: FAILED."));
         assert!(!shows_failure("error: could not execute process"));
+    }
+
+    const PACKAGE: &str = "/ws/crates/k";
+
+    const GATE: &str = "/ws/t -Zunstable-options --fail-fast";
+
+    fn gate_args() -> Vec<String> {
+        TEST_ARGS.iter().map(|&arg| arg.to_owned()).collect()
+    }
+
+    /// A package whose source files are written in the order given, each with its text.
+    fn package(files: &[(&str, &str)]) -> FakeSystem {
+        let mut sys = FakeSystem::default().with_env("CARGO_MANIFEST_DIR", PACKAGE);
+        for (written, (file, text)) in (1..).zip(files) {
+            let path = format!("{PACKAGE}/src/{file}");
+            sys = sys.with_file(&path, text).with_modified(&path, written);
+        }
+        sys
+    }
+
+    fn tried(sys: &mut FakeSystem) -> bool {
+        run(sys, "/ws/t", &gate_args(), &mut Vec::new()).unwrap()
+    }
+
+    /// The module whose tests run first, taken from the commands of a passing run.
+    fn first(files: &[(&str, &str)]) -> Option<String> {
+        let mut sys = package(files);
+        assert!(tried(&mut sys));
+        if sys.commands[1..] == [format!("[here] {GATE}")] {
+            return None;
+        }
+        let filter = sys.commands[1]
+            .strip_prefix(&format!("[here] {GATE} "))
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            sys.commands[1..],
+            [
+                format!("[here] {GATE} {filter}"),
+                format!("[here] {GATE} --skip {filter}"),
+            ]
+        );
+        Some(filter)
+    }
+
+    const TESTED: &str = "#[cfg(test)]\nmod tests {}\n";
+
+    #[test]
+    fn run_starts_with_the_module_written_last_and_then_runs_all_others() {
+        let files = [("lib.rs", ""), ("blur.rs", TESTED), ("glass.rs", TESTED)];
+        assert_eq!(first(&files).as_deref(), Some("glass::tests::"));
+        let files = [("glass.rs", TESTED), ("blur.rs", TESTED)];
+        assert_eq!(first(&files).as_deref(), Some("blur::tests::"));
+    }
+
+    #[test]
+    fn the_module_follows_the_path_of_the_file() {
+        for (files, module) in [
+            (&[("a/b.rs", TESTED)][..], "a::b::tests::"),
+            (&[("interop/mod.rs", TESTED)], "interop::tests::"),
+            (
+                &[("demux/tests.rs", ""), ("demux.rs", "mod tests;")],
+                "demux::tests::",
+            ),
+            (
+                &[("demux.rs", "mod tests;"), ("demux/tests.rs", "")],
+                "demux::tests::",
+            ),
+            // A file without tests of its own is tested by a parent module.
+            (
+                &[("core.rs", "mod tests;"), ("core/film.rs", "")],
+                "core::tests::",
+            ),
+            (
+                &[("ffi/mod.rs", TESTED), ("ffi/deep/io.rs", "")],
+                "ffi::tests::",
+            ),
+        ] {
+            assert_eq!(first(files).as_deref(), Some(module), "{files:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_without_a_module_to_name_leaves_one_run() {
+        // The filter of the crate root, `tests::`, would match every module's tests.
+        for files in [
+            &[("lib.rs", TESTED)][..],
+            &[("main.rs", TESTED)],
+            &[("tests.rs", "")],
+            &[("lib.rs", TESTED), ("ffi/io.rs", "")],
+            &[("notes.md", TESTED)],
+            &[],
+        ] {
+            assert_eq!(first(files), None, "{files:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_whose_time_is_unknown_is_passed_over() {
+        let unknown = format!("{PACKAGE}/src/glass.rs");
+        let mut sys = package(&[("blur.rs", TESTED)]).with_file(&unknown, TESTED);
+        assert!(tried(&mut sys));
+        assert_eq!(sys.commands[1], format!("[here] {GATE} blur::tests::"));
+    }
+
+    #[test]
+    fn outside_a_package_there_is_one_run() {
+        let mut sys = FakeSystem::default();
+        assert!(tried(&mut sys));
+        assert_eq!(sys.commands[1..], [format!("[here] {GATE}")]);
+    }
+
+    #[test]
+    fn other_arguments_than_the_gates_are_passed_on_once() {
+        // A filter of the caller's own would widen the first run and break the split.
+        let mut sys = package(&[("glass.rs", TESTED)]);
+        let args = ["blur".to_owned()];
+        assert!(run(&mut sys, "/ws/t", &args, &mut Vec::new()).unwrap());
+        assert_eq!(sys.commands[1..], ["[here] /ws/t blur"]);
+    }
+
+    #[test]
+    fn a_failure_in_the_first_run_ends_it() {
+        let command = format!("{GATE} glass::tests::");
+        let mut sys = package(&[("glass.rs", TESTED)]).with_output(&command, summary(false));
+        assert!(!tried(&mut sys));
+        assert_eq!(sys.commands[1..], [format!("[here] {command}")]);
+    }
+
+    #[test]
+    fn a_failure_in_the_second_run_fails_the_binary() {
+        let command = format!("{GATE} --skip glass::tests::");
+        let mut sys = package(&[("glass.rs", TESTED)]).with_output(&command, summary(false));
+        assert!(!tried(&mut sys));
+        assert_eq!(sys.commands.len(), 3);
+    }
+
+    #[test]
+    fn either_run_says_how_it_ended_without_a_summary() {
+        for command in [
+            format!("{GATE} glass::tests::"),
+            format!("{GATE} --skip glass::tests::"),
+        ] {
+            let mut sys = package(&[("glass.rs", TESTED)]).with_run(&command, false, 0);
+            let mut out = Vec::new();
+            assert!(!run(&mut sys, "/ws/t", &gate_args(), &mut out).unwrap());
+            let added = String::from_utf8(out).unwrap();
+            assert!(shows_failure(added.trim_start()), "{command}: {added}");
+            assert_eq!(sys.commands.last().unwrap(), &format!("[here] {command}"));
+        }
     }
 
     #[test]
