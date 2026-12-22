@@ -1,12 +1,12 @@
 //! Where subtitles are drawn: the size of their canvas, and the rectangle of the picture in it.
 
-use koma_render::layout::letterbox;
+use koma_render::layout::{Rect as Area, letterbox};
 use koma_subs::{MAX_CANVAS_SIDE, Margins, Rect, RendererConfig};
 
 use super::VideoGeometry;
 
-/// The renderer's configuration for `video` shown in `output`, and the rectangle of the picture in it. Without an output it is the
-/// display size. `None` when the video or the output is empty.
+/// The renderer's configuration for `video` shown in `output`, and the rectangle of the picture in it. Without an output the canvas is
+/// the display size and the picture fills it. `None` when the video or the output is empty.
 #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
 pub(crate) fn layout(
     video: &VideoGeometry,
@@ -14,11 +14,21 @@ pub(crate) fn layout(
 ) -> Option<(RendererConfig, Rect)> {
     let (storage_width, storage_height) = display_size(video);
     let (width, height) = output.unwrap_or((storage_width, storage_height));
-    let picture = letterbox(
+    let fitted = letterbox(
         (video.width, video.height),
         video.sample_aspect,
         (width, height),
     )?;
+    // The display size is rounded, so fitting the picture into it could leave bars.
+    let picture = match output {
+        Some(_) => fitted,
+        None => Area {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+    };
     let margin = |pixels: u32| i32::try_from(pixels).unwrap_or(i32::MAX);
     let margins = Margins {
         top: margin(picture.y),
@@ -152,9 +162,10 @@ mod tests {
             sizes(&video(1000, 10, (100, 1)), None),
             (size, size, [0; 4])
         );
-        let size = (5, 16_384);
+        // The rounded size is not quite the video's shape, and still leaves no bars.
+        let size = (4, 16_384);
         assert_eq!(
-            sizes(&video(10, 32_768, (1, 1)), None),
+            sizes(&video(10, 40_000, (1, 1)), None),
             (size, size, [0; 4])
         );
         // A side never rounds away, and no product overflows.

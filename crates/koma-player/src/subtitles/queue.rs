@@ -12,6 +12,9 @@ use crate::worker::{Wake, lock, try_lock};
 /// How many changes wait at most.
 pub(crate) const READY: usize = 2;
 
+/// How many canvases can be spare: all there are, with those that wait, the visible one and the one being drawn.
+const SPARES: usize = 4;
+
 /// From `from` on, in `epoch`, this is what shows.
 pub(crate) struct CanvasChange {
     /// The epoch of the pictures it belongs to.
@@ -40,13 +43,22 @@ pub(crate) struct CanvasQueue {
     state: Mutex<State>,
 }
 
-#[derive(Default)]
 struct State {
     waiting: VecDeque<CanvasChange>,
-    /// Canvases for the next changes. They still hold their last drawing.
+    /// Canvases for the next changes. They still hold their last drawing. It has room for [`SPARES`] from the start.
     spare: Vec<SubtitleCanvas>,
     /// The worker, woken when it can go on.
     wake: Wake,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            waiting: VecDeque::new(),
+            spare: Vec::with_capacity(SPARES),
+            wake: Wake::default(),
+        }
+    }
 }
 
 impl CanvasQueue {
@@ -94,8 +106,9 @@ impl CanvasQueue {
     /// Drops every spare canvas.
     #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn free(&self) {
+        let empty = Vec::with_capacity(SPARES);
         // Canvases are large: they go after the lock.
-        let spare = mem::take(&mut lock(&self.state).spare);
+        let spare = mem::replace(&mut lock(&self.state).spare, empty);
         drop(spare);
     }
 
@@ -306,6 +319,18 @@ mod tests {
         assert_eq!((waiting(&queue), spares(&queue)), (0, vec![8]));
         queue.free();
         assert!(spares(&queue).is_empty());
+    }
+
+    #[test]
+    fn the_spares_keep_their_room() {
+        let queue = CanvasQueue::default();
+        let room = || lock(&queue.state).spare.capacity();
+        // So that returning a canvas allocates nothing on the thread that shows them.
+        assert!(room() >= SPARES);
+        push(&queue, 1, 0, Some(8));
+        queue.reset();
+        queue.free();
+        assert!(room() >= SPARES);
     }
 
     #[test]
