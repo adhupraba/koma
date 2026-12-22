@@ -33,12 +33,12 @@ Spike S4 also used audio files from FFmpeg's test suite (`rsync://fate-suite.ffm
 ([ADR-0037](../adr/0037-linux-audio-output-and-iec61937-packer.md#spike-results)).
 
 ## Generated test clips (committed)
-The twenty-four files in `crates/koma-ffmpeg/tests/media/` are synthetic: FFmpeg's `testsrc2`, `color` (with `geq`)
+The twenty-seven files in `crates/koma-ffmpeg/tests/media/` are synthetic: FFmpeg's `testsrc2`, `color` (with `geq`)
 and `sine` sources, a DSF file written byte by byte by the script, and synthetic subtitle clips and sidecars. They
 contain no third-party material except `subs-ass-font.mkv`, which attaches the repository's bundled OFL font
 `assets/fonts/InstrumentSans-Medium.ttf`. The media files are licensed MIT with the repository (the attached font
 remains under `assets/fonts/OFL.txt`). The system FFmpeg is used only as a tool to make them; it is never linked or
-shipped. `generate.sh` recreates them (about 810 KB in total) and writes `generated.txt` (the FFmpeg version line
+shipped. `generate.sh` recreates them (about 910 KB in total) and writes `generated.txt` (the FFmpeg version line
 and the encoders used).
 
 | File | Content | Size (bytes) | SHA-256 |
@@ -67,6 +67,9 @@ and the encoders used).
 | `subs-cp1251.srt` | CP1251-encoded SRT sidecar (`Привет`, `Second line.`) | 85 | `22b2fd745f5f7d9cbbc56ecdb82e50e080803cc63131daed4a4395256474d9e4` |
 | `subs-shift_jis.srt` | Shift_JIS-encoded SRT sidecar (`こんにちは`, `Second line.`) | 89 | `a367dd6c5a2431005395b9758dc12ef19239526f074127a35d02933945e6410a` |
 | `subs-utf16le.srt` | UTF-16LE SRT sidecar with BOM (`Hello, Koma.`, `Second line.`) | 184 | `8413875074fa9b70db189e828559b7a7c978204e01122a451a71672827bb6ba5` |
+| `subs-pgs.sup` | Hand-written PGS (320×240), one segment per packet: a 64×16 bitmap at (40, 180) from 0.2 to 0.8 s and a forced 32×8 one at (100, 20) from 1.0 to 1.8 s; in the sets that show one, the later segments are 10 ms after the presentation segment | 480 | `e50886709bd001714c0357f3ebe37a426e29d08accd26dff9f6321b094bb6939` |
+| `subs-bitmap.mkv` | 2 s, H.264 320×240 25 fps, BT.709 limited; the two bitmaps of `subs-pgs.sup` as PGS (`eng`, copied), VobSub (`fre`) and DVB (`ger`) tracks | 44,997 | `a366b13d47e72030bd68743367eb70165f2fd3ec7fb1879afbb99467961f1e86` |
+| `subs-movtext.mp4` | 2 s, the same video; `mov_text` track (`fre`) with the two cues of `subs-srt.srt` and empty samples between them | 41,487 | `189aa8008907c09894a433e9630d7cf945e7d1c3c8ad221009ab99a11f34a813` |
 
 Encoder output can differ between FFmpeg versions, so the committed files are the reference; regenerate only when a
 test needs a new clip, and update this table in the same commit.
@@ -88,7 +91,7 @@ FFmpeg sidecar clips).
 ## Gaps to fill with public samples (owner: "collect public samples")
 HDR10, HLG, Dolby Vision (profiles 5, 7, 8), HDR10+, AV1, VP9, VC-1, MPEG-2,
 PGS, VobSub, DVB subtitles, TrueHD/Atmos, DTS/DTS-HD MA, E-AC-3 (Atmos), FLAC/Opus multichannel,
-interlaced content, variable frame rate, very high bitrate 4K. Bitmap subtitle clips (PGS, VobSub, DVB) and a
-`mov_text` clip arrive in step 6c (the `ffmpeg` CLI cannot encode DVB/VobSub from text, and PGS encoder coverage
-is tracked as V-102). Record sources and licences here when added; commit only redistributable files (prefer
+interlaced content, variable frame rate, very high bitrate 4K. The committed bitmap subtitle clips are synthetic
+(the `ffmpeg` CLI encodes no PGS and no bitmap subtitles from text), so real discs' PGS, VobSub and DVB streams are
+still a gap. Record sources and licences here when added; commit only redistributable files (prefer
 download scripts with checksums).

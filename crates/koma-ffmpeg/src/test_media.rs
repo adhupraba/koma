@@ -34,6 +34,12 @@ pub(crate) const SQUARE_DSF: &[u8] = include_bytes!("../tests/media/square.dsf")
 pub(crate) const STREAMS_257_MKV: &[u8] = include_bytes!("../tests/media/streams-257.mkv");
 /// 1 s of H.264 with an ASS subtitle stream and an attached font in Matroska.
 pub(crate) const SUBS_ASS_FONT_MKV: &[u8] = include_bytes!("../tests/media/subs-ass-font.mkv");
+/// 2 s of H.264 with the two bitmap subtitles of `subs-pgs.sup` as PGS, `VobSub` and DVB streams in Matroska.
+pub(crate) const SUBS_BITMAP_MKV: &[u8] = include_bytes!("../tests/media/subs-bitmap.mkv");
+/// 2 s of H.264 with a `mov_text` subtitle stream in MP4.
+pub(crate) const SUBS_MOVTEXT_MP4: &[u8] = include_bytes!("../tests/media/subs-movtext.mp4");
+/// A hand-written PGS stream, one segment per packet, with two bitmaps.
+pub(crate) const SUBS_PGS_SUP: &[u8] = include_bytes!("../tests/media/subs-pgs.sup");
 
 /// More packets than a test reads from any clip (the largest, `hevc10-features.mkv`, holds 211), so a test that reads
 /// to the end of a file stops there and fails, instead of hanging, when the demuxer never reports the end.
@@ -213,12 +219,15 @@ mod tests {
             SQUARE_DSF.len(),
             STREAMS_257_MKV.len(),
             SUBS_ASS_FONT_MKV.len(),
+            SUBS_BITMAP_MKV.len(),
+            SUBS_MOVTEXT_MP4.len(),
+            SUBS_PGS_SUP.len(),
         ];
         assert_eq!(
             sizes,
             [
                 38_430, 3_925, 13_914, 2_249, 66_694, 80_840, 22_130, 103_994, 19_464, 1_929,
-                42_989, 192_000, 16_476, 44_699, 128_197
+                42_989, 192_000, 16_476, 44_699, 128_197, 44_997, 41_487, 480
             ]
         );
     }

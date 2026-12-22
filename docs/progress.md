@@ -48,9 +48,12 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 6c, task 2 (2026-12-22):
+- V-102 closed: `koma-ffmpeg` decodes subtitles, tested with a hand-written PGS stream, `subs-bitmap.mkv` (PGS, VobSub, DVB) and `subs-movtext.mp4`, including a display set split over several packets.
+- VobSub stores its end time in units of 1,024 ticks of 90 kHz, so FFmpeg reads the clip's 600 ms cue as 591 ms.
+
 Step 6b completion (2026-12-22):
-- **[Verify] V-102:** PGS subtitle test coverage without an encoder (hand-built PGS packets in decoder tests) is deferred to step 6c/6d.
-- Bitmap subtitle test media (PGS, VobSub, DVB), a `mov_text` clip, and bitmap canvas blending with bilinear scaling are deferred to step 6c.
+- Bitmap canvas blending with bilinear scaling is deferred to step 6c.
 - The three carried libass 0.17.5 upstream patches remain until libass 0.17.6 ships. The Flatpak libass entry is a build module only (phase 1 installers bundle no native libraries; V-44).
 - Fontconfig first-cache cold render measured 696.29 ms (warm 7.37 ms) on 2026-12-22 on Ubuntu 26.04.1 / Ryzen 7 7840HS with `/tmp/opencode/koma-fontconfig/fonts.conf` (`tests/first_render.rs`, V-103 closed); `Session::new` must stay off the UI thread.
 - `colour.rs` note from PR #85 review: composing `f64` maps once vs an 8-bit intermediate can differ by up to 2 codes on extreme inputs (`[0, 255, 102]` BT.601 TV → BT.709 TV), whereas ADR-0052 text mentions ≤ 1 code.

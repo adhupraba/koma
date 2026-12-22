@@ -96,6 +96,17 @@ seeking) and decoding.
   `out.len()` / channels) whole sample frames as interleaved floats (integers scaled to -1.0..1.0) and returns the
   floats written; 0 when empty, without channels or when a plane is missing (every plane is checked before anything is
   written, so `out` is then left alone).
+- `SubtitleDecoder` (`Send`, not `Sync`): `SubtitleDecoder::open(demuxer: &Demuxer, stream: usize)` opens a decoder
+  for a text or bitmap subtitle stream; errors as `VideoDecoder::open`, with `AVERROR(EINVAL)` for a stream that is not
+  a subtitle stream. `subtitle_header()` is the ASS script header of a text stream's lines (empty for bitmaps),
+  `frame_size()` the picture a bitmap stream places its rectangles in (`None` until the stream gives it),
+  `decode(&Packet) -> Result<Option<Subtitle>, _>` takes one packet (`None`: part of a PGS display set, or an empty
+  `mov_text` sample; after an error the next packet decodes) and `flush()` follows each seek.
+- `Subtitle` owns one `AVSubtitle` (freed on drop): `pts()` (file time, `None` when the packets had none),
+  `start_offset()`, `end_offset()` (`None` when it stays until the next one) and `rects()`, an iterator of
+  `SubtitleRect::Ass(&[u8])` (an event line) and `SubtitleRect::Bitmap(BitmapRect { x, y, width, height, stride,
+  indices, palette })` (palette indices and straight-alpha `a << 24 | r << 16 | g << 8 | b` colours; an index can be
+  past the palette's end). A subtitle without rectangles clears the one before.
 - `SampleFormat { kind: SampleKind, planar: bool }` and `SampleKind` (`U8`, `S16`, `S32`, `S64`, `F32`, `F64`;
   `bytes()` gives a sample's size).
 - `MediaInfo { start_time, duration, chapters, streams }` with `ChapterInfo`, `StreamInfo`, `StreamKind` (non-exhaustive: `Video(VideoInfo)`,
@@ -393,6 +404,15 @@ seeking) and decoding.
   count from a misbehaving source is cut to the buffer's length. FFmpeg 9.1's `avio_read` loops forever on its
   direct path (reads larger than the buffer) when the callback returns 0, and trusts the count it gets
   (`libavformat/aviobuf.c`, `avio_read` and `fill_buffer`, checked 2026-12-10).
+
+- `avcodec_decode_subtitle2` sets the subtitle's `pts` from the packet's, and the PGS decoder returns the
+  presentation segment's `pts` with the display segment's subtitle (`libavcodec/decode.c`, `pgssubdec.c`, FFmpeg 9.1,
+  checked 2026-12-22), so a display set split over several packets keeps its time. PGS gives no end time
+  (`end_display_time = UINT32_MAX`) and ignores a damaged segment unless it is shorter than a segment header.
+  VobSub stores its times in units of 1,024 ticks of 90 kHz (`dvdsubenc.c`, `dvdsubdec.c`), so a 600 ms cue reads as
+  591 ms.
+- A bitmap rectangle is left out when a side is 0 or above 16,384, `x` or `y` is negative, the stride is less than
+  the width or a pointer is missing **[Call]**; rectangles of type text or none are left out too.
 
 ## How to test
 Run `cargo xtask ffmpeg build` once, then `eval "$(cargo xtask ffmpeg env)"` and `cargo test -p koma-ffmpeg`, or simply
