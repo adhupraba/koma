@@ -69,7 +69,7 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 |---|---|---|---|
 | 6c-1 `feat/subs-decode` | 1 to 3 | `koma-ffmpeg` APIs, test clips, `koma-core` types | about 100 (5) |
 | 6c-2 `feat/subs-tracks` | 4, 5 | `koma-subs` bitmap and header functions, sidecar tracks | about 155 (20; `koma-subs` runs under `cargo test`) |
-| 6c-3 `feat/subs-store` | 6 | packet store and demux routing | about 75 (75) |
+| 6c-3 `feat/subs-store` | 6 | packet store and demux routing | 111 (108); kept whole because the store is one unit |
 | 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | about 55 (55) |
 | 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | about 75 (75) |
 | 6c-6 `feat/subs-sidecar` | 9 | sidecar files | about 30 (30) |
@@ -344,7 +344,7 @@ Demux rules:
 - `Reading` converts them with a copy of `Times` (so they never move the jump correction), sets `start` and `shift` and pushes them; a packet without a time, or starting at or after the part's end, is dropped. `must_wait` does not look at subtitles.
 - The engine creates a new store on every `Action::Replace`, also when a hung demux thread is replaced; the old thread keeps only the old store.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `store.rs`: `re_read_packets_are_not_stored_twice`, `events_at_one_time_with_other_bytes_are_kept`, `the_farthest_packet_of_an_unselected_track_goes_first`, `the_selected_track_goes_last`, `side_data_counts_against_the_limit` (a packet of the `h264-aac.ts` clip: `size() > data().len()` and the cost is `size() + 512`), `batches_are_bounded_and_resume` (100 packets: 64, then 36), `a_source_is_handed_out_once`, `the_first_description_and_fonts_count`, `the_geometry_of_the_part_at_a_time_is_given`, `a_later_geometry_of_a_part_replaces_the_first`.
   - `demux/tests.rs`: `every_subtitle_track_is_read` (all three tracks of `subs-bitmap.mkv` have packets, first at 200 ms), `fonts_video_and_sources_are_described` (`subs-ass-font.mkv`: one font, 320x240, `Ass`), `fonts_over_the_total_limit_are_left_out` (limit 1), `geometry_is_set_again_for_a_reused_file`, `subtitle_packets_found_while_seeking_are_stored` (seek to 1.5 s), `a_sparse_subtitle_track_never_makes_reading_wait`.
 - [x] **Step 2:** fails. **Step 3:** implement (mark the read side for task 8; `window` and the decoder inside `Bitmap` for task 12, `frame_rate` for task 9, `set_wake` for task 11). **Step 4:** `cargo test -p koma-player` passes.
