@@ -146,7 +146,8 @@ impl SubtitleDecoder {
     /// The coded size of a bitmap subtitle picture, once the stream has given one.
     pub fn frame_size(&self) -> Option<(u32, u32)>;
     pub fn decode(&mut self, packet: &Packet) -> Result<Option<Subtitle>, FfmpegError>;
-    pub fn flush(&mut self);
+    /// Bitmap decoders are reopened; on error the old decoder stays and must not be fed further.
+    pub fn flush(&mut self) -> Result<(), FfmpegError>;
 }
 pub struct Subtitle;          // owns the AVSubtitle; Drop calls avsubtitle_free
 impl Subtitle {
