@@ -68,18 +68,28 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   playhead before its packets arrive, so that a far seek does not lose them to a full store; after it the subtitle
   thread moves it, but never by a picture from before that `Go`.
 - `subtitles::queue::CanvasQueue` carries at most two subtitle changes, each with its epoch and first picture time, to the thread that shows the
-  pictures, and canvases back to be drawn in again. That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
+  pictures, and canvases back to be drawn in again: at most four canvases exist, 33 MB at 1920 × 1080 and
+  133 MB at 3840 × 2160 ([render times](../../docs/testing/performance.md#step-6c-subtitle-render-time-2026-12-22)). That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
   `set_follower` wakes the drawing thread when one comes or is taken. Switching off, closing a film, a track
   that fails and a crash of the thread clear the queue instead (`CanvasQueue::clear`): the next take removes what
   shows whatever the epoch of the picture, because the queue of pictures can be in another one by then. `subtitles::layout` gives the canvas size (the output, else the display size
   within `MAX_CANVAS_SIDE`) and the rectangle of the picture in it.
-- `subtitles::worker::SubtitleWorker` draws the selected ASS, text or sidecar track ahead of the pictures that wait, at the cue
+- `subtitles::worker::SubtitleWorker` draws the selected ASS, text, bitmap or sidecar track ahead of the pictures that wait, at the cue
   time (picture time minus the delay), and publishes a canvas only when it differs or has to be seen. It draws all of
   them again after a new epoch, track, delay, style, output size or video size, and after a line arrives that starts at
   or before the last picture drawn. ASS packets of the first part go to `libass` as they are, and those of later parts get
   a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. A canvas or renderer that cannot be made is told once, and a new output size tries
-  again; a track that cannot be decoded is told once, and bitmap tracks are not drawn yet. A decoded line without a
+  again; a track that cannot be decoded is told once. A decoded line without a
   duration shows for 5 s.
+  PGS, VobSub and DVB tracks are drawn without `libass` (`subtitles::bitmap`): each picture is scaled from the size the
+  decoder gives, else the video's coded size, into the rectangle of the picture on the canvas. A cue shows from the
+  decoder's presentation time until its end, its packet's end or the next cue. The packets from 60 s before the first
+  picture that can still be drawn to 1 s after the latest upcoming one, which counts no further than 10 s past that first
+  one (**[Call]**), are decoded once each. A seek, a longer delay, a jump of more than 60 s forward, a packet that
+  arrives among those decoded and one that now has another start flush the decoder and decode the window again (V-109);
+  other redraws only compose again. Decoded pictures are kept up to **[Call]** 64 MiB; a cue over that shows nothing,
+  and ends the one before.
+  A film can have bitmaps in one part and text in another: the part of the picture on the screen decides.
   A sidecar is read whole through the `Opener`, at most 16 MiB (`koma_subs::text::MAX_TEXT_BYTES`), and decoded from
   its encoding. ASS and SSA files are loaded as they are; SRT, WebVTT, TTML and MicroDVD (at the video's frame rate,
   unless the file names one) are written as ASS in the viewer's style, and again after a style change. Its times are

@@ -14,8 +14,8 @@ use koma_core::{
 use super::*;
 use crate::resolve::{Sidecar, playable};
 use crate::test_media::{
-    AV1_FLAC_MKV, FakeDevice, H264_AAC_MP4, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV, SUBS_SRT, info,
-    path,
+    AV1_FLAC_MKV, FakeDevice, H264_AAC_MP4, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV,
+    SUBS_BITMAP_MKV, SUBS_SRT, info, path,
 };
 use crate::worker::{Job, Start, Step, lock};
 
@@ -25,11 +25,12 @@ const AUDIO: &str = "koma-audio";
 const SUBTITLES: &str = "koma-subtitles";
 
 /// The files the tests can open.
-const FILES: [(&str, &[u8]); 5] = [
+const FILES: [(&str, &[u8]); 6] = [
     ("mp4", H264_AAC_MP4),
     ("flac", AV1_FLAC_MKV),
     ("features", HEVC10_FEATURES_MKV),
     ("ass", SUBS_ASS_FONT_MKV),
+    ("bitmap", SUBS_BITMAP_MKV),
     ("subs.srt", SUBS_SRT),
 ];
 
@@ -618,6 +619,17 @@ fn subtitles_follow_the_picture() {
     let at = |millis| cues.iter().find(|cue| cue.0 == millis).unwrap().1.clone();
     assert_ne!(at(400), at(1_200));
     assert!(bench.events().contains(&PlayerEvent::Subtitles));
+}
+
+#[test]
+fn a_bitmap_track_is_shown_with_the_picture() {
+    let mut bench = Bench::new();
+    bench.command(open("bitmap", 400, true));
+    // Its first subtitle track is the default one.
+    assert!(bench.cue().is_some());
+    assert!(bench.events().contains(&PlayerEvent::Subtitles));
+    bench.command(Command::Seek(ms(900)));
+    assert_eq!(bench.cue(), None);
 }
 
 #[test]

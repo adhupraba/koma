@@ -282,7 +282,6 @@ impl SubtitleStore {
 
     /// Puts into `out`, in place of what it holds, up to [`BATCH`] packets of `track` with `from <= (start, number)` and
     /// `start <= to`, in that order. Returns where to go on.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 12"))]
     pub(crate) fn window(
         &self,
         track: TrackId,

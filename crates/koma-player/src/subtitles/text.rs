@@ -54,14 +54,14 @@ impl Sources {
             .any(|((of, _), source)| *of == track && matches!(source, SubtitleSource::Text(_)))
     }
 
-    /// Lets the text decoders of `track` start afresh.
+    /// Lets the decoders of `track` start afresh.
     ///
     /// # Errors
     /// What [`SubtitleDecoder::flush`] gives.
     pub(crate) fn flush(&mut self, track: TrackId) -> Result<(), FfmpegError> {
         let mut of_track = self.0.iter_mut().filter(|((of, _), _)| *of == track);
         of_track.try_for_each(|(_, source)| match source {
-            SubtitleSource::Text(decoder) => decoder.flush(),
+            SubtitleSource::Text(decoder) | SubtitleSource::Bitmap(decoder) => decoder.flush(),
             _ => Ok(()),
         })
     }
@@ -72,7 +72,13 @@ const PART_ORDERS: u64 = 1 << 20;
 
 /// What a line read again has in common with itself: its segment, time in the file, duration and hash. The data is
 /// known by its hash only, so two lines of one time and duration whose hashes collide are taken for one.
-type Identity = (usize, i64, Option<MediaTime>, u64);
+pub(crate) type Identity = (usize, i64, Option<MediaTime>, u64);
+
+/// The identity of a stored line.
+pub(crate) fn identity(packet: &StoredPacket) -> Identity {
+    let in_file = packet.start.as_nanos().saturating_sub(packet.shift);
+    (packet.segment, in_file, packet.duration, packet.hash)
+}
 
 /// What the track in `libass` was given since it was loaded.
 #[derive(Default)]
@@ -120,12 +126,11 @@ impl Fed {
                 return Ok(arrived);
             }
             for packet in &batch {
-                let in_file = packet.start.as_nanos().saturating_sub(packet.shift);
-                let identity = (packet.segment, in_file, packet.duration, packet.hash);
-                if let Some(&start) = self.lines.get(&identity) {
+                let line = identity(packet);
+                if let Some(&start) = self.lines.get(&line) {
                     arrived.stale |= start != packet.start;
                 } else {
-                    self.lines.insert(identity, packet.start);
+                    self.lines.insert(line, packet.start);
                     let start = self.line(&mut feeding, packet)?;
                     arrived.earliest = arrived.earliest.into_iter().chain(start).min();
                 }

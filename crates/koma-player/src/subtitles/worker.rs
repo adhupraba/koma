@@ -11,6 +11,7 @@ use std::time::Duration;
 use koma_core::{Interrupt, MediaTime, Playable, PlaybackError, TextStyle, TrackId, VPath};
 use koma_subs::{Change, FfiError, RendererConfig, Session, SubtitleCanvas, VideoColour};
 
+use super::bitmap::{Bitmaps, Supply};
 use super::queue::{CanvasChange, CanvasQueue};
 use super::store::SubtitleStore;
 use super::text::{self, Arrived, Fed, Feeding, Sources};
@@ -96,6 +97,18 @@ struct Selected {
     told: bool,
     /// Drawing failed. A new output size tries again.
     failed: bool,
+    /// What was decoded of a bitmap track.
+    bitmaps: Bitmaps,
+}
+
+/// What the track of a part gives, and so how it is drawn.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Gives {
+    /// Lines for `libass`.
+    #[default]
+    Lines,
+    /// Pictures.
+    Bitmaps,
 }
 
 /// What the canvas queue was given, and what it needs next.
@@ -116,6 +129,10 @@ struct Screen {
     last: Option<MediaTime>,
     /// A canvas that no change needed.
     held: Option<SubtitleCanvas>,
+    /// What the track of the part on the screen gives.
+    gives: Gives,
+    /// The start of the bitmap cue drawn last.
+    cue: Option<MediaTime>,
 }
 
 impl SubtitleWorker {
@@ -163,13 +180,8 @@ impl SubtitleWorker {
     ) -> Result<bool, PlaybackError> {
         for segment in 0..film.playable.segments().len() {
             let source = film.sources.get(&film.store, selected.track, segment);
-            let error = match source {
-                Some(SubtitleSource::Unsupported(error)) => Some(*error),
-                Some(SubtitleSource::Bitmap(_)) => Some(PlaybackError::UnsupportedCodec),
-                _ => None,
-            };
-            if let Some(error) = error {
-                selected.report(film.number, error, &*self.tell);
+            if let Some(SubtitleSource::Unsupported(error)) = source {
+                selected.report(film.number, *error, &*self.tell);
             }
         }
         if selected.failed {
@@ -186,6 +198,18 @@ impl SubtitleWorker {
         screen.redraw |= upcoming.epoch != screen.epoch || screen.geometry != Some(geometry);
         screen.epoch = upcoming.epoch;
         screen.geometry = Some(geometry);
+        // Parts can differ in the kind of their track.
+        let part = film.playable.locate(first).segment;
+        let source = film.sources.get(&film.store, selected.track, part);
+        let gives = match source {
+            Some(SubtitleSource::Bitmap(_)) => Gives::Bitmaps,
+            _ => Gives::Lines,
+        };
+        screen.redraw |= gives != screen.gives;
+        screen.gives = gives;
+        if gives == Gives::Bitmaps {
+            return self.draw_bitmap(film, selected, upcoming, first);
+        }
         // Feeding needs a renderer, not one of a size. One that is there is configured for the picture to draw only:
         // parts can differ in video, and going back and forth between two would publish the same content every time.
         // One is made only along with a redraw (a new selection, or another output after a failure).
@@ -212,23 +236,11 @@ impl SubtitleWorker {
         let late = earliest
             .zip(self.screen.last)
             .is_some_and(|(start, last)| start <= self.cue(last));
-        // Pictures come in the order of their times, so one that was drawn and lies after the newest had a wrong time.
-        let ahead = waiting
-            .last()
-            .zip(self.screen.last)
-            .is_some_and(|(&newest, last)| newest < last);
-        self.screen.redraw |= late || ahead;
-        if mem::take(&mut self.screen.redraw) {
-            self.canvases.reset();
-            self.screen.last = None;
-            self.screen.forced = true;
-        }
-        let Some(target) = next_time(upcoming.shown, waiting, self.screen.last) else {
+        self.screen.redraw |= late;
+        self.redraw_if_ahead(waiting);
+        let Some(target) = self.next_picture(upcoming.shown, waiting) else {
             return Ok(false);
         };
-        if !self.canvases.has_room() {
-            return Ok(false);
-        }
         // A later part can have another video.
         let geometry = film.store.video_at(target).unwrap_or(geometry);
         Renderer::ready(&mut film.renderer, &film.store, geometry, self.output).and_then(|ready| {
@@ -237,6 +249,94 @@ impl SubtitleWorker {
                 self.render(renderer, geometry.colour, target, upcoming.epoch)
             })
         })
+    }
+
+    /// Draws all pictures again when the last one drawn had a wrong time: pictures come in the order of their times, so
+    /// it lies after the newest.
+    fn redraw_if_ahead(&mut self, waiting: &[MediaTime]) {
+        let ahead = waiting
+            .last()
+            .zip(self.screen.last)
+            .is_some_and(|(&newest, last)| newest < last);
+        self.screen.redraw |= ahead;
+    }
+
+    /// The next picture to draw, when there is room for it. What waits is dropped first, when it is wrong.
+    fn next_picture(
+        &mut self,
+        shown: Option<MediaTime>,
+        waiting: &[MediaTime],
+    ) -> Option<MediaTime> {
+        if mem::take(&mut self.screen.redraw) {
+            self.canvases.reset();
+            self.screen.last = None;
+            self.screen.forced = true;
+        }
+        next_time(shown, waiting, self.screen.last).filter(|_| self.canvases.has_room())
+    }
+
+    /// As [`Self::draw`], for a part whose track gives bitmaps. `first` is the picture on the screen, or else the next.
+    fn draw_bitmap(
+        &mut self,
+        film: &mut Film,
+        selected: &mut Selected,
+        upcoming: &Upcoming,
+        first: MediaTime,
+    ) -> Result<bool, PlaybackError> {
+        let waiting = &upcoming.waiting[..upcoming.len];
+        // Before the last picture drawn is taken for one to judge late cues by.
+        self.redraw_if_ahead(waiting);
+        let last = self.screen.last.filter(|_| !self.screen.redraw);
+        // The first picture that can still be drawn, and not the next one: a redraw then finds its cue still decoded.
+        let at = next_time(upcoming.shown, waiting, None).unwrap_or(first);
+        let supply = Supply {
+            track: selected.track,
+            store: &film.store,
+            sources: &mut film.sources,
+            epoch: upcoming.epoch,
+            at: self.cue(at),
+            // The last one that waits: a wrong time further up the queue does not count.
+            latest: self.cue(waiting.last().copied().unwrap_or(first)),
+            drawn: last.map(|last| self.cue(last)),
+        };
+        let changed = selected.bitmaps.supply(supply).map_err(playback_error);
+        changed.and_then(|changed| {
+            self.screen.redraw |= changed;
+            self.show_cue(film, &selected.bitmaps, upcoming)
+        })
+    }
+
+    /// Publishes the bitmap cue of the next picture to draw, when it is another than the last one.
+    fn show_cue(
+        &mut self,
+        film: &Film,
+        bitmaps: &Bitmaps,
+        upcoming: &Upcoming,
+    ) -> Result<bool, PlaybackError> {
+        let waiting = &upcoming.waiting[..upcoming.len];
+        let Some(target) = self.next_picture(upcoming.shown, waiting) else {
+            return Ok(false);
+        };
+        // A later part can have another video.
+        let geometry = film.store.video_at(target);
+        let shape = geometry.and_then(|geometry| layout::layout(&geometry, self.output));
+        let Some((config, video)) = shape else {
+            return Ok(false);
+        };
+        let cue = bitmaps.timeline.active(self.cue(target));
+        let start = cue.map(|cue| cue.start);
+        if self.screen.forced || start != self.screen.cue {
+            let canvas = cue.map(|cue| {
+                self.canvas(config.width, config.height).map(|mut canvas| {
+                    canvas.compose_bitmaps(&cue.images, cue.source, video);
+                    canvas
+                })
+            });
+            self.publish(upcoming.epoch, target, canvas.transpose()?);
+            self.screen.cue = start;
+        }
+        self.screen.last = Some(target);
+        Ok(true)
     }
 
     /// Loads the sidecar at `path` into the session, unless it is there. One that cannot be loaded is told, and leaves
@@ -299,16 +399,7 @@ impl SubtitleWorker {
         target: MediaTime,
         epoch: u32,
     ) -> Result<bool, PlaybackError> {
-        let (width, height) = (renderer.config.width, renderer.config.height);
-        let fits = |canvas: &SubtitleCanvas| (canvas.width(), canvas.height()) == (width, height);
-        // A canvas of another size is dropped.
-        let spare = self
-            .screen
-            .held
-            .take()
-            .filter(fits)
-            .or_else(|| iter::from_fn(|| self.canvases.spare()).find(fits));
-        let canvas = spare.map_or_else(|| SubtitleCanvas::new(width, height).map_err(failed), Ok);
+        let canvas = self.canvas(renderer.config.width, renderer.config.height);
         let time = self.cue(target).as_millis();
         canvas.map(|mut canvas| {
             let frame = renderer.session.render(time);
@@ -323,22 +414,39 @@ impl SubtitleWorker {
                     self.screen.held = Some(canvas);
                     None
                 };
-                self.screen.drawn |= canvas.is_some();
-                self.canvases.push(CanvasChange {
-                    epoch,
-                    from: target,
-                    canvas,
-                });
-                // A paused player draws again only when it is told.
-                let shown = self.frames.upcoming().shown;
-                if mem::take(&mut self.screen.forced) || shown.is_some_and(|shown| target <= shown)
-                {
-                    (self.tell)(SubtitleNote::Changed);
-                }
+                self.publish(epoch, target, canvas);
             }
             self.screen.last = Some(target);
             true
         })
+    }
+
+    /// An empty canvas or one to draw over, of this size.
+    fn canvas(&mut self, width: u32, height: u32) -> Result<SubtitleCanvas, PlaybackError> {
+        let fits = |canvas: &SubtitleCanvas| (canvas.width(), canvas.height()) == (width, height);
+        // A canvas of another size is dropped.
+        let spare = self
+            .screen
+            .held
+            .take()
+            .filter(fits)
+            .or_else(|| iter::from_fn(|| self.canvases.spare()).find(fits));
+        spare.map_or_else(|| SubtitleCanvas::new(width, height).map_err(failed), Ok)
+    }
+
+    /// Says what shows from the picture at `target` on.
+    fn publish(&mut self, epoch: u32, target: MediaTime, canvas: Option<SubtitleCanvas>) {
+        self.screen.drawn |= canvas.is_some();
+        self.canvases.push(CanvasChange {
+            epoch,
+            from: target,
+            canvas,
+        });
+        // A paused player draws again only when it is told.
+        let shown = self.frames.upcoming().shown;
+        if mem::take(&mut self.screen.forced) || shown.is_some_and(|shown| target <= shown) {
+            (self.tell)(SubtitleNote::Changed);
+        }
     }
 
     /// Gives the selection up, because it cannot be drawn.
@@ -427,6 +535,7 @@ impl Selected {
             fed: None,
             told: false,
             failed: false,
+            bitmaps: Bitmaps::default(),
         }
     }
 
