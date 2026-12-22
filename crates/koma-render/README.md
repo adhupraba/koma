@@ -299,7 +299,8 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
 - Tests on the shared device take their renderer from `testing::renderer()`, which compiles the pipelines once per test
   process and gives every renderer buffers, textures and state of its own (`Renderer::with_pipelines`); the
   `open_device` test keeps `Renderer::new`. Under `cargo test` on lavapipe with four cores this took the suite from
-  4.6 s to 2.5 s (2026-12-22); under cargo-nextest, one process per test, it changes nothing.
+  4.6 s to 2.5 s (2026-12-22). Under cargo-nextest, one process per test, only the tests that build several renderers
+  gain: six of them, run one per process there, went from 3.6 s to 2.4 s in total.
 - GPU test pictures are kept small (2026-12-20): CI runs these tests on CPU rasterisers (WARP on Windows, lavapipe on
   Linux) and every mutant re-runs them, so each case uses the fewest pixels that still reach its code path (partial
   convert tiles, both ambient sum paths, bars on both axes, odd sizes); no code path depends on 4K sizes.
