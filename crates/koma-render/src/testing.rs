@@ -17,6 +17,7 @@ use crate::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use crate::layout;
 use crate::peak::HISTOGRAM_BINS;
 use crate::renderer::{Encoding, Output, Renderer, Scaler};
+use crate::subtitles::SubtitleImage;
 use crate::tonemap::{self, Curve};
 use crate::transfer;
 
@@ -40,43 +41,31 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// Shared test GPU device and queue on the first adapter of the primary backends (`Vulkan`, `Metal`, `Dx12`).
+/// Device and queue of [`shared_gpu`].
 ///
-/// Panics with the list of adapters when none exists (ADR-0045: GPU tests never skip).
+/// Panics as [`shared_gpu`] does when no usable adapter exists (ADR-0045: GPU tests never skip).
 pub(crate) fn device() -> &'static (wgpu::Device, wgpu::Queue) {
     static DEVICE: OnceLock<(wgpu::Device, wgpu::Queue)> = OnceLock::new();
-    DEVICE.get_or_init(|| {
+    DEVICE.get_or_init(|| (shared_gpu().device.clone(), shared_gpu().queue.clone()))
+}
+
+/// The one GPU device of the test process, on the adapter [`crate::open_device`] picks.
+///
+/// Tests must not open another one: a second Vulkan instance can crash the loader (see the crate README).
+///
+/// Panics with the [`crate::RenderError`] of `open_device` when no usable adapter exists or its device does not open.
+pub(crate) fn shared_gpu() -> &'static crate::interop::SharedGpu {
+    static GPU: OnceLock<crate::interop::SharedGpu> = OnceLock::new();
+    GPU.get_or_init(|| {
         let started = Instant::now();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapters = block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
-        assert!(
-            !adapters.is_empty(),
-            "no primary-backend GPU adapter found (Backends::PRIMARY)"
-        );
-        let adapter = &adapters[0];
-        let info = adapter.get_info();
-        let want = wgpu::Features::TIMESTAMP_QUERY
-            | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
-            | wgpu::Features::TEXTURE_FORMAT_NV12
-            | wgpu::Features::TEXTURE_FORMAT_P010;
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("koma-render test device"),
-            required_features: adapter.features() & want,
-            ..wgpu::DeviceDescriptor::default()
-        }))
-        .expect("failed to create wgpu test device");
+        let gpu = crate::interop::open_device().expect("no usable GPU adapter");
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         let _ = writeln!(
             std::io::stderr(),
-            "koma-render test device: {} ({:?}, {:?}) in {elapsed_ms:.1} ms",
-            info.name,
-            info.backend,
-            info.device_type
+            "koma-render test device: {} in {elapsed_ms:.1} ms",
+            gpu.adapter_label
         );
-        (device, queue)
+        gpu
     })
 }
 
@@ -605,6 +594,69 @@ pub(crate) fn reference_at_peak(
     output: Output<'_>,
     pq_peak: f64,
 ) -> Vec<[u8; 4]> {
+    let scaled = scaled_at_peak(frame, target_size, output.scaler, pq_peak);
+    encode_and_dither(&scaled, target_size, output.encoding)
+}
+
+/// As [`reference`], with the subtitle canvas `image` blended into the scaled picture.
+pub(crate) fn reference_with_subtitles(
+    frame: &SourceFrame<'_>,
+    target_size: (u32, u32),
+    output: Output<'_>,
+    image: &SubtitleImage<'_>,
+) -> Vec<[u8; 4]> {
+    let peak = tonemap::source_peak(&frame.hdr);
+    let mut scaled = scaled_at_peak(frame, target_size, output.scaler, peak);
+    blend_subtitles(&mut scaled, target_size, image);
+    encode_and_dither(&scaled, target_size, output.encoding)
+}
+
+/// Blends the canvas `image`, stretched over the whole `target`, into the linear picture `scaled` (row-major).
+/// Reads every pixel of the image and ignores its content box, so a wrong upload or scissor box shows as a
+/// difference. The four nearest canvas pixels are mixed as stored (premultiplied and sRGB encoded), then the colour
+/// is un-premultiplied, decoded and laid over the picture in linear light.
+fn blend_subtitles(scaled: &mut [[f64; 3]], target: (u32, u32), image: &SubtitleImage<'_>) {
+    let texel = |x: usize, y: usize, c: usize| {
+        f64::from(image.pixels[(y * image.width as usize + x) * 4 + c]) / 255.0
+    };
+    // The canvas position that target pixel `t` of a side of `to` pixels samples on a canvas side of `from`.
+    let position =
+        |t: u32, from: u32, to: u32| (f64::from(t) + 0.5) * f64::from(from) / f64::from(to) - 0.5;
+    for y in 0..target.1 {
+        let v = position(y, image.height, target.1);
+        let y0 = clamp_idx(floor_i64(v), image.height);
+        let y1 = clamp_idx(floor_i64(v) + 1, image.height);
+        let fy = v - v.floor();
+        for x in 0..target.0 {
+            let u = position(x, image.width, target.0);
+            let x0 = clamp_idx(floor_i64(u), image.width);
+            let x1 = clamp_idx(floor_i64(u) + 1, image.width);
+            let fx = u - u.floor();
+            let mixed: [f64; 4] = std::array::from_fn(|c| {
+                let top = texel(x0, y0, c) + (texel(x1, y0, c) - texel(x0, y0, c)) * fx;
+                let bottom = texel(x0, y1, c) + (texel(x1, y1, c) - texel(x0, y1, c)) * fx;
+                top + (bottom - top) * fy
+            });
+            let [red, green, blue, alpha] = mixed;
+            if alpha > 0.0 {
+                let pixel = &mut scaled[(y * target.0 + x) as usize];
+                for (dst, premultiplied) in pixel.iter_mut().zip([red, green, blue]) {
+                    let colour =
+                        transfer::to_linear(Transfer::Srgb, (premultiplied / alpha).min(1.0));
+                    *dst = colour * alpha + *dst * (1.0 - alpha);
+                }
+            }
+        }
+    }
+}
+
+/// The reference up to the scale pass: the linear picture of `frame` letterboxed into `target_size`.
+fn scaled_at_peak(
+    frame: &SourceFrame<'_>,
+    target_size: (u32, u32),
+    scaler: Scaler,
+    pq_peak: f64,
+) -> Vec<[f64; 3]> {
     let linear = linear_at_peak(frame, pq_peak);
     let src_w = frame.width;
     let src_h = frame.height;
@@ -612,7 +664,7 @@ pub(crate) fn reference_at_peak(
         .expect("non-empty frame and target");
     let (tw, th) = target_size;
 
-    let scaled: Vec<[f64; 3]> = match output.scaler {
+    match scaler {
         Scaler::Bilinear => {
             let mut out = vec![[0.0; 3]; (tw * th) as usize];
             for ly in 0..rect.height {
@@ -681,9 +733,16 @@ pub(crate) fn reference_at_peak(
             }
             out
         }
-    };
+    }
+}
 
-    let Encoding::Srgb8 = output.encoding;
+/// The reference's output pass: sRGB encodes the linear picture `scaled` and dithers it to 8 bits.
+fn encode_and_dither(
+    scaled: &[[f64; 3]],
+    (tw, th): (u32, u32),
+    encoding: Encoding,
+) -> Vec<[u8; 4]> {
+    let Encoding::Srgb8 = encoding;
     let mut out = Vec::with_capacity((tw * th) as usize);
     for y in 0..th {
         for x in 0..tw {
@@ -1173,6 +1232,100 @@ mod tests {
         assert_eq!(f16_to_f32(0xBC00).to_bits(), (-1.0_f32).to_bits());
         assert!(f16_to_f32(0x7C00).is_infinite());
         assert!(f16_to_f32(0x7E00).is_nan());
+    }
+
+    /// A canvas of `width` pixels per row holding `pixels`, with no content box: the reference reads every pixel.
+    fn canvas(pixels: &[[u8; 4]], width: u32) -> SubtitleImage<'_> {
+        SubtitleImage {
+            pixels: pixels.as_flattened(),
+            width,
+            height: u32::try_from(pixels.len()).unwrap() / width,
+            content: None,
+        }
+    }
+
+    /// `canvas` blended over a `target` picture that is `under` everywhere.
+    fn blended(under: f64, target: (u32, u32), canvas: &SubtitleImage<'_>) -> Vec<[f64; 3]> {
+        let mut scaled = vec![[under; 3]; (target.0 * target.1) as usize];
+        blend_subtitles(&mut scaled, target, canvas);
+        scaled
+    }
+
+    fn assert_light(actual: &[[f64; 3]], expected: &[[f64; 3]]) {
+        assert_eq!(actual.len(), expected.len());
+        for (index, (got, want)) in actual.iter().zip(expected).enumerate() {
+            for c in 0..3 {
+                let off = (got[c] - want[c]).abs();
+                assert!(
+                    off <= 1e-9,
+                    "px {index} ch {c}: {got:?} instead of {want:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reference_blends_in_linear_light() {
+        for (pixel, expected) in [
+            ([255, 255, 255, 255], 1.0),
+            ([0, 0, 0, 0], 0.25),
+            ([0, 0, 0, 51], 0.2),
+            ([128, 128, 128, 128], 128.0 / 255.0 + 0.25 * 127.0 / 255.0),
+        ] {
+            let got = blended(0.25, (1, 1), &canvas(&[pixel], 1));
+            assert_light(&got, &[[expected; 3]]);
+        }
+    }
+
+    #[test]
+    fn reference_unpremultiplies_before_decoding() {
+        let got = blended(0.0, (1, 1), &canvas(&[[64, 0, 0, 128]], 1));
+        let red = transfer::to_linear(Transfer::Srgb, 0.5) * 128.0 / 255.0;
+        assert_light(&got, &[[red, 0.0, 0.0]]);
+        // A colour above its alpha is clamped to full.
+        let got = blended(0.0, (1, 1), &canvas(&[[255, 0, 0, 128]], 1));
+        assert_light(&got, &[[128.0 / 255.0, 0.0, 0.0]]);
+    }
+
+    #[test]
+    fn reference_stretches_between_pixels() {
+        let pixels = [[0; 4], [255; 4]];
+        let expected = [0.0, 0.25, 0.75, 1.0].map(|v| [v; 3]);
+        // Across a 2 × 1 canvas, then down a 1 × 2 one.
+        assert_light(&blended(0.0, (4, 1), &canvas(&pixels, 2)), &expected);
+        assert_light(&blended(0.0, (1, 4), &canvas(&pixels, 1)), &expected);
+    }
+
+    #[test]
+    fn reference_mixes_samples_before_decoding_them() {
+        let (black, white) = ([0, 0, 0, 255], [255; 4]);
+        let decoded = |v| [transfer::to_linear(Transfer::Srgb, v); 3];
+        let across = blended(0.0, (4, 1), &canvas(&[black, white], 2));
+        assert_light(&across, &[0.0, 0.25, 0.75, 1.0].map(decoded));
+        // Only the fourth tap is white: (1, 1) takes a sixteenth of it and (2, 2) nine sixteenths.
+        let square = blended(0.0, (4, 4), &canvas(&[black, black, black, white], 2));
+        assert_light(
+            &[square[5], square[10]],
+            &[1.0 / 16.0, 9.0 / 16.0].map(decoded),
+        );
+    }
+
+    #[test]
+    fn reference_with_a_clear_canvas_is_the_reference() {
+        let colour = linear_bt709_colour(Matrix::Bt709, true);
+        let mut frame = OwnedFrame::new(PixelFormat::Yuv420p, 4, 4, colour, 0);
+        frame.fill_plane(0, 180);
+        frame.fill_plane(1, 100);
+        frame.fill_plane(2, 160);
+        let source = frame.as_source();
+        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
+        let target = (6, 4);
+        let under = |pixel| {
+            let pixels = [pixel; 24];
+            reference_with_subtitles(&source, target, output, &canvas(&pixels, 6))
+        };
+        assert_eq!(under([0; 4]), reference(&source, target, output));
+        assert_eq!(under([0, 0, 0, 255]), vec![[0, 0, 0, 255]; 24]);
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod readback;
 pub mod renderer;
 pub mod staging;
 mod stats;
+mod subtitles;
 #[cfg(test)]
 mod testing;
 mod textures;
@@ -31,3 +32,4 @@ pub use glass::glass_size;
 pub use interop::{HwDecodeCap, SharedGpu, open_device};
 pub use renderer::{Encoding, FrameTiming, Glass, Output, Renderer, Scaler, TIMESTAMP_COUNT};
 pub use staging::{Slot, Staging};
+pub use subtitles::SubtitleImage;

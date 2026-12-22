@@ -123,6 +123,7 @@ struct MeasureState {
     output_ms: Vec<f64>,
     ambient_sum_ms: Vec<f64>,
     glass_ms: Vec<f64>,
+    subtitle_ms: Vec<f64>,
     gpu_sum_ms: Vec<f64>,
     timestamps: Option<TimestampCollector>,
     printed: bool,
@@ -139,6 +140,7 @@ impl MeasureState {
             output_ms: Vec::new(),
             ambient_sum_ms: Vec::new(),
             glass_ms: Vec::new(),
+            subtitle_ms: Vec::new(),
             gpu_sum_ms: Vec::new(),
             timestamps: TimestampCollector::new(device, queue),
             printed: false,
@@ -170,6 +172,8 @@ impl MeasureState {
             gpu_ambient_sum_p99_ms = tail_percentile(&mut self.ambient_sum_ms, gpu_skip, 0.99),
             gpu_glass_p50_ms = tail_percentile(&mut self.glass_ms, gpu_skip, 0.50),
             gpu_glass_p99_ms = tail_percentile(&mut self.glass_ms, gpu_skip, 0.99),
+            gpu_subtitle_p50_ms = tail_percentile(&mut self.subtitle_ms, gpu_skip, 0.50),
+            gpu_subtitle_p99_ms = tail_percentile(&mut self.subtitle_ms, gpu_skip, 0.99),
             gpu_sum_p50_ms = tail_percentile(&mut self.gpu_sum_ms, gpu_skip, 0.50),
             gpu_sum_p99_ms = tail_percentile(&mut self.gpu_sum_ms, gpu_skip, 0.99),
             "viewer measurement summary"
@@ -761,14 +765,15 @@ pub fn run(
                         m.ui_ms.push(ui_ms);
                         if timed
                             && let Some(ts) = m.timestamps.as_ref()
-                            && let Some([c, sc, o, a, g]) = ts.read_passes(device)
+                            && let Some([c, sc, o, a, g, s]) = ts.read_passes(device)
                         {
                             m.convert_ms.push(c);
                             m.scale_ms.push(sc);
                             m.output_ms.push(o);
                             m.ambient_sum_ms.push(a);
                             m.glass_ms.push(g);
-                            m.gpu_sum_ms.push(c + sc + o + a + g);
+                            m.subtitle_ms.push(s);
+                            m.gpu_sum_ms.push(c + sc + o + a + g + s);
                         }
                     }
 
