@@ -49,6 +49,11 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 6c, pull request 6c-6 (2026-12-22):
+- For task 11: the engine must pass the same `Interrupt` to `spawn` and to `SubtitleWorker::new`, or a sidecar read is not stopped by a command. Test it through `spawn` with a source that blocks until it is interrupted.
+- A style change reads the file of a non-ASS sidecar again, so it fails when the file is gone by then.
+- Each command that reaches the subtitle thread restarts a slow sidecar read at byte 0. This matters once there are network sources.
+
 Step 6c, pull request 6c-5 (2026-12-22):
 - For task 11: if a cue is on screen, its clearing change is queued, and an output change then makes the renderer or canvas fail, no blank is published and the old cue stays (`subtitles/worker.rs`, `render`/`fail`). Keep the drawn set until a blank is published.
 - 101 mutants in one pull request, above the cap of about 75 `koma-player` mutants; the macOS shards of the mutation gate may run near the 900 s budget.
