@@ -16,6 +16,7 @@ use koma_ffmpeg::{Packet, Rational, VideoFrame};
 use koma_subs::text::MAX_TEXT_BYTES;
 use koma_subs::{MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
 
+use super::bitmap::{Bitmaps, Supply};
 use super::queue::{CanvasQueue, Visible};
 use super::text::{Arrived, Fed, Sources, lasts, part_order, renumber};
 use super::worker::{SubtitleCommand, SubtitleNote, SubtitleWorker, next_time, settle};
@@ -1344,7 +1345,13 @@ fn pgs_vobsub_and_dvb_tracks_are_drawn_and_cleared() {
         let middle = (188 * 320 + 72) * 4;
         let pixel = &pixels[middle..middle + 4];
         assert!(pixel.iter().all(|&part| part >= 230), "{stream}: {pixel:?}");
-        assert!(bench.draw(900).is_none(), "{stream}");
+        // It goes at 0.8 s.
+        bench.push(790);
+        bench.push(810);
+        bench.run();
+        assert!(bench.take(790).is_some(), "{stream}");
+        bench.run();
+        assert!(bench.take(810).is_none(), "{stream}");
         assert_eq!(bench.notes(), [SubtitleNote::Changed], "{stream}");
     }
 }
@@ -1487,9 +1494,21 @@ fn a_new_epoch_rebuilds_from_what_is_stored() {
 }
 
 #[test]
+fn a_bitmap_cue_that_is_over_still_ends_the_one_before() {
+    // The first one has no end of its own, and the second one is over at 0.8 s.
+    let over = made(200, Some(600), pgs(0).packet.data());
+    let mut bench = pgs_bench(vec![bare(100), over]);
+    assert!(bench.draw(5_000).is_none());
+}
+
+#[test]
 fn a_damaged_bitmap_packet_is_skipped() {
+    // The decoder gives nothing for the first of these, and an error for the second.
     let damaged = made(100, None, &[0x16, 0xff, 0xff, 1, 2, 3]);
-    let mut bench = pgs_bench(vec![damaged, pgs(0), pgs(1)]);
+    let refused = made(110, None, &[0x15, 0x00]);
+    let decoder = koma_ffmpeg::SubtitleDecoder::open(&demuxer(SUBS_BITMAP_MKV), 1);
+    assert!(decoder.unwrap().decode(&refused.packet).is_err());
+    let mut bench = pgs_bench(vec![damaged, refused, pgs(0), pgs(1)]);
     bench.push(400);
     bench.run();
     assert_eq!(place(&mut bench, 400), Some(FIRST));
@@ -1568,17 +1587,61 @@ fn a_bitmap_packet_at_the_start_of_the_last_one_decoded_is_read_in_order() {
 }
 
 #[test]
-fn a_bitmap_packet_that_arrived_before_is_not_late() {
-    // It is decoded 2.8 s after it shows, so it arrives a step before the window reaches it.
-    let mut packet = pgs(0);
-    packet.start = ms(3_000);
-    let mut bench = pgs_bench(vec![packet]);
-    assert!(bench.draw(400).is_none());
-    bench.notes();
-    bench.push(2_500);
+fn a_window_that_comes_back_gets_the_cue_of_the_picture_it_is_paused_on() {
+    // Its cue starts at 20 s, further past the picture on the screen than is decoded.
+    let mut bench = pgs_bench(vec![moved(pgs(0), 19_800)]);
+    bench.push(400);
+    bench.show(400);
+    bench.push(20_100);
     bench.run();
-    assert_eq!(bench.notes(), []);
-    assert_eq!(place(&mut bench, 2_500), Some(FIRST));
+    assert_eq!(place(&mut bench, 20_100), None);
+    bench.notes();
+    bench.show(20_100);
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(place(&mut bench, 20_100), Some(FIRST));
+}
+
+#[test]
+fn a_redraw_keeps_the_cue_that_has_ended_further_ahead() {
+    let limit = cost(&pgs(0).packet);
+    let mut bench = Bench::with(bitmap_store(limit, SUBS_BITMAP_MKV, 1, vec![pgs(0)]));
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    bench.push(400);
+    bench.show(400);
+    bench.push(900);
+    bench.run();
+    // Its packet leaves the store, so only what is decoded can show it.
+    bench.store.set_playhead(0, ms(60_800));
+    bench.store.push(BITMAP, moved(pgs(1), 60_000));
+    output(&mut bench, 640, 480);
+    bench.run();
+    let canvas = bench.take(400).unwrap();
+    assert_eq!(canvas.width(), 640);
+    assert!(canvas.dirty().is_some());
+}
+
+#[test]
+fn a_wrong_time_decodes_at_most_ten_seconds_past_the_picture() {
+    // To 10 s past the picture, and the 1 s that every window has.
+    for (start, decoded) in [(11_400, true), (11_401, false)] {
+        let packets = vec![moved(pgs(0), start - 200)];
+        let store = bitmap_store(STORE_LIMIT, SUBS_BITMAP_MKV, 1, packets);
+        let mut sources = Sources::default();
+        let mut bitmaps = Bitmaps::default();
+        let supply = Supply {
+            track: BITMAP,
+            store: &store,
+            sources: &mut sources,
+            epoch: 0,
+            at: ms(400),
+            latest: ms(3_600_000),
+            drawn: None,
+        };
+        bitmaps.supply(supply).unwrap();
+        let shows = bitmaps.timeline.active(ms(start)).is_some();
+        assert_eq!(shows, decoded, "{start}");
+    }
 }
 
 #[test]

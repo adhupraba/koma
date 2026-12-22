@@ -284,12 +284,11 @@ impl SubtitleWorker {
         first: MediaTime,
     ) -> Result<bool, PlaybackError> {
         let waiting = &upcoming.waiting[..upcoming.len];
-        // Before decoding: a wrong time would make cues look long over.
+        // Before the last picture drawn is taken for one to judge late cues by.
         self.redraw_if_ahead(waiting);
         let last = self.screen.last.filter(|_| !self.screen.redraw);
-        let at = next_time(upcoming.shown, waiting, last)
-            .or(last)
-            .unwrap_or(first);
+        // The first picture that can still be drawn, and not the next one: a redraw then finds its cue still decoded.
+        let at = next_time(upcoming.shown, waiting, None).unwrap_or(first);
         let supply = Supply {
             track: selected.track,
             store: &film.store,
@@ -302,11 +301,7 @@ impl SubtitleWorker {
         };
         let changed = selected.bitmaps.supply(supply).map_err(playback_error);
         changed.and_then(|changed| {
-            if changed {
-                // What was drawn goes before the next step decodes for the first picture again.
-                self.screen.redraw = true;
-                return Ok(true);
-            }
+            self.screen.redraw |= changed;
             self.show_cue(film, &selected.bitmaps, upcoming)
         })
     }

@@ -49,6 +49,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 6c, pull request 6c-8 (2026-12-22):
+- A full-frame animated PGS track shows blanks once the 64 MiB of decoded pictures are full. Later: stop decoding there instead of keeping cues without their pictures.- More than 96 `koma-player` mutants in plan task 12 are kept in one pull request, above the cap of about 75; the macOS shards of the mutation gate may run near the 900 s budget.
+
 Step 6c, pull request 6c-7 (2026-12-22):
 - A sidecar read that ignores its interrupt holds the subtitle thread, which is not replaced: no subtitles show, also for later films, until the player is dropped.
 - The commands to a held subtitle thread pile up in its mailbox, and each new film's command keeps that film's subtitle store, with its packets (up to 32 MiB) and fonts (up to 64 MiB).

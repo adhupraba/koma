@@ -23,6 +23,10 @@ pub(crate) const LOOK_BACK: i64 = 60_000_000_000;
 /// time it shows at.
 pub(crate) const LOOK_AHEAD: i64 = 1_000_000_000;
 
+/// How far past the picture to draw the latest upcoming time is believed: 10 s. A wrong time further ahead would decode
+/// so much that the pictures no longer fit in [`TIMELINE_LIMIT`].
+const MOST_AHEAD: i64 = 10_000_000_000;
+
 /// The most bytes of decoded pictures kept: 64 MiB.
 pub(crate) const TIMELINE_LIMIT: usize = 67_108_864;
 
@@ -204,7 +208,6 @@ impl Bitmaps {
     /// # Errors
     /// What [`Sources::flush`] gives; the next call tries it again.
     pub(crate) fn supply(&mut self, mut supply: Supply<'_>) -> Result<bool, FfmpegError> {
-        let before = self.arrived;
         let stale = self.arrived(&supply);
         let kept = self
             .pass
@@ -222,7 +225,7 @@ impl Bitmaps {
         let pass = kept.map_or_else(start, Ok);
         pass.map(|mut pass| {
             pass.at = supply.at;
-            let late = self.decode(&mut pass, &mut supply, before);
+            let late = self.decode(&mut pass, &mut supply);
             self.pass = Some(pass);
             stale || late
         })
@@ -246,9 +249,11 @@ impl Bitmaps {
         }
     }
 
-    /// Decodes the packets of the window that are left. `true` when a new one shows on a picture that was drawn.
-    fn decode(&mut self, pass: &mut Pass, supply: &mut Supply<'_>, before: u64) -> bool {
-        let to = MediaTime::from_nanos(supply.latest.as_nanos().saturating_add(LOOK_AHEAD));
+    /// Decodes the packets of the window that are left. `true` when one shows on a picture that was drawn.
+    fn decode(&mut self, pass: &mut Pass, supply: &mut Supply<'_>) -> bool {
+        let believed = supply.at.as_nanos().saturating_add(MOST_AHEAD);
+        let latest = supply.latest.as_nanos().min(believed);
+        let to = MediaTime::from_nanos(latest.saturating_add(LOOK_AHEAD));
         let mut late = false;
         let mut batch = Vec::new();
         loop {
@@ -262,8 +267,7 @@ impl Bitmaps {
                 if let Entry::Vacant(known) = pass.known.entry(identity(packet)) {
                     known.insert(packet.start);
                     if let Some(cue) = cue(supply, packet) {
-                        let is_new = packet.number > before;
-                        late |= is_new && supply.drawn.is_some_and(|drawn| cue.start <= drawn);
+                        late |= supply.drawn.is_some_and(|drawn| cue.start <= drawn);
                         self.timeline.push(cue, supply.at);
                     }
                 }
@@ -304,11 +308,18 @@ fn cue(supply: &mut Supply<'_>, packet: &Arc<StoredPacket>) -> Option<BitmapCue>
     };
     let (start, end) = times.span(packet.start, packet.shift, packet.duration);
     let video = supply.store.video_at(packet.start);
+    // One that is over already is forgotten at once, so its pictures are not converted. It was decoded all the same,
+    // because the packets after it build on it.
+    let is_over = end.is_some_and(|end| end <= supply.at);
     Some(BitmapCue {
         start,
         end,
         source: source_size(decoder.frame_size(), video),
-        images: images(subtitle.rects(), TIMELINE_LIMIT),
+        images: if is_over {
+            Vec::new()
+        } else {
+            images(subtitle.rects(), TIMELINE_LIMIT)
+        },
     })
 }
 
