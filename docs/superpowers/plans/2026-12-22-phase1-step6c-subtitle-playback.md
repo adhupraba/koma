@@ -220,7 +220,7 @@ Until task 11 the player accepts the two commands without effect, reports `subti
 - [x] **Step 2:** `cargo test -p koma-core` fails to compile.
 - [x] **Step 3:** Implement. In the player: `resolve` builds `Embedded` and copies `disposition.hearing_impaired`; the demux worker uses `Track::stream`; `Film::tracks` sends `subtitle: None`; the new commands fall through the existing `_` arm.
 - [x] **Step 4:** `cargo test -p koma-core -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(core): add subtitle track sources and commands`. Open PR 6c-1.
+- [x] **Step 5:** Commit `feat(core): add subtitle track sources and commands`. Open PR 6c-1.
 
 ### Task 4: `koma-subs` header for decoded text, track reset and bitmap composition
 
@@ -254,15 +254,15 @@ impl SubtitleCanvas {
 
 Rules: `write(cues, style)` equals `stream_header(style, (1920, 1080))` followed by the dialogue lines. Font size, outline and the vertical margin are multiplied by `play_res.1 / 1080`, the horizontal margins by `play_res.0 / 1920`; font size and outline are written with two decimals when not whole, margins rounded. `from_indexed` gives `None` for more than `MAX_BITMAP_PIXELS`. A palette index outside the palette is transparent; premultiplication is `(c * a + 127) / 255`. Sampling is bilinear over premultiplied values: for a canvas pixel `(px, py)` inside `video`, `u = (px - video.x + 0.5) * source.0 / video.width - 0.5 - image.x` (`v` alike), samples outside the image are transparent, blending is premultiplied source-over, output is clipped to the canvas and `video`, and a zero `source` or `video` side draws nothing.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `a_header_at_the_reference_size_is_what_write_starts_with`, `a_header_scales_with_its_play_res` (384x288: `Fontsize` 11.47 for Medium, outline 1.33, margins 10, 10, 21), `play_res_is_read_or_defaulted`.
   - `a_reset_track_forgets_events_and_read_order`: feed a chunk, reset, render shows nothing, the same ReadOrder is accepted again.
   - `indexed_pixels_become_premultiplied_rgba` (palette `0x80FF0000` gives `[128, 0, 0, 128]`), `a_rectangle_that_does_not_fit_its_data_is_dropped` (`stride < width`, short `indices`, zero side), `a_rectangle_over_the_limit_is_dropped`.
   - `bitmaps_at_scale_one_are_copied_exactly`, `bitmaps_scale_into_the_video_rectangle` (2x2 image, `video` offset (10, 20) at twice the size; every pixel against an `f64` reference in the test; nothing outside `video`), `bitmaps_blend_over_each_other_and_report_the_dirty_union`.
-- [ ] **Step 2:** `cargo test -p koma-subs` fails to compile.
-- [ ] **Step 3:** Implement as above.
-- [ ] **Step 4:** `cargo test -p koma-subs` passes, including the existing `ass_writer` tests.
-- [ ] **Step 5:** Commit `feat(subs): compose bitmap subtitles`.
+- [x] **Step 2:** `cargo test -p koma-subs` fails to compile.
+- [x] **Step 3:** Implement as above.
+- [x] **Step 4:** `cargo test -p koma-subs` passes, including the existing `ass_writer` tests.
+- [x] **Step 5:** Commit `feat(subs): compose bitmap subtitles`.
 
 ### Task 5: Sidecar tracks and BCP 47 languages in `resolve`
 
@@ -281,9 +281,9 @@ Sidecars follow the embedded tracks with the next ids, `kind: Subtitle`, `defaul
 
 Callers pass no sidecars until 6d; a listed sidecar track plays from task 11 on.
 
-- [ ] **Step 1: Write the failing tests:** `sidecars_follow_the_embedded_tracks`, `a_sidecar_for_two_parts_is_refused`, `languages_become_bcp_47` (`fre` to `fr`, `ger-CH` to `de-CH`, `und` and `""` to `None`, `FIL` to `fil`). Update existing expectations (`eng` to `en`, `jpn` to `ja`).
-- [ ] **Step 2:** fails. **Step 3:** implement; add `Sidecar` to `lib.rs`. **Step 4:** `cargo test -p koma-player` passes.
-- [ ] **Step 5:** Commit `feat(player): add sidecar tracks and BCP 47 tags`. Open PR 6c-2.
+- [x] **Step 1: Write the failing tests:** `sidecars_follow_the_embedded_tracks`, `a_sidecar_for_two_parts_is_refused`, `languages_become_bcp_47` (`fre` to `fr`, `ger-CH` to `de-CH`, `und` and `""` to `None`, `FIL` to `fil`). Update existing expectations (`eng` to `en`, `jpn` to `ja`).
+- [x] **Step 2:** fails. **Step 3:** implement; add `Sidecar` to `lib.rs`. **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 5:** Commit `feat(player): add sidecar tracks and BCP 47 tags`. Open PR 6c-2.
 
 ### Task 6: Packet store and demux routing
 
