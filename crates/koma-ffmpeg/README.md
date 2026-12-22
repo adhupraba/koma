@@ -101,7 +101,9 @@ seeking) and decoding.
   a subtitle stream. `subtitle_header()` is the ASS script header of a text stream's lines (empty for bitmaps),
   `frame_size()` the picture a bitmap stream places its rectangles in (`None` until the stream gives it),
   `decode(&Packet) -> Result<Option<Subtitle>, _>` takes one packet (`None`: part of a PGS display set, or an empty
-  `mov_text` sample; after an error the next packet decodes) and `flush()` follows each seek.
+  `mov_text` sample; after an error the next packet decodes) and `flush() -> Result<(), _>` follows each seek. A
+  bitmap stream's decoder is opened again there, because FFmpeg 9.1's PGS and DVB decoders define no flush and would
+  keep their objects (`pgssubdec.c`, `dvbsubdec.c`, checked 2026-12-22); on an error the old decoder stays.
 - `Subtitle` owns one `AVSubtitle` (freed on drop): `pts()` (file time, `None` when the packets had none),
   `start_offset()`, `end_offset()` (`None` when it stays until the next one) and `rects()`, an iterator of
   `SubtitleRect::Ass(&[u8])` (an event line) and `SubtitleRect::Bitmap(BitmapRect { x, y, width, height, stride,
@@ -410,7 +412,8 @@ seeking) and decoding.
   checked 2026-12-22), so a display set split over several packets keeps its time. PGS gives no end time
   (`end_display_time = UINT32_MAX`) and ignores a damaged segment unless it is shorter than a segment header.
   VobSub stores its times in units of 1,024 ticks of 90 kHz (`dvdsubenc.c`, `dvdsubdec.c`), so a 600 ms cue reads as
-  591 ms.
+  591 ms. FFmpeg's DVB encoder writes a page time-out of 30 s (`dvbsubenc.c`), which the decoder gives as the end of
+  every subtitle, although the next page usually clears it sooner.
 - A bitmap rectangle is left out when a side is 0 or above 16,384, `x` or `y` is negative, the stride is less than
   the width or a pointer is missing **[Call]**; rectangles of type text or none are left out too.
 

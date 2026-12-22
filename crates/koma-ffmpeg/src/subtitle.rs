@@ -17,8 +17,8 @@ pub(crate) fn start_offset(millis: u32) -> MediaTime {
     MediaTime::from_nanos(i64::from(millis) * 1_000_000)
 }
 
-/// `AVSubtitle.end_display_time` as a time after the presentation time; `None` for 0 and `u32::MAX`, which decoders give
-/// when the subtitle stays until the next one.
+/// `AVSubtitle.end_display_time` as a time after the presentation time; `None` for 0 and `u32::MAX`, which decoders
+/// give when the subtitle stays until the next one.
 pub(crate) fn end_offset(millis: u32) -> Option<MediaTime> {
     (millis != 0 && millis != u32::MAX).then(|| start_offset(millis))
 }
@@ -78,8 +78,8 @@ pub(crate) struct BitmapGeometry {
     pub(crate) colours: usize,
 }
 
-/// Checks a bitmap rectangle's numbers: `None` when a side is 0, negative or above [`MAX_SIDE`], the stride is less than
-/// the width, or `x` or `y` is negative.
+/// Checks a bitmap rectangle's numbers: `None` when a side is 0, negative or above [`MAX_SIDE`], the stride is less
+/// than the width, or `x` or `y` is negative.
 pub(crate) fn bitmap_geometry(raw: RawBitmap) -> Option<BitmapGeometry> {
     let side = |value| {
         u32::try_from(value)

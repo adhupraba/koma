@@ -9,10 +9,12 @@ use koma_core::MediaTime;
 
 use crate::FfmpegError;
 use crate::error::check;
-use crate::ffi::decode::{Decoder, Kind};
+use crate::ffi::decode::{CodecParameters, Decoder, Kind, stream_of_kind};
 use crate::ffi::demux::Demuxer;
 use crate::ffi::packet::Packet;
 use crate::ffi::read_u32;
+use crate::formats::has_flag;
+use crate::guard::present;
 use crate::live;
 use crate::subtitle::{self, RawBitmap, RectKind};
 use crate::time::{MICROSECONDS, media_time};
@@ -21,7 +23,8 @@ use crate::time::{MICROSECONDS, media_time};
 const SUBTITLE_THREADS: c_int = 1;
 
 /// A decoder for one subtitle stream, text or bitmap. It copies the stream's codec parameters when opened, so it does
-/// not borrow the [`Demuxer`] and can move to its own thread.
+/// not borrow the [`Demuxer`] and can move to its own thread. It keeps them for a bitmap stream, to open its decoder
+/// again in [`flush`](SubtitleDecoder::flush).
 ///
 /// Unlike the video and audio decoders it takes one packet and gives at most one [`Subtitle`] at once
 /// ([`decode`](SubtitleDecoder::decode)).
@@ -29,6 +32,8 @@ const SUBTITLE_THREADS: c_int = 1;
 /// A `SubtitleDecoder` can move to another thread but cannot be shared between threads.
 pub struct SubtitleDecoder {
     decoder: Decoder,
+    /// The stream's codec parameters and time base, kept for a bitmap codec only.
+    reopen: Option<(CodecParameters, sys::AVRational)>,
 }
 
 impl SubtitleDecoder {
@@ -40,8 +45,14 @@ impl SubtitleDecoder {
     /// stream; [`FfmpegError::UnsupportedCodec`] when the build has no decoder for its codec;
     /// [`FfmpegError::OutOfMemory`] or another error when FFmpeg cannot open the decoder.
     pub fn open(demuxer: &Demuxer, stream: usize) -> Result<SubtitleDecoder, FfmpegError> {
-        Decoder::open(demuxer, stream, Kind::Subtitle, SUBTITLE_THREADS)
-            .map(|decoder| SubtitleDecoder { decoder })
+        let (parameters, time_base) = stream_of_kind(demuxer, stream, Kind::Subtitle)?;
+        // SAFETY: `parameters` belongs to `demuxer`, which stays alive for this call.
+        unsafe { CodecParameters::copy(parameters) }.and_then(|parameters| {
+            open_context(&parameters, time_base).map(|decoder| {
+                let reopen = is_bitmap(&decoder).then_some((parameters, time_base));
+                SubtitleDecoder { decoder, reopen }
+            })
+        })
     }
 
     /// The ASS script header (`[Script Info]` and styles) that the lines of a text stream refer to; empty for a
@@ -91,10 +102,44 @@ impl SubtitleDecoder {
         check(code).map(|_| (got != 0).then_some(subtitle))
     }
 
-    /// Drops what the decoder holds from earlier packets, so decoding starts afresh after a seek.
-    pub fn flush(&mut self) {
-        self.decoder.flush();
+    /// Forgets what earlier packets built up, so decoding starts afresh after a seek. FFmpeg 9.1's PGS and DVB
+    /// decoders keep their objects through `avcodec_flush_buffers`, so a bitmap stream's decoder is opened again; its
+    /// [`frame_size`](SubtitleDecoder::frame_size) is then the one the file's headers give.
+    ///
+    /// # Errors
+    /// [`FfmpegError::OutOfMemory`] or another error when FFmpeg cannot open a bitmap stream's decoder again; the
+    /// decoder then stays as it was.
+    pub fn flush(&mut self) -> Result<(), FfmpegError> {
+        if let Some((parameters, time_base)) = &self.reopen {
+            open_context(parameters, *time_base).map(|decoder| self.decoder = decoder)
+        } else {
+            self.decoder.flush();
+            Ok(())
+        }
     }
+}
+
+/// An open decoder for the subtitle codec of `parameters`, whose packets' times are in `time_base`.
+fn open_context(
+    parameters: &CodecParameters,
+    time_base: sys::AVRational,
+) -> Result<Decoder, FfmpegError> {
+    // SAFETY: `parameters` owns a valid struct; `avcodec_find_decoder` returns a static decoder or null.
+    let codec = unsafe { sys::avcodec_find_decoder((*parameters.as_ptr()).codec_id) };
+    present(codec, FfmpegError::UnsupportedCodec)
+        .and_then(|codec| Decoder::alloc(codec, time_base))
+        .and_then(|decoder| {
+            // SAFETY: `decoder` was just allocated and is not open; `parameters` is valid as above.
+            unsafe { decoder.start(parameters.as_ptr(), time_base, SUBTITLE_THREADS, None, 0) }
+        })
+}
+
+/// Whether the codec of the open `decoder` gives bitmaps (`AV_CODEC_PROP_BITMAP_SUB`).
+fn is_bitmap(decoder: &Decoder) -> bool {
+    // SAFETY: the context is open, so `avcodec_open2` set `codec_descriptor` to the static descriptor of its codec,
+    // which every codec FFmpeg has a decoder for has.
+    let properties = unsafe { (*(*decoder.context.as_ptr()).codec_descriptor).props };
+    has_flag(properties, sys::AV_CODEC_PROP_BITMAP_SUB)
 }
 
 /// One decoded subtitle: what a stream shows from a time on. It owns FFmpeg's `AVSubtitle`, which it frees when
@@ -403,20 +448,80 @@ mod tests {
         assert_eq!(subtitles[3].pts(), Some(millis(1800)));
     }
 
+    /// The time, the end and the place of the bitmap (none for a subtitle that clears) of one subtitle.
+    type Cue = (
+        Option<MediaTime>,
+        Option<MediaTime>,
+        Option<(u32, u32, u32, u32)>,
+    );
+
+    fn cue(subtitle: &Subtitle) -> Cue {
+        let (lines, bitmaps) = parts(subtitle);
+        assert!(lines.is_empty() && bitmaps.len() <= 1);
+        let place = bitmaps
+            .first()
+            .map(|bitmap| (bitmap.x, bitmap.y, bitmap.width, bitmap.height));
+        (subtitle.pts(), subtitle.end_offset(), place)
+    }
+
     #[test]
     fn vobsub_and_dvb_give_bitmaps() {
-        // VobSub keeps the end in units of 1,024 ticks of 90 kHz: 600 ms is written as 52 units and read as 591 ms.
-        // DVB gives its page's time-out, which the clip does not set.
-        for (nth, end) in [(1, Some(millis(591))), (2, None)] {
+        let first = Some((40, 180, 64, 16));
+        let second = Some((100, 20, 32, 8));
+        // VobSub keeps the end in units of 1,024 ticks of 90 kHz: 600 ms is written as 52 units and read as 591 ms,
+        // 800 ms as 70 units and read as 796 ms.
+        let vobsub: &[_] = &[(200, 591, first), (1000, 796, second)];
+        // FFmpeg's DVB encoder gives every page a time-out of 30 s; a page without regions clears.
+        let dvb: &[_] = &[
+            (200, 30_000, first),
+            (800, 30_000, None),
+            (1000, 30_000, second),
+            (1800, 30_000, None),
+        ];
+        for (nth, expected) in [(1, vobsub), (2, dvb)] {
             let (mut demuxer, mut decoder) = open_subtitles(SUBS_BITMAP_MKV, nth);
-            let (subtitles, _) = decode_all(&mut demuxer, &mut decoder);
-            let first = &subtitles[0];
-            assert_eq!(first.pts(), Some(millis(200)), "stream {nth}");
-            only_bitmap(first);
-            if let Some(end) = end {
-                assert_eq!(first.end_offset(), Some(end), "stream {nth}");
-            }
+            let (subtitles, nothing) = decode_all(&mut demuxer, &mut decoder);
+            assert_eq!(nothing, 0, "stream {nth}");
+            let cues: Vec<Cue> = subtitles.iter().map(cue).collect();
+            let expected: Vec<Cue> = expected
+                .iter()
+                .map(|&(pts, end, place)| (Some(millis(pts)), Some(millis(end)), place))
+                .collect();
+            assert_eq!(cues, expected, "stream {nth}");
+            only_bitmap(&subtitles[0]);
         }
+    }
+
+    /// The rectangles `subtitle` holds, 0 when there is none.
+    fn rect_count(subtitle: Option<&Subtitle>) -> usize {
+        subtitle.map_or(0, |subtitle| subtitle.rects().count())
+    }
+
+    #[test]
+    fn flush_forgets_a_pgs_display_set() {
+        let (mut demuxer, mut decoder) = open_subtitles(SUBS_PGS_SUP, 0);
+        let mut packet = Packet::new().unwrap();
+        // Everything of the first display set but its end segment.
+        for _ in 0..4 {
+            assert!(next(&mut demuxer, &mut decoder, &mut packet).is_none());
+        }
+        decoder.flush().unwrap();
+        let after = next(&mut demuxer, &mut decoder, &mut packet);
+        assert_eq!(rect_count(after.as_ref()), 0);
+    }
+
+    #[test]
+    fn flush_forgets_a_dvb_page() {
+        let (mut demuxer, mut decoder) = open_subtitles(SUBS_BITMAP_MKV, 2);
+        let mut packet = Packet::new().unwrap();
+        let shown = next(&mut demuxer, &mut decoder, &mut packet).unwrap();
+        only_bitmap(&shown);
+        // An end-of-display-set segment of the same page and the marker that ends a packet.
+        let page = [packet.data()[2], packet.data()[3]];
+        let end = Packet::from_data(&[0x0F, 0x80, page[0], page[1], 0, 0, 0xFF]).unwrap();
+        decoder.flush().unwrap();
+        let after = decoder.decode(&end).unwrap();
+        assert_eq!(rect_count(after.as_ref()), 0);
     }
 
     #[test]
@@ -493,7 +598,7 @@ mod tests {
         let (mut demuxer, mut decoder) = open_subtitles(HEVC10_FEATURES_MKV, 0);
         let (before, _) = decode_all(&mut demuxer, &mut decoder);
         demuxer.seek(MediaTime::ZERO).unwrap();
-        decoder.flush();
+        decoder.flush().unwrap();
         let (after, _) = decode_all(&mut demuxer, &mut decoder);
         assert_eq!(after.len(), 2);
         // The line numbers start again after a flush.
@@ -509,19 +614,36 @@ mod tests {
         let mut packet = Packet::new().unwrap();
         let opened = live::count();
         let mut decoder = SubtitleDecoder::open(&demuxer, stream).unwrap();
-        assert_eq!(live::count(), opened + 1);
-        let shown = next(&mut demuxer, &mut decoder, &mut packet).unwrap();
+        // A bitmap stream's decoder holds its context and the copied parameters.
         assert_eq!(live::count(), opened + 2);
+        let shown = next(&mut demuxer, &mut decoder, &mut packet).unwrap();
+        assert_eq!(live::count(), opened + 3);
         // A packet that gives nothing leaves no object behind.
         packet.clear();
         assert!(decoder.decode(&packet).unwrap().is_none());
-        assert_eq!(live::count(), opened + 2);
+        assert_eq!(live::count(), opened + 3);
+        // Opening the decoder again frees the old context.
+        decoder.flush().unwrap();
+        assert_eq!(live::count(), opened + 3);
         drop(shown);
-        assert_eq!(live::count(), opened + 1);
+        assert_eq!(live::count(), opened + 2);
         drop(decoder);
         assert_eq!(live::count(), opened);
         drop((packet, demuxer));
         assert_eq!(live::count(), start);
+    }
+
+    #[test]
+    fn a_text_decoder_keeps_no_parameters() {
+        let demuxer = open(HEVC10_FEATURES_MKV);
+        let stream = subtitle_streams(&demuxer)[0];
+        let opened = live::count();
+        let mut decoder = SubtitleDecoder::open(&demuxer, stream).unwrap();
+        assert_eq!(live::count(), opened + 1);
+        decoder.flush().unwrap();
+        assert_eq!(live::count(), opened + 1);
+        drop(decoder);
+        assert_eq!(live::count(), opened);
     }
 
     #[test]

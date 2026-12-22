@@ -38,10 +38,10 @@ pub(crate) enum Kind {
 /// threads (FLAC has them) would only delay the first frame.
 const AUDIO_THREADS: c_int = 1;
 
-/// Owned copy of `AVCodecParameters`, retained while a hardware decoder has not yet emitted its first
-/// frame so a packet-1 hwaccel failure can swap transparently to a software decoder without borrowing the
-/// `Demuxer`.
-struct CodecParameters(NonNull<sys::AVCodecParameters>);
+/// Owned copy of `AVCodecParameters`, for opening a decoder again without borrowing the `Demuxer`: a hardware
+/// decoder keeps one until its first frame, so a packet-1 hwaccel failure can swap transparently to software, and a
+/// bitmap subtitle decoder keeps one for its flush.
+pub(super) struct CodecParameters(NonNull<sys::AVCodecParameters>);
 
 // SAFETY: `CodecParameters` uniquely owns its `AVCodecParameters` allocation and nothing else references it.
 unsafe impl Send for CodecParameters {}
@@ -51,7 +51,7 @@ impl CodecParameters {
     ///
     /// # Safety
     /// `src` must be valid for reads.
-    unsafe fn copy(src: *const sys::AVCodecParameters) -> Result<Self, FfmpegError> {
+    pub(super) unsafe fn copy(src: *const sys::AVCodecParameters) -> Result<Self, FfmpegError> {
         // SAFETY: `avcodec_parameters_alloc` takes no arguments and returns a zeroed struct or null.
         non_null(unsafe { sys::avcodec_parameters_alloc() }).and_then(|ptr| {
             live::opened();
@@ -61,7 +61,7 @@ impl CodecParameters {
         })
     }
 
-    fn as_ptr(&self) -> *const sys::AVCodecParameters {
+    pub(super) fn as_ptr(&self) -> *const sys::AVCodecParameters {
         self.0.as_ptr()
     }
 }
@@ -108,7 +108,7 @@ impl Decoder {
     /// `threads` as FFmpeg's `thread_count` (0: FFmpeg picks). It never creates a hardware device.
     ///
     /// # Errors
-    /// `FfmpegError::Ffmpeg` with `AVERROR(EINVAL)` when the file has no such stream or it is of the other kind;
+    /// `FfmpegError::Ffmpeg` with `AVERROR(EINVAL)` when the file has no such stream or it is of another kind;
     /// [`FfmpegError::UnsupportedCodec`] when the build has no decoder for its codec; [`FfmpegError::OutOfMemory`] or
     /// another error when FFmpeg cannot open the decoder.
     pub(crate) fn open(
@@ -266,7 +266,7 @@ impl Drop for Decoder {
 
 /// Validates that `stream` exists in `demuxer` and is of kind `kind`, returning its raw codec parameters and stream
 /// time base.
-fn stream_of_kind(
+pub(super) fn stream_of_kind(
     demuxer: &Demuxer,
     stream: usize,
     kind: Kind,
