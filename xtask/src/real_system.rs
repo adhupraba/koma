@@ -3,10 +3,10 @@
 //! Excluded from coverage ([coverage exclusions](../../docs/testing/coverage-exclusions.md)): it only passes
 //! parameters to the standard library; every decision lives in [`crate::system`] and the checks.
 
-use crate::system::{Captured, RunOutcome, System, absolute_path, normalize};
-use std::io;
+use crate::system::{Captured, RunOutcome, System, absolute_path, normalize, relay};
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 /// Runs processes and reads files relative to `root`.
@@ -38,6 +38,37 @@ impl System for RealSystem {
             success: status.success(),
             elapsed: started.elapsed(),
         })
+    }
+
+    fn run_here(
+        &mut self,
+        program: &str,
+        args: &[String],
+        stop: fn(&[u8]) -> bool,
+    ) -> io::Result<RunOutcome> {
+        let started = Instant::now();
+        let mut child = Command::new(program)
+            .args(args)
+            .envs(self.child_env.iter().map(|(key, value)| (key, value)))
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stopped = child
+            .stdout
+            .take()
+            .is_some_and(|from| relay(&mut BufReader::new(from), &mut io::stdout().lock(), stop));
+        if stopped {
+            // It may already have ended; `wait` reports what matters.
+            let _ = child.kill();
+        }
+        let status = child.wait()?;
+        Ok(RunOutcome {
+            success: status.success() && !stopped,
+            elapsed: started.elapsed(),
+        })
+    }
+
+    fn current_exe(&self) -> io::Result<String> {
+        Ok(std::env::current_exe()?.to_string_lossy().into_owned())
     }
 
     fn capture(&mut self, program: &str, args: &[String]) -> io::Result<Captured> {

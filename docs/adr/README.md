@@ -63,4 +63,5 @@ Claude with the owner's delegation.
 | [0050](0050-mutation-budget-900-s-and-in-place-ci.md) | Mutation gate budget of 900 s and in-place CI mutation runs; supersedes 0041 in part | Accepted (owner, 2026-12-17) |
 | [0051](0051-slint-backdrop-blur-in-encoded-srgb.md) | Slint backdrop blur in encoded sRGB on UNORM window surfaces | Accepted (2026-12-20, owner delegation 2026-12-20) |
 | [0052](0052-subtitles-rendered-through-libass.md) | Subtitles rendered through libass | Accepted (2026-12-20, owner approval 2026-12-20) |
-| [0053](0053-cargo-test-for-fast-mutation-suites.md) | cargo test for fast crates in the mutation gate; supersedes 0042 in part | Accepted (2026-12-21, owner request 2026-12-21) |
+| [0053](0053-cargo-test-for-fast-mutation-suites.md) | cargo test for fast crates in the mutation gate; supersedes 0042 in part | Accepted (2026-12-21, owner request 2026-12-21); to be superseded in part by 0054 |
+| [0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) | cargo test with fail-fast for every mutant; supersedes 0042 and 0053 in part | Proposed (2026-12-22) |

@@ -1,7 +1,7 @@
 //! The boundary between the checks and the machine.
 
 use anyhow::{Context, bail};
-use std::io;
+use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
 /// How a command whose output went to the terminal ended.
@@ -33,6 +33,25 @@ pub trait System {
     /// # Errors
     /// Fails when the program cannot be started.
     fn run(&mut self, program: &str, args: &[String]) -> io::Result<RunOutcome>;
+
+    /// Runs `program` with `args` like [`run`](Self::run), but in this process's current folder instead of the
+    /// workspace root, passing its standard output on through [`relay`]. A program for whose output line `stop` is
+    /// true is killed at that line and counts as unsuccessful.
+    ///
+    /// # Errors
+    /// Fails when the program cannot be started or waited for.
+    fn run_here(
+        &mut self,
+        program: &str,
+        args: &[String],
+        stop: fn(&[u8]) -> bool,
+    ) -> io::Result<RunOutcome>;
+
+    /// The path of the running program.
+    ///
+    /// # Errors
+    /// Fails when the operating system cannot tell.
+    fn current_exe(&self) -> io::Result<String>;
 
     /// Runs `program` with `args` and captures its output.
     ///
@@ -96,6 +115,23 @@ pub trait System {
 
     /// How many jobs a build should run in parallel (at least 1).
     fn parallelism(&self) -> usize;
+}
+
+/// Copies lines from `from` to `to` until the input ends or cannot be read, or `stop` is true for a line, which is
+/// still copied; says whether `stop` ended it. Write errors are ignored.
+pub fn relay(from: &mut dyn BufRead, to: &mut dyn Write, stop: fn(&[u8]) -> bool) -> bool {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match from.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return false,
+            Ok(_) => {}
+        }
+        let _ = to.write_all(&line).and_then(|()| to.flush());
+        if stop(&line) {
+            return true;
+        }
+    }
 }
 
 /// Removes `.` and `..` components from a path without touching the file system; keeps the path's separator
@@ -221,6 +257,34 @@ mod tests {
         let mut sys = FakeSystem::default().with_unwritable("target/x");
         let error = remove_dir_if_present(&mut sys, "target/x").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn relay_passes_every_line_through_until_the_end() {
+        let mut out = Vec::new();
+        let mut from: &[u8] = b"a\n\xff\nlast";
+        assert!(!relay(&mut from, &mut out, |_| false));
+        assert_eq!(out, b"a\n\xff\nlast");
+    }
+
+    #[test]
+    fn relay_stops_after_the_first_line_the_predicate_accepts() {
+        let mut out = Vec::new();
+        let mut from: &[u8] = b"a\nstop\nafter\n";
+        assert!(relay(&mut from, &mut out, |line| line == b"stop\n"));
+        assert_eq!(out, b"a\nstop\n");
+    }
+
+    #[test]
+    fn relay_ends_when_reading_fails() {
+        struct Broken;
+        impl io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+        }
+        let mut from = io::BufReader::new(Broken);
+        assert!(!relay(&mut from, &mut Vec::new(), |_| true));
     }
 
     #[test]

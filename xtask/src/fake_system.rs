@@ -22,6 +22,9 @@ pub struct FakeSystem {
     windows_root: bool,
     root: Option<String>,
     uncreatable: BTreeSet<String>,
+    no_current_exe: bool,
+    /// The standard output of a command run by `run_here`.
+    outputs: BTreeMap<String, Vec<u8>>,
 }
 
 impl FakeSystem {
@@ -43,6 +46,18 @@ impl FakeSystem {
     pub fn with_run_writing(mut self, command: &str, path: &str, contents: &str) -> Self {
         self.run_writes
             .insert(command.to_owned(), (path.to_owned(), contents.to_owned()));
+        self
+    }
+
+    /// Makes `run_here` of the command print `output`.
+    pub fn with_output(mut self, command: &str, output: &[u8]) -> Self {
+        self.outputs.insert(command.to_owned(), output.to_vec());
+        self
+    }
+
+    /// Makes `current_exe` fail.
+    pub fn without_current_exe(mut self) -> Self {
+        self.no_current_exe = true;
         self
     }
 
@@ -150,6 +165,30 @@ impl System for FakeSystem {
             Some(Some(outcome)) => Ok(*outcome),
             Some(None) => Err(io::Error::new(io::ErrorKind::NotFound, command)),
         }
+    }
+
+    /// Records the command with `[here]` in front; scripted like `run`, and relays its scripted output.
+    fn run_here(
+        &mut self,
+        program: &str,
+        args: &[String],
+        stop: fn(&[u8]) -> bool,
+    ) -> io::Result<RunOutcome> {
+        let mut outcome = self.run(program, args)?;
+        // `run` has just recorded the command.
+        let last = self.commands.len() - 1;
+        let command = &self.commands[last];
+        let output = self.outputs.get(command).map_or(&[][..], Vec::as_slice);
+        outcome.success &= !crate::system::relay(&mut &*output, &mut Vec::new(), stop);
+        self.commands[last] = format!("[here] {command}");
+        Ok(outcome)
+    }
+
+    fn current_exe(&self) -> io::Result<String> {
+        if self.no_current_exe {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+        Ok("/ws/target/debug/xtask".to_owned())
     }
 
     fn capture(&mut self, program: &str, args: &[String]) -> io::Result<Captured> {

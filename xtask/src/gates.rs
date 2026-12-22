@@ -5,7 +5,7 @@ use crate::exclusions::{self, Exclusion, coverage_regex};
 use crate::ffmpeg::env;
 use crate::system::{System, remove_dir_if_present, stdout_of};
 use crate::tools::HostOs;
-use crate::{docs, identity, tokens};
+use crate::{docs, identity, runner, tokens};
 use anyhow::Context;
 use regex::Regex;
 use std::io::{self, Write};
@@ -37,31 +37,9 @@ static UNVIABLE_LOG: LazyLock<Regex> = LazyLock::new(|| {
 /// Where the diff for `cargo mutants --in-diff` is written.
 pub const DIFF_PATH: &str = "target/xtask/mutants.diff";
 
-/// Package directories whose pure, short test suites run faster under `cargo test` than under
-/// cargo-nextest in the mutation gate (ADR-0053). Their tests have no multi-second waits, so running
-/// all of a crate's tests in one process per test binary is cheaper than nextest's one process per
-/// test, especially on macOS.
-const CARGO_TEST_DIRS: &[&str] = &[
-    "crates/koma-core/",
-    "crates/koma-sources/",
-    "crates/koma-subs/",
-    "xtask/",
-];
-
-/// cargo-mutants configuration that selects `cargo test` for [`CARGO_TEST_DIRS`].
-const CARGO_TEST_CONFIG: &str = ".cargo/mutants-cargo.toml";
-
-/// The glob matching every file in [`CARGO_TEST_DIRS`], for cargo-mutants' `--file` and `--exclude`.
-fn cargo_test_glob() -> String {
-    format!(
-        "{{{}}}/**",
-        CARGO_TEST_DIRS
-            .iter()
-            .map(|dir| dir.trim_end_matches('/'))
-            .collect::<Vec<_>>()
-            .join(",")
-    )
-}
+/// The arguments cargo test gets for each mutant: libtest stops at the first failing test (ADR-0054). They need the
+/// runner of [`runner::install`].
+const TEST_ARGS: &[&str] = &["-Zunstable-options", "--fail-fast"];
 
 type Check = fn(&mut dyn System, &mut dyn Write) -> anyhow::Result<bool>;
 
@@ -134,7 +112,7 @@ pub fn ci(
                 None => Verdict::Failed(None),
             },
             Gate::Coverage => cargo(sys, &coverage_args(&exclusions))?,
-            Gate::Mutants => mutants_on_diff(sys, base, shard, in_place, &exclusions)?,
+            Gate::Mutants => mutants_on_diff(os, sys, base, shard, in_place, &exclusions)?,
         };
         if !report(out, name, &verdict) {
             return Ok(false);
@@ -160,7 +138,7 @@ pub fn mutants(
         return Ok(false);
     }
     let exclusions = exclusions::load(sys)?;
-    let verdict = mutants_on_diff(sys, base, shard, in_place, &exclusions)?;
+    let verdict = mutants_on_diff(os, sys, base, shard, in_place, &exclusions)?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -173,7 +151,8 @@ pub fn mutants_full(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> an
         return Ok(false);
     }
     let exclusions = exclusions::load(sys)?;
-    let verdict = run_mutant_groups(sys, None, None, false, &exclusions, (true, true), false)?;
+    runner::install(os, sys)?;
+    let verdict = run_mutants(sys, &mutants_args(None, None, false, &exclusions))?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -210,7 +189,8 @@ pub fn coverage_args(exclusions: &[Exclusion]) -> Vec<String> {
 
 /// Arguments for `cargo mutants`, limited to the diff in `diff_path` and to `shard` when given.
 ///
-/// Shards take every n-th mutant, so the slow mutants of one crate spread over all of them.
+/// Shards take every n-th mutant, so the slow mutants of one crate spread over all of them. The arguments end with
+/// those of the test binaries, which cargo-mutants passes on to `cargo test`.
 #[must_use]
 pub fn mutants_args(
     diff_path: Option<&str>,
@@ -232,6 +212,9 @@ pub fn mutants_args(
     for exclusion in exclusions {
         args.extend(["--exclude".to_owned(), exclusion.glob.clone()]);
     }
+    // The first "--" ends cargo-mutants' options, the second ends cargo test's.
+    args.extend(strings(&["--", "--"]));
+    args.extend(strings(TEST_ARGS));
     args
 }
 
@@ -258,6 +241,7 @@ pub fn check_budget(elapsed: Duration) -> Result<(), String> {
 }
 
 fn mutants_on_diff(
+    os: HostOs,
     sys: &mut dyn System,
     base: &str,
     shard: Option<&str>,
@@ -297,86 +281,15 @@ fn mutants_on_diff(
     }
     sys.write(DIFF_PATH, &diff)
         .with_context(|| format!("cannot write {DIFF_PATH}"))?;
-    let groups = touched_test_groups(&diff);
-    run_mutant_groups(
-        sys,
-        Some(DIFF_PATH),
-        shard,
-        in_place,
-        exclusions,
-        groups,
-        true,
-    )
-}
-
-/// Which test-runner groups a diff needs: Rust files whose post-image path is under [`CARGO_TEST_DIRS`]
-/// run with `cargo test`, all other Rust files with cargo-nextest.
-fn touched_test_groups(diff: &str) -> (bool, bool) {
-    let mut cargo_test = false;
-    let mut nextest = false;
-    for line in diff.lines().filter(|line| line.starts_with("diff --git ")) {
-        let Some((_, path)) = line.rsplit_once(" b/") else {
-            continue;
-        };
-        if !is_rust_file(path) {
-            continue;
-        }
-        if CARGO_TEST_DIRS.iter().any(|dir| path.starts_with(dir)) {
-            cargo_test = true;
-        } else {
-            nextest = true;
-        }
-    }
-    (cargo_test, nextest)
-}
-
-/// Runs the cargo-mutants invocations for the test-runner groups present and sums their elapsed times.
-/// With `limited`, each group's elapsed time is checked against [`MUTATION_BUDGET`] before the next runs.
-fn run_mutant_groups(
-    sys: &mut dyn System,
-    diff_path: Option<&str>,
-    shard: Option<&str>,
-    in_place: bool,
-    exclusions: &[Exclusion],
-    (cargo_test, nextest): (bool, bool),
-    limited: bool,
-) -> anyhow::Result<Verdict> {
-    let mut elapsed = Duration::ZERO;
-    let glob = cargo_test_glob();
-    if cargo_test {
-        let mut args = mutants_args(diff_path, shard, in_place, exclusions);
-        args.extend([
-            "--config".to_owned(),
-            CARGO_TEST_CONFIG.to_owned(),
-            "--file".to_owned(),
-            glob.clone(),
-        ]);
-        match run_mutants(sys, &args)? {
-            Verdict::Passed(Some(time)) => {
-                elapsed += time;
-                if limited && let Err(problem) = check_budget(elapsed) {
-                    return Ok(Verdict::Failed(Some(problem)));
-                }
-            }
-            other => return Ok(other),
-        }
-    }
-    if nextest {
-        let mut args = mutants_args(diff_path, shard, in_place, exclusions);
-        if cargo_test {
-            args.extend(["--exclude".to_owned(), glob]);
-        }
-        match run_mutants(sys, &args)? {
-            Verdict::Passed(Some(time)) => {
-                elapsed += time;
-                if limited && let Err(problem) = check_budget(elapsed) {
-                    return Ok(Verdict::Failed(Some(problem)));
-                }
-            }
-            other => return Ok(other),
-        }
-    }
-    Ok(Verdict::Passed(Some(elapsed)))
+    runner::install(os, sys)?;
+    let args = mutants_args(Some(DIFF_PATH), shard, in_place, exclusions);
+    Ok(match run_mutants(sys, &args)? {
+        Verdict::Passed(Some(elapsed)) => match check_budget(elapsed) {
+            Ok(()) => Verdict::Passed(Some(elapsed)),
+            Err(problem) => Verdict::Failed(Some(problem)),
+        },
+        other => other,
+    })
 }
 
 /// The logs of the mutants that cargo-mutants found unviable, from its `outcomes.json`.
@@ -490,26 +403,22 @@ pub(crate) mod tests {
     const UNTRACKED: &str = "git ls-files --others --exclude-standard";
     const DIFF: &str = "git -c core.quotePath=false diff --merge-base HEAD --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/";
     pub(crate) const RUST_DIFF: &str = "diff --git a/crates/koma-player/src/player.rs b/crates/koma-player/src/player.rs\n+// change\n";
-    pub(crate) const CARGO_TEST_DIFF: &str =
-        "diff --git a/crates/koma-subs/src/ttml.rs b/crates/koma-subs/src/ttml.rs\n+// change\n";
-    pub(crate) const MIXED_DIFF: &str = concat!(
-        "diff --git a/crates/koma-subs/src/ttml.rs b/crates/koma-subs/src/ttml.rs\n",
-        "+// change\n",
-        "diff --git a/crates/koma-player/src/player.rs b/crates/koma-player/src/player.rs\n",
-        "+// change\n",
-    );
     const FLATPAK: &str = "packaging/flatpak/io.example.koma";
     const IDENTITY_MANIFEST: &str = "[package]\nauthors = [\"P\"]\n[package.metadata.packager]\nproductName = \"Koma\"\nidentifier = \"io.example.koma\"\npublisher = \"P\"\n[package.metadata.winresource]\nCompanyName = \"P\"\nProductName = \"Koma\"\n";
     const IDENTITY_METAINFO: &str =
         "<id>io.example.koma</id><name>Koma</name><developer id=\"x\"><name>P</name></developer>";
     const COVERAGE: &str = r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$";
-    const MUTANTS: &str =
-        "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs";
-    const CARGO_TEST_MUTANTS: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs --config .cargo/mutants-cargo.toml --file {crates/koma-core,crates/koma-sources,crates/koma-subs,xtask}/**";
-    const CARGO_TEST_SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --config .cargo/mutants-cargo.toml --file {crates/koma-core,crates/koma-sources,crates/koma-subs,xtask}/**";
-    const NEXTEST_IN_MIXED: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs --exclude {crates/koma-core,crates/koma-sources,crates/koma-subs,xtask}/**";
-    const FULL_CARGO_TEST: &str = "cargo mutants --workspace --output . --exclude a.rs --config .cargo/mutants-cargo.toml --file {crates/koma-core,crates/koma-sources,crates/koma-subs,xtask}/**";
-    const FULL_NEXTEST: &str = "cargo mutants --workspace --output . --exclude a.rs --exclude {crates/koma-core,crates/koma-sources,crates/koma-subs,xtask}/**";
+    const MUTANTS: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs -- -- -Zunstable-options --fail-fast";
+    const FULL: &str =
+        "cargo mutants --workspace --output . --exclude a.rs -- -- -Zunstable-options --fail-fast";
+    const EXE: &str = "/ws/target/debug/xtask";
+    const RUSTC: &str = "rustc -vV";
+    const INSTALL_RUNNER: [&str; 4] = [
+        RUSTC,
+        "[remove] target/xtask/runner",
+        "[copy] /ws/target/debug/xtask target/xtask/runner/xtask",
+        "[env] CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/ws/target/xtask/runner/xtask test-runner",
+    ];
 
     fn exclusion(glob: &str) -> Exclusion {
         Exclusion {
@@ -518,8 +427,14 @@ pub(crate) mod tests {
         }
     }
 
+    /// A system on which the test runner can be installed.
+    fn runnable(sys: FakeSystem) -> FakeSystem {
+        sys.with_file(EXE, "program")
+            .with_capture(RUSTC, "host: x86_64-unknown-linux-gnu\n")
+    }
+
     pub(crate) fn passing_system(diff: &str) -> FakeSystem {
-        FakeSystem::default()
+        runnable(FakeSystem::default())
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_file(identity::MANIFEST, IDENTITY_MANIFEST)
@@ -580,6 +495,10 @@ pub(crate) mod tests {
                 "cargo test --workspace --doc --locked",
                 UNTRACKED,
                 DIFF,
+                INSTALL_RUNNER[0],
+                INSTALL_RUNNER[1],
+                INSTALL_RUNNER[2],
+                INSTALL_RUNNER[3],
                 "[remove] mutants.out",
                 MUTANTS,
             ]
@@ -829,187 +748,39 @@ pub(crate) mod tests {
         assert!(check_budget(MUTATION_BUDGET + Duration::from_millis(1)).is_err());
     }
 
-    pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
-    pub(crate) const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs";
+    pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs -- -- -Zunstable-options --fail-fast";
+    pub(crate) const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs -- -- -Zunstable-options --fail-fast";
 
     #[test]
-    fn groups_rust_diff_by_post_image_path() {
-        assert_eq!(
-            cargo_test_glob(),
-            "{crates/koma-core,crates/koma-sources,crates/koma-subs,xtask}/**"
+    fn a_diff_of_several_crates_runs_cargo_mutants_once() {
+        let diff = concat!(
+            "diff --git a/crates/koma-subs/src/ttml.rs b/crates/koma-subs/src/ttml.rs\n",
+            "+// change\n",
+            "diff --git a/crates/koma-player/src/player.rs b/crates/koma-player/src/player.rs\n",
+            "+// change\n",
         );
-        for dir in CARGO_TEST_DIRS {
-            let diff = format!("diff --git a/{dir}src/x.rs b/{dir}src/x.rs\n");
-            assert_eq!(touched_test_groups(&diff), (true, false), "{dir}");
-        }
-        assert_eq!(touched_test_groups(RUST_DIFF), (false, true));
-        assert_eq!(touched_test_groups(MIXED_DIFF), (true, true));
-        let fast_to_slow = concat!(
-            "diff --git a/crates/koma-subs/src/x.rs b/crates/koma-player/src/x.rs\n",
-            "similarity index 80%\n",
-            "rename from crates/koma-subs/src/x.rs\n",
-            "rename to crates/koma-player/src/x.rs\n",
-            "--- a/crates/koma-subs/src/x.rs\n",
-            "+++ b/crates/koma-player/src/x.rs\n",
-            "@@ -1 +1 @@\n-// old\n+// new\n",
-        );
-        assert_eq!(touched_test_groups(fast_to_slow), (false, true));
-        let slow_to_fast = concat!(
-            "diff --git a/crates/koma-player/src/x.rs b/crates/koma-subs/src/x.rs\n",
-            "similarity index 80%\n",
-            "rename from crates/koma-player/src/x.rs\n",
-            "rename to crates/koma-subs/src/x.rs\n",
-            "--- a/crates/koma-player/src/x.rs\n",
-            "+++ b/crates/koma-subs/src/x.rs\n",
-            "@@ -1 +1 @@\n-// old\n+// new\n",
-        );
-        assert_eq!(touched_test_groups(slow_to_fast), (true, false));
-        for near in ["crates/koma-subs2/src/x.rs", "xtask-extra/src/x.rs"] {
-            let diff = format!("diff --git a/{near} b/{near}\n");
-            assert_eq!(touched_test_groups(&diff), (false, true), "{near}");
-        }
-        let non_rust = "diff --git a/crates/koma-subs/README.md b/crates/koma-subs/README.md\n";
-        assert_eq!(touched_test_groups(non_rust), (false, false));
-        let malformed = "diff --git broken\n";
-        assert_eq!(touched_test_groups(malformed), (false, false));
-        let docs = concat!(
-            "diff --git a/docs/README.md b/docs/README.md\n+see x.rs\n",
-            "not a diff line\n",
-        );
-        assert_eq!(touched_test_groups(docs), (false, false));
-    }
-
-    #[test]
-    fn cargo_test_diff_uses_cargo_test_config() {
-        let mut sys = passing_system(CARGO_TEST_DIFF);
-        let mut out = Vec::new();
-        assert!(mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", Some("1/2")).unwrap());
-        assert_eq!(
-            sys.commands,
-            vec![
-                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
-                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
-                UNTRACKED,
-                DIFF,
-                "[remove] mutants.out",
-                CARGO_TEST_SHARD,
-            ]
-        );
-        assert_eq!(output(out), "[ok] mutants (0.0 s)\n");
-    }
-
-    #[test]
-    fn mixed_diff_runs_both_groups_and_sums_time() {
-        let mut sys = passing_system(MIXED_DIFF)
-            .with_run(CARGO_TEST_MUTANTS, true, 3)
-            .with_run(NEXTEST_IN_MIXED, true, 4);
+        let mut sys = passing_system(diff).with_run(MUTANTS, true, 7);
         let mut out = Vec::new();
         assert!(mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
-        assert_eq!(
-            sys.commands,
-            vec![
-                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
-                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
-                UNTRACKED,
-                DIFF,
-                "[remove] mutants.out",
-                CARGO_TEST_MUTANTS,
-                "[remove] mutants.out",
-                NEXTEST_IN_MIXED,
-            ]
-        );
-        assert_eq!(output(out), "[ok] mutants (7.0 s)\n");
-    }
-
-    #[test]
-    fn mixed_diff_budget_sums_both_groups() {
-        let mut sys = passing_system(MIXED_DIFF)
-            .with_run(CARGO_TEST_MUTANTS, true, 500)
-            .with_run(NEXTEST_IN_MIXED, true, 401);
-        let mut out = Vec::new();
-        assert!(!mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
-        assert_eq!(
-            output(out),
-            "[FAILED] mutants: took 901.0 s, over the 900 s budget; split the change\n"
-        );
-    }
-
-    #[test]
-    fn first_group_over_budget_stops_before_the_nextest_group() {
-        let mut sys = passing_system(MIXED_DIFF).with_run(CARGO_TEST_MUTANTS, true, 901);
-        let mut out = Vec::new();
-        assert!(!mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
-        assert_eq!(
-            sys.commands,
-            vec![
-                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
-                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
-                UNTRACKED,
-                DIFF,
-                "[remove] mutants.out",
-                CARGO_TEST_MUTANTS,
-            ]
-        );
-        assert_eq!(
-            output(out),
-            "[FAILED] mutants: took 901.0 s, over the 900 s budget; split the change\n"
-        );
-    }
-
-    #[test]
-    fn mixed_diff_nextest_failure_reports_failure() {
-        let mut sys = passing_system(MIXED_DIFF)
-            .with_run(CARGO_TEST_MUTANTS, true, 2)
-            .with_run(NEXTEST_IN_MIXED, false, 1);
-        let mut out = Vec::new();
-        assert!(!mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
-        assert_eq!(output(out), "[FAILED] mutants\n");
-        assert_eq!(sys.commands.len(), 8);
-    }
-
-    #[test]
-    fn mixed_diff_passes_in_place_to_both_groups() {
-        let mut sys = passing_system(MIXED_DIFF);
-        assert!(
-            super::mutants(
-                HostOs::Linux,
-                &mut sys,
-                &mut Vec::new(),
-                "HEAD",
-                Some("1/2"),
-                true
-            )
-            .unwrap()
-        );
-        let mutants_runs: Vec<&String> = sys
+        let runs: Vec<&String> = sys
             .commands
             .iter()
             .filter(|command| command.starts_with("cargo mutants"))
             .collect();
-        assert_eq!(mutants_runs.len(), 2);
-        for command in mutants_runs {
-            assert!(command.contains("--in-place"), "{command}");
-            assert!(command.contains("--shard 1/2"), "{command}");
-        }
+        assert_eq!(runs, [MUTANTS]);
+        assert_eq!(output(out), "[ok] mutants (7.0 s)\n");
     }
 
     #[test]
-    fn cargo_test_group_failure_stops_before_the_nextest_group() {
-        let mut sys = passing_system(MIXED_DIFF).with_run(CARGO_TEST_MUTANTS, false, 5);
-        let mut out = Vec::new();
-        assert!(!mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
-        assert_eq!(
-            sys.commands,
-            vec![
-                "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
-                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
-                UNTRACKED,
-                DIFF,
-                "[remove] mutants.out",
-                CARGO_TEST_MUTANTS,
-            ]
-        );
-        assert_eq!(output(out), "[FAILED] mutants\n");
+    fn a_runner_that_cannot_be_installed_stops_the_mutation_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_unwritable(crate::runner::FOLDER);
+        let error = mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
+        assert_eq!(error.to_string(), "cannot remove target/xtask/runner");
+        let mut sys = runnable(FakeSystem::default())
+            .with_ffmpeg_build()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_unwritable(crate::runner::FOLDER);
+        assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
     }
 
     #[test]
@@ -1071,6 +842,10 @@ pub(crate) mod tests {
                 "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
                 UNTRACKED,
                 DIFF,
+                INSTALL_RUNNER[0],
+                INSTALL_RUNNER[1],
+                INSTALL_RUNNER[2],
+                INSTALL_RUNNER[3],
                 "[remove] mutants.out",
                 SHARD,
             ]
@@ -1133,10 +908,10 @@ pub(crate) mod tests {
 
     #[test]
     fn mutants_full_has_no_diff_and_no_budget() {
-        let mut sys = FakeSystem::default()
+        let mut sys = runnable(FakeSystem::default())
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_run(FULL_CARGO_TEST, true, 3 * 3600);
+            .with_run(FULL, true, 3 * 3600);
         let mut out = Vec::new();
         assert!(mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
         assert_eq!(
@@ -1144,10 +919,12 @@ pub(crate) mod tests {
             vec![
                 "[env] FFMPEG_DIR=/ws/.ffmpeg/install",
                 "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib",
+                INSTALL_RUNNER[0],
+                INSTALL_RUNNER[1],
+                INSTALL_RUNNER[2],
+                INSTALL_RUNNER[3],
                 "[remove] mutants.out",
-                FULL_CARGO_TEST,
-                "[remove] mutants.out",
-                FULL_NEXTEST,
+                FULL,
             ]
         );
         assert_eq!(output(out), "[ok] mutants (10800.0 s)\n");
@@ -1155,10 +932,10 @@ pub(crate) mod tests {
 
     #[test]
     fn mutants_full_that_cannot_start_is_an_error() {
-        let mut sys = FakeSystem::default()
+        let mut sys = runnable(FakeSystem::default())
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_unstartable(FULL_CARGO_TEST);
+            .with_unstartable(FULL);
         assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
     }
 
@@ -1300,10 +1077,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_full_run_is_checked_too() {
-        let sys = FakeSystem::default()
+        let sys = runnable(FakeSystem::default())
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_run(FULL_CARGO_TEST, true, 1);
+            .with_run(FULL, true, 1);
         let mut sys = with_unviable(sys, &[("log/a.log", REFUSED)]);
         let mut out = Vec::new();
         assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
@@ -1312,10 +1089,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failed_run_is_not_inspected() {
-        let mut sys = FakeSystem::default()
+        let mut sys = runnable(FakeSystem::default())
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_run(FULL_CARGO_TEST, false, 1)
+            .with_run(FULL, false, 1)
             .with_unreadable("mutants.out/outcomes.json");
         let mut out = Vec::new();
         assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
@@ -1324,10 +1101,10 @@ pub(crate) mod tests {
 
     #[test]
     fn mutants_full_reports_failure() {
-        let mut sys = FakeSystem::default()
+        let mut sys = runnable(FakeSystem::default())
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
-            .with_run(FULL_CARGO_TEST, false, 1);
+            .with_run(FULL, false, 1);
         let mut out = Vec::new();
         assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
         assert_eq!(output(out), "[FAILED] mutants\n");

@@ -11,6 +11,7 @@ pub mod identity;
 pub mod package;
 pub mod real_system;
 pub mod release;
+pub mod runner;
 pub mod sign;
 pub mod system;
 pub mod tokens;
@@ -72,6 +73,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             release::check(&tag, env!("CARGO_PKG_VERSION"), sys, out)
         }
         cli::Command::SignWindows { path } => sign::windows(&path, sys, out),
+        cli::Command::TestRunner { program, args } => runner::run(sys, &program, &args),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -148,6 +150,21 @@ mod tests {
         );
         assert_eq!(code, ExitCode::FAILURE);
         assert!(String::from_utf8(out).unwrap().starts_with("[FAILED] tag"));
+    }
+
+    #[test]
+    fn run_dispatches_the_test_runner() {
+        let mut sys = FakeSystem::default().with_run("t --quiet", false, 0);
+        let code = run(
+            &args(&["test-runner", "t", "--quiet"]),
+            &mut sys,
+            &mut Vec::new(),
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        assert_eq!(
+            sys.commands,
+            ["[env] RUSTC_BOOTSTRAP=1", "[here] t --quiet"]
+        );
     }
 
     #[test]

@@ -42,6 +42,13 @@ pub enum Command {
     FfmpegBuild,
     /// Prints the environment that makes the built FFmpeg usable.
     FfmpegEnv,
+    /// Runs one test binary for the mutation gate; cargo calls it as the target runner.
+    TestRunner {
+        /// The test binary.
+        program: String,
+        /// The arguments cargo passes to it.
+        args: Vec<String>,
+    },
     /// Signs one Windows file when a certificate is configured.
     SignWindows {
         /// The file to sign.
@@ -68,7 +75,8 @@ commands:
   mutants-full       mutation-test the whole workspace
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
-  sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set";
+  sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set
+  test-runner <program> [args]  run a test binary (cargo's target runner in the mutation gate)";
 
 /// Parses the arguments that follow the program name.
 ///
@@ -103,6 +111,10 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["package"] => Ok(Command::Package),
         ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
             tag: (*tag).to_owned(),
+        }),
+        [crate::runner::COMMAND, program, args @ ..] => Ok(Command::TestRunner {
+            program: (*program).to_owned(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         }),
         ["sign-windows", path] => Ok(Command::SignWindows {
             path: (*path).to_owned(),
@@ -224,6 +236,23 @@ mod tests {
         assert!(parse(&args(&["ci", "--in-place", "--in-place"])).is_err());
         assert!(parse(&args(&["ci", "--base", "--in-place"])).is_err());
         assert!(parse(&args(&["ci", "--shard", "--in-place"])).is_err());
+    }
+
+    #[test]
+    fn parses_the_test_runner_with_its_arguments() {
+        assert_eq!(
+            parse(&args(&[
+                "test-runner",
+                "t",
+                "-Zunstable-options",
+                "--fail-fast"
+            ])),
+            Ok(Command::TestRunner {
+                program: "t".to_owned(),
+                args: args(&["-Zunstable-options", "--fail-fast"]),
+            })
+        );
+        assert!(parse(&args(&["test-runner"])).is_err());
     }
 
     #[test]
