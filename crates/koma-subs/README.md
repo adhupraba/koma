@@ -152,6 +152,15 @@ Measured 2026-12-22 on AMD Ryzen 7 7840HS w/ Radeon 780M Graphics (Ubuntu 26.04.
 `<cachedir>/tmp/opencode/koma-fontconfig/cache</cachedir>`: cold first render **696.29 ms**, warm
 **7.37 ms** (1 image). This confirms `Session::new` must stay off the UI thread.
 
+Manual render-time measurement of one subtitle picture (`tests/render_time.rs`: a typeset script through libass,
+and bitmaps composed into a 4K canvas), in release on an idle machine; figures in
+[performance](../../docs/testing/performance.md#step-6c-subtitle-render-time-2026-12-22):
+
+```sh
+eval "$(cargo xtask ffmpeg env)"
+cargo test --release -p koma-subs --test render_time -- --ignored --nocapture --test-threads=1
+```
+
 The seven subtitle fuzz targets (`subtitle_text`, `srt`, `webvtt`, `ttml`, `microdvd`, `libass_script`
 and `libass_chunk`) live in the separate, gated-out [`fuzz/` workspace](../../fuzz/README.md). Every
 build and run needs `cargo xtask ffmpeg build` and `eval "$(cargo xtask ffmpeg env)"`.

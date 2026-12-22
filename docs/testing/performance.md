@@ -320,3 +320,27 @@ Quarter sampling would cut the glow-on GPU sum p50 cost to about +0.06 ms (5.409
 DXC v1.10.2611 (SHA-256 checked, on PATH) saves about 27 s of 107–111 s (25 %). Tests that build a `Renderer` (shader compilation) drop from about 10 s to 5–7 s; the slowest tests (about 20 s: glass refusal tests, histogram reference, exact box average) are WARP-bound and do not change.
 
 **Ruling F.** Stay on FXC for now. DXC saves about 27 s of 107–111 s and Windows CI is inside the 900 s budget (#70: gate 7m42s, mutants 5m22s); moving to DXC means shipping `dxcompiler.dll` and `dxil.dll` (DXC's NCSA-style licence; `dxil.dll` under a Microsoft licence) or building in `static-dxc`, each needing an ADR and a `deny.toml` licence exception; CI-only DXC would test a compiler users do not get. Revisit when a Windows shard nears 900 s, or when first-frame shader compilation is measured on the owner's Windows PC.
+
+### Step 6c: subtitle render time (2026-12-22)
+`cargo test --release -p koma-subs --test render_time -- --ignored --nocapture --test-threads=1` on the Linux
+development laptop (AMD Ryzen 7 7840HS / Radeon 780M, 16 threads, Ubuntu 26.04.1 LTS, Linux 7.0.0-48-generic),
+CPU only. Three runs; load average 1.45 before the first, with a desktop file indexer using about a third of one
+core. Each case is 240 pictures. Cells give the median of the three runs, with the worst run's maximum in
+parentheses, in ms. A picture of a 24 fps film lasts 41.7 ms.
+
+| Case | Mean | p95 | Maximum |
+|---|---|---|---|
+| Typeset: 20 events at once (`\pos`, `\blur2`, `\t(\frz360)`, `\k`), libass render and compose, 1920 × 1080 | 8.27 | 10.05 | 11.92 (16.19) |
+| Bitmap: 1200 × 140 caption of noise, scaled into 3840 × 2160 | 7.91 | 9.43 | 9.70 (9.73) |
+| Bitmap: full 1920 × 1080 rectangle of noise, scaled into 3840 × 2160 | 97.72 | 99.80 | 101.05 (101.84) |
+
+- The typeset case includes libass's first render (fonts already in the fontconfig cache) in its first picture.
+- The bitmap cases time `compose_bitmaps` alone, taking two pictures in turn; turning the decoder's palette
+  rectangle into a `BitmapImage` is not timed.
+- A full-frame image that changes every frame does **not** meet 41.7 ms.
+
+**Canvas ring (spec §6.4).** At most two changes wait (`READY` = 2), so with the visible and the drawn one there
+are at most four canvases: 33.2 MB at 1920 × 1080 and 132.7 MB at 3840 × 2160 (width × height × 4 bytes each).
+Two 24 fps frame intervals (83.3 ms) cover the maximum of the typeset and caption cases, not the full-frame
+noise case (101.8 ms). `READY` is kept **[Call]**: it bounds the waiting changes, not how far ahead the worker
+draws (the picture queue names up to six pictures), and more canvases would not make composing faster.

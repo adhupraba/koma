@@ -68,7 +68,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   playhead before its packets arrive, so that a far seek does not lose them to a full store; after it the subtitle
   thread moves it, but never by a picture from before that `Go`.
 - `subtitles::queue::CanvasQueue` carries at most two subtitle changes, each with its epoch and first picture time, to the thread that shows the
-  pictures, and canvases back to be drawn in again. That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
+  pictures, and canvases back to be drawn in again: at most four canvases exist, 33 MB at 1920 × 1080 and
+  133 MB at 3840 × 2160 ([render times](../../docs/testing/performance.md#step-6c-subtitle-render-time-2026-12-22)). That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
   `set_follower` wakes the drawing thread when one comes or is taken. Switching off, closing a film, a track
   that fails and a crash of the thread clear the queue instead (`CanvasQueue::clear`): the next take removes what
   shows whatever the epoch of the picture, because the queue of pictures can be in another one by then. `subtitles::layout` gives the canvas size (the output, else the display size
