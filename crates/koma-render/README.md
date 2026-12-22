@@ -296,6 +296,10 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   by glass; the subtitle upload box, the pass's scissor box against a brute-force search, and on the GPU the picture with
   subtitles against `testing::reference_with_subtitles` (same size, stretched, shrunk, a small box), the picture
   unchanged once they are cleared, and the glass made from the subtitled picture.
+- Tests on the shared device take their renderer from `testing::renderer()`, which compiles the pipelines once per test
+  process and gives every renderer buffers, textures and state of its own (`Renderer::with_pipelines`); the
+  `open_device` test keeps `Renderer::new`. Under `cargo test` on lavapipe with four cores this took the suite from
+  4.6 s to 2.5 s (2026-12-22); under cargo-nextest, one process per test, it changes nothing.
 - GPU test pictures are kept small (2026-12-20): CI runs these tests on CPU rasterisers (WARP on Windows, lavapipe on
   Linux) and every mutant re-runs them, so each case uses the fewest pixels that still reach its code path (partial
   convert tiles, both ambient sum paths, bars on both axes, odd sizes); no code path depends on 4K sizes.

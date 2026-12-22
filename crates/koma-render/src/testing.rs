@@ -16,7 +16,7 @@ use crate::colour::{self, Matrix, Resolved, Transfer};
 use crate::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use crate::layout;
 use crate::peak::HISTOGRAM_BINS;
-use crate::renderer::{Encoding, Output, Renderer, Scaler};
+use crate::renderer::{Encoding, Output, Pipelines, Renderer, Scaler};
 use crate::subtitles::SubtitleImage;
 use crate::tonemap::{self, Curve};
 use crate::transfer;
@@ -67,6 +67,15 @@ pub(crate) fn shared_gpu() -> &'static crate::interop::SharedGpu {
         );
         gpu
     })
+}
+
+/// A renderer on the shared device, with its pipelines compiled once per test process: compiling them is the slowest
+/// part of a renderer's set-up, above all on a software adapter.
+pub(crate) fn renderer() -> Renderer {
+    static PIPELINES: OnceLock<Pipelines> = OnceLock::new();
+    let (device, _) = device();
+    let pipelines = PIPELINES.get_or_init(|| Pipelines::new(device));
+    Renderer::with_pipelines(device, pipelines.clone())
 }
 
 /// Converts an IEEE-754 binary16 bit pattern to `f32`.

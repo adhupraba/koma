@@ -330,7 +330,7 @@ mod tests {
     use crate::renderer::{Encoding, FrameTiming, Output, Renderer, Scaler};
     use crate::testing::{
         OwnedFrame, OwnedSemiPlanarFrame, assert_image_near, device, make_rgba8_target, read_rgba8,
-        reference_at_peak, reference_histogram, reference_signal,
+        reference_at_peak, reference_histogram, reference_signal, renderer,
     };
     use crate::tonemap;
 
@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn histogram_counts_match_reference_planar_and_semi_planar() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let planar = busy_frame();
         let expected = reference_histogram(&planar.as_source());
         assert!(expected.iter().filter(|&&count| count > 0).count() > 100);
@@ -546,8 +546,7 @@ mod tests {
 
     #[test]
     fn no_counting_for_sdr_hlg_or_when_off() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         for transfer in [ColourTransfer::Bt709, ColourTransfer::Hlg] {
             let mut frame = grey(500);
             frame.colour = colour(transfer);
@@ -568,8 +567,7 @@ mod tests {
 
     #[test]
     fn repeated_draw_does_not_count() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let frame = grey(600);
         upload(&mut renderer, &frame);
         draw(&mut renderer, output(NEW));
@@ -583,8 +581,7 @@ mod tests {
 
     #[test]
     fn dark_bright_and_flash_sequence_follows_the_tracker() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         // Dark scene, a one-frame flash, back to dark, then a real cut to a bright scene that eases within itself.
         let frames = [300, 330, 800, 310, 800, 840, 790, 820].map(grey);
         let mut model = model(&frames[0]);
@@ -601,8 +598,7 @@ mod tests {
 
     #[test]
     fn stale_readback_after_discontinuity_is_dropped() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let (bright, dark) = (grey(850), grey(350));
         upload(&mut renderer, &bright);
         // The bright frame's counts are mapped and waiting when the discontinuity is drawn.
@@ -625,7 +621,7 @@ mod tests {
     #[test]
     fn stream_change_resets_to_static_peak() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let first = grey(850);
         upload(&mut renderer, &first);
         // Leave the first stream's counts in flight across the SDR stream and the next PQ stream.
@@ -652,8 +648,7 @@ mod tests {
 
     #[test]
     fn paused_frame_converges_after_dynamic_peak_on() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let frame = grey(700);
         upload(&mut renderer, &frame);
         let off = Output {
@@ -682,7 +677,7 @@ mod tests {
     #[test]
     fn full_ring_skips_and_dropped_encoder_frees_its_slot() {
         let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let (first, later) = (grey(700), grey(740));
         upload(&mut renderer, &first);
         draw(&mut renderer, output(NEW));
@@ -728,8 +723,7 @@ mod tests {
 
     #[test]
     fn abandoned_readback_keeps_its_media_time() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let (first, later) = (grey(700), grey(740));
         upload(&mut renderer, &first);
         draw(&mut renderer, output(NEW));
@@ -754,8 +748,7 @@ mod tests {
 
     #[test]
     fn abandoned_readback_from_before_a_reset_adds_no_time() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let (first, later) = (grey(700), grey(740));
         upload(&mut renderer, &first);
         let stale = draw_unsubmitted(&mut renderer, NEW);
@@ -780,8 +773,7 @@ mod tests {
 
     #[test]
     fn refused_count_after_reset_still_asks_for_a_draw() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let frame = grey(700);
         upload(&mut renderer, &frame);
         draw(&mut renderer, output(NEW));

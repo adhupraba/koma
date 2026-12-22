@@ -72,6 +72,16 @@ pub(crate) fn glass_uniforms(kernel: &Kernel) -> [u8; GLASS_SIZE] {
     bytes
 }
 
+/// The compiled glass passes: the three pipelines, their bind group layout and sampler.
+#[derive(Clone)]
+pub(crate) struct GlassPipelines {
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    reduce: wgpu::RenderPipeline,
+    horizontal: wgpu::RenderPipeline,
+    vertical: wgpu::RenderPipeline,
+}
+
 /// The glass pipelines, their bind group layout, sampler and uniform buffer, made once with the renderer.
 pub(crate) struct GlassPasses {
     layout: wgpu::BindGroupLayout,
@@ -91,7 +101,7 @@ pub(crate) struct GlassTextures {
     vertical_group: wgpu::BindGroup,
 }
 
-impl GlassPasses {
+impl GlassPipelines {
     /// Builds the three glass pipelines from one shader module.
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let fragment = wgpu::ShaderStages::FRAGMENT;
@@ -135,6 +145,26 @@ impl GlassPasses {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
+        Self {
+            layout,
+            sampler,
+            reduce,
+            horizontal,
+            vertical,
+        }
+    }
+}
+
+impl GlassPasses {
+    /// The passes of `pipelines` with a uniform buffer of their own.
+    pub(crate) fn new(device: &wgpu::Device, pipelines: GlassPipelines) -> Self {
+        let GlassPipelines {
+            layout,
+            sampler,
+            reduce,
+            horizontal,
+            vertical,
+        } = pipelines;
         Self {
             layout,
             sampler,
@@ -260,7 +290,7 @@ mod tests {
     use crate::renderer::{Encoding, Output, Renderer, Scaler};
     use crate::testing::{
         GlassCode, OwnedFrame, assert_glass_near, device, make_rgba8_target, read_rgba8,
-        read_rgba16f, reference_glass, rgb_to_yuv_codes,
+        read_rgba16f, reference_glass, renderer, rgb_to_yuv_codes,
     };
 
     #[test]
@@ -421,7 +451,7 @@ mod tests {
     fn glass_matches_reference() {
         // One renderer for every case (each draws into a new target and glass size), as an application keeps one.
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let plate = zone_plate(64, 48);
         let bicubic = Output::new(Scaler::Bicubic, Encoding::Srgb8);
         let bilinear = Output {
@@ -475,7 +505,7 @@ mod tests {
     #[test]
     fn glass_without_frame_is_opaque_black() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let target = make_rgba8_target(device, 21, 13);
         let glass = make_glass(device, (6, 4));
         let output = with_glass(Output::new(Scaler::Bilinear, Encoding::Srgb8), &glass, 24.0);
@@ -496,7 +526,7 @@ mod tests {
     /// `bad` changes, no histogram is counted, and with no frame the picture is not even cleared.
     fn assert_refused(bad: &wgpu::Texture, read: impl Fn(&wgpu::Texture) -> Vec<u8>) {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let target = make_rgba8_target(device, 40, 24);
         let output = with_glass(Output::new(Scaler::Bilinear, Encoding::Srgb8), bad, 24.0);
         let untouched = read(bad);
@@ -597,7 +627,7 @@ mod tests {
                 ambient: 0.5,
                 ..Output::new(scaler, Encoding::Srgb8)
             };
-            let mut renderer = Renderer::new(device);
+            let mut renderer = renderer();
             renderer.upload(device, queue, &plate.as_source()).unwrap();
             let target = make_rgba8_target(device, 203, 117);
             draw(&mut renderer, &target, plain).unwrap();

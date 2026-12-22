@@ -11,13 +11,13 @@ use crate::ambient::{self, AMBIENT_SIZE};
 use crate::colour::{self, Transfer};
 use crate::device_select;
 use crate::frame::{GpuFrame, RenderError, SemiPlanarFrame, SourceFrame};
-use crate::glass::{self, GlassPasses};
+use crate::glass::{self, GlassPasses, GlassPipelines};
 use crate::interop::{self, GpuImportCache};
 #[cfg(test)]
 use crate::peak::{FrameStats, HISTOGRAM_BINS};
 use crate::staging::{Slot, return_slot};
 use crate::stats::Stats;
-use crate::subtitles::{SubtitleImage, SubtitleLayer};
+use crate::subtitles::{SubtitleImage, SubtitleLayer, SubtitlePipeline};
 use crate::textures::{
     ActiveFrame, ConvertTargets, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses,
     SemiPlanarKey, SemiPlanarTextures, SourceKey, SourceViews, TargetKey, TargetTextures,
@@ -203,11 +203,28 @@ pub struct Renderer {
     pub(crate) gpu_cache: GpuImportCache,
 }
 
-impl Renderer {
-    /// Builds the rendering pipelines and layouts once for `device`.
-    #[must_use]
-    pub fn new(device: &wgpu::Device) -> Self {
-        let convert_uniforms = uniform_buffer(device, "koma convert uniforms", CONVERT_SIZE);
+/// The compiled passes of a [`Renderer`]: shaders, pipelines, bind group layouts and the sampler, with no state of
+/// their own. A clone shares the compiled objects, so renderers on one device can reuse them.
+#[derive(Clone)]
+pub(crate) struct Pipelines {
+    convert_pipeline: wgpu::ComputePipeline,
+    convert_layout: wgpu::BindGroupLayout,
+    convert_semi_pipeline: wgpu::ComputePipeline,
+    convert_semi_layout: wgpu::BindGroupLayout,
+    convert_target_layout: wgpu::BindGroupLayout,
+    scale_pipeline: wgpu::RenderPipeline,
+    scale_layout: wgpu::BindGroupLayout,
+    output_pipeline: wgpu::RenderPipeline,
+    output_layout: wgpu::BindGroupLayout,
+    ambient_sum_pipeline: wgpu::ComputePipeline,
+    ambient_sum_layout: wgpu::BindGroupLayout,
+    glass: GlassPipelines,
+    subtitles: SubtitlePipeline,
+}
+
+impl Pipelines {
+    /// Compiles every pass for `device`.
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let compute = wgpu::ShaderStages::COMPUTE;
         let unfilterable = wgpu::TextureSampleType::Float { filterable: false };
         let convert_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -227,8 +244,6 @@ impl Renderer {
             include_str!("shaders/convert.wgsl"),
         );
         let (ambient_sum_layout, ambient_sum_pipeline) = ambient_sum_pipeline(device);
-        let ambient = ambient_copy(device);
-        let ambient_view = ambient.create_view(&wgpu::TextureViewDescriptor::default());
         let convert_semi_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("koma convert semi layout"),
@@ -262,7 +277,6 @@ impl Renderer {
             wgpu::TextureFormat::Rgba16Float,
         );
 
-        let output_uniforms = uniform_buffer(device, "koma output uniforms", OUTPUT_SIZE);
         let output_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("koma output layout"),
             entries: &[
@@ -284,16 +298,60 @@ impl Renderer {
             convert_semi_pipeline,
             convert_semi_layout,
             convert_target_layout,
-            convert_uniforms,
             scale_pipeline,
             scale_layout,
             output_pipeline,
             output_layout,
-            output_uniforms,
             ambient_sum_pipeline,
             ambient_sum_layout,
-            glass: GlassPasses::new(device),
-            subtitles: SubtitleLayer::new(device),
+            glass: GlassPipelines::new(device),
+            subtitles: SubtitlePipeline::new(device),
+        }
+    }
+}
+
+impl Renderer {
+    /// Builds the rendering pipelines and layouts once for `device`.
+    #[must_use]
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self::with_pipelines(device, Pipelines::new(device))
+    }
+
+    /// A renderer with its own buffers, textures and state that draws with `pipelines`, compiled for `device`.
+    pub(crate) fn with_pipelines(device: &wgpu::Device, pipelines: Pipelines) -> Self {
+        let Pipelines {
+            convert_pipeline,
+            convert_layout,
+            convert_semi_pipeline,
+            convert_semi_layout,
+            convert_target_layout,
+            scale_pipeline,
+            scale_layout,
+            output_pipeline,
+            output_layout,
+            ambient_sum_pipeline,
+            ambient_sum_layout,
+            glass,
+            subtitles,
+        } = pipelines;
+        let ambient = ambient_copy(device);
+        let ambient_view = ambient.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            convert_pipeline,
+            convert_layout,
+            convert_semi_pipeline,
+            convert_semi_layout,
+            convert_target_layout,
+            convert_uniforms: uniform_buffer(device, "koma convert uniforms", CONVERT_SIZE),
+            scale_pipeline,
+            scale_layout,
+            output_pipeline,
+            output_layout,
+            output_uniforms: uniform_buffer(device, "koma output uniforms", OUTPUT_SIZE),
+            ambient_sum_pipeline,
+            ambient_sum_layout,
+            glass: GlassPasses::new(device, glass),
+            subtitles: SubtitleLayer::new(device, subtitles),
             #[cfg(test)]
             ambient,
             ambient_view,
@@ -1496,7 +1554,7 @@ mod tests {
         OwnedFrame, OwnedSemiPlanarFrame, assert_image_near, assert_pixel_near, device,
         format_params, linear_bt709_colour, make_rgba8_target, read_rgba8, reference,
         reference_at_peak, reference_convert_pixel, reference_linear, render_linear_on, render_on,
-        render_semi_planar_on, rgb_to_yuv_codes,
+        render_semi_planar_on, renderer, rgb_to_yuv_codes,
     };
 
     const LINEAR_TOL: f64 = 1.0 / 1023.0;
@@ -1560,8 +1618,7 @@ mod tests {
 
     #[test]
     fn convert_colour_bars_match_reference_across_every_matrix_range_depth_and_subsampling() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
 
         for matrix in [Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020] {
             for full_range in [false, true] {
@@ -1796,7 +1853,7 @@ mod tests {
     }
 
     fn assert_clear_and_errors(device: &wgpu::Device, queue: &wgpu::Queue) {
-        let mut fresh = Renderer::new(device);
+        let mut fresh = renderer();
         let target = make_rgba8_target(device, 8, 8);
         let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
 
@@ -1886,7 +1943,7 @@ mod tests {
     #[test]
     fn convert_chroma_siting_odd_size_resize_and_errors() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         assert_chroma_siting(&mut renderer);
         assert_odd_and_single_row(&mut renderer);
         assert_mid_stream_resize(&mut renderer);
@@ -2063,8 +2120,7 @@ mod tests {
 
     #[test]
     fn convert_transfers_tonemap_and_gamut_match_reference() {
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         assert_transfer_ramps(&mut renderer);
         assert_gamut_soft_clip_and_dci_p3(&mut renderer);
     }
@@ -2245,7 +2301,7 @@ mod tests {
     }
 
     fn assert_target_pool_reuse(device: &wgpu::Device, queue: &wgpu::Queue) {
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let colour = linear_bt709_colour(Matrix::Bt709, true);
         let white = rgb_to_yuv_codes([0.8, 0.8, 0.8], Matrix::Bt709, true, 8);
         let mut f8 = OwnedFrame::new(PixelFormat::Yuv420p, 16, 16, colour, 0);
@@ -2336,7 +2392,7 @@ mod tests {
     }
 
     fn assert_draw_timed_wiring(device: &wgpu::Device, queue: &wgpu::Queue) {
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let target = make_rgba8_target(device, 96, 72);
         // Occlusion queries need no optional GPU features, so this wiring check runs on every
         // adapter including macOS CI's paravirtual Metal device (which lacks TIMESTAMP_QUERY).
@@ -2407,7 +2463,7 @@ mod tests {
             device.features().contains(wgpu::Features::TIMESTAMP_QUERY),
             "test device must support TIMESTAMP_QUERY"
         );
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let target = make_rgba8_target(device, 96, 72);
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("test pass timestamps"),
@@ -2504,7 +2560,7 @@ mod tests {
     #[test]
     fn scale_letterbox_dither_and_target_reuse() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         assert_zone_plate_scaling(&mut renderer);
         assert_letterbox_and_anamorphic(&mut renderer);
         assert_no_banding_on_ten_bit_ramp(&mut renderer);
@@ -2753,7 +2809,7 @@ mod tests {
     #[test]
     fn semi_planar_nv12_and_p010_and_coded_padding_match_cpu_reference() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         assert_semi_planar_bars(&mut renderer, device, queue, output);
         assert_semi_planar_hdr(&mut renderer, output);
@@ -2894,7 +2950,7 @@ mod tests {
     #[test]
     fn paused_frame_redraws_with_new_uniforms() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let frame = make_pq_ramp();
         let source = frame.as_source();
         let size = (64, 8);
@@ -2930,7 +2986,7 @@ mod tests {
     #[test]
     fn staged_frame_curve_is_corrected_at_draw() {
         let (device, queue) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let frame = make_pq_ramp();
         let source = frame.as_source();
         let size = (64, 8);
