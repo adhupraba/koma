@@ -81,8 +81,9 @@ impl SubtitleDecoder {
         subtitle::frame_size(width, height)
     }
 
-    /// Decodes one packet of the decoder's stream (`avcodec_decode_subtitle2`). `None` means the packet completes no
-    /// subtitle: part of a PGS display set, or an empty `mov_text` sample.
+    /// Decodes one packet of the decoder's stream (`avcodec_decode_subtitle2`). `None` means the packet gives no
+    /// subtitle: it is part of a PGS display set or an empty `mov_text` sample. It can also be most damaged PGS
+    /// segments, or a split, damaged or fully transparent `VobSub` packet.
     ///
     /// # Errors
     /// [`FfmpegError::InvalidData`] or another error for data the decoder cannot use; the next packet can be decoded.
@@ -108,7 +109,8 @@ impl SubtitleDecoder {
     ///
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] or another error when FFmpeg cannot open a bitmap stream's decoder again; the
-    /// decoder then stays as it was.
+    /// decoder then stays as it was. It still holds what it built up before the seek, so do not feed it packets from
+    /// after the seek: flush again or open a new decoder.
     pub fn flush(&mut self) -> Result<(), FfmpegError> {
         if let Some((parameters, time_base)) = &self.reopen {
             open_context(parameters, *time_base).map(|decoder| self.decoder = decoder)

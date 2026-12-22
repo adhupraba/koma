@@ -117,18 +117,18 @@ impl Packet {
 unsafe impl Sync for Packet {}
 ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `attachment_streams_are_mapped` (`probe.rs`): media type `AVMEDIA_TYPE_ATTACHMENT` maps to `StreamKind::Attachment`; the existing "other" test uses `AVMEDIA_TYPE_DATA`.
   - `the_attached_font_is_listed` (`ffi/demux.rs`, `subs-ass-font.mkv`): exactly one attachment, name `InstrumentSans-Medium.ttf`, mime `application/x-truetype-font`, data equal to `assets/fonts/InstrumentSans-Medium.ttf`.
   - `a_file_without_attachments_lists_none` (`h264-aac.mp4`); `an_image_attachment_is_not_listed` (`hevc10-features.mkv`, whose PNG is a video stream).
   - `codec_private_of_an_ass_stream_is_its_header`: starts with `[Script Info]` and contains `[Events]`; `codec_private_of_a_missing_stream_is_empty` (index 99).
   - `a_packet_from_bytes_holds_a_copy`: data equal, `pts()`, `dts()` and `duration()` are `None`; an empty slice gives an empty packet.
   - `packets_are_shared_between_threads`: a compile-time `Sync` assertion.
-- [ ] **Step 2:** `cargo test -p koma-ffmpeg -- attach codec_private from_bytes` fails to compile.
-- [ ] **Step 3:** Implement. `name` and `mime` use the existing bounded tag reader with `TITLE_MAX`; absent tags are empty strings. `from_data` uses `av_new_packet`; a length above `c_int::MAX` is `FfmpegError` from `AVERROR(EINVAL)`, decided in a pure function with its own test. Add `_` arms or `matches!` where the new `non_exhaustive` breaks other crates.
+- [x] **Step 2:** `cargo test -p koma-ffmpeg -- attach codec_private from_bytes` fails to compile.
+- [x] **Step 3:** Implement. `name` and `mime` use the existing bounded tag reader with `TITLE_MAX`; absent tags are empty strings. `from_data` uses `av_new_packet`; a length above `c_int::MAX` is `FfmpegError` from `AVERROR(EINVAL)`, decided in a pure function with its own test. Add `_` arms or `matches!` where the new `non_exhaustive` breaks other crates.
   Because `Packet` becomes `Sync`: remove the `NotSync` check from `packet_is_send` (`ffi/packet.rs`), rewrite the `Send` SAFETY comment and the type's "cannot be shared between threads" doc, and update the `Packet` entry of the public API and the `Packet` is `Send` bullet of the invariants in `crates/koma-ffmpeg/README.md`. The new `impl` gets its own `// SAFETY:` comment.
-- [ ] **Step 4:** `cargo test -p koma-ffmpeg` passes.
-- [ ] **Step 5:** Commit `feat(ffmpeg): expose attachments and codec headers`.
+- [x] **Step 4:** `cargo test -p koma-ffmpeg` passes.
+- [x] **Step 5:** Commit `feat(ffmpeg): expose attachments and codec headers`.
 
 ### Task 2: `SubtitleDecoder` and the subtitle test clips
 
@@ -174,20 +174,20 @@ pub struct BitmapRect<'a> {
 - `subs-bitmap.mkv`: `ffmpeg -copyts -fix_sub_duration -i subs-pgs.sup -copyts -f lavfi -i testsrc2=size=320x240:rate=25:duration=2 -map 1:v -map 0:s -map 0:s -map 0:s` with the video options of `subs-ass-font.mkv`, `-c:s:0 copy -c:s:1 dvdsub -c:s:2 dvbsub -s:s 320x240`, languages `eng`, `fre`, `ger`. Expected streams: `hdmv_pgs_subtitle`, `dvd_subtitle`, `dvb_subtitle` with cues at 0.2 to 0.8 s and 1.0 to 1.8 s.
 - `subs-movtext.mp4`: the same video and `subs-srt.srt` with `-c:s mov_text -metadata:s:s:0 language=fre`.
 
-- [ ] **Step 1: Write the failing tests** (`ffi/subtitle.rs`, all through the clips unless stated).
+- [x] **Step 1: Write the failing tests** (`ffi/subtitle.rs`, all through the clips unless stated).
   - `srt_gives_ass_lines_and_a_header` (`hevc10-features.mkv`): one `Ass` rect ending in `,,Sign one`; header contains `PlayResX: 384` and `PlayResY: 288`.
   - `mov_text_gives_ass_lines_and_empty_samples_give_nothing`.
   - `pgs_gives_a_bitmap_and_then_a_clear`: first set one rect (40,180,64,16), every index 1, `palette[1] >> 24 == 255`, `end_offset() == None`, `frame_size() == Some((320, 240))`; second set has no rects.
-  - `vobsub_and_dvb_give_bitmaps`: one non-empty rect each at the first cue; VobSub `end_offset() == Some(600 ms)`.
+  - `vobsub_and_dvb_give_bitmaps`: one non-empty rect each at the first cue; VobSub `end_offset() == Some(591 ms)`.
   - `a_damaged_display_set_is_an_error_and_the_decoder_goes_on`: `Packet::from_data` with a truncated PGS object segment (V-102, hand-built) gives `Err` or `Ok(None)`, and the clip's next real packet still decodes.
   - `a_display_set_in_several_packets_keeps_the_presentation_time` (hand-built, one segment per packet as in MPEG-TS): `subs-pgs.sup` through its own demuxer and decoder; of the first five packets only the end segment at 210 ms gives a subtitle, and its `pts() == Some(200 ms)`.
   - `opening_a_video_stream_as_subtitles_fails`; `flush_keeps_the_decoder_usable`; `dropping_frees_every_object` (`live::count`).
   - `subtitle.rs`: table tests `end_offsets_map` (0, 600, u32::MAX) and `rect_kinds_map` (0 to 4), `bitmap_geometry_is_checked`.
-- [ ] **Step 2:** The tests fail to compile.
-- [ ] **Step 3:** Run `generate.sh`, check the streams with `ffprobe`, add the clips to `test_media.rs` with their exact sizes (`every_clip_is_included`), add `dvdsub`, `dvbsub`, `mov_text` to the encoder list.
-- [ ] **Step 4:** Implement the wrapper; `decode` zeroes an `AVSubtitle`, calls `avcodec_decode_subtitle2` and returns `None` when `got_sub` is 0.
-- [ ] **Step 5:** `cargo test -p koma-ffmpeg` passes; close V-102 (date, evidence, including the multi-packet set) in the register and progress.
-- [ ] **Step 6:** Commit `feat(ffmpeg): decode subtitles`.
+- [x] **Step 2:** The tests fail to compile.
+- [x] **Step 3:** Run `generate.sh`, check the streams with `ffprobe`, add the clips to `test_media.rs` with their exact sizes (`every_clip_is_included`), add `dvdsub`, `dvbsub`, `mov_text` to the encoder list.
+- [x] **Step 4:** Implement the wrapper; `decode` zeroes an `AVSubtitle`, calls `avcodec_decode_subtitle2` and returns `None` when `got_sub` is 0.
+- [x] **Step 5:** `cargo test -p koma-ffmpeg` passes; close V-102 (date, evidence, including the multi-packet set) in the register and progress.
+- [x] **Step 6:** Commit `feat(ffmpeg): decode subtitles`.
 
 ### Task 3: `koma-core` track sources, subtitle selection event and commands
 
@@ -216,10 +216,10 @@ Subtitles                            // the subtitle to show has changed: draw o
 
 Until task 11 the player accepts the two commands without effect, reports `subtitle: None` and never sends `Subtitles`; no shipped code sends the commands before 6d.
 
-- [ ] **Step 1: Write the failing tests:** `a_track_tells_its_stream_per_segment`, `a_sidecar_track_has_no_stream`, `a_sidecar_needs_one_segment` (two segments give `Err(SidecarSegments { id })`, one gives `Ok`); extend the message table with the new error; keep `StreamCountMismatch` for `Embedded`.
-- [ ] **Step 2:** `cargo test -p koma-core` fails to compile.
-- [ ] **Step 3:** Implement. In the player: `resolve` builds `Embedded` and copies `disposition.hearing_impaired`; the demux worker uses `Track::stream`; `Film::tracks` sends `subtitle: None`; the new commands fall through the existing `_` arm.
-- [ ] **Step 4:** `cargo test -p koma-core -p koma-player` passes.
+- [x] **Step 1: Write the failing tests:** `a_track_tells_its_stream_per_segment`, `a_sidecar_track_has_no_stream`, `a_sidecar_needs_one_segment` (two segments give `Err(SidecarSegments { id })`, one gives `Ok`); extend the message table with the new error; keep `StreamCountMismatch` for `Embedded`.
+- [x] **Step 2:** `cargo test -p koma-core` fails to compile.
+- [x] **Step 3:** Implement. In the player: `resolve` builds `Embedded` and copies `disposition.hearing_impaired`; the demux worker uses `Track::stream`; `Film::tracks` sends `subtitle: None`; the new commands fall through the existing `_` arm.
+- [x] **Step 4:** `cargo test -p koma-core -p koma-player` passes.
 - [ ] **Step 5:** Commit `feat(core): add subtitle track sources and commands`. Open PR 6c-1.
 
 ### Task 4: `koma-subs` header for decoded text, track reset and bitmap composition

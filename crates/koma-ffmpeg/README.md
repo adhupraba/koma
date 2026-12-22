@@ -100,10 +100,12 @@ seeking) and decoding.
   for a text or bitmap subtitle stream; errors as `VideoDecoder::open`, with `AVERROR(EINVAL)` for a stream that is not
   a subtitle stream. `subtitle_header()` is the ASS script header of a text stream's lines (empty for bitmaps),
   `frame_size()` the picture a bitmap stream places its rectangles in (`None` until the stream gives it),
-  `decode(&Packet) -> Result<Option<Subtitle>, _>` takes one packet (`None`: part of a PGS display set, or an empty
-  `mov_text` sample; after an error the next packet decodes) and `flush() -> Result<(), _>` follows each seek. A
-  bitmap stream's decoder is opened again there, because FFmpeg 9.1's PGS and DVB decoders define no flush and would
-  keep their objects (`pgssubdec.c`, `dvbsubdec.c`, checked 2026-12-22); on an error the old decoder stays.
+  `decode(&Packet) -> Result<Option<Subtitle>, _>` takes one packet (`None`: part of a PGS display set or an empty
+  `mov_text` sample, and also most damaged PGS segments or a split, damaged or fully transparent VobSub packet; after
+  an error the next packet decodes) and `flush() -> Result<(), _>` follows each seek. A bitmap stream's decoder is
+  opened again there, because FFmpeg 9.1's PGS and DVB decoders define no flush and would keep their objects
+  (`pgssubdec.c`, `dvbsubdec.c`, checked 2026-12-22); on an error the old decoder stays. It still holds the pre-seek
+  state, so do not feed it packets from after the seek: flush again or open a new decoder.
 - `Subtitle` owns one `AVSubtitle` (freed on drop): `pts()` (file time, `None` when the packets had none),
   `start_offset()`, `end_offset()` (`None` when it stays until the next one) and `rects()`, an iterator of
   `SubtitleRect::Ass(&[u8])` (an event line) and `SubtitleRect::Bitmap(BitmapRect { x, y, width, height, stride,

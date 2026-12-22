@@ -34,8 +34,9 @@ pub struct Packet {
 // and nobody writes shared bytes, so the packet can be read and released on another thread while the demuxer reads on.
 unsafe impl Send for Packet {}
 
-// SAFETY: every `&self` method only reads the packet (`avcodec_send_packet`, given `as_ptr`, only reads it too and
-// takes its own atomically counted reference), and every change needs `&mut self`.
+// SAFETY: every `&self` method only reads the packet, and every change needs `&mut self`. The calls given `as_ptr`
+// (`avcodec_send_packet` and `avcodec_decode_subtitle2`, which take a `const AVPacket *`) only read it too;
+// `avcodec_send_packet` takes its own atomically counted reference.
 unsafe impl Sync for Packet {}
 
 impl Packet {
@@ -157,7 +158,7 @@ impl Packet {
         }
     }
 
-    /// The packet, for `avcodec_send_packet`.
+    /// The packet, for `avcodec_send_packet` and `avcodec_decode_subtitle2`.
     pub(crate) fn as_ptr(&self) -> *const sys::AVPacket {
         self.packet.as_ptr()
     }
