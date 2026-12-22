@@ -3,6 +3,11 @@
 mod layout;
 mod queue;
 mod store;
+#[cfg(test)]
+mod tests;
+mod text;
+#[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
+mod worker;
 
 use std::sync::Arc;
 
@@ -34,7 +39,6 @@ pub(crate) fn cost(packet: &Packet) -> usize {
 pub(crate) const BATCH: usize = 64;
 
 /// How the packets of a track of one part are turned into pictures.
-#[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
 pub(crate) enum SubtitleSource {
     /// `libass` takes the packets as they are, after this codec header.
     Ass(Arc<[u8]>),
@@ -133,120 +137,5 @@ impl VideoGeometry {
                     .map(|rate| f64::from(rate.num) / f64::from(rate.den)),
             }
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use koma_core::{ColourDescription, ColourMatrix, ColourRange, PixelFormat};
-    use koma_ffmpeg::Rational;
-
-    use super::*;
-    use crate::test_media::{
-        HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV, SUBS_MOVTEXT_MP4, demuxer,
-    };
-
-    /// The kind of the source for a stream, and the header or error it has.
-    fn source(clip: &[u8], stream: usize) -> (&'static str, Vec<u8>) {
-        match SubtitleSource::open(&demuxer(clip), stream) {
-            SubtitleSource::Ass(header) => ("ass", header.to_vec()),
-            SubtitleSource::Text(decoder) => ("text", decoder.subtitle_header().to_vec()),
-            SubtitleSource::Bitmap(decoder) => ("bitmap", decoder.subtitle_header().to_vec()),
-            SubtitleSource::Unsupported(error) => ("unsupported", error.to_string().into_bytes()),
-        }
-    }
-
-    #[test]
-    fn each_codec_gets_its_kind_of_source() {
-        let header = demuxer(SUBS_ASS_FONT_MKV).codec_private(1).to_vec();
-        assert!(header.starts_with(b"[Script Info]"));
-        assert_eq!(source(SUBS_ASS_FONT_MKV, 1), ("ass", header));
-        for (clip, stream) in [(HEVC10_FEATURES_MKV, 3), (SUBS_MOVTEXT_MP4, 1)] {
-            let (kind, header) = source(clip, stream);
-            assert_eq!((kind, header.is_empty()), ("text", false));
-        }
-        for stream in 1..4 {
-            assert_eq!(source(SUBS_BITMAP_MKV, stream), ("bitmap", Vec::new()));
-        }
-        // Not a subtitle stream, and no stream at all.
-        for stream in [0, 99] {
-            let failed = PlaybackError::Failed.to_string().into_bytes();
-            assert_eq!(source(SUBS_BITMAP_MKV, stream), ("unsupported", failed));
-        }
-    }
-
-    fn attachment<'a>(name: &str, mime: &str, data: &'a [u8]) -> Attachment<'a> {
-        Attachment {
-            name: name.to_owned(),
-            mime: mime.to_owned(),
-            data,
-        }
-    }
-
-    #[test]
-    fn fonts_are_copied_in_order_within_the_limit() {
-        let files = [
-            attachment("a.ttf", "font/ttf", b"1234"),
-            attachment("cover.png", "image/png", b"123456789"),
-            attachment("b.otf", "", b"123"),
-            attachment("c.ttf", "", b"12"),
-            attachment("d.ttf", "", b""),
-        ];
-        let names = |limit| {
-            let fonts = fonts(files.iter().cloned(), limit);
-            fonts.into_iter().map(|font| font.name).collect::<Vec<_>>()
-        };
-        assert_eq!(names(9), ["a.ttf", "b.otf", "c.ttf", "d.ttf"]);
-        // Nothing follows the first that does not fit.
-        assert_eq!(names(8), ["a.ttf", "b.otf"]);
-        assert_eq!(names(4), ["a.ttf"]);
-        assert!(names(3).is_empty());
-        let font = fonts(files.iter().cloned(), 4).remove(0);
-        assert_eq!(&*font.data, b"1234");
-    }
-
-    fn video(width: Option<u32>, height: Option<u32>) -> VideoInfo {
-        VideoInfo {
-            width,
-            height,
-            sample_aspect_ratio: None,
-            frame_rate: None,
-            pixel_format: PixelFormat::Yuv420p,
-            raw_pixel_format: 0,
-            colour: ColourDescription::default(),
-        }
-    }
-
-    #[test]
-    fn the_geometry_has_the_colour_the_picture_is_shown_with() {
-        let mut info = video(Some(320), Some(240));
-        let plain = VideoGeometry {
-            width: 320,
-            height: 240,
-            sample_aspect: (4, 3),
-            colour: VideoColour {
-                matrix: VideoMatrix::Bt601,
-                full_range: false,
-            },
-            frame_rate: None,
-        };
-        assert_eq!(VideoGeometry::new(&info, (4, 3)), Some(plain));
-        info.colour.matrix = ColourMatrix::Bt709;
-        info.colour.range = ColourRange::Full;
-        info.frame_rate = Some(Rational {
-            num: 30_000,
-            den: 1_001,
-        });
-        let geometry = VideoGeometry::new(&info, (0, 1)).unwrap();
-        assert_eq!(geometry.colour.matrix, VideoMatrix::Bt709);
-        assert!(geometry.colour.full_range);
-        assert_eq!(geometry.frame_rate, Some(30_000.0 / 1_001.0));
-        info.colour.matrix = ColourMatrix::Bt2020Ncl;
-        let geometry = VideoGeometry::new(&info, (0, 1)).unwrap();
-        assert_eq!(geometry.colour.matrix, VideoMatrix::Bt2020);
-        // Without a size there is none.
-        for (width, height) in [(None, Some(240)), (Some(320), None)] {
-            assert_eq!(VideoGeometry::new(&video(width, height), (1, 1)), None);
-        }
     }
 }

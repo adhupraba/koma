@@ -7,7 +7,6 @@ use super::VideoGeometry;
 
 /// The renderer's configuration for `video` shown in `output`, and the rectangle of the picture in it. Without an output the canvas is
 /// the display size and the picture fills it. `None` when the video or the output is empty.
-#[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
 pub(crate) fn layout(
     video: &VideoGeometry,
     output: Option<(u32, u32)>,

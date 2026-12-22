@@ -56,11 +56,19 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   tracks (each counts its data, side data and 512 bytes; over it the packet farthest from the playhead goes, from unselected tracks first), and **[Call]**
   64 MiB of copied font attachments, taken in file order up to the first that does not fit. A packet read again after a seek is stored once: the same track,
   segment, time in its file, duration and bytes. Where a jump of the times now gives it another start, the new one replaces the old. Each `Go` sets the
-  playhead before its packets arrive, so that a far seek does not lose them to a full store.
+  playhead before its packets arrive, so that a far seek does not lose them to a full store; after it the subtitle
+  thread moves it, but never by a picture from before that `Go`.
 - `subtitles::queue::CanvasQueue` carries at most two subtitle changes, each with its epoch and first picture time, to the thread that shows the
   pictures, and canvases back to be drawn in again. That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
   `set_follower` wakes the drawing thread when one comes or is taken. `subtitles::layout` gives the canvas size (the output, else the display size
   within `MAX_CANVAS_SIDE`) and the rectangle of the picture in it.
+- `subtitles::worker::SubtitleWorker` draws the selected ASS or text track ahead of the pictures that wait, at the cue
+  time (picture time minus the delay), and publishes a canvas only when it differs or has to be seen. It draws all of
+  them again after a new epoch, track, delay, style, output size or video size, and after a line arrives that starts at
+  or before the last picture drawn. ASS packets of the first part go to `libass` as they are, and those of later parts get
+  a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. A canvas or renderer that cannot be made is told once, and a new output size tries
+  again; a track that cannot be decoded is told once, and bitmap tracks are not drawn yet. A decoded line without a
+  duration shows for 5 s. The engine does not start the thread yet.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.

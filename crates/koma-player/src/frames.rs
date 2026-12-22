@@ -85,7 +85,6 @@ struct InFlightFrame {
 }
 
 /// The times of the pictures that a follower of the queue works ahead of.
-#[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
 pub(crate) struct Upcoming {
     /// The epoch of the queue.
     pub(crate) epoch: u32,
@@ -210,7 +209,6 @@ impl FrameQueue {
     }
 
     /// The times of the picture on the screen and of those that wait.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn upcoming(&self) -> Upcoming {
         let state = lock(&self.state);
         let mut waiting = [MediaTime::ZERO; ROOM];
