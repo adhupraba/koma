@@ -256,8 +256,14 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
 
 ## How to test
 - `cargo test -p koma-render`: runs all pure unit tests (`ambient`, `colour`, `transfer`, `tonemap`, `peak`, `readback`, `layout`, `frame`, `uniforms`,
-  `device_select`) and the GPU reference tests (`renderer`, `staging`, `interop`) on the first primary-backend adapter
-  and `stats` (`Backends::PRIMARY`; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
+  `device_select`) and the GPU reference tests (`renderer`, `staging`, `stats`, `interop`) on the one
+  device `open_device()` opens (a hardware adapter first, else lavapipe or WARP; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
+- GPU tests share one device, `testing::shared_gpu()`, and must not open a second one. Opening another Vulkan instance
+  while other threads use the first races in the Vulkan loader and can end the test process with `SIGSEGV`: one thread was
+  in `vkEnumeratePhysicalDevices` unloading a driver (`dlclose`) while another crashed inside `libvulkan` in
+  `create_pipeline_layout` (2026-12-23; source: `gdb` backtraces with loader 1.4.341.0 and Mesa 26.2.4 in a CI-like
+  setup without `/dev/dri`; 9 of 51 runs crashed with two instances, none of 150 with one). Follow-up: three
+  `koma-player` tests (two in `video/tests.rs`, one in `player/tests.rs`) each still call `open_device()`.
 - GPU tests compare read-back output against the `f64` CPU reference in `testing.rs`: 75 % EBU colour bars across every matrix,
   range, bit depth and subsampling; semi-planar `NV12` and `P010` bars, HDR10 PQ / HLG ramps, siting impulses,
   `192 × 120`-in-`192 × 128` toxic magenta padding, and offset crops; chroma siting impulses; odd 199 × 135 and 1 × 1

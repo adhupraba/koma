@@ -52,6 +52,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Phase 1 step 6d, pull request 6d-1a (2026-12-23):
+- The `koma-render` tests now open one Vulkan instance, because a second one crashed the Vulkan loader in CI ([crate README](../crates/koma-render/README.md#how-to-test)); three `koma-player` tests still call `open_device()` each and should share one device.
+
 Step 6c, pull request 6c-8 (2026-12-22):
 - After a seek into unread parts of a file, a cue that began before the seek's keyframe is missing until the next cue.
 - Subtitle times after an MPEG-TS time jump use the correction of the sound and picture read so far.

@@ -41,43 +41,31 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// Shared test GPU device and queue on the first adapter of the primary backends (`Vulkan`, `Metal`, `Dx12`).
+/// Device and queue of [`shared_gpu`].
 ///
-/// Panics with the list of adapters when none exists (ADR-0045: GPU tests never skip).
+/// Panics as [`shared_gpu`] does when no usable adapter exists (ADR-0045: GPU tests never skip).
 pub(crate) fn device() -> &'static (wgpu::Device, wgpu::Queue) {
     static DEVICE: OnceLock<(wgpu::Device, wgpu::Queue)> = OnceLock::new();
-    DEVICE.get_or_init(|| {
+    DEVICE.get_or_init(|| (shared_gpu().device.clone(), shared_gpu().queue.clone()))
+}
+
+/// The one GPU device of the test process, on the adapter [`crate::open_device`] picks.
+///
+/// Tests must not open another one: a second Vulkan instance can crash the loader (see the crate README).
+///
+/// Panics with the [`crate::RenderError`] of `open_device` when no usable adapter exists or its device does not open.
+pub(crate) fn shared_gpu() -> &'static crate::interop::SharedGpu {
+    static GPU: OnceLock<crate::interop::SharedGpu> = OnceLock::new();
+    GPU.get_or_init(|| {
         let started = Instant::now();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let adapters = block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
-        assert!(
-            !adapters.is_empty(),
-            "no primary-backend GPU adapter found (Backends::PRIMARY)"
-        );
-        let adapter = &adapters[0];
-        let info = adapter.get_info();
-        let want = wgpu::Features::TIMESTAMP_QUERY
-            | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
-            | wgpu::Features::TEXTURE_FORMAT_NV12
-            | wgpu::Features::TEXTURE_FORMAT_P010;
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("koma-render test device"),
-            required_features: adapter.features() & want,
-            ..wgpu::DeviceDescriptor::default()
-        }))
-        .expect("failed to create wgpu test device");
+        let gpu = crate::interop::open_device().expect("no usable GPU adapter");
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         let _ = writeln!(
             std::io::stderr(),
-            "koma-render test device: {} ({:?}, {:?}) in {elapsed_ms:.1} ms",
-            info.name,
-            info.backend,
-            info.device_type
+            "koma-render test device: {} in {elapsed_ms:.1} ms",
+            gpu.adapter_label
         );
-        (device, queue)
+        gpu
     })
 }
 

@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn open_device_succeeds_and_renders_semi_planar_frame() {
-        let gpu = open_device().expect("open_device must succeed on host or software adapter");
+        let gpu = crate::testing::shared_gpu();
         assert!(!gpu.adapter_label.is_empty());
 
         let mut renderer = Renderer::new(&gpu.device);
