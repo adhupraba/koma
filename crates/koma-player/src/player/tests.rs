@@ -15,7 +15,7 @@ use super::*;
 use crate::resolve::{Sidecar, playable};
 use crate::test_media::{
     AV1_FLAC_MKV, FakeDevice, H264_AAC_MP4, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV,
-    SUBS_BITMAP_MKV, SUBS_SRT, info, path,
+    SUBS_BITMAP_MKV, SUBS_SRT, info, path, shared_gpu,
 };
 use crate::worker::{Job, Start, Step, lock};
 
@@ -1223,7 +1223,7 @@ fn a_crash_of_the_engine_is_an_error() {
 
 #[test]
 fn player_with_video_stages_frames_and_defers_release() {
-    let gpu = koma_render::open_device().expect("test GPU adapter");
+    let gpu = shared_gpu();
     let device = FakeDevice::new(48_000, 2);
     let (tell, events) = mpsc::channel();
     let config = VideoConfig {

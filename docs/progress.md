@@ -54,7 +54,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Phase 1 step 6d, pull request 6d-1a (2026-12-23):
-- The `koma-render` tests now open one Vulkan instance, because a second one crashed the Vulkan loader in CI ([crate README](../crates/koma-render/README.md#how-to-test)); three `koma-player` tests still call `open_device()` each and should share one device.
+- The `koma-render` tests now open one Vulkan instance, because a second one crashed the Vulkan loader in CI ([crate README](../crates/koma-render/README.md#how-to-test)); the three `koma-player` tests that need a GPU share one device since 6d-1b (closed, [ADR-0057](adr/0057-one-test-device-from-open-device.md)).
 
 Step 6c, pull request 6c-8 (2026-12-22):
 - After a seek into unread parts of a file, a cue that began before the seek's keyframe is missing until the next cue.

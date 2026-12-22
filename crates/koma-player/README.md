@@ -172,3 +172,7 @@ shared GPU hardware decoder (Vulkan Video or VA-API on Linux). Results:
 ([sample media](../../docs/testing/sample-media.md)). The tests of `player` run all workers on one thread with a time of their own, so they say the same on a
 slow machine; only hanging, closing and waking each other is tried with real threads. A property test sends the core random events: 64 sequences by
 default, because mutation testing repeats them, so run it with `PROPTEST_CASES=300000` and `--release` (12 s) after a change to `core`.
+
+The tests that need a GPU take it from `test_media::shared_gpu()`, which opens one device for the whole test binary and lends it to one test at a time.
+They must not call `open_device()` themselves: a second Vulkan instance can crash the loader
+([ADR-0057](../../docs/adr/0057-one-test-device-from-open-device.md)).

@@ -19,4 +19,6 @@ other rules of ADR-0045 stand: GPU tests run on a real adapter, fail when none e
 ## Consequences
 - Tests choose the adapter as the application does: hardware before CPU, `WGPU_ADAPTER_NAME` honoured, DX12 on Windows.
 - A Windows machine with a Vulkan driver no longer runs the tests on Vulkan. CI runners there only had DX12.
-- Three `koma-player` tests still each call `open_device`; the same crash is possible in that binary.
+- The three `koma-player` tests that need a GPU share one device as well (`test_media::shared_gpu`), so that binary has
+  one Vulkan instance too. (Updated 2026-12-23, the day of acceptance and before any release: this line first said that
+  each of them still called `open_device`. The decision is unchanged.)
