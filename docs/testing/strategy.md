@@ -57,6 +57,9 @@ starts each test binary through a copy of itself (`cargo xtask test-runner`) tha
 alone, never for cargo, rustc or build scripts. It kills a binary once it has printed the summary of a failed run, and
 says how a binary exited that failed without one. A run fails when the log of a caught mutant holds neither line, so
 that a test binary that cannot run does not count as a failed test.
+To catch a mutant early, the runner runs the tests of the mutated file's module first and, if they pass, all the
+others ([ADR-0056](../adr/0056-mutated-module-tests-first.md)). Every `tests` module must pass on its own, and all
+other tests must pass without it: a test that relies on another module's state makes mutants count as caught.
 A run also fails when a mutant did not build and its log shows a linker failure, or no line of it starts with
 `error: could not compile` (ADR-0043): that means broken
 cargo-mutants settings, which would otherwise pass without testing anything.
