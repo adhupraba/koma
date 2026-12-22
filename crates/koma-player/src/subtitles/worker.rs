@@ -8,14 +8,15 @@ use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use koma_core::{MediaTime, Playable, PlaybackError, TextStyle, TrackId};
+use koma_core::{Interrupt, MediaTime, Playable, PlaybackError, TextStyle, TrackId, VPath};
 use koma_subs::{Change, FfiError, RendererConfig, Session, SubtitleCanvas, VideoColour};
 
 use super::queue::{CanvasChange, CanvasQueue};
 use super::store::SubtitleStore;
-use super::text::{Arrived, Fed, Feeding, Sources};
+use super::text::{self, Arrived, Fed, Feeding, Sources};
 use super::{SubtitleSource, VideoGeometry, layout};
 use crate::decode::playback_error;
+use crate::demux::Opener;
 use crate::frames::{FrameQueue, Upcoming};
 use crate::worker::{Step, Worker};
 
@@ -59,6 +60,10 @@ pub(crate) enum SubtitleNote {
 pub(crate) struct SubtitleWorker {
     frames: Arc<FrameQueue>,
     canvases: Arc<CanvasQueue>,
+    /// Opens the sidecars.
+    opener: Opener,
+    /// Stops their reads.
+    interrupt: Interrupt,
     tell: Box<dyn Fn(SubtitleNote) + Send>,
     delay: MediaTime,
     style: TextStyle,
@@ -116,15 +121,20 @@ struct Screen {
 }
 
 impl SubtitleWorker {
-    /// A worker that draws for the pictures of `frames` into `canvases`.
+    /// A worker that draws for the pictures of `frames` into `canvases`. It reads sidecars with `opener`, and their
+    /// reads stop with `interrupt`.
     pub(crate) fn new(
         frames: Arc<FrameQueue>,
         canvases: Arc<CanvasQueue>,
+        opener: Opener,
+        interrupt: Interrupt,
         tell: impl Fn(SubtitleNote) + Send + 'static,
     ) -> Self {
         Self {
             frames,
             canvases,
+            opener,
+            interrupt,
             tell: Box::new(tell),
             delay: MediaTime::ZERO,
             style: TextStyle::default(),
@@ -192,7 +202,20 @@ impl SubtitleWorker {
         let Some(renderer) = &mut film.renderer else {
             return Ok(false);
         };
-        let earliest = self.feed(&film.store, &mut film.sources, renderer, selected)?;
+        let fed = match text::sidecar_path(&film.playable, selected.track) {
+            Some(path) => {
+                let rate = geometry.frame_rate;
+                let loaded = self.load_sidecar(film.number, path, rate, renderer, selected);
+                // A sidecar is loaded whole, so no line of it arrives later.
+                loaded.map(|loaded| loaded.then_some(None))
+            }
+            None => self
+                .feed(&film.store, &mut film.sources, renderer, selected)
+                .map(Some),
+        };
+        let Some(earliest) = fed? else {
+            return Ok(false);
+        };
         let late = earliest
             .zip(self.screen.last)
             .is_some_and(|(start, last)| start <= self.cue(last));
@@ -220,6 +243,36 @@ impl SubtitleWorker {
                 self.screen.forced |= changed;
                 self.render(renderer, geometry.colour, target, upcoming.epoch)
             })
+        })
+    }
+
+    /// Loads the sidecar at `path` into the session, unless it is there. One that cannot be loaded is told, and leaves
+    /// the track without lines. `false` when the read was interrupted, so that the next step reads again.
+    fn load_sidecar(
+        &mut self,
+        number: u32,
+        path: &VPath,
+        frame_rate: Option<f64>,
+        renderer: &mut Renderer,
+        selected: &mut Selected,
+    ) -> Result<bool, PlaybackError> {
+        if selected.fed.is_some() {
+            return Ok(true);
+        }
+        let script =
+            text::sidecar_script(path, &self.opener, &self.interrupt, self.style, frame_rate);
+        let Some(script) = script.transpose() else {
+            return Ok(false);
+        };
+        let session = &mut renderer.session;
+        session.reset_track().map_err(failed).map(|()| {
+            let loaded =
+                script.and_then(|script| session.load_script(&script).map_err(text::invalid));
+            if let Err(error) = loaded {
+                selected.report(number, error, &*self.tell);
+            }
+            selected.fed = Some(Fed::default());
+            true
         })
     }
 
@@ -473,7 +526,8 @@ impl Worker for SubtitleWorker {
                 self.screen.redraw = true;
                 // ASS has its own styles, and its lines stay.
                 if let (Some(film), Some(selected)) = (&self.film, &mut self.selected)
-                    && film.sources.has_text(selected.track)
+                    && (film.sources.has_text(selected.track)
+                        || text::is_styled_sidecar(&film.playable, selected.track))
                 {
                     selected.fed = None;
                 }

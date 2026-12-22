@@ -1,24 +1,31 @@
 //! Tests of the sources and geometry, and of the worker: real clips and real `libass`, the worker stepped by hand.
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 use koma_audio::Position;
+use koma_core::fakes::MemoryRandomAccess;
 use koma_core::{
-    ColourDescription, ColourMatrix, ColourRange, MediaTime, PixelFormat, Playable, PlaybackError,
-    SubtitleColour, TextStyle, TrackId,
+    ColourDescription, ColourMatrix, ColourRange, Interrupt, MediaTime, PixelFormat, Playable,
+    PlaybackError, RandomAccess, Segment, SourceError, SubtitleColour, TextStyle, Track, TrackId,
+    TrackKind, TrackSource,
 };
 use koma_ffmpeg::{Packet, Rational, VideoFrame};
+use koma_subs::text::MAX_TEXT_BYTES;
 use koma_subs::{MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
 
 use super::queue::{CanvasQueue, Visible};
 use super::text::{Arrived, Fed, Sources, lasts, part_order, renumber};
 use super::worker::{SubtitleCommand, SubtitleNote, SubtitleWorker, next_time, settle};
 use super::*;
+use crate::demux::Opener;
 use crate::frames::{FrameQueue, Shown};
 use crate::resolve::playable;
 use crate::test_media::{
-    HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV, SUBS_MOVTEXT_MP4, demuxer, info, path,
+    HEVC10_FEATURES_MKV, SUBS_ASS, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV, SUBS_CP1251, SUBS_MICRODVD,
+    SUBS_MOVTEXT_MP4, SUBS_SRT, SUBS_TTML, SUBS_WEBVTT, demuxer, info, path,
 };
 use crate::worker::{Step, Worker};
 
@@ -279,6 +286,10 @@ struct Bench {
     visible: Visible,
     shown: Shown,
     epoch: u32,
+    /// Stops the worker's reads.
+    interrupt: Interrupt,
+    /// How often a file beside the film was opened.
+    opened: Arc<AtomicUsize>,
 }
 
 impl Bench {
@@ -286,9 +297,15 @@ impl Bench {
         let frames = Arc::new(FrameQueue::new());
         let canvases = Arc::new(CanvasQueue::default());
         let (tell, notes) = mpsc::channel();
-        let worker = SubtitleWorker::new(frames.clone(), canvases.clone(), move |note| {
-            tell.send(note).unwrap();
-        });
+        let interrupt = Interrupt::new();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let worker = SubtitleWorker::new(
+            frames.clone(),
+            canvases.clone(),
+            files(opened.clone()),
+            interrupt.clone(),
+            move |note| tell.send(note).unwrap(),
+        );
         let mut bench = Self {
             worker,
             frames,
@@ -298,6 +315,8 @@ impl Bench {
             visible: Visible::default(),
             shown: Shown::default(),
             epoch: 0,
+            interrupt,
+            opened,
         };
         bench.film(1, store);
         bench
@@ -1212,4 +1231,266 @@ fn a_bitmap_track_is_not_supported_yet() {
     );
     assert!(bench.draw(400).is_none());
     assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+}
+
+/// The sidecar track of a film; no clip has a track of this number.
+const SIDE: TrackId = TrackId(20);
+
+/// An SRT file with one line, from 0.2 to 0.8 s.
+fn srt(line: &str) -> Vec<u8> {
+    format!("1\n00:00:00,200 --> 00:00:00,800\n{line}\n").into_bytes()
+}
+
+/// The SRT file, filled up with spaces to `length` bytes.
+fn padded(length: usize) -> Vec<u8> {
+    let mut file = SUBS_SRT.to_vec();
+    file.resize(length, b' ');
+    file
+}
+
+/// What the file called `name` beside the film holds.
+fn contents(name: &str) -> Option<Vec<u8>> {
+    Some(match name {
+        "a.srt" | "broken.srt" => SUBS_SRT.to_vec(),
+        "a.vtt" => SUBS_WEBVTT.to_vec(),
+        "a.ass" | "dir.d/a.SSA" => SUBS_ASS.to_vec(),
+        "a.ttml" => SUBS_TTML.to_vec(),
+        "a.sub" => SUBS_MICRODVD.to_vec(),
+        "cp1251.srt" => SUBS_CP1251.to_vec(),
+        "utf8.srt" => srt("Привет"),
+        "latin.srt" => srt("Ïðèâåò"),
+        "full.srt" => padded(MAX_TEXT_BYTES),
+        "big.srt" => padded(MAX_TEXT_BYTES + 1),
+        "junk.ass" | "junk.srt" | "a.txt" | "dir.srt/a" => b"not a subtitle file".to_vec(),
+        _ => return None,
+    })
+}
+
+/// The files beside the film; `opened` counts how often one is asked for. Each read gives a few bytes only.
+fn files(opened: Arc<AtomicUsize>) -> Opener {
+    Arc::new(move |path, interrupt| {
+        opened.fetch_add(1, Ordering::Relaxed);
+        let data = contents(path.path()).ok_or(SourceError::NotFound)?;
+        let source = MemoryRandomAccess::new(data, interrupt);
+        let source = match path.path() {
+            "broken.srt" => source.failing_at(10, SourceError::TimedOut),
+            "full.srt" | "big.srt" => source,
+            _ => source.with_max_read(NonZeroUsize::new(7).unwrap()),
+        };
+        Ok(Box::new(source) as Box<dyn RandomAccess>)
+    })
+}
+
+/// A film with the sidecar called `name`, whose own times do not start at zero.
+fn beside(name: &str) -> Arc<Playable> {
+    let segment = Segment {
+        location: path("film"),
+        start: ms(500),
+        end: ms(2_500),
+    };
+    let track = Track {
+        id: SIDE,
+        kind: TrackKind::Subtitle,
+        language: None,
+        title: None,
+        default: false,
+        forced: false,
+        hearing_impaired: false,
+        source: TrackSource::Sidecar(path(name)),
+    };
+    Arc::new(Playable::new(vec![segment], Vec::new(), vec![track]).unwrap())
+}
+
+/// A bench whose film has the sidecar called `name`, which is not selected yet.
+fn with_sidecar(name: &str) -> Bench {
+    let mut bench = Bench::new();
+    let store = bench.store.clone();
+    bench.send(SubtitleCommand::Film {
+        number: 1,
+        playable: beside(name),
+        store,
+    });
+    bench
+}
+
+/// A bench that shows the sidecar called `name`.
+fn sidecar(name: &str) -> Bench {
+    let mut bench = with_sidecar(name);
+    bench.send(SubtitleCommand::Select(Some(SIDE)));
+    bench
+}
+
+/// What the two lines of a sidecar look like, each at its time, with nothing between them.
+fn two_lines(bench: &mut Bench) -> (Vec<u8>, Vec<u8>) {
+    let first = bench.draw(400).unwrap();
+    assert!(bench.draw(900).is_none());
+    let second = bench.draw(1_400).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(bench.opened.load(Ordering::Relaxed), 1);
+    (first, second)
+}
+
+#[test]
+fn an_srt_sidecar_is_written_with_the_viewers_style() {
+    let (first, _) = two_lines(&mut sidecar("a.srt"));
+    assert!(has(&first, WHITE) && !has(&first, YELLOW));
+    let mut bench = with_sidecar("a.srt");
+    bench.send(style(SubtitleColour::Yellow));
+    bench.send(SubtitleCommand::Select(Some(SIDE)));
+    let yellow = bench.draw(400).unwrap();
+    assert!(has(&yellow, YELLOW) && !has(&yellow, WHITE));
+}
+
+#[test]
+fn a_webvtt_sidecar_is_written_as_the_srt_one() {
+    let expected = two_lines(&mut sidecar("a.srt"));
+    assert_eq!(two_lines(&mut sidecar("a.vtt")), expected);
+}
+
+#[test]
+fn a_ttml_sidecar_is_written_as_the_srt_one() {
+    let expected = two_lines(&mut sidecar("a.srt"));
+    assert_eq!(two_lines(&mut sidecar("a.ttml")), expected);
+}
+
+#[test]
+fn a_microdvd_sidecar_takes_the_frame_rate_of_the_video() {
+    let expected = two_lines(&mut sidecar("a.srt"));
+    let mut bench = sidecar("a.sub");
+    let video = VideoGeometry {
+        frame_rate: Some(25.0),
+        ..geometry(320, 240)
+    };
+    bench.store.set_video(0, MediaTime::ZERO, video);
+    assert_eq!(two_lines(&mut bench), expected);
+    // Without a rate the frame numbers say nothing.
+    let mut bench = sidecar("a.sub");
+    assert!(bench.draw(400).is_none());
+    let told = [
+        failed(SIDE, PlaybackError::InvalidData),
+        SubtitleNote::Changed,
+    ];
+    assert_eq!(bench.notes(), told);
+}
+
+#[test]
+fn an_ass_sidecar_keeps_its_own_style() {
+    let written = two_lines(&mut sidecar("a.srt"));
+    let own = two_lines(&mut sidecar("a.ass"));
+    assert_ne!(own, written);
+    assert_eq!(two_lines(&mut sidecar("dir.d/a.SSA")), own);
+}
+
+#[test]
+fn a_cp1251_sidecar_is_decoded() {
+    let draw = |name| {
+        let mut bench = sidecar(name);
+        let pixels = bench.draw(400).unwrap();
+        assert_eq!(bench.notes(), [SubtitleNote::Changed], "{name}");
+        pixels
+    };
+    let decoded = draw("cp1251.srt");
+    assert_eq!(decoded, draw("utf8.srt"));
+    assert_ne!(decoded, draw("latin.srt"));
+}
+
+#[test]
+fn a_missing_sidecar_fails_only_its_track() {
+    let mut bench = with_sidecar("gone.srt");
+    bench.send(SubtitleCommand::Select(Some(ASS)));
+    assert!(bench.draw(400).is_some());
+    bench.notes();
+    bench.send(SubtitleCommand::Select(Some(SIDE)));
+    bench.run();
+    let missing = PlaybackError::Source(SourceError::NotFound);
+    let told = [failed(SIDE, missing), SubtitleNote::Changed];
+    assert_eq!(bench.notes(), told);
+    assert!(bench.take(400).is_none(), "the last track is gone");
+    // It is not asked for again.
+    output(&mut bench, 640, 480);
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(bench.opened.load(Ordering::Relaxed), 1);
+    bench.send(SubtitleCommand::Select(Some(ASS)));
+    bench.run();
+    assert!(bench.take(400).is_some());
+}
+
+#[test]
+fn a_sidecar_that_cannot_be_used_is_told() {
+    let timed_out = PlaybackError::Source(SourceError::TimedOut);
+    for (name, error) in [
+        ("broken.srt", timed_out),
+        ("junk.srt", PlaybackError::InvalidData),
+        ("junk.ass", PlaybackError::InvalidData),
+        ("a.txt", PlaybackError::UnsupportedCodec),
+        ("dir.srt/a", PlaybackError::UnsupportedCodec),
+    ] {
+        let mut bench = sidecar(name);
+        assert!(bench.draw(400).is_none());
+        let told = [failed(SIDE, error), SubtitleNote::Changed];
+        assert_eq!(bench.notes(), told, "{name}");
+    }
+}
+
+#[test]
+fn a_too_large_sidecar_is_invalid() {
+    let mut bench = sidecar("full.srt");
+    assert!(bench.draw(400).is_some());
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    let mut bench = sidecar("big.srt");
+    assert!(bench.draw(400).is_none());
+    let told = [
+        failed(SIDE, PlaybackError::InvalidData),
+        SubtitleNote::Changed,
+    ];
+    assert_eq!(bench.notes(), told);
+}
+
+#[test]
+fn an_interrupted_sidecar_is_read_again() {
+    let mut bench = with_sidecar("a.srt");
+    bench.send(SubtitleCommand::Select(Some(ASS)));
+    let last = bench.draw(400);
+    bench.notes();
+    bench.send(SubtitleCommand::Select(Some(SIDE)));
+    bench.interrupt.trigger();
+    bench.run();
+    // Nothing is told, and what was on the screen stays until the file is read.
+    assert_eq!(bench.notes(), []);
+    assert_eq!(bench.pixels(400), last);
+    bench.interrupt.clear();
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(bench.pixels(400), sidecar("a.srt").draw(400));
+    assert_eq!(bench.opened.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn a_style_change_rewrites_a_sidecar() {
+    let opened = |bench: &Bench| bench.opened.load(Ordering::Relaxed);
+    let mut bench = sidecar("a.srt");
+    let white = bench.draw(400).unwrap();
+    // A delay reads nothing.
+    bench.send(SubtitleCommand::Delay(MediaTime::ZERO));
+    bench.run();
+    assert_eq!(opened(&bench), 1);
+    bench.notes();
+    bench.send(style(SubtitleColour::Yellow));
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    let yellow = bench.pixels(400).unwrap();
+    assert!(has(&yellow, YELLOW) && !has(&yellow, WHITE));
+    assert_ne!(yellow, white);
+    assert_eq!(opened(&bench), 2);
+    // ASS has styles of its own, and its file is not read again.
+    for name in ["a.ass", "dir.d/a.SSA"] {
+        let mut bench = sidecar(name);
+        let own = bench.draw(400).unwrap();
+        bench.send(style(SubtitleColour::Yellow));
+        bench.run();
+        assert_eq!(bench.pixels(400), Some(own), "{name}");
+        assert_eq!(opened(&bench), 1, "{name}");
+    }
 }
