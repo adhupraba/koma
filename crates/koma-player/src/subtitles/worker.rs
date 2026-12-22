@@ -267,7 +267,7 @@ impl SubtitleWorker {
         let session = &mut renderer.session;
         session.reset_track().map_err(failed).map(|()| {
             let loaded =
-                script.and_then(|script| session.load_script(&script).map_err(text::refused));
+                script.and_then(|script| session.load_script(&script).map_err(text::invalid));
             if let Err(error) = loaded {
                 selected.report(number, error, &*self.tell);
             }

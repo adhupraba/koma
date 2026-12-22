@@ -266,16 +266,8 @@ pub(crate) fn is_styled_sidecar(playable: &Playable, track: TrackId) -> bool {
     format.is_some_and(|format| !matches!(format, SubtitleFormat::Ass | SubtitleFormat::Ssa))
 }
 
-/// What a script that `libass` does not load gives.
-pub(crate) fn refused(error: FfiError) -> PlaybackError {
-    match error {
-        FfiError::OutOfMemory => PlaybackError::Failed,
-        other => invalid(other),
-    }
-}
-
 /// What a sidecar that is damaged, or too large, gives.
-fn invalid<E>(_: E) -> PlaybackError {
+pub(crate) fn invalid<E>(_: E) -> PlaybackError {
     PlaybackError::InvalidData
 }
 

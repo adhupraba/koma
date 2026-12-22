@@ -14,10 +14,10 @@ use koma_core::{
 };
 use koma_ffmpeg::{Packet, Rational, VideoFrame};
 use koma_subs::text::MAX_TEXT_BYTES;
-use koma_subs::{FfiError, MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
+use koma_subs::{MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
 
 use super::queue::{CanvasQueue, Visible};
-use super::text::{Arrived, Fed, Sources, lasts, part_order, refused, renumber};
+use super::text::{Arrived, Fed, Sources, lasts, part_order, renumber};
 use super::worker::{SubtitleCommand, SubtitleNote, SubtitleWorker, next_time, settle};
 use super::*;
 use crate::demux::Opener;
@@ -1615,12 +1615,4 @@ fn an_ass_sidecar_has_the_colours_its_matrix_gives() {
     assert!(has(&draw("green.ass"), GREEN));
     let changed = draw("green601.ass");
     assert!(!has(&changed, GREEN) && changed != draw("green.ass"));
-}
-
-#[test]
-fn a_script_that_libass_refuses_is_invalid_unless_memory_ran_out() {
-    assert_eq!(refused(FfiError::OutOfMemory), PlaybackError::Failed);
-    for error in [FfiError::InvalidScript, FfiError::TooLarge] {
-        assert_eq!(refused(error), PlaybackError::InvalidData);
-    }
 }

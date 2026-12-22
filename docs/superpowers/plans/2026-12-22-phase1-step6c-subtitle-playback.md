@@ -72,7 +72,7 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 | 6c-3 `feat/subs-store` | 6 | packet store and demux routing | 111 (108); kept whole because the store is one unit |
 | 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | 64 (64) |
 | 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | 101 (101), kept in one pull request |
-| 6c-6 `feat/subs-sidecar` | 9 | sidecar files | 33 (33) |
+| 6c-6 `feat/subs-sidecar` | 9 | sidecar files | 32 (32) |
 | 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | about 60 (60) |
 | 6c-8 `feat/subs-bitmap` | 12, 13 | bitmap subtitles, measurement, docs | about 45 (45) |
 
