@@ -225,7 +225,7 @@ impl Reading {
 
     /// Stores the subtitle packets set aside.
     fn keep_subtitles(&mut self) {
-        while let Some(packet) = self.file.subtitles.pop_front() {
+        while let Some(packet) = self.file.subtitles.pop() {
             self.sink.keep(self.file.segment, self.times, packet);
         }
     }
@@ -782,7 +782,7 @@ mod tests {
         assert!(stored(&sink).is_empty());
         reading.begin();
         assert_eq!(stored(&sink).len(), 1);
-        assert!(reading.file.subtitles.is_empty());
+        assert!(reading.file.subtitles.pop().is_none());
     }
 
     #[test]

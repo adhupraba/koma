@@ -3,7 +3,7 @@
 //! The demux threads write, the subtitle thread reads. Packets, sources, fonts and geometry are locked apart, no method holds two
 //! locks at once, and nothing calls FFmpeg under a lock: readers copy `Arc`s in batches and decoders leave the store.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hasher};
 use std::iter;
 use std::ops::Bound;
@@ -12,14 +12,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use koma_core::{MediaTime, TrackId};
 use koma_ffmpeg::Packet;
 
-use super::{BATCH, Font, SubtitleSource, VideoGeometry};
+use super::{BATCH, Font, SubtitleSource, VideoGeometry, cost};
 use crate::worker::{Wake, lock};
 
-/// What a packet counts beside [`Packet::size`], so that a file of tiny packets is bounded too.
-const OVERHEAD: usize = 512;
-
 /// A subtitle packet of one track.
-#[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
 pub(crate) struct StoredPacket {
     /// The Playable time it is decoded at: its DTS, else its PTS.
     pub(crate) start: MediaTime,
@@ -67,17 +63,40 @@ struct Entries {
     by_start: BTreeMap<(MediaTime, u64), Arc<StoredPacket>>,
     /// The start of each number.
     by_number: BTreeMap<u64, MediaTime>,
+    /// To find a packet that is read again.
+    identities: BTreeSet<Identity>,
+}
+
+/// What a packet read again has in common with itself: its time in the file, the hash of its data, its duration and its
+/// segment. Its start in the Playable can differ, because a jump of the times is closed anew at each reading. The number
+/// at the end tells apart the entries that agree in all that.
+type Identity = (i64, u64, Option<MediaTime>, usize, u64);
+
+fn identity(packet: &StoredPacket, number: u64) -> Identity {
+    let in_file = packet.start.as_nanos().saturating_sub(packet.shift);
+    (
+        in_file,
+        packet.hash,
+        packet.duration,
+        packet.segment,
+        number,
+    )
 }
 
 impl Packets {
-    /// Whether the track has this packet already: the same start, data and duration.
-    fn holds(&self, track: TrackId, packet: &StoredPacket) -> bool {
-        let at = (packet.start, 0)..=(packet.start, u64::MAX);
-        self.tracks.get(&track).is_some_and(|entries| {
-            entries.by_start.range(at).any(|(_, held)| {
-                held.hash == packet.hash
-                    && held.duration == packet.duration
-                    && held.packet.data() == packet.packet.data()
+    /// The start and number of this packet, when the track has it already, at whatever start.
+    fn find(&self, track: TrackId, packet: &StoredPacket) -> Option<(MediaTime, u64)> {
+        let alike = identity(packet, 0)..=identity(packet, u64::MAX);
+        self.tracks.get(&track).and_then(|entries| {
+            let numbers = entries.identities.range(alike).map(|&(.., number)| number);
+            let mut keys = numbers.filter_map(|number| {
+                let start = entries.by_number.get(&number);
+                start.map(|&start| (start, number))
+            });
+            // Other data can have the same hash.
+            keys.find(|key| {
+                let held = entries.by_start.get(key);
+                held.is_some_and(|held| held.packet.data() == packet.packet.data())
             })
         })
     }
@@ -85,11 +104,22 @@ impl Packets {
     fn add(&mut self, track: TrackId, mut packet: StoredPacket) {
         self.number += 1;
         packet.number = self.number;
-        self.bytes = self.bytes.saturating_add(cost(&packet));
+        self.bytes = self.bytes.saturating_add(cost(&packet.packet));
         let entries = self.tracks.entry(track).or_default();
         entries.by_number.insert(packet.number, packet.start);
+        entries.identities.insert(identity(&packet, packet.number));
         let key = (packet.start, packet.number);
         entries.by_start.insert(key, Arc::new(packet));
+    }
+
+    fn remove(&mut self, track: TrackId, key: (MediaTime, u64)) -> Option<Arc<StoredPacket>> {
+        let removed = self.tracks.get_mut(&track).and_then(|entries| {
+            entries.by_start.remove(&key).inspect(|packet| {
+                entries.by_number.remove(&key.1);
+                entries.identities.remove(&identity(packet, key.1));
+            })
+        });
+        removed.inspect(|packet| self.bytes = self.bytes.saturating_sub(cost(&packet.packet)))
     }
 
     /// Takes out the packet that starts farthest from the playhead, of a track that is not selected while there is one.
@@ -103,18 +133,8 @@ impl Packets {
         let farthest = ends.max_by_key(|(id, (start, _))| {
             (Some(*id) != selected, start.as_nanos().abs_diff(playhead))
         });
-        let taken = farthest.and_then(|(id, key)| {
-            self.tracks.get_mut(&id).and_then(|entries| {
-                entries.by_number.remove(&key.1);
-                entries.by_start.remove(&key)
-            })
-        });
-        taken.inspect(|packet| self.bytes = self.bytes.saturating_sub(cost(packet)))
+        farthest.and_then(|(id, key)| self.remove(id, key))
     }
-}
-
-fn cost(packet: &StoredPacket) -> usize {
-    packet.packet.size().saturating_add(OVERHEAD)
 }
 
 impl SubtitleStore {
@@ -130,16 +150,18 @@ impl SubtitleStore {
         }
     }
 
-    /// Takes a packet of `track`; `false` when it is there already. Over the limit the packet farthest from the playhead goes,
-    /// which can be this one.
+    /// Takes a packet of `track`; `false` when it is there already. One that is there with another start is replaced. Over
+    /// the limit the packet farthest from the playhead goes, which can be this one.
     pub(crate) fn push(&self, track: TrackId, mut packet: StoredPacket) -> bool {
         let mut hasher = DefaultHasher::new();
         hasher.write(packet.packet.data());
         packet.hash = hasher.finish();
         let mut packets = lock(&self.packets);
-        if packets.holds(track, &packet) {
+        let held = packets.find(track, &packet);
+        if held.is_some_and(|(start, _)| start == packet.start) {
             return false;
         }
+        let replaced = held.and_then(|key| packets.remove(track, key));
         packets.add(track, packet);
         let over: Vec<_> = iter::from_fn(|| {
             let is_over = packets.bytes > self.limit;
@@ -148,7 +170,7 @@ impl SubtitleStore {
         .collect();
         drop(packets);
         // Freeing them calls FFmpeg.
-        drop(over);
+        drop((replaced, over));
         self.changed();
         true
     }
@@ -159,6 +181,21 @@ impl SubtitleStore {
         let mut packets = lock(&self.packets);
         packets.selected = selected;
         packets.playhead = playhead;
+    }
+
+    /// Says where playback goes, before the packets from there arrive.
+    pub(crate) fn set_playhead(&self, playhead: MediaTime) {
+        lock(&self.packets).playhead = playhead;
+    }
+
+    /// Whether the fonts of the film are kept.
+    pub(crate) fn has_fonts(&self) -> bool {
+        self.fonts.get().is_some()
+    }
+
+    /// Whether `track` is described in `segment`, also when the source has left.
+    pub(crate) fn is_described(&self, track: TrackId, segment: usize) -> bool {
+        lock(&self.sources).contains_key(&(track, segment))
     }
 
     /// The thread to wake after every change.
@@ -468,6 +505,54 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_read_again_at_another_time_replaces_the_first() {
+        // At 100 ms in its file, and placed as the jumps before it were closed at that reading.
+        let at = |start: i64| StoredPacket {
+            shift: (start - 100) * 1_000_000,
+            ..with(start, b"line")
+        };
+        let store = room(2);
+        assert!(store.push(ONE, at(100)));
+        assert!(store.push(ONE, at(30_000)));
+        assert_eq!(starts(&store, ONE), [30_000]);
+        assert!(!store.push(ONE, at(30_000)));
+        // It arrives anew, and the one it replaced costs nothing.
+        let mut out = Vec::new();
+        assert_eq!(store.arrived(ONE, 1, &mut out), 2);
+        store.push(ONE, small(0));
+        assert_eq!(starts(&store, ONE), [0, 30_000]);
+        // Another segment, or another time in the file, is another packet.
+        let store = SubtitleStore::new(STORE_LIMIT);
+        assert!(store.push(ONE, at(100)));
+        let second = StoredPacket {
+            segment: 1,
+            ..at(30_000)
+        };
+        assert!(store.push(ONE, second));
+        assert!(store.push(
+            ONE,
+            StoredPacket {
+                shift: 0,
+                ..at(101)
+            }
+        ));
+        assert_eq!(starts(&store, ONE), [100, 101, 30_000]);
+    }
+
+    #[test]
+    fn the_playhead_moves_without_the_selection() {
+        let store = room(2);
+        store.watch(Some(ONE), ms(0));
+        store.push(ONE, small(0));
+        store.push(ONE, small(100));
+        store.set_playhead(ms(10_000));
+        store.push(ONE, small(9_000));
+        assert_eq!(starts(&store, ONE), [100, 9_000]);
+        store.push(TWO, small(10_000));
+        assert!(starts(&store, TWO).is_empty());
+    }
+
+    #[test]
     fn a_source_is_handed_out_once() {
         let store = SubtitleStore::new(STORE_LIMIT);
         assert!(store.take_source(ONE, 0).is_none());
@@ -495,15 +580,21 @@ mod tests {
     fn the_first_description_and_fonts_count() {
         let store = SubtitleStore::new(STORE_LIMIT);
         assert!(store.fonts().is_empty());
+        assert!(!store.has_fonts() && !store.is_described(ONE, 0));
         store.set_fonts(font("a"));
+        assert!(store.has_fonts());
         store.set_fonts(font("b"));
         assert_eq!(store.fonts(), font("a"));
         store.describe(ONE, 0, SubtitleSource::Ass([1].into()));
         store.describe(ONE, 0, SubtitleSource::Ass([2].into()));
+        assert!(store.is_described(ONE, 0));
+        assert!(!store.is_described(ONE, 1) && !store.is_described(TWO, 0));
         assert!(matches!(
             store.take_source(ONE, 0),
             Some(SubtitleSource::Ass(header)) if *header == [1]
         ));
+        // Also after it left.
+        assert!(store.is_described(ONE, 0));
     }
 
     fn geometry(width: u32) -> VideoGeometry {

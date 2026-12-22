@@ -55,7 +55,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   sources, fonts and geometry are locked apart, and nothing calls FFmpeg under a lock. Two limits are Koma's calls: **[Call]** 32 MiB of packets over all
   tracks (each counts its data, side data and 512 bytes; over it the packet farthest from the playhead goes, from unselected tracks first), and **[Call]**
   64 MiB of copied font attachments, taken in file order up to the first that does not fit. A packet read again after a seek is stored once: the same track,
-  start, duration and bytes.
+  segment, time in its file, duration and bytes. Where a jump of the times now gives it another start, the new one replaces the old. Each `Go` sets the
+  playhead before its packets arrive, so that a far seek does not lose them to a full store.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.
@@ -94,7 +95,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - One wrong time changes neither where the data ends nor whether a part is over: the end goes back when the times do, and two packets in a row have to be far
   past the end of a part.
 - Subtitle packets met while a seek searches for its place are set aside, not held back, and never end the search. They do not count when reading waits,
-  and their times are closed with a copy of the jump correction, so they never move it.
+  and their times are closed with a copy of the jump correction, so they never move it. What waits there is bounded like the store, the oldest going first,
+  and a new search drops what an interrupted one left.
+- A subtitle packet whose buffer is more than 512 bytes larger than its data gets a buffer of its own, so that what it counts covers what it keeps.
 - A queue that is full waits only while the other one has something. Otherwise it grows to 128 MiB, and then playback goes on without the empty lane: silence
   for the sound, and `Level::Absent` for the picture, after which running dry does not stop playback until there are pictures again.
 - The thread that shows pictures never waits for a picture: `FrameQueue::take` and `LocalClock::position` only try the lock, and the picture or the clock

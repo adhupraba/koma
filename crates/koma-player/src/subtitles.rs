@@ -5,7 +5,7 @@ mod store;
 use std::sync::Arc;
 
 use koma_core::PlaybackError;
-use koma_ffmpeg::{Attachment, Demuxer, SubtitleDecoder, VideoInfo};
+use koma_ffmpeg::{Attachment, Demuxer, Packet, SubtitleDecoder, VideoInfo};
 use koma_render::colour::{self, Matrix};
 use koma_subs::fonts::is_font_attachment;
 use koma_subs::{VideoColour, VideoMatrix};
@@ -19,6 +19,14 @@ pub(crate) const STORE_LIMIT: usize = 33_554_432;
 
 /// The most bytes of font attachments copied from a file: 64 MiB.
 pub(crate) const FONT_LIMIT: usize = 67_108_864;
+
+/// What a packet counts beside [`Packet::size`], so that a file of tiny packets is bounded too.
+pub(crate) const OVERHEAD: usize = 512;
+
+/// What a subtitle packet counts against a limit.
+pub(crate) fn cost(packet: &Packet) -> usize {
+    packet.size().saturating_add(OVERHEAD)
+}
 
 /// How many packets the store hands out at a time, so that it is not locked for long.
 pub(crate) const BATCH: usize = 64;

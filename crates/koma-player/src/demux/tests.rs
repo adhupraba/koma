@@ -12,10 +12,12 @@ use super::*;
 use crate::core::Lane;
 use crate::packets::Load;
 use crate::resolve::playable;
-use crate::subtitles::{FONT_LIMIT, STORE_LIMIT, SubtitleSource, VideoGeometry, fonts};
+use crate::subtitles::{
+    FONT_LIMIT, STORE_LIMIT, StoredPacket, SubtitleSource, VideoGeometry, fonts,
+};
 use crate::test_media::{
-    H264_AAC_MP4, H264_AAC_TS, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV, demuxer,
-    info, path, ts,
+    H264_AAC_MP4, H264_AAC_TS, HEVC10_FEATURES_MKV, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV,
+    SUBS_MOVTEXT_MP4, demuxer, info, path, ts,
 };
 use crate::worker::{OwnThreads, Wake, spawn};
 
@@ -1191,9 +1193,9 @@ fn a_place_inside_a_jump_plays_what_follows_the_jump() {
     }
 }
 
-/// The MP4 clip without the index of its pictures. FFmpeg reads its sound, and refuses every seek.
-fn without_index() -> Vec<u8> {
-    let mut clip = H264_AAC_MP4.to_vec();
+/// An MP4 clip without the index of its pictures. FFmpeg reads its other streams, and refuses every seek.
+fn without_index(clip: &[u8]) -> Vec<u8> {
+    let mut clip = clip.to_vec();
     let at = clip.windows(4).position(|name| name == b"stsz").unwrap();
     clip[at + 4..at + 16].fill(0);
     assert!((0..4).all(|n| demuxer(&clip).seek(ms(n * 500)).is_err()));
@@ -1202,7 +1204,7 @@ fn without_index() -> Vec<u8> {
 
 #[test]
 fn a_file_that_cannot_seek_is_read_from_its_start() {
-    let clip = without_index();
+    let clip = without_index(H264_AAC_MP4);
     let mut bench = Bench::new(&[&clip]);
     let (_, whole) = bench.play(0);
     assert_eq!(times(&whole).len(), 95);
@@ -1375,12 +1377,55 @@ fn a_subtitle_track_that_does_not_decode_says_so() {
 
 #[test]
 fn subtitle_packets_found_while_seeking_are_stored() {
-    let mut bench = Bench::new(&[SUBS_BITMAP_MKV]);
+    // FFmpeg cannot seek in it, so the place is searched from the start, and all lines are passed on the way.
+    let clip = without_index(SUBS_MOVTEXT_MP4);
+    let mut bench = Bench::new(&[&clip]);
     bench.go(1_500, true, VIDEO, None);
     bench.run();
-    for track in [1, 2, 3] {
-        assert!(subtitles(&bench, track).contains(&(1_000, 0)), "{track}");
+    let stored = subtitles(&bench, 1);
+    assert!(stored.contains(&(200, 0)), "{stored:?}");
+    assert!(stored.contains(&(800, 0)), "{stored:?}");
+}
+
+#[test]
+fn what_an_interrupted_seek_set_aside_is_not_stored() {
+    let mut bench = Bench::new(&[SUBS_ASS_FONT_MKV]);
+    bench.go(0, false, VIDEO, None);
+    bench.run();
+    // As a search far ahead leaves the file when a command interrupts it.
+    let mut lines = demuxer(SUBS_ASS_FONT_MKV);
+    lines.set_active_streams(&[1]);
+    let file = bench.worker.file.as_mut().unwrap();
+    assert!(lines.read_packet(&mut file.packet).unwrap());
+    file.packet.shift(ms(100_000));
+    file.set_aside();
+    bench.go(0, true, VIDEO, None);
+    bench.run();
+    assert_eq!(subtitles(&bench, 1), [(200, 0), (1_000, 0)]);
+}
+
+#[test]
+fn a_far_seek_keeps_its_lines_in_a_full_store() {
+    let mut bench = Bench::new(&[SUBS_ASS_FONT_MKV]);
+    // Room for two lines, filled with some from the start of the film.
+    let store = Arc::new(SubtitleStore::new(1_100));
+    bench.worker.store = Arc::clone(&store);
+    bench.store = store;
+    for data in [b"one", b"two"] {
+        let line = StoredPacket {
+            start: MediaTime::ZERO,
+            shift: 0,
+            duration: None,
+            segment: 0,
+            packet: Packet::from_data(data).unwrap(),
+            number: 0,
+            hash: 0,
+        };
+        bench.store.push(TrackId(7), line);
     }
+    bench.go(1_000, true, VIDEO, None);
+    bench.run();
+    assert_eq!(subtitles(&bench, 1), [(1_000, 0)]);
 }
 
 #[test]

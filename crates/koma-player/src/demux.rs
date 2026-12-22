@@ -142,6 +142,8 @@ impl DemuxWorker {
     /// Opens the file and finds the place. On an interrupt nothing more happens, because a newer command waits.
     fn go(&mut self, feed: Feed) {
         let go = feed.go;
+        // The store lets go of what is farthest from here, so it has to know before the packets from here arrive.
+        self.store.set_playhead(go.to);
         match self.place(&go) {
             Ok((file, streams, held)) => {
                 let span = self.span(&file);
@@ -267,11 +269,16 @@ impl DemuxWorker {
 
     /// Tells the store what the file brings for subtitles: its fonts, and how each track is decoded. The first time counts.
     fn describe(&self, file: &File) {
-        self.store
-            .set_fonts(fonts(file.demuxer.attachments(), FONT_LIMIT));
+        // Both are costly, and the store keeps only what comes first.
+        if !self.store.has_fonts() {
+            self.store
+                .set_fonts(fonts(file.demuxer.attachments(), FONT_LIMIT));
+        }
         for track in self.playable.tracks() {
             let stream = track.stream(file.segment).map(usize::try_from);
-            if let (TrackKind::Subtitle, Some(Ok(stream))) = (track.kind, stream) {
+            if let (TrackKind::Subtitle, Some(Ok(stream))) = (track.kind, stream)
+                && !self.store.is_described(track.id, file.segment)
+            {
                 let source = SubtitleSource::open(&file.demuxer, stream);
                 self.store.describe(track.id, file.segment, source);
             }

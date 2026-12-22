@@ -49,6 +49,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 6c, pull request 6c-3 (2026-12-22):
+- In a file whose times jump (MPEG-TS), subtitle lines read after a jump and before picture or sound have closed it can all get one start, at the end of what was read. Each line takes a copy of the jump correction, so none learns from the one before. A later reading of the same packet replaces its start.
+
 Step 6c, pull request 6c-2 (2026-12-22):
 - `compose_bitmaps` takes about 38 ms for one opaque full-frame image scaled to 4K and 100 to 118 ms for one of noise, and grows with each overlapping image; a 24 fps frame lasts 41.7 ms. Plan task 13 measures it.
 - Sidecar tracks are listed but do not play until plan task 11, and no caller passes sidecars until step 6d.
