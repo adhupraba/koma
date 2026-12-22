@@ -54,7 +54,7 @@ Step 6c, pull request 6c-8 (2026-12-22):
 - Subtitle times after an MPEG-TS time jump use the correction of the sound and picture read so far.
 - A negative subtitle delay longer than the demuxer's read-ahead shows cues late.
 - A film of several files uses the fonts of the first part opened.
-- A full-frame bitmap that changes every frame takes about 98 ms to compose into a 3840 × 2160 canvas, against 41.7 ms for a 24 fps frame, so such an animation would show late pictures; a single full-frame cue takes longer than two frame intervals (83 ms) too. `READY` stays 2: it bounds how many changes wait, not how far ahead the worker draws, and more of them would not make composing faster ([results](testing/performance.md#step-6c-subtitle-render-time-2026-12-22)). If real files need it, compose only what changed or scale on the GPU in 6d.
+- A full-frame bitmap of noise that changes every frame takes about 98 ms to compose into a 3840 × 2160 canvas, against 41.7 ms for a 24 fps frame, so such an animation would show late pictures; a single full-frame cue takes longer than two frame intervals (83 ms) too. `READY` stays 2: no ring size helps a sustained load above one frame interval, and a single cue is normally drawn ahead in steady playback ([results](testing/performance.md#step-6c-subtitle-render-time-2026-12-22)). If real files need it, compose only what changed or scale on the GPU in 6d.
 - A full-frame animated PGS track shows blanks once the 64 MiB of decoded pictures are full. Later: stop decoding there instead of keeping cues without their pictures.
 - The 96 `koma-player` mutants of plan task 12 are kept in one pull request, above the cap of about 75; the macOS shards of the mutation gate may run near the 900 s budget.
 

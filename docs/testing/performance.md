@@ -337,10 +337,9 @@ parentheses, in ms. A picture of a 24 fps film lasts 41.7 ms.
 - The typeset case includes libass's first render (fonts already in the fontconfig cache) in its first picture.
 - The bitmap cases time `compose_bitmaps` alone, taking two pictures in turn; turning the decoder's palette
   rectangle into a `BitmapImage` is not timed.
-- A full-frame image that changes every frame does **not** meet 41.7 ms.
+- A full-frame image of noise that changes every frame does **not** meet 41.7 ms.
 
 **Canvas ring (spec §6.4).** At most two changes wait (`READY` = 2), so with the visible and the drawn one there
 are at most four canvases: 33.2 MB at 1920 × 1080 and 132.7 MB at 3840 × 2160 (width × height × 4 bytes each).
 Two 24 fps frame intervals (83.3 ms) cover the maximum of the typeset and caption cases, not the full-frame
-noise case (101.8 ms). `READY` is kept **[Call]**: it bounds the waiting changes, not how far ahead the worker
-draws (the picture queue names up to six pictures), and more canvases would not make composing faster.
+noise case (101.8 ms). `READY` is kept **[Call]**: with content that changes on every picture the worker is at most two changes ahead, which covers the typeset and caption cases; no ring size helps a sustained load above 41.7 ms per picture. In steady playback a single full-frame cue can be drawn up to six pictures ahead, so it is normally on time; it can be late after a seek or a burst.
