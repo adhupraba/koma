@@ -346,3 +346,59 @@ parentheses, in ms. A picture of a 24 fps film lasts 41.7 ms.
 are at most four canvases: 33.2 MB at 1920 × 1080 and 132.7 MB at 3840 × 2160 (width × height × 4 bytes each).
 Two 24 fps frame intervals (83.3 ms) cover the maximum of the typeset and caption cases, not the full-frame
 noise case (101.8 ms). `READY` is kept **[Call]**: with content that changes on every picture the worker is at most two changes ahead, which covers the typeset and caption cases; no ring size helps a sustained load above 41.7 ms per picture. In steady playback a single full-frame cue can be drawn up to six pictures ahead, so it is normally on time; it can be late after a seek or a burst.
+
+### Step 6d: subtitle pass and upload (2026-12-22)
+Linux development laptop (AMD Ryzen 7 7840HS / Radeon 780M RADV Mesa 26.2.4 with `DRI_PRIME=0`, NVIDIA GeForce RTX
+4060 Laptop GPU driver 595.112.07 with `DRI_PRIME=1`, Vulkan; release build), one GPU at a time, three runs each.
+The desktop was in use; load average 1.1 to 3.3. Cells give the median of the three runs as p50 / p99 in ms.
+
+**Render pass.** `measure sub` (a 2560 × 120 two-line cue box on a 2560 × 1600 canvas) against `measure pq`, each in
+its own process, in alternating order. The worst run's p99 is in parentheses. The `pq` subtitle pass is 0.000 ms.
+
+| GPU | Scaler | Subtitle pass | Convert + scale, `sub` | Convert + scale, `pq` | `set_subtitles`, cue box |
+|---|---|---|---|---|---|
+| AMD 780M | Bicubic | 0.043 / 0.061 (0.063) | 4.212 / 4.594 | 4.112 / 4.608 | 0.025 / 0.055 |
+| AMD 780M | Bilinear | 0.045 / 0.063 (0.070) | 3.323 / 3.503 | 3.357 / 3.490 | 0.025 / 0.061 |
+| RTX 4060 | Bicubic | 0.011 / 0.012 (0.012) | 0.732 / 0.754 | 0.730 / 0.739 | 0.110 / 0.130 |
+| RTX 4060 | Bilinear | 0.017 / 0.018 (0.018) | 1.005 / 1.043 | 0.775 / 0.840 | 0.111 / 0.138 |
+
+On the RTX 4060 with the bilinear scaler, convert + scale is 0.23 ms slower at p50 in `sub` than in `pq` (1.005 against
+0.775 ms); the other three rows differ by 0.1 ms or less. The cause is not traced.
+
+The pass meets its budget of 0.1 ms p50 on both GPUs. A full 3840 × 2160 box (33 MB) takes much longer to upload on the
+UI thread: 2.2 to 3.6 ms p50 and 2.9 to 4.5 ms p99 on the AMD 780M, 3.0 to 8.8 ms p50 and 5.1 to 11.6 ms p99 on the
+RTX 4060. The two ends are the example's two scaler passes; the upload does not depend on the scaler, so the spread is
+variation between parts of a run.
+
+**Viewer.** `koma-viewer <clip> --measure 8` in a normal window of 3072 × 1728 physical pixels, hardware decoding.
+The clips are synthetic 3840 × 2160 10-bit HEVC at 24 fps, not committed: an ASS sidecar of 20 events spread over the
+whole picture, all turning, with blur and karaoke; a full-frame 1920 × 1080 PGS picture that changes every second; and
+one that changes every frame. "Off" is the same clip with subtitles off. GPU columns are p50 / p99.
+
+| GPU | Clip | UI frames | UI thread p50 / p99 (worst p99) | Subtitle pass | GPU sum |
+|---|---|---|---|---|---|
+| AMD 780M | typeset ASS, off | 1284 | 0.006 / 0.802 (0.831) | 0.000 / 0.000 | 5.192 / 5.584 |
+| AMD 780M | typeset ASS | 1151 | 0.008 / **3.890** (3.951) | 0.507 / 0.586 | 5.864 / 6.317 |
+| AMD 780M | full-frame PGS, off | 1282 | 0.005 / 0.777 (0.840) | 0.000 / 0.000 | 5.193 / 5.881 |
+| AMD 780M | full-frame PGS, each second | 1246 | 0.005 / 1.114 (1.355) | 1.004 / 1.154 | 6.157 / 6.736 |
+| AMD 780M | full-frame PGS, each frame | 1226 | 0.006 / **3.665** (3.675) | 0.000 / 1.059 | 5.546 / 6.572 |
+| RTX 4060 | typeset ASS, off | 1303 | 0.007 / 0.526 (0.536) | 0.000 / 0.000 | 0.895 / 1.205 |
+| RTX 4060 | typeset ASS | 1302 | 0.010 / **3.067** (3.103) | 0.154 / 0.183 | 0.963 / 1.198 |
+| RTX 4060 | full-frame PGS, off | 1300 | 0.007 / 0.547 (0.548) | 0.000 / 0.000 | 0.913 / 1.243 |
+| RTX 4060 | full-frame PGS, each second | 1301 | 0.007 / 0.623 (0.653) | 0.229 / 0.262 | 1.132 / 1.536 |
+| RTX 4060 | full-frame PGS, each frame | 1301 | 0.007 / **3.282** (3.547) | 0.000 / 0.225 | 0.892 / 1.294 |
+
+- **UI-thread budget (≤ 2 ms p99):** missed with typeset ASS and with a full-frame picture that changes every frame.
+  The changes of the one-second clip are under 1 % of the UI frames, so its p99 does not show what one upload costs.
+- The every-frame clip was blank in the screenshots taken about 3 s in, and its pass p50 of zero says most draws had
+  no subtitle. This matches the step 6c deferred finding about decoded full-frame pictures filling their 64 MiB limit
+  **[Call]** (the cause was not traced here), so its figures cover only part of the run as drawn. The one-second clip
+  stayed on screen through 19 s.
+- With either subtitle clip the AMD 780M's GPU sum p99 (6.3 to 6.7 ms) is above the 6.06 ms period of its 165 Hz
+  panel; without subtitles it is 5.6 to 5.9 ms.
+- The typeset script of the step 6c render-time test, run again, takes 8.32 to 8.41 ms mean, 10.02 to 10.34 ms p95 and
+  12.32 ms at most on the subtitle thread at 1920 × 1080.
+
+**Decision.** A large changed box is over the UI budget for typeset ASS as well as for bitmaps. Nothing is changed in
+step 6d; it is a deferred finding in [progress](../progress.md#deferred-findings), to be fixed as its own change. Real
+files have not been measured.
