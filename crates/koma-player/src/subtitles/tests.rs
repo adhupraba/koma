@@ -25,7 +25,7 @@ use crate::frames::{FrameQueue, Shown};
 use crate::resolve::playable;
 use crate::test_media::{
     HEVC10_FEATURES_MKV, SUBS_ASS, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV, SUBS_CP1251, SUBS_MICRODVD,
-    SUBS_MOVTEXT_MP4, SUBS_SRT, SUBS_TTML, SUBS_WEBVTT, demuxer, info, path,
+    SUBS_MOVTEXT_MP4, SUBS_PGS_SUP, SUBS_SRT, SUBS_TTML, SUBS_WEBVTT, demuxer, info, path,
 };
 use crate::worker::{Step, Worker};
 
@@ -1256,19 +1256,485 @@ fn a_track_that_cannot_be_decoded_is_reported_once() {
     assert_eq!(bench.notes(), [SubtitleNote::Changed]);
 }
 
+/// A bitmap track: a 64 by 16 picture at (40, 180) from 0.2 to 0.8 s, then a 32 by 8 one at (100, 20) from 1.0 to
+/// 1.8 s. In `SUBS_BITMAP_MKV` it is stream 1 as PGS, 2 as `VobSub` and 3 as DVB, each with a packet for every change.
+const BITMAP: TrackId = TrackId(4);
+
+/// The packets of a stream as the demux thread stores them.
+fn part(clip: &[u8], stream: usize) -> Vec<StoredPacket> {
+    packets(clip, stream).into_iter().map(stored).collect()
+}
+
+/// The `number`th PGS packet of the Matroska clip.
+fn pgs(number: usize) -> StoredPacket {
+    part(SUBS_BITMAP_MKV, 1).swap_remove(number)
+}
+
+/// The data of the first PGS packet, which shows the first picture, without the times and duration of its own.
+fn bare(millis: i64) -> StoredPacket {
+    made(millis, None, pgs(0).packet.data())
+}
+
+/// A store of `limit` bytes whose `BITMAP` track is decoded as `stream` of `clip`, with these packets.
+fn bitmap_store(
+    limit: usize,
+    clip: &[u8],
+    stream: usize,
+    packets: Vec<StoredPacket>,
+) -> Arc<SubtitleStore> {
+    let store = empty_store(limit);
+    let source = SubtitleSource::open(&demuxer(clip), stream);
+    store.describe(BITMAP, 0, source);
+    for packet in packets {
+        store.push(BITMAP, packet);
+    }
+    store
+}
+
+/// A bench that shows the PGS track with these packets.
+fn pgs_bench(packets: Vec<StoredPacket>) -> Bench {
+    let mut bench = Bench::with(bitmap_store(STORE_LIMIT, SUBS_BITMAP_MKV, 1, packets));
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    bench
+}
+
+/// The PGS track with all its packets.
+fn all_pgs() -> Bench {
+    pgs_bench(part(SUBS_BITMAP_MKV, 1))
+}
+
+/// The box `(x, y, width, height)` around all pixels that show, on a canvas of `width` pixels a row.
+fn bounds(pixels: &[u8], width: u32) -> Option<[u32; 4]> {
+    let shown = pixels.chunks_exact(4).zip(0_u32..);
+    let places = shown
+        .filter(|(pixel, _)| pixel[3] > 0)
+        .map(|(_, at)| (at % width, at / width));
+    places
+        .fold(None, |found: Option<[u32; 4]>, (x, y)| {
+            let [left, top, right, bottom] = found.unwrap_or([x, y, x, y]);
+            Some([left.min(x), top.min(y), right.max(x), bottom.max(y)])
+        })
+        .map(|[left, top, right, bottom]| [left, top, right - left + 1, bottom - top + 1])
+}
+
+/// Where the picture of the first cue lies on a canvas of 320 by 240.
+const FIRST: [u32; 4] = [40, 180, 64, 16];
+/// Where the picture of the second one lies.
+const SECOND: [u32; 4] = [100, 20, 32, 8];
+
+/// What shows with the picture at `millis`, as a box.
+fn place(bench: &mut Bench, millis: i64) -> Option<[u32; 4]> {
+    bench.pixels(millis).and_then(|pixels| bounds(&pixels, 320))
+}
+
 #[test]
-fn a_bitmap_track_is_not_supported_yet() {
-    let source = SubtitleSource::open(&demuxer(SUBS_BITMAP_MKV), 1);
-    let mut bench = odd(source, packets(SUBS_BITMAP_MKV, 1));
-    bench.send(SubtitleCommand::Select(Some(ODD)));
-    // It is told before there is a picture.
+fn pgs_vobsub_and_dvb_tracks_are_drawn_and_cleared() {
+    for stream in 1..4 {
+        let packets = part(SUBS_BITMAP_MKV, stream);
+        let store = bitmap_store(STORE_LIMIT, SUBS_BITMAP_MKV, stream, packets);
+        let mut bench = Bench::with(store);
+        bench.send(SubtitleCommand::Select(Some(BITMAP)));
+        let pixels = bench.draw(400).unwrap();
+        let [x, y, width, height] = bounds(&pixels, 320).unwrap();
+        assert!(x >= 40 && y >= 180, "{stream}: {x} {y}");
+        assert!(
+            x + width <= 104 && y + height <= 196,
+            "{stream}: {width} {height}"
+        );
+        let middle = (188 * 320 + 72) * 4;
+        let pixel = &pixels[middle..middle + 4];
+        assert!(pixel.iter().all(|&part| part >= 230), "{stream}: {pixel:?}");
+        assert!(bench.draw(900).is_none(), "{stream}");
+        assert_eq!(bench.notes(), [SubtitleNote::Changed], "{stream}");
+    }
+}
+
+#[test]
+fn a_display_set_in_several_packets_shows_at_its_presentation_time() {
+    // The segment that ends the first display set is 10 ms later than the one that says when it shows.
+    let packets = part(SUBS_PGS_SUP, 0);
+    let mut bench = Bench::with(bitmap_store(STORE_LIMIT, SUBS_PGS_SUP, 0, packets));
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    for millis in [190, 200] {
+        bench.push(millis);
+    }
     bench.run();
-    assert_eq!(
-        bench.notes(),
-        [failed(ODD, PlaybackError::UnsupportedCodec)]
-    );
-    assert!(bench.draw(400).is_none());
+    assert_eq!(place(&mut bench, 190), None);
+    assert_eq!(place(&mut bench, 200), Some(FIRST));
+    bench.push(790);
+    bench.push(800);
+    bench.run();
+    assert_eq!(place(&mut bench, 790), Some(FIRST));
+    bench.run();
+    assert_eq!(place(&mut bench, 800), None);
+}
+
+#[test]
+fn a_bitmap_cue_scales_with_the_output() {
+    let mut bench = all_pgs();
+    output(&mut bench, 640, 480);
+    let [x, y, width, height] = bounds(&bench.draw(400).unwrap(), 640).unwrap();
+    // Each edge is within one pixel: the sampling between pixels spreads a little.
+    let edges = [x, y, x + width, y + height];
+    for (found, wanted) in edges.into_iter().zip([80_u32, 360, 208, 392]) {
+        assert!(found.abs_diff(wanted) <= 1, "{found} for {wanted}");
+    }
+}
+
+#[test]
+fn an_unchanged_bitmap_cue_is_published_once() {
+    let mut bench = all_pgs();
+    for millis in [300, 400, 500] {
+        bench.push(millis);
+    }
+    bench.run();
+    assert!(bench.canvases.has_room());
+    assert!(bench.take(300).is_some() && bench.visible.fresh);
+    for millis in [400, 500] {
+        assert!(bench.take(millis).is_some() && !bench.visible.fresh);
+    }
     assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+}
+
+#[test]
+fn a_bitmap_is_not_drawn_without_room() {
+    let mut bench = all_pgs();
+    for millis in [0, 400, 900, 1_100] {
+        bench.push(millis);
+    }
+    bench.run();
+    assert!(!bench.canvases.has_room());
+    assert_eq!(place(&mut bench, 1_100), Some(FIRST));
+    bench.run();
+    assert_eq!(place(&mut bench, 1_100), Some(SECOND));
+}
+
+#[test]
+fn decoding_stops_shortly_after_the_last_upcoming_picture() {
+    // The second cue starts at 4 s. One that was decoded and then moves is noticed, and another is not.
+    for (picture, decoded) in [(2_999, false), (3_000, true)] {
+        let packets = vec![pgs(0), pgs(1), moved(pgs(2), 3_000)];
+        let mut bench = pgs_bench(packets);
+        assert!(bench.draw(picture).is_none());
+        bench.notes();
+        bench.store.push(BITMAP, moved(pgs(2), 3_100));
+        bench.run();
+        let told = decoded.then_some(SubtitleNote::Changed);
+        assert_eq!(bench.notes(), Vec::from_iter(told), "{picture}");
+    }
+}
+
+#[test]
+fn packets_from_sixty_seconds_before_the_picture_are_decoded() {
+    for (picture, shown) in [(60_200, Some(FIRST)), (60_201, None)] {
+        let mut bench = pgs_bench(vec![bare(200)]);
+        bench.push(picture);
+        bench.run();
+        assert_eq!(place(&mut bench, picture), shown, "{picture}");
+    }
+}
+
+#[test]
+fn a_negative_delay_shows_a_later_bitmap_cue() {
+    let packets = part(SUBS_PGS_SUP, 0);
+    let packets = packets.into_iter().map(|packet| moved(packet, 2_000));
+    let store = bitmap_store(STORE_LIMIT, SUBS_PGS_SUP, 0, packets.collect());
+    let mut bench = Bench::with(store);
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    bench.send(SubtitleCommand::Delay(ms(-2_000)));
+    bench.push(400);
+    bench.push(900);
+    bench.run();
+    assert_eq!(place(&mut bench, 400), Some(FIRST));
+    assert_eq!(place(&mut bench, 900), None);
+}
+
+#[test]
+fn a_seek_back_rebuilds_the_bitmap() {
+    let mut bench = all_pgs();
+    let first = bench.draw(400).unwrap();
+    bench.seek(1);
+    bench.push(1_100);
+    bench.run();
+    assert_eq!(place(&mut bench, 1_100), Some(SECOND));
+    bench.seek(2);
+    assert_eq!(bench.draw(400), Some(first));
+}
+
+#[test]
+fn a_delay_that_goes_back_decodes_the_window_again() {
+    let mut bench = all_pgs();
+    bench.push(1_100);
+    bench.show(1_100);
+    bench.run();
+    assert_eq!(place(&mut bench, 1_100), Some(SECOND));
+    bench.send(SubtitleCommand::Delay(ms(700)));
+    bench.run();
+    assert_eq!(place(&mut bench, 1_100), Some(FIRST));
+}
+
+#[test]
+fn a_new_epoch_rebuilds_from_what_is_stored() {
+    let limit = cost(&pgs(0).packet);
+    let mut bench = Bench::with(bitmap_store(limit, SUBS_BITMAP_MKV, 1, vec![bare(200)]));
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    assert!(bench.draw(400).is_some());
+    // The cue leaves the store for one that is nearer to the playhead, and only the decoded one is left.
+    bench.store.set_playhead(0, ms(10_000));
+    bench.store.push(BITMAP, pgs(1));
+    bench.seek(1);
+    assert!(bench.draw(500).is_none());
+}
+
+#[test]
+fn a_damaged_bitmap_packet_is_skipped() {
+    let damaged = made(100, None, &[0x16, 0xff, 0xff, 1, 2, 3]);
+    let mut bench = pgs_bench(vec![damaged, pgs(0), pgs(1)]);
+    bench.push(400);
+    bench.run();
+    assert_eq!(place(&mut bench, 400), Some(FIRST));
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+}
+
+#[test]
+fn a_replaced_bitmap_packet_shows_only_at_its_new_start() {
+    let mut bench = pgs_bench(vec![pgs(0), pgs(1)]);
+    bench.push(400);
+    bench.push(1_100);
+    bench.run();
+    assert_eq!(place(&mut bench, 400), Some(FIRST));
+    assert_eq!(place(&mut bench, 1_100), None);
+    bench.store.push(BITMAP, moved(pgs(0), 800));
+    bench.store.push(BITMAP, moved(pgs(1), 800));
+    bench.run();
+    assert_eq!(place(&mut bench, 400), None);
+    bench.run();
+    assert_eq!(place(&mut bench, 1_100), Some(FIRST));
+}
+
+#[test]
+fn a_replaced_bitmap_packet_is_redrawn_while_paused() {
+    let mut bench = pgs_bench(vec![pgs(0), pgs(1)]);
+    bench.push(400);
+    bench.show(400);
+    bench.run();
+    assert_eq!(place(&mut bench, 400), Some(FIRST));
+    bench.notes();
+    // The new start is after the picture, so only the change of the packet asks for a redraw.
+    bench.store.push(BITMAP, moved(pgs(0), 800));
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(place(&mut bench, 400), None);
+}
+
+#[test]
+fn a_bitmap_packet_read_again_is_not_decoded_again() {
+    let limit = cost(&pgs(0).packet);
+    let mut bench = Bench::with(bitmap_store(limit, SUBS_BITMAP_MKV, 1, vec![pgs(0)]));
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    assert!(bench.draw(400).is_some());
+    bench.notes();
+    bench.store.set_playhead(0, ms(10_000));
+    bench.store.push(BITMAP, pgs(1));
+    bench.store.set_playhead(0, ms(0));
+    assert!(bench.store.push(BITMAP, pgs(0)));
+    bench.run();
+    assert_eq!(bench.notes(), []);
+}
+
+#[test]
+fn a_bitmap_packet_behind_those_decoded_is_decoded_too() {
+    let mut bench = pgs_bench(vec![pgs(2), pgs(3)]);
+    bench.push(400);
+    bench.show(400);
+    bench.run();
+    assert_eq!(place(&mut bench, 400), None);
+    bench.notes();
+    bench.store.push(BITMAP, pgs(0));
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(place(&mut bench, 400), Some(FIRST));
+}
+
+#[test]
+fn a_bitmap_packet_at_the_start_of_the_last_one_decoded_is_read_in_order() {
+    let mut bench = pgs_bench(vec![pgs(2)]);
+    assert!(bench.draw(400).is_none());
+    bench.notes();
+    // It is next in the store, so nothing is decoded again, and it starts after the picture.
+    bench.store.push(BITMAP, moved(pgs(3), -800));
+    bench.run();
+    assert_eq!(bench.notes(), []);
+}
+
+#[test]
+fn a_bitmap_packet_that_arrived_before_is_not_late() {
+    // It is decoded 2.8 s after it shows, so it arrives a step before the window reaches it.
+    let mut packet = pgs(0);
+    packet.start = ms(3_000);
+    let mut bench = pgs_bench(vec![packet]);
+    assert!(bench.draw(400).is_none());
+    bench.notes();
+    bench.push(2_500);
+    bench.run();
+    assert_eq!(bench.notes(), []);
+    assert_eq!(place(&mut bench, 2_500), Some(FIRST));
+}
+
+#[test]
+fn a_bitmap_packet_from_before_the_window_is_left() {
+    let mut bench = pgs_bench(vec![moved(pgs(2), 69_000)]);
+    assert!(bench.draw(70_100).is_some());
+    bench.notes();
+    bench.store.push(BITMAP, pgs(0));
+    bench.run();
+    assert_eq!(bench.notes(), []);
+}
+
+#[test]
+fn a_late_bitmap_cue_is_drawn_while_paused() {
+    let mut bench = pgs_bench(Vec::new());
+    bench.push(200);
+    bench.show(200);
+    bench.run();
+    assert_eq!(place(&mut bench, 200), None);
+    bench.notes();
+    // It starts with the picture.
+    bench.store.push(BITMAP, pgs(0));
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(place(&mut bench, 200), Some(FIRST));
+    // One that starts later changes nothing that was drawn.
+    bench.store.push(BITMAP, pgs(2));
+    bench.run();
+    assert_eq!(bench.notes(), []);
+}
+
+#[test]
+fn a_late_bitmap_cue_is_judged_by_the_cue_time() {
+    let mut bench = pgs_bench(Vec::new());
+    bench.send(SubtitleCommand::Delay(ms(500)));
+    assert!(bench.draw(900).is_none());
+    bench.notes();
+    bench.store.push(BITMAP, bare(500));
+    bench.run();
+    assert_eq!(bench.notes(), []);
+    bench.seek(1);
+    assert!(bench.draw(900).is_none());
+    bench.notes();
+    bench.store.push(BITMAP, pgs(0));
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+}
+
+#[test]
+fn a_bitmap_track_selected_again_starts_afresh() {
+    let mut bench = all_pgs();
+    let first = bench.draw(400);
+    bench.send(SubtitleCommand::Select(None));
+    bench.run();
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    bench.run();
+    assert_eq!(bench.pixels(400), first);
+}
+
+#[test]
+fn a_bitmap_canvas_that_cannot_be_made_fails_the_track() {
+    let mut bench = all_pgs();
+    output(&mut bench, 20_000, 20);
+    assert!(bench.draw(400).is_none());
+    assert_eq!(bench.notes(), [failed(BITMAP, PlaybackError::Failed)]);
+}
+
+#[test]
+fn an_empty_output_draws_no_bitmap() {
+    let mut bench = all_pgs();
+    output(&mut bench, 0, 0);
+    assert!(bench.draw(400).is_none());
+    assert_eq!(bench.notes(), []);
+}
+
+#[test]
+fn a_track_follows_the_kind_of_the_part_on_the_screen() {
+    let parts = [
+        (path("first"), info(SUBS_ASS_FONT_MKV)),
+        (path("second"), info(SUBS_ASS_FONT_MKV)),
+    ];
+    let film = Arc::new(playable(&parts, &[]).unwrap());
+    let store = empty_store(STORE_LIMIT);
+    let ass = SubtitleSource::open(&demuxer(SUBS_ASS_FONT_MKV), 1);
+    store.describe(BITMAP, 0, ass);
+    let bitmap = SubtitleSource::open(&demuxer(SUBS_BITMAP_MKV), 1);
+    store.describe(BITMAP, 1, bitmap);
+    store.push(BITMAP, line(ASS, 0));
+    for number in [0, 1] {
+        let mut packet = moved(pgs(number), 2_000);
+        packet.segment = 1;
+        store.push(BITMAP, packet);
+    }
+    let mut bench = Bench::with(store.clone());
+    bench.send(SubtitleCommand::Film {
+        number: 1,
+        playable: film,
+        store,
+    });
+    bench.send(SubtitleCommand::Select(Some(BITMAP)));
+    bench.push(400);
+    bench.show(400);
+    bench.run();
+    let text = place(&mut bench, 400).unwrap();
+    assert_ne!(text, FIRST);
+    bench.push(2_400);
+    bench.show(2_400);
+    bench.run();
+    assert_eq!(place(&mut bench, 2_400), Some(FIRST));
+    // And back to the lines.
+    bench.seek(1);
+    bench.push(400);
+    bench.run();
+    assert_eq!(place(&mut bench, 400), Some(text));
+}
+
+#[test]
+fn a_picture_stamped_far_ahead_does_not_lose_the_bitmap() {
+    let mut bench = pgs_bench(vec![pgs(2), pgs(3)]);
+    bench.push(0);
+    bench.push(3_600_000);
+    bench.run();
+    // A packet that comes now is decoded for the wrong time, which forgets the cue as long over.
+    bench.store.push(BITMAP, pgs(0));
+    bench.run();
+    // The pictures are dropped because their times are wrong, and right ones follow.
+    bench.frames.clear();
+    bench.push(400);
+    bench.run();
+    assert_eq!(place(&mut bench, 400), Some(FIRST));
+}
+
+#[test]
+fn flushing_starts_the_bitmap_decoders_of_the_track_anew() {
+    let store = bitmap_store(STORE_LIMIT, SUBS_PGS_SUP, 0, Vec::new());
+    let mut sources = Sources::default();
+    // The segments of the first display set; the last one ends it.
+    let mut first_set = part(SUBS_PGS_SUP, 0);
+    first_set.truncate(5);
+    let mut pictures = |other: Option<TrackId>| {
+        let mut shown = 0;
+        for (number, segment) in first_set.iter().enumerate() {
+            if let (4, Some(track)) = (number, other) {
+                sources.flush(track).unwrap();
+            }
+            let Some(SubtitleSource::Bitmap(decoder)) = sources.get(&store, BITMAP, 0) else {
+                panic!("a bitmap track");
+            };
+            let subtitle = decoder.decode(&segment.packet).unwrap();
+            shown += subtitle.map_or(0, |subtitle| subtitle.rects().count());
+        }
+        shown
+    };
+    assert_eq!(pictures(Some(SRT)), 1);
+    // The decoder forgets the segments before the last one.
+    assert_eq!(pictures(Some(BITMAP)), 0);
 }
 
 /// The sidecar track of a film; no clip has a track of this number.

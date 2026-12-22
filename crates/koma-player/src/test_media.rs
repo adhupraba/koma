@@ -35,6 +35,8 @@ pub(crate) const SUBS_ASS_FONT_MKV: &[u8] =
 /// 2 s of H.264 in Matroska with a PGS, a `VobSub` and a DVB subtitle track.
 pub(crate) const SUBS_BITMAP_MKV: &[u8] =
     include_bytes!("../../koma-ffmpeg/tests/media/subs-bitmap.mkv");
+/// The PGS stream of [`SUBS_BITMAP_MKV`] with a packet for every segment.
+pub(crate) const SUBS_PGS_SUP: &[u8] = include_bytes!("../../koma-ffmpeg/tests/media/subs-pgs.sup");
 /// 2 s of H.264 in MP4 with a `mov_text` track.
 pub(crate) const SUBS_MOVTEXT_MP4: &[u8] =
     include_bytes!("../../koma-ffmpeg/tests/media/subs-movtext.mp4");

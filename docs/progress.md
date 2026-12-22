@@ -59,7 +59,6 @@ Step 6c, pull request 6c-6 (2026-12-22):
 
 Step 6c, pull request 6c-5 (2026-12-22):
 - 101 mutants in one pull request, above the cap of about 75 `koma-player` mutants; the macOS shards of the mutation gate may run near the 900 s budget.
-- Bitmap tracks report `UnsupportedCodec` once until plan task 12.
 
 Step 6c, pull request 6c-3 (2026-12-22):
 - In a file whose times jump (MPEG-TS), subtitle lines read after a jump and before picture or sound have closed it can all get one start, at the end of what was read. Each line takes a copy of the jump correction, so none learns from the one before. A later reading of the same packet replaces its start. A repeat of the same content with the same file times replaces the first copy until it is read again.

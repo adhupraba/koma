@@ -1,5 +1,6 @@
 //! Subtitles: what the demux thread hands on to the thread that draws them.
 
+mod bitmap;
 mod layout;
 mod queue;
 mod store;
@@ -46,10 +47,7 @@ pub(crate) enum SubtitleSource {
     /// The decoder gives ASS lines.
     Text(Box<SubtitleDecoder>),
     /// The decoder gives bitmaps.
-    Bitmap(
-        #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 12"))]
-        Box<SubtitleDecoder>,
-    ),
+    Bitmap(Box<SubtitleDecoder>),
     /// The decoder did not open.
     Unsupported(PlaybackError),
 }
