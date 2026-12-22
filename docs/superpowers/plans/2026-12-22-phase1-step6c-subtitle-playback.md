@@ -546,7 +546,13 @@ These replace the (start, hash) fed-set and the `watch` signature where the task
 - **Canvas of another epoch (task 11).** `CanvasQueue::take` changes nothing while the queue is in use, so `visible` can still hold the canvas of an earlier epoch. `frame_at` passes the canvas on only when `visible.epoch` equals the shown picture's epoch, and reports its disappearance as fresh. Test with the lock held.
 - **Change for the shown picture (task 8).** After a push, the worker reads `upcoming()` again and sends `SubtitleNote::Changed` also when the change's `from` is at or before `upcoming().shown`. Test while paused.
 - **Spare of another size (task 8).** A canvas returns to the spares with the size it was made with, also after `free()`. The worker compares a spare's width and height with the configuration and drops a mismatch. Test with a visible canvas returned after an output change.
-- **Far-ahead picture time (task 8).** When a waiting time is earlier than the last rendered one in the same epoch, the worker resets the queue and renders again, so that one wrong time does not stall the subtitles.
+- **Far-ahead picture time (task 8).** When the newest waiting time is earlier than the last rendered one in the same epoch, the worker resets the queue and renders again, so that one wrong time does not stall the subtitles.
+
+### Ruling from the task 8 review (binding for task 8)
+
+This replaces "ReadOrder is left as it is" in the `Ass` bullet of task 8.
+
+- **ASS in a film of several parts.** All parts share one `libass` track, which drops a `ReadOrder` that it has seen, and each part counts from 0. Segment 0 is fed unchanged. A later segment is fed `segment * 2^20` plus the original `ReadOrder` cut to 20 bits; a field that is no number is fed unchanged. The arrival counter of decoded text is not used, so that the repeats within a part are still dropped. Test: the same packets as segments 0 and 1, the second shifted, show both cues.
 
 ## Rulings
 

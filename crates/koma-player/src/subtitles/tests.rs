@@ -12,8 +12,8 @@ use koma_ffmpeg::{Packet, Rational, VideoFrame};
 use koma_subs::{MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
 
 use super::queue::{CanvasQueue, Visible};
-use super::text::{Sources, lasts, renumber};
-use super::worker::{SubtitleCommand, SubtitleNote, SubtitleWorker, next_time};
+use super::text::{Arrived, Fed, Sources, lasts, part_order, renumber};
+use super::worker::{SubtitleCommand, SubtitleNote, SubtitleWorker, next_time, settle};
 use super::*;
 use crate::frames::{FrameQueue, Shown};
 use crate::resolve::playable;
@@ -656,12 +656,110 @@ fn a_part_with_another_size_is_drawn_ahead_at_that_size() {
     bench.run();
     assert_eq!(bench.take(400).map(SubtitleCanvas::width), Some(320));
     assert_eq!(bench.take(1_100).map(SubtitleCanvas::width), Some(640));
-    bench.notes();
+    // Each part's first change is one for another size.
+    assert_eq!(
+        bench.notes(),
+        [SubtitleNote::Changed, SubtitleNote::Changed]
+    );
     // Its first picture on the screen draws once more, and then all rests.
     bench.show(1_100);
     bench.run();
     bench.run();
     assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+}
+
+#[test]
+fn an_unchanged_cue_of_a_part_with_another_video_is_published_once() {
+    let mut bench = Bench::selected(ASS);
+    bench.store.set_video(1, ms(1_000), geometry(640, 480));
+    bench.push(400);
+    bench.show(400);
+    bench.run();
+    assert!(bench.take(400).is_some());
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    // The window is hidden from here on: the picture of the first part stays the one on the screen.
+    for millis in [1_100, 1_200, 1_300, 1_400] {
+        bench.push(millis);
+    }
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert!(bench.canvases.has_room());
+}
+
+#[test]
+fn an_empty_output_from_the_start_draws_nothing() {
+    let mut bench = Bench::selected(ASS);
+    output(&mut bench, 0, 0);
+    assert!(bench.draw(400).is_none());
+    assert_eq!(bench.notes(), []);
+    output(&mut bench, 320, 240);
+    bench.run();
+    assert!(bench.take(400).is_some());
+}
+
+#[test]
+fn ass_lines_of_a_later_part_are_not_taken_for_repeats() {
+    let store = empty_store(STORE_LIMIT);
+    describe(&store, ASS);
+    store.describe(ASS, 1, SubtitleSource::open(&demuxer(SUBS_ASS_FONT_MKV), 1));
+    store.push(ASS, line(ASS, 0));
+    // The same packet, with the same `ReadOrder`, in a part that starts 2 s later.
+    let second = StoredPacket {
+        segment: 1,
+        ..moved(line(ASS, 0), 2_000)
+    };
+    store.push(ASS, second);
+    let mut bench = Bench::with(store);
+    bench.send(SubtitleCommand::Select(Some(ASS)));
+    let first = bench.draw(400).unwrap();
+    assert!(bench.draw(900).is_none());
+    assert_eq!(bench.draw(2_400), Some(first));
+}
+
+#[test]
+fn a_later_part_numbers_its_ass_lines_apart() {
+    let apart = |line: &[u8], segment| {
+        part_order(line, segment).map(|line| String::from_utf8(line).unwrap())
+    };
+    assert_eq!(apart(b"3,0,x", 0), None);
+    assert_eq!(apart(b"3,0,x", 1).as_deref(), Some("1048579,0,x"));
+    assert_eq!(apart(b"3,0,x", 2).as_deref(), Some("2097155,0,x"));
+    // Only 20 bits of the number in the file count.
+    assert_eq!(apart(b"1048581,x", 1).as_deref(), Some("1048581,x"));
+    assert_eq!(apart(b"2097157,x", 1).as_deref(), Some("1048581,x"));
+    // What is no number stays as it is.
+    for line in [&b"no,x"[..], b"-1,x", b",x", b"7", b"\xff,x"] {
+        assert_eq!(apart(line, 1), None);
+    }
+}
+
+#[test]
+fn a_stale_track_is_loaded_again_once_and_then_left_to_load() {
+    // To draw again before, loaded before, what each feed finds; loaded after, to draw again after.
+    for (before, loaded, found, stays, after) in [
+        (false, true, &[false][..], true, false),
+        (false, false, &[false], true, true),
+        (true, false, &[false], true, true),
+        (false, true, &[true, false], true, true),
+        (false, true, &[true, true], false, true),
+    ] {
+        let mut fed = loaded.then(Fed::default);
+        let mut redraw = before;
+        let mut script = found.iter();
+        let earliest = settle(&mut fed, &mut redraw, |fed| {
+            fed.get_or_insert_default();
+            let stale = *script.next().expect("no more feeds");
+            let earliest = Some(ms(7));
+            Ok::<_, ()>(Arrived { stale, earliest })
+        });
+        assert_eq!(earliest, Ok(Some(ms(7))), "{found:?}");
+        assert_eq!(script.len(), 0, "{found:?}");
+        assert_eq!(
+            (fed.is_some(), redraw),
+            (stays, after),
+            "{loaded} {found:?}"
+        );
+    }
 }
 
 #[test]

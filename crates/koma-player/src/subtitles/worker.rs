@@ -183,9 +183,13 @@ impl SubtitleWorker {
         screen.redraw |= upcoming.epoch != screen.epoch || screen.geometry != Some(geometry);
         screen.epoch = upcoming.epoch;
         screen.geometry = Some(geometry);
-        let ready = Renderer::ready(&mut film.renderer, &film.store, geometry, self.output)?;
-        // A renderer made or configured here comes with a redraw, so whether it changed says nothing new.
-        let Some((renderer, _)) = ready else {
+        // Feeding needs a renderer, not one of a size. One that is there is configured for the picture to draw only:
+        // parts can differ in video, and going back and forth between two would publish the same content every time.
+        // One is made only along with a redraw (a new selection, or another output after a failure).
+        if film.renderer.is_none() {
+            Renderer::ready(&mut film.renderer, &film.store, geometry, self.output)?;
+        }
+        let Some(renderer) = &mut film.renderer else {
             return Ok(false);
         };
         let earliest = self.feed(&film.store, &mut film.sources, renderer, selected)?;
@@ -227,25 +231,18 @@ impl SubtitleWorker {
         renderer: &mut Renderer,
         selected: &mut Selected,
     ) -> Result<Option<MediaTime>, PlaybackError> {
-        let mut reloaded = false;
-        loop {
+        let (track, style) = (selected.track, self.style);
+        settle(&mut selected.fed, &mut self.screen.redraw, |fed| {
             let session = &mut renderer.session;
             let feeding = Feeding {
-                track: selected.track,
+                track,
                 store,
                 sources,
                 session,
-                style: self.style,
+                style,
             };
-            let arrived = load(&mut selected.fed, feeding)?;
-            if !arrived.stale || reloaded {
-                return Ok(arrived.earliest);
-            }
-            // A line that was fed is wrong now, and `libass` takes none back.
-            selected.fed = None;
-            reloaded = true;
-            self.screen.redraw = true;
-        }
+            load(fed, feeding)
+        })
     }
 
     /// Renders the picture at `target` and publishes it when it differs, or has to be seen.
@@ -309,6 +306,32 @@ impl SubtitleWorker {
             self.publish_blank(epoch);
         }
     }
+}
+
+/// Feeds a track with `supply`, which loads one that is not loaded, and returns where the earliest new line starts. A
+/// line that was fed and is wrong now cannot be taken back, so the track is loaded again, once in a step: a line that
+/// is found wrong then leaves it to be loaded in the next one. A loaded track is drawn anew.
+pub(crate) fn settle<E>(
+    fed: &mut Option<Fed>,
+    redraw: &mut bool,
+    mut supply: impl FnMut(&mut Option<Fed>) -> Result<Arrived, E>,
+) -> Result<Option<MediaTime>, E> {
+    let mut once = |fed: &mut Option<Fed>| {
+        *redraw |= fed.is_none();
+        let arrived = supply(fed);
+        if arrived.as_ref().is_ok_and(|arrived| arrived.stale) {
+            *fed = None;
+        }
+        arrived
+    };
+    let arrived = once(fed).and_then(|arrived| {
+        if arrived.stale {
+            once(fed)
+        } else {
+            Ok(arrived)
+        }
+    });
+    arrived.map(|arrived| arrived.earliest)
 }
 
 /// Loads the track into the session when `fed` is `None`, and feeds it what has arrived.

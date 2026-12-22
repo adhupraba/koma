@@ -57,7 +57,11 @@ impl Sources {
     }
 }
 
-/// What a line read again has in common with itself: its segment, time in the file, duration and hash.
+/// The `ReadOrder`s that each part of a film has for itself in ASS.
+const PART_ORDERS: u64 = 1 << 20;
+
+/// What a line read again has in common with itself: its segment, time in the file, duration and hash. The data is
+/// known by its hash only, so two lines of one time and duration whose hashes collide are taken for one.
 type Identity = (usize, i64, Option<MediaTime>, u64);
 
 /// What the track in `libass` was given since it was loaded.
@@ -139,7 +143,9 @@ impl Fed {
             Some(SubtitleSource::Ass(header)) => {
                 self.head(session, || Cow::Borrowed(header)).map(|()| {
                     let duration = packet.duration.unwrap_or(DEFAULT_DURATION);
-                    chunk(session, packet.packet.data(), start, duration);
+                    let data = packet.packet.data();
+                    let apart = part_order(data, packet.segment);
+                    chunk(session, apart.as_deref().unwrap_or(data), start, duration);
                     Some(start)
                 })
             }
@@ -205,6 +211,18 @@ pub(crate) fn renumber(line: &[u8], order: u64) -> Option<Vec<u8>> {
     let mut renumbered = order.to_string().into_bytes();
     renumbered.extend_from_slice(&line[comma..]);
     Some(renumbered)
+}
+
+/// The ASS line of a later part, numbered apart from the other parts: they share one track, and each counts its
+/// `ReadOrder` from 0. Its own number counts to 20 bits. `None` where the line stays as it is: in the first part, or
+/// without a number.
+pub(crate) fn part_order(line: &[u8], segment: usize) -> Option<Vec<u8>> {
+    let comma = line.iter().position(|&byte| byte == b',')?;
+    let order: u64 = str::from_utf8(&line[..comma]).ok()?.parse().ok()?;
+    let part = segment as u64 * PART_ORDERS;
+    (segment > 0)
+        .then(|| renumber(line, part + order % PART_ORDERS))
+        .flatten()
 }
 
 /// How long a decoded line shows: from its start offset to its end offset, else as long as its packet, else 5 s.
