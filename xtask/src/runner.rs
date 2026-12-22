@@ -9,6 +9,7 @@
 use crate::system::{System, remove_dir_if_present, stdout_of};
 use crate::tools::HostOs;
 use anyhow::Context;
+use std::io::Write;
 
 /// The xtask command cargo starts test binaries with.
 pub const COMMAND: &str = "test-runner";
@@ -44,10 +45,23 @@ pub fn install(os: HostOs, sys: &mut dyn System) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How libtest's summary of a failed run starts.
+const FAILED_SUMMARY: &str = "test result: FAILED.";
+
+/// How the runner's line about a test binary that failed without that summary starts.
+pub const ABNORMAL_EXIT: &str = "xtask test-runner: the test binary failed without a test summary:";
+
 /// Whether a line of a test binary's output is libtest's summary of a failed run.
 #[must_use]
 pub fn reports_failure(line: &[u8]) -> bool {
-    line.starts_with(b"test result: FAILED.")
+    line.starts_with(FAILED_SUMMARY.as_bytes())
+}
+
+/// Whether a line of a mutant's log shows that a test binary ran and failed: libtest's summary, or the runner's line
+/// for one that crashed or exited before it.
+#[must_use]
+pub fn shows_failure(line: &str) -> bool {
+    line.starts_with(FAILED_SUMMARY) || line.starts_with(ABNORMAL_EXIT)
 }
 
 /// Runs a test binary in the folder cargo started the runner in, with `RUSTC_BOOTSTRAP` set, and says whether it
@@ -55,16 +69,26 @@ pub fn reports_failure(line: &[u8]) -> bool {
 ///
 /// A failed binary is killed as soon as libtest has printed its summary. With `--fail-fast` libtest returns while
 /// other tests are still running, and a process that exits then can crash or, with GPU tests, hang (seen on Linux,
-/// 2026-12-22), which the mutation gate would report as a timeout.
+/// 2026-12-22), which the mutation gate would report as a timeout. A binary that fails without the summary ends by
+/// itself, and a line on `out` says how.
 ///
 /// # Errors
-/// Fails when the binary cannot be started.
-pub fn run(sys: &mut dyn System, program: &str, args: &[String]) -> anyhow::Result<bool> {
+/// Fails when the binary cannot be started or waited for.
+pub fn run(
+    sys: &mut dyn System,
+    program: &str,
+    args: &[String],
+    out: &mut dyn Write,
+) -> anyhow::Result<bool> {
     sys.set_child_env("RUSTC_BOOTSTRAP", "1");
-    let outcome = sys
+    let ended = sys
         .run_here(program, args, reports_failure)
-        .with_context(|| format!("cannot start {program}"))?;
-    Ok(outcome.success)
+        .with_context(|| format!("cannot run {program}"))?;
+    if let (false, Some(status)) = (ended.success, &ended.status) {
+        // On a line of its own, whatever the binary left unfinished.
+        let _ = writeln!(out, "\n{ABNORMAL_EXIT} {status}");
+    }
+    Ok(ended.success)
 }
 
 #[cfg(test)]
@@ -154,30 +178,47 @@ mod tests {
         assert_eq!(error.to_string(), "cannot copy /ws/target/debug/xtask");
     }
 
+    fn summary(passed: bool) -> &'static [u8] {
+        if passed {
+            b"test result: ok. 1 passed; 0 failed\n"
+        } else {
+            b"test a ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n"
+        }
+    }
+
+    /// Runs the runner for `/ws/t` and returns its verdict and what it added to the output.
+    fn verdict(sys: &mut FakeSystem) -> (bool, String) {
+        let mut out = Vec::new();
+        let passed = run(sys, "/ws/t", &[], &mut out).unwrap();
+        (passed, String::from_utf8(out).unwrap())
+    }
+
     #[test]
     fn run_sets_rustc_bootstrap_and_keeps_the_folder() {
         let mut sys = FakeSystem::default();
-        assert!(run(&mut sys, "/ws/t", &["-q".to_owned()]).unwrap());
+        assert!(run(&mut sys, "/ws/t", &["-q".to_owned()], &mut Vec::new()).unwrap());
         assert_eq!(sys.commands, ["[env] RUSTC_BOOTSTRAP=1", "[here] /ws/t -q"]);
     }
 
     #[test]
-    fn run_reports_a_failed_test_binary() {
-        let mut sys = FakeSystem::default().with_run("/ws/t", false, 0);
-        assert!(!run(&mut sys, "/ws/t", &[]).unwrap());
+    fn run_adds_nothing_when_the_summary_tells_the_result() {
+        // A binary with a failed summary may hang while it exits, so its own exit status never arrives.
+        let mut sys = FakeSystem::default().with_output("/ws/t", summary(false));
+        assert_eq!(verdict(&mut sys), (false, String::new()));
+        let mut sys = FakeSystem::default().with_output("/ws/t", summary(true));
+        assert_eq!(verdict(&mut sys), (true, String::new()));
     }
 
     #[test]
-    fn run_fails_a_binary_as_soon_as_libtest_reports_a_failure() {
-        // Such a binary may hang while it exits, so its own exit status never arrives.
-        let mut sys = FakeSystem::default().with_output(
-            "/ws/t",
-            b"test a ... FAILED\ntest result: FAILED. 0 passed; 1 failed\n",
+    fn run_says_how_a_binary_without_a_summary_failed() {
+        let mut sys = FakeSystem::default().with_run("/ws/t", false, 0);
+        let (passed, added) = verdict(&mut sys);
+        assert!(!passed);
+        assert_eq!(
+            added,
+            "\nxtask test-runner: the test binary failed without a test summary: exit status: 101\n"
         );
-        assert!(!run(&mut sys, "/ws/t", &[]).unwrap());
-        let mut sys =
-            FakeSystem::default().with_output("/ws/t", b"test result: ok. 1 passed; 0 failed\n");
-        assert!(run(&mut sys, "/ws/t", &[]).unwrap());
+        assert!(shows_failure(added.trim_start()));
     }
 
     #[test]
@@ -191,9 +232,18 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_is_shown_by_the_summary_or_the_runner() {
+        assert!(shows_failure("test result: FAILED. 0 passed; 1 failed"));
+        assert!(shows_failure(&format!("{ABNORMAL_EXIT} signal: 11")));
+        assert!(!shows_failure("test result: ok. 1 passed"));
+        assert!(!shows_failure("-test result: FAILED."));
+        assert!(!shows_failure("error: could not execute process"));
+    }
+
+    #[test]
     fn run_fails_when_the_binary_cannot_start() {
         let mut sys = FakeSystem::default().with_unstartable("/ws/t");
-        let error = run(&mut sys, "/ws/t", &[]).unwrap_err();
-        assert_eq!(error.to_string(), "cannot start /ws/t");
+        let error = run(&mut sys, "/ws/t", &[], &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "cannot run /ws/t");
     }
 }

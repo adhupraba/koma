@@ -34,6 +34,17 @@ static UNVIABLE_LOG: LazyLock<Regex> = LazyLock::new(|| {
         .expect("invariant: constant pattern")
 });
 
+/// How the linker's failure starts in a mutant's log. rustc reports it as an error too, but it says nothing about
+/// the mutant.
+const LINK_ERROR: &str = "error: linking with ";
+
+/// The log of each caught mutant in cargo-mutants' `outcomes.json`.
+#[allow(clippy::expect_used)] // invariant: constant pattern
+static CAUGHT_LOG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""summary":\s*"CaughtMutant",\s*"log_path":\s*"([^"]+)""#)
+        .expect("invariant: constant pattern")
+});
+
 /// Where the diff for `cargo mutants --in-diff` is written.
 pub const DIFF_PATH: &str = "target/xtask/mutants.diff";
 
@@ -295,18 +306,29 @@ fn mutants_on_diff(
 /// The logs of the mutants that cargo-mutants found unviable, from its `outcomes.json`.
 #[must_use]
 pub fn unviable_logs(outcomes: &str) -> Vec<&str> {
-    UNVIABLE_LOG
+    logs_matching(&UNVIABLE_LOG, outcomes)
+}
+
+/// The logs of the mutants that cargo-mutants counts as caught, from its `outcomes.json`.
+#[must_use]
+pub fn caught_logs(outcomes: &str) -> Vec<&str> {
+    logs_matching(&CAUGHT_LOG, outcomes)
+}
+
+fn logs_matching<'a>(pattern: &Regex, outcomes: &'a str) -> Vec<&'a str> {
+    pattern
         .captures_iter(outcomes)
         .filter_map(|found| found.get(1))
         .map(|log| log.as_str())
         .collect()
 }
 
-/// Runs cargo-mutants without the output of an earlier run, then checks that every mutant that did not build was
-/// rejected by rustc (ADR-0043).
+/// Runs cargo-mutants without the output of an earlier run, then checks in its logs that every mutant that did not
+/// build was rejected by rustc (ADR-0043) and that every caught one made a test fail (ADR-0054).
 ///
 /// Settings that break every build, such as a cargo argument that a crate refuses, make cargo-mutants count each
-/// mutant as unviable, and the run would pass without testing anything.
+/// mutant as unviable; a test binary that cannot run makes it count each one as caught. Either way the run would pass
+/// without testing anything.
 fn run_mutants(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict> {
     remove_dir_if_present(sys, MUTANTS_OUT)
         .with_context(|| format!("cannot remove {MUTANTS_OUT}"))?;
@@ -318,26 +340,52 @@ fn run_mutants(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict>
     let Some(outcomes) = read_if_present(sys, &format!("{MUTANTS_OUT}/outcomes.json"))? else {
         return Ok(verdict);
     };
-    let logs = unviable_logs(&outcomes);
-    let listed = read_if_present(sys, &format!("{MUTANTS_OUT}/unviable.txt"))?.unwrap_or_default();
-    if logs.len() != listed.lines().count() {
-        anyhow::bail!(
-            "cannot find the log of every unviable mutant in {MUTANTS_OUT}/outcomes.json"
-        );
-    }
-    for log in logs {
-        let path = format!("{MUTANTS_OUT}/{log}");
-        let text = sys
-            .read_to_string(&path)
-            .with_context(|| format!("cannot read {path}"))?;
-        let plain = COLOUR.replace_all(&text, "");
-        if !plain.lines().any(|line| line.starts_with(COMPILE_ERROR)) {
+    for (path, log) in read_logs(sys, "unviable", &unviable_logs(&outcomes))? {
+        let has = |start: &str| log.lines().any(|line| line.starts_with(start));
+        if has(LINK_ERROR) {
+            return Ok(Verdict::Failed(Some(format!(
+                "a mutant did not link ({path}); check the build tools and the disk"
+            ))));
+        }
+        if !has(COMPILE_ERROR) {
             return Ok(Verdict::Failed(Some(format!(
                 "a mutant did not build, but rustc did not reject it ({path}); check the cargo-mutants settings"
             ))));
         }
     }
+    for (path, log) in read_logs(sys, "caught", &caught_logs(&outcomes))? {
+        if !log.lines().any(runner::shows_failure) {
+            return Ok(Verdict::Failed(Some(format!(
+                "a mutant counts as caught, but no test failed ({path}); check the test runner"
+            ))));
+        }
+    }
     Ok(verdict)
+}
+
+/// The path and the text, without colour codes, of each of `logs`, the logs of the mutants of one outcome; there must
+/// be one for every mutant in cargo-mutants' list of that outcome.
+fn read_logs(
+    sys: &dyn System,
+    outcome: &str,
+    logs: &[&str],
+) -> anyhow::Result<Vec<(String, String)>> {
+    let listed = read_if_present(sys, &format!("{MUTANTS_OUT}/{outcome}.txt"))?.unwrap_or_default();
+    if logs.len() != listed.lines().count() {
+        anyhow::bail!(
+            "cannot find the log of every {outcome} mutant in {MUTANTS_OUT}/outcomes.json"
+        );
+    }
+    logs.iter()
+        .map(|log| {
+            let path = format!("{MUTANTS_OUT}/{log}");
+            let text = sys
+                .read_to_string(&path)
+                .with_context(|| format!("cannot read {path}"))?;
+            let plain = COLOUR.replace_all(&text, "").into_owned();
+            Ok((path, plain))
+        })
+        .collect()
 }
 
 /// The contents of `path`, or `None` when there is no such file.
@@ -951,11 +999,19 @@ pub(crate) mod tests {
         format!("{{\n  \"outcomes\": [\n{}\n  ]\n}}\n", entries.join(",\n"))
     }
 
+    const TEST_FAILED: &str = "running 2 tests\ntest result: FAILED. 1 passed; 1 failed\n";
+
+    /// Adds the list and the log of the one caught mutant that `outcomes` names.
+    fn with_caught(sys: FakeSystem, log: &str) -> FakeSystem {
+        sys.with_file("mutants.out/caught.txt", "a: mutant\n")
+            .with_file("mutants.out/log/caught.log", log)
+    }
+
     /// A system whose cargo-mutants run left these unviable mutants, each with its log.
     fn with_unviable(sys: FakeSystem, logs: &[(&str, &str)]) -> FakeSystem {
         let names: Vec<&str> = logs.iter().map(|(name, _)| *name).collect();
         let listed = "a: mutant\n".repeat(names.len());
-        let sys = sys
+        let sys = with_caught(sys, TEST_FAILED)
             .with_file("mutants.out/outcomes.json", &outcomes(&names))
             .with_file("mutants.out/unviable.txt", &listed);
         logs.iter().fold(sys, |sys, (name, log)| {
@@ -1032,9 +1088,85 @@ pub(crate) mod tests {
 
     #[test]
     fn outcomes_without_a_list_mean_no_unviable_mutant() {
-        let mut sys =
-            passing_system(RUST_DIFF).with_file("mutants.out/outcomes.json", &outcomes(&[]));
+        let mut sys = with_caught(passing_system(RUST_DIFF), TEST_FAILED)
+            .with_file("mutants.out/outcomes.json", &outcomes(&[]));
         assert!(mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap());
+    }
+
+    /// A run that reports one caught mutant with this log.
+    fn caught_with(log: &str) -> FakeSystem {
+        with_caught(passing_system(RUST_DIFF), log)
+            .with_file("mutants.out/outcomes.json", &outcomes(&[]))
+    }
+
+    fn gate_of(mut sys: FakeSystem) -> (bool, String) {
+        let mut out = Vec::new();
+        let passed = mutants(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap();
+        (passed, output(out))
+    }
+
+    #[test]
+    fn caught_logs_are_read_from_the_outcomes() {
+        assert_eq!(caught_logs(&outcomes(&["log/a.log"])), ["log/caught.log"]);
+    }
+
+    #[test]
+    fn a_caught_mutant_needs_a_failed_test_in_its_log() {
+        let abnormal = format!("running 1 test\n{} signal: 11\n", runner::ABNORMAL_EXIT);
+        let coloured = "test result: \u{1b}[31mFAILED\u{1b}[m. 0 passed\n";
+        for log in [TEST_FAILED, &abnormal, coloured] {
+            assert!(gate_of(caught_with(log)).0, "{log}");
+        }
+    }
+
+    #[test]
+    fn a_mutant_caught_without_a_failed_test_fails_the_run() {
+        // Cargo could not run the test binary: cargo-mutants counts that as caught.
+        let log = "-test result: FAILED. (the mutation diff)\nerror: could not execute process\n";
+        assert_eq!(
+            gate_of(caught_with(log)),
+            (
+                false,
+                "[FAILED] mutants: a mutant counts as caught, but no test failed (mutants.out/log/caught.log); \
+                 check the test runner\n"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn outcomes_that_miss_a_caught_mutant_are_an_error() {
+        let mut sys =
+            caught_with(TEST_FAILED).with_file("mutants.out/caught.txt", "a: mutant\nb: mutant\n");
+        let error = mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "cannot find the log of every caught mutant in mutants.out/outcomes.json"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_caught_list_or_log_is_an_error() {
+        for path in ["mutants.out/caught.txt", "mutants.out/log/caught.log"] {
+            let mut sys = caught_with(TEST_FAILED).with_unreadable(path);
+            let error =
+                mutants(HostOs::Linux, &mut sys, &mut Vec::new(), "HEAD", None).unwrap_err();
+            assert_eq!(error.to_string(), format!("cannot read {path}"));
+        }
+    }
+
+    #[test]
+    fn a_mutant_that_only_failed_to_link_fails_the_run() {
+        let log = "error: linking with `cc` failed: exit status: 1\nerror: could not compile `a` (lib test)\n";
+        let sys = with_unviable(passing_system(RUST_DIFF), &[("log/a.log", log)]);
+        assert_eq!(
+            gate_of(sys),
+            (
+                false,
+                "[FAILED] mutants: a mutant did not link (mutants.out/log/a.log); check the build tools and the disk\n"
+                    .to_owned()
+            )
+        );
     }
 
     #[test]

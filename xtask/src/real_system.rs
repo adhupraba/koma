@@ -3,8 +3,8 @@
 //! Excluded from coverage ([coverage exclusions](../../docs/testing/coverage-exclusions.md)): it only passes
 //! parameters to the standard library; every decision lives in [`crate::system`] and the checks.
 
-use crate::system::{Captured, RunOutcome, System, absolute_path, normalize, relay};
-use std::io::{self, BufReader};
+use crate::system::{Captured, Ended, RunOutcome, System, absolute_path, normalize, supervise};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -45,26 +45,13 @@ impl System for RealSystem {
         program: &str,
         args: &[String],
         stop: fn(&[u8]) -> bool,
-    ) -> io::Result<RunOutcome> {
-        let started = Instant::now();
+    ) -> io::Result<Ended> {
         let mut child = Command::new(program)
             .args(args)
             .envs(self.child_env.iter().map(|(key, value)| (key, value)))
             .stdout(Stdio::piped())
             .spawn()?;
-        let stopped = child
-            .stdout
-            .take()
-            .is_some_and(|from| relay(&mut BufReader::new(from), &mut io::stdout().lock(), stop));
-        if stopped {
-            // It may already have ended; `wait` reports what matters.
-            let _ = child.kill();
-        }
-        let status = child.wait()?;
-        Ok(RunOutcome {
-            success: status.success() && !stopped,
-            elapsed: started.elapsed(),
-        })
+        supervise(&mut child, &mut io::stdout().lock(), stop)
     }
 
     fn current_exe(&self) -> io::Result<String> {
