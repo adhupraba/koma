@@ -11,6 +11,7 @@ mod live;
 mod markup;
 
 pub mod ass_writer;
+pub mod bitmap;
 pub mod canvas;
 pub mod cue;
 pub mod fonts;

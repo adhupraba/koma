@@ -1,5 +1,6 @@
 //! Reusable premultiplied RGBA8 subtitle canvas with sRGB gamma-space blending.
 
+use crate::bitmap::{Axis, BitmapImage};
 use crate::colour::VideoColour;
 use crate::{AssMatrix, FfiError, Image};
 
@@ -68,6 +69,17 @@ fn blend_pixel(dst: &mut [u8], src: [u32; 3], alpha: u32) {
     }
 }
 
+/// Premultiplied source-over.
+fn blend_premultiplied(dst: &mut [u8], src: [u8; 4]) {
+    let inv = 255 - u32::from(src[3]);
+    for (out, channel) in dst.iter_mut().zip(src) {
+        // `channel <= alpha`, so the sum is at most 255.
+        #[allow(clippy::cast_possible_truncation)]
+        let blended = (u32::from(channel) + (u32::from(*out) * inv + 127) / 255) as u8;
+        *out = blended;
+    }
+}
+
 struct Bounds {
     min_x: u32,
     min_y: u32,
@@ -76,6 +88,15 @@ struct Bounds {
 }
 
 impl Bounds {
+    fn empty() -> Self {
+        Self {
+            min_x: u32::MAX,
+            min_y: u32::MAX,
+            max_x: 0,
+            max_y: 0,
+        }
+    }
+
     fn include(&mut self, x: u32, y: u32) {
         self.min_x = self.min_x.min(x);
         self.min_y = self.min_y.min(y);
@@ -99,8 +120,8 @@ impl Bounds {
 
 /// Reusable premultiplied RGBA8 subtitle canvas in encoded sRGB space.
 ///
-/// Allocates once in [`SubtitleCanvas::new`]; [`SubtitleCanvas::clear`] and
-/// [`SubtitleCanvas::compose`] reuse the backing buffer with zero heap allocation.
+/// Allocates once in [`SubtitleCanvas::new`]; [`SubtitleCanvas::clear`], [`SubtitleCanvas::compose`]
+/// and [`SubtitleCanvas::compose_bitmaps`] reuse the backing buffer with zero heap allocation.
 pub struct SubtitleCanvas {
     width: u32,
     height: u32,
@@ -178,12 +199,7 @@ impl SubtitleCanvas {
         let canvas_w = i64::from(self.width);
         let canvas_h = i64::from(self.height);
         let row_stride = self.width as usize * 4;
-        let mut bounds = Bounds {
-            min_x: u32::MAX,
-            min_y: u32::MAX,
-            max_x: 0,
-            max_y: 0,
-        };
+        let mut bounds = Bounds::empty();
 
         for image in images {
             let opacity = u32::from(image.opacity());
@@ -237,9 +253,58 @@ impl SubtitleCanvas {
             }
         }
 
-        let current = bounds.into_rect();
-        self.dirty = current;
-        union_rect(previous, current)
+        self.finish(previous, bounds)
+    }
+
+    /// Like [`SubtitleCanvas::compose`], for bitmaps placed in a picture of `source` (width,
+    /// height) that is scaled into the `video` rectangle of the canvas.
+    ///
+    /// Each pixel is sampled bilinearly and blended premultiplied source-over; nothing is drawn
+    /// outside `video` or the canvas, or when a side of `source` or `video` is zero.
+    pub fn compose_bitmaps(
+        &mut self,
+        images: &[BitmapImage],
+        source: (u32, u32),
+        video: Rect,
+    ) -> Option<Rect> {
+        let previous = self.clear();
+        let mut bounds = Bounds::empty();
+        let horizontal = Axis {
+            source: source.0,
+            start: video.x,
+            length: video.width,
+            canvas: self.width,
+        };
+        let vertical = Axis {
+            source: source.1,
+            start: video.y,
+            length: video.height,
+            canvas: self.height,
+        };
+        let row_stride = self.width as usize * 4;
+        for image in images {
+            let columns = horizontal.covered(image.x, image.width);
+            for y in vertical.covered(image.y, image.height) {
+                let v = vertical.sample(y, image.y);
+                let row_start = y as usize * row_stride;
+                for x in columns.clone() {
+                    let src = image.sample(horizontal.sample(x, image.x), v);
+                    if src[3] == 0 {
+                        continue;
+                    }
+                    let offset = row_start + x as usize * 4;
+                    blend_premultiplied(&mut self.pixels[offset..offset + 4], src);
+                    bounds.include(x, y);
+                }
+            }
+        }
+        self.finish(previous, bounds)
+    }
+
+    /// Records the new content box and returns the upload rectangle.
+    fn finish(&mut self, previous: Option<Rect>, bounds: Bounds) -> Option<Rect> {
+        self.dirty = bounds.into_rect();
+        union_rect(previous, self.dirty)
     }
 }
 
@@ -249,6 +314,7 @@ mod tests {
 
     use super::*;
     use crate::ImageKind;
+    use crate::bitmap::BitmapImage;
     use crate::colour::VideoMatrix;
 
     const BT709_TV: VideoColour = VideoColour {
@@ -697,6 +763,177 @@ mod tests {
             BT709_TV,
         );
         assert_eq!(canvas.pixels.capacity(), cap);
+    }
+
+    fn bitmap(x: u32, y: u32, width: u32, height: u32, colours: &[u32]) -> BitmapImage {
+        let indices: Vec<u8> = (0..).take(colours.len()).collect();
+        BitmapImage::from_indexed(x, y, width, height, width as usize, &indices, colours).unwrap()
+    }
+
+    fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn bitmaps_at_scale_one_are_copied_exactly() {
+        let mut canvas = SubtitleCanvas::new(8, 6).unwrap();
+        let image = bitmap(
+            3,
+            2,
+            2,
+            2,
+            &[0xFFFF_0000, 0x8000_FF00, 0x0100_00FF, 0x40FF_FFFF],
+        );
+        let drawn = canvas.compose_bitmaps(&[image], (8, 6), rect(0, 0, 8, 6));
+        assert_eq!(drawn, Some(rect(3, 2, 2, 2)));
+        assert_eq!(canvas.dirty(), drawn);
+        for y in 0..6 {
+            for x in 0..8 {
+                let expected = match (x, y) {
+                    (3, 2) => [255, 0, 0, 255],
+                    (4, 2) => [0, 128, 0, 128],
+                    (3, 3) => [0, 0, 1, 1],
+                    (4, 3) => [64, 64, 64, 64],
+                    _ => [0; 4],
+                };
+                assert_eq!(pixel(&canvas, x, y), expected, "({x}, {y})");
+            }
+        }
+    }
+
+    // Bilinear sample of premultiplied texels at (u, v), transparent outside.
+    fn reference_sample(texels: &[[u8; 4]; 4], u: f64, v: f64) -> [u8; 4] {
+        let mut sum = [0.0_f64; 4];
+        for (index, texel) in texels.iter().enumerate() {
+            let tx = f64::from(u8::try_from(index % 2).unwrap());
+            let ty = f64::from(u8::try_from(index / 2).unwrap());
+            let weight = (1.0 - (u - tx).abs()).max(0.0) * (1.0 - (v - ty).abs()).max(0.0);
+            for channel in 0..4 {
+                sum[channel] += weight * f64::from(texel[channel]);
+            }
+        }
+        // A weighted mean of bytes, rounded, is a byte.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let rounded = sum.map(|value| value.round() as u8);
+        rounded
+    }
+
+    #[test]
+    fn bitmaps_scale_into_the_video_rectangle() {
+        let mut canvas = SubtitleCanvas::new(24, 32).unwrap();
+        let image = bitmap(
+            1,
+            0,
+            2,
+            2,
+            &[0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF, 0x80FF_FFFF],
+        );
+        let texels = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [128, 128, 128, 128],
+        ];
+        // A 4x3 picture shown at twice the size, offset by (10, 20).
+        let drawn = canvas.compose_bitmaps(&[image], (4, 3), rect(10, 20, 8, 6));
+        for y in 0..32 {
+            for x in 0..24 {
+                let inside = (10..18).contains(&x) && (20..26).contains(&y);
+                let expected = if inside {
+                    let u = (f64::from(x - 10) + 0.5) * 4.0 / 8.0 - 0.5 - 1.0;
+                    let v = (f64::from(y - 20) + 0.5) * 3.0 / 6.0 - 0.5;
+                    reference_sample(&texels, u, v)
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(pixel(&canvas, x, y), expected, "({x}, {y})");
+            }
+        }
+        // The top edge is cut at the video rectangle.
+        assert_eq!(drawn, Some(rect(11, 20, 6, 5)));
+    }
+
+    #[test]
+    fn bitmaps_are_clipped_to_the_video_rectangle_and_the_canvas() {
+        let mut canvas = SubtitleCanvas::new(4, 4).unwrap();
+        let image = bitmap(0, 0, 2, 2, &[0xFFFF_FFFF; 4]);
+        let images = std::slice::from_ref(&image);
+        assert_eq!(
+            canvas.compose_bitmaps(images, (2, 2), rect(3, 3, 8, 8)),
+            Some(rect(3, 3, 1, 1))
+        );
+        assert_eq!(canvas.pixels().iter().filter(|&&byte| byte != 0).count(), 4);
+        // A rectangle beyond the canvas draws nothing and clears the previous frame.
+        assert_eq!(
+            canvas.compose_bitmaps(images, (2, 2), rect(9, 9, 2, 2)),
+            Some(rect(3, 3, 1, 1))
+        );
+        assert_eq!(canvas.dirty(), None);
+        assert!(canvas.pixels().iter().all(|&byte| byte == 0));
+    }
+
+    #[test]
+    fn a_zero_source_or_video_side_draws_nothing() {
+        let mut canvas = SubtitleCanvas::new(4, 4).unwrap();
+        let image = bitmap(0, 0, 2, 2, &[0xFFFF_FFFF; 4]);
+        let images = std::slice::from_ref(&image);
+        for (source, video) in [
+            ((0, 2), rect(0, 0, 4, 4)),
+            ((2, 0), rect(0, 0, 4, 4)),
+            ((2, 2), rect(0, 0, 0, 4)),
+            ((2, 2), rect(0, 0, 4, 0)),
+        ] {
+            canvas.compose_bitmaps(images, (2, 2), rect(0, 0, 2, 2));
+            assert_eq!(
+                canvas.compose_bitmaps(images, source, video),
+                Some(rect(0, 0, 2, 2)),
+                "{source:?} {video:?}"
+            );
+            assert_eq!(canvas.dirty(), None);
+            assert!(canvas.pixels().iter().all(|&byte| byte == 0));
+        }
+    }
+
+    #[test]
+    fn bitmaps_blend_over_each_other_and_report_the_dirty_union() {
+        let mut canvas = SubtitleCanvas::new(8, 8).unwrap();
+        let capacity = canvas.pixels.capacity();
+        let whole = rect(0, 0, 8, 8);
+        let below = bitmap(1, 1, 1, 1, &[0xFF40_8020]);
+        let above = bitmap(1, 1, 1, 1, &[0x80C0_C0C0]);
+        let beside = bitmap(4, 5, 1, 1, &[0x80FF_0000]);
+        let clear = bitmap(7, 7, 1, 1, &[0x00FF_FFFF]);
+        let first = canvas.compose_bitmaps(
+            &[below, above.clone(), beside.clone(), clear],
+            (8, 8),
+            whole,
+        );
+        assert_eq!(first, Some(rect(1, 1, 4, 5)));
+        // above is [96, 96, 96, 128] premultiplied; the rest of below shows through by 127/255.
+        assert_eq!(pixel(&canvas, 1, 1), [128, 160, 112, 255]);
+        assert_eq!(pixel(&canvas, 4, 5), [128, 0, 0, 128]);
+        assert_eq!(pixel(&canvas, 7, 7), [0; 4]);
+
+        // Over itself: alpha 128 + 128 * 127 / 255.
+        let second = canvas.compose_bitmaps(&[beside.clone(), beside], (8, 8), whole);
+        assert_eq!(second, Some(rect(1, 1, 4, 5)));
+        assert_eq!(pixel(&canvas, 4, 5), [192, 0, 0, 192]);
+        assert_eq!(pixel(&canvas, 1, 1), [0; 4]);
+        assert_eq!(canvas.dirty(), Some(rect(4, 5, 1, 1)));
+
+        let third = canvas.compose_bitmaps(&[above], (8, 8), whole);
+        assert_eq!(third, Some(rect(1, 1, 4, 5)));
+        assert_eq!(
+            canvas.compose_bitmaps(&[], (8, 8), whole),
+            Some(rect(1, 1, 1, 1))
+        );
+        assert_eq!(canvas.compose_bitmaps(&[], (8, 8), whole), None);
+        assert_eq!(canvas.pixels.capacity(), capacity);
     }
 
     // Compares integer premultiplied sRGB over against an f64 reference (<= 1 LSB per layer,

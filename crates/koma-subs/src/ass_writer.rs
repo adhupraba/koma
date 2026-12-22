@@ -16,6 +16,8 @@ const NANOS_PER_CENTISECOND: i64 = 10_000_000;
 const HALF_CENTISECOND: i64 = 5_000_000;
 const PERCENT_FULL: u32 = 10_000;
 const WORD_JOINER: char = '\u{2060}';
+// What libass assumes for a script that states neither `PlayResX` nor `PlayResY`.
+const DEFAULT_PLAY_RES: (u32, u32) = (384, 288);
 
 /// Writes `cues` as an ASS script using `style` for the single `Default` style.
 ///
@@ -25,30 +27,8 @@ const WORD_JOINER: char = '\u{2060}';
 /// placement becomes an alignment and optional position tag.
 #[must_use]
 pub fn write(cues: &[Cue], style: TextStyle) -> String {
-    let mut out = String::with_capacity(cues.len().saturating_mul(128).saturating_add(512));
-    let primary = ass_colour(0, style::colour_rgb(style));
-    let (border_style, border_rgb, border_alpha) = style::background_style(style);
-    let outline_colour = ass_colour(border_alpha, border_rgb);
-    let font_name = style::FONT_NAME;
-    let font_size = style::size_points(style);
-    let outline_width = style::OUTLINE_WIDTH;
-    let margin_horizontal = style::MARGIN_HORIZONTAL;
-    let margin_vertical = style::MARGIN_VERTICAL;
-    let play_res_x = style::PLAY_RES_X;
-    let play_res_y = style::PLAY_RES_Y;
-
-    let _ = write!(
-        out,
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: {play_res_x}\nPlayResY: {play_res_y}\nWrapStyle: 0\nScaledBorderAndShadow: yes\nYCbCr Matrix: None\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-    );
-    let _ = writeln!(
-        out,
-        "Style: Default,{font_name},{font_size},{primary},{primary},{outline_colour},&H00000000,0,0,0,0,100,100,0,0,{border_style},{outline_width},0,2,{margin_horizontal},{margin_horizontal},{margin_vertical},1"
-    );
-    let _ = write!(
-        out,
-        "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    );
+    let mut out = stream_header(style, (style::PLAY_RES_X, style::PLAY_RES_Y));
+    out.reserve(cues.len().saturating_mul(128));
 
     for cue in cues {
         let start = centiseconds(cue.start);
@@ -65,6 +45,76 @@ pub fn write(cues: &[Cue], style: TextStyle) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Writes an ASS script up to and including the `[Events]` `Format:` line for `style`, for a script
+/// resolution of `play_res` (`PlayResX`, `PlayResY`).
+///
+/// The font size, outline and vertical margin are scaled from the reference size by the height,
+/// the horizontal margins by the width. The font size and outline keep two decimals when they are
+/// not whole; margins are rounded. `Dialogue:` lines or Matroska event chunks can follow.
+#[must_use]
+pub fn stream_header(style: TextStyle, play_res: (u32, u32)) -> String {
+    let mut out = String::with_capacity(512);
+    let primary = ass_colour(0, style::colour_rgb(style));
+    let (border_style, border_rgb, border_alpha) = style::background_style(style);
+    let outline_colour = ass_colour(border_alpha, border_rgb);
+    let font_name = style::FONT_NAME;
+    let (play_res_x, play_res_y) = play_res;
+    let by_height = |value: u32| decimal(scaled(value * 100, play_res_y, style::PLAY_RES_Y));
+    let font_size = by_height(style::size_points(style));
+    let outline_width = by_height(style::OUTLINE_WIDTH);
+    let margin_horizontal = scaled(style::MARGIN_HORIZONTAL, play_res_x, style::PLAY_RES_X);
+    let margin_vertical = scaled(style::MARGIN_VERTICAL, play_res_y, style::PLAY_RES_Y);
+
+    let _ = write!(
+        out,
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {play_res_x}\nPlayResY: {play_res_y}\nWrapStyle: 0\nScaledBorderAndShadow: yes\nYCbCr Matrix: None\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+    );
+    let _ = writeln!(
+        out,
+        "Style: Default,{font_name},{font_size},{primary},{primary},{outline_colour},&H00000000,0,0,0,0,100,100,0,0,{border_style},{outline_width},0,2,{margin_horizontal},{margin_horizontal},{margin_vertical},1"
+    );
+    let _ = write!(
+        out,
+        "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    );
+    out
+}
+
+/// The `PlayResX` and `PlayResY` of an ASS header, with 384 and 288 for what is missing, zero or not
+/// a number.
+#[must_use]
+pub fn play_res(header: &[u8]) -> (u32, u32) {
+    let value = |key: &[u8], default: u32| {
+        header
+            .split(|&byte| byte == b'\n')
+            .filter_map(|line| line.trim_ascii().strip_prefix(key))
+            .next_back()
+            .and_then(|text| std::str::from_utf8(text.trim_ascii()).ok())
+            .and_then(|text| text.parse().ok())
+            .filter(|&number| number > 0)
+            .unwrap_or(default)
+    };
+    (
+        value(b"PlayResX:", DEFAULT_PLAY_RES.0),
+        value(b"PlayResY:", DEFAULT_PLAY_RES.1),
+    )
+}
+
+/// `value * to / from`, rounded half up.
+fn scaled(value: u32, to: u32, from: u32) -> u64 {
+    (u64::from(value) * u64::from(to) + u64::from(from) / 2) / u64::from(from)
+}
+
+/// A number of hundredths as a decimal, without decimals when it is whole.
+fn decimal(hundredths: u64) -> String {
+    let (whole, fraction) = (hundredths / 100, hundredths % 100);
+    if fraction == 0 {
+        whole.to_string()
+    } else {
+        format!("{whole}.{fraction:02}")
+    }
 }
 
 fn ass_colour(alpha: u8, (red, green, blue): (u8, u8, u8)) -> String {
@@ -675,6 +725,96 @@ mod tests {
         assert!(!script.contains("Dialogue:"));
         assert!(script.ends_with("Effect, Text\n"));
         assert!(script.contains(&expected_style_line(TextStyle::default())));
+    }
+
+    fn style_line(script: &str) -> &str {
+        script
+            .lines()
+            .find(|line| line.starts_with("Style: Default,"))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_header_at_the_reference_size_is_what_write_starts_with() {
+        for size in [
+            SubtitleSize::Small,
+            SubtitleSize::Medium,
+            SubtitleSize::Large,
+        ] {
+            let style = TextStyle {
+                size,
+                ..TextStyle::default()
+            };
+            let header = stream_header(style, (1920, 1080));
+            assert_eq!(write(&[], style), header);
+            assert!(header.ends_with("Effect, Text\n"));
+            assert_eq!(style_line(&header), expected_style_line(style));
+            let script = write(&[cue(0, 1_000_000_000, "x")], style);
+            assert_eq!(
+                script.strip_prefix(&header).unwrap(),
+                "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,x\n"
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_scales_with_its_play_res() {
+        let header = stream_header(TextStyle::default(), (384, 288));
+        assert!(header.contains("\nPlayResX: 384\nPlayResY: 288\n"));
+        assert_eq!(
+            style_line(&header),
+            "Style: Default,Instrument Sans,11.47,&H00FFFFFF,&H00FFFFFF,&H26000000,&H00000000,0,0,0,0,100,100,0,0,1,1.33,0,2,10,10,21,1"
+        );
+    }
+
+    #[test]
+    fn scaled_values_are_rounded_and_whole_ones_have_no_decimals() {
+        // (PlayResX, PlayResY) -> (Fontsize, Outline, MarginL, MarginV) for the medium size.
+        let cases = [
+            ((3840, 2160), ["86", "10", "96", "160"]),
+            ((19, 6), ["0.24", "0.03", "0", "0"]),
+            ((20, 7), ["0.28", "0.03", "1", "1"]),
+            ((1920, 27), ["1.08", "0.13", "48", "2"]),
+            ((1920, 217), ["8.64", "1", "48", "16"]),
+            ((1920, 218), ["8.68", "1.01", "48", "16"]),
+            (
+                (u32::MAX, u32::MAX),
+                ["171003327.49", "19884107.85", "107374182", "318145726"],
+            ),
+        ];
+        for (play_res, [font_size, outline, horizontal, vertical]) in cases {
+            let header = stream_header(TextStyle::default(), play_res);
+            let fields: Vec<&str> = style_line(&header).split(',').collect();
+            assert_eq!(
+                [fields[2], fields[16], fields[19], fields[20], fields[21]],
+                [font_size, outline, horizontal, horizontal, vertical],
+                "play_res {play_res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn play_res_is_read_or_defaulted() {
+        let cases: [(&[u8], (u32, u32)); 9] = [
+            (
+                b"[Script Info]\r\nPlayResX: 640\r\nPlayResY: 480\r\n",
+                (640, 480),
+            ),
+            (b"PlayResX:1280\nPlayResY:  720 ", (1280, 720)),
+            (b"", (384, 288)),
+            (b"[Script Info]\nPlayResX: 640\n", (640, 288)),
+            (b"PlayResY: 480", (384, 480)),
+            (b"PlayResX: 0\nPlayResY: 0\n", (384, 288)),
+            (b"PlayResX: -1\nPlayResY: tall\n", (384, 288)),
+            (b"; PlayResX: 5\nTitle: PlayResY: 6\n", (384, 288)),
+            (
+                b"Title: \xFF\nPlayResX: 1\nPlayResX: 2\nPlayResY: \xFF\n",
+                (2, 288),
+            ),
+        ];
+        for (header, expected) in cases {
+            assert_eq!(play_res(header), expected, "header {header:?}");
+        }
     }
 
     fn round_centiseconds(nanoseconds: i64) -> i64 {

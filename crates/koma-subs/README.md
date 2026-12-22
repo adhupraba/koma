@@ -25,7 +25,13 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   depth 1) and `MAX_ATTRIBUTES` (256 per element).
 - `ass_writer::write(cues, style) -> String` writes one `Default` style and one `Dialogue` event per
   cue, with libass escaping, inline override tags and placement (verified against libass 0.17.5 in
-  step 6b Task 5; V-95 closed 2026-12-22).
+  step 6b Task 5; V-95 closed 2026-12-22). `ass_writer::stream_header(style, play_res)` is the same
+  script up to the `[Events]` `Format:` line, scaled to `play_res`, for decoded text fed to libass in
+  chunks; `ass_writer::play_res(header)` reads `PlayResX`/`PlayResY` from an ASS header (384 and 288 for
+  what is missing or zero).
+- `bitmap`: `BitmapImage` (`x`, `y`, `width`, `height` and private premultiplied RGBA8 pixels),
+  `BitmapImage::from_indexed(x, y, width, height, stride, indices, palette)` for a palette rectangle
+  with straight-alpha `0xAARRGGBB` colours, and `MAX_BITMAP_PIXELS` (3840 x 2160).
 - `sidecar`: `match_sidecars(film_name, folder_names, subs_folder, is_microdvd)` matches subtitle files in
   the film folder and its `Subs` folder and returns `SidecarTrack` values (relative name, BCP 47 primary
   language subtag or `None`, `forced`, `hearing_impaired`, `SubtitleFormat`). `SubtitleFormat::from_extension`,
@@ -44,12 +50,14 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   Medium, MediumItalic, Bold, BoldItalic from `assets/fonts/`), and allocation-free
   `is_font_attachment(name, mime)` (ten MIME types confirmed 2026-12-21, plus `.ttf/.ttc/.otf/.otc`).
 - libass bridge (re-exported at the crate root; `Library`, `Renderer` and `Track` stay private to `ffi`):
-  `Session::{new, add_font, load_script, codec_private, chunk, flush_events, configure, render}`,
+  `Session::{new, add_font, load_script, reset_track, codec_private, chunk, flush_events, configure,
+  render}` (`reset_track` gives an empty track with the `ReadOrder` check on),
   `Frame` (`change`, `matrix`, `images`), `Image` (private fields with `x`, `y`, `width`, `height`,
   `colour`, `opacity`, `kind`, `row`), `Images`, `ImageKind`, `AssMatrix`, `Change`, `RendererConfig`,
   `Margins`, `FfiError` and `MAX_SCRIPT_BYTES` (16 MiB). `Session::render` returns `Frame<'_>`.
 - `canvas`: `MAX_CANVAS_SIDE` (16,384), `Rect`, and `SubtitleCanvas::{new, width, height, pixels, dirty,
-  clear, compose}`.
+  clear, compose, compose_bitmaps}`. `compose_bitmaps(images, source, video)` scales `BitmapImage`s
+  placed in a `source`-sized picture into the `video` rectangle.
 - Colour adjustment (module `colour` is private; `mangle_colour` is `pub(crate)`): `VideoMatrix`
   (`Bt601`, `Bt709`, `Bt2020`), `VideoColour { matrix, full_range }` and
   `video_colour(ColourMatrix, ColourRange) -> Option<VideoColour>`.
@@ -74,8 +82,12 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   so safe code never reads stride padding or past an unpadded last row. `ASS_Image.color` (`0xRRGGBBTT`)
   decodes to straight `[R, G, B]` and opacity `255 - TT`.
 - `SubtitleCanvas` allocates once in `new` (side limit 16,384 px) and reuses its buffer with zero
-  allocation in `clear` and `compose`. It stores premultiplied RGBA8 in encoded sRGB with gamma-space
+  allocation in `clear`, `compose` and `compose_bitmaps`. It stores premultiplied RGBA8 in encoded sRGB with gamma-space
   blending; `dirty()` is the current non-zero content box while `compose`/`clear` return old ∪ new.
+- Bitmap rectangles over `MAX_BITMAP_PIXELS` or that do not fit their data are refused (**[Call]**: one
+  rectangle is at most 3840 x 2160 pixels); a palette index past the palette is transparent.
+  `compose_bitmaps` samples bilinearly over premultiplied values (pixels outside the image are
+  transparent), blends source-over and clips to the canvas and the video rectangle.
 - ASS `YCbCrMatrix` adjustment composes RGB → header YCbCr → video RGB affine maps in `f64` and rounds
   once (no 8-bit intermediate quantisation; differs from an 8-bit intermediate conversion by up to 2 codes
   in extreme cases). `VideoMatrix` covers only `Bt601`/`Bt709`/`Bt2020`; step 6c maps
@@ -139,5 +151,4 @@ Measured 2026-12-22 on AMD Ryzen 7 7840HS w/ Radeon 780M Graphics (Ubuntu 26.04.
 
 The seven subtitle fuzz targets (`subtitle_text`, `srt`, `webvtt`, `ttml`, `microdvd`, `libass_script`
 and `libass_chunk`) live in the separate, gated-out [`fuzz/` workspace](../../fuzz/README.md). Every
-build and run needs `cargo xtask ffmpeg build` and `eval "$(cargo xtask ffmpeg env)"`; bitmap subtitle
-blending with bilinear scaling lands in step 6c.
+build and run needs `cargo xtask ffmpeg build` and `eval "$(cargo xtask ffmpeg env)"`.

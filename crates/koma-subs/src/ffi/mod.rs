@@ -175,6 +175,17 @@ impl Session {
         self.track.flush_events();
     }
 
+    /// Replaces the current track with an empty one, as [`Session::new`] without a script makes it:
+    /// no header, no events and no `ReadOrder` seen, with the `ReadOrder` check on.
+    ///
+    /// # Errors
+    /// Returns [`FfiError::OutOfMemory`] if libass fails to allocate the track.
+    pub fn reset_track(&mut self) -> Result<(), FfiError> {
+        Track::new(&self.library).map(|track| {
+            self.track = track;
+        })
+    }
+
     /// Updates the renderer's frame size, storage size and margins.
     ///
     /// # Errors
@@ -889,6 +900,41 @@ mod tests {
         assert_eq!(session.render(50).images().count(), 0);
         assert!(session.render(500).images().count() > 0);
         assert_eq!(session.render(1_500).images().count(), 0);
+    }
+
+    fn streaming_session() -> (Session, String) {
+        let header = ass_writer::stream_header(TextStyle::default(), (384, 288));
+        let mut session = Session::new(SMALL_CONFIG, None).unwrap();
+        session.codec_private(header.as_bytes()).unwrap();
+        (session, header)
+    }
+
+    #[test]
+    fn a_stream_header_takes_matroska_chunks() {
+        let (mut session, _) = streaming_session();
+        session
+            .chunk(b"0,0,Default,,0,0,0,,Streamed", 100, 900)
+            .unwrap();
+        assert_eq!(session.track.event(0), (100, 900, "Streamed".to_owned()));
+        assert!(session.render(500).images().count() > 0);
+    }
+
+    #[test]
+    fn a_reset_track_forgets_events_and_read_order() {
+        let chunk = b"0,0,Default,,0,0,0,,Once";
+        let (mut session, header) = streaming_session();
+        session.chunk(chunk, 0, 1_000).unwrap();
+        assert!(session.render(500).images().count() > 0);
+
+        session.reset_track().unwrap();
+        assert_eq!(session.track.event_count(), 0);
+        assert_eq!(session.render(500).images().count(), 0);
+
+        session.codec_private(header.as_bytes()).unwrap();
+        session.chunk(chunk, 0, 1_000).unwrap();
+        session.chunk(chunk, 0, 1_000).unwrap();
+        assert_eq!(session.track.event_count(), 1);
+        assert!(session.render(500).images().count() > 0);
     }
 
     #[test]
