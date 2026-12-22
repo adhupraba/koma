@@ -34,7 +34,7 @@ fn film(name: &str) -> Playable {
     // What it claims to be is enough for a file that cannot be opened.
     let clip = FILES.iter().find(|file| file.0 == name);
     let clip = clip.map_or(H264_AAC_MP4, |file| file.1);
-    playable(&[(path(name), info(clip))]).unwrap()
+    playable(&[(path(name), info(clip))], &[]).unwrap()
 }
 
 fn open(name: &str, at: i64, paused: bool) -> Command {

@@ -18,10 +18,15 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   never return to the decoder pool while the GPU is still reading them. Dropping an uncompleted ticket on shutdown releases cleanly too.
 - `Opener` — turns a `VPath` and an `Interrupt` into a `RandomAccess`. It runs on the demux thread and may wait, but its reads should end when the interrupt
   is triggered.
-- `playable(&[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>` — one film from its files, played one after another. Each file plays whole: from its
+- `playable(&[(VPath, MediaInfo)], &[Sidecar]) -> Result<Playable, PlayableError>` — one film from its files, played one after another. Each file plays whole: from its
   start time (a negative one counts as 0) for the length it claims, else for its longest stream, else for a day. Video, sound and subtitles
   give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
   file continues the n-th of the first, or that part lacks the track.
+  A `Sidecar` is a subtitle file the caller found next to the film (`path`, `language`, `title`, `forced`, `hearing_impaired`). Sidecars follow the
+  embedded tracks with the next ids, are never the default, and are refused for a film of several files. A sidecar track is listed but does not play yet.
+  Languages from both become BCP 47 tags: `und`, also with subtags, and an empty tag give none; the whole string, or else the part before the first
+  `-`, can be an ISO 639 code or an English name (`ger-CH` becomes `de-CH`), and a tag that is not known is kept in lower case. A trailing `-` is
+  dropped. Matching a language must ignore case.
 - `source_frame(frame, sample_aspect) -> SourceFrame<'_>` — borrows a decoded [`VideoFrame`](../koma-ffmpeg/README.md)'s planes, colour description and
   HDR metadata for [`koma-render`](../koma-render/README.md) without copying; missing planes become empty slices with stride 0 so `SourceFrame::check`
   reports them. The video stream's `VideoInfo::sample_aspect_ratio` gives the sample aspect ratio (`(0, 1)` when unknown).

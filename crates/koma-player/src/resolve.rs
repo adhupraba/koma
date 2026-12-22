@@ -5,16 +5,36 @@ use koma_core::{
     VPath,
 };
 use koma_ffmpeg::{MediaInfo, StreamInfo, StreamKind};
+use koma_subs::sidecar::language_from_token;
 
 /// The length of a file that claims none. Playback ends where its data ends, so this only has to be longer than any film.
 const UNKNOWN_LENGTH: MediaTime = MediaTime::from_nanos(24 * 60 * 60 * 1_000_000_000);
 
+/// A subtitle file the caller found next to the film.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sidecar {
+    /// Where the file is.
+    pub path: VPath,
+    /// Its language as found: a tag such as `en`, or a code or English name a file name gave.
+    pub language: Option<String>,
+    /// What to call the track.
+    pub title: Option<String>,
+    /// It shows only what a viewer of the film's own language needs.
+    pub forced: bool,
+    /// It is made for people who are deaf or hard of hearing.
+    pub hearing_impaired: bool,
+}
+
 /// The Playable of one film: its files, one after another, each whole. The first file gives the tracks, and the n-th track of a
-/// kind in a later file continues the n-th of the first.
+/// kind in a later file continues the n-th of the first. The sidecars follow as subtitle tracks. Languages become BCP 47 tags.
 ///
 /// # Errors
-/// [`PlayableError`] when there is no file, or when the times a file claims do not fit in a [`MediaTime`].
-pub fn playable(parts: &[(VPath, MediaInfo)]) -> Result<Playable, PlayableError> {
+/// [`PlayableError`] when there is no file, when a film of several files has a sidecar, or when the times a file claims do not
+/// fit in a [`MediaTime`].
+pub fn playable(
+    parts: &[(VPath, MediaInfo)],
+    sidecars: &[Sidecar],
+) -> Result<Playable, PlayableError> {
     let mut segments = Vec::with_capacity(parts.len());
     let mut chapters = Vec::new();
     let mut offset = MediaTime::ZERO;
@@ -45,7 +65,9 @@ pub fn playable(parts: &[(VPath, MediaInfo)]) -> Result<Playable, PlayableError>
             end,
         });
     }
-    Playable::new(segments, chapters, tracks(parts))
+    let mut tracks = tracks(parts);
+    add_sidecars(&mut tracks, sidecars);
+    Playable::new(segments, chapters, tracks)
 }
 
 /// Whether a segment of this file that ends at `end` covers all that the file claims to hold. Such a segment plays to the end of the data,
@@ -84,7 +106,7 @@ fn tracks(parts: &[(VPath, MediaInfo)]) -> Vec<Track> {
         tracks.push(Track {
             id: TrackId(id),
             kind,
-            language: stream.language.clone(),
+            language: stream.language.as_deref().and_then(bcp_47),
             title: stream.title.clone(),
             default: stream.disposition.default,
             forced: stream.disposition.forced,
@@ -98,6 +120,40 @@ fn tracks(parts: &[(VPath, MediaInfo)]) -> Vec<Track> {
         });
     }
     tracks
+}
+
+/// Lists the sidecars after the tracks so far, with the next ids.
+fn add_sidecars(tracks: &mut Vec<Track>, sidecars: &[Sidecar]) {
+    for (id, sidecar) in (0..).skip(tracks.len()).zip(sidecars) {
+        tracks.push(Track {
+            id: TrackId(id),
+            kind: TrackKind::Subtitle,
+            language: sidecar.language.as_deref().and_then(bcp_47),
+            title: sidecar.title.clone(),
+            default: false,
+            forced: sidecar.forced,
+            hearing_impaired: sidecar.hearing_impaired,
+            source: TrackSource::Sidecar(sidecar.path.clone()),
+        });
+    }
+}
+
+/// The BCP 47 tag of a language as a container or a file name gives it, or `None` when it names none. The whole string,
+/// or else its part before the first `-`, can be a code or an English name. A tag that is not known is kept, in lower
+/// case.
+fn bcp_47(found: &str) -> Option<String> {
+    let found = found.trim_end_matches('-');
+    if let Some(code) = language_from_token(found) {
+        return Some(code.to_owned());
+    }
+    let (primary, rest) = found.split_at(found.find('-').unwrap_or(found.len()));
+    if primary.is_empty() || primary.eq_ignore_ascii_case("und") {
+        return None;
+    }
+    Some(match language_from_token(primary) {
+        Some(code) => format!("{code}{rest}"),
+        None => found.to_lowercase(),
+    })
 }
 
 /// The index of the file's `nth` stream of a kind.
@@ -201,7 +257,7 @@ mod tests {
     }
 
     fn one(info: MediaInfo) -> Playable {
-        playable(&[(path("a.mkv"), info)]).unwrap()
+        playable(&[(path("a.mkv"), info)], &[]).unwrap()
     }
 
     fn range(info: MediaInfo) -> (MediaTime, MediaTime) {
@@ -249,15 +305,15 @@ mod tests {
         assert_eq!(range(info.clone()).1.as_nanos(), i64::MAX);
         info.chapters = with_chapters(0, 1, &[5_000]).chapters;
         let parts = [(path("a.mkv"), info.clone()), (path("b.mkv"), info.clone())];
-        assert_eq!(playable(&parts), Err(PlayableError::TooLong));
+        assert_eq!(playable(&parts, &[]), Err(PlayableError::TooLong));
         info.start_time = info.duration;
         let invalid = Err(PlayableError::InvalidSegment { index: 0 });
-        assert_eq!(playable(&[(path("a.mkv"), info)]), invalid);
+        assert_eq!(playable(&[(path("a.mkv"), info)], &[]), invalid);
     }
 
     #[test]
     fn nothing_is_not_playable() {
-        assert_eq!(playable(&[]), Err(PlayableError::NoSegments));
+        assert_eq!(playable(&[], &[]), Err(PlayableError::NoSegments));
     }
 
     #[test]
@@ -287,7 +343,7 @@ mod tests {
                 (TrackId(2), TrackKind::Audio, embedded(&[Some(3)])),
             ]
         );
-        assert_eq!(tracks[0].language.as_deref(), Some("eng"));
+        assert_eq!(tracks[0].language.as_deref(), Some("en"));
         assert_eq!(tracks[1].title.as_deref(), Some("Signs"));
         assert_eq!(
             tracks
@@ -315,7 +371,7 @@ mod tests {
             audio(),
         ]);
         let parts = [(path("a.mkv"), first), (path("b.mkv"), second)];
-        let playable = playable(&parts).unwrap();
+        let playable = playable(&parts, &[]).unwrap();
         let streams: Vec<_> = playable.tracks().iter().map(|t| t.source.clone()).collect();
         assert_eq!(
             streams,
@@ -329,13 +385,109 @@ mod tests {
         assert_eq!(playable.segments()[1].location, path("b.mkv"));
     }
 
+    fn sidecar(name: &str, language: Option<&str>) -> Sidecar {
+        Sidecar {
+            path: path(name),
+            language: language.map(str::to_owned),
+            title: None,
+            forced: false,
+            hearing_impaired: false,
+        }
+    }
+
+    #[test]
+    fn sidecars_follow_the_embedded_tracks() {
+        let info = with_streams(vec![audio(), StreamKind::Subtitle]);
+        let sidecars = [
+            Sidecar {
+                title: Some("Signs".to_owned()),
+                forced: true,
+                ..sidecar("a.en.srt", Some("en"))
+            },
+            Sidecar {
+                hearing_impaired: true,
+                ..sidecar("a.ass", None)
+            },
+        ];
+        let playable = playable(&[(path("a.mkv"), info)], &sidecars).unwrap();
+        let tracks = playable.tracks();
+        assert_eq!(tracks.len(), 4);
+        let track = |id, title: Option<&str>, language: Option<&str>, name| Track {
+            id: TrackId(id),
+            kind: TrackKind::Subtitle,
+            language: language.map(str::to_owned),
+            title: title.map(str::to_owned),
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            source: TrackSource::Sidecar(path(name)),
+        };
+        assert_eq!(
+            tracks[2..],
+            [
+                Track {
+                    forced: true,
+                    ..track(2, Some("Signs"), Some("en"), "a.en.srt")
+                },
+                Track {
+                    hearing_impaired: true,
+                    ..track(3, None, None, "a.ass")
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sidecar_for_two_parts_is_refused() {
+        let info = with_streams(vec![audio()]);
+        let parts = [(path("a.mkv"), info.clone()), (path("b.mkv"), info)];
+        assert_eq!(
+            playable(&parts, &[sidecar("a.srt", None)]),
+            Err(PlayableError::SidecarSegments { id: TrackId(1) })
+        );
+    }
+
+    #[test]
+    fn languages_become_bcp_47() {
+        for (found, tag) in [
+            ("eng", Some("en")),
+            ("jpn", Some("ja")),
+            ("fre", Some("fr")),
+            ("ger-CH", Some("de-CH")),
+            ("English", Some("en")),
+            ("pt-BR", Some("pt-BR")),
+            ("und", None),
+            ("UND", None),
+            ("und-US", None),
+            ("Und-Latn-US", None),
+            ("Luba-Katanga", Some("lu")),
+            ("ger-", Some("de")),
+            ("xyz-", Some("xyz")),
+            ("-", None),
+            ("", None),
+            ("FIL", Some("fil")),
+            ("FIL-PH", Some("fil-ph")),
+        ] {
+            let mut info = with_streams(vec![StreamKind::Subtitle]);
+            info.streams[0].language = Some(found.to_owned());
+            let parts = [(path("a.mkv"), info)];
+            let playable = playable(&parts, &[sidecar("a.srt", Some(found))]).unwrap();
+            let languages: Vec<_> = playable
+                .tracks()
+                .iter()
+                .map(|t| t.language.as_deref())
+                .collect();
+            assert_eq!(languages, [tag, tag], "{found}");
+        }
+    }
+
     #[test]
     fn chapters_move_into_playable_time() {
         let parts = [
             (path("a.mkv"), with_chapters(1_000, 5_000, &[1_500, 4_000])),
             (path("b.mkv"), with_chapters(2_000, 3_000, &[2_000, 4_999])),
         ];
-        let playable = playable(&parts).unwrap();
+        let playable = playable(&parts, &[]).unwrap();
         assert_eq!(
             chapters(&playable),
             [

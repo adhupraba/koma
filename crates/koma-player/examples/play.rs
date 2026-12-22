@@ -95,7 +95,7 @@ fn open(file: &str) -> Result<(Playable, Opener), Box<dyn Error>> {
     let interrupt = Interrupt::new();
     let reader = source.open(&location, interrupt.clone())?;
     let info = Demuxer::open(Box::new(reader), interrupt)?.info().clone();
-    let movie = playable(&[(location, info)])?;
+    let movie = playable(&[(location, info)], &[])?;
     let opener: Opener = Arc::new(move |location, interrupt| {
         let file = source.open(location, interrupt)?;
         Ok(Box::new(file))

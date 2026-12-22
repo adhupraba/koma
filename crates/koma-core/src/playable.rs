@@ -59,15 +59,16 @@ pub struct Track {
     pub id: TrackId,
     /// What the track carries.
     pub kind: TrackKind,
-    /// The language as a BCP 47 tag; the container's tag as found until phase 1 step 6c normalises it.
+    /// The language as a BCP 47 tag; a tag that is not known is kept in lower case. The case of a tag can differ from
+    /// its source's, so matching must ignore case.
     pub language: Option<String>,
-    /// The container's track title.
+    /// The track's title, from the container or given with a sidecar file.
     pub title: Option<String>,
-    /// The container marks the track as default.
+    /// The container marks the track as default; a sidecar never is.
     pub default: bool,
-    /// The container marks the track as forced.
+    /// The container or the sidecar file marks the track as forced.
     pub forced: bool,
-    /// The container marks the track as made for people who are deaf or hard of hearing.
+    /// The container or the sidecar file marks the track as made for people who are deaf or hard of hearing.
     pub hearing_impaired: bool,
     /// Where the track's data comes from.
     pub source: TrackSource,

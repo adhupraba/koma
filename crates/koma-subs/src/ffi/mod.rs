@@ -175,6 +175,18 @@ impl Session {
         self.track.flush_events();
     }
 
+    /// Replaces the current track with an empty one, as [`Session::new`] without a script makes it:
+    /// no header, no events and no `ReadOrder` seen, with the `ReadOrder` check on. Fonts added with
+    /// [`Session::add_font`] are kept.
+    ///
+    /// # Errors
+    /// Returns [`FfiError::OutOfMemory`] if libass fails to allocate the track.
+    pub fn reset_track(&mut self) -> Result<(), FfiError> {
+        Track::new(&self.library).map(|track| {
+            self.track = track;
+        })
+    }
+
     /// Updates the renderer's frame size, storage size and margins.
     ///
     /// # Errors
@@ -891,6 +903,69 @@ mod tests {
         assert_eq!(session.render(1_500).images().count(), 0);
     }
 
+    /// `script` from `ass_writer`, refused before libass renders it when its font size is absurd: libass would
+    /// allocate gigabytes for it.
+    fn sized(script: String) -> String {
+        let style = script.split("Style: Default,").nth(1).unwrap();
+        let size: f64 = style.split(',').nth(1).unwrap().parse().unwrap();
+        assert!(size <= 100.0, "font size {size}");
+        script
+    }
+
+    fn streaming_session() -> (Session, String) {
+        let header = sized(ass_writer::stream_header(TextStyle::default(), (384, 288)));
+        let mut session = Session::new(SMALL_CONFIG, None).unwrap();
+        session.codec_private(header.as_bytes()).unwrap();
+        (session, header)
+    }
+
+    #[test]
+    fn a_stream_header_takes_matroska_chunks() {
+        let (mut session, _) = streaming_session();
+        session
+            .chunk(b"0,0,Default,,0,0,0,,Streamed", 100, 900)
+            .unwrap();
+        assert_eq!(session.track.event(0), (100, 900, "Streamed".to_owned()));
+        assert!(session.render(500).images().count() > 0);
+    }
+
+    #[test]
+    fn a_reset_track_forgets_events_and_read_order() {
+        let chunk = b"0,0,Default,,0,0,0,,Once";
+        let (mut session, header) = streaming_session();
+        session.chunk(chunk, 0, 1_000).unwrap();
+        assert!(session.render(500).images().count() > 0);
+
+        session.reset_track().unwrap();
+        assert_eq!(session.track.event_count(), 0);
+        assert_eq!(session.render(500).images().count(), 0);
+
+        session.codec_private(header.as_bytes()).unwrap();
+        session.chunk(chunk, 0, 1_000).unwrap();
+        session.chunk(chunk, 0, 1_000).unwrap();
+        assert_eq!(session.track.event_count(), 1);
+        assert!(session.render(500).images().count() > 0);
+    }
+
+    #[test]
+    fn a_reset_track_keeps_added_fonts() {
+        let font = include_bytes!("../../tests/fonts/KomaTest.ttf");
+        let signature = |session: &mut Session, header: &str| {
+            session.codec_private(header.as_bytes()).unwrap();
+            session
+                .chunk(b"0,0,Default,,0,0,0,,{\\fnKoma Test}A", 0, 1_000)
+                .unwrap();
+            raster_signature(session)
+        };
+        let (mut without, header) = streaming_session();
+        let sig_without = signature(&mut without, &header);
+
+        let (mut with_font, header) = streaming_session();
+        with_font.add_font("KomaTest.ttf", font).unwrap();
+        with_font.reset_track().unwrap();
+        assert_ne!(signature(&mut with_font, &header), sig_without);
+    }
+
     #[test]
     fn flush_events_removes_cues() {
         let script = small_ass("Instrument Sans", "&H00FFFFFF", "Flush");
@@ -1084,7 +1159,7 @@ mod tests {
     fn assert_v95_and_v101(session: &mut Session) {
         // V-95 (a): U+2060 renders invisibly with Instrument Sans (width equal within +-1 px).
         let escaped_cue = simple_cue(0, 1_000_000_000, "a\\b", None);
-        let mut u2060_script = ass_writer::write(&[escaped_cue], TextStyle::default());
+        let mut u2060_script = sized(ass_writer::write(&[escaped_cue], TextStyle::default()));
         u2060_script.push_str("Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,a\\b\n");
         session.load_script(&u2060_script).unwrap();
         let (ex0, _, ex1, _) = render_char_bbox(session, 500);
@@ -1104,7 +1179,7 @@ mod tests {
             }),
         );
         session
-            .load_script(&ass_writer::write(&[top_cue], TextStyle::default()))
+            .load_script(&sized(ass_writer::write(&[top_cue], TextStyle::default())))
             .unwrap();
         let (tx0, ty0, tx1, _) = render_char_bbox(session, 500);
         assert!(
@@ -1129,7 +1204,10 @@ mod tests {
             }),
         );
         session
-            .load_script(&ass_writer::write(&[bottom_cue], TextStyle::default()))
+            .load_script(&sized(ass_writer::write(
+                &[bottom_cue],
+                TextStyle::default(),
+            )))
             .unwrap();
         let (bx0, _, _, by1) = render_char_bbox(session, 500);
         assert!(
@@ -1148,7 +1226,7 @@ mod tests {
         };
         let h_cue = simple_cue(0, 1_000_000_000, "H", None);
         session
-            .load_script(&ass_writer::write(&[h_cue], large_style))
+            .load_script(&sized(ass_writer::write(&[h_cue], large_style)))
             .unwrap();
         let (_, hy0, _, hy1) = render_char_bbox(session, 500);
         let measured_cap_h = f64::from(hy1 - hy0);
@@ -1212,7 +1290,7 @@ mod tests {
             },
             simple_cue(2_000_000_000, 3_000_000_000, "  {a}\\b", None),
         ];
-        let script = ass_writer::write(&cues, TextStyle::default());
+        let script = sized(ass_writer::write(&cues, TextStyle::default()));
         let mut session = Session::new(HD_CONFIG, Some(&script)).unwrap();
         assert_eq!(session.track.event_count(), 2);
         assert_eq!(
