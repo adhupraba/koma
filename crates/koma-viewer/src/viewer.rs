@@ -320,7 +320,8 @@ impl Viewer {
             return String::new();
         }
         let mut title = String::from(" (subtitles ");
-        match self.subtitle_index() {
+        let chosen = self.subtitle_index();
+        match chosen {
             Some(index) => {
                 let track = &self.subtitle_tracks[index];
                 let language = track.language.as_deref().unwrap_or("und");
@@ -342,7 +343,7 @@ impl Viewer {
             let millis = self.delay_nanos / NANOS_PER_MILLI;
             let _ = write!(title, ", delay {millis} ms");
         }
-        if self.subtitle.is_some() && self.failed_subtitle == self.subtitle {
+        if chosen.is_some() && self.failed_subtitle == self.subtitle {
             title += ", failed";
         }
         title.push(')');
@@ -509,6 +510,10 @@ impl Viewer {
                 self.position = *pos;
             }
             PlayerEvent::Tracks { subtitle, .. } => {
+                // A failure belongs to one choice; choosing the track again retries it.
+                if self.subtitle != *subtitle {
+                    self.failed_subtitle = None;
+                }
                 self.subtitle = *subtitle;
             }
             // Only the chosen track counts: an audio failure says nothing about the subtitles.
@@ -1546,5 +1551,25 @@ mod tests {
         viewer.on_event(&failed(3));
         viewer.on_event(&failed(4));
         assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en, failed)");
+    }
+
+    #[test]
+    fn a_change_of_track_forgets_the_failure() {
+        let mut viewer = viewer_with_tracks();
+        viewer.on_event(&playing(Some(3)));
+        viewer.on_event(&failed(3));
+        viewer.on_event(&playing(Some(3)));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en, failed)");
+        viewer.on_event(&playing(None));
+        viewer.on_event(&playing(Some(3)));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en)");
+    }
+
+    #[test]
+    fn a_track_that_is_not_listed_shows_no_failure() {
+        let mut viewer = viewer_with_tracks();
+        viewer.on_event(&playing(Some(99)));
+        viewer.on_event(&failed(99));
+        assert_eq!(viewer.subtitle_title(), " (subtitles off)");
     }
 }
