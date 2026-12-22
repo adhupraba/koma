@@ -53,8 +53,11 @@ cargo-mutants runs each mutant's tests with `cargo test`, one process per test b
 test. `xtask` passes libtest `--fail-fast`, so a binary stops at its first failing test without waiting for the tests
 still running. The pinned stable toolchain accepts that unstable flag only when `RUSTC_BOOTSTRAP` is set, so `xtask`
 starts each test binary through a copy of itself (`cargo xtask test-runner`) that sets the variable for the test process
-alone, never for cargo, rustc or build scripts.
-A run fails when a mutant did not build and no line of its log starts with `error: could not compile` (ADR-0043): that means broken
+alone, never for cargo, rustc or build scripts. It kills a binary once it has printed the summary of a failed run, and
+says how a binary exited that failed without one. A run fails when the log of a caught mutant holds neither line, so
+that a test binary that cannot run does not count as a failed test.
+A run also fails when a mutant did not build and its log shows a linker failure, or no line of it starts with
+`error: could not compile` (ADR-0043): that means broken
 cargo-mutants settings, which would otherwise pass without testing anything.
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.

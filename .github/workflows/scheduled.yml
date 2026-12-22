@@ -45,7 +45,8 @@ jobs:
   mutants:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 4 * * 0'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # The whole workspace, one mutant at a time (ADR-0054).
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-03)
       - name: Install the pinned toolchain
@@ -56,7 +57,7 @@ jobs:
           key: ${{ hashFiles('xtask/ffmpeg.toml') }}
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2 (checked 2026-12-19)
         with:
-          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.136
+          tool: cargo-mutants@27.1.0
       # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; libass configure uses fontconfig, freetype, harfbuzz and fribidi (step 6b); Linux FFmpeg links VA-API/libdrm (step 5b).
       - name: Install Linux system libraries (ALSA, lavapipe, fontconfig, freetype, harfbuzz, fribidi, VA-API, libdrm)
         if: runner.os == 'Linux'

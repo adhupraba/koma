@@ -2,7 +2,8 @@
 
 - **Status:** Proposed (2026-12-22)
 - **Date:** 2026-12-22
-- **Proposed by:** Claude · **Approval:** pending; the project owner asked for faster tests in CI on 2026-12-22
+- **Proposed by:** Claude · **Approval:** pending: the project owner accepts it by approving the merge of the pull request
+  that carries it (the owner asked for faster tests in CI on 2026-12-22)
 - **Supersedes in part:** [ADR-0042](0042-mutation-tests-with-nextest.md) (cargo-nextest for mutants) and
   [ADR-0053](0053-cargo-test-for-fast-mutation-suites.md) (two test-runner groups)
 - **Related:** [ADR-0008](0008-testing-and-coverage.md), [ADR-0043](0043-mutation-gate-checks-unviable-builds.md),
@@ -35,7 +36,21 @@ Two facts found while trying it (Linux, AMD GPU, 2026-12-22):
   `RUSTC_BOOTSTRAP=1` for the test binary only. cargo, rustc and build scripts never see the variable.
 - The runner passes the binary's output through and kills it at the line that starts with `test result: FAILED.`, and
   reports failure. A binary without that line ends by itself and keeps its own exit status.
+- A binary that fails without that line ends by itself, and the runner adds a line that gives its exit status.
+- After a run that passed, `xtask` reads the log of every caught mutant and fails the gate unless one of its lines
+  starts with `test result: FAILED.` or is the runner's line, as ADR-0043 does for unviable mutants. It also fails when
+  an unviable mutant's log shows a linker failure.
 - The shards, the 900 s budget, the baseline run, the unviable-mutant check and the in-place mode stay as they are.
+  The weekly full run may take 180 minutes instead of 120.
+
+## Exit crashes and infrastructure failures
+- A binary that reported a failure is killed, so what would have happened while it exited does not matter.
+- A binary that crashes before its summary (a mutant's segmentation fault or abort) counts as caught; its exit status is
+  in the log. A binary that passes and then crashes or hangs while exiting fails the baseline or shows as caught or
+  timed out, as with plain `cargo test`.
+- When cargo cannot run a test binary or the runner, the log has neither line and the gate fails.
+- A failure that lets a binary start and end unsuccessfully only during the run, such as the machine running out of
+  memory, still counts as caught: its log cannot tell it from a mutant's crash. A lasting one fails the baseline first.
 
 ## Measurements
 Local, Linux, 16 threads, other builds running on the machine, 2026-12-22. Each row is one shard of the crate's
@@ -60,11 +75,13 @@ Not measured: Windows and macOS (CI shows them), the full set of each crate, and
 - Tests of one binary now share a process, as they already do under the coverage gate on every OS. A mutant could be
   caught or missed through state one test leaves for another; none differed in the samples.
 - The gate relies on an unstable libtest flag and on libtest's summary line. The toolchain is pinned
-  ([ADR-0030](0030-supply-chain-and-release-engineering.md)); a toolchain update that changes either shows at once: a
-  rejected flag fails the baseline, and a changed line brings back exit crashes and hangs.
+  ([ADR-0030](0030-supply-chain-and-release-engineering.md)), so both change only with a toolchain update. Such an
+  update must be checked: a rejected flag fails the baseline, but a changed summary line passes it and brings back exit
+  crashes, which still count as caught, and hangs, which fail the gate as timeouts.
 - Plain `cargo mutants` still works, without fail-fast.
-- cargo-nextest is no longer needed by the gate. CI and `CONTRIBUTING.md` can stop installing it.
-- A GPU test binary shares its device among its tests under mutants too.
+- cargo-nextest is no longer needed; CI stops installing it.
+- A GPU test binary shares its device among its tests under mutants too, unlike what
+  [ADR-0045](0045-gpu-code-tested-against-a-reference.md) says about one process per test.
 
 ## Alternatives considered
 - **Keep cargo-nextest for the GPU crates:** no exit hang, but those crates have the slowest tests under nextest.

@@ -22,10 +22,11 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 
 ## Public API
 - `run(args, sys, out) -> ExitCode` — parses and runs a command; 0 = pass, 1 = fail or error, 2 = usage error.
-- `runner::{install, run, COMMAND, FOLDER}` — copies xtask to `target/xtask/runner` and names it in `CARGO_TARGET_<TRIPLE>_RUNNER` (host triple from `rustc -vV`); `run` is the runner itself.
+- `runner::{install, run, COMMAND, FOLDER}` — copies xtask to `target/xtask/runner` and names it in `CARGO_TARGET_<TRIPLE>_RUNNER` (host triple from `rustc -vV`); `run` is the runner itself; `ABNORMAL_EXIT`, `reports_failure` and `shows_failure` are the lines it and the gate look for.
 - `System` — the boundary to the machine (`run`, `run_here`, `current_exe`, `capture`, `read_to_string`, `write`, `read_bytes`, `create_dir_all`,
   `remove_dir_all`, `copy`, `env_var`, `list_dir`, `exists`, `absolute`, `set_child_env`, `parallelism`); `RealSystem` is the real one, a scripted fake lives in the tests. Helpers
   `system::stdout_of`, `system::run_checked` and `system::list_files` hold the decisions about exit status.
+- `system::{ChildProcess, supervise, relay, Ended, Exit}` — passing on a child's output and killing it at a given line.
 - `tools::{HostOs, PinnedTool, Unpack, APPIMAGE_RUNTIME, pinned_tools, sha256_hex, tool_cache_dir, seed, install}` — the build tools
   `cargo-packager` would download, placed in its cache from SHA-256-pinned downloads ([ADR-0034](../docs/adr/0034-packaging-and-installers.md)).
 - `ffmpeg::{build, env, pins, recipe}` — the FFmpeg and libass stack build: pin file parsing and stamp, the pure recipe (commands, checks, tool lists), the ordered runner `build`, and `env::{environment, render, ready}` (the environment for FFmpeg and the stamp check the gates use).
@@ -38,7 +39,7 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
 - `exclusions::{parse_table, load, validate, coverage_regex, check}`.
 - `docs::{slug, anchors, links, link_problems, missing_readmes, adr_index_problems, check}`, `Link`.
 - `tokens::{lint_source, is_theme_file, check}`, `LiteralKind`, `Violation`.
-- `gates::{ci(os, .., base, shard, in_place), mutants(os, .., base, shard, in_place), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget, unviable_logs}`, `MUTATION_BUDGET` (900 s, for each shard). Every mutation run passes `--output .`, starts without `mutants.out`, and fails when no line of an unviable mutant's log starts with `error: could not compile` ([ADR-0043](../docs/adr/0043-mutation-gate-checks-unviable-builds.md)). The diff and full runs are one cargo-mutants invocation with `cargo test`; its arguments end in `-- -- -Zunstable-options --fail-fast` for the test binaries ([ADR-0054](../docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)).
+- `gates::{ci(os, .., base, shard, in_place), mutants(os, .., base, shard, in_place), mutants_full(os, ..), coverage_args, mutants_args, touches_rust, check_budget, unviable_logs, caught_logs}`, `MUTATION_BUDGET` (900 s, for each shard). Every mutation run passes `--output .`, starts without `mutants.out`, and fails when an unviable mutant's log shows a linker failure or no line starting with `error: could not compile` ([ADR-0043](../docs/adr/0043-mutation-gate-checks-unviable-builds.md)), or a caught mutant's log shows no failed test. The diff and full runs are one cargo-mutants invocation with `cargo test`; its arguments end in `-- -- -Zunstable-options --fail-fast` for the test binaries ([ADR-0054](../docs/adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)).
 - `cli::{parse, Command, USAGE}` — `ci` and `mutants` take `--base <rev>`, `--shard <k/n>` (counted from 0) and `--in-place`, each at most once, in any order.
 
 ## Invariants
@@ -82,6 +83,10 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   must be Koma's own program: macOS removes `DYLD_LIBRARY_PATH` from system programs, and Windows has no `env`. It
   runs in the folder cargo started it in (the package folder). Cargo splits the runner string at spaces, so the
   workspace path must have none (`ffmpeg build` already refuses one).
+- The runner reads the standard output of a test binary line by line. Code under test must not write a line starting
+  with `test result: FAILED.` straight to the process's output, past libtest's capture: the runner would kill the binary
+  and report a failure. Tests of the runner therefore write to a buffer. Killing a binary does not end processes it
+  started itself.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.
 - `--in-place` is off by default so local runs mutate a copy rather than tracked files. CI passes it only in its
   throwaway checkout, where cargo-mutants restores each file after its scenario; with in-place mode the shared
