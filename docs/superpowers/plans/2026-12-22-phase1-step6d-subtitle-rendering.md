@@ -10,6 +10,18 @@
 
 **Spec:** [step 6 design](../specs/2026-12-20-koma-subs-step6-design.md) §6.3, §6.4, §6.6, §6.8, §7, §9, §11 and §12 (the parts for 6d); [ADR-0045](../../adr/0045-gpu-code-tested-against-a-reference.md), [ADR-0046](../../adr/0046-development-viewer-crate.md), [ADR-0050](../../adr/0050-mutation-budget-900-s-and-in-place-ci.md), [ADR-0052](../../adr/0052-subtitles-rendered-through-libass.md).
 
+## Rulings from the plan review
+
+- Every task ends with `cargo clippy -p <crate> --all-targets --locked -- -D warnings`.
+- Task 1: refuse a canvas side above `max_texture_dimension_2d`; document the new public items.
+- Task 2: compute the source coordinate as `(t + 0.5) * C / T - 0.5` in the touched test; give the render README the `sub` measure case text.
+- Task 3: also test that a clear canvas gives exactly `reference(...)`, so nothing is dead code.
+- Task 5: wait for the GPU after each submit, outside the timed part.
+- Task 7: only files are sidecar candidates; a `.sub` head must parse as MicroDVD.
+- Task 8: call `set_subtitles(None)` when `set_subtitles` fails.
+- Task 9: decide on full-frame uploads for typeset ASS too, not only bitmaps.
+- PR 6d-1 corrects spec §6.6 (subtitles are set on the renderer, not carried in `Output`) and adds its `docs/progress.md` entry.
+
 ## Scope
 In: the canvas texture and its upload, the subtitle pass with its timestamps, the `sub` measure case, sidecar discovery, the viewer keys and title, the end-to-end check, the measurements and the closing documents of step 6.
 Out: VobSub `.idx`/`.sub` pairs, scaling bitmap subtitles on the GPU (only if Task 9 shows that real files need it), subtitle settings in the real interface (step 11).
