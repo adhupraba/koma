@@ -84,6 +84,19 @@ struct InFlightFrame {
     frame: Option<VideoFrame>,
 }
 
+/// The times of the pictures that a follower of the queue works ahead of.
+#[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
+pub(crate) struct Upcoming {
+    /// The epoch of the queue.
+    pub(crate) epoch: u32,
+    /// The time of the picture on the screen, when it is of this epoch.
+    pub(crate) shown: Option<MediaTime>,
+    /// The times of the pictures that wait, in the first `len` places.
+    pub(crate) waiting: [MediaTime; ROOM],
+    /// How many pictures wait.
+    pub(crate) len: usize,
+}
+
 /// Pictures of one epoch, in the order of their times. The video thread fills it, and the thread that shows them never waits for it to
 /// take a picture; only [`FrameQueue::defer_release`] and the completion of a [`ReleaseTicket`] wait for the lock, which every user holds
 /// for a few pointer moves. The pictures travel by swapping, so no frame is made once enough are in use.
@@ -103,6 +116,10 @@ struct State {
     /// Next generation number to assign to a newly shown picture.
     next_gen: u64,
     producer: Wake,
+    /// Woken when a picture comes or is taken.
+    follower: Wake,
+    /// The time of the picture of this epoch on the screen.
+    shown: Option<MediaTime>,
 }
 
 impl State {
@@ -119,6 +136,8 @@ impl State {
             in_flight,
             next_gen,
             producer,
+            follower: Wake::default(),
+            shown: None,
         }
     }
 
@@ -175,11 +194,35 @@ impl FrameQueue {
     pub(crate) fn restart(&self, epoch: u32) {
         let mut state = lock(&self.state);
         let in_flight = mem::take(&mut state.in_flight);
-        let next = State::with_capacity(epoch, state.producer.clone(), in_flight, state.next_gen);
+        let mut next =
+            State::with_capacity(epoch, state.producer.clone(), in_flight, state.next_gen);
+        next.follower = state.follower.clone();
         let old = mem::replace(&mut *state, next);
         // Pictures are large: they go after the lock, and no spare keeps one.
         drop(state);
         drop(old);
+    }
+
+    /// Sets the thread that follows the pictures, woken when one comes or is taken.
+    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
+    pub(crate) fn set_follower(&self, follower: Wake) {
+        lock(&self.state).follower = follower;
+    }
+
+    /// The times of the picture on the screen and of those that wait.
+    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
+    pub(crate) fn upcoming(&self) -> Upcoming {
+        let state = lock(&self.state);
+        let mut waiting = [MediaTime::ZERO; ROOM];
+        for (place, ready) in waiting.iter_mut().zip(&state.waiting) {
+            *place = ready.media;
+        }
+        Upcoming {
+            epoch: state.epoch,
+            shown: state.shown,
+            waiting,
+            len: state.waiting.len(),
+        }
     }
 
     /// Takes the picture (and any pre-staged upload slot) and leaves another frame to decode into.
@@ -206,6 +249,7 @@ impl FrameQueue {
                 staged,
                 media,
             });
+            state.follower.notify();
             true
         })
     }
@@ -382,7 +426,9 @@ impl FrameQueue {
             state.next_gen += 1;
             shown.deferred = false;
             shown.fresh = true;
+            state.shown = Some(ready.media);
             state.producer.notify();
+            state.follower.notify();
         }
         shown.skipped += skipped as u64;
         drop(state);
@@ -676,6 +722,48 @@ mod tests {
         assert_eq!(queue.len(), 1);
         let mut shown = Shown::default();
         assert_eq!(take(&queue, &mut shown, Some(at(1, 900))), (160, true, 0));
+    }
+
+    #[test]
+    fn upcoming_times_start_with_the_shown_picture() {
+        let (queue, mut shown) = (FrameQueue::new(), Shown::default());
+        let upcoming = || {
+            let upcoming = queue.upcoming();
+            let waiting = upcoming.waiting[..upcoming.len].to_vec();
+            (upcoming.epoch, upcoming.shown, waiting)
+        };
+        queue.restart(1);
+        assert_eq!(upcoming(), (1, None, Vec::new()));
+        push(&queue, &[40, 80, 120]);
+        assert_eq!(upcoming(), (1, None, vec![ms(40), ms(80), ms(120)]));
+        take(&queue, &mut shown, None);
+        assert_eq!(upcoming(), (1, Some(ms(40)), vec![ms(80), ms(120)]));
+        take(&queue, &mut shown, Some(at(1, 80)));
+        assert_eq!(upcoming(), (1, Some(ms(80)), vec![ms(120)]));
+        // The picture stays on the screen, but it is not of the new epoch.
+        queue.restart(2);
+        assert_eq!(upcoming(), (2, None, Vec::new()));
+        push(&queue, &[0, 40, 80, 120, 160, 200]);
+        assert_eq!(queue.upcoming().len, ROOM);
+        assert_eq!(upcoming().2[ROOM - 1], ms(200));
+    }
+
+    #[test]
+    fn the_follower_is_woken_and_survives_a_restart() {
+        let (queue, mut shown) = (FrameQueue::new(), Shown::default());
+        queue.set_follower(wakes_me());
+        queue.restart(1);
+        push(&queue, &[0]);
+        assert!(was_woken());
+        take(&queue, &mut shown, Some(at(1, 0)));
+        assert!(was_woken());
+        take(&queue, &mut shown, Some(at(1, 0)));
+        assert!(was_left_alone());
+        push(&queue, &[40, 80, 120, 160, 200, 240]);
+        assert!(was_woken());
+        let mut frame = VideoFrame::new().unwrap();
+        assert!(!queue.push(&mut frame, &mut None, ms(280)).unwrap());
+        assert!(was_left_alone());
     }
 
     #[test]
