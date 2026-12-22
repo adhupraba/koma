@@ -62,17 +62,23 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     anything is recorded: nothing is drawn or submitted and the renderer is left as it was. With `dynamic_peak`, PQ frames use the renderer's
     `PeakTracker` peak, fed by the histogram the convert pass counts (until the first read-back histogram after a reset
     arrives it stays at the stream's static peak); HLG and SDR count nothing and keep their static curves.
-  - `Renderer::new(device)` builds the planar and semi-planar convert compute pipelines, the ambient sum, scale and output
-    pipelines, the 48 × 24 `Rgba16Float` ambient copy, the 4 KiB histogram and its ring of three mappable readback buffers
-    once per device.
+  - `Renderer::new(device)` builds the planar and semi-planar convert compute pipelines, the ambient sum, scale, output,
+    glass and subtitle pipelines, the 48 × 24 `Rgba16Float` ambient copy, the 4 KiB histogram and its ring of three
+    mappable readback buffers once per device.
   - `Renderer::upload(device, queue, frame)` validates and uploads planar YUV directly; on failure it forgets the last frame so
     `draw` clears to opaque black.
   - `Renderer::upload_semi_planar(device, queue, frame)` validates and uploads a semi-planar `NV12`/`P010` frame with
     explicit coded size and visible `CropRect` (`P010` requires `wgpu::Features::TEXTURE_FORMAT_16BIT_NORM`).
   - `Renderer::upload_staged(device, queue, encoder, slot)` records buffer-to-texture copies from a pre-staged [`Slot`] and
     re-maps it back to its [`Staging`] ring once the caller submits `encoder` and the GPU finishes.
+  - `Renderer::set_subtitles(device, queue, image)` takes the subtitles to show over the picture until the next call.
+    `SubtitleImage { pixels, width, height, content }` (re-exported at the crate root) is a premultiplied, sRGB-encoded
+    RGBA8 canvas over the whole target; `content` is the box holding every non-zero pixel. `None`, or an image without
+    content, shows none. Only the box around the old and the new content is uploaded, so call it when the subtitles
+    change, not on every draw. A zero side or one above `max_texture_dimension_2d`, a wrong byte length, or a content
+    box that is empty or leaves the image returns `RenderError::SubtitleImage` and changes nothing.
   - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
-    Catmull-Rom `Scaler::Bicubic`), and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The convert pass is a
+    Catmull-Rom `Scaler::Bicubic`), the subtitle pass when subtitles are shown, and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The convert pass is a
     compute shader (16 × 16 invocations convert a 64 × 64 tile) that writes the `Rgba16Float` intermediate as a storage
     texture and, for PQ with dynamic peak on, counts `clamp(max(R', G', B'), 0, 1)` into a 1024-bin histogram. It counts on
     a new frame (`output.frame.new`) and on the first draw after a tracker reset. With the glow on, a draw that remakes the
@@ -95,19 +101,14 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     not free, and the next draw frees the slots whose readbacks landed and claims one for the counting the reset owes.
   - `Renderer::draw_timed(..., query_set) -> Result<bool, RenderError>` records the same passes with [`TIMESTAMP_COUNT`] = 12
     pass timestamps (indices `0..2` convert, `2..4` scale, `4..6` output, `6..8` ambient sum, `8..10` glass, begun
-    by the reduction and ended by the vertical blur, `10..12` subtitles, an empty compute pass while nothing draws them;
-    a pass that does not run, such as the ambient sum when the copy is
-    not remade or the glass when none is asked for, still writes its pair with an empty compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
+    by the reduction and ended by the vertical blur, `10..12` subtitles; a pass that does not run, such as the ambient
+    sum when the copy is not remade, the glass when none is asked for or the subtitle pass when nothing is shown, still
+    writes its pair with an empty compute pass) (`Ok(true)` when timestamps were written; `Ok(false)` when no frame was active and `target` was cleared
     to black).
   - `Renderer::draw_gpu(device, queue, frame, target, output) -> Result<wgpu::SubmissionIndex, RenderError>` and
     `Renderer::draw_gpu_timed(..., query_set)` import (cached by `(pool_id, handle)` with stale-pool eviction),
     synchronise (timeline semaphores + layout barriers for Vulkan Video; `VK_QUEUE_FAMILY_FOREIGN_EXT` acquire/release
     barriers for VA-API DMA-BUF), convert, scale, dither and submit a zero-copy hardware `GpuFrame`.
-- `SubtitleImage` (re-exported at the crate root) and `Renderer::set_subtitles(device, queue, image)` — the subtitle canvas
-  (premultiplied sRGB RGBA8 with the box holding its non-zero pixels) is kept in a texture; an upload covers the box around
-  the old and new content, and `None` or an image without content shows none. A zero or oversized side, a wrong byte
-  length or a bad content box returns `RenderError::SubtitleImage`. Nothing draws the texture yet: the subtitle pipeline
-  arrives with the next pull request.
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
 
@@ -231,6 +232,14 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   NaN) the bars are black, the picture is the same as with the glow on, the convert pass sums nothing and the ambient sum
   pass does not run.
 
+- Subtitles (step 6 design, section 6.6): the pass runs after the scale pass and before the output and glass passes, so
+  both see the text. It draws into the `Rgba16Float` scaled picture with fixed-function premultiplied blending in linear
+  light, 1.0 being SDR white: the four canvas texels around `(t + 0.5) · canvas / target - 0.5`, clamped to the edge, are
+  mixed as stored (premultiplied and encoded), the colour is un-premultiplied, sRGB-decoded and multiplied by the alpha
+  again, and alpha 0 gives nothing. At the canvas's own size each pixel reads exactly its texel; a canvas of another size
+  is stretched over the whole target. The pass is scissored to the pixels that can read the content box. Before the first
+  frame nothing is drawn. The texture and its bind group are made together and replaced only when the canvas size
+  changes, and a draw with unchanged subtitles uploads nothing.
 - Glass backdrop (step 5 design, section 7.6): each quarter-size texel is the average of the 4 × 4 target pixels under
   it in linear light, where pixels past the last row or column are read as that row or column (`textureLoad` with
   clamped coordinates), then sRGB-encoded; the blur works on these encoded values, as Slint's Skia `backdrop-blur` does
@@ -256,7 +265,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
 
 ## How to test
 - `cargo test -p koma-render`: runs all pure unit tests (`ambient`, `colour`, `transfer`, `tonemap`, `peak`, `readback`, `layout`, `frame`, `uniforms`,
-  `device_select`) and the GPU reference tests (`renderer`, `staging`, `stats`, `interop`) on the one
+  `device_select`) and the GPU reference tests (`renderer`, `staging`, `stats`, `subtitles`, `interop`) on the one
   device `open_device()` opens (a hardware adapter first, else lavapipe or WARP; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - GPU tests share one device, `testing::shared_gpu()`, and must not open a second one. Opening another Vulkan instance
   while other threads use the first races in the Vulkan loader and can end the test process with `SIGSEGV`: one thread was
@@ -284,7 +293,9 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   slack of the sampler's 8-bit sub-texel precision, and the dither spreading a flat picture over two codes), opaque
   black glass with no frame, refused glass textures of the wrong size, format or usage that leave the picture, the
   glass texture and the readback ring untouched (and `draw_gpu` keeping the uploaded frame), and the picture unchanged
-  by glass.
+  by glass; the subtitle upload box, the pass's scissor box against a brute-force search, and on the GPU the picture with
+  subtitles against `testing::reference_with_subtitles` (same size, stretched, shrunk, a small box), the picture
+  unchanged once they are cleared, and the glass made from the subtitled picture.
 - GPU test pictures are kept small (2026-12-20): CI runs these tests on CPU rasterisers (WARP on Windows, lavapipe on
   Linux) and every mutant re-runs them, so each case uses the fewest pixels that still reach its code path (partial
   convert tiles, both ambient sum paths, bars on both axes, odd sizes); no code path depends on 4K sizes.
@@ -292,5 +303,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   per-pass GPU timings (all twelve timestamps, plus convert + scale) for planar PQ and SDR frames, semi-planar NV12 SDR and
   P010 SDR/PQ frames with and without ambient glow, and a PQ frame with glow and glass. `... --example measure <case> [bicubic|bilinear]`,
   with `<case>` one of `pq-counting`, `pq`, `sdr`, `pq-glow-glass`, `sdr-glow`, `semi-sdr`, `semi-sdr-glow`, `semi-pq`,
-  `semi-pq-glow`, `semi10-sdr` or `semi10-sdr-glow`, runs one case alone, so that every case starts from the same GPU clock
-  state; compare cases this way ([performance](../../docs/testing/performance.md)).
+  `semi-pq-glow`, `semi10-sdr`, `semi10-sdr-glow` or `sub`, runs one case alone, so that every case starts from the same
+  GPU clock state; compare cases this way ([performance](../../docs/testing/performance.md)). `sub` is the `pq` case with
+  a full-width box as high as two lines of text on a 2560 × 1600 subtitle canvas; it also prints the UI-thread time of
+  `set_subtitles` for that box and for a full 3840 × 2160 canvas.
