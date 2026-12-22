@@ -123,6 +123,8 @@ fn run() -> Result<ExitCode> {
         "opened GPU device"
     );
 
+    // Taken before `Command::Open` takes the film.
+    let tracks = film.playable.tracks().to_vec();
     let video_config = VideoConfig {
         hardware: gpu.hardware.take(),
         staging_device: Some(gpu.device.clone()),
@@ -155,6 +157,7 @@ fn run() -> Result<ExitCode> {
             measure_secs: cli.measure_secs,
             glow: cli.glow,
             glass: cli.glass,
+            tracks,
         },
     );
     let _ = gpu_keepalive.1.poll(wgpu::PollType::wait_indefinitely());

@@ -7,8 +7,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use koma_core::{Command, MediaTime, PlayerEvent};
-use koma_player::{Player, gpu_frame, source_frame};
+use koma_core::{Command, MediaTime, PlayerEvent, Track};
+use koma_player::{Player, gpu_frame, source_frame, subtitle_image};
 use koma_render::frame::RenderError;
 use koma_render::{
     Encoding, FrameTiming, Glass, Output, Renderer, Scaler, TIMESTAMP_COUNT, glass_size,
@@ -23,7 +23,7 @@ use crate::viewer::{
     title_suffix, warmup_skip,
 };
 
-/// Timestamp pairs written per `--measure` draw: convert, scale, output, ambient sum and glass.
+/// Timestamp pairs written per `--measure` draw: convert, scale, output, ambient sum, glass and subtitles.
 const PASS_PAIRS: usize = TIMESTAMP_COUNT as usize / 2;
 
 /// Options for running the viewer window.
@@ -42,6 +42,8 @@ pub struct WindowOptions {
     pub glow: GlowLevel,
     /// Whether the glass test panel is shown at start-up.
     pub glass: bool,
+    /// The film's tracks, for the subtitle keys and the window title.
+    pub tracks: Vec<Track>,
 }
 
 struct TimestampCollector {
@@ -181,12 +183,15 @@ impl MeasureState {
     }
 }
 
+#[allow(clippy::struct_excessive_bools)] // independent one-shot flags of the window wiring, not states
 struct RenderState {
     renderer: Option<Renderer>,
     video_texture: Option<(wgpu::Texture, (u32, u32))>,
     glass_texture: Option<wgpu::Texture>,
     has_drawn: bool,
     settings_changed: bool,
+    /// The renderer is new and has not been given the current subtitles.
+    new_renderer: bool,
     sized_from_monitor: bool,
     measure: Option<MeasureState>,
 }
@@ -213,9 +218,28 @@ fn map_slint_key(text: &str) -> Key {
         Key::DynamicPeak
     } else if matches!(ch, 'g' | 'G') {
         Key::Glass
+    } else if matches!(ch, 'c' | 'C') {
+        Key::Subtitles
+    } else if ch == '[' {
+        Key::DelayDown
+    } else if ch == ']' {
+        Key::DelayUp
+    } else if matches!(ch, 's' | 'S') {
+        Key::SubtitleSize
+    } else if matches!(ch, 'y' | 'Y') {
+        Key::SubtitleColour
+    } else if matches!(ch, 'b' | 'B') {
+        Key::SubtitleBackground
     } else {
         Key::Other
     }
+}
+
+/// Sets the window title from the film's name, the render settings and the subtitle choice.
+fn update_title(window: &ViewerWindow, viewer: &Viewer, base_title: &str) {
+    let suffix = title_suffix(viewer.render_settings());
+    let subtitles = viewer.subtitle_title();
+    window.set_window_title(format!("{base_title}{suffix}{subtitles}").into());
 }
 
 fn dispatch_actions(
@@ -236,7 +260,7 @@ fn dispatch_actions(
             Action::Redraw => {
                 render_state.borrow_mut().settings_changed = true;
                 let settings = viewer.borrow().render_settings();
-                window.set_window_title(format!("{base_title}{}", title_suffix(settings)).into());
+                update_title(window, &viewer.borrow(), base_title);
                 window.set_glass_visible(settings.glass);
                 window.window().request_redraw();
             }
@@ -340,10 +364,11 @@ pub fn run(
 
     let window = ViewerWindow::new().context("create ViewerWindow")?;
     let base_title = Rc::new(options.title);
-    window.set_window_title(base_title.as_str().into());
 
     let mut initial_viewer = Viewer::with_startup(options.glow, options.glass);
     initial_viewer.set_duration(options.duration);
+    initial_viewer.set_subtitle_tracks(&options.tracks);
+    update_title(&window, &initial_viewer, &base_title);
     let viewer = Rc::new(RefCell::new(initial_viewer));
     let player = Rc::new(RefCell::new(Some(player)));
     let render_state = Rc::new(RefCell::new(RenderState {
@@ -352,6 +377,7 @@ pub fn run(
         glass_texture: None,
         has_drawn: false,
         settings_changed: false,
+        new_renderer: false,
         sized_from_monitor: false,
         measure: None,
     }));
@@ -422,10 +448,12 @@ pub fn run(
         let player = Rc::clone(&player);
         let render_cb = Rc::clone(&render_state);
         let adapter_for_timer = adapter_label.clone();
+        let base_title = Rc::clone(&base_title);
         let weak = window.as_weak();
         event_timer.start(TimerMode::Repeated, Duration::from_millis(8), move || {
             let mut need_redraw = false;
             let mut ended = false;
+            let mut retitle = false;
             while let Ok(event) = events.try_recv() {
                 if let PlayerEvent::State(koma_core::PlayerState::Error(err)) = event {
                     tracing::error!(%err, "playback error");
@@ -433,10 +461,23 @@ pub fn run(
                 if matches!(event, PlayerEvent::State(koma_core::PlayerState::Ended)) {
                     ended = true;
                 }
-                if matches!(event, PlayerEvent::Picture | PlayerEvent::State(_)) {
+                if matches!(
+                    event,
+                    PlayerEvent::Picture | PlayerEvent::State(_) | PlayerEvent::Subtitles
+                ) {
                     need_redraw = true;
                 }
+                if matches!(
+                    event,
+                    PlayerEvent::Tracks { .. } | PlayerEvent::TrackFailed { .. }
+                ) {
+                    retitle = true;
+                }
                 viewer.borrow_mut().on_event(&event);
+            }
+            // `on_event` asks for no action, so the title is refreshed here.
+            if retitle && let Some(win) = weak.upgrade() {
+                update_title(&win, &viewer.borrow(), &base_title);
             }
             let stop_now = if let Some(m) = render_cb.borrow_mut().measure.as_mut()
                 && (ended || m.started.elapsed() >= m.limit)
@@ -502,11 +543,15 @@ pub fn run(
                         }
                     }
                     rs.renderer = Some(Renderer::new(device));
+                    rs.new_renderer = true;
                     if let Some(secs) = measure_secs {
                         rs.measure = Some(MeasureState::new(secs, device, queue));
                     }
                     let phys = win.window().size();
                     if phys.width > 0 && phys.height > 0 {
+                        if let Some(p) = player_cb.borrow().as_ref() {
+                            p.set_subtitle_output((phys.width, phys.height));
+                        }
                         let (tex, glass_tex) =
                             create_view_textures(device, phys.width, phys.height);
                         let settings = viewer_cb.borrow().render_settings();
@@ -560,6 +605,7 @@ pub fn run(
                         glass_texture,
                         has_drawn,
                         settings_changed,
+                        new_renderer,
                         measure,
                         ..
                     } = &mut *rs;
@@ -571,6 +617,9 @@ pub fn run(
                         .as_ref()
                         .is_none_or(|(_, size)| *size != (phys.width, phys.height));
                     if need_new_textures {
+                        if let Some(p) = player_cb.borrow().as_ref() {
+                            p.set_subtitle_output((phys.width, phys.height));
+                        }
                         let (tex, glass_tex) =
                             create_view_textures(device, phys.width, phys.height);
                         if let Ok(img) = Image::try_from(tex.clone()) {
@@ -600,8 +649,19 @@ pub fn run(
                     };
                     let mut viewer_ref = viewer_cb.borrow_mut();
                     let settings = viewer_ref.render_settings();
+                    // The renderer keeps the subtitles, so they are given only when they change.
+                    let fresh_subtitles = std::mem::take(new_renderer) || picture.fresh_subtitles;
+                    if fresh_subtitles {
+                        let image = picture.subtitles.map(subtitle_image);
+                        if let Err(err) = renderer.set_subtitles(device, queue, image.as_ref()) {
+                            log_render_error(&mut viewer_ref, err);
+                            // A refused image leaves the old text; take it off. `None` cannot fail.
+                            let _ = renderer.set_subtitles(device, queue, None);
+                        }
+                    }
                     let needs = needs_draw(
                         fresh,
+                        fresh_subtitles,
                         need_new_textures,
                         *has_drawn,
                         *settings_changed,

@@ -171,22 +171,16 @@ pub enum Key {
     /// `G`: show or hide the glass test panel.
     Glass,
     /// `C`: cycle the subtitle track, including none.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     Subtitles,
     /// `[`: show the subtitles 100 ms earlier.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     DelayDown,
     /// `]`: show the subtitles 100 ms later.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     DelayUp,
     /// `S`: cycle the plain-text subtitle size.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     SubtitleSize,
     /// `Y`: switch the plain-text subtitle colour.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     SubtitleColour,
     /// `B`: switch the plain-text subtitle background.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     SubtitleBackground,
     /// Any other key (ignored).
     Other,
@@ -303,7 +297,6 @@ impl Viewer {
     }
 
     /// Records the open film's subtitle tracks, in Playable order; tracks of other kinds are ignored.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub fn set_subtitle_tracks(&mut self, tracks: &[Track]) {
         self.subtitle_tracks = tracks
             .iter()
@@ -313,7 +306,6 @@ impl Viewer {
     }
 
     /// The window-title part that names the subtitles, empty for a film without any.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub fn subtitle_title(&self) -> String {
         let count = self.subtitle_tracks.len();
         if count == 0 {
@@ -601,18 +593,19 @@ impl Viewer {
     }
 }
 
-/// Whether the video texture must be drawn: a new picture, a new texture, no successful draw yet, a render-setting
-/// change, or a pending histogram readback (`Renderer::wants_redraw`).
+/// Whether the video texture must be drawn: a new picture, new subtitles, a new texture, no successful draw yet, a
+/// render-setting change, or a pending histogram readback (`Renderer::wants_redraw`).
 #[must_use]
-#[allow(clippy::fn_params_excessive_bools)] // plan-fixed interface: five independent redraw reasons
+#[allow(clippy::fn_params_excessive_bools)] // plan-fixed interface: six independent redraw reasons
 pub fn needs_draw(
     fresh: bool,
+    fresh_subtitles: bool,
     new_texture: bool,
     has_drawn: bool,
     settings_changed: bool,
     wants_redraw: bool,
 ) -> bool {
-    fresh || new_texture || !has_drawn || settings_changed || wants_redraw
+    fresh || fresh_subtitles || new_texture || !has_drawn || settings_changed || wants_redraw
 }
 
 /// Converts the logical glass blur to the physical-pixel sigma that `koma_render::Glass` takes.
@@ -1192,10 +1185,10 @@ mod tests {
 
     #[test]
     fn the_video_texture_is_drawn_for_a_new_picture_texture_or_failed_draw() {
-        assert!(!needs_draw(false, false, true, false, false));
-        assert!(needs_draw(true, false, true, false, false));
-        assert!(needs_draw(false, true, true, false, false));
-        assert!(needs_draw(false, false, false, false, false));
+        assert!(!needs_draw(false, false, false, true, false, false));
+        assert!(needs_draw(true, false, false, true, false, false));
+        assert!(needs_draw(false, false, true, true, false, false));
+        assert!(needs_draw(false, false, false, false, false, false));
     }
 
     #[test]
@@ -1337,10 +1330,16 @@ mod tests {
 
     #[test]
     fn needs_draw_on_settings_change_or_pending_readback() {
-        assert!(!needs_draw(false, false, true, false, false));
-        assert!(needs_draw(false, false, true, true, false));
-        assert!(needs_draw(false, false, true, false, true));
-        assert!(needs_draw(false, false, true, true, true));
+        assert!(!needs_draw(false, false, false, true, false, false));
+        assert!(needs_draw(false, false, false, true, true, false));
+        assert!(needs_draw(false, false, false, true, false, true));
+        assert!(needs_draw(false, false, false, true, true, true));
+    }
+
+    #[test]
+    fn a_subtitle_change_alone_needs_a_draw() {
+        assert!(needs_draw(false, true, false, true, false, false));
+        assert!(!needs_draw(false, false, false, true, false, false));
     }
 
     fn track(id: u32, kind: TrackKind, language: Option<&str>) -> Track {
