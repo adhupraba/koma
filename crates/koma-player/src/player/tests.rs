@@ -8,7 +8,7 @@ use koma_audio::OutputError;
 use koma_core::fakes::MemoryRandomAccess;
 use koma_core::{
     Interrupt, MediaTime, Playable, PlaybackError, PlayerState, RandomAccess, SourceError, Speed,
-    TrackId, TrackKind, VPath,
+    SubtitleColour, TextStyle, TrackId, TrackKind, VPath,
 };
 
 use super::*;
@@ -688,6 +688,14 @@ fn a_viewer_that_draws_only_on_events_sees_subtitles() {
     assert_eq!(viewer.after(Command::SetSubtitleDelay(ms(0))), None);
     let second = viewer.after(Command::Seek(ms(1_200)));
     assert!(second.is_some() && second != first);
+    // A text track takes the viewer's style.
+    let white = viewer.after(open("features", 400, true));
+    let style = TextStyle {
+        colour: SubtitleColour::Yellow,
+        ..TextStyle::default()
+    };
+    let yellow = viewer.after(Command::SetSubtitleStyle(style));
+    assert!(white.is_some() && yellow.is_some() && white != yellow);
 }
 
 #[test]
@@ -745,7 +753,26 @@ fn an_error_closes_the_subtitles_of_the_film() {
     let mut bench = Bench::subtitled(400);
     assert!(bench.cue().is_some());
     bench.events();
-    bench.crash(DEMUX);
+    // The demux thread ends as by a panic, and the video thread drops its pictures before the subtitle thread hears.
+    bench.jobs.retain(|job| job.0 != DEMUX);
+    bench.step("koma-engine");
+    bench.step(VIDEO);
+    bench.settle();
+    assert!(bench.events().contains(&PlayerEvent::Subtitles));
+    assert_eq!((bench.look(), bench.cue()), (Some(400), None));
+    bench.command(subtitle(None));
+    assert_eq!((bench.look(), bench.cue()), (Some(400), None));
+}
+
+#[test]
+fn switching_off_with_a_seek_under_way_clears_the_picture_that_is_on() {
+    let mut bench = Bench::subtitled(400);
+    assert!(bench.cue().is_some());
+    // No picture of the new place arrives.
+    bench.hang(DEMUX);
+    bench.command(Command::Seek(ms(1_200)));
+    bench.events();
+    bench.command(subtitle(None));
     assert!(bench.events().contains(&PlayerEvent::Subtitles));
     assert_eq!((bench.look(), bench.cue()), (Some(400), None));
 }
@@ -813,7 +840,11 @@ fn a_crashed_subtitle_thread_is_an_error() {
     bench.command(subtitle(Some(1)));
     bench.events();
     bench.crash(SUBTITLES);
-    assert_eq!(bench.states(), [FAILED]);
+    let events = bench.events();
+    assert_eq!(states(&events), [FAILED]);
+    assert!(events.contains(&PlayerEvent::Subtitles));
+    // Nobody is left to take the cue off the screen.
+    assert_eq!(bench.cue(), None);
     bench.command(Command::Play);
     bench.play(100);
     assert_eq!(bench.states().last(), Some(&Playing));
@@ -835,6 +866,11 @@ fn the_output_size_reaches_the_canvas() {
     assert!(bench.events().contains(&PlayerEvent::Subtitles));
     let (cue, fresh) = bench.subtitles();
     assert_eq!((cue.unwrap().len(), fresh), (160 * 90 * 4, true));
+    // The same size again, as from a viewer that gives it with each draw, changes nothing.
+    bench.events();
+    bench.player.set_subtitle_output((160, 90));
+    bench.settle();
+    assert_eq!(bench.events(), []);
 }
 
 #[test]
@@ -966,24 +1002,21 @@ fn the_threads_wake_each_other() {
 fn the_subtitle_thread_is_woken_by_the_others() {
     let device = FakeDevice::new(48_000, 2);
     let (mut player, events) = real(opener(), &device);
-    player.command(open("ass", 0, false));
+    player.command(open("ass", 400, true));
+    wait_for(&events, Paused);
     player.command(subtitle(Some(1)));
-    let start = Instant::now();
     let mut cues = Vec::new();
-    let mut last = None;
-    while last != Some(PlayerEvent::State(Ended)) {
-        let now = Instant::now();
-        assert!(now - start < LONG, "{last:?}");
-        let picture = player.frame_at(now);
-        if let Some(canvas) = picture.subtitles
-            && picture.fresh_subtitles
-        {
-            cues.push(canvas.pixels().to_vec());
-        }
-        last = events.recv_timeout(Duration::from_millis(5)).ok().or(last);
-    }
-    cues.dedup();
-    assert_eq!(cues.len(), 2);
+    let mut look = |player: &mut Player| {
+        let picture = player.frame_at(Instant::now());
+        cues.extend(picture.subtitles.map(|canvas| canvas.pixels().to_vec()));
+        cues.dedup();
+        cues.len()
+    };
+    // The first cue can take long, as the renderer is made for it.
+    wait_until(|| look(&mut player) == 1);
+    // The next one is drawn only if the pictures that are taken wake the thread.
+    player.command(Command::Play);
+    wait_until(|| look(&mut player) == 2);
 }
 
 #[test]
@@ -1003,6 +1036,32 @@ fn a_canvas_that_comes_back_wakes_the_subtitle_thread() {
     wait_until(|| {
         player.frame_at(Instant::now()).subtitles.is_none() && player.canvases.spares() == 0
     });
+}
+
+#[test]
+fn a_sidecar_read_that_never_returns_holds_nobody_up() {
+    let (tell, reads) = mpsc::channel();
+    let (hold, gate): (Sender<()>, _) = mpsc::channel();
+    let (inner, gate) = (opener(), Mutex::new(gate));
+    // The read of the sidecar ends only when the sender is gone, whatever its interrupt says.
+    let blocking: Opener = Arc::new(move |location: &VPath, interrupt: Interrupt| {
+        if *location == path("subs.srt") {
+            tell.send(()).unwrap();
+            let _ = lock(&gate).recv();
+            return Err(SourceError::Unavailable);
+        }
+        inner(location, interrupt)
+    });
+    let device = FakeDevice::new(48_000, 2);
+    let (player, events) = real(blocking, &device);
+    player.command(with_sidecars(&["subs.srt"], 400, true));
+    wait_for(&events, Paused);
+    player.command(subtitle(Some(2)));
+    assert_eq!(reads.recv_timeout(LONG), Ok(()));
+    let start = Instant::now();
+    drop(player);
+    assert!(start.elapsed() < Duration::from_millis(400));
+    drop(hold);
 }
 
 #[test]

@@ -18,7 +18,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   shows, and `fresh_subtitles` says that it is another thing than the last time, also when it is gone. Subtitles of
   another epoch than the picture are never given; `busy` is also set while their queue is in use.
 - `Player::set_subtitle_output((width, height))` — the size in physical pixels of the surface the picture is shown in,
-  which subtitles are drawn for; the video's display size until called. `SubtitleCanvas` and `Rect` are `koma-subs`'s,
+  which subtitles are drawn for; the video's display size until called. Giving the same size again changes nothing. `SubtitleCanvas` and `Rect` are `koma-subs`'s,
   exported here.
 - `Player::defer_release() -> Option<ReleaseTicket>` — keeps the currently shown `VideoFrame` alive in `FrameQueue`'s pre-allocated
   in-flight ring until `ReleaseTicket::complete()` runs (for example from `wgpu::Queue::on_submitted_work_done`), so hardware surfaces
@@ -69,7 +69,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   thread moves it, but never by a picture from before that `Go`.
 - `subtitles::queue::CanvasQueue` carries at most two subtitle changes, each with its epoch and first picture time, to the thread that shows the
   pictures, and canvases back to be drawn in again. That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
-  `set_follower` wakes the drawing thread when one comes or is taken. `subtitles::layout` gives the canvas size (the output, else the display size
+  `set_follower` wakes the drawing thread when one comes or is taken. Switching off, closing a film, a track
+  that fails and a crash of the thread clear the queue instead (`CanvasQueue::clear`): the next take removes what
+  shows whatever the epoch of the picture, because the queue of pictures can be in another one by then. `subtitles::layout` gives the canvas size (the output, else the display size
   within `MAX_CANVAS_SIDE`) and the rectangle of the picture in it.
 - `subtitles::worker::SubtitleWorker` draws the selected ASS, text or sidecar track ahead of the pictures that wait, at the cue
   time (picture time minus the delay), and publishes a canvas only when it differs or has to be seen. It draws all of

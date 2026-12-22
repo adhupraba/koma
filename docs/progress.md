@@ -51,7 +51,7 @@ Open owner rows of the [verify register](verify-register.md):
 ## Deferred findings
 Step 6c, pull request 6c-7 (2026-12-22):
 - A sidecar read that ignores its interrupt holds the subtitle thread, which is not replaced: no subtitles show, also for later films, until the player is dropped.
-- A crash of the subtitle thread leaves the last subtitles on the error screen until the next play or seek.
+- The commands to a held subtitle thread pile up in its mailbox, and each new film's command keeps that film's subtitle store, with its packets (up to 32 MiB) and fonts (up to 64 MiB).
 
 Step 6c, pull request 6c-6 (2026-12-22):
 - A style change reads the file of a non-ASS sidecar again, so it fails when the file is gone by then.
@@ -66,7 +66,7 @@ Step 6c, pull request 6c-3 (2026-12-22):
 
 Step 6c, pull request 6c-2 (2026-12-22):
 - `compose_bitmaps` takes about 38 ms for one opaque full-frame image scaled to 4K and 100 to 118 ms for one of noise, and grows with each overlapping image; a 24 fps frame lasts 41.7 ms. Plan task 13 measures it.
-- Sidecar tracks are listed but do not play until plan task 11, and no caller passes sidecars until step 6d.
+- No caller passes sidecars to the player until step 6d.
 
 Step 6c, pull request 6c-1 (2026-12-22):
 - V-102 closed: `koma-ffmpeg` decodes subtitles, tested with a hand-written PGS stream, `subs-bitmap.mkv` (PGS, VobSub, DVB) and `subs-movtext.mp4`, including a display set split over several packets.

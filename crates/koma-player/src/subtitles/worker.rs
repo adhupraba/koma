@@ -100,10 +100,7 @@ struct Selected {
 
 /// What the canvas queue was given, and what it needs next.
 #[derive(Default)]
-#[allow(clippy::struct_excessive_bools)] // independent facts, each set and cleared on its own
 struct Screen {
-    /// Nothing is selected any more, which has to be published.
-    blank: bool,
     /// A canvas was published since the last blank. One may still be on the screen, because a change that clears it
     /// can be dropped from the queue before it is taken.
     drawn: bool,
@@ -150,14 +147,9 @@ impl SubtitleWorker {
         MediaTime::from_nanos(picture.as_nanos().saturating_sub(self.delay.as_nanos()))
     }
 
-    /// Publishes that nothing shows, on every picture of `epoch`.
-    fn publish_blank(&mut self, epoch: u32) {
-        self.canvases.reset();
-        self.canvases.push(CanvasChange {
-            epoch,
-            from: MediaTime::from_nanos(i64::MIN),
-            canvas: None,
-        });
+    /// Publishes that nothing shows, on whatever picture is on: it can be of another epoch than the queue of pictures.
+    fn publish_blank(&mut self) {
+        self.canvases.clear();
         self.screen.drawn = false;
         (self.tell)(SubtitleNote::Changed);
     }
@@ -350,14 +342,14 @@ impl SubtitleWorker {
     }
 
     /// Gives the selection up, because it cannot be drawn.
-    fn fail(&mut self, film: &mut Film, selected: &mut Selected, epoch: u32, error: PlaybackError) {
+    fn fail(&mut self, film: &mut Film, selected: &mut Selected, error: PlaybackError) {
         selected.failed = true;
         selected.fed = None;
         film.renderer = None;
         self.screen.held = None;
         selected.report(film.number, error, &*self.tell);
         if self.screen.drawn {
-            self.publish_blank(epoch);
+            self.publish_blank();
         }
     }
 }
@@ -511,12 +503,11 @@ impl Worker for SubtitleWorker {
             }
             SubtitleCommand::Select(Some(track)) => {
                 self.selected = Some(Selected::new(track));
-                self.screen.blank = false;
                 self.screen.redraw = true;
             }
             SubtitleCommand::Select(None) => {
                 self.selected = None;
-                self.screen.blank = true;
+                self.publish_blank();
             }
             SubtitleCommand::Delay(delay) => {
                 self.delay = delay;
@@ -543,7 +534,7 @@ impl Worker for SubtitleWorker {
             SubtitleCommand::Close => {
                 self.film = None;
                 self.selected = None;
-                self.screen.blank = true;
+                self.publish_blank();
             }
         }
     }
@@ -560,9 +551,6 @@ impl Worker for SubtitleWorker {
             film.store.watch(track, at);
         }
         let Some(mut selected) = self.selected.take() else {
-            if mem::take(&mut self.screen.blank) {
-                self.publish_blank(upcoming.epoch);
-            }
             // Also a canvas that has just come back.
             self.screen.held = None;
             self.canvases.free();
@@ -573,7 +561,7 @@ impl Worker for SubtitleWorker {
             busy = self
                 .draw(&mut film, &mut selected, &upcoming)
                 .unwrap_or_else(|error| {
-                    self.fail(&mut film, &mut selected, upcoming.epoch, error);
+                    self.fail(&mut film, &mut selected, error);
                     false
                 });
             self.film = Some(film);

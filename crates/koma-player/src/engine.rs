@@ -195,7 +195,10 @@ impl Worker for Engine {
                 Input::Output { device, result }
             }
             Message::SubtitleOutput(size) => {
-                self.surface = Some(size);
+                // A viewer can give it with every draw, and each new one is drawn for and told.
+                if self.surface.replace(size) == Some(size) {
+                    return;
+                }
                 self.subtitle_thread(SubtitleCommand::Output(size));
                 return;
             }
@@ -222,7 +225,12 @@ impl Worker for Engine {
                     Thread::Demux(_) => self.demux = None,
                     Thread::Video => self.video = None,
                     Thread::Audio => self.audio = None,
-                    Thread::Subtitles => self.subtitles = None,
+                    Thread::Subtitles => {
+                        self.subtitles = None;
+                        // Nobody else would take its canvas off the screen.
+                        self.tools.canvases.clear();
+                        (*lock(&self.tools.on_event))(PlayerEvent::Subtitles);
+                    }
                 }
                 Input::Crashed
             }

@@ -1163,6 +1163,30 @@ fn a_new_output_size_retries_after_a_canvas_failure() {
 }
 
 #[test]
+fn switching_off_clears_a_picture_of_another_epoch_than_the_queue() {
+    for command in [SubtitleCommand::Select(None), SubtitleCommand::Close] {
+        let mut bench = Bench::selected(ASS);
+        assert!(bench.draw(400).is_some());
+        // The video thread has begun another epoch, and the picture before it is still on.
+        bench.frames.restart(7);
+        bench.send(command);
+        bench.run();
+        assert!(bench.take(400).is_none());
+    }
+}
+
+#[test]
+fn a_selection_right_after_a_close_still_clears_the_screen() {
+    let mut bench = Bench::selected(ASS);
+    assert!(bench.draw(400).is_some());
+    // Both arrive before the thread has stepped, and without a film there is nothing to draw.
+    bench.send(SubtitleCommand::Close);
+    bench.send(SubtitleCommand::Select(Some(ASS)));
+    bench.run();
+    assert!(bench.take(400).is_none());
+}
+
+#[test]
 fn a_cue_goes_after_a_failure_that_drops_the_change_that_waits() {
     // Without the cue, and with the next one.
     for next in [900, 1_100] {
