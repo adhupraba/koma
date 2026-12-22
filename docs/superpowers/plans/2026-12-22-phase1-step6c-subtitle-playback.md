@@ -533,6 +533,13 @@ A cue is active from its start until its end, or until the next cue starts. Its 
 - [ ] **Step 3:** Record in `progress.md` under deferred findings: after a seek into unread parts of a file, a cue that began before the seek's keyframe is missing until the next cue; subtitle times after an MPEG-TS time jump use the correction of the sound and picture read so far; a negative delay longer than the demuxer's read-ahead shows cues late; a multi-part film uses the fonts of the first part opened. Set 6c done in `progress.md` and `roadmap.md`.
 - [ ] **Step 4:** Commit `docs(subs): record step 6c results`. Open PR 6c-8.
 
+### Rulings from the task 6 reviews (binding for tasks 8, 11 and 12)
+
+These replace the (start, hash) fed-set and the `watch` signature where the task text differs.
+
+- **Replaced lines (tasks 8 and 12).** The store may replace a line, or take back an evicted one at another start. The worker keeps a map from identity (segment, `start - shift`, duration, hash) to the start it fed, for text and ASS. Unknown identity: feed it and record the start. Same start: skip. Different start: mark the track stale and, after draining `arrived`, reload once (`reset_track`, clear the map, feed again from number 0, reset the canvas queue, force a render). Bitmap keeps the same map for packets decoded since the last flush and reads `arrived` as well as `window`; a known identity at another start flushes the decoder, clears the timeline and decodes the window again. Tests: a replaced line shows only at its new start (text, ASS, bitmap); an evicted line read again at another start shows once.
+- **Playhead epoch (tasks 8 and 11).** `set_playhead(epoch, to)` records the epoch of the `Go`. `watch(selected, at: Option<(u32, MediaTime)>)` always updates the selection and moves the playhead only when the epoch is not older than the recorded one. The worker passes `upcoming().epoch` with the cue time, or `None` with no picture waiting. Test: `set_playhead(2, 10 s)` then `watch` with `(1, 0 s)` changes the selection and keeps 10 s.
+
 ## Rulings
 
 The plan review of 2026-12-22 found all nine sound; the tasks above follow them.
