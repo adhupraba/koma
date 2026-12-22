@@ -191,7 +191,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 fn percentile(samples: &mut [f64], p: f64) -> f64 {
     samples.sort_by(f64::total_cmp);
-    // sample count (600) and p in [0.0, 1.0] fit exactly in f64 and usize
+    // sample counts (at most 600) and p in [0.0, 1.0] fit exactly in f64 and usize
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
@@ -435,7 +435,8 @@ fn measure_subtitle_upload(
     let canvases = [0, 4].map(|shift| subtitle_pixels(size, content, shift));
     let mut renderer = Renderer::new(device);
     let mut samples = Vec::with_capacity(UPLOADS);
-    for pixels in canvases.iter().cycle().take(UPLOADS) {
+    // The first call creates the texture, so it is not timed; the timed calls start with the other canvas.
+    for (step, pixels) in canvases.iter().cycle().take(UPLOADS + 1).enumerate() {
         let image = SubtitleImage {
             pixels,
             width: size.0,
@@ -444,9 +445,12 @@ fn measure_subtitle_upload(
         };
         let t0 = Instant::now();
         renderer.set_subtitles(device, queue, Some(&image))?;
-        samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
         queue.submit([]);
         device.poll(wgpu::PollType::wait_indefinitely())?;
+        if step > 0 {
+            samples.push(ms);
+        }
     }
     print_summary(label, &mut samples, true);
     Ok(())
@@ -561,6 +565,8 @@ fn measure_staged(
     let mut write_ms = Vec::with_capacity(FRAMES);
     let mut ui_ms = Vec::with_capacity(FRAMES);
     let mut gpu_total_ms = Vec::with_capacity(FRAMES);
+    // The `sub` case leaves its subtitles on the renderer.
+    renderer.set_subtitles(device, queue, None)?;
 
     for step in 0..(WARMUP + FRAMES) {
         let w0 = Instant::now();
