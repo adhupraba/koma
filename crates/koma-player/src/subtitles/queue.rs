@@ -63,25 +63,21 @@ impl Default for State {
 
 impl CanvasQueue {
     /// Whether another change can be pushed.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn has_room(&self) -> bool {
         lock(&self.state).waiting.len() < READY
     }
 
     /// A canvas to draw in, when one has come back.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn spare(&self) -> Option<SubtitleCanvas> {
         lock(&self.state).spare.pop()
     }
 
     /// Adds the next change. The caller checks [`Self::has_room`] first.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn push(&self, change: CanvasChange) {
         lock(&self.state).waiting.push_back(change);
     }
 
     /// Drops the changes that wait, and keeps their canvases as spares.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn reset(&self) {
         let mut state = lock(&self.state);
         let State { waiting, spare, .. } = &mut *state;
@@ -90,7 +86,6 @@ impl CanvasQueue {
 
     /// Drops the changes that are over before `first_waiting`, the time of the first picture of `epoch` that waits, because the one after
     /// them is over too. A hidden window has taken none of them, and only the last can still show.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn collapse(&self, epoch: u32, first_waiting: MediaTime) {
         let mut state = lock(&self.state);
         while state
@@ -104,7 +99,6 @@ impl CanvasQueue {
     }
 
     /// Drops every spare canvas.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
     pub(crate) fn free(&self) {
         let empty = Vec::with_capacity(SPARES);
         // Canvases are large: they go after the lock.
@@ -120,7 +114,7 @@ impl CanvasQueue {
 
     /// Puts on `visible` what shows with `picture`, its epoch and time: every change due by then, in order. Nothing shows without a
     /// picture, or before the first change of its epoch. Never waits: `true` when the queue was in use, so ask again.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 8"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "used from plan task 11"))]
     pub(crate) fn take(&self, visible: &mut Visible, picture: Option<(u32, MediaTime)>) -> bool {
         visible.fresh = false;
         let Some(mut state) = try_lock(&self.state) else {
