@@ -29,6 +29,16 @@ pub(crate) const AV1_FLAC_MKV: &[u8] = include_bytes!("../../koma-ffmpeg/tests/m
 pub(crate) const SINES: &[u8] =
     include_bytes!("../../koma-ffmpeg/tests/media/sine-1000-500-s16le.raw");
 
+/// 2 s of H.264 in Matroska with an ASS track and an attached font.
+pub(crate) const SUBS_ASS_FONT_MKV: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/subs-ass-font.mkv");
+/// 2 s of H.264 in Matroska with a PGS, a `VobSub` and a DVB subtitle track.
+pub(crate) const SUBS_BITMAP_MKV: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/subs-bitmap.mkv");
+/// 2 s of H.264 in MP4 with a `mov_text` track.
+pub(crate) const SUBS_MOVTEXT_MP4: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/subs-movtext.mp4");
+
 /// A demuxer over a copy of `clip`.
 pub(crate) fn demuxer(clip: &[u8]) -> Demuxer {
     koma_ffmpeg::init().unwrap();

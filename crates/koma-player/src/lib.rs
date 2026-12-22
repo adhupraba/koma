@@ -13,6 +13,7 @@ mod packets;
 mod picture;
 mod player;
 mod resolve;
+mod subtitles;
 #[cfg(test)]
 mod test_media;
 mod video;
