@@ -21,8 +21,9 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `chapters()`, `tracks()`, `duration()`, `segment_start(i)`, `locate(time) -> Located { segment, file_time }`,
   `playable_time(segment, file_time)`, `chapter_at(time)`.
 - `Segment { location, start, end }` (file time), `Chapter { start, title }` (Playable time),
-  `Track { id, kind, language, title, default, forced, streams }` with `TrackId(u32)` and
-  `TrackKind::{Video, Audio, Subtitle}`.
+  `Track { id, kind, language, title, default, forced, hearing_impaired, source }` with `TrackId(u32)`,
+  `TrackKind::{Video, Audio, Subtitle}` and `TrackSource::{Embedded, Sidecar}` (a stream index per segment, or a file
+  of its own); `stream(segment)` gives the container stream, `None` for a sidecar.
 - `RandomAccess` — the blocking byte stream FFmpeg reads through: `read_at(offset, buf) -> Result<usize, SourceError>`
   and `size() -> Option<u64>`. Contract: `Ok(0)` only at the end or for an empty `buf`; returns within a bounded time (5 s, ADR-0031) or with
   `SourceError::Interrupted` soon after the stream's `Interrupt` is triggered.
@@ -38,6 +39,8 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `ChannelPosition` — one variant per FFmpeg native channel position (ids 0–17, 29–44 and 61–62, named in UpperCamelCase
   with "Centre") plus `Unknown`. Names only; the FFmpeg ids live in the wrapper crate.
 - `Command`, `PlayerState`, `PlayerEvent` and `PlaybackError` — what the player is asked and what it reports; every time is Playable time.
+  Subtitles have `Command::SetSubtitleDelay` (positive shows them later) and `SetSubtitleStyle(TextStyle)`,
+  `PlayerEvent::Tracks` names the subtitle track too, and `PlayerEvent::Subtitles` asks for one redraw.
   `Speed::new(thousandths)` takes 250 to 2,000. `gain(volume, boost)` turns two percentages into the factor for the samples, at most 4.0.
 - `fakes::MemoryRandomAccess` (feature `fakes`; always built for this crate's tests) — bytes in memory:
   `new(data, interrupt)`, `with_max_read(n)` for short reads, `failing_at(offset, error)`.
@@ -55,7 +58,8 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - A `VPath` cannot climb out of its source by `..` or by `\` as a Windows separator; each source still joins the
   components safely for its own system (ADR-0026).
 - A `Playable` always has at least one segment with `0 <= start < end`, a duration that fits in `MediaTime`,
-  chapters strictly increasing inside `[0, duration)`, unique track ids and one stream entry per segment per track.
+  chapters strictly increasing inside `[0, duration)`, unique track ids, one stream entry per segment for each
+  embedded track, and a sidecar track only when there is one segment.
   `locate` clamps to `[0, duration]`; a time on a boundary belongs to the segment that starts there.
 - Error messages carry no paths or other user data (ADR-0028).
 - Zero `unsafe` operations, no IO, no unguarded panics in non-test code: `unsafe` appears only on the seal

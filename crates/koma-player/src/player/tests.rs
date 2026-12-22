@@ -279,6 +279,7 @@ fn a_film_plays_to_its_end() {
     let tracks = PlayerEvent::Tracks {
         video: Some(TrackId(0)),
         audio: Some(TrackId(1)),
+        subtitle: None,
     };
     assert_eq!(events[0], tracks);
     let pictures = events
@@ -397,6 +398,7 @@ fn another_sound_track_goes_on_at_the_position() {
     let tracks = PlayerEvent::Tracks {
         video: Some(TrackId(0)),
         audio: Some(TrackId(2)),
+        subtitle: None,
     };
     assert!(events.contains(&tracks), "{events:?}");
     assert!(!is_silent(&heard));

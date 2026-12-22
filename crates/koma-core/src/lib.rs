@@ -22,7 +22,9 @@ pub use media::{
     ColourPrimaries, ColourRange, ColourTransfer, ContentLight, HdrMetadata, MasteringDisplay,
     PixelFormat,
 };
-pub use playable::{Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind};
+pub use playable::{
+    Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind, TrackSource,
+};
 pub use playback::{Command, PlaybackError, PlayerEvent, PlayerState, Speed, gain};
 pub use source::{Interrupt, RandomAccess, SourceError};
 pub use subtitle::{SubtitleBackground, SubtitleColour, SubtitleSize, TextStyle};

@@ -260,7 +260,7 @@ impl DemuxWorker {
         let tracks = self.playable.tracks().iter();
         let stream = |id: Option<TrackId>| {
             let track = tracks.clone().find(|track| Some(track.id) == id)?;
-            let stream = track.streams.get(segment).copied().flatten()?;
+            let stream = track.stream(segment)?;
             usize::try_from(stream).ok()
         };
         Streams {
