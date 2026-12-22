@@ -14,10 +14,10 @@ use koma_core::{
 };
 use koma_ffmpeg::{Packet, Rational, VideoFrame};
 use koma_subs::text::MAX_TEXT_BYTES;
-use koma_subs::{MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
+use koma_subs::{FfiError, MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
 
 use super::queue::{CanvasQueue, Visible};
-use super::text::{Arrived, Fed, Sources, lasts, part_order, renumber};
+use super::text::{Arrived, Fed, Sources, lasts, part_order, refused, renumber};
 use super::worker::{SubtitleCommand, SubtitleNote, SubtitleWorker, next_time, settle};
 use super::*;
 use crate::demux::Opener;
@@ -1248,10 +1248,75 @@ fn padded(length: usize) -> Vec<u8> {
     file
 }
 
+/// A source that claims more bytes than the room it was given holds: the SRT file, filled up with spaces.
+struct Greedy;
+
+impl RandomAccess for Greedy {
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+        if offset > 0 {
+            return Ok(0);
+        }
+        buf.fill(b' ');
+        buf[..SUBS_SRT.len()].copy_from_slice(SUBS_SRT);
+        Ok(usize::MAX)
+    }
+
+    fn size(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// An SRT file that does not end, with the size it says. One that says a size cannot be read.
+struct Endless(Option<u64>);
+
+impl RandomAccess for Endless {
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+        if self.0.is_some() {
+            return Err(SourceError::TimedOut);
+        }
+        buf.fill(b' ');
+        if offset == 0 {
+            buf[..SUBS_SRT.len()].copy_from_slice(SUBS_SRT);
+        }
+        Ok(buf.len())
+    }
+
+    fn size(&self) -> Option<u64> {
+        self.0
+    }
+}
+
+/// A read that is interrupted after the first line of the SRT file.
+struct CutOff(MemoryRandomAccess, Interrupt);
+
+impl RandomAccess for CutOff {
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, SourceError> {
+        let read = self.0.read_at(offset, buf)?;
+        if offset >= 49 {
+            self.1.trigger();
+        }
+        Ok(read)
+    }
+
+    fn size(&self) -> Option<u64> {
+        self.0.size()
+    }
+}
+
+/// The ASS file with green letters, and this `YCbCr Matrix`.
+fn green(matrix: &str) -> Vec<u8> {
+    let script = str::from_utf8(SUBS_ASS).unwrap();
+    let script = script.replace("&H00FFFFFF", "&H0000FF00");
+    let header = format!("YCbCr Matrix: {matrix}");
+    script.replace("YCbCr Matrix: None", &header).into_bytes()
+}
+
 /// What the file called `name` beside the film holds.
 fn contents(name: &str) -> Option<Vec<u8>> {
     Some(match name {
-        "a.srt" | "broken.srt" => SUBS_SRT.to_vec(),
+        "a.srt" | "broken.srt" | "slow.srt" => SUBS_SRT.to_vec(),
+        "green.ass" => green("None"),
+        "green601.ass" => green("TV.601"),
         "a.vtt" => SUBS_WEBVTT.to_vec(),
         "a.ass" | "dir.d/a.SSA" => SUBS_ASS.to_vec(),
         "a.ttml" => SUBS_TTML.to_vec(),
@@ -1269,7 +1334,19 @@ fn contents(name: &str) -> Option<Vec<u8>> {
 /// The files beside the film; `opened` counts how often one is asked for. Each read gives a few bytes only.
 fn files(opened: Arc<AtomicUsize>) -> Opener {
     Arc::new(move |path, interrupt| {
-        opened.fetch_add(1, Ordering::Relaxed);
+        let first = opened.fetch_add(1, Ordering::Relaxed) == 0;
+        match path.path() {
+            "greedy.srt" => return Ok(Box::new(Greedy) as Box<dyn RandomAccess>),
+            "endless.srt" => return Ok(Box::new(Endless(None))),
+            // It says how large it is, and a read would fail.
+            "huge.srt" => return Ok(Box::new(Endless(Some(MAX_TEXT_BYTES as u64 + 1)))),
+            "slow.srt" if first => {
+                let source = MemoryRandomAccess::new(SUBS_SRT.to_vec(), interrupt.clone())
+                    .with_max_read(NonZeroUsize::new(7).unwrap());
+                return Ok(Box::new(CutOff(source, interrupt)));
+            }
+            _ => {}
+        }
         let data = contents(path.path()).ok_or(SourceError::NotFound)?;
         let source = MemoryRandomAccess::new(data, interrupt);
         let source = match path.path() {
@@ -1492,5 +1569,58 @@ fn a_style_change_rewrites_a_sidecar() {
         bench.run();
         assert_eq!(bench.pixels(400), Some(own), "{name}");
         assert_eq!(opened(&bench), 1, "{name}");
+    }
+}
+
+#[test]
+fn a_source_that_claims_too_many_bytes_is_cut_to_its_room() {
+    let mut bench = sidecar("greedy.srt");
+    assert!(bench.draw(400).is_some());
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+}
+
+#[test]
+fn a_sidecar_that_is_too_large_is_refused_by_its_size_or_while_it_is_read() {
+    for name in ["huge.srt", "endless.srt"] {
+        let mut bench = sidecar(name);
+        assert!(bench.draw(400).is_none(), "{name}");
+        let told = [
+            failed(SIDE, PlaybackError::InvalidData),
+            SubtitleNote::Changed,
+        ];
+        assert_eq!(bench.notes(), told, "{name}");
+    }
+}
+
+#[test]
+fn a_part_of_a_sidecar_is_never_shown() {
+    let mut bench = sidecar("slow.srt");
+    // The first line is read when the interrupt comes.
+    assert!(bench.draw(400).is_none());
+    assert_eq!(bench.notes(), []);
+    bench.interrupt.clear();
+    bench.run();
+    assert_eq!(bench.notes(), [SubtitleNote::Changed]);
+    assert_eq!(bench.pixels(400), sidecar("a.srt").draw(400));
+    assert!(bench.draw(900).is_none());
+    assert!(bench.draw(1_400).is_some());
+    assert_eq!(bench.opened.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn an_ass_sidecar_has_the_colours_its_matrix_gives() {
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    let draw = |name| sidecar(name).draw(400).unwrap();
+    // The video is BT.709; a script made for BT.601 has its colours changed as the old renderers did.
+    assert!(has(&draw("green.ass"), GREEN));
+    let changed = draw("green601.ass");
+    assert!(!has(&changed, GREEN) && changed != draw("green.ass"));
+}
+
+#[test]
+fn a_script_that_libass_refuses_is_invalid_unless_memory_ran_out() {
+    assert_eq!(refused(FfiError::OutOfMemory), PlaybackError::Failed);
+    for error in [FfiError::InvalidScript, FfiError::TooLarge] {
+        assert_eq!(refused(error), PlaybackError::InvalidData);
     }
 }

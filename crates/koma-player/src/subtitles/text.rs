@@ -266,8 +266,16 @@ pub(crate) fn is_styled_sidecar(playable: &Playable, track: TrackId) -> bool {
     format.is_some_and(|format| !matches!(format, SubtitleFormat::Ass | SubtitleFormat::Ssa))
 }
 
+/// What a script that `libass` does not load gives.
+pub(crate) fn refused(error: FfiError) -> PlaybackError {
+    match error {
+        FfiError::OutOfMemory => PlaybackError::Failed,
+        other => invalid(other),
+    }
+}
+
 /// What a sidecar that is damaged, or too large, gives.
-pub(crate) fn invalid<E>(_: E) -> PlaybackError {
+fn invalid<E>(_: E) -> PlaybackError {
     PlaybackError::InvalidData
 }
 
@@ -285,8 +293,9 @@ pub(crate) fn sidecar_script(
 ) -> Result<Option<String>, PlaybackError> {
     let format = format(path).ok_or(PlaybackError::UnsupportedCodec)?;
     match read(path, opener, interrupt) {
-        Ok(bytes) => decode(&bytes)
-            .map_err(invalid)
+        Ok(bytes) => bytes
+            .ok_or(PlaybackError::InvalidData)
+            .and_then(|bytes| decode(&bytes).map_err(invalid))
             .and_then(|text| script(format, text, style, frame_rate))
             .map(Some),
         Err(SourceError::Interrupted) => Ok(None),
@@ -294,9 +303,20 @@ pub(crate) fn sidecar_script(
     }
 }
 
-/// The bytes of the file, up to a little more than `decode` takes, so that it refuses one that is too large.
-fn read(path: &VPath, opener: &Opener, interrupt: &Interrupt) -> Result<Vec<u8>, SourceError> {
+/// The bytes of the file, up to a little more than `decode` takes, so that it refuses one that is too large. `None`,
+/// without a read, when the source says that it is.
+fn read(
+    path: &VPath,
+    opener: &Opener,
+    interrupt: &Interrupt,
+) -> Result<Option<Vec<u8>>, SourceError> {
     let mut source = opener(path, interrupt.clone())?;
+    if source
+        .size()
+        .is_some_and(|size| size > MAX_TEXT_BYTES as u64)
+    {
+        return Ok(None);
+    }
     let mut bytes = Vec::new();
     let mut part = vec![0; SIDECAR_PART];
     while bytes.len() <= MAX_TEXT_BYTES {
@@ -304,9 +324,10 @@ fn read(path: &VPath, opener: &Opener, interrupt: &Interrupt) -> Result<Vec<u8>,
         if read == 0 {
             break;
         }
-        bytes.extend_from_slice(&part[..read]);
+        // A source that claims more than it had room for is taken for a full one.
+        bytes.extend_from_slice(&part[..read.min(part.len())]);
     }
-    Ok(bytes)
+    Ok(Some(bytes))
 }
 
 /// The text of a sidecar as an ASS script.

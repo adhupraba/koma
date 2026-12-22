@@ -73,7 +73,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   its encoding. ASS and SSA files are loaded as they are; SRT, WebVTT, TTML and MicroDVD (at the video's frame rate,
   unless the file names one) are written as ASS in the viewer's style, and again after a style change. Its times are
   `Playable` times. A read that a command interrupts starts over at the next step. A file that cannot be used is told
-  once and draws nothing.
+  once and draws nothing; so is a non-ASS file whose written script is larger than `libass` takes (16 MiB).
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.
