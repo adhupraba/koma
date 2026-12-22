@@ -39,6 +39,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   reports them. The video stream's `VideoInfo::sample_aspect_ratio` gives the sample aspect ratio (`(0, 1)` when unknown).
 - `gpu_frame(frame, sample_aspect) -> Option<GpuFrame<'_>>` — borrows a hardware-decoded [`VideoFrame`](../koma-ffmpeg/README.md)'s zero-copy
   surface together with its colour and HDR metadata as a [`GpuFrame`](../koma-render/README.md), returning `None` for software or empty frames.
+- `subtitle_image(canvas) -> SubtitleImage<'_>` — borrows a `SubtitleCanvas`'s pixels and size for
+  [`Renderer::set_subtitles`](../koma-render/README.md) without copying; the content box is the canvas's dirty box.
 
 ## Internals
 - `Player` is a handle: the engine thread runs `engine::Engine`, which gives the `Core` every message and the time, and performs its actions on the demux,

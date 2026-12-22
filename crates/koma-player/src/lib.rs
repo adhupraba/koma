@@ -22,6 +22,6 @@ mod worker;
 pub use demux::Opener;
 pub use frames::ReleaseTicket;
 pub use koma_subs::{Rect, SubtitleCanvas};
-pub use picture::{gpu_frame, source_frame};
+pub use picture::{gpu_frame, source_frame, subtitle_image};
 pub use player::{Picture, Player, VideoConfig};
 pub use resolve::{Sidecar, playable};
