@@ -1,18 +1,28 @@
-//! Feeding the packets of the selected track to `libass`: ASS packets as they are, except that those of later parts
-//! get a new `ReadOrder` (`part_order`), and the lines that `FFmpeg` decodes from text, numbered anew.
+//! What the selected track gives `libass`. Of a track in the film's files, its packets: ASS packets as they are, except
+//! that those of later parts get a new `ReadOrder` (`part_order`), and the lines that `FFmpeg` decodes from text,
+//! numbered anew. Of a sidecar, the whole file as one script.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-use koma_core::{MediaTime, TextStyle, TrackId};
+use koma_core::{
+    Interrupt, MediaTime, Playable, PlaybackError, SourceError, TextStyle, TrackId, TrackSource,
+    VPath,
+};
 use koma_ffmpeg::{FfmpegError, SubtitleDecoder, SubtitleRect};
-use koma_subs::ass_writer::{play_res, stream_header};
-use koma_subs::{FfiError, Session};
+use koma_subs::ass_writer::{self, play_res, stream_header};
+use koma_subs::sidecar::SubtitleFormat;
+use koma_subs::text::{MAX_TEXT_BYTES, decode};
+use koma_subs::{FfiError, Session, microdvd, srt, ttml, webvtt};
 
 use super::SubtitleSource;
 use super::store::{StoredPacket, SubtitleStore};
+use crate::demux::Opener;
+
+/// How many bytes of a sidecar are read at a time.
+const SIDECAR_PART: usize = 65_536;
 
 /// How long a line shows when neither the decoder nor the file says.
 const DEFAULT_DURATION: MediaTime = MediaTime::from_nanos(5_000_000_000);
@@ -234,4 +244,101 @@ pub(crate) fn lasts(
     let offsets =
         end.map(|end| MediaTime::from_nanos(end.as_nanos().saturating_sub(start.as_nanos())));
     offsets.or(duration).unwrap_or(DEFAULT_DURATION)
+}
+
+/// The file of `track`, when it is a sidecar.
+pub(crate) fn sidecar_path(playable: &Playable, track: TrackId) -> Option<&VPath> {
+    playable.tracks().iter().find_map(|of| match &of.source {
+        TrackSource::Sidecar(path) if of.id == track => Some(path),
+        _ => None,
+    })
+}
+
+/// The format that the name of a sidecar says.
+fn format(path: &VPath) -> Option<SubtitleFormat> {
+    let extension = path.path().rsplit_once('.');
+    extension.and_then(|(_, extension)| SubtitleFormat::from_extension(extension))
+}
+
+/// Whether `track` is a sidecar that is written in the viewer's style.
+pub(crate) fn is_styled_sidecar(playable: &Playable, track: TrackId) -> bool {
+    let format = sidecar_path(playable, track).and_then(format);
+    format.is_some_and(|format| !matches!(format, SubtitleFormat::Ass | SubtitleFormat::Ssa))
+}
+
+/// What a sidecar that is damaged, or too large, gives.
+pub(crate) fn invalid<E>(_: E) -> PlaybackError {
+    PlaybackError::InvalidData
+}
+
+/// The sidecar at `path` as a script that `libass` loads: an ASS file as it is, another one written in `style`.
+/// `None` when the read was interrupted. `frame_rate` counts for a file of frame numbers that names none.
+///
+/// # Errors
+/// [`PlaybackError`] when the file cannot be read, is too large or damaged, or its name says no known format.
+pub(crate) fn sidecar_script(
+    path: &VPath,
+    opener: &Opener,
+    interrupt: &Interrupt,
+    style: TextStyle,
+    frame_rate: Option<f64>,
+) -> Result<Option<String>, PlaybackError> {
+    let format = format(path).ok_or(PlaybackError::UnsupportedCodec)?;
+    match read(path, opener, interrupt) {
+        Ok(bytes) => bytes
+            .ok_or(PlaybackError::InvalidData)
+            .and_then(|bytes| decode(&bytes).map_err(invalid))
+            .and_then(|text| script(format, text, style, frame_rate))
+            .map(Some),
+        Err(SourceError::Interrupted) => Ok(None),
+        Err(error) => Err(PlaybackError::Source(error)),
+    }
+}
+
+/// The bytes of the file, up to a little more than `decode` takes, so that it refuses one that is too large. `None`,
+/// without a read, when the source says that it is.
+fn read(
+    path: &VPath,
+    opener: &Opener,
+    interrupt: &Interrupt,
+) -> Result<Option<Vec<u8>>, SourceError> {
+    let mut source = opener(path, interrupt.clone())?;
+    if source
+        .size()
+        .is_some_and(|size| size > MAX_TEXT_BYTES as u64)
+    {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    let mut part = vec![0; SIDECAR_PART];
+    while bytes.len() <= MAX_TEXT_BYTES {
+        let read = source.read_at(bytes.len() as u64, &mut part)?;
+        if read == 0 {
+            break;
+        }
+        // A source that claims more than it had room for is taken for a full one.
+        bytes.extend_from_slice(&part[..read.min(part.len())]);
+    }
+    Ok(Some(bytes))
+}
+
+/// The text of a sidecar as an ASS script.
+fn script(
+    format: SubtitleFormat,
+    text: String,
+    style: TextStyle,
+    frame_rate: Option<f64>,
+) -> Result<String, PlaybackError> {
+    let cues = match format {
+        SubtitleFormat::Ass | SubtitleFormat::Ssa => return Ok(text),
+        SubtitleFormat::Srt => srt::parse(&text),
+        SubtitleFormat::WebVtt => webvtt::parse(&text),
+        SubtitleFormat::Ttml => ttml::parse(&text),
+        SubtitleFormat::MicroDvd => frame_rate.map_or_else(
+            || microdvd::parse(&text),
+            |rate| microdvd::parse_with_frame_rate(&text, rate),
+        ),
+    };
+    cues.map(|cues| ass_writer::write(&cues, style))
+        .map_err(invalid)
 }

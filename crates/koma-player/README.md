@@ -23,7 +23,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   give tracks, numbered from 0 in the order of the first file's streams; attached pictures and other streams give none. The n-th track of a kind in a later
   file continues the n-th of the first, or that part lacks the track.
   A `Sidecar` is a subtitle file the caller found next to the film (`path`, `language`, `title`, `forced`, `hearing_impaired`). Sidecars follow the
-  embedded tracks with the next ids, are never the default, and are refused for a film of several files. A sidecar track is listed but does not play yet.
+  embedded tracks with the next ids, are never the default, and are refused for a film of several files. The subtitle thread reads a selected sidecar, but only once the engine
+  starts that thread (plan task 11).
   Languages from both become BCP 47 tags: `und`, also with subtags, and an empty tag give none; the whole string, or else the part before the first
   `-`, can be an ISO 639 code or an English name (`ger-CH` becomes `de-CH`), and a tag that is not known is kept in lower case. A trailing `-` is
   dropped. Matching a language must ignore case.
@@ -62,13 +63,19 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   pictures, and canvases back to be drawn in again. That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
   `set_follower` wakes the drawing thread when one comes or is taken. `subtitles::layout` gives the canvas size (the output, else the display size
   within `MAX_CANVAS_SIDE`) and the rectangle of the picture in it.
-- `subtitles::worker::SubtitleWorker` draws the selected ASS or text track ahead of the pictures that wait, at the cue
+- `subtitles::worker::SubtitleWorker` draws the selected ASS, text or sidecar track ahead of the pictures that wait, at the cue
   time (picture time minus the delay), and publishes a canvas only when it differs or has to be seen. It draws all of
   them again after a new epoch, track, delay, style, output size or video size, and after a line arrives that starts at
   or before the last picture drawn. ASS packets of the first part go to `libass` as they are, and those of later parts get
   a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. A canvas or renderer that cannot be made is told once, and a new output size tries
   again; a track that cannot be decoded is told once, and bitmap tracks are not drawn yet. A decoded line without a
   duration shows for 5 s. The engine does not start the thread yet.
+  A sidecar is read whole through the `Opener`, at most 16 MiB (`koma_subs::text::MAX_TEXT_BYTES`), and decoded from
+  its encoding. ASS and SSA files are loaded as they are; SRT, WebVTT, TTML and MicroDVD (at the video's frame rate,
+  unless the file names one) are written as ASS in the viewer's style, and again after a style change. Its times are
+  `Playable` times. A read that a command interrupts starts over at the next step. A file that cannot be used is told
+  once and draws nothing. So is a file whose script is larger than `libass` takes (16 MiB): a non-ASS file as it is
+  written, or an ASS or SSA file in a legacy encoding after its conversion to UTF-8.
 - `decode::Decoding` is the way from a packet queue through the decoder of each part, the same for sound and picture. A decoder gives its last frames before
   the next part begins. Damaged packets are skipped. 50 failures without a frame between them, over at least 30 s of the file, make the track count as
   broken, and its queue closes.

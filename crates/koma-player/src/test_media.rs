@@ -39,6 +39,19 @@ pub(crate) const SUBS_BITMAP_MKV: &[u8] =
 pub(crate) const SUBS_MOVTEXT_MP4: &[u8] =
     include_bytes!("../../koma-ffmpeg/tests/media/subs-movtext.mp4");
 
+/// Sidecar files with the same two lines: `Hello, Koma.` from 0.2 to 0.8 s, and `Second line.` from 1.0 to 1.8 s.
+pub(crate) const SUBS_SRT: &[u8] = include_bytes!("../../koma-ffmpeg/tests/media/subs-srt.srt");
+pub(crate) const SUBS_WEBVTT: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/subs-webvtt.vtt");
+pub(crate) const SUBS_ASS: &[u8] = include_bytes!("../../koma-ffmpeg/tests/media/subs-ass.ass");
+pub(crate) const SUBS_TTML: &[u8] = include_bytes!("../../koma-ffmpeg/tests/media/subs-ttml.ttml");
+/// Frame numbers without a frame rate: at 25 pictures a second the times of the others.
+pub(crate) const SUBS_MICRODVD: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/subs-microdvd.sub");
+/// The first line is Russian for "hello", in Windows-1251.
+pub(crate) const SUBS_CP1251: &[u8] =
+    include_bytes!("../../koma-ffmpeg/tests/media/subs-cp1251.srt");
+
 /// A demuxer over a copy of `clip`.
 pub(crate) fn demuxer(clip: &[u8]) -> Demuxer {
     koma_ffmpeg::init().unwrap();
