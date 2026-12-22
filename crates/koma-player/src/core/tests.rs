@@ -1319,6 +1319,50 @@ fn choosing_subtitles_does_not_seek() {
 }
 
 #[test]
+fn choosing_subtitles_is_the_same_while_dragging_and_after_an_error() {
+    let two = [(None, false, false), (None, false, false)];
+    let mut rig = Rig::new();
+    rig.command(open(subtitled(&[(None, false)], &two)));
+    rig.answer(Ok(()));
+    rig.fill();
+    let kind = TrackKind::Subtitle;
+    let choose = |rig: &mut Rig, subtitle: u32| {
+        let subtitle = Some(TrackId(subtitle));
+        let out = rig.command(Command::SelectTrack { kind, id: subtitle });
+        let tracks = PlayerEvent::Tracks {
+            video: Some(TrackId(0)),
+            audio: Some(TrackId(1)),
+            subtitle,
+        };
+        assert_eq!(out, [Action::Tell(tracks), Action::Subtitle(subtitle)]);
+    };
+    rig.command(Command::Scrub(ms(20_000)));
+    choose(&mut rig, 2);
+    rig.send(Input::Crashed);
+    assert_eq!(rig.state(), failed(PlaybackError::Failed));
+    choose(&mut rig, 3);
+}
+
+#[test]
+fn a_failure_of_a_track_that_is_not_shown_is_ignored() {
+    let two = [(None, false, true), (None, false, false)];
+    let mut rig = Rig::new();
+    rig.command(open(subtitled(&[], &two)));
+    let (id, error) = (TrackId(1), DAMAGED);
+    let kind = TrackKind::Subtitle;
+    // The report of the track before can come after another was chosen, or none.
+    for shown in [Some(TrackId(2)), None] {
+        rig.command(Command::SelectTrack { kind, id: shown });
+        assert_eq!(rig.send(Input::SubtitleFailed { id, error }), []);
+    }
+    rig.command(Command::SelectTrack { kind, id: Some(id) });
+    assert_eq!(
+        rig.send(Input::SubtitleFailed { id, error }),
+        [Action::Tell(PlayerEvent::TrackFailed { id, error })]
+    );
+}
+
+#[test]
 fn subtitle_settings_reach_each_new_film() {
     let delay = ms(-500);
     let style = TextStyle {

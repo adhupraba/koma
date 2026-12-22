@@ -324,7 +324,12 @@ impl Core {
                     self.lost(now, film, out);
                 }
             }
-            Input::SubtitleFailed { id, error } => film.track_failed(id, error, out),
+            // A report about the track shown before can still come.
+            Input::SubtitleFailed { id, error } => {
+                if film.subtitle == Some(id) {
+                    film.track_failed(id, error, out);
+                }
+            }
             Input::Crashed => {
                 film.fail(self.position(now, film), PlaybackError::Failed);
                 self.halt(out);
