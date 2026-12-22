@@ -26,7 +26,7 @@ Phase 1 step 6 (`koma-subs`) has completed 6a and 6b ([6a plan](superpowers/plan
 ([session plan](superpowers/plans/2026-12-07-spikes-s1-s4-windows-macos.md)), ADR-0005 stays Proposed, no step builds the Windows or macOS hardware-decode hand-off, and step 4 leaves Windows and macOS multichannel output open. Packaging Koma's FFmpeg build and the sound output in every package format (ADR-0038, ADR-0037) is a task of its own before step 11. Spike S6 (SMB) comes before step 10.
 
 ## In flight
-- Nothing in flight.
+- **macOS CI is temporarily off** (2026-12-23, owner request), until the owner asks to turn it back on: `gate / macos`, `mutants / macos` and `package / macos` do not run and are not required, so nothing checks the macOS build, gates, mutants or installer on pull requests or pushes to `main`. To restore, uncomment the macOS matrix entries in `ci.yml` and `package.yml` and add the three checks back to the "main protection" ruleset (`.github/rulesets/main-protection.json` still lists them).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
