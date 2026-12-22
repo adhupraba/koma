@@ -1,6 +1,7 @@
 #!/bin/sh
 # Regenerates the synthetic test clips of koma-ffmpeg in this folder.
-# Needs an ffmpeg with libx264, libx265, libaom-av1, libopus, aac, ac3, flac, srt, ass and png.
+# Needs an ffmpeg with libx264, libx265, libaom-av1, libopus, aac, ac3, flac, srt, ass, png, dvdsub, dvbsub and
+# mov_text.
 # The system ffmpeg is used only as a tool: it is never linked or shipped.
 # Usage: sh generate.sh   (run from anywhere; files are written next to this script)
 set -eu
@@ -231,9 +232,86 @@ ff $V -i subs-ass.ass \
   -fflags +bitexact -bitexact \
   subs-ass-font.mkv
 
+# --- subs-pgs.sup, subs-bitmap.mkv and subs-movtext.mp4 ------------------
+# A hand-written PGS stream (no FFmpeg CLI encodes PGS), 320x240: a 64x16 bitmap at (40,180) from 0.2 to 0.8 s, then
+# a forced 32x8 one at (100,20) from 1.0 to 1.8 s. In the two display sets that show an object, the window, palette,
+# object and end segments come 10 ms after the presentation segment, so a .sup demuxer gives them later packet times.
+python3 - <<'PY'
+import struct
+from pathlib import Path
+
+PRESENTATION, WINDOW, PALETTE, OBJECT, END = 0x16, 0x17, 0x14, 0x15, 0x80
+WIDTH, HEIGHT = 320, 240
+
+
+def segment(pts, kind, body):
+    return b"PG" + struct.pack(">IIBH", pts, 0, kind, len(body)) + body
+
+
+def presentation(number, state, objects):
+    body = struct.pack(">HHBHBBBB", WIDTH, HEIGHT, 0x10, number, state, 0, 0, len(objects))
+    for x, y, flags in objects:
+        body += struct.pack(">HBBHH", 0, 0, flags, x, y)
+    return body
+
+
+def window(x, y, width, height):
+    return struct.pack(">BBHHHH", 1, 0, x, y, width, height)
+
+
+def bitmap(width, height):
+    # Run-length lines of palette index 1, each ended by a zero pair.
+    run = bytes([0, 0x80 | width, 1]) if width < 64 else bytes([0, 0xC0 | width >> 8, width & 0xFF, 1])
+    rle = (run + bytes(2)) * height
+    size = struct.pack(">I", len(rle) + 4)[1:]
+    return struct.pack(">HBB", 0, 0, 0xC0) + size + struct.pack(">HH", width, height) + rle
+
+
+def show(pts, number, x, y, width, height, flags):
+    later = pts + 900
+    return (
+        segment(pts, PRESENTATION, presentation(number, 0x80, [(x, y, flags)]))
+        + segment(later, WINDOW, window(x, y, width, height))
+        + segment(later, PALETTE, bytes([0, 0, 1, 235, 128, 128, 255]))
+        + segment(later, OBJECT, bitmap(width, height))
+        + segment(later, END, b"")
+    )
+
+
+def clear(pts, number, x, y, width, height):
+    return (
+        segment(pts, PRESENTATION, presentation(number, 0, []))
+        + segment(pts, WINDOW, window(x, y, width, height))
+        + segment(pts, END, b"")
+    )
+
+
+Path("subs-pgs.sup").write_bytes(
+    show(18000, 0, 40, 180, 64, 16, 0)
+    + clear(72000, 1, 40, 180, 64, 16)
+    + show(90000, 2, 100, 20, 32, 8, 0x40)
+    + clear(162000, 3, 100, 20, 32, 8)
+)
+PY
+BITEXACT="-fflags +bitexact -bitexact"
+H264="-c:v libx264 -preset veryfast -crf 30 -g 25 -keyint_min 25 -sc_threshold 0 -pix_fmt yuv420p \
+  -vf setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+# The same PGS stream three times: copied, and as VobSub and DVB subtitles.
+ff -copyts -fix_sub_duration -i subs-pgs.sup -copyts $V \
+  -map 1:v -map 0:s -map 0:s -map 0:s \
+  $H264 \
+  -c:s:0 copy -c:s:1 dvdsub -c:s:2 dvbsub -s:s 320x240 \
+  -metadata:s:s:0 language=eng -metadata:s:s:1 language=fre -metadata:s:s:2 language=ger \
+  $BITEXACT subs-bitmap.mkv
+ff $V -i subs-srt.srt \
+  -map 0:v -map 1:s \
+  $H264 \
+  -c:s mov_text -metadata:s:s:0 language=fre \
+  $BITEXACT subs-movtext.mp4
+
 # --- generated.txt -------------------------------------------------------
 {
   ffmpeg -version | head -n 1
   ffmpeg -hide_banner -encoders 2>/dev/null |
-    awk '$2=="libx264"||$2=="libx265"||$2=="libaom-av1"||$2=="libopus"||$2=="aac"||$2=="ac3"||$2=="flac"||$2=="srt"||$2=="ass"||$2=="png"{print $2}' | sort
+    awk '$2=="libx264"||$2=="libx265"||$2=="libaom-av1"||$2=="libopus"||$2=="aac"||$2=="ac3"||$2=="flac"||$2=="srt"||$2=="ass"||$2=="png"||$2=="dvdsub"||$2=="dvbsub"||$2=="mov_text"{print $2}' | sort
 } > generated.txt

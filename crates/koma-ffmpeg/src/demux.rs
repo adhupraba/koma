@@ -7,7 +7,7 @@ use ffmpeg_sys_next as sys;
 use koma_core::{MediaTime, SourceError};
 
 use crate::FfmpegError;
-use crate::error::failure;
+use crate::error::{failure, from_code};
 
 /// What a failed `av_read_frame` (a negative `code`) gives, with the error the byte source stored: the end of the
 /// file (`Ok(false)`) for `AVERROR_EOF` when the source stored nothing, else the error, the source's own first
@@ -31,6 +31,14 @@ pub(crate) const TRIES: u32 = 1 << 16;
 /// 64 KiB, as in a damaged stretch (`mpegts_resync` in `libavformat/mpegts.c`, FFmpeg 9.1, read 2026-12-13).
 pub(crate) fn asks_again(code: c_int) -> bool {
     code == AGAIN
+}
+
+/// The size of a packet of `len` bytes as FFmpeg counts it.
+///
+/// # Errors
+/// [`FfmpegError::Ffmpeg`] with `AVERROR(EINVAL)` when `len` does not fit in a C `int`.
+pub(crate) fn packet_size(len: usize) -> Result<c_int, FfmpegError> {
+    c_int::try_from(len).map_err(|_| from_code(sys::AVERROR(sys::EINVAL)))
 }
 
 /// `target` in FFmpeg's `AV_TIME_BASE` (microseconds), rounded down, so a seek never aims past the target.
@@ -117,6 +125,19 @@ mod tests {
             sys::AVERROR_EXIT,
             Some(SourceError::Interrupted)
         ));
+    }
+
+    #[test]
+    fn a_packet_size_is_a_c_int() {
+        let max = usize::try_from(c_int::MAX).unwrap();
+        assert_eq!(packet_size(0), Ok(0));
+        assert_eq!(packet_size(max), Ok(c_int::MAX));
+        assert_eq!(
+            packet_size(max + 1),
+            Err(FfmpegError::Ffmpeg {
+                code: sys::AVERROR(sys::EINVAL)
+            })
+        );
     }
 
     #[test]

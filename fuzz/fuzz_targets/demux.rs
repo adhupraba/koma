@@ -1,5 +1,6 @@
-//! Opens arbitrary bytes as a media file, reads at most 10,000 packets and feeds each video and audio stream's
-//! decoder until it has given 8 frames, then drains the decoders. A crash here becomes a regression test in
+//! Opens arbitrary bytes as a media file, reads its attachments and codec headers, then reads at most 10,000 packets
+//! and feeds each video and audio stream's decoder until it has given 8 frames, and each subtitle stream's decoder
+//! until it has given 8 subtitles, then drains the video and audio decoders. A crash here becomes a regression test in
 //! `koma-ffmpeg` (docs/testing/strategy.md).
 #![no_main]
 
@@ -8,14 +9,14 @@ use std::num::NonZeroU32;
 use koma_core::Interrupt;
 use koma_core::fakes::MemoryRandomAccess;
 use koma_ffmpeg::{
-    AudioDecoder, AudioFrame, Demuxer, Packet, ReceiveOutcome, SendOutcome, StreamKind,
-    VideoDecoder, VideoFrame,
+    AudioDecoder, AudioFrame, Demuxer, Packet, ReceiveOutcome, SendOutcome, StreamKind, Subtitle,
+    SubtitleDecoder, SubtitleRect, VideoDecoder, VideoFrame,
 };
 use libfuzzer_sys::fuzz_target;
 
 /// The most packets one input reads.
 const MAX_PACKETS: usize = 10_000;
-/// The frames each decoder gives before it is fed no more.
+/// The frames or subtitles each decoder gives before it is fed no more.
 const MAX_FRAMES: usize = 8;
 /// Room for the interleaved samples of one audio frame; a larger frame is converted in part.
 const SAMPLES: usize = 64 * 1024;
@@ -29,6 +30,12 @@ enum Decoder {
 struct Stream {
     decoder: Decoder,
     frames: usize,
+}
+
+/// A subtitle stream's decoder and the subtitles it has given so far.
+struct SubtitleStream {
+    decoder: SubtitleDecoder,
+    subtitles: usize,
 }
 
 /// The frames every decoder fills, and the scratch buffer for converted samples.
@@ -48,7 +55,9 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mut demuxer) = Demuxer::open(Box::new(source), interrupt) else {
         return;
     };
+    read_headers(&demuxer);
     let mut streams = decoders(&demuxer);
+    let mut subtitles = subtitle_decoders(&demuxer);
     let (Ok(mut packet), Ok(video), Ok(audio)) =
         (Packet::new(), VideoFrame::new(), AudioFrame::new())
     else {
@@ -65,6 +74,9 @@ fuzz_target!(|data: &[u8]| {
                 if let Some(Some(stream)) = streams.get_mut(packet.stream_index()) {
                     feed(stream, &packet, &mut frames);
                 }
+                if let Some(Some(stream)) = subtitles.get_mut(packet.stream_index()) {
+                    decode_subtitle(stream, &packet);
+                }
             }
             Ok(false) | Err(_) => break,
         }
@@ -79,6 +91,18 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 });
+
+/// Reads every attachment and every stream's codec header, touching their first and last bytes.
+fn read_headers(demuxer: &Demuxer) {
+    for attachment in demuxer.attachments() {
+        std::hint::black_box((attachment.name, attachment.mime));
+        std::hint::black_box((attachment.data.first(), attachment.data.last()));
+    }
+    for stream in &demuxer.info().streams {
+        let header = demuxer.codec_private(stream.index);
+        std::hint::black_box((header.first(), header.last()));
+    }
+}
 
 /// A single-threaded decoder for each video and audio stream FFmpeg can decode, by stream index.
 fn decoders(demuxer: &Demuxer) -> Vec<Option<Stream>> {
@@ -96,11 +120,65 @@ fn decoders(demuxer: &Demuxer) -> Vec<Option<Stream>> {
                 StreamKind::Audio(_) => AudioDecoder::open(demuxer, info.index)
                     .ok()
                     .map(Decoder::Audio),
-                StreamKind::Subtitle | StreamKind::Other => None,
+                _ => None,
             };
             decoder.map(|decoder| Stream { decoder, frames: 0 })
         })
         .collect()
+}
+
+/// A decoder for each subtitle stream FFmpeg can decode, by stream index.
+fn subtitle_decoders(demuxer: &Demuxer) -> Vec<Option<SubtitleStream>> {
+    demuxer
+        .info()
+        .streams
+        .iter()
+        .map(|info| {
+            let decoder = match info.kind {
+                StreamKind::Subtitle => SubtitleDecoder::open(demuxer, info.index).ok(),
+                _ => None,
+            };
+            decoder.map(|decoder| {
+                std::hint::black_box(decoder.subtitle_header().last());
+                SubtitleStream {
+                    decoder,
+                    subtitles: 0,
+                }
+            })
+        })
+        .collect()
+}
+
+/// Decodes `packet` while the stream has given fewer than [`MAX_FRAMES`] subtitles, and reads what it gave.
+fn decode_subtitle(stream: &mut SubtitleStream, packet: &Packet) {
+    if stream.subtitles < MAX_FRAMES
+        && let Ok(Some(subtitle)) = stream.decoder.decode(packet)
+    {
+        read_subtitle(&subtitle);
+        std::hint::black_box(stream.decoder.frame_size());
+        stream.subtitles += 1;
+    }
+}
+
+/// Reads a subtitle's times and every rectangle, touching the first and last byte of its line or of its indices and
+/// palette.
+fn read_subtitle(subtitle: &Subtitle) {
+    std::hint::black_box((
+        subtitle.pts(),
+        subtitle.start_offset(),
+        subtitle.end_offset(),
+    ));
+    for rect in subtitle.rects() {
+        match rect {
+            SubtitleRect::Ass(line) => {
+                std::hint::black_box((line.first(), line.last()));
+            }
+            SubtitleRect::Bitmap(bitmap) => {
+                std::hint::black_box((bitmap.indices.first(), bitmap.indices.last()));
+                std::hint::black_box((bitmap.palette.first(), bitmap.palette.last()));
+            }
+        }
+    }
 }
 
 /// Sends `packet` to the stream's decoder, receiving frames while the decoder is full.

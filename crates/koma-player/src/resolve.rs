@@ -1,7 +1,8 @@
 //! What files say about themselves, as the Playable the engine plays.
 
 use koma_core::{
-    Chapter, MediaTime, Playable, PlayableError, Segment, Track, TrackId, TrackKind, VPath,
+    Chapter, MediaTime, Playable, PlayableError, Segment, Track, TrackId, TrackKind, TrackSource,
+    VPath,
 };
 use koma_ffmpeg::{MediaInfo, StreamInfo, StreamKind};
 
@@ -87,10 +88,13 @@ fn tracks(parts: &[(VPath, MediaInfo)]) -> Vec<Track> {
             title: stream.title.clone(),
             default: stream.disposition.default,
             forced: stream.disposition.forced,
-            streams: parts
-                .iter()
-                .map(|(_, info)| nth_stream(info, kind, nth))
-                .collect(),
+            hearing_impaired: stream.disposition.hearing_impaired,
+            source: TrackSource::Embedded(
+                parts
+                    .iter()
+                    .map(|(_, info)| nth_stream(info, kind, nth))
+                    .collect(),
+            ),
         });
     }
     tracks
@@ -113,7 +117,8 @@ fn track_kind(stream: &StreamInfo) -> Option<TrackKind> {
         StreamKind::Video(_) if !stream.disposition.attached_pic => Some(TrackKind::Video),
         StreamKind::Audio(_) => Some(TrackKind::Audio),
         StreamKind::Subtitle => Some(TrackKind::Subtitle),
-        StreamKind::Video(_) | StreamKind::Other => None,
+        // Cover art, attachments, data and whatever `koma-ffmpeg` adds later are not tracks.
+        _ => None,
     }
 }
 
@@ -191,6 +196,10 @@ mod tests {
         }
     }
 
+    fn embedded(streams: &[Option<u32>]) -> TrackSource {
+        TrackSource::Embedded(streams.to_vec())
+    }
+
     fn one(info: MediaInfo) -> Playable {
         playable(&[(path("a.mkv"), info)]).unwrap()
     }
@@ -262,19 +271,20 @@ mod tests {
         info.streams[1].language = Some("eng".to_owned());
         info.streams[2].title = Some("Signs".to_owned());
         info.streams[2].disposition.forced = true;
+        info.streams[2].disposition.hearing_impaired = true;
         info.streams[3].disposition.default = true;
         let playable = one(info);
         let tracks = playable.tracks();
         let kinds: Vec<_> = tracks
             .iter()
-            .map(|t| (t.id, t.kind, t.streams.clone()))
+            .map(|t| (t.id, t.kind, t.source.clone()))
             .collect();
         assert_eq!(
             kinds,
             [
-                (TrackId(0), TrackKind::Audio, vec![Some(1)]),
-                (TrackId(1), TrackKind::Subtitle, vec![Some(2)]),
-                (TrackId(2), TrackKind::Audio, vec![Some(3)]),
+                (TrackId(0), TrackKind::Audio, embedded(&[Some(1)])),
+                (TrackId(1), TrackKind::Subtitle, embedded(&[Some(2)])),
+                (TrackId(2), TrackKind::Audio, embedded(&[Some(3)])),
             ]
         );
         assert_eq!(tracks[0].language.as_deref(), Some("eng"));
@@ -285,6 +295,13 @@ mod tests {
                 .map(|t| (t.forced, t.default))
                 .collect::<Vec<_>>(),
             [(false, false), (true, false), (false, true)]
+        );
+        assert_eq!(
+            tracks
+                .iter()
+                .map(|t| t.hearing_impaired)
+                .collect::<Vec<_>>(),
+            [false, true, false]
         );
     }
 
@@ -299,18 +316,14 @@ mod tests {
         ]);
         let parts = [(path("a.mkv"), first), (path("b.mkv"), second)];
         let playable = playable(&parts).unwrap();
-        let streams: Vec<_> = playable
-            .tracks()
-            .iter()
-            .map(|t| t.streams.clone())
-            .collect();
+        let streams: Vec<_> = playable.tracks().iter().map(|t| t.source.clone()).collect();
         assert_eq!(
             streams,
             [
-                vec![Some(0), Some(2)],
-                vec![Some(1), Some(0)],
-                vec![Some(2), Some(3)],
-                vec![Some(3), None],
+                embedded(&[Some(0), Some(2)]),
+                embedded(&[Some(1), Some(0)]),
+                embedded(&[Some(2), Some(3)]),
+                embedded(&[Some(3), None]),
             ]
         );
         assert_eq!(playable.segments()[1].location, path("b.mkv"));
@@ -362,7 +375,7 @@ mod tests {
         let tracks = |clip| {
             let playable = one(info(clip));
             let tracks = playable.tracks().iter();
-            tracks.map(|t| (t.kind, t.streams[0])).collect::<Vec<_>>()
+            tracks.map(|t| (t.kind, t.stream(0))).collect::<Vec<_>>()
         };
         let pair = [(Video, Some(0)), (Audio, Some(1))];
         assert_eq!(tracks(H264_AAC_MP4), pair);

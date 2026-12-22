@@ -21,15 +21,27 @@ use crate::live;
 
 const VIDEO: c_int = sys::AVMediaType::AVMEDIA_TYPE_VIDEO as c_int;
 const AUDIO: c_int = sys::AVMediaType::AVMEDIA_TYPE_AUDIO as c_int;
+const SUBTITLE: c_int = sys::AVMediaType::AVMEDIA_TYPE_SUBTITLE as c_int;
+
+/// The kind of stream a decoder is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A video stream.
+    Video,
+    /// An audio stream.
+    Audio,
+    /// A subtitle stream.
+    Subtitle,
+}
 
 /// The `thread_count` of an audio decoder: one, FFmpeg's default. Audio decodes quickly on one thread, and frame
 /// threads (FLAC has them) would only delay the first frame.
 const AUDIO_THREADS: c_int = 1;
 
-/// Owned copy of `AVCodecParameters`, retained while a hardware decoder has not yet emitted its first
-/// frame so a packet-1 hwaccel failure can swap transparently to a software decoder without borrowing the
-/// `Demuxer`.
-struct CodecParameters(NonNull<sys::AVCodecParameters>);
+/// Owned copy of `AVCodecParameters`, for opening a decoder again without borrowing the `Demuxer`: a hardware
+/// decoder keeps one until its first frame, so a packet-1 hwaccel failure can swap transparently to software, and a
+/// bitmap subtitle decoder keeps one for its flush.
+pub(super) struct CodecParameters(NonNull<sys::AVCodecParameters>);
 
 // SAFETY: `CodecParameters` uniquely owns its `AVCodecParameters` allocation and nothing else references it.
 unsafe impl Send for CodecParameters {}
@@ -39,7 +51,7 @@ impl CodecParameters {
     ///
     /// # Safety
     /// `src` must be valid for reads.
-    unsafe fn copy(src: *const sys::AVCodecParameters) -> Result<Self, FfmpegError> {
+    pub(super) unsafe fn copy(src: *const sys::AVCodecParameters) -> Result<Self, FfmpegError> {
         // SAFETY: `avcodec_parameters_alloc` takes no arguments and returns a zeroed struct or null.
         non_null(unsafe { sys::avcodec_parameters_alloc() }).and_then(|ptr| {
             live::opened();
@@ -49,7 +61,7 @@ impl CodecParameters {
         })
     }
 
-    fn as_ptr(&self) -> *const sys::AVCodecParameters {
+    pub(super) fn as_ptr(&self) -> *const sys::AVCodecParameters {
         self.0.as_ptr()
     }
 }
@@ -92,21 +104,20 @@ pub(crate) struct Decoder {
 unsafe impl Send for Decoder {}
 
 impl Decoder {
-    /// Opens a software decoder for stream `stream` of `demuxer`, which must be a video stream when `video` is true
-    /// and an audio stream otherwise, with `threads` as FFmpeg's `thread_count` (0: FFmpeg picks). It never creates a
-    /// hardware device.
+    /// Opens a software decoder for stream `stream` of `demuxer`, which must be a stream of kind `kind`, with
+    /// `threads` as FFmpeg's `thread_count` (0: FFmpeg picks). It never creates a hardware device.
     ///
     /// # Errors
-    /// `FfmpegError::Ffmpeg` with `AVERROR(EINVAL)` when the file has no such stream or it is of the other kind;
+    /// `FfmpegError::Ffmpeg` with `AVERROR(EINVAL)` when the file has no such stream or it is of another kind;
     /// [`FfmpegError::UnsupportedCodec`] when the build has no decoder for its codec; [`FfmpegError::OutOfMemory`] or
     /// another error when FFmpeg cannot open the decoder.
     pub(crate) fn open(
         demuxer: &Demuxer,
         stream: usize,
-        video: bool,
+        kind: Kind,
         threads: c_int,
     ) -> Result<Decoder, FfmpegError> {
-        let (parameters, time_base) = stream_of_kind(demuxer, stream, video)?;
+        let (parameters, time_base) = stream_of_kind(demuxer, stream, kind)?;
         // SAFETY: `parameters` belongs to `demuxer`, which stays alive for this call.
         unsafe { Self::open_from_parameters(parameters, time_base, threads, None, None, 0) }
     }
@@ -142,7 +153,7 @@ impl Decoder {
     ///
     /// # Errors
     /// [`FfmpegError::OutOfMemory`] when the allocation fails.
-    fn alloc(
+    pub(super) fn alloc(
         codec: NonNull<sys::AVCodec>,
         time_base: sys::AVRational,
     ) -> Result<Decoder, FfmpegError> {
@@ -164,7 +175,7 @@ impl Decoder {
     ///
     /// # Safety
     /// The decoder was just allocated by [`Decoder::alloc`] and is not open; `parameters` is valid for reads.
-    unsafe fn start(
+    pub(super) unsafe fn start(
         mut self,
         parameters: *const sys::AVCodecParameters,
         time_base: sys::AVRational,
@@ -253,14 +264,18 @@ impl Drop for Decoder {
     }
 }
 
-/// Validates that `stream` exists in `demuxer` and matches `video` (video vs audio), returning its raw
-/// codec parameters and stream time base.
-fn stream_of_kind(
+/// Validates that `stream` exists in `demuxer` and is of kind `kind`, returning its raw codec parameters and stream
+/// time base.
+pub(super) fn stream_of_kind(
     demuxer: &Demuxer,
     stream: usize,
-    video: bool,
+    kind: Kind,
 ) -> Result<(*const sys::AVCodecParameters, sys::AVRational), FfmpegError> {
-    let wanted = if video { VIDEO } else { AUDIO };
+    let wanted = match kind {
+        Kind::Video => VIDEO,
+        Kind::Audio => AUDIO,
+        Kind::Subtitle => SUBTITLE,
+    };
     demuxer
         .stream_parameters(stream)
         // SAFETY: the parameters belong to the demuxer, which `demuxer` keeps alive.
@@ -338,7 +353,7 @@ impl VideoDecoder {
         hardware: Option<&HardwareDevice>,
         extra_hw_frames: u32,
     ) -> Result<VideoDecoder, FfmpegError> {
-        let (parameters, time_base) = stream_of_kind(demuxer, stream, true)?;
+        let (parameters, time_base) = stream_of_kind(demuxer, stream, Kind::Video)?;
         // SAFETY: `parameters` belongs to `demuxer`, which stays alive for this call.
         let (codec_id, probed_pix_fmt) = unsafe {
             (
@@ -527,7 +542,8 @@ impl AudioDecoder {
     /// stream; [`FfmpegError::UnsupportedCodec`] when the build has no decoder for its codec;
     /// [`FfmpegError::OutOfMemory`] or another error when FFmpeg cannot open the decoder.
     pub fn open(demuxer: &Demuxer, stream: usize) -> Result<AudioDecoder, FfmpegError> {
-        Decoder::open(demuxer, stream, false, AUDIO_THREADS).map(|decoder| AudioDecoder { decoder })
+        Decoder::open(demuxer, stream, Kind::Audio, AUDIO_THREADS)
+            .map(|decoder| AudioDecoder { decoder })
     }
 
     /// The name of FFmpeg's decoder, such as "aac", "flac" or "opus".
@@ -783,10 +799,10 @@ mod tests {
     #[test]
     fn audio_decoders_open_only_audio_streams() {
         let demuxer = open_demuxer(H264_AAC_MP4, 1);
-        let decoder = Decoder::open(&demuxer, 1, false, 0).unwrap();
+        let decoder = Decoder::open(&demuxer, 1, Kind::Audio, 0).unwrap();
         assert_eq!(decoder.name(), "aac");
         assert_eq!(
-            Decoder::open(&demuxer, 0, false, 0).err(),
+            Decoder::open(&demuxer, 0, Kind::Audio, 0).err(),
             Some(FfmpegError::Ffmpeg {
                 code: sys::AVERROR(sys::EINVAL)
             })
@@ -938,7 +954,7 @@ mod tests {
         let (_, expected) = decode_all(AV1_FLAC_MKV, 0);
 
         let mut demuxer = open_demuxer(AV1_FLAC_MKV, 0);
-        let (parameters, time_base) = stream_of_kind(&demuxer, 0, true).unwrap();
+        let (parameters, time_base) = stream_of_kind(&demuxer, 0, Kind::Video).unwrap();
         let plan = HwPlan {
             use_hw: true,
             decoder_name: Some(c"av1"),

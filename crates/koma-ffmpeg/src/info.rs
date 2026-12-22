@@ -58,6 +58,7 @@ pub struct StreamInfo {
 
 /// The kind of a stream.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum StreamKind {
     /// A video stream.
     Video(VideoInfo),
@@ -65,8 +66,21 @@ pub enum StreamKind {
     Audio(AudioInfo),
     /// A subtitle stream.
     Subtitle,
-    /// Data, attachments or anything FFmpeg cannot name.
+    /// A file attached to the container, such as a font ([`Demuxer::attachments`](crate::Demuxer::attachments)).
+    Attachment,
+    /// Data or anything FFmpeg cannot name.
     Other,
+}
+
+/// A file attached to the container, such as a font.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment<'a> {
+    /// The file name the container gives, cut at 1 KiB; empty when it gives none.
+    pub name: String,
+    /// The MIME type the container gives, cut at 1 KiB; empty when it gives none.
+    pub mime: String,
+    /// The file's bytes, borrowed from the demuxer.
+    pub data: &'a [u8],
 }
 
 /// A stream's flags (`AV_DISPOSITION_*`).

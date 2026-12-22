@@ -1,6 +1,6 @@
 //! What the player is told and what it reports (design doc §7.1). The interface sends [`Command`]s and follows [`PlayerEvent`]s.
 
-use crate::{MediaTime, Playable, SourceError, TrackId, TrackKind};
+use crate::{MediaTime, Playable, SourceError, TextStyle, TrackId, TrackKind};
 
 /// A playback speed in thousandths of the normal speed, from a quarter to twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,6 +57,10 @@ pub enum Command {
     SetBoost(u16),
     /// Moves the sound later against the picture, or earlier when negative.
     SetAudioDelay(MediaTime),
+    /// Shows the subtitles later against the picture, or earlier when negative.
+    SetSubtitleDelay(MediaTime),
+    /// Draws the subtitles that carry no style of their own like this.
+    SetSubtitleStyle(TextStyle),
     /// Plays another track of this kind, or none.
     SelectTrack {
         /// The kind of track.
@@ -100,9 +104,13 @@ pub enum PlayerEvent {
         video: Option<TrackId>,
         /// The audio track.
         audio: Option<TrackId>,
+        /// The subtitle track.
+        subtitle: Option<TrackId>,
     },
     /// The first picture after an open or a seek is ready. Draw once, also while paused.
     Picture,
+    /// The subtitle to show has changed: draw once, also while paused.
+    Subtitles,
     /// A track cannot be played. The others go on.
     TrackFailed {
         /// The track.

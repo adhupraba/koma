@@ -76,7 +76,12 @@ impl Film {
     /// Tells which tracks play.
     pub(super) fn tracks(&self) -> Action {
         let (video, audio) = (self.video, self.audio);
-        Action::Tell(PlayerEvent::Tracks { video, audio })
+        // Subtitle selection is not wired up yet, so no subtitle track is reported.
+        Action::Tell(PlayerEvent::Tracks {
+            video,
+            audio,
+            subtitle: None,
+        })
     }
 
     /// Chooses a track, or none of its kind. `false` when that changes nothing.

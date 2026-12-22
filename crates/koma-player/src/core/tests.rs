@@ -1,6 +1,6 @@
 use std::mem;
 
-use koma_core::{Segment, SourceId, Track, TrackKind, VPath};
+use koma_core::{Segment, SourceId, Track, TrackKind, TrackSource, VPath};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
@@ -27,7 +27,8 @@ fn film(tracks: &[(TrackKind, bool)]) -> Playable {
         title: None,
         default: *default,
         forced: false,
-        streams: vec![Some(id)],
+        hearing_impaired: false,
+        source: TrackSource::Embedded(vec![Some(id)]),
     });
     Playable::new(vec![segment], vec![], tracks.collect()).unwrap()
 }
@@ -156,7 +157,11 @@ fn opening_starts_the_threads_and_the_device() {
     assert_eq!(
         out,
         [
-            Action::Tell(PlayerEvent::Tracks { video, audio }),
+            Action::Tell(PlayerEvent::Tracks {
+                video,
+                audio,
+                subtitle: None
+            }),
             Action::Replace(Arc::new(playable)),
             Action::Speed(Speed::NORMAL),
             Action::OpenOutput(1),
@@ -274,7 +279,11 @@ fn a_film_without_tracks_is_an_error() {
     assert_eq!(
         out,
         [
-            Action::Tell(PlayerEvent::Tracks { video, audio }),
+            Action::Tell(PlayerEvent::Tracks {
+                video,
+                audio,
+                subtitle: None
+            }),
             // A film before it ends too.
             Action::Halt,
             state(nothing)
@@ -864,7 +873,14 @@ fn another_track_goes_on_at_the_same_position() {
     }
     let out = rig.command(select(TrackKind::Audio, Some(2)));
     let (video, audio) = (Some(TrackId(0)), Some(TrackId(2)));
-    assert_eq!(out[0], Action::Tell(PlayerEvent::Tracks { video, audio }));
+    assert_eq!(
+        out[0],
+        Action::Tell(PlayerEvent::Tracks {
+            video,
+            audio,
+            subtitle: None
+        })
+    );
     assert_eq!(goes(&out), [(ms(12_000), true)]);
 
     // Without sound the system clock takes over, at the same place.
@@ -894,7 +910,14 @@ fn a_track_chosen_while_dragging_waits_for_the_seek() {
     let kind = TrackKind::Audio;
     let out = rig.command(Command::SelectTrack { kind, id });
     let (video, audio) = (Some(TrackId(0)), id);
-    assert_eq!(out, [Action::Tell(PlayerEvent::Tracks { video, audio })]);
+    assert_eq!(
+        out,
+        [Action::Tell(PlayerEvent::Tracks {
+            video,
+            audio,
+            subtitle: None
+        })]
+    );
     let out = rig.command(Command::Seek(ms(20_000)));
     let is_new = |action: &Action| matches!(action, Action::Go(go) if go.audio == id);
     assert!(out.iter().any(is_new), "{out:?}");

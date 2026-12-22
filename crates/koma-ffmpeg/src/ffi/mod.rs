@@ -13,6 +13,7 @@ pub(crate) mod hw_shim;
 pub(crate) mod io;
 pub(crate) mod log;
 pub(crate) mod packet;
+pub(crate) mod subtitle;
 
 use crate::version::Versions;
 

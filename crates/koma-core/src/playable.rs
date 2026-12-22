@@ -42,14 +42,24 @@ pub enum TrackKind {
     Subtitle,
 }
 
-/// A track of the Playable and where it is found in each segment's file.
+/// Where the data of a track comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrackSource {
+    /// Inside the segments' files: for each segment, the container's stream index of the track, or `None` when that
+    /// part lacks it.
+    Embedded(Vec<Option<u32>>),
+    /// A file of its own beside the film. Only a Playable of one segment can have one.
+    Sidecar(VPath),
+}
+
+/// A track of the Playable and where it is found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Track {
     /// The track's id.
     pub id: TrackId,
     /// What the track carries.
     pub kind: TrackKind,
-    /// The container's language tag as found (normalised in phase 1 step 6).
+    /// The language as a BCP 47 tag; the container's tag as found until phase 1 step 6c normalises it.
     pub language: Option<String>,
     /// The container's track title.
     pub title: Option<String>,
@@ -57,8 +67,22 @@ pub struct Track {
     pub default: bool,
     /// The container marks the track as forced.
     pub forced: bool,
-    /// For each segment, the container's stream index of this track, or `None` when that part lacks it.
-    pub streams: Vec<Option<u32>>,
+    /// The container marks the track as made for people who are deaf or hard of hearing.
+    pub hearing_impaired: bool,
+    /// Where the track's data comes from.
+    pub source: TrackSource,
+}
+
+impl Track {
+    /// The container stream of the track in segment `segment`; `None` when that part lacks it, for a segment there
+    /// is no entry for, and for a sidecar.
+    #[must_use]
+    pub fn stream(&self, segment: usize) -> Option<u32> {
+        match &self.source {
+            TrackSource::Embedded(streams) => streams.get(segment).copied().flatten(),
+            TrackSource::Sidecar(_) => None,
+        }
+    }
 }
 
 /// A Playable time resolved to a segment and a time in that segment's file.
@@ -87,7 +111,8 @@ impl Playable {
     /// # Errors
     /// Fails when there is no segment, a segment does not satisfy `0 <= start < end`, the total length does not
     /// fit in a `MediaTime`, chapter starts are not strictly increasing or fall outside `[0, duration)`, a track
-    /// id repeats, or a track does not list one stream entry per segment.
+    /// id repeats, an embedded track does not list one stream entry per segment, or there is a sidecar track and
+    /// more than one segment.
     pub fn new(
         segments: Vec<Segment>,
         chapters: Vec<Chapter>,
@@ -122,8 +147,14 @@ impl Playable {
             if !seen.insert(track.id) {
                 return Err(PlayableError::DuplicateTrack { id: track.id });
             }
-            if track.streams.len() != segments.len() {
-                return Err(PlayableError::StreamCountMismatch { id: track.id });
+            match &track.source {
+                TrackSource::Embedded(streams) if streams.len() != segments.len() => {
+                    return Err(PlayableError::StreamCountMismatch { id: track.id });
+                }
+                TrackSource::Sidecar(_) if segments.len() != 1 => {
+                    return Err(PlayableError::SidecarSegments { id: track.id });
+                }
+                TrackSource::Embedded(_) | TrackSource::Sidecar(_) => {}
             }
         }
         Ok(Playable {
@@ -239,9 +270,15 @@ pub enum PlayableError {
         /// The repeated id.
         id: TrackId,
     },
-    /// A track does not list one stream entry per segment.
+    /// An embedded track does not list one stream entry per segment.
     #[error("track {} does not list one stream per segment", id.0)]
     StreamCountMismatch {
+        /// The track's id.
+        id: TrackId,
+    },
+    /// A playable of several segments has a sidecar track.
+    #[error("track {}: a sidecar needs a playable of one segment", id.0)]
+    SidecarSegments {
         /// The track's id.
         id: TrackId,
     },
@@ -276,7 +313,16 @@ mod tests {
             title: None,
             default: true,
             forced: false,
-            streams: vec![Some(1); streams],
+            hearing_impaired: false,
+            source: TrackSource::Embedded(vec![Some(1); streams]),
+        }
+    }
+
+    fn sidecar(id: u32) -> Track {
+        Track {
+            kind: TrackKind::Subtitle,
+            source: TrackSource::Sidecar(VPath::new(SourceId(1), "a.srt").unwrap()),
+            ..track(id, 0)
         }
     }
 
@@ -402,6 +448,33 @@ mod tests {
     }
 
     #[test]
+    fn a_track_tells_its_stream_per_segment() {
+        let track = Track {
+            source: TrackSource::Embedded(vec![Some(3), None, Some(5)]),
+            ..track(1, 0)
+        };
+        assert_eq!(
+            [0, 1, 2, 3].map(|segment| track.stream(segment)),
+            [Some(3), None, Some(5), None]
+        );
+    }
+
+    #[test]
+    fn a_sidecar_track_has_no_stream() {
+        assert_eq!(sidecar(1).stream(0), None);
+    }
+
+    #[test]
+    fn a_sidecar_needs_one_segment() {
+        let new = |segments| Playable::new(segments, vec![], vec![sidecar(4)]);
+        assert_eq!(
+            new(vec![segment(0, 10), segment(0, 10)]),
+            Err(PlayableError::SidecarSegments { id: TrackId(4) })
+        );
+        assert!(new(vec![segment(0, 10)]).is_ok());
+    }
+
+    #[test]
     fn accessors_return_what_was_given() {
         let p = two_parts();
         assert_eq!(
@@ -423,6 +496,7 @@ mod tests {
             (E::ChapterOutOfRange { index: 5 }, "5"),
             (E::DuplicateTrack { id: TrackId(6) }, "6"),
             (E::StreamCountMismatch { id: TrackId(7) }, "7"),
+            (E::SidecarSegments { id: TrackId(8) }, "8"),
         ];
         for (error, needle) in cases {
             let message = error.to_string();

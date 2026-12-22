@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::{iter, slice};
 
 use koma_core::fakes::MemoryRandomAccess;
-use koma_core::{PlaybackError, TrackKind};
+use koma_core::{PlaybackError, TrackKind, TrackSource};
 use koma_ffmpeg::{ReceiveOutcome, VideoFrame};
 
 use super::*;
@@ -133,7 +133,7 @@ fn with_end(film: &Playable, segment: usize, end: MediaTime) -> Playable {
 /// `film` with other streams for a track.
 fn with_streams(film: &Playable, track: usize, streams: &[Option<u32>]) -> Playable {
     let mut tracks = film.tracks().to_vec();
-    tracks[track].streams = streams.to_vec();
+    tracks[track].source = TrackSource::Embedded(streams.to_vec());
     Playable::new(film.segments().to_vec(), Vec::new(), tracks).unwrap()
 }
 
@@ -696,7 +696,7 @@ fn a_track_that_does_not_decode_is_broken_alone() {
         .tracks()
         .iter()
         .find(|track| track.kind == TrackKind::Subtitle);
-    let text = text.unwrap().streams[0];
+    let text = text.unwrap().stream(0);
     for (track, lane) in [(0, Lane::Video), (1, Lane::Audio)] {
         let film = with_streams(&whole, track, &[text]);
         let hook = free();

@@ -18,6 +18,7 @@ mod live;
 mod log;
 mod probe;
 mod samples;
+mod subtitle;
 #[cfg(test)]
 mod test_media;
 mod text;
@@ -40,10 +41,12 @@ pub use ffi::demux::Demuxer;
 pub use ffi::frame::{AudioFrame, Plane, VideoFrame};
 pub use ffi::hw_shim::HardwareDevice;
 pub use ffi::packet::Packet;
+pub use ffi::subtitle::{BitmapRect, Subtitle, SubtitleDecoder, SubtitleRect};
 pub use ffi::{compiled_versions, runtime_versions};
 pub use formats::{SampleFormat, SampleKind};
 pub use info::{
-    AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind, VideoInfo,
+    Attachment, AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind,
+    VideoInfo,
 };
 pub use version::{Versions, check_versions};
 

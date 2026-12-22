@@ -23,6 +23,7 @@ pub(crate) fn chapters_to_copy(count: usize) -> usize {
 const VIDEO: i32 = sys::AVMediaType::AVMEDIA_TYPE_VIDEO as i32;
 const AUDIO: i32 = sys::AVMediaType::AVMEDIA_TYPE_AUDIO as i32;
 const SUBTITLE: i32 = sys::AVMediaType::AVMEDIA_TYPE_SUBTITLE as i32;
+const ATTACHMENT: i32 = sys::AVMediaType::AVMEDIA_TYPE_ATTACHMENT as i32;
 
 /// What the demuxer read about the container, as plain numbers.
 #[derive(Debug, Clone)]
@@ -146,6 +147,7 @@ fn map_kind(data: &StreamData) -> StreamKind {
             })
         }
         SUBTITLE => StreamKind::Subtitle,
+        ATTACHMENT => StreamKind::Attachment,
         _ => StreamKind::Other,
     }
 }
@@ -485,13 +487,15 @@ mod tests {
             only_stream(stream(M::AVMEDIA_TYPE_SUBTITLE)).kind,
             StreamKind::Subtitle
         );
-        for other in [
-            M::AVMEDIA_TYPE_DATA,
-            M::AVMEDIA_TYPE_ATTACHMENT,
-            M::AVMEDIA_TYPE_UNKNOWN,
-        ] {
+        for other in [M::AVMEDIA_TYPE_DATA, M::AVMEDIA_TYPE_UNKNOWN] {
             assert_eq!(only_stream(stream(other)).kind, StreamKind::Other);
         }
+    }
+
+    #[test]
+    fn attachment_streams_are_mapped() {
+        let attachment = stream(sys::AVMediaType::AVMEDIA_TYPE_ATTACHMENT);
+        assert_eq!(only_stream(attachment).kind, StreamKind::Attachment);
     }
 
     #[test]
