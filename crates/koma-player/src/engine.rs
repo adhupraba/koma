@@ -17,6 +17,7 @@ use crate::core::{Action, Core, Go, Input, Now};
 use crate::demux::{DemuxWorker, Feed, Limits, Opener};
 use crate::frames::FrameQueue;
 use crate::packets::PacketQueue;
+use crate::subtitles::{STORE_LIMIT, SubtitleStore};
 use crate::video::{TimeSource, VideoCommand, VideoWorker};
 use crate::worker::{Address, Handle, Step, Threads, Wake, Worker, lock, spawn};
 
@@ -298,7 +299,12 @@ impl Engine {
             let (opener, interrupt) = (self.tools.opener.clone(), interrupt.clone());
             let hardware = self.tools.hardware.clone();
             let tell = self.tell();
-            move |_| DemuxWorker::new(playable, opener, interrupt, Limits::NORMAL, hardware, tell)
+            // Each demux thread has a store of its own: a hung one keeps only the old store.
+            let store = Arc::new(SubtitleStore::new(STORE_LIMIT));
+            move |_| {
+                let limits = Limits::NORMAL;
+                DemuxWorker::new(playable, opener, interrupt, limits, hardware, store, tell)
+            }
         };
         let thread = Thread::Demux(self.number);
         self.demux = self.start(thread, interrupt, build);

@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::mem;
 
 use koma_core::{Interrupt, MediaTime, RandomAccess};
-use koma_ffmpeg::{Demuxer, FfmpegError, MediaInfo, Packet};
+use koma_ffmpeg::{Demuxer, FfmpegError, MediaInfo, Packet, StreamKind};
 
 /// How long before the place reading begins without a picture: sound decoders need a few packets to get going.
 const RUN_UP: i64 = 100_000_000;
@@ -28,6 +28,8 @@ pub(super) struct File {
     pub(super) demuxer: Demuxer,
     /// The packet read last.
     pub(super) packet: Packet,
+    /// Subtitle packets set aside while searching, for the store. They are not held back with the others.
+    pub(super) subtitles: VecDeque<Packet>,
     /// Nothing has been read since it was opened.
     untouched: bool,
 }
@@ -43,6 +45,7 @@ impl File {
                 segment,
                 demuxer,
                 packet,
+                subtitles: VecDeque::new(),
                 untouched: true,
             })
         })
@@ -96,11 +99,20 @@ impl File {
         }
     }
 
-    /// Reads only the streams that play, and no sound while the viewer drags.
+    /// Reads only the streams that play, no sound while the viewer drags, and every subtitle.
     fn activate(&mut self, streams: Streams, exact: bool) {
         let audio = streams.audio.filter(|_| exact);
-        let active: Vec<_> = streams.video.into_iter().chain(audio).collect();
+        let all = self.info().streams.iter().map(|stream| stream.index);
+        let subtitles = all.filter(|stream| self.is_subtitle(*stream));
+        let played = streams.video.into_iter().chain(audio);
+        let active: Vec<_> = played.chain(subtitles).collect();
         self.demuxer.set_active_streams(&active);
+    }
+
+    /// Whether `stream` of the file holds subtitles.
+    pub(super) fn is_subtitle(&self, stream: usize) -> bool {
+        let info = self.info().streams.get(stream);
+        info.is_some_and(|info| info.kind == StreamKind::Subtitle)
     }
 
     /// Whether `target` is the beginning of the file.
@@ -179,8 +191,8 @@ impl File {
         Ok((found, held))
     }
 
-    /// Reads up to the next packet of `video`, which stays in `packet`; those of the sound go to `held`. `None` at the end of the file, and when the
-    /// sound is far past `target`.
+    /// Reads up to the next packet of `video`, which stays in `packet`; those of the sound go to `held`, those of subtitles to
+    /// `subtitles`. `None` at the end of the file, and when the sound is far past `target`.
     fn next_picture(
         &mut self,
         video: usize,
@@ -188,8 +200,13 @@ impl File {
         held: &mut VecDeque<Packet>,
     ) -> Result<Option<&Packet>, FfmpegError> {
         while self.demuxer.read_packet(&mut self.packet)? {
-            if self.packet.stream_index() == video {
+            let stream = self.packet.stream_index();
+            if stream == video {
                 return Ok(Some(&self.packet));
+            }
+            if self.is_subtitle(stream) {
+                self.set_aside();
+                continue;
             }
             let is_far = is_far(&self.packet, target);
             self.hold(held);
@@ -200,11 +217,21 @@ impl File {
         Ok(None)
     }
 
-    /// Moves the packet to `held`. Without memory for another one it is lost, like a damaged one.
+    /// Moves the packet to `held`.
     fn hold(&mut self, held: &mut VecDeque<Packet>) {
-        let fresh = Packet::new().ok();
-        held.extend(fresh.map(|fresh| mem::replace(&mut self.packet, fresh)));
+        move_out(&mut self.packet, held);
     }
+
+    /// Moves the packet, of a subtitle stream, to `subtitles`.
+    pub(super) fn set_aside(&mut self) {
+        move_out(&mut self.packet, &mut self.subtitles);
+    }
+}
+
+/// Moves the packet into `to`, and leaves an empty one. Without memory for that it is lost, like a damaged one.
+fn move_out(packet: &mut Packet, to: &mut VecDeque<Packet>) {
+    let fresh = Packet::new().ok();
+    to.extend(fresh.map(|fresh| mem::replace(packet, fresh)));
 }
 
 /// When the packet is decoded, the order in which a file holds them.
@@ -226,7 +253,7 @@ mod tests {
     use koma_core::fakes::MemoryRandomAccess;
 
     use super::*;
-    use crate::test_media::{H264_AAC_TS, demuxer, ts};
+    use crate::test_media::{H264_AAC_TS, SUBS_BITMAP_MKV, demuxer, ts};
 
     #[test]
     fn reading_up_to_a_place_keeps_ten_seconds_of_sound() {
@@ -261,6 +288,36 @@ mod tests {
         // Nothing is read for a picture while the viewer drags, nor at the beginning, where the file already is.
         assert!(held(far, false).is_empty());
         assert!(held(MediaTime::ZERO, true).is_empty());
+    }
+
+    #[test]
+    fn subtitles_neither_wait_with_the_rest_nor_end_the_search() {
+        let open = || {
+            let interrupt = Interrupt::new();
+            let source = MemoryRandomAccess::new(SUBS_BITMAP_MKV.to_vec(), interrupt.clone());
+            koma_ffmpeg::init().unwrap();
+            File::open(0, Box::new(source), interrupt).unwrap()
+        };
+        let streams = Streams {
+            video: Some(0),
+            audio: None,
+        };
+        let mut file = open();
+        file.activate(streams, true);
+        // So far before everything that whatever else is read would end the search.
+        let before = MediaTime::from_millis(-20_000).unwrap();
+        let mut held = VecDeque::new();
+        let mut pictures = 0;
+        while file.next_picture(0, before, &mut held).unwrap().is_some() {
+            pictures += 1;
+        }
+        assert_eq!((pictures, held.len(), file.subtitles.len()), (50, 0, 10));
+
+        let mut file = open();
+        let place = MediaTime::from_millis(1_500).unwrap();
+        let held = file.read_to(place, streams, true).unwrap();
+        assert!(held.iter().all(|packet| packet.stream_index() == 0));
+        assert!(!held.is_empty() && !file.subtitles.is_empty());
     }
 
     #[test]
