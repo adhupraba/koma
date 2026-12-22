@@ -72,7 +72,7 @@ Checked on 2026-12-22 against `.ffmpeg/src/ffmpeg-9.1`, `.ffmpeg/src/libass-0.17
 | 6c-3 `feat/subs-store` | 6 | packet store and demux routing | 111 (108); kept whole because the store is one unit |
 | 6c-4 `feat/subs-canvas` | 7 | canvas queue, frame times, layout | 64 (64) |
 | 6c-5 `feat/subs-worker` | 8 | subtitle thread for ASS and decoded text | 101 (101), kept in one pull request |
-| 6c-6 `feat/subs-sidecar` | 9 | sidecar files | about 30 (30) |
+| 6c-6 `feat/subs-sidecar` | 9 | sidecar files | 33 (33) |
 | 6c-7 `feat/subs-player` | 10, 11 | selection, engine wiring, player API | about 60 (60) |
 | 6c-8 `feat/subs-bitmap` | 12, 13 | bitmap subtitles, measurement, docs | about 45 (45) |
 
@@ -454,8 +454,8 @@ Behaviour:
 
 Behaviour: a selected sidecar is read whole through the opener (more than `koma_subs::text::MAX_TEXT_BYTES` is `InvalidData`) and decoded with `text::decode`. `.ass` and `.ssa` go to `load_script`; SRT, WebVTT, TTML and MicroDVD (with the video frame rate) are parsed and written with `ass_writer::write(cues, style)`. An interrupted read is tried again at the next step. Failures map to `Source`, `InvalidData` or `UnsupportedCodec` and are told once with the film number. Sidecar times are already Playable times; nothing shifts them. A style change reloads the non-ASS ones.
 
-- [ ] **Step 1: Write the failing tests:** one per format (`subs-srt.srt`, `subs-webvtt.vtt`, `subs-ass.ass`, `subs-ttml.ttml`, `subs-microdvd.sub`), `a_cp1251_sidecar_is_decoded`, `a_missing_sidecar_fails_only_its_track`, `a_too_large_sidecar_is_invalid`, `an_interrupted_sidecar_is_read_again`, `a_style_change_rewrites_a_sidecar`.
-- [ ] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
+- [x] **Step 1: Write the failing tests:** one per format (`subs-srt.srt`, `subs-webvtt.vtt`, `subs-ass.ass`, `subs-ttml.ttml`, `subs-microdvd.sub`), `a_cp1251_sidecar_is_decoded`, `a_missing_sidecar_fails_only_its_track`, `a_too_large_sidecar_is_invalid`, `an_interrupted_sidecar_is_read_again`, `a_style_change_rewrites_a_sidecar`.
+- [x] **Step 2:** fails. **Step 3:** implement. **Step 4:** `cargo test -p koma-player` passes.
 - [ ] **Step 5:** Commit `feat(player): load sidecar subtitles`. Open PR 6c-6.
 
 ### Task 10: Subtitle selection, delay and style in the core
