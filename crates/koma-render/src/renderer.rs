@@ -518,7 +518,7 @@ impl Renderer {
     }
 
     /// Takes the subtitles to show over the picture until the next call; `None`, or an image without content, shows
-    /// none. Drawing them arrives with the next pull request; this call only uploads. The upload is the box around the
+    /// none. The next draw blends them over the picture. The upload is the box around the
     /// old and new content, so call this when the subtitles change rather than on every draw.
     ///
     /// # Errors
