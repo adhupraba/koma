@@ -76,7 +76,7 @@ impl Film {
     /// Tells which tracks play.
     pub(super) fn tracks(&self) -> Action {
         let (video, audio) = (self.video, self.audio);
-        // Subtitles are selected from phase 1 step 6c task 10 on.
+        // Subtitle selection is not wired up yet, so no subtitle track is reported.
         Action::Tell(PlayerEvent::Tracks {
             video,
             audio,

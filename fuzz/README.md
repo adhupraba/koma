@@ -13,7 +13,8 @@ FFmpeg/libass build and its environment: `cargo xtask ffmpeg build` followed by 
 
 ## Targets
 - `demux`: the input's bytes go into a `MemoryRandomAccess` (`koma-core`'s `fakes` feature) and through
-  `Demuxer::open`; at most 10,000 packets are read, and each video and audio stream's decoder (one thread) is fed
+  `Demuxer::open`; attachments and codec headers are read, each subtitle stream's decoder is fed until it has given 8
+  subtitles, at most 10,000 packets are read, and each video and audio stream's decoder (one thread) is fed
   until it has given 8 frames, then drained at the end of the stream. Every frame's planes are read, and audio is
   converted to interleaved floats.
 - `probe_mapping`: `ProbeData` built from `arbitrary::Unstructured` (at most 64 streams, 2,000 chapters and 64 custom

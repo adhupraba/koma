@@ -270,7 +270,7 @@ pub enum PlayableError {
         /// The repeated id.
         id: TrackId,
     },
-    /// A track does not list one stream entry per segment.
+    /// An embedded track does not list one stream entry per segment.
     #[error("track {} does not list one stream per segment", id.0)]
     StreamCountMismatch {
         /// The track's id.
