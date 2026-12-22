@@ -71,8 +71,8 @@ fn touched(content: Rect, canvas: (u32, u32), target: (u32, u32)) -> Option<Rect
         };
         let start = first_at(2 * i64::from(x) - 1);
         let end = first_at(2 * (i64::from(x) + i64::from(width)) + 1);
-        let length = u32::try_from(end - start).ok().filter(|&n| n > 0)?;
-        Some((u32::try_from(start).ok()?, length))
+        let length = u32::try_from(end - start).ok().filter(|&n| n > 0);
+        u32::try_from(start).ok().zip(length)
     };
     let (x, width) = axis(content.x, content.width, canvas.0, target.0)?;
     let (y, height) = axis(content.y, content.height, canvas.1, target.1)?;
@@ -85,7 +85,7 @@ fn touched(content: Rect, canvas: (u32, u32), target: (u32, u32)) -> Option<Rect
 }
 
 /// The canvas texture and the bind group that reads it, made and replaced together.
-struct Canvas {
+pub(crate) struct Canvas {
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
 }
@@ -149,7 +149,7 @@ impl SubtitleLayer {
         if self
             .canvas
             .as_ref()
-            .is_some_and(|canvas| (canvas.texture.width(), canvas.texture.height()) != size)
+            .is_some_and(|canvas| canvas.size() != size)
         {
             self.canvas = None;
             self.held = None;
@@ -186,29 +186,34 @@ impl SubtitleLayer {
         Ok(())
     }
 
-    /// Records the pass that blends the shown subtitles into `target_view` of `target` pixels, with timestamp pair
-    /// 10 and 11. Returns false, having recorded nothing, when no pixel would change.
+    /// The canvas and the pixels of `target` its shown content can change; `None` when the pass has nothing to draw.
+    pub(crate) fn drawable(&self, target: (u32, u32)) -> Option<(&Canvas, Rect)> {
+        self.canvas
+            .as_ref()
+            .zip(self.shown())
+            .and_then(|(canvas, content)| {
+                let area = touched(content, canvas.size(), target);
+                area.map(|area| (canvas, area))
+            })
+    }
+
+    /// Records the pass that blends what [`SubtitleLayer::drawable`] gave for `target` into `target_view`, with
+    /// timestamp pair 10 and 11.
     pub(crate) fn record(
         &self,
+        (canvas, area): (&Canvas, Rect),
         belt: &mut wgpu::util::StagingBelt,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         target: (u32, u32),
         timestamps: Option<&wgpu::QuerySet>,
-    ) -> bool {
-        let Some((canvas, content)) = self.canvas.as_ref().zip(self.shown()) else {
-            return false;
-        };
-        let size = (canvas.texture.width(), canvas.texture.height());
-        let Some(area) = touched(content, size, target) else {
-            return false;
-        };
+    ) {
         stage(
             belt,
             encoder,
             &self.uniforms,
             0,
-            &subtitle_uniforms(size, target),
+            &subtitle_uniforms(canvas.size(), target),
         );
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("koma subtitles"),
@@ -230,7 +235,6 @@ impl SubtitleLayer {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &canvas.bind_group, &[]);
         pass.draw(0..3, 0..1);
-        true
     }
 
     /// The box of the shown content in canvas pixels; `None` when there is nothing to draw.
@@ -245,6 +249,10 @@ impl SubtitleLayer {
 }
 
 impl Canvas {
+    fn size(&self) -> (u32, u32) {
+        (self.texture.width(), self.texture.height())
+    }
+
     fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
@@ -670,6 +678,7 @@ mod tests {
             ("stretched", (16, 12), rect(0, 0, 16, 12)),
             ("shrunk", (30, 20), rect(0, 0, 30, 20)),
             ("small box", (24, 18), rect(5, 4, 6, 3)),
+            ("small box stretched", (16, 12), rect(3, 2, 5, 4)),
         ] {
             let picture = canvas(size, content);
             set(&mut renderer, Some(&picture)).unwrap();

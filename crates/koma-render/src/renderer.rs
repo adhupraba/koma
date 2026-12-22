@@ -540,8 +540,9 @@ impl Renderer {
     /// opaque black. With `output.glass`, the blurred backdrop is rendered into its texture as well (step 5 design,
     /// section 7.6).
     ///
-    /// The uniforms that change per draw (the tone curve and the scale passes) are written through `encoder`, so a
-    /// paused picture redraws with new settings; their staging chunks return once `encoder` is submitted.
+    /// The uniforms that change per draw (the tone curve, the scale passes and the subtitle pass's canvas-to-target
+    /// ratio) are written through `encoder`, so a paused picture redraws with new settings; their staging chunks return
+    /// once `encoder` is submitted.
     ///
     /// # Errors
     /// Returns [`RenderError::UnsupportedFormat`] when `target`'s format does not match the requested output, or
@@ -783,14 +784,17 @@ impl Renderer {
             glow,
             timestamps,
         );
-        let drawn = self.subtitles.record(
-            &mut self.belt,
-            encoder,
-            &target_tex.scaled_view,
-            (target.width(), target.height()),
-            timestamps,
-        );
-        if !drawn {
+        let size = (target.width(), target.height());
+        if let Some(drawable) = self.subtitles.drawable(size) {
+            self.subtitles.record(
+                drawable,
+                &mut self.belt,
+                encoder,
+                &target_tex.scaled_view,
+                size,
+                timestamps,
+            );
+        } else {
             skipped_pass(
                 encoder,
                 "koma subtitles (skipped)",
