@@ -19,6 +19,7 @@ koma-ffmpeg = { path = "../koma-ffmpeg" }
 koma-player = { path = "../koma-player" }
 koma-render = { path = "../koma-render" }
 koma-sources = { path = "../koma-sources" }
+koma-subs = { path = "../koma-subs" }
 slint = { version = "~1.19.1", default-features = false, features = [
     "std",
     "compat-1-2",
@@ -43,6 +44,9 @@ wgpu = { version = "=30.0.2", default-features = false, features = [
 # goes through Slint's own crate so it reaches the fontique version Slint uses; a direct fontique
 # dependency of another version would leave Slint's without it.
 i-slint-common = { version = "~1.19.1", features = ["fontconfig-dlopen"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [build-dependencies]
 slint-build = "~1.19.1"

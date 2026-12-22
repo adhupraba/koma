@@ -5,6 +5,7 @@
 #![deny(unsafe_code)]
 
 mod gpu;
+mod sidecars;
 mod ui;
 mod viewer;
 mod window;
@@ -66,7 +67,9 @@ fn open_film(file: &Path) -> Result<FilmInfo> {
         .unwrap_or(((0, 0), (0, 1)));
     let duration = info.duration;
 
-    let movie = playable(&[(location, info)], &[]).context("build Playable")?;
+    let sidecars = sidecars::discover(&source, &location);
+    tracing::info!(count = sidecars.len(), "found subtitle files");
+    let movie = playable(&[(location, info)], &sidecars).context("build Playable")?;
     let opener: Opener = Arc::new(move |loc, int| {
         let reader = source.open(loc, int)?;
         Ok(Box::new(reader))
