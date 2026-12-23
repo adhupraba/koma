@@ -2,9 +2,10 @@ import { Bulb, BulbSize } from "../components/bulbs.slint";
 import { Label } from "../components/label.slint";
 import { Strings } from "../strings.slint";
 import { Easing, Motion, Palette, Size, Space, Type } from "../theme/theme.slint";
+import { PageBridge } from "bridge.slint";
 
-// A bulb that lights at its own time after the start. No timer waits for the one before it: each may be late by a frame of the
-// display, and that would add up.
+// A bulb that lights at its own time after the window's first frame. No timer waits for the one before it: each may be late by
+// a frame of the display, and that would add up.
 component SplashBulb inherits Bulb {
     in property <int> index;
     property <bool> due;
@@ -14,14 +15,15 @@ component SplashBulb inherits Bulb {
     fade: Motion.splash-bulb;
     Timer {
         interval: Motion.splash-lead + root.index * Motion.splash-step;
-        running: !root.due;
+        running: PageBridge.drawn && !root.due;
         triggered => {
             root.due = true;
         }
     }
 }
 
-// The wordmark over a row of bulbs that light one after the other; then it fades out over the first page. With reduced
+// The wordmark over a row of bulbs that light one after the other; then it fades out over the first page. Its time starts
+// when the window has drawn its first frame. With reduced
 // motion all bulbs are lit and it leaves at once.
 export component Splash inherits Rectangle {
     // It has faded out and can go.
@@ -34,6 +36,7 @@ export component Splash inherits Rectangle {
 
     Timer {
         interval: root.leaving ? Motion.splash-out : Motion.splash-lead + Size.bulb-splash * Motion.splash-step + Motion.splash-hold;
+        running: PageBridge.drawn;
         triggered => {
             if (root.leaving) {
                 root.finished();

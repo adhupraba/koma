@@ -45,6 +45,7 @@ impl Stage {
         let log = used.clone();
         window.on_used(move |name| log.borrow_mut().push(name.into()));
         window.show().unwrap();
+        ui::PageBridge::get(&window).set_drawn(true);
         let stage = Self {
             window,
             bridge,

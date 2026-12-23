@@ -116,6 +116,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
   that exist: a held Tab is faster than the scrolling and would leave the list in the middle. At the last item, or with
   Shift the first, the key is left to Slint once that item exists. A list tells its items and their number with
   `ListBridge.slide` whenever they change.
+- The splash waits for `PageBridge.drawn`, which the owner of the window sets once, after the first frame (`tell_first_frame`
+  in the gallery): Slint tells only a rendering notifier in Rust of a drawn frame, and a window has room for one. Without it
+  the splash stays. A slow start therefore does not shorten it.
 - While the splash is up it takes the keys (`KeyRoot.covered`), also while it fades; clicks and the wheel reach the page
   as soon as the fade starts. Commands that do not come from the keyboard, as those of a gamepad will, have to ask for
   `PageBridge.splash` themselves.
