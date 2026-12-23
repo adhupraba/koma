@@ -43,7 +43,8 @@ export component Toast inherits Rectangle {
         }
         content := HorizontalLayout {
             padding-left: Space.toast-inset-start;
-            padding-right: root.toast.undo ? Space.toast-inset-end : Space.toast-inset-start;
+            // Without Undo the gap before it stays, as in the mock-up.
+            padding-right: root.toast.undo ? Space.toast-inset-end : Space.toast-gap + Space.toast-inset-end;
             spacing: Space.toast-gap;
             VerticalLayout {
                 alignment: center;
@@ -53,7 +54,7 @@ export component Toast inherits Rectangle {
                     color: Palette.accent;
                 }
             }
-            Label {
+            message := Label {
                 style: Type.nav;
                 text: root.toast.text;
                 color: Palette.text-primary;

@@ -1808,6 +1808,22 @@ fn a_toast_keeps_its_shape_while_it_leaves_after_undo() {
 }
 
 #[test]
+fn a_toast_ends_behind_its_text_as_in_the_design() {
+    let stage = Stage::new();
+    for (undo, space) in [(None, 16.0 + 10.0), (Some(7), 10.0)] {
+        stage.toast("Saved", undo);
+        stage.pass(300);
+        let last = match undo {
+            Some(_) => stage.find("Undo"),
+            None => stage.by_id("Toast::message"),
+        };
+        let end = |element: &ElementHandle| element.absolute_position().x + element.size().width;
+        let panel = stage.by_id("Toast::panel");
+        assert!(near(end(&panel) - end(&last), space), "{undo:?}");
+    }
+}
+
+#[test]
 fn undo_works_while_the_toast_fades() {
     let stage = Stage::new();
     stage.press(SlintKey::DownArrow);
