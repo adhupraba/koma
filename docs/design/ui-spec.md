@@ -234,7 +234,8 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 
 ## 5. Components
 - **Buttons:** primary (brass fill, ink text, pill), ghost (`surface-control` + hairline), danger (`negative`), small
-  variants 38 px; round icon buttons 48 px (detail) and 40 px (bars).
+  variants 38 px; round icon buttons 48 px (detail) and 40 px (bars); the round
+  close button of sheets and panels (36 px) has no hover fill of its own.
 - **Segmented control:** pill track with a brass thumb that slides to the chosen option (200 ms `ease-out-quart`).
 - **Switch:** 44 × 26, brass when on; **check box:** 22 px rounded square, brass when checked.
 - **Slider:** 3 px rail, brass fill, 16 px ivory knob. **Field:** 44 px, radius 10, brass inner border when focused.
