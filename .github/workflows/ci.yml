@@ -27,10 +27,13 @@ jobs:
         include:
           - { os: ubuntu-latest, label: linux, job: gate }
           - { os: windows-latest, label: windows, job: gate }
-          - { os: macos-latest, label: macos, job: gate }
+          # macOS is off in CI since 2026-12-23 by owner request, until the end of the phase. To restore, uncomment both macOS
+          # entries here and the one in package.yml, and add gate, mutants and package / macos back to the required checks of
+          # the "main protection" ruleset.
+          # - { os: macos-latest, label: macos, job: gate }
           - { os: ubuntu-latest, label: linux, job: mutants }
           - { os: windows-latest, label: windows, job: mutants }
-          - { os: macos-latest, label: macos, job: mutants }
+          # - { os: macos-latest, label: macos, job: mutants }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:

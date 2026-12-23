@@ -4,3 +4,4 @@
 #![deny(missing_docs)]
 
 pub mod focus;
+pub mod input;

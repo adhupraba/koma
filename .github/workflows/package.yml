@@ -26,7 +26,8 @@ jobs:
         include:
           - { os: ubuntu-22.04, label: linux }
           - { os: windows-latest, label: windows }
-          - { os: macos-latest, label: macos }
+          # macOS is off in CI since 2026-12-23 by owner request; see the comment in ci.yml to restore it.
+          # - { os: macos-latest, label: macos }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
