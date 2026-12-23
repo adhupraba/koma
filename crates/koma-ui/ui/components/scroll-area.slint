@@ -44,7 +44,7 @@ export component ScrollArea inherits Rectangle {
         property <Thumb> thumb: ListBridge.thumb(root.offset, root.height, root.content-length, self.height, Size.scroll-bar-length-min);
         // Where in the thumb the pointer holds it.
         property <length> grip;
-        property <bool> used: self.has-hover || self.pressed;
+        property <bool> used: self.has-hover;
 
         function drag() {
             flick.scroll-to({
@@ -80,6 +80,7 @@ export component ScrollArea inherits Rectangle {
             width: Size.scroll-bar;
             height: track.thumb.length;
             border-radius: Radius.pill(self.width);
-            background: Palette.scroll-bar;        }
+            background: Palette.scroll-bar;
+        }
     }
 }

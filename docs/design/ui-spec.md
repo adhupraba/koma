@@ -253,8 +253,8 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 ## 6. Input
 One focus engine for keyboard, gamepad and remotes ([ADR-0013](../adr/0013-input-model-and-focus.md)): arrow keys
 move focus to the nearest control in that direction and scroll it into view; Tab enters a row or grid at its first item and
-Shift+Tab at its last one, however it is scrolled, and ← or → that leads to another row goes to its first item; Enter activates; Esc or Backspace
-goes back or closes the top layer; `/` opens Search; Ctrl+, (⌘, on macOS) opens Settings; Shift+F10 or the Menu key
+Shift+Tab at its last one, however it is scrolled; → that leads to another shelf goes to its first item and ← to its last
+one; Enter activates; Esc or Backspace goes back or closes the top layer; `/` opens Search; Ctrl+, (⌘, on macOS) opens Settings; Shift+F10 or the Menu key
 opens the focused card's menu. The mouse's back button does what Esc does, wherever the pointer is: it goes back one page or
 one level of a menu, or closes the top layer. Its forward button does nothing. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
 I playback stats. Gamepad: stick or D-pad moves focus, A selects, B goes back.

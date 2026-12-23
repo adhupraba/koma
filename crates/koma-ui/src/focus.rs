@@ -470,17 +470,25 @@ impl FocusEngine {
     }
 
     /// Where a move goes that came to `target` as the nearest element. Left or Right may come to an item of a list in
-    /// another row only because it lies beyond the window's edge, where the list happens to be scrolled. The move then
-    /// goes to the first item of that list. A list beside `from` is entered at the nearest item, and so is every list by Up
-    /// and Down.
+    /// another row where the list happens to be scrolled, as to one beyond the window's edge. In a shelf, Right then goes
+    /// to the first item, and Left, which goes back, to the last one. A shelf beside `from` is entered at the nearest
+    /// item, and so is every grid, and every list by Up and Down.
     fn entered(&self, from: Rect, direction: Direction, target: Target) -> Target {
-        let sideways = matches!(direction, Direction::Left | Direction::Right);
-        match self.list_of(&target) {
-            Some((list, _)) if sideways && !spatial::share_a_row(from, list.rect) => Target {
-                scope: list.scope,
-                id: list::cell_id(&list.id, 0),
-            },
-            _ => target,
+        let Some((list, _)) = self.list_of(&target) else {
+            return target;
+        };
+        // A shelf is a single row.
+        if list.columns < list.count || spatial::share_a_row(from, list.rect) {
+            return target;
+        }
+        let end = match direction {
+            Direction::Right => 0,
+            Direction::Left => list.count.saturating_sub(1),
+            Direction::Up | Direction::Down => return target,
+        };
+        Target {
+            scope: list.scope,
+            id: list::cell_id(&list.id, end),
         }
     }
 
@@ -1265,7 +1273,7 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_enter_a_list_in_another_row_at_its_first_item() {
+    fn right_enters_a_shelf_in_another_row_at_its_first_item_and_left_at_its_last() {
         let shelf = |id: &str, y: f32| List {
             rect: Rect {
                 x: 0.0,
@@ -1276,9 +1284,13 @@ mod tests {
             ..list(PAGE, id, 90, 90)
         };
         // The second shelf is scrolled: its items lie beyond both edges.
-        let mut nodes = vec![node(PAGE, "one/0", 1, 1), node(PAGE, "side", 9, 2)];
+        let mut nodes = vec![
+            node(PAGE, "one/0", 1, 1),
+            node(PAGE, "side", 9, 2),
+            node(PAGE, "one/89", 3, 1),
+        ];
         nodes.extend((0..9).map(|index| node(PAGE, &format!("two/{}", 40 + index), index, 2)));
-        nodes[2].rect.x = -90.0;
+        nodes[3].rect.x = -90.0;
         let go = |start: &str, direction| {
             let mut engine = engine();
             engine.gained(PAGE, start);
@@ -1288,13 +1300,24 @@ mod tests {
             let resolution = census(&mut engine, &nodes);
             (resolution.target.unwrap().id, resolution.missing)
         };
-        let first = ("two/0".to_owned(), true);
-        // The only item of the first shelf that exists is its first one: Left leaves the shelf.
-        assert_eq!(go("one/0", Direction::Left), first);
+        assert_eq!(go("one/89", Direction::Right), ("two/0".to_owned(), true));
+        assert_eq!(go("one/0", Direction::Left), ("two/89".to_owned(), true));
         // Down keeps to the nearest one.
         assert_eq!(go("one/0", Direction::Down), ("two/41".to_owned(), false));
         // An element beside the shelf goes to the nearest item too.
         assert_eq!(go("side", Direction::Left), ("two/48".to_owned(), false));
+    }
+
+    #[test]
+    fn left_and_right_enter_a_grid_in_another_row_at_the_nearest_item() {
+        for (direction, expected) in [(Direction::Right, "films/6"), (Direction::Left, "films/4")] {
+            let (mut engine, mut nodes) = in_list(3, 100);
+            // Below item 5, with nothing else in its row.
+            nodes[4] = node(PAGE, "below", 2, 5);
+            engine.gained(PAGE, "below");
+            engine.request(direction);
+            assert_eq!(census(&mut engine, &nodes).target, target(PAGE, expected));
+        }
     }
 
     #[test]
