@@ -32,6 +32,8 @@ Phase 1 step 6 (`koma-subs`) has completed 6a and 6b ([6a plan](superpowers/plan
 - Phase 1 step 6c ([plan](superpowers/plans/2026-12-22-phase1-step6c-subtitle-playback.md)) is complete: all eight pull requests are merged.
 - The mutation gate runs the mutated module's tests first ([ADR-0056](adr/0056-mutated-module-tests-first.md), 2026-12-23): 50 `koma-render` mutants went from 26 s to 9 s of test time on Linux with the same outcomes. CI has to show the effect on Windows.
 - `cargo deny` no longer reports duplicate crate versions or the unused `libfuzzer-sys` licence exception ([ADR-0058](adr/0058-duplicate-versions-listed-on-demand.md), 2026-12-23); `cargo tree -d` lists duplicates.
+- The `koma-player` wake-up tests check a flag instead of timing a thread park, which may return early and failed
+  once on Windows (2026-12-23).
 
 ## Waiting on the owner
 Open owner rows of the [verify register](verify-register.md):
