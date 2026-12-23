@@ -9,6 +9,9 @@ use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{LogicalPosition, SharedPixelBuffer};
 use std::cell::Cell;
 
+#[path = "tests/shell.rs"]
+mod shell;
+
 const BAR: Scope = Scope(1);
 const PAGE: Scope = Scope(2);
 const CONTROLS: Scope = Scope(3);

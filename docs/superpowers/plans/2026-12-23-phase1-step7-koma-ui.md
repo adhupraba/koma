@@ -191,7 +191,7 @@ Names may change while building; a change is made here first, because other lane
 | 7-4a `feat/ui-state` | 11, `shell.rs` of 12 | strings, shell state; still no generated code | 123 |
 | 7-4b `feat/ui-components` | 12, 13, 14 | bridge, components, overlays in Slint | 32 |
 | 7-5a `feat/ui-shell-a` | `focus.rs`, `focus/list.rs` and `pages.rs` of 15 | lists in the focus engine, pages over time | 141 |
-| 7-5b `feat/ui-shell` | rest of 15 | shell, gallery | 65 |
+| 7-5b `feat/ui-shell` | rest of 15 | shell, gallery | 100 after its review; over the 85, see above |
 | 7-6 `feat/ui-chrome` | 16, 17 | `koma-platform` on Linux, window buttons | about 35 |
 | 7-7 to 7-9 | 18, 19, 20 | Windows, macOS, gamepad | set when unblocked |
 
@@ -305,11 +305,11 @@ Names may change while building; a change is made here first, because other lane
 
 ### Task 15: Shell and gallery
 
-- [ ] Write failing tests: push and pop geometry over time; the tab dot shows only on a tab's first page; the bar turns to glass after 24 px of scrolling; `focus_survives_scrolling_its_item_away`; `a_focused_node_scrolls_into_view` (by arrow and by Tab, down the page and sideways in a row, never under the top bar); a pushed page focuses its first node; a grid of 10,000 items creates only visible rows plus overscan; a shelf does the same sideways; the splash lights ten bulbs and leaves.
-- [ ] Implement the top bar, page host with a thin scroll bar (Slint draws none, [mapping](../../design/slint-mapping.md)), shelf, grid and splash.
-- [ ] Write `examples/gallery.rs`: synthetic pages with every component and overlay, the pseudo-locale and a reduced-motion switch. No personal data and no artwork files.
+- [x] Write failing tests: push and pop geometry over time; the tab dot shows only on a tab's first page; the bar turns to glass after 24 px of scrolling; `focus_survives_scrolling_its_item_away`; `a_focused_node_scrolls_into_view` (by arrow and by Tab, down the page and sideways in a row, never under the top bar); a pushed page focuses its first node; a grid of 10,000 items creates only visible rows plus overscan; a shelf does the same sideways; the splash lights ten bulbs and leaves.
+- [x] Implement the top bar, page host with a thin scroll bar (Slint draws none, [mapping](../../design/slint-mapping.md)), shelf, grid and splash.
+- [x] Write `examples/gallery.rs`: synthetic pages with every component and overlay, the pseudo-locale and a reduced-motion switch. No personal data and no artwork files.
 - [ ] Compare the gallery with the mock-up in a normal window on Linux: V-16, V-18, V-19, V-20 (Linux) and V-73. Record the results in the register.
-- [ ] Commit: `feat(ui): add the shell and a gallery`
+- [x] Commit: `feat(ui): add the shell and a gallery`
 
 ## PR 7-6 (after answer 1)
 

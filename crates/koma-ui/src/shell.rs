@@ -4,10 +4,16 @@
 //! since any fixed moment.
 #![forbid(unsafe_code)]
 
-use crate::focus::{Direction, FocusEngine, Node, Rect, Scope, Target};
+use crate::focus::{Direction, FocusEngine, List, Node, Rect, Scope, Target, list};
 use crate::input::{self, Command, Key, Modifiers};
+use crate::nav::{Route, Tab};
 use crate::overlay::{Item, Menu, Overlays, Phase, Row, Timings};
+use crate::pages::{self, Pages};
+use std::ops::Range;
 use std::time::Duration;
+
+/// The focus scope of the top bar.
+pub const BAR: Scope = Scope(1);
 
 /// The keys that the focused element keeps for itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,12 +30,22 @@ pub enum KeyUse {
 /// What the shell leaves to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// Go back a page: no layer was open.
+    /// Back, with no layer open and no page to close.
     Back,
     /// Open Search.
     Search,
     /// Open Settings.
     Settings,
+    /// Open Manage library.
+    Library,
+    /// Edit the rows of Home.
+    EditHome,
+    /// Add files to the library.
+    AddFiles,
+    /// Show the keyboard shortcuts.
+    Shortcuts,
+    /// Show what Koma is.
+    About,
     /// Open the menu of this element.
     ItemMenu(Target),
     /// An item of a menu was chosen. The menu may still be open, for [`Shell::refresh_menu`] to show what changed: see
@@ -55,6 +71,8 @@ pub struct FocusState {
     pub park: i32,
     /// The target takes the focus.
     pub serial: i32,
+    /// Another number than before when the target is to scroll into view; 0 when it stays where it is.
+    pub show: i32,
     /// The element that has the focus or is to take it.
     pub target: Option<Target>,
     /// Whether the focused element shows its ring.
@@ -92,6 +110,36 @@ pub struct Choice {
     pub serial: i32,
 }
 
+/// The texts of the top bar's menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MainMenu {
+    /// Settings.
+    pub settings: String,
+    /// The key that opens Settings.
+    pub settings_hint: String,
+    /// Manage library.
+    pub library: String,
+    /// Edit Home.
+    pub edit_home: String,
+    /// Add files.
+    pub add_files: String,
+    /// Keyboard shortcuts.
+    pub shortcuts: String,
+    /// About Koma.
+    pub about: String,
+}
+
+/// What a shelf or grid said last.
+#[derive(Debug)]
+struct ShownList {
+    scope: Scope,
+    id: String,
+    /// The items that have an element.
+    shown: Range<usize>,
+    /// The number of all items.
+    count: usize,
+}
+
 /// A select whose menu is open.
 #[derive(Debug)]
 struct OpenSelect {
@@ -110,48 +158,66 @@ pub fn reduced(setting: bool, system: bool) -> bool {
 pub struct Shell {
     focus: FocusEngine,
     overlays: Overlays,
+    page_timings: pages::Timings,
+    /// `None` until the first tab opens.
+    pages: Option<Pages>,
     /// The scopes below all overlays, the main one last.
     base: Vec<Scope>,
     scopes: Vec<Scope>,
     state: FocusState,
     keys: KeyUse,
+    /// How often a target was to scroll into view.
+    shown: i32,
     /// How many layers were opened.
     layers: i32,
+    /// The shelves and grids of the pages.
+    lists: Vec<ShownList>,
     sheets: Vec<(Scope, String)>,
     anchors: Vec<(Scope, Anchor)>,
     /// The element with the tooltip.
     hovered: Option<Target>,
     select: Option<OpenSelect>,
+    /// The menu of the top bar, the last time it was opened.
+    main_menu: Option<Scope>,
     choice: Option<Choice>,
 }
 
 impl Shell {
     /// A window without pages or overlays.
     #[must_use]
-    pub fn new(timings: Timings) -> Self {
+    pub fn new(timings: Timings, page_timings: pages::Timings) -> Self {
         Self {
             focus: FocusEngine::new(),
             overlays: Overlays::new(timings),
+            page_timings,
+            pages: None,
             base: Vec::new(),
             scopes: Vec::new(),
             state: FocusState::default(),
             keys: KeyUse::Plain,
+            shown: 0,
             layers: 0,
+            lists: Vec::new(),
             sheets: Vec::new(),
             anchors: Vec::new(),
             hovered: None,
             select: None,
+            main_menu: None,
             choice: None,
         }
     }
 
-    /// Changes how long overlays take, as when motion is reduced.
-    pub fn set_timings(&mut self, timings: Timings) {
+    /// Changes how long overlays and pages take, as when motion is reduced.
+    pub fn set_timings(&mut self, timings: Timings, page_timings: pages::Timings) {
         self.overlays.set_timings(timings);
+        self.page_timings = page_timings;
+        if let Some(pages) = &mut self.pages {
+            pages.set_timings(page_timings);
+        }
     }
 
-    /// Sets the scopes below all overlays, such as the top bar and the page, the main one last. Layers have scopes
-    /// below zero; these must not.
+    /// Sets the scopes below all overlays, the main one last, in a window without pages; with pages the shell does it.
+    /// Layers have scopes below zero; these must not.
     pub fn set_base(&mut self, scopes: &[Scope]) {
         self.base = scopes.to_vec();
         self.update_scopes();
@@ -160,11 +226,19 @@ impl Shell {
     // ----- Keys and commands
 
     /// A key was pressed. Says whether it is used up; if not, it is for the focused element. The event is for the owner.
+    /// Tab is used up only inside a shelf or grid, where it goes to the next item by number.
     pub fn key(&mut self, key: Key, modifiers: Modifiers, now: Duration) -> (bool, Option<Event>) {
         self.focus.key_pressed();
         let sideways = matches!(key, Key::Arrow(Direction::Left | Direction::Right));
         if sideways && self.keys == KeyUse::Sideways {
             return (false, None);
+        }
+        if !modifiers.control && !modifiers.other {
+            match key {
+                Key::Tab => return (self.tab(modifiers.shift), None),
+                Key::Backtab => return (self.tab(true), None),
+                _ => {}
+            }
         }
         let command = input::command(key, modifiers, self.keys == KeyUse::Text);
         command.map_or((false, None), |command| self.command(command, now))
@@ -184,6 +258,9 @@ impl Shell {
                     self.update_scopes();
                     self.follow_menu();
                     None
+                } else if self.pages.as_mut().is_some_and(|pages| pages.pop(now)) {
+                    self.follow_pages();
+                    None
                 } else {
                     Some(Event::Back)
                 }
@@ -195,6 +272,43 @@ impl Shell {
             Command::ItemMenu => self.focus.focus().cloned().map(Event::ItemMenu),
         };
         (true, event)
+    }
+
+    /// Tab, or with Shift `back`, in a shelf or grid. Slint knows only the items that have an element, so while a held key
+    /// is faster than the scrolling it would leave the list in the middle. False leaves the key to Slint.
+    fn tab(&mut self, back: bool) -> bool {
+        let focus = self.focus.focus();
+        let cell = focus.and_then(|focus| Some((focus.scope, list::cell_of(&focus.id)?)));
+        let Some((scope, (id, index))) = cell else {
+            return false;
+        };
+        let mut lists = self.lists.iter();
+        let Some(list) = lists.find(|list| list.scope == scope && list.id == id) else {
+            return false;
+        };
+        let next = if back {
+            index.min(list.count).checked_sub(1)
+        } else {
+            Some(index + 1).filter(|next| *next < list.count)
+        };
+        if let Some(next) = next {
+            let missing = !list.shown.contains(&next);
+            let id = list::cell_id(id, next);
+            self.focus.gained(scope, &id);
+            self.keys = KeyUse::Plain;
+            self.aim();
+            self.show_target();
+            if missing {
+                self.state.park += 1;
+            }
+            return true;
+        }
+        // The first or last item. Slint goes on from its element, which is there after the scrolling.
+        let waits = index < list.count && !list.shown.contains(&index);
+        if waits {
+            self.show_target();
+        }
+        waits
     }
 
     fn move_focus(&mut self, direction: Direction) {
@@ -227,11 +341,23 @@ impl Shell {
         self.focus.report(node);
     }
 
+    /// A shelf or grid reports itself in a census.
+    pub fn report_list(&mut self, list: List) {
+        self.focus.report_list(list);
+    }
+
     /// All elements have reported.
     pub fn resolve(&mut self) {
         let resolution = self.focus.resolve();
         if resolution.target.is_some() {
             self.aim();
+        }
+        if resolution.moved {
+            self.show_target();
+        }
+        if resolution.missing {
+            // Until the item is there, Enter must not reach the element before.
+            self.state.park += 1;
         }
         if resolution.again {
             self.state.census += 1;
@@ -245,7 +371,16 @@ impl Shell {
         }
         self.focus.gained(scope, id);
         self.keys = keys;
-        self.state.target = self.focus.focus().cloned();
+        let target = self.focus.focus().cloned();
+        // An item that comes back into view while its list is scrolled has the focus already: it must not scroll back.
+        if target != self.state.target {
+            self.state.target = target;
+            if self.focus.ring() {
+                self.show_target();
+            } else {
+                self.state.show = 0;
+            }
+        }
         let menu = self.overlays.current_menu();
         let menu = menu.filter(|menu| menu.layer.scope == scope);
         if let Some(row) = menu.and_then(|menu| row_of(menu, id)) {
@@ -259,12 +394,76 @@ impl Shell {
         self.overlays.hide_tooltip();
     }
 
+    /// A list of `count` items has elements for these only. If the focus was on another one, the window takes the keys
+    /// until that item is back.
+    pub fn list_shows(&mut self, scope: Scope, id: &str, shown: Range<usize>, count: usize) {
+        let focus = self.focus.focus().filter(|focus| focus.scope == scope);
+        let cell = focus.and_then(|focus| list::cell_of(&focus.id));
+        if cell.is_some_and(|(list, index)| list == id && !shown.contains(&index)) {
+            self.state.park += 1;
+        }
+        self.lists
+            .retain(|list| list.scope != scope || list.id != id);
+        self.lists.push(ShownList {
+            scope,
+            id: id.to_owned(),
+            shown,
+            count,
+        });
+    }
+
     /// A page or an overlay exists since the last turn, in its closed form: it opens, and its elements can take the
     /// focus.
-    pub fn inserted(&mut self, scope: Scope) {
+    pub fn inserted(&mut self, scope: Scope, now: Duration) {
         self.overlays.opened(scope);
+        if let Some(pages) = &mut self.pages {
+            pages.inserted(scope, now);
+        }
         if self.focus.created(scope) {
             self.state.census += 1;
+        }
+    }
+
+    // ----- Pages
+
+    /// Opens a tab at its first page: the first one at once, later ones over the pages before.
+    pub fn open_tab(&mut self, tab: Tab, now: Duration) {
+        if let Some(pages) = &mut self.pages {
+            for gone in pages.switch_tab(tab, now) {
+                self.focus.forget(gone);
+                self.lists.retain(|list| list.scope != gone);
+            }
+        } else {
+            self.pages = Some(Pages::new(tab, self.page_timings));
+        }
+        self.follow_pages();
+    }
+
+    /// Opens a page above the current one.
+    pub fn open_page(&mut self, route: Route, now: Duration) {
+        if let Some(pages) = &mut self.pages {
+            pages.push(route, now);
+        }
+        self.follow_pages();
+    }
+
+    /// Whether a page is scrolled so far that it lies under the top bar.
+    pub fn page_scrolled(&mut self, scope: Scope, scrolled: bool) {
+        if let Some(pages) = &mut self.pages {
+            pages.set_scrolled(scope, scrolled);
+        }
+    }
+
+    /// The pages, to draw them; `None` until the first tab opens.
+    #[must_use]
+    pub fn pages(&self) -> Option<&Pages> {
+        self.pages.as_ref()
+    }
+
+    /// The bar and the current page take the keys.
+    fn follow_pages(&mut self) {
+        if let Some(pages) = &self.pages {
+            self.set_base(&[BAR, pages.current()]);
         }
     }
 
@@ -317,6 +516,27 @@ impl Shell {
         }
     }
 
+    /// Opens the menu of the top bar. A choice in it is an event of its own.
+    pub fn open_main_menu(&mut self, texts: &MainMenu, anchor: Anchor, now: Duration) {
+        let item = |label: &str, icon: &str, token| Item {
+            icon: icon.to_owned(),
+            ..Item::action(label, token)
+        };
+        let items = vec![
+            Item {
+                hint: texts.settings_hint.clone(),
+                ..item(&texts.settings, "gear-six", 0)
+            },
+            item(&texts.library, "books", 1),
+            item(&texts.edit_home, "sliders-horizontal", 2),
+            item(&texts.add_files, "plus", 3),
+            Item::separator(),
+            item(&texts.shortcuts, "keyboard", 4),
+            item(&texts.about, "info", 5),
+        ];
+        self.main_menu = Some(self.open_menu(items, anchor, now));
+    }
+
     /// Opens the menu of a select. The choice comes back in [`choice`](Self::choice).
     pub fn open_select(
         &mut self,
@@ -358,6 +578,9 @@ impl Shell {
         self.update_scopes();
         self.follow_menu();
         let token = token?;
+        if self.main_menu == Some(menu) {
+            return main_event(token);
+        }
         let Some(select) = self.select.take_if(|select| select.menu == menu) else {
             return Some(Event::Chosen { menu, token });
         };
@@ -416,13 +639,20 @@ impl Shell {
             self.sheets.retain(|(scope, _)| *scope != gone);
             self.anchors.retain(|(scope, _)| *scope != gone);
         }
+        if let Some(pages) = &mut self.pages {
+            for gone in pages.advance(now) {
+                self.focus.forget(gone);
+                self.lists.retain(|list| list.scope != gone);
+            }
+        }
         self.update_scopes();
     }
 
     /// When [`advance`](Self::advance) has something to do next.
     #[must_use]
     pub fn next_wake(&self) -> Option<Duration> {
-        self.overlays.next_wake()
+        let pages = self.pages.as_ref().and_then(Pages::next_wake);
+        self.overlays.next_wake().into_iter().chain(pages).min()
     }
 
     /// The overlays, to draw them.
@@ -458,6 +688,13 @@ impl Shell {
     fn aim(&mut self) {
         self.state.target = self.focus.focus().cloned();
         self.state.serial += 1;
+        self.state.show = 0;
+    }
+
+    /// The target scrolls into view.
+    fn show_target(&mut self) {
+        self.shown += 1;
+        self.state.show = self.shown;
     }
 
     /// The selected line of the open menu takes the focus, if there is one.
@@ -499,6 +736,19 @@ impl Shell {
     }
 }
 
+/// What an item of the top bar's menu asks for.
+fn main_event(token: i32) -> Option<Event> {
+    let events = [
+        Event::Settings,
+        Event::Library,
+        Event::EditHome,
+        Event::AddFiles,
+        Event::Shortcuts,
+        Event::About,
+    ];
+    events.into_iter().nth(usize::try_from(token).ok()?)
+}
+
 /// The id of a line in the menu's focus scope. The level is part of it: the elements of the level before live a moment
 /// longer and must not take the focus.
 #[must_use]
@@ -519,7 +769,6 @@ fn row_of(menu: &Menu, id: &str) -> Option<Row> {
 mod tests {
     use super::*;
 
-    const BAR: Scope = Scope(1);
     const PAGE: Scope = Scope(2);
     const PLAIN: Modifiers = Modifiers {
         control: false,
@@ -533,6 +782,11 @@ mod tests {
         toast: ms(200),
         toast_stay: ms(4000),
         tooltip_delay: ms(600),
+    };
+
+    const PAGE_TIMINGS: pages::Timings = pages::Timings {
+        nav: ms(240),
+        tab: ms(300),
     };
 
     const fn ms(time: u64) -> Duration {
@@ -582,10 +836,10 @@ mod tests {
 
     /// A window with a bar and a page whose first element has the focus.
     fn shell() -> Shell {
-        let mut shell = Shell::new(TIMINGS);
+        let mut shell = Shell::new(TIMINGS, PAGE_TIMINGS);
         shell.set_base(&[BAR, PAGE]);
-        shell.inserted(BAR);
-        shell.inserted(PAGE);
+        shell.inserted(BAR, ms(0));
+        shell.inserted(PAGE, ms(0));
         census(&mut shell, &WINDOW);
         shell.gained(PAGE, "a", KeyUse::Plain);
         shell
@@ -616,7 +870,7 @@ mod tests {
 
     #[test]
     fn the_first_census_gives_the_page_the_focus() {
-        let mut shell = Shell::new(TIMINGS);
+        let mut shell = Shell::new(TIMINGS, PAGE_TIMINGS);
         assert_eq!(shell.focus_state(), FocusState::default());
         shell.set_base(&[BAR, PAGE]);
         let state = shell.focus_state();
@@ -680,7 +934,7 @@ mod tests {
         census(&mut shell, &[(BAR, "menu", 0.0, 0.0)]);
         let before = shell.focus_state();
         assert_eq!(before.target, None);
-        shell.inserted(Scope(3));
+        shell.inserted(Scope(3), ms(0));
         assert_eq!(shell.focus_state().census, before.census + 1);
         let page = [(Scope(3), "x", 0.0, 50.0), (Scope(3), "y", 0.0, 100.0)];
         census(&mut shell, &page);
@@ -764,7 +1018,7 @@ mod tests {
         let first = shell.open_sheet("first", ms(0));
         let second = shell.open_sheet("second", ms(0));
         assert_ne!(first, second);
-        shell.inserted(first);
+        shell.inserted(first, ms(0));
         let view = |scope, name: &str, phase| SheetView {
             scope,
             name: name.to_owned(),
@@ -1055,7 +1309,7 @@ mod tests {
         let mut shell = shell();
         shell.show_toast("Removed", Some(7), ms(0));
         let first = shell.overlays().toast().unwrap().layer.scope;
-        shell.inserted(first);
+        shell.inserted(first, ms(0));
         shell.gained(first, "undo", KeyUse::Plain);
         let before = shell.focus_state();
         shell.show_toast("Marked as watched", Some(8), ms(10));
@@ -1158,10 +1412,275 @@ mod tests {
         let mut shell = shell();
         let sheet = shell.open_sheet("s", ms(0));
         shell.close_sheet(sheet, ms(100));
-        shell.set_timings(Timings {
+        let timings = Timings {
             sheet: ms(0),
             ..TIMINGS
-        });
+        };
+        shell.set_timings(timings, PAGE_TIMINGS);
         assert_eq!(shell.next_wake(), Some(ms(100)));
+    }
+
+    fn film(key: &str) -> Route {
+        Route::Film(key.to_owned())
+    }
+
+    /// Home with its first element focused, after the bar has reported too.
+    fn home() -> Shell {
+        let mut shell = Shell::new(TIMINGS, PAGE_TIMINGS);
+        assert!(shell.pages().is_none());
+        shell.open_page(film("early"), ms(0));
+        shell.page_scrolled(Scope(10), true);
+        assert!(shell.pages().is_none(), "no tab is open");
+        shell.open_tab(Tab::Home, ms(0));
+        shell.inserted(Scope(10), ms(0));
+        census(&mut shell, &[(Scope(10), "a", 0.0, 50.0)]);
+        shell
+    }
+
+    #[test]
+    fn back_closes_a_page_when_no_layer_is_open() {
+        let mut shell = home();
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        assert!(shell.is_active(BAR) && shell.is_active(Scope(11)));
+        assert!(!shell.is_active(Scope(10)));
+        shell.open_sheet("s", ms(0));
+        assert_eq!(press(&mut shell, Key::Escape), (true, None));
+        assert!(shell.is_active(Scope(11)), "it closed the sheet");
+        assert_eq!(press(&mut shell, Key::Escape), (true, None));
+        assert!(shell.is_active(Scope(10)));
+        assert_eq!(press(&mut shell, Key::Escape), (true, Some(Event::Back)));
+        assert_eq!(shell.next_wake(), Some(ms(240)), "before the sheet's end");
+        shell.advance(ms(240));
+        assert_eq!(shell.pages().unwrap().views().len(), 1);
+        assert_eq!(shell.next_wake(), Some(ms(260)));
+    }
+
+    #[test]
+    fn a_tab_replaces_the_pages() {
+        let mut shell = home();
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        shell.command(Command::Back, ms(0));
+        shell.advance(ms(240));
+        shell.open_page(film("b"), ms(300));
+        shell.inserted(Scope(12), ms(300));
+        shell.advance(ms(540));
+        shell.open_tab(Tab::Films, ms(600));
+        assert_eq!(shell.pages().unwrap().tab(), Tab::Films);
+        shell.page_scrolled(shell.pages().unwrap().current(), true);
+        assert!(shell.pages().unwrap().is_scrolled());
+    }
+
+    #[test]
+    fn new_timings_hold_for_the_pages_too() {
+        let now = pages::Timings {
+            nav: ms(0),
+            tab: ms(0),
+        };
+        let mut shell = Shell::new(TIMINGS, PAGE_TIMINGS);
+        shell.set_timings(TIMINGS, now);
+        shell.open_tab(Tab::Home, ms(0));
+        shell.open_page(film("a"), ms(5));
+        assert_eq!(shell.next_wake(), Some(ms(5)));
+        shell.set_timings(TIMINGS, PAGE_TIMINGS);
+        assert_eq!(shell.next_wake(), Some(ms(245)));
+    }
+
+    #[test]
+    fn the_target_scrolls_into_view_when_a_key_moved_the_focus() {
+        let mut shell = home();
+        assert_eq!(shell.focus_state().show, 0, "a new page stays as it is");
+        shell.gained(Scope(10), "a", KeyUse::Plain);
+        // Tab.
+        press(&mut shell, Key::Tab);
+        shell.gained(Scope(10), "b", KeyUse::Plain);
+        let tab = shell.focus_state().show;
+        assert_eq!(tab, 1);
+        shell.gained(Scope(10), "b", KeyUse::Plain);
+        assert_eq!(shell.focus_state().show, tab, "it had the focus");
+        // An arrow key.
+        press(&mut shell, Key::Arrow(Direction::Down));
+        let nodes = [(Scope(10), "b", 0.0, 50.0), (Scope(10), "c", 0.0, 100.0)];
+        census(&mut shell, &nodes);
+        let arrow = shell.focus_state().show;
+        assert_eq!(arrow, 2);
+        // A click.
+        shell.pointer_pressed();
+        shell.gained(Scope(10), "b", KeyUse::Plain);
+        assert_eq!(shell.focus_state().show, 0);
+    }
+
+    #[test]
+    fn the_window_takes_the_keys_while_an_item_has_no_element() {
+        let mut shell = home();
+        let list = || List {
+            scope: Scope(10),
+            id: "films".to_owned(),
+            rect: rect(0.0, 0.0),
+            columns: 9,
+            count: 9,
+        };
+        shell.gained(Scope(10), "films/2", KeyUse::Plain);
+        let parks = |shell: &Shell| shell.focus_state().park;
+        let before = parks(&shell);
+        press(&mut shell, Key::Arrow(Direction::Right));
+        shell.report_list(list());
+        census(&mut shell, &[(Scope(10), "films/3", 0.0, 0.0)]);
+        assert_eq!(parks(&shell), before);
+        press(&mut shell, Key::Arrow(Direction::Right));
+        shell.report_list(list());
+        census(&mut shell, &[]);
+        assert_eq!(
+            shell.focus_state().target,
+            Some(target(Scope(10), "films/4"))
+        );
+        assert_eq!(parks(&shell), before + 1);
+        // The list scrolls: only the one with the focus matters.
+        shell.list_shows(Scope(10), "films", 2..5, 9);
+        shell.list_shows(Scope(10), "shows", 5..9, 9);
+        shell.list_shows(Scope(11), "films", 5..9, 9);
+        assert_eq!(parks(&shell), before + 1);
+        shell.list_shows(Scope(10), "films", 5..9, 9);
+        assert_eq!(parks(&shell), before + 2);
+    }
+
+    #[test]
+    fn tab_moves_inside_a_list_by_number() {
+        let mut shell = home();
+        let page = Scope(10);
+        shell.list_shows(page, "shows", 0..4, 4);
+        shell.list_shows(Scope(11), "films", 0..4, 4);
+        shell.list_shows(page, "films", 0..5, 9);
+        shell.list_shows(page, "films", 0..4, 6);
+        // What is no item is left to Slint.
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+        shell.gained(page, "others/1", KeyUse::Plain);
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+
+        // Each list of the page counts for itself.
+        shell.gained(page, "shows/0", KeyUse::Plain);
+        assert_eq!(press(&mut shell, Key::Tab), (true, None));
+
+        shell.gained(page, "films/2", KeyUse::Sideways);
+        let before = shell.focus_state();
+        assert_eq!(press(&mut shell, Key::Tab), (true, None));
+        let there = shell.focus_state();
+        assert_eq!(there.target, Some(target(page, "films/3")));
+        assert_eq!((there.serial, there.park), (before.serial + 1, before.park));
+        assert_eq!(there.show, before.show + 1);
+        // Not Sideways any more.
+        let sideways = Key::Arrow(Direction::Right);
+        assert_eq!(press(&mut shell, sideways), (true, None));
+        // The next one has no element yet.
+        assert_eq!(press(&mut shell, Key::Tab), (true, None));
+        let there = shell.focus_state();
+        assert_eq!(there.target, Some(target(page, "films/4")));
+        assert_eq!(there.park, before.park + 1);
+        assert_eq!(press(&mut shell, Key::Backtab), (true, None));
+        let there = shell.focus_state();
+        assert_eq!(there.target, Some(target(page, "films/3")));
+        assert_eq!(there.park, before.park + 1);
+        // The winit backend sends Tab with Shift, not Backtab.
+        let shift = Modifiers {
+            control: false,
+            shift: true,
+            other: false,
+        };
+        assert_eq!(shell.key(Key::Tab, shift, ms(0)), (true, None));
+        assert_eq!(shell.focus_state().target, Some(target(page, "films/2")));
+        // Other shortcuts are not for the list.
+        for (control, other) in [(true, false), (false, true)] {
+            let modifiers = Modifiers {
+                control,
+                shift: false,
+                other,
+            };
+            assert_eq!(shell.key(Key::Tab, modifiers, ms(0)), (false, None));
+        }
+    }
+
+    #[test]
+    fn tab_leaves_a_list_from_an_end_that_is_there() {
+        let mut shell = home();
+        let page = Scope(10);
+        for (key, end, there, away) in [
+            (Key::Tab, "films/8", 5..9, 0..4),
+            (Key::Backtab, "films/0", 0..4, 5..9),
+        ] {
+            shell.list_shows(page, "films", there, 9);
+            shell.gained(page, end, KeyUse::Plain);
+            assert_eq!(press(&mut shell, key), (false, None));
+            // Scrolled away, it comes back first.
+            shell.list_shows(page, "films", away, 9);
+            let before = shell.focus_state();
+            assert_eq!(press(&mut shell, key), (true, None));
+            let after = shell.focus_state();
+            assert_eq!(after.target, before.target);
+            assert_ne!(after.show, before.show);
+        }
+        // Items were removed since: 5 is the last one now, and 8 will not come back.
+        shell.list_shows(page, "films", 0..4, 6);
+        shell.gained(page, "films/8", KeyUse::Plain);
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+        assert_eq!(press(&mut shell, Key::Backtab), (true, None));
+        let target_now = shell.focus_state().target;
+        assert_eq!(target_now, Some(target(page, "films/5")));
+        // As many as the number of the item.
+        shell.list_shows(page, "films", 0..4, 5);
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+    }
+
+    #[test]
+    fn the_lists_of_a_page_go_with_it() {
+        let mut shell = home();
+        shell.list_shows(Scope(10), "films", 0..4, 9);
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        shell.list_shows(Scope(11), "cast", 0..4, 9);
+        shell.command(Command::Back, ms(0));
+        shell.advance(ms(240));
+        let scopes =
+            |shell: &Shell| -> Vec<Scope> { shell.lists.iter().map(|list| list.scope).collect() };
+        assert_eq!(scopes(&shell), [Scope(10)]);
+        // A page that a tab removes at once, before it was inserted, and one that fades out.
+        shell.open_page(film("b"), ms(300));
+        shell.inserted(Scope(12), ms(300));
+        shell.advance(ms(600));
+        shell.list_shows(Scope(12), "cast", 0..4, 9);
+        shell.open_tab(Tab::Films, ms(600));
+        assert_eq!(scopes(&shell), [Scope(12)]);
+    }
+
+    #[test]
+    fn the_main_menu_gives_the_event_of_each_item() {
+        let texts = MainMenu {
+            settings: "Settings".to_owned(),
+            settings_hint: "Ctrl+,".to_owned(),
+            about: "About".to_owned(),
+            ..MainMenu::default()
+        };
+        let mut shell = home();
+        let events = [
+            ("0/0", Event::Settings),
+            ("0/1", Event::Library),
+            ("0/2", Event::EditHome),
+            ("0/3", Event::AddFiles),
+            ("0/5", Event::Shortcuts),
+            ("0/6", Event::About),
+        ];
+        for (line, event) in events {
+            shell.open_main_menu(&texts, anchor(), ms(0));
+            assert_eq!(shell.choose_in_menu(line, ms(0)), Some(event));
+        }
+        assert_eq!((main_event(6), main_event(-1)), (None, None));
+        shell.open_main_menu(&texts, anchor(), ms(0));
+        let lines = shell.overlays().current_menu().unwrap().items();
+        assert_eq!((&*lines[0].label, &*lines[0].hint), ("Settings", "Ctrl+,"));
+        assert_eq!((&*lines[6].label, &*lines[6].icon), ("About", "info"));
+        // Another menu gives its own event.
+        let menu = shell.open_menu(items(), anchor(), ms(0));
+        let chosen = Event::Chosen { menu, token: 10 };
+        assert_eq!(shell.choose_in_menu("0/0", ms(0)), Some(chosen));
     }
 }

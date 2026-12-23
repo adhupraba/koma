@@ -14,6 +14,11 @@ export global FocusBridge {
     in property <int> target-scope;
     in property <string> target-id;
     in property <int> target-serial;
+    // For an item of a shelf or grid: the list and the item's number.
+    in property <string> target-list;
+    in property <int> target-index;
+    // A new number when the target is to scroll into view, 0 when it stays where it is.
+    in property <int> show;
     // Counts up when the window itself is to take the focus: without a focused element, no key arrives.
     in property <int> park;
     // Whether the focused element shows its ring.
@@ -30,6 +35,18 @@ export global FocusBridge {
     callback pressed();
     // A page or overlay was created.
     callback inserted(scope: int);
+    // What a page is to show, in the window's coordinates, and a number that counts up with each request.
+    out property <int> reveal-scope;
+    out property <int> reveal-serial;
+    out property <length> reveal-top;
+    out property <length> reveal-height;
+    public function reveal(scope: int, top: length, height: length) {
+        root.reveal-top = top;
+        root.reveal-height = height;
+        root.reveal-scope = scope;
+        root.reveal-serial += 1;
+    }
+
     // Returns whether the key is used up.
     callback key(text: string, control: bool, shift: bool, other: bool) -> bool;
 }
@@ -52,10 +69,13 @@ export component FocusLink {
     property <int> census: FocusBridge.census;
     property <int> call: FocusBridge.target-scope == root.scope && FocusBridge.target-id == root.node ? FocusBridge.target-serial : 0;
 
+    // A page scrolls for its elements; a list does it for its items, which may not exist yet.
+    property <int> shown: root.scope >= 0 && FocusBridge.target-scope == root.scope && FocusBridge.target-list == "" && FocusBridge.target-id == root.node ? FocusBridge.show : 0;
+
     property <bool> created;
 
-    // A layer scrolls by the least distance that shows the element with its ring. Pages do it in Rust, because they
-    // keep clear of the top bar too.
+    // A layer scrolls by the least distance that shows the element with its ring. A page does it itself, because it
+    // keeps clear of the top bar too.
     function show() {
         if (root.scope < 0) {
             outline.ensure-visible(ScrollBehavior.instant);
@@ -75,6 +95,11 @@ export component FocusLink {
         if (root.call != 0 && root.active) {
             root.take();
             root.show();
+        }
+    }
+    changed shown => {
+        if (root.shown != 0) {
+            FocusBridge.reveal(root.scope, root.absolute-position.y - root.reach, root.height + 2 * root.reach);
         }
     }
     // An element that is created as the target. It has its place in the next turn.
@@ -103,6 +128,8 @@ export component FocusLink {
 
 // The bottom of a window: takes every key first, and the focus while no element has it.
 export component KeyRoot inherits FocusScope {
+    // Something covers the window that takes no keys: they do nothing.
+    in property <bool> covered;
     property <int> park: FocusBridge.park;
     property <int> census: FocusBridge.census;
     // Follows `census` one round later, when every element has reported.
@@ -111,7 +138,7 @@ export component KeyRoot inherits FocusScope {
     focus-on-click: false;
     focus-on-tab-navigation: false;
     capture-key-pressed(event) => {
-        FocusBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt || event.modifiers.meta) ? accept : reject
+        root.covered || FocusBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt || event.modifiers.meta) ? accept : reject
     }
     changed park => {
         self.focus();

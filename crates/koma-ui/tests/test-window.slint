@@ -13,10 +13,16 @@ import { Select } from "../ui/components/select.slint";
 import { Glass } from "../ui/components/glass.slint";
 import { Sheet } from "../ui/overlays/sheet.slint";
 import { OverlayBridge } from "../ui/overlays/bridge.slint";
+import { Control } from "../ui/components/control.slint";
+import { PageBridge, PageKind, PageState } from "../ui/shell/bridge.slint";
+import { Grid, Shelf } from "../ui/shell/list.slint";
+import { Page } from "../ui/shell/page.slint";
+import { TopBar } from "../ui/shell/top-bar.slint";
 import { Icons, Palette, Size, Space } from "../ui/theme/theme.slint";
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
 export { Motion, Palette, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
+export { ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName } from "../ui/shell/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
 
 component FocusPage inherits Rectangle {
@@ -171,7 +177,134 @@ component ControlPage inherits Rectangle {
     }
 }
 
+// The ids of the items in the order they were created: the tests do not find those that are clipped away.
+export global Created {
+    in-out property <string> ids;
+}
+
+component Item inherits Control {
+    init => { Created.ids += root.node + " "; }
+    accessible-role: button;
+    accessible-label: root.node;
+}
+
+component PlainButton inherits HorizontalLayout {
+    in property <int> scope;
+    in property <string> node;
+    callback clicked();
+    padding-left: Space.page-inset;
+    alignment: start;
+    Button {
+        scope: root.scope;
+        node: root.node;
+        text: root.node;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Home has two shelves between buttons, Films a grid below a button, Shows only a grid; every other page is higher than
+// the window and has two buttons.
+component TestPage inherits Page {
+    in property <int> count;
+    callback used(name: string);
+    property <int> scope: root.page.scope;
+
+    if root.page.kind == PageKind.home: VerticalLayout {
+        padding-top: Size.topbar-height;
+        spacing: Space.row-gap;
+        PlainButton {
+            scope: root.scope;
+            node: "Top";
+            clicked => { root.used("Top"); }
+        }
+        first := Shelf {
+            scope: root.scope;
+            node: "first";
+            count: root.count;
+            cell-width: Size.poster-shelf-width;
+            cell-height: Size.poster-shelf-height;
+            for index in first.cells: Item {
+                x: first.cell-x(index);
+                y: first.cell-y(index);
+                width: Size.poster-shelf-width;
+                height: Size.poster-shelf-height;
+                scope: root.scope;
+                node: first.id(index);
+                clicked => { root.used(self.node); }
+            }
+        }
+        second := Shelf {
+            scope: root.scope;
+            node: "second";
+            count: 3;
+            cell-width: Size.poster-shelf-width;
+            cell-height: Size.poster-shelf-height;
+            for index in second.cells: Item {
+                x: second.cell-x(index);
+                y: second.cell-y(index);
+                width: Size.poster-shelf-width;
+                height: Size.poster-shelf-height;
+                scope: root.scope;
+                node: second.id(index);
+            }
+        }
+        for name in ["Low", "Lower", "Lowest"]: VerticalLayout {
+            padding-top: Size.poster-shelf-height;
+            padding-bottom: Space.page-inset;
+            PlainButton {
+                scope: root.scope;
+                node: name;
+            }
+        }
+    }
+    if root.page.kind == PageKind.films || root.page.kind == PageKind.shows: VerticalLayout {
+        padding-top: Size.topbar-height;
+        spacing: Space.row-gap;
+        if root.page.kind == PageKind.films: PlainButton {
+            scope: root.scope;
+            node: "Sort";
+        }
+        films := Grid {
+            scope: root.scope;
+            node: "films";
+            count: root.count;
+            viewport: root.height;
+            cell-width: Size.poster-grid-width;
+            cell-height: Size.poster-grid-height;
+            for index in films.cells: Item {
+                x: films.cell-x(index);
+                y: films.cell-y(index);
+                width: Size.poster-grid-width;
+                height: Size.poster-grid-height;
+                scope: root.scope;
+                node: films.id(index);
+                clicked => { root.used(self.node); }
+            }
+        }
+        PlainButton {
+            padding-bottom: Space.page-inset;
+            scope: root.scope;
+            node: "End";
+        }
+    }
+    if root.page.kind == PageKind.film: VerticalLayout {
+        padding-top: Size.topbar-height;
+        spacing: root.height;
+        PlainButton {
+            scope: root.scope;
+            node: "Play " + root.page.key;
+            clicked => { root.used("Play"); }
+        }
+        PlainButton {
+            scope: root.scope;
+            node: "More " + root.page.key;
+        }
+    }
+}
+
 export component AppWindow inherits ShellWindow {
+    // The number of items in the first shelf of Home and in the grids.
+    in property <int> count: 10000;
     in property <bool> controls;
     // Disables the slider.
     in property <bool> disabled;
@@ -188,6 +321,9 @@ export component AppWindow inherits ShellWindow {
     width: Size.window-min-width;
     height: Size.window-min-height;
 
+    // Not when the real bar is there.
+    property <int> bar-scope: PageBridge.pages.length == 0 ? 1 : 99;
+
     // The bar has scope 1, the page scope 2 and the page of controls scope 3.
     bar := Button {
         x: Space.page-inset;
@@ -195,7 +331,7 @@ export component AppWindow inherits ShellWindow {
         width: self.preferred-width;
         kind: ButtonKind.ghost;
         small: true;
-        scope: 1;
+        scope: root.bar-scope;
         node: "Bar";
         text: "Bar";
         icon: Icons.plus;
@@ -207,7 +343,7 @@ export component AppWindow inherits ShellWindow {
         x: 6 * Space.page-inset;
         y: 0px;
         kind: RoundKind.bar;
-        scope: 1;
+        scope: root.bar-scope;
         node: "More";
         label: "More";
         icon: Icons.dots-three;
@@ -216,7 +352,7 @@ export component AppWindow inherits ShellWindow {
         x: 8 * Space.page-inset;
         y: 0px;
         kind: RoundKind.detail;
-        scope: 1;
+        scope: root.bar-scope;
         node: "Like";
         label: "Like";
         lit: true;
@@ -231,7 +367,7 @@ export component AppWindow inherits ShellWindow {
         backdrop-width: root.width;
         backdrop-height: root.height;
     }
-    if !root.controls: FocusPage {
+    if !root.controls && PageBridge.pages.length == 0: FocusPage {
         moved: root.moved;
         scrolled: root.scrolled;
         used(name) => { root.used(name); }
@@ -241,6 +377,12 @@ export component AppWindow inherits ShellWindow {
         disabled: root.disabled;
         used(name) => { root.used(name); }
     }
+    for page in PageBridge.pages: TestPage {
+        page: page;
+        count: root.count;
+        used(name) => { root.used(name); }
+    }
+    if PageBridge.pages.length > 0: TopBar { }
     for sheet in OverlayBridge.sheets: Sheet {
         sheet: sheet;
         title: sheet.name;

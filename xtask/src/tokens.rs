@@ -171,12 +171,14 @@ fn value_length(code: &str) -> usize {
 }
 
 /// Whether a file may hold user-visible text (either path separator): the `Strings` global, whose defaults Rust
-/// replaces, the development viewer, which has no translations (ADR-0046), and the `koma-ui` test fixtures.
+/// replaces, the development viewer, which has no translations (ADR-0046), and the test fixtures and the gallery of
+/// `koma-ui`.
 fn may_hold_text(path: &str) -> bool {
     let path = path.replace('\\', "/");
     path == STRINGS_FILE
         || path.starts_with("crates/koma-viewer/")
         || path.starts_with("crates/koma-ui/tests/")
+        || path.starts_with("crates/koma-ui/examples/")
 }
 
 /// Whether a file is a theme file, where literals belong (either path separator).
@@ -519,10 +521,11 @@ mod tests {
     }
 
     #[test]
-    fn strings_viewer_and_test_files_may_hold_text() {
+    fn strings_viewer_test_and_gallery_files_may_hold_text() {
         assert!(may_hold_text("crates/koma-ui/ui/strings.slint"));
         assert!(may_hold_text(r"crates\koma-viewer\ui\viewer.slint"));
         assert!(may_hold_text("crates/koma-ui/tests/probe.slint"));
+        assert!(may_hold_text("crates/koma-ui/examples/gallery.slint"));
         assert!(!may_hold_text("crates/koma-ui/ui/app.slint"));
         assert!(!may_hold_text("crates/koma-ui/ui/strings.slint/x.slint"));
     }

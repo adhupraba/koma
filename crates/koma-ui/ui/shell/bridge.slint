@@ -1,0 +1,80 @@
+// What Rust says about pages and lists, and what they report (step 7 design §5.4 and §6).
+import { Place } from "../overlays/bridge.slint";
+
+export enum TabName {
+    home,
+    films,
+    shows,
+    files,
+}
+
+export enum PageKind {
+    // The first pages of the tabs
+    home,
+    films,
+    shows,
+    files,
+    // Pages above them
+    film,
+    show,
+    folder,
+    library,
+    search,
+    settings,
+}
+
+// Where a page lies; it moves there from where it was.
+export enum PagePlace {
+    // Right of the window.
+    ahead,
+    // In the window, but transparent.
+    clear,
+    here,
+    // Moved aside and dimmed, below another page.
+    behind,
+}
+
+export struct PageState {
+    scope: int,
+    kind: PageKind,
+    // Which film, show or folder.
+    key: string,
+    place: PagePlace,
+    visible: bool,
+}
+
+export global PageBridge {
+    in property <[PageState]> pages;
+    in property <int> bar-scope;
+    in property <TabName> tab;
+    // Whether the current page is the first of its tab.
+    in property <bool> at-first: true;
+    // Whether the current page lies under the top bar.
+    in property <bool> glass;
+    // Shows the splash, which sets it back when it ends. Set it before the window shows.
+    in-out property <bool> splash;
+
+    callback open-tab(tab: TabName);
+    callback back();
+    callback search();
+    callback open-menu(anchor: Place);
+    callback scrolled(scope: int, scrolled: bool);
+}
+
+// The items of a list from `first` up to, but without, `end`.
+export struct Span {
+    first: int,
+    end: int,
+}
+
+export global ListBridge {
+    // An empty model for the items that exist. Each list asks once and passes it to `slide`.
+    pure callback cells() -> [int];
+    // The items to create: of `count` in rows of `columns`, each `item` long with `gap` after it.
+    pure callback span(offset: length, viewport: length, item: length, gap: length, count: int, columns: int) -> Span;
+    // The offset that shows `size` from `start` on, `lead` clear of the start of the viewport.
+    pure callback scrolled(offset: length, viewport: length, start: length, size: length, lead: length) -> length;
+    // Makes `cells` hold the items of `span`, of `count` in the list.
+    callback slide(scope: int, id: string, cells: [int], span: Span, count: int);
+    callback report(scope: int, id: string, place: Place, columns: int, count: int);
+}

@@ -458,8 +458,9 @@ browse-and-play (file-system-like). Phase 2 adds the `koma-servers` crate, its t
   popped page only after its exit animation. Modal sheets, menus, tooltips and toasts are Koma-drawn in-window
   overlays (not Slint `PopupWindow`, `ContextMenuArea` or `Tooltip`, which cannot animate out or look as
   specified; [Slint mapping](../../design/slint-mapping.md)).
-- **Virtualised** shelves and grids (only visible items + overscan instantiated): grids are a `ListView` of rows;
-  long horizontal rows are windowed by hand, because `ListView` virtualises vertical lists only.
+- **Virtualised** shelves and grids (only visible items + overscan instantiated): shelves and
+  grids are windowed by hand, because `ListView` virtualises vertical lists only and scrolls by itself
+  ([ADR-0060](../../adr/0060-grids-create-their-own-cells.md)).
 - `.slint` files hold no decision logic beyond binding view-model properties (it cannot be coverage-measured).
 - Video: drawn by `koma-render` into a texture that Slint shows as an `Image` (§6.2).
 

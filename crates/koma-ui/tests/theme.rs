@@ -1,4 +1,6 @@
 //! The theme tokens hold the values of docs/design/theme-tokens.md and follow reduced motion (ADR-0007, ADR-0016).
+// Only the generated code in `probe` may contain it (ADR-0059).
+#![deny(unsafe_code)]
 // The helpers fail a test like the tests themselves; the token tables are long but hold no logic.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
 
@@ -748,8 +750,9 @@ fn sizes_match_the_design() {
         size.get_bulb_row_grid(),
         size.get_bulb_row_episode(),
         size.get_bulb_countdown(),
+        size.get_bulb_splash(),
     ];
-    assert_eq!(bulbs, [24, 18, 12, 16, 10]);
+    assert_eq!(bulbs, [24, 18, 12, 16, 10, 10]);
 }
 
 #[test]
@@ -865,6 +868,7 @@ fn control_and_overlay_sizes_match_the_design() {
     let probe = probe();
     let (size, space) = (probe.global::<Size>(), probe.global::<Space>());
     let radius = probe.global::<Radius>();
+    let motion = probe.global::<Motion>();
     for (name, actual, expected) in [
         ("close-button", size.get_close_button(), 36.0),
         ("segment-height", size.get_segment_height(), 32.0),
@@ -919,6 +923,19 @@ fn control_and_overlay_sizes_match_the_design() {
         ("toast-drop", space.get_toast_drop(), 12.0),
         ("tooltip-inset-x", space.get_tooltip_inset_x(), 10.0),
         ("tooltip-inset-y", space.get_tooltip_inset_y(), 6.0),
+        ("bar-gap", space.get_bar_gap(), 28.0),
+        ("bar-button-gap", space.get_bar_button_gap(), 10.0),
+        ("bar-back-gap", space.get_bar_back_gap(), 20.0),
+        ("bar-back-slide", space.get_bar_back_slide(), 8.0),
+        ("bar-scroll", space.get_bar_scroll(), 24.0),
+        ("tab-inset", space.get_tab_inset(), 8.0),
+        ("tab-dot", size.get_tab_dot(), 6.0),
+        ("tab-dot-drop", space.get_tab_dot_drop(), 4.0),
+        ("shelf-inset-top", space.get_shelf_inset_top(), 6.0),
+        ("shelf-inset-bottom", space.get_shelf_inset_bottom(), 12.0),
+        ("splash-gap", space.get_splash_gap(), 22.0),
+        ("nav-shift", motion.get_nav_shift(), 0.12),
+        ("tab-dot-scale", motion.get_tab_dot_scale(), 0.4),
         ("radius check-box", radius.get_check_box(), 6.0),
         ("radius menu-row", radius.get_menu_row(), 9.0),
         ("radius tooltip", radius.get_tooltip(), 8.0),
@@ -953,6 +970,7 @@ fn control_colours_match_the_design() {
         ("switch-off", palette.get_switch_off(), ivory, 16.0),
         ("slider-rail", palette.get_slider_rail(), ivory, 20.0),
         ("scroll-bar", palette.get_scroll_bar(), ivory, 18.0),
+        ("nav-dim", palette.get_nav_dim(), 0x1A_0F14, 55.0),
         ("on-negative", palette.get_on_negative(), 0x2A_0D08, 100.0),
     ] {
         assert_eq!(actual, colour(rgb, percent), "{name}");
@@ -960,6 +978,8 @@ fn control_colours_match_the_design() {
     let knob = probe.global::<Elevation>().get_knob();
     assert!(close(knob.offset_y, 1.0) && close(knob.blur, 4.0));
     assert_eq!(knob.color, colour(0, 40.0));
+    let splash = probe.global::<Type>().get_splash();
+    assert_style("splash", &splash, (DISPLAY, 132.0, 900, 1.0, 0.06, false));
     let control = probe.global::<Type>().get_control();
     assert_style("control", &control, (TEXT, 14.0, 500, 1.0, 0.0, false));
 }

@@ -1,4 +1,5 @@
 import { FocusBridge, FocusLink, KeyUse } from "../focus.slint";
+import { Size } from "../theme/theme.slint";
 import { FocusRing } from "focus-ring.slint";
 
 // What every control has: a node of the focus engine, a ring, the pointer and Enter.
@@ -32,6 +33,13 @@ export component Control inherits Rectangle {
     }
 
     focus-scope := FocusScope {
+        // Slint scrolls what takes the focus into view, also after a click and without room for the ring or the top bar,
+        // but not what is larger than the view. In a page, FocusLink and the lists do it instead.
+        property <length> beyond: root.scope < 0 ? 0px : Size.beyond;
+        x: -self.beyond;
+        y: -self.beyond;
+        width: root.width + 2 * self.beyond;
+        height: root.height + 2 * self.beyond;
         enabled: link.active;
         focus-on-click: false;
         focus-gained(reason) => {

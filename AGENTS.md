@@ -108,7 +108,8 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
 - Every interactive element: focusable in the focus engine, visible focus ring, accessible label, reachable
   by keyboard/gamepad ([ADR-0013](docs/adr/0013-input-model-and-focus.md)).
 - Motion uses `Motion` tokens ([ADR-0016](docs/adr/0016-motion-system.md)); reduced motion turns every animation off.
-- Lists/grids are virtualised (grids are a `ListView` of rows); artwork is loaded asynchronously with placeholder
+- Lists/grids are virtualised (`Shelf` and `Grid` create only the items near the visible part,
+  [ADR-0060](docs/adr/0060-grids-create-their-own-cells.md)); artwork is loaded asynchronously with placeholder
   + crossfade.
 - User-visible strings go through Fluent (`.ftl`) keys, supplied to Slint from Rust, not `@tr` ([i18n](docs/i18n.md)).
 - `.slint` files hold no decision logic beyond binding view-model properties (coverage cannot measure it).

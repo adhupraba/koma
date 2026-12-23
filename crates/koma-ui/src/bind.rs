@@ -1,15 +1,18 @@
 //! Connects the shell to the generated Slint code: passes events on and shows the shell's state. It decides nothing.
 #![forbid(unsafe_code)]
 
-use crate::focus::{Direction, Node, Point, Rect, Scope, Size, Target};
-use crate::input::{Key, Modifiers};
+use crate::focus::{Direction, List, Node, Point, Rect, Scope, Size, Target, list};
+use crate::input::{Command, Key, Modifiers};
+use crate::nav::{Route, Tab};
 use crate::overlay::{Item, ItemKind, Menu, Phase, Row, Timings, Toast, Tooltip, place};
-use crate::shell::{Anchor, Event, KeyUse, Shell, row_id};
+use crate::pages::{self, PageView, Place};
+use crate::shell::{Anchor, BAR, Event, KeyUse, MainMenu, Shell, row_id};
 use crate::strings::Strings;
 use crate::ui;
 use slint::platform::Key as SlintKey;
 use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -25,6 +28,7 @@ struct Inner {
     events: Box<dyn Fn(Event)>,
     /// Runs until the shell has something to do.
     timer: Timer,
+    pages: Rc<VecModel<ui::PageState>>,
     sheets: Rc<VecModel<ui::SheetState>>,
     menus: Rc<VecModel<ui::MenuState>>,
     toasts: Rc<VecModel<ui::ToastState>>,
@@ -42,21 +46,27 @@ impl Bridge {
     ) -> Self {
         let bridge = Self(Rc::new(Inner {
             window: window.as_weak(),
-            shell: RefCell::new(Shell::new(timings(window))),
+            shell: RefCell::new(Shell::new(timings(window), page_timings(window))),
             clock: Box::new(clock),
             events: Box::new(events),
             timer: Timer::default(),
+            pages: Rc::default(),
             sheets: Rc::default(),
             menus: Rc::default(),
             toasts: Rc::default(),
             tooltips: Rc::default(),
         }));
+        let pages = ui::PageBridge::get(window);
+        pages.set_bar_scope(BAR.0);
+        pages.set_pages(ModelRc::from(bridge.0.pages.clone()));
         let overlays = ui::OverlayBridge::get(window);
         overlays.set_sheets(ModelRc::from(bridge.0.sheets.clone()));
         overlays.set_menus(ModelRc::from(bridge.0.menus.clone()));
         overlays.set_toasts(ModelRc::from(bridge.0.toasts.clone()));
         overlays.set_tooltips(ModelRc::from(bridge.0.tooltips.clone()));
         bridge.connect_focus(window);
+        bridge.connect_lists(window);
+        bridge.connect_pages(window);
         bridge.connect_overlays(window);
         bridge
     }
@@ -73,8 +83,8 @@ impl Bridge {
     pub fn set_reduced_motion(&self, reduced: bool) {
         if let Some(window) = self.0.window.upgrade() {
             ui::Motion::get(&window).set_reduced(reduced);
-            let timings = timings(&window);
-            self.update(|shell, _| shell.set_timings(timings));
+            let (timings, pages) = (timings(&window), page_timings(&window));
+            self.update(|shell, _| shell.set_timings(timings, pages));
         }
     }
 
@@ -121,7 +131,7 @@ impl Bridge {
             // In the next turn: what is open from the start does not animate.
             let bridge = bridge.clone();
             Timer::single_shot(Duration::ZERO, move || {
-                bridge.update(|shell, _| shell.inserted(Scope(scope)));
+                bridge.update(|shell, now| shell.inserted(Scope(scope), now));
             });
         });
         let bridge = self.clone();
@@ -141,6 +151,69 @@ impl Bridge {
                 event
             });
             used
+        });
+    }
+
+    fn connect_lists(&self, window: &ui::AppWindow) {
+        let lists = ui::ListBridge::get(window);
+        lists.on_cells(|| ModelRc::new(VecModel::default()));
+        lists.on_span(|offset, viewport, item, gap, count, columns| {
+            let cells = list::cells(offset, viewport, item, gap, whole(count), whole(columns));
+            ui::Span {
+                first: number(cells.start),
+                end: number(cells.end),
+            }
+        });
+        lists.on_scrolled(list::scrolled);
+        let bridge = self.clone();
+        lists.on_slide(move |scope, id, cells, span, count| {
+            slide(&cells, span.first..span.end);
+            let shown = whole(span.first)..whole(span.end);
+            bridge.update(|shell, _| shell.list_shows(Scope(scope), &id, shown, whole(count)));
+        });
+        let bridge = self.clone();
+        lists.on_report(move |scope, id, place, columns, count| {
+            let list = List {
+                scope: Scope(scope),
+                id: id.into(),
+                rect: rect(&place),
+                columns: whole(columns),
+                count: whole(count),
+            };
+            bridge.0.shell.borrow_mut().report_list(list);
+        });
+    }
+
+    fn connect_pages(&self, window: &ui::AppWindow) {
+        let pages = ui::PageBridge::get(window);
+        let bridge = self.clone();
+        pages.on_open_tab(move |tab| {
+            let tab = match tab {
+                ui::TabName::Home => Tab::Home,
+                ui::TabName::Films => Tab::Films,
+                ui::TabName::Shows => Tab::Shows,
+                ui::TabName::Files => Tab::Files,
+            };
+            bridge.update(|shell, now| shell.open_tab(tab, now));
+        });
+        let bridge = self.clone();
+        pages.on_back(move || bridge.change(|shell, now| shell.command(Command::Back, now).1));
+        let bridge = self.clone();
+        pages.on_search(move || bridge.change(|shell, now| shell.command(Command::Search, now).1));
+        let bridge = self.clone();
+        let weak = window.as_weak();
+        pages.on_open_menu(move |place| {
+            let window = weak.upgrade();
+            let texts = window.map(|window| main_menu(&window)).unwrap_or_default();
+            let anchor = Anchor {
+                rect: rect(&place),
+                at_right: true,
+            };
+            bridge.update(|shell, now| shell.open_main_menu(&texts, anchor, now));
+        });
+        let bridge = self.clone();
+        pages.on_scrolled(move |scope, scrolled| {
+            bridge.update(|shell, _| shell.page_scrolled(Scope(scope), scrolled));
         });
     }
 
@@ -212,6 +285,7 @@ impl Bridge {
         };
         let shell = self.0.shell.borrow();
         show_focus(&window, &shell);
+        show_pages(&self.0, &window, &shell);
         show_layers(&self.0, &shell);
         if let Some(choice) = shell.choice() {
             let overlays = ui::OverlayBridge::get(&window);
@@ -246,13 +320,82 @@ fn show_focus(window: &ui::AppWindow, shell: &Shell) {
     let (scope, id) = state.target.map_or((0, SharedString::new()), |target| {
         (target.scope.0, target.id.into())
     });
+    let (list, index) = list::cell_of(&id).unwrap_or_default();
+    focus.set_target_list(list.into());
+    focus.set_target_index(number(index));
     focus.set_target_scope(scope);
     focus.set_target_id(id);
     focus.set_target_serial(state.serial);
+    focus.set_show(state.show);
     focus.set_census(state.census);
     focus.set_revision(state.revision);
     focus.set_park(state.park);
     focus.set_ring(state.ring);
+}
+
+fn show_pages(inner: &Inner, window: &ui::AppWindow, shell: &Shell) {
+    let Some(pages) = shell.pages() else {
+        return;
+    };
+    let views = pages.views().into_iter().map(page_state);
+    replace(&inner.pages, views.collect(), |a, b| a.scope == b.scope);
+    let bridge = ui::PageBridge::get(window);
+    bridge.set_tab(match pages.tab() {
+        Tab::Home => ui::TabName::Home,
+        Tab::Films => ui::TabName::Films,
+        Tab::Shows => ui::TabName::Shows,
+        Tab::Files => ui::TabName::Files,
+    });
+    bridge.set_at_first(pages.at_first_page());
+    bridge.set_glass(pages.is_scrolled());
+}
+
+fn page_state(view: PageView) -> ui::PageState {
+    let (kind, key) = match view.route {
+        Route::Tab(Tab::Home) => (ui::PageKind::Home, String::new()),
+        Route::Tab(Tab::Films) => (ui::PageKind::Films, String::new()),
+        Route::Tab(Tab::Shows) => (ui::PageKind::Shows, String::new()),
+        Route::Tab(Tab::Files) => (ui::PageKind::Files, String::new()),
+        Route::Film(key) => (ui::PageKind::Film, key),
+        Route::Show(key) => (ui::PageKind::Show, key),
+        Route::Folder(key) => (ui::PageKind::Folder, key),
+        Route::Library => (ui::PageKind::Library, String::new()),
+        Route::Search => (ui::PageKind::Search, String::new()),
+        Route::Settings => (ui::PageKind::Settings, String::new()),
+    };
+    ui::PageState {
+        scope: view.scope.0,
+        kind,
+        key: key.into(),
+        place: match view.place {
+            Place::Ahead => ui::PagePlace::Ahead,
+            Place::Clear => ui::PagePlace::Clear,
+            Place::Here => ui::PagePlace::Here,
+            Place::Behind => ui::PagePlace::Behind,
+        },
+        visible: view.visible,
+    }
+}
+
+/// Makes the model of a list, one that `ListBridge.cells` gave, hold these items. Those that stay keep their elements,
+/// in the order of the list, which Tab follows.
+fn slide(cells: &ModelRc<i32>, shown: Range<i32>) {
+    let Some(cells) = cells.as_any().downcast_ref::<VecModel<i32>>() else {
+        return;
+    };
+    for row in (0..cells.row_count()).rev() {
+        if !cells
+            .row_data(row)
+            .is_some_and(|index| shown.contains(&index))
+        {
+            cells.remove(row);
+        }
+    }
+    for (row, index) in shown.enumerate() {
+        if cells.row_data(row) != Some(index) {
+            cells.insert(row, index);
+        }
+    }
 }
 
 fn show_layers(inner: &Inner, shell: &Shell) {
@@ -321,7 +464,7 @@ fn menu_state(menu: &Menu, anchor: Anchor, shown: Option<ui::MenuState>) -> ui::
             height: anchor.rect.height,
         },
         at_right: anchor.at_right,
-        depth: i32::try_from(menu.depth()).unwrap_or(i32::MAX),
+        depth: number(menu.depth()),
         slide: menu.slide(),
         turns: menu.turns(),
         back: row_id(menu.depth(), Row::Back).into(),
@@ -436,6 +579,8 @@ fn key(text: &str) -> Option<Key> {
         (SlintKey::Backspace, Key::Backspace),
         (SlintKey::Menu, Key::Menu),
         (SlintKey::F10, Key::F10),
+        (SlintKey::Tab, Key::Tab),
+        (SlintKey::Backtab, Key::Backtab),
     ];
     let named = keys
         .into_iter()
@@ -443,15 +588,55 @@ fn key(text: &str) -> Option<Key> {
     Some(named.map_or(Key::Character(character), |(_, key)| key))
 }
 
+/// A number from Slint, which has no unsigned ones.
+fn whole(number: i32) -> usize {
+    usize::try_from(number).unwrap_or_default()
+}
+
+fn number(whole: usize) -> i32 {
+    i32::try_from(whole).unwrap_or(i32::MAX)
+}
+
+fn page_timings(window: &ui::AppWindow) -> pages::Timings {
+    let motion = ui::Motion::get(window);
+    pages::Timings {
+        nav: milliseconds(motion.get_nav()),
+        tab: milliseconds(motion.get_tab()),
+    }
+}
+
+fn milliseconds(time: i64) -> Duration {
+    Duration::from_millis(time.unsigned_abs())
+}
+
 fn timings(window: &ui::AppWindow) -> Timings {
     let motion = ui::Motion::get(window);
-    let time = |milliseconds: i64| Duration::from_millis(milliseconds.unsigned_abs());
     Timings {
-        sheet: time(motion.get_sheet()),
-        menu: time(motion.get_menu()),
-        toast: time(motion.get_toast()),
-        toast_stay: time(motion.get_toast_stay()),
-        tooltip_delay: time(motion.get_tooltip_delay()),
+        sheet: milliseconds(motion.get_sheet()),
+        menu: milliseconds(motion.get_menu()),
+        toast: milliseconds(motion.get_toast()),
+        toast_stay: milliseconds(motion.get_toast_stay()),
+        tooltip_delay: milliseconds(motion.get_tooltip_delay()),
+    }
+}
+
+/// The texts of the top bar's menu, as the window shows them.
+fn main_menu(window: &ui::AppWindow) -> MainMenu {
+    let strings = ui::Strings::get(window);
+    let hints = [
+        strings.get_menu_settings_hint(),
+        strings.get_menu_settings_hint_mac(),
+    ];
+    MainMenu {
+        settings: strings.get_menu_settings().into(),
+        settings_hint: hints[usize::from(cfg!(target_os = "macos"))]
+            .as_str()
+            .into(),
+        library: strings.get_menu_manage_library().into(),
+        edit_home: strings.get_menu_edit_home().into(),
+        add_files: strings.get_menu_add_files().into(),
+        shortcuts: strings.get_menu_keyboard_shortcuts().into(),
+        about: strings.get_menu_about().into(),
     }
 }
 
@@ -468,6 +653,8 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_search(text("search"));
     global.set_main_menu(text("main-menu"));
     global.set_menu_settings(text("menu-settings"));
+    global.set_menu_settings_hint(text("menu-settings-hint"));
+    global.set_menu_settings_hint_mac(text("menu-settings-hint-mac"));
     global.set_menu_manage_library(text("menu-manage-library"));
     global.set_menu_edit_home(text("menu-edit-home"));
     global.set_menu_add_files(text("menu-add-files"));
@@ -481,5 +668,7 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_toast_undo(text("toast-undo"));
 }
 
+// The path is spelled out for rustfmt, which follows the gallery's `mod bind` here and would look elsewhere.
 #[cfg(test)]
+#[path = "bind/tests.rs"]
 mod tests;

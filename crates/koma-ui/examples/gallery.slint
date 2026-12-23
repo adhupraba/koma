@@ -1,0 +1,565 @@
+// The window of the gallery (gallery.rs): the shell with made-up pages that show every component. Not part of the
+// interface, so its texts are here and not in Strings.
+import { ShellWindow } from "../ui/app.slint";
+import { Artwork } from "../ui/components/artwork.slint";
+import { Bulbs, BulbSize, Spinner } from "../ui/components/bulbs.slint";
+import { Button, ButtonKind, RoundButton, RoundKind } from "../ui/components/button.slint";
+import { CheckBox } from "../ui/components/check-box.slint";
+import { Control } from "../ui/components/control.slint";
+import { Field } from "../ui/components/field.slint";
+import { Label } from "../ui/components/label.slint";
+import { Segmented } from "../ui/components/segmented.slint";
+import { Select } from "../ui/components/select.slint";
+import { Slider } from "../ui/components/slider.slint";
+import { Switch } from "../ui/components/switch.slint";
+import { OverlayBridge, Place, SheetState } from "../ui/overlays/bridge.slint";
+import { Sheet } from "../ui/overlays/sheet.slint";
+import { PageBridge, PageKind } from "../ui/shell/bridge.slint";
+import { Grid, Shelf } from "../ui/shell/list.slint";
+import { Page } from "../ui/shell/page.slint";
+import { TopBar } from "../ui/shell/top-bar.slint";
+import { Icons, Motion, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.slint";
+
+export { FocusBridge, KeyUse } from "../ui/focus.slint";
+export { Motion, Palette, Space } from "../ui/theme/theme.slint";
+export { Strings } from "../ui/strings.slint";
+export { ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName } from "../ui/shell/bridge.slint";
+export * from "../ui/overlays/bridge.slint";
+
+// What the pages ask of gallery.rs.
+export global Gallery {
+    // Generated gradients, no artwork; items take them in turn.
+    in property <[image]> pictures;
+    in-out property <bool> reduced;
+    in-out property <bool> pseudo;
+    callback open-film(key: string);
+    callback open-sheet(name: string);
+    callback toast(undo: bool);
+    callback item-menu(anchor: Place);
+    callback settings-changed();
+}
+
+// A picture with a title and a line below it. The ring is around the picture.
+component Card inherits Rectangle {
+    in property <int> scope;
+    in property <string> node;
+    in property <int> index;
+    in property <length> art-height;
+    in property <string> title;
+    in property <string> line;
+
+    art := Control {
+        y: 0px;
+        height: root.art-height;
+        scope: root.scope;
+        node: root.node;
+        ring-radius: Radius.print;
+        accessible-role: button;
+        accessible-label: root.title;
+        clicked => {
+            Gallery.open-film(root.title);
+        }
+        Artwork {
+            width: 100%;
+            height: 100%;
+            source: Gallery.pictures[Math.mod(root.index, Gallery.pictures.length)];
+        }
+    }
+    VerticalLayout {
+        y: root.art-height;
+        height: root.height - root.art-height;
+        padding-top: Space.button-gap;
+        alignment: start;
+        spacing: Space.scroll-bar-inset;
+        Label {
+            style: Type.card-title;
+            text: root.title;
+            color: Palette.text-primary;
+            overflow: elide;
+        }
+        Label {
+            style: Type.card-subtitle;
+            text: root.line;
+            color: Palette.text-secondary;
+            overflow: elide;
+        }
+    }
+}
+
+component Heading inherits VerticalLayout {
+    in property <string> text;
+    padding-left: Space.page-inset;
+    Label {
+        style: Type.section;
+        text: root.text;
+        color: Palette.text-primary;
+    }
+}
+
+component PageTitle inherits VerticalLayout {
+    in property <string> text;
+    padding-top: Size.topbar-height + Space.row-gap;
+    padding-left: Space.page-inset;
+    Label {
+        style: Type.page-title;
+        text: root.text.to-uppercase();
+        color: Palette.text-primary;
+    }
+}
+
+// Elements side by side from the page's inset on.
+component Line inherits HorizontalLayout {
+    padding-left: Space.page-inset;
+    padding-right: Space.page-inset;
+    alignment: start;
+    spacing: Space.shelf-gap;
+    @children
+}
+
+component HomePage inherits VerticalLayout {
+    in property <int> scope;
+    padding-bottom: Space.row-gap;
+    spacing: Space.row-gap;
+    PageTitle {
+        text: "Gallery";
+    }
+    Line {
+        Button {
+            kind: ButtonKind.primary;
+            scope: root.scope;
+            node: "open";
+            text: "Open a page";
+            clicked => {
+                Gallery.open-film("A film");
+            }
+        }
+        Button {
+            scope: root.scope;
+            node: "sheet";
+            text: "Open a sheet";
+            icon: Icons.info;
+            clicked => {
+                Gallery.open-sheet("Plain sheet");
+            }
+        }
+        Button {
+            scope: root.scope;
+            node: "glass";
+            text: "Open a glass sheet";
+            clicked => {
+                Gallery.open-sheet("Glass sheet");
+            }
+        }
+        menu := RoundButton {
+            scope: root.scope;
+            node: "more";
+            label: "More";
+            icon: Icons.dots-three;
+            clicked => {
+                Gallery.item-menu({
+                    x: menu.absolute-position.x,
+                    y: menu.absolute-position.y,
+                    width: menu.width,
+                    height: menu.height,
+                });
+            }
+        }
+    }
+    Heading {
+        text: "Stills";
+    }
+    stills := Shelf {
+        scope: root.scope;
+        node: "stills";
+        count: 12;
+        cell-width: Size.still-width;
+        cell-height: Size.still-height + Size.button-height;
+        for index in stills.cells: Card {
+            x: stills.cell-x(index);
+            y: stills.cell-y(index);
+            width: stills.cell-width;
+            height: stills.cell-height;
+            art-height: Size.still-height;
+            scope: root.scope;
+            node: stills.id(index);
+            index: index;
+            title: "Still " + (index + 1);
+            line: "47 min left";
+        }
+    }
+    Heading {
+        text: "Ten thousand posters";
+    }
+    posters := Shelf {
+        scope: root.scope;
+        node: "posters";
+        count: 10000;
+        cell-width: Size.poster-shelf-width;
+        cell-height: Size.poster-shelf-height + Size.button-height;
+        for index in posters.cells: Card {
+            x: posters.cell-x(index);
+            y: posters.cell-y(index);
+            width: posters.cell-width;
+            height: posters.cell-height;
+            art-height: Size.poster-shelf-height;
+            scope: root.scope;
+            node: posters.id(index);
+            index: index;
+            title: "Film " + (index + 1);
+            line: "2026";
+        }
+    }
+    Line {
+        Button {
+            scope: root.scope;
+            node: "toast";
+            text: "Show a toast";
+            clicked => {
+                Gallery.toast(false);
+            }
+        }
+        Button {
+            scope: root.scope;
+            node: "undo";
+            text: "Show a toast with Undo";
+            clicked => {
+                Gallery.toast(true);
+            }
+        }
+    }
+}
+
+component FilmsPage inherits VerticalLayout {
+    in property <int> scope;
+    in property <length> viewport;
+    padding-bottom: Space.row-gap;
+    spacing: Space.grid-row-gap;
+    PageTitle {
+        text: "Films";
+    }
+    Line {
+        Segmented {
+            scope: root.scope;
+            node: "synced";
+            label: "Which films";
+            options: ["All", "Synced"];
+        }
+        Select {
+            scope: root.scope;
+            node: "sort";
+            label: "Sort by";
+            options: ["Recently added", "Title", "Year", "Rating", "Length"];
+        }
+    }
+    films := Grid {
+        scope: root.scope;
+        node: "films";
+        count: 10000;
+        viewport: root.viewport;
+        cell-width: Size.poster-grid-width;
+        cell-height: Size.poster-grid-height + Size.button-height;
+        for index in films.cells: Card {
+            x: films.cell-x(index);
+            y: films.cell-y(index);
+            width: films.cell-width;
+            height: films.cell-height;
+            art-height: Size.poster-grid-height;
+            scope: root.scope;
+            node: films.id(index);
+            index: index;
+            title: "Film " + (index + 1);
+            line: "2026";
+        }
+    }
+}
+
+component Setting inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: Space.page-inset;
+    padding-right: Space.page-inset;
+    spacing: Space.shelf-gap;
+    Label {
+        width: Size.menu-width-min;
+        style: Type.nav;
+        text: root.text;
+        color: Palette.text-body;
+        vertical-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: Space.shelf-gap;
+        @children
+    }
+}
+
+component ControlsPage inherits VerticalLayout {
+    in property <int> scope;
+    padding-bottom: Space.row-gap;
+    spacing: Space.shelf-gap;
+    PageTitle {
+        text: "Controls";
+    }
+    Setting {
+        text: "Reduced motion";
+        Switch {
+            scope: root.scope;
+            node: "reduced";
+            label: "Reduced motion";
+            checked <=> Gallery.reduced;
+            toggled => {
+                Gallery.settings-changed();
+            }
+        }
+    }
+    Setting {
+        text: "Pseudo-locale";
+        Switch {
+            scope: root.scope;
+            node: "pseudo";
+            label: "Pseudo-locale";
+            checked <=> Gallery.pseudo;
+            toggled => {
+                Gallery.settings-changed();
+            }
+        }
+    }
+    Setting {
+        text: "Buttons";
+        Button {
+            kind: ButtonKind.primary;
+            small: true;
+            scope: root.scope;
+            node: "primary";
+            text: "Primary";
+        }
+        Button {
+            small: true;
+            scope: root.scope;
+            node: "ghost";
+            text: "Ghost";
+            icon: Icons.plus;
+        }
+        Button {
+            kind: ButtonKind.danger;
+            small: true;
+            scope: root.scope;
+            node: "danger";
+            text: "Danger";
+        }
+        Button {
+            small: true;
+            scope: root.scope;
+            node: "disabled";
+            text: "Disabled";
+            enabled: false;
+        }
+    }
+    Setting {
+        text: "Round buttons";
+        RoundButton {
+            scope: root.scope;
+            node: "detail";
+            label: "Watched";
+            icon: Icons.check-circle-fill;
+            lit: true;
+        }
+        RoundButton {
+            kind: RoundKind.bar;
+            scope: root.scope;
+            node: "bar";
+            label: "Search";
+            icon: Icons.magnifying-glass;
+        }
+        RoundButton {
+            kind: RoundKind.close;
+            scope: root.scope;
+            node: "close";
+            label: "Close";
+            icon: Icons.x-bold;
+        }
+    }
+    Setting {
+        text: "Check box";
+        CheckBox {
+            scope: root.scope;
+            node: "check";
+            label: "Check box";
+        }
+    }
+    Setting {
+        text: "Slider";
+        Slider {
+            width: Size.menu-width-min;
+            scope: root.scope;
+            node: "slider";
+            label: "Slider";
+            value: 0.4;
+        }
+    }
+    Setting {
+        text: "Field";
+        Field {
+            width: Size.menu-width-max;
+            scope: root.scope;
+            node: "field";
+            label: "Field";
+            placeholder: "Films, shows, people";
+            icon: Icons.magnifying-glass;
+        }
+    }
+    Setting {
+        text: "Bulbs and spinner";
+        VerticalLayout {
+            alignment: center;
+            Bulbs {
+                label: "Progress";
+                count: Size.bulb-row-hero;
+                lit: 7;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Bulbs {
+                label: "Small";
+                count: Size.bulb-row-grid;
+                lit: 5;
+                size: BulbSize.small;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Spinner {
+                label: "Working";
+            }
+        }
+    }
+    Setting {
+        text: "Other scripts";
+        VerticalLayout {
+            spacing: Space.button-gap;
+            // Samples for the look of the system's fonts (docs/i18n.md).
+            for sample in ["Čeština, Français, Türkçe", "Ελληνικά, Кириллица", "中文, 日本語, 한국어", "العربية, עברית", "हिन्दी, മലയാളം"]: Label {
+                style: Type.section;
+                text: sample;
+                color: Palette.text-primary;
+            }
+        }
+    }
+    Setting {
+        text: "Splash";
+        Button {
+            small: true;
+            scope: root.scope;
+            node: "splash";
+            text: "Show the splash";
+            clicked => {
+                PageBridge.splash = true;
+            }
+        }
+    }
+}
+
+// Every other page, with more pages above it.
+component PlainPage inherits VerticalLayout {
+    in property <int> scope;
+    in property <string> name;
+    padding-bottom: Space.row-gap;
+    spacing: Space.row-gap;
+    PageTitle {
+        text: root.name;
+    }
+    Line {
+        Button {
+            kind: ButtonKind.primary;
+            scope: root.scope;
+            node: "next";
+            text: "One page further";
+            clicked => {
+                Gallery.open-film(root.name + " +");
+            }
+        }
+    }
+    related := Shelf {
+        scope: root.scope;
+        node: "related";
+        count: 30;
+        cell-width: Size.poster-shelf-width;
+        cell-height: Size.poster-shelf-height + Size.button-height;
+        for index in related.cells: Card {
+            x: related.cell-x(index);
+            y: related.cell-y(index);
+            width: related.cell-width;
+            height: related.cell-height;
+            art-height: Size.poster-shelf-height;
+            scope: root.scope;
+            node: related.id(index);
+            index: index;
+            title: "Related " + (index + 1);
+            line: "2026";
+        }
+    }
+}
+
+component GallerySheet inherits Sheet {
+    in property <SheetState> state;
+    sheet: root.state;
+    title: root.state.name;
+    sheet-width: 2 * Size.poster-grid-width + Size.poster-grid-height;
+    glass: root.state.name == "Glass sheet";
+    Label {
+        style: Type.body;
+        text: "A sheet lies over the page and keeps the focus. Esc, the close button and a press beside it close it.";
+        color: Palette.text-body;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        padding-top: Space.sheet-inset;
+        alignment: end;
+        spacing: Space.button-gap;
+        Button {
+            scope: root.state.scope;
+            node: "another";
+            text: "Another sheet";
+            clicked => {
+                Gallery.open-sheet("Another sheet");
+            }
+        }
+        Button {
+            kind: ButtonKind.primary;
+            scope: root.state.scope;
+            node: "done";
+            text: "Done";
+            clicked => {
+                OverlayBridge.close-sheet(root.state.scope);
+            }
+        }
+    }
+}
+
+export component AppWindow inherits ShellWindow {
+    title: "Koma gallery";
+    preferred-width: 1.5 * Size.window-min-width;
+    preferred-height: 1.5 * Size.window-min-height;
+
+    for state in PageBridge.pages: page := Page {
+        page: state;
+        if state.kind == PageKind.home: HomePage {
+            scope: state.scope;
+        }
+        if state.kind == PageKind.films: FilmsPage {
+            scope: state.scope;
+            viewport: page.height;
+        }
+        if state.kind == PageKind.shows: ControlsPage {
+            scope: state.scope;
+        }
+        if state.kind != PageKind.home && state.kind != PageKind.films && state.kind != PageKind.shows: PlainPage {
+            scope: state.scope;
+            name: state.key != "" ? state.key : state.kind == PageKind.files ? "Files" : state.kind == PageKind.library ? "Library" : state.kind == PageKind.search ? "Search" : "Settings";
+        }
+    }
+    TopBar { }
+    for state in OverlayBridge.sheets: GallerySheet {
+        state: state;
+    }
+}
