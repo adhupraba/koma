@@ -249,10 +249,10 @@ Names may change while building; a change is made here first, because other lane
 
 ### Task 6: Page stack
 
-- [ ] Write failing tests: push covers, pop uncovers, `settled` removes; `pop_during_push`; two pops during one exit; the first page cannot be popped; pushing the top route again does nothing; `settled` for an unknown page is ignored; saved focus returns.
-- [ ] Write failing tests for `switch_tab`: it replaces the whole stack (spec §6), crossfade phases, the current tab again returns to its first page **[Call]**, a switch during a push.
-- [ ] Implement.
-- [ ] Commit: `feat(ui): add tabs and the page stack`
+- [x] Write failing tests: push covers, pop uncovers, `settled` removes; `pop_during_push`; two pops during one exit; the first page cannot be popped; pushing the top route again does nothing; `settled` for an unknown page is ignored; saved focus returns.
+- [x] Write failing tests for `switch_tab`: it replaces the whole stack (spec §6), crossfade phases, the current tab again returns to its first page **[Call]**, a switch during a push.
+- [x] Implement.
+- [x] Commit: `feat(ui): add tabs and the page stack`
 
 ### Task 7: Overlay state
 
@@ -261,13 +261,13 @@ Names may change while building; a change is made here first, because other lane
 
 ### Task 8: Overlay placement
 
-- [ ] Write failing tests: below, above when there is no room below, the taller side when neither fits, clamped 8 px at each edge, a window smaller than the menu, menus aligned to either edge of the anchor; tooltip centred, above, clamped.
-- [ ] Implement. Commit: `feat(ui): place menus and tooltips`
+- [x] Write failing tests: below, above when there is no room below, the taller side when neither fits, clamped 8 px at each edge, a window smaller than the menu, menus aligned to either edge of the anchor; tooltip centred, above, clamped.
+- [x] Implement. Commit: `feat(ui): place menus and tooltips`
 
 ### Task 10: Button order
 
-- [ ] Write failing tests: the strings `:minimize,maximize,close`, `close,minimize:`, `appmenu:close`, `:`, an empty string, unknown names, repeated names and `None`.
-- [ ] Implement. Commit: `feat(ui): read the window button order`
+- [x] Write failing tests: the strings `:minimize,maximize,close`, `close,minimize:`, `appmenu:close`, `:`, an empty string, unknown names, repeated names and `None`.
+- [x] Implement. Commit: `feat(ui): read the window button order`
 
 ## PR 7-4
 
