@@ -9,4 +9,7 @@ export component Label inherits Text {
     font-italic: root.style.italic;
     letter-spacing: root.style.letter-spacing;
     line-height-factor: root.style.line-height-factor;
+    // Slint cuts a text off at its own box, except one that may be elided and whose lines fit. The lines of titles are lower
+    // than their letters with accents and descenders, which are to show in full.
+    overflow: root.style.line-height-factor < 1 ? TextOverflow.elide : TextOverflow.clip;
 }
