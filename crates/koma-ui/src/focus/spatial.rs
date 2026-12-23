@@ -27,6 +27,26 @@ pub fn nearest(from: Option<Rect>, direction: Direction, candidates: &[Rect]) ->
         .map(|(index, ..)| index)
 }
 
+/// The point of `to` that a move from `from` comes to first: on the side that faces it, as near to its middle as `to`
+/// goes. It stands for something large, whose own middle may be far from there.
+pub(super) fn near_side(from: Rect, direction: Direction, to: Rect) -> Rect {
+    let centre = from.centre();
+    let x = centre.x.min(to.right()).max(to.x);
+    let y = centre.y.min(to.bottom()).max(to.y);
+    let (x, y) = match direction {
+        Direction::Up => (x, to.bottom()),
+        Direction::Down => (x, to.y),
+        Direction::Left => (to.right(), y),
+        Direction::Right => (to.x, y),
+    };
+    Rect {
+        x,
+        y,
+        width: 0.0,
+        height: 0.0,
+    }
+}
+
 /// Top to bottom, then left to right.
 pub(super) fn reading_order(a: &Rect, b: &Rect) -> Ordering {
     a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))
@@ -180,6 +200,25 @@ mod tests {
             at(5.0, 50.0),
         ];
         assert_eq!(nearest(None, Down, &rects), Some(2));
+    }
+
+    #[test]
+    fn the_near_side_faces_the_current_element() {
+        // From 100 to 400 across and 200 to 300 down.
+        let large = rect(100.0, 200.0, 300.0, 100.0);
+        for (direction, from, x, y) in [
+            (Up, at(150.0, 500.0), 150.0, 300.0),
+            (Up, at(50.0, 500.0), 100.0, 300.0),
+            (Up, at(450.0, 500.0), 400.0, 300.0),
+            (Down, at(150.0, 50.0), 150.0, 200.0),
+            (Left, at(600.0, 220.0), 400.0, 220.0),
+            (Left, at(600.0, 120.0), 400.0, 200.0),
+            (Left, at(600.0, 350.0), 400.0, 300.0),
+            (Right, at(50.0, 220.0), 100.0, 220.0),
+        ] {
+            let side = near_side(from, direction, large);
+            assert_eq!(side, rect(x, y, 0.0, 0.0), "{direction:?} from {from:?}");
+        }
     }
 
     #[test]
