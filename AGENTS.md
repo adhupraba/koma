@@ -89,8 +89,10 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
   non-test code except documented invariants (`expect("invariant: …")`) reviewed as such.
 - `unsafe`: crates allowed to contain it use `#![deny(unsafe_code)]` and put a justified
   `#[allow(unsafe_code)]` on the one module that needs it (`forbid` can't be overridden per module); every
-  `unsafe` block has a `// SAFETY:` comment; all other crates (including `koma-viewer`,
-  [ADR-0046](docs/adr/0046-development-viewer-crate.md)) use `#![forbid(unsafe_code)]`.
+  `unsafe` block has a `// SAFETY:` comment; crates that include generated Slint code
+  (`koma-ui`, `koma-viewer`) use `#![deny(unsafe_code)]` at the root, allow it only on the module that includes that
+  code, and put `#![forbid(unsafe_code)]` in every other module
+  ([ADR-0059](docs/adr/0059-unsafe-in-generated-slint-code.md)); all other crates use `#![forbid(unsafe_code)]`.
 - Async: never block in async code (use `spawn_blocking`); never block the UI thread (no IO, DB, decode,
   network, heavy computation).
 - Hot paths (decode, render, audio callback): no allocation per frame/buffer, no locks in the audio

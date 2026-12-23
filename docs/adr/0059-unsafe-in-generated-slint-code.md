@@ -1,8 +1,8 @@
 # ADR-0059: Unsafe code in generated Slint modules
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-23, owner approval)
 - **Date:** 2026-12-23
-- **Proposed by:** Claude · **Approval:** open
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-23
 - **Related:** refines [ADR-0019](0019-workspace-and-crate-boundaries.md) (which crates may contain `unsafe`) and the
   `forbid` wording of [ADR-0046](0046-development-viewer-crate.md) and
   [ADR-0049](0049-unforgeable-hardware-tokens-in-core.md); [step 7 design §3](../superpowers/specs/2026-12-23-koma-ui-step7-design.md#3-crate-layout)
