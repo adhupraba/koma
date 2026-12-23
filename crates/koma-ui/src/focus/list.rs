@@ -78,6 +78,12 @@ pub fn scrolled(offset: f32, viewport: f32, start: f32, length: f32, lead: f32) 
     offset.max(earliest).min(latest).max(0.0)
 }
 
+/// Whether a turn of the wheel that goes both ways is one up or down that only drifts sideways.
+#[must_use]
+pub fn drifts(sideways: f32, down: f32) -> bool {
+    sideways != 0.0 && sideways.abs() <= down.abs()
+}
+
 /// The id of an item's element in the list `list`.
 #[must_use]
 pub fn cell_id(list: &str, index: usize) -> String {
@@ -101,6 +107,17 @@ fn whole(items: f32) -> usize {
 mod tests {
     use super::Direction::{Down, Left, Right, Up};
     use super::*;
+
+    #[test]
+    fn a_swipe_drifts_when_more_of_it_goes_up_or_down() {
+        assert!(drifts(3.0, -10.0));
+        assert!(drifts(-3.0, 10.0));
+        assert!(drifts(5.0, 5.0));
+        assert!(!drifts(-10.0, 3.0));
+        assert!(!drifts(10.0, 0.0));
+        // With Shift, a wheel that turns only up or down scrolls sideways.
+        assert!(!drifts(0.0, 10.0));
+    }
 
     #[test]
     fn a_shelf_moves_sideways_and_stops_at_its_ends() {

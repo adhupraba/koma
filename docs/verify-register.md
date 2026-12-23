@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-22.
+2026-12-23.
 
 ## Open
 
@@ -47,12 +47,9 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-87 | Koma's tempo stage sounds good on real speech and music at 0.25× to 2×; only synthetic signals were measured | [ADR-0040](adr/0040-pcm-audio-pipeline.md#consequences) | phase 1 step 4b: the owner listens with the developer example | Owner | Open |
 | | **Slint UI** | | | | |
 | V-72 | Text, anti-aliasing and motion smoothness of `koma-ui` match the mock-up and the private reference captures (the visual half of S2's pass criterion, which the Linux spike did not run) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision), [ADR-0024](adr/0024-marquee-visual-design.md), [mock-up](design/mockup/README.md) | Claude's side-by-side check against the mock-up and the private captures when the screens exist (owner delegated, 2026-12-06): phase 1 step 11 exit criterion, on each OS | Claude | Open |
-| V-73 | A trackpad gesture with horizontal drift on a horizontal `Flickable` row loses its vertical part (no axis lock) | [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` shelf rows) | Claude | Open |
-| V-16 | Natural line heights in Slint match Chrome's (1.19 em, 1.22 em) | [theme tokens §5](design/theme-tokens.md#5-typography), [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` text, checked against the mock-up) | Claude | Open |
 | V-17 | Cost of real backdrop blur per element at 1080p and 4K | [Slint mapping](design/slint-mapping.md) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) (Linux UI-thread cost measured in S2 on 2026-12-06; GPU time per element, 4K, Windows and macOS open) | Claude | Open |
-| V-18 | Backdrop blur under `transform-scale` and during fades | [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` sheets and fades) | Claude | Open |
-| V-19 | Zero-length round-cap dashes draw dots (bulb frames) | [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` theme and components) | Claude | Open |
-| V-20 | Look of the system font fallback for non-Latin text on each OS | [i18n](i18n.md), [Slint mapping](design/slint-mapping.md) | phase 1 step 7 (`koma-ui` text), each OS | Claude | Open |
+| V-20 | Look of the system font fallback for non-Latin text on Windows and macOS (Linux checked 2026-12-23: every script of the gallery shows, no missing glyphs) | [i18n](i18n.md), [Slint mapping](design/slint-mapping.md) | the gallery on each OS, with phase 1 step 7 or as soon as the machines are at hand | Claude | Open |
+| V-73 | On a real trackpad, a swipe up or down over a `Shelf` that drifts sideways scrolls the page. Slint's `Flickable` keeps such a turn and drops its vertical part (`i-slint-core-1.19.1/items/flickable.rs:591-604`); `Shelf` leaves it to the page, tested headlessly with wheel events of the phase `Cancelled`, while a trackpad sends `Started`, `Moved` and `Ended` | [Slint mapping](design/slint-mapping.md), [README](../crates/koma-ui/README.md) | the gallery with a real trackpad, before phase 1 step 11 | Owner | Open |
 | V-21 | macOS window buttons stay centred across resize, full screen and display changes | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
 | V-22 | Windows: Koma's maximise button handles hover, press and click as non-client messages | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
 | V-23 | Reading GNOME's button layout from inside Flatpak (settings portal) | [ADR-0020](adr/0020-window-chrome-and-resizing.md), [UI spec §1](design/ui-spec.md#1-global-structure) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
@@ -109,12 +106,15 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
 
 ## Closed on 2026-12-23
-Closed by phase 1 step 7 (tasks 2 and 11).
+Closed by phase 1 step 7 (tasks 2 and 11, and the comparison of the gallery with the mock-up in task 15).
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-35: licences of the Fluent crates | confirmed from the crates' manifests and `cargo deny`: `fluent-bundle` 0.16.0 Apache-2.0 or MIT, `unic-langid` 0.9.6 MIT or Apache-2.0 | [i18n](i18n.md#strings) |
 | V-36: script coverage of the bundled fonts | `fc-query` on the files: Latin-script languages only, for both families; Vietnamese only in Big Shoulders Display | [i18n](i18n.md#fonts-and-fallback) |
+| V-16: natural line heights in Slint match Chrome's | yes, within the rounding: the fonts' `hhea` and `OS/2` tables give 1.197 em and 1.22 em, Chrome 119 and 122 px a line at 100 px, and titles and a wrapped paragraph of the gallery lie within 1 px of the mock-up | [theme tokens §5](design/theme-tokens.md#5-typography) |
+| V-18: backdrop blur under `transform-scale` and during fades | correct on Linux: a glass sheet opening in the gallery, recorded at 60 pictures a second (Xvfb, lavapipe), scales and fades with its blur and does not jump at the end; with reduced motion it is there in one picture | [Slint mapping](design/slint-mapping.md#open-points-for-koma-ui-and-the-spike-results) |
+| V-19: zero-length round-cap dashes draw dots | yes: a throwaway bulb frame drawn by Slint beside the mock-up's SVG has the same dots and halos, once each `Path` is larger than its viewbox by its stroke width | [Slint mapping](design/slint-mapping.md) |
 
 ## Closed on 2026-12-22
 Closed by step 6b completion (PRs #74, #81, #84, #85 and 6b-2c); V-102 by step 6c task 2 (pull request 6c-1).

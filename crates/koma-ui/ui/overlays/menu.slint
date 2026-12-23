@@ -96,9 +96,11 @@ component Level inherits Rectangle {
                 label: root.menu.title;
                 accessible-description: Strings.back;
                 RowIcon {
+                    width: Size.icon-menu-column;
                     source: Icons.caret-left;
                 }
                 RowText {
+                    style: Type.menu-back;
                     text: root.menu.title;
                     color: Palette.text-secondary;
                 }
@@ -123,6 +125,7 @@ component Level inherits Rectangle {
                         }
                     }
                     if row.icon != "": RowIcon {
+                        width: Size.icon-menu-column;
                         source: Icons.named(row.icon);
                     }
                     RowText {

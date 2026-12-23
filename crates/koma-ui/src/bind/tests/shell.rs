@@ -52,13 +52,19 @@ impl Stage {
     }
 
     fn wheel_sideways(&self, x: f32, y: f32, delta_x: f32) {
+        self.wheel_both(x, y, delta_x, 0.0);
+    }
+
+    /// Turns the wheel both ways at once. Slint gives this event the phase `Cancelled`. From winit, a wheel sends `Moved`
+    /// and a trackpad `Started`, `Moved` and `Ended`, which the public API cannot.
+    fn wheel_both(&self, x: f32, y: f32, delta_x: f32, delta_y: f32) {
         self.move_pointer(x, y);
         let position = LogicalPosition::new(x, y);
         let window = self.window.window();
         window.dispatch_event(WindowEvent::PointerScrolled {
             position,
             delta_x,
-            delta_y: 0.0,
+            delta_y,
         });
         self.rest();
     }
@@ -191,6 +197,33 @@ fn a_tab_fades_in_over_the_old_page() {
     assert_eq!(stage.views().len(), 1);
     assert!((opacity(0) - 1.0).abs() < 1e-3);
     assert_eq!(stage.focus(), (NEXT, "Sort".to_owned()));
+}
+
+/// Slint then keeps the page as one picture and draws it anew only when something in it changes.
+#[test]
+fn a_page_is_kept_as_a_picture_only_while_a_sheet_or_menu_is_there() {
+    let stage = Stage::tab(Tab::Home);
+    let kept = || ui::PageBridge::get(&stage.window).get_covered();
+    let leaves = |time| {
+        assert!(kept(), "open");
+        stage.press(SlintKey::Escape);
+        assert!(kept(), "on its way out");
+        stage.pass(time);
+        stage.settle();
+        assert!(!kept(), "gone");
+    };
+    assert!(!kept());
+    stage.open_sheet("A sheet");
+    leaves(260);
+    let open = |shell: &mut Shell, now| shell.open_menu(items(), anchor(600.0, 200.0), now);
+    stage.bridge.update(open);
+    stage.settle();
+    leaves(100);
+    stage
+        .bridge
+        .update(|shell, now| shell.show_toast("A toast", None, now));
+    stage.settle();
+    assert!(!kept(), "a toast leaves the page in use");
 }
 
 #[test]
@@ -439,6 +472,28 @@ fn the_wheel_over_a_shelf_scrolls_the_page() {
     let place = stage.find("Top").absolute_position().y;
     stage.wheel(500.0, 300.0, -30.0);
     assert!(near(stage.find("Top").absolute_position().y, place - 30.0));
+}
+
+/// A turn of the wheel up or down can drift a little sideways. Slint's row would keep all of it (V-73). This does not
+/// show that a swipe on a real trackpad works: its events have other phases (see `wheel_both`).
+#[test]
+fn a_turn_over_a_shelf_goes_where_most_of_it_goes() {
+    let stage = Stage::tab(Tab::Home);
+    let row = || stage.find("first/2").absolute_position();
+    let start = row();
+    stage.wheel_sideways(500.0, 300.0, -40.0);
+    assert!(near(row().x, start.x - 40.0));
+    for (delta_x, moved) in [(-12.0, 30.0), (9.0, 60.0)] {
+        stage.wheel_both(500.0, 250.0, delta_x, -30.0);
+        let place = row();
+        assert!(near(place.x, start.x - 40.0), "{place:?}");
+        assert!(near(place.y, start.y - moved), "{place:?}");
+    }
+    stage.pass(2000);
+    stage.wheel_both(500.0, 250.0, -50.0, -30.0);
+    let place = row();
+    assert!(near(place.x, start.x - 90.0), "{place:?}");
+    assert!(near(place.y, start.y - 60.0), "{place:?}");
 }
 
 #[test]

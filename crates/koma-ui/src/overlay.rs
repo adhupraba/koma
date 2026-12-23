@@ -626,6 +626,12 @@ impl Overlays {
         self.top().is_some()
     }
 
+    /// Whether a sheet or menu lies over the page, also while it comes or goes.
+    #[must_use]
+    pub fn covers(&self) -> bool {
+        !self.sheets.is_empty() || !self.menus.is_empty()
+    }
+
     /// The sheets from the bottom to the top, with those on their way out.
     #[must_use]
     pub fn sheets(&self) -> &[Layer] {

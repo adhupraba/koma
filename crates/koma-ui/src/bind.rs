@@ -165,6 +165,7 @@ impl Bridge {
             }
         });
         lists.on_scrolled(list::scrolled);
+        lists.on_drifts(list::drifts);
         let bridge = self.clone();
         lists.on_slide(move |scope, id, cells, span, count| {
             slide(&cells, span.first..span.end);
@@ -348,6 +349,7 @@ fn show_pages(inner: &Inner, window: &ui::AppWindow, shell: &Shell) {
     });
     bridge.set_at_first(pages.at_first_page());
     bridge.set_glass(pages.is_scrolled());
+    bridge.set_covered(shell.overlays().covers());
 }
 
 fn page_state(view: PageView) -> ui::PageState {

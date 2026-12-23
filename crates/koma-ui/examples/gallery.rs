@@ -1,6 +1,8 @@
 //! Shows the shell and every component in a window with made-up content, to compare them with the mock-up by eye.
 //!
 //! `cargo run -p koma-ui --example gallery`
+//!
+//! With `--measure` it plays scenes by itself and prints their frame times: run it with `--release`.
 
 // `cargo test --all-targets` builds examples as tests too. Then `bind.rs` would bring its own tests along, which need
 // another window. Clippy still checks this file.
@@ -10,6 +12,8 @@
 
 #[path = "../src/bind.rs"]
 mod bind;
+#[path = "gallery/measure.rs"]
+mod measure;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
 use koma_ui::{focus, input, nav, overlay, pages, shell, strings};
@@ -48,11 +52,16 @@ fn main() -> Result<(), slint::PlatformError> {
         .backend_name("winit".into())
         .renderer_name("skia-wgpu".into())
         .select()?;
-    open()?.run()
+    let measured = std::env::args().any(|argument| argument == "--measure");
+    let (window, bridge) = open(!measured)?;
+    if measured {
+        measure::start(&window, &bridge)?;
+    }
+    window.run()
 }
 
 /// The window with its shell at the first page.
-fn open() -> Result<ui::AppWindow, slint::PlatformError> {
+fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     let window = ui::AppWindow::new()?;
     let start = Instant::now();
     let shared = Rc::new(OnceCell::<Bridge>::new());
@@ -67,9 +76,9 @@ fn open() -> Result<ui::AppWindow, slint::PlatformError> {
     let _ = shared.set(bridge.clone());
     show_strings(&window, &Strings::english());
     connect(&window, &bridge);
-    ui::PageBridge::get(&window).set_splash(true);
+    ui::PageBridge::get(&window).set_splash(splash);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
-    Ok(window)
+    Ok((window, bridge))
 }
 
 /// Does what the shell leaves to its owner.
@@ -172,15 +181,15 @@ fn pictures() -> Vec<Image> {
 }
 
 fn gradient(top: [u8; 3], bottom: [u8; 3]) -> Image {
-    const HEIGHT: u16 = 256;
-    let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(1, HEIGHT.into());
-    for (row, pixel) in (0..HEIGHT).zip(picture.make_mut_slice()) {
+    const SIDE: u16 = 256;
+    let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(SIDE.into(), SIDE.into());
+    for (row, pixels) in (0..SIDE).zip(picture.make_mut_slice().chunks_exact_mut(SIDE.into())) {
         let mix = |index: usize| {
             let (top, bottom) = (u16::from(top[index]), u16::from(bottom[index]));
-            let mixed = (top * (HEIGHT - 1 - row) + bottom * row) / (HEIGHT - 1);
+            let mixed = (top * (SIDE - 1 - row) + bottom * row) / (SIDE - 1);
             u8::try_from(mixed).unwrap_or(u8::MAX)
         };
-        *pixel = Rgb8Pixel::new(mix(0), mix(1), mix(2));
+        pixels.fill(Rgb8Pixel::new(mix(0), mix(1), mix(2)));
     }
     Image::from_rgb8(picture)
 }

@@ -750,6 +750,16 @@ fn a_slider_follows_the_pointer_and_the_keys() {
 }
 
 #[test]
+fn the_rail_of_a_slider_lies_on_whole_pixels() {
+    let stage = Stage::controls();
+    let top = stage.find("A slider").absolute_position().y;
+    for part in ["Slider::rail", "Slider::filled"] {
+        let place = stage.by_id(part).absolute_position().y - top;
+        assert!(near(place, 10.0), "{part}: {place}");
+    }
+}
+
+#[test]
 fn a_field_takes_text_and_keeps_its_keys() {
     let stage = Stage::controls();
     let input = stage.find("A field");
@@ -957,11 +967,35 @@ fn a_tall_sheet_scrolls_below_its_title() {
 }
 
 #[test]
-fn a_sheet_that_fits_has_no_scroll_bar() {
+fn the_actions_of_a_sheet_stay_below_what_scrolls() {
+    let stage = Stage::new();
+    stage.window.set_tall(true);
+    stage.open_sheet("Sheet with actions");
+    stage.pass(300);
+    let (panel, area) = (stage.by_id("Sheet::panel"), stage.by_id("Sheet::body"));
+    let (cancel, remove) = (stage.find("Cancel"), stage.find("Take away"));
+    assert!(near(remove.size().height, 38.0));
+    let end = remove.absolute_position().x + remove.size().width;
+    let panel_end = panel.absolute_position().x + panel.size().width;
+    assert!(near(panel_end - end, 24.0), "{end}");
+    let gap = remove.absolute_position().x - cancel.absolute_position().x - cancel.size().width;
+    assert!(near(gap, 10.0), "{gap}");
+    let (top, bottom) = Stage::edges(&remove);
+    assert!(near(Stage::edges(&panel).1 - bottom, 22.0), "{bottom}");
+    // The line above the space of 14 px.
+    assert!(near(top - Stage::edges(&area).1, 15.0), "{top}");
+    stage.click("Take away");
+    assert_eq!(stage.used(), ["action 1"]);
+}
+
+#[test]
+fn a_sheet_that_fits_has_no_scroll_bar_and_one_without_actions_no_foot() {
     let stage = Stage::new();
     stage.open_sheet("A sheet");
-    let bars = ElementHandle::find_by_element_id(&stage.window, "ScrollArea::bar").count();
-    assert_eq!(bars, 0);
+    for part in ["ScrollArea::bar", "Sheet::foot"] {
+        let parts = ElementHandle::find_by_element_id(&stage.window, part).count();
+        assert_eq!(parts, 0, "{part}");
+    }
 }
 
 #[test]
@@ -1333,6 +1367,23 @@ fn a_press_beside_a_leaving_menu_does_nothing() {
     assert_eq!(stage.used(), [""; 0]);
     assert_eq!(stage.focused(), "One");
     assert!(stage.ring(), "the page does not notice the press");
+}
+
+#[test]
+fn the_labels_of_a_menu_start_behind_a_column_of_icons() {
+    let stage = Stage::new();
+    let item = Item {
+        icon: "info".to_owned(),
+        ..Item::action("With an icon", 1)
+    };
+    stage.open_menu(vec![item, Item::action("Without", 2)]);
+    stage.pass(200);
+    let start = stage.by_id("Menu::panel").absolute_position().x;
+    let texts = ElementHandle::find_by_element_type_name(&stage.window, "RowText");
+    let places: Vec<_> = texts
+        .map(|text| text.absolute_position().x - start)
+        .collect();
+    assert_eq!(places, [50.0, 18.0]);
 }
 
 /// Lines "Line 0" to "Line 29", more than the window has room for.

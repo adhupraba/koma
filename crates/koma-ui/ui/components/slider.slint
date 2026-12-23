@@ -62,13 +62,17 @@ export component Slider inherits Control {
         reject
     }
 
-    Rectangle {
+    // The rail and the slider's height do not differ by an even number: the rail lies half a pixel below the middle, on
+    // whole pixels.
+    rail := Rectangle {
+        y: (root.height - self.height + Size.hairline) / 2;
         height: Size.slider-rail;
         border-radius: Radius.pill(self.height);
         background: Palette.slider-rail;
     }
-    Rectangle {
+    filled := Rectangle {
         x: 0px;
+        y: rail.y;
         width: root.width * root.share;
         height: Size.slider-rail;
         border-radius: Radius.pill(self.height);

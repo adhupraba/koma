@@ -2,11 +2,19 @@
 export global Space {
     out property <length> page-inset: 48px;
     out property <length> row-gap: 52px;
+    // Between a row's heading and its shelf.
+    out property <length> row-head-gap: 16px;
+    // Above the title of a page, and between that and a grid.
+    out property <length> page-top: 104px;
+    out property <length> grid-top: 32px;
     // How far the first row overlaps the hero.
     out property <length> hero-overlap: 36px;
     out property <length> shelf-gap: 22px;
     out property <length> grid-row-gap: 30px;
     out property <length> grid-column-gap: 24px;
+    // Below a card's picture, and between its two lines.
+    out property <length> card-gap: 10px;
+    out property <length> card-line-gap: 3px;
     out property <length> player-inset: 40px;
     out property <length> caption-round-gap: 10px;
     out property <length> caption-round-inset: 16px;
@@ -61,6 +69,8 @@ export global Space {
     out property <length> sheet-head-gap: 14px;
     out property <length> sheet-head-bottom: 12px;
     out property <length> sheet-body-top: 8px;
+    out property <length> sheet-foot-top: 14px;
+    out property <length> sheet-foot-bottom: 22px;
     out property <length> scroll-bar-inset: 2px;
     out property <length> toast-bottom: 36px;
     out property <length> toast-inset-start: 20px;

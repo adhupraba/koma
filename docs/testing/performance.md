@@ -402,3 +402,129 @@ one that changes every frame. "Off" is the same clip with subtitles off. GPU col
 **Decision.** A large changed box is over the UI budget for typeset ASS as well as for bitmaps. Nothing is changed in
 step 6d; it is a deferred finding in [progress](../progress.md#deferred-findings), to be fixed as its own change. Real
 files have not been measured.
+
+### Step 7: the interface's frames (2026-12-23)
+`cargo run --release -p koma-ui --example gallery -- --measure` plays each scene for 4 s and closes the window. Linux
+development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV, `DRI_PRIME=0`), a normal Wayland window of 1440 × 900 on the
+165 Hz panel at scale 1.33, mains power, balanced power profile. Four runs, in turn with runs of the code before (below); load
+average 5.6 when they began, just after a build, and 0.5 at the end. A throwaway library was loaded that marks the end of each
+frame; it adds about 0.03 ms to a frame here. A cell gives, in ms, the median of the runs' p50 and p99 and, in
+parentheses, the p99 of the worst run and the longest single value of all runs.
+
+- **Interval:** from one frame's start to the next, while something moves. A held arrow key that moves the focus to a card in
+  view draws one frame and then none until the key repeats; that pause is not counted.
+- **Drawing:** between Slint's notifications before and after rendering, without submitting and presenting.
+- **UI thread:** the processor time of the thread from the end of drawing one frame to the end of drawing the next, for
+  every frame (`/proc/thread-self/schedstat`): submitting and presenting the earlier frame, events, layout, drawing. Time
+  spent waiting, as for the display, is not in it.
+- **First frame:** the same for the first frame after an action, which creates the page, sheet or menu: median, and the
+  longest of all runs in parentheses.
+- **Late:** intervals of more than 1.5 times the median, which stand for missed vsyncs; presentation times were not read.
+  Median of the runs, and the worst run in parentheses. The wheel scenes turn the wheel every 8 ms on a display of 6.06 ms and
+  draw only then, so they say nothing about missed vsyncs.
+
+| Scene | Frames | Interval | Drawing | UI thread | First frame | Late |
+|---|---|---|---|---|---|---|
+| idle, home | none | – | – | – | – | – |
+| shelf, wheel | 497 | 8.01 / 8.53 (10.98, 14.55) | 0.59 / 1.20 (1.22, 2.44) | 1.28 / 2.24 (2.33, 4.10) | – | – |
+| push and pop | 338 | 6.06 / 12.12 (12.32, 18.04) | 0.97 / 2.25 (2.59, 5.56) | 1.65 / 3.63 (4.55, 6.85) | 2.92 (4.81) | 6 (9) |
+| tabs | 340 | 6.06 / 10.29 (10.73, 17.83) | 1.14 / 2.88 (4.05, 7.49) | 1.93 / 4.15 (5.55, 8.67) | 3.17 (5.66) | 5 (7) |
+| sheet | 362 | 6.07 / 11.34 (12.17, 17.42) | 0.64 / 2.61 (2.70, 7.86) | 1.37 / 4.26 (4.47, 9.56) | 4.11 (9.56) | 5 (8) |
+| glass sheet | 360 | 6.06 / 11.59 (12.26, 18.88) | 0.64 / 2.76 (2.88, 4.88) | 1.32 / 4.30 (4.66, 6.44) | 3.62 (6.44) | 5 (9) |
+| menu | 337 | 6.06 / 11.99 (12.10, 20.97) | 0.56 / 2.26 (2.70, 3.16) | 1.33 / 4.27 (4.65, 5.10) | 3.72 (5.10) | 8 (10) |
+| grid, wheel | 505 | 8.01 / 8.46 (8.58, 13.09) | 1.08 / 1.87 (1.96, 2.87) | 1.82 / 2.93 (3.29, 4.09) | – | – |
+| grid, arrow held | 648 | 6.07 / 6.83 (10.16, 18.97) | 1.13 / 2.09 (2.16, 2.94) | 1.94 / 3.08 (3.13, 3.79) | – | 2 (7) |
+| grid, pushed page | 335 | 6.05 / 9.63 (11.66, 18.39) | 1.17 / 2.57 (2.99, 3.25) | 1.90 / 4.14 (5.14, 6.08) | 3.58 (6.08) | 5 (7) |
+| menu over grid | 330 | 6.05 / 12.06 (12.38, 13.39) | 0.77 / 2.98 (3.10, 3.93) | 1.55 / 5.04 (5.25, 6.18) | 4.25 (6.18) | 12 (13) |
+| glass sheet over grid | 361 | 6.06 / 11.92 (12.14, 16.59) | 0.76 / 2.12 (2.44, 3.95) | 1.47 / 4.20 (4.46, 5.68) | 3.61 (5.68) | 4 (8) |
+| idle, grid | none | – | – | – | – | – |
+
+- **Idle:** met; not one frame in 4 s, on both pages.
+- **UI thread (≤ 2 ms p99):** **missed** in every scene: 2.2 to 5.0 ms, 5.6 ms in the worst run, and 9.6 ms for the longest
+  frame, the first sheet. The median is within the budget. S2 had 3.4 ms on this GPU
+  ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results)). The frames that create a page, sheet or menu set the
+  p99: they take 2.9 to 4.3 ms at the median. The first figures of this section (2.6 to 4.5 ms) left them out.
+- **Zero missed vsyncs:** **missed**; 2 to 12 late frames in a scene of 330 to 648, 13 in the worst run, without the wheel
+  scenes. The number changes from run to run by as much. Phase 1 step 11 judges this budget.
+- **10,000 items:** a grid or shelf creates only what is near the view. Scrolling the grid costs about 0.5 ms more at the
+  median than scrolling the shelf page.
+
+**A covered page is one picture.** While a sheet or menu is there, Slint keeps the page below it as a texture
+(`cache-rendering-hint`, set by `PageBridge.covered`) and does not walk its items again. Runs without and with it, in turn,
+four each, all frames of a scene together (1,332 to 1,448), UI thread in ms. These are the runs of the table above, from the
+library's marks and without its own 0.03 ms, so the longest values are that much lower:
+
+| Scene | p50 | p95 | p99 | Frames over 2 ms | Longest of each run |
+|---|---|---|---|---|---|
+| sheet | 1.68 → 1.38 | 2.51 → 2.29 | 4.04 → 4.12 | 26 % → 12 % | 4.5 to 7.3 → 6.9 to 9.5 |
+| glass sheet | 1.64 → 1.31 | 2.39 → 2.11 | 4.17 → 4.31 | 21 % → 7 % | 5.0 to 6.2 → 5.0 to 6.4 |
+| menu | 1.63 → 1.34 | 2.50 → 2.17 | 4.26 → 4.28 | 19 % → 6 % | 3.8 to 4.9 → 3.9 to 5.1 |
+| menu over grid | 1.91 → 1.47 | 2.85 → 2.38 | 4.81 → 5.04 | 40 % → 9 % | 4.6 to 5.4 → 4.6 to 6.2 |
+| glass sheet over grid | 1.93 → 1.43 | 2.73 → 2.25 | 4.49 → 4.18 | 39 % → 10 % | 4.5 to 5.9 → 4.5 to 5.7 |
+
+The mean of a run, over all frames that follow another within 100 ms, falls from 1.82 to 1.68 ms (median of the four runs). The
+p99 of these scenes does not fall. The first sheet of a run takes longer, once: 5.7 → 8.4 ms, the mean of the four runs.
+
+In the scenes without a sheet or menu the mean per frame changes by −0.03 to +0.10 ms. That is mostly noise: between runs of the
+same code this mean differs by up to 0.27 ms. The tab change may really be a little slower: its p50 went from 1.79 to 1.92 ms and its
+frames over 2 ms from 29 % to 43 %, and in all runs of that day with the change the p50 was 1.87 to 1.99 ms (six runs), without
+it 1.70 to 1.88 ms (eleven runs). With one row less beyond the view as well (below), it was 1.71 to 1.97 ms (six runs). The cause
+is not known.
+
+The texture is as large as the window (9 MB here). Slint lets go of it when it next draws the page without a cover; whether Skia
+keeps that memory for later was not checked. Not measured either: a page that changes while it is covered, as by a spinner or a
+picture that fades in. It is then drawn into the texture again for each frame, which should cost at least as much as drawing it without one.
+
+**The picture stays the same.** 17 still scenes at scale 1 and 1.33, drawn by the software GPU (lavapipe, Xvfb) before and
+after the change: identical without a sheet or menu; with one, at most 0.1 % of the pixels differ, by one level of 255. After the
+window was made smaller under a sheet at scale 1.33, 8 pixels differ by up to 9 levels.
+
+**Where the time goes.** One run of all scenes before the change, sampled by the UI thread's processor time (a throwaway
+library, loaded with `LD_PRELOAD`, that takes a stack at each `SIGPROF` of a `CLOCK_THREAD_CPUTIME_ID` timer and marks the end of
+each frame; symbols from `addr2line`; 8,998 samples; `perf` is not allowed on this machine). ms per frame; the sampling itself
+adds about 0.2:
+
+| Part | Usual frame | Slowest 3 % (from 2.79 ms) |
+|---|---|---|
+| Slint's `WGPUSurface::render`, all of the following | 1.51 | 2.74 |
+| Walking and drawing the items | 0.89 | 1.94 |
+| … of that, text (its layout is cached) | 0.25 | 0.62 |
+| … of that, images | 0.10 | 0.37 |
+| Skia's flush | 0.22 | 0.44 |
+| Handing the work to the GPU and presenting | 0.26 | 0.37 |
+
+`koma-ui`'s own Rust code takes about 1 %. Waiting for the display is not in these times: they are processor time.
+
+**What Slint 1.19.1 allows** (read in its sources on 2026-12-23):
+
+- Every frame draws the whole window. `Surface::use_partial_rendering` is false unless a surface overrides it, and
+  `WGPUSurface` does not (`i-slint-renderer-skia-1.19.1/lib.rs`, `wgpu_30_surface.rs`); it also passes a buffer age of 0.
+- Each frame visits every element, also those that draw nothing, such as a `TouchArea`, and those out of view
+  (`i-slint-core-1.19.1/item_rendering.rs`, `render_item_children`). A card has 15.
+- Each frame makes three submissions: clearing, Skia's work and one before presenting. The present mode is always
+  `AutoVsync`.
+
+**Tried and not kept** (UI thread; each in turn with the code before, two runs unless noted):
+
+| What | Result |
+|---|---|
+| Each card as a texture | grid by wheel p50 2.00 → 1.50 ms, but tab change p99 3.9 → 7.8 ms: a new page makes all its textures in one frame |
+| Each page always as a texture | push and pop p50 1.51 → 0.88 ms, but tab change p99 5.0 → 7.6 ms and push and pop p99 4.5 → 5.2 ms |
+| One row or item beyond the view instead of two (four runs) | mean 1.68 → 1.67 ms: no difference |
+| One codegen unit; with link-time optimisation too | mean 1.81 → 1.78 and 1.79 ms: no difference |
+| `jemalloc` for memory (`LD_PRELOAD`) | mean 1.81 → 1.75 ms |
+| The focus ring created only for the focused element (one run, before the first frames were counted) | no difference |
+
+**What is left, for the owner.** Nothing in `koma-ui` alone is known to bring the p99 to 2 ms, because one frame has to
+create and draw a whole page, sheet or menu.
+
+| Option | Gain | Cost |
+|---|---|---|
+| Another budget, such as 2 ms at p95 and no missed vsync | p95 is 2.0 to 2.7 ms now | a decision; at 240 Hz a frame has 4.17 ms, and the frames that create something can take longer |
+| Partial drawing on wgpu in Slint | not measured; helps where little changes (hover, menus, spinners), not in scrolling, tab changes or pushes | a change in Slint: to be accepted there, or a fork to maintain |
+| Fewer submissions per frame in Slint | below 0.3 ms, the whole of handing over and presenting | the same |
+| Another memory allocator | about 0.06 ms | a dependency in C and an ADR |
+| Cards as textures, made over several frames | up to 0.5 ms in the grid | cards of a new page appear one after the other, which changes the look; graphics memory |
+
+The power profile stayed at balanced: between frames the core's speed changed by a factor of two, measured by a fixed loop
+after each frame. The frame times did not follow it, so its share is not known.

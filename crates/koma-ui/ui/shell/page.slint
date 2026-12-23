@@ -47,6 +47,10 @@ export component Page inherits Rectangle {
     scroll := ScrollArea {
         width: 100%;
         height: 100%;
+        // The overlay is drawn again for each frame, the page below it only when it changes. At other times it would cost
+        // more: the first frame of a new page or tab gets slower. So no `Glass` in a page's content: while the page is
+        // covered, it would no longer blur the page's background, which lies outside this picture.
+        cache-rendering-hint: PageBridge.covered;
         content-length: content.preferred-height;
         bar-start: Size.topbar-height;
         content := VerticalLayout {

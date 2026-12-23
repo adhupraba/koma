@@ -38,7 +38,7 @@ export global Type {
     out property <TextStyle> pane-title: { family: root.display-family, size: 36px, weight: 700, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> sheet-title: { family: root.display-family, size: 32px, weight: 700, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> sheet-title-side: { family: root.display-family, size: 26px, weight: 700, line-height-factor: 1, letter-spacing: 0px, italic: false };
-    out property <TextStyle> section: { family: root.display-family, size: 30px, weight: 700, line-height-factor: 1, letter-spacing: 0px, italic: false };
+    out property <TextStyle> section: { family: root.display-family, size: 30px, weight: 700, line-height-factor: 1, letter-spacing: 30px * 0.01, italic: false };
     out property <TextStyle> player-title: { family: root.display-family, size: 30px, weight: 700, line-height-factor: 1, letter-spacing: 30px * 0.02, italic: false };
     out property <TextStyle> score: { family: root.display-family, size: 22px, weight: 700, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> billing: { family: root.display-family, size: 19px, weight: 300, line-height-factor: 1, letter-spacing: 19px * 0.06, italic: false };
@@ -54,6 +54,10 @@ export global Type {
     out property <TextStyle> meta: { family: root.text-family, size: 15px, weight: 500, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> card-title: { family: root.text-family, size: 15px, weight: 600, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> menu: { family: root.text-family, size: 14.5px, weight: 500, line-height-factor: 1, letter-spacing: 0px, italic: false };
+    // The line of a submenu that goes back.
+    out property <TextStyle> menu-back: { family: root.text-family, size: 14.5px, weight: 600, line-height-factor: 1, letter-spacing: 0px, italic: false };
+    // The text and the placeholder of a field.
+    out property <TextStyle> field: { family: root.text-family, size: 15px, weight: 400, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> card-subtitle: { family: root.text-family, size: 13px, weight: 400, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> label: { family: root.text-family, size: 13px, weight: 500, line-height-factor: 1, letter-spacing: 0px, italic: false };
     out property <TextStyle> label-spec: { family: root.text-family, size: 12.5px, weight: 500, line-height-factor: 1, letter-spacing: 0px, italic: false };
