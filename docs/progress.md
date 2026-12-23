@@ -61,6 +61,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 7, pull request 7-4b (2026-12-23):
+- A double click on the scrim over stacked sheets probably closes both, because a leaving scrim passes presses through. Not tested.
+
 Phase 1 step 7, tasks 12 to 14 (2026-12-23):
 - Slint's `Flickable` glides for 180 ms after a turn of the wheel and follows only the system's motion setting, not `Motion.reduced`. Decide with the page scrolling of task 15 how the in-app setting reaches it.
 - The mock-up's rule for arrow keys compares centres, so from a small control at the left, Up and Down can pass a slider or field that spans the page and reach a small control behind it. Settings sheets put such controls in one column; decide with the gallery (task 15) whether the rule should take the nearest point of a wide element instead.
