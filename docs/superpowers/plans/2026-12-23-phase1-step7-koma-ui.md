@@ -256,8 +256,8 @@ Names may change while building; a change is made here first, because other lane
 
 ### Task 7: Overlay state
 
-- [ ] Write failing tests: entering, open, leaving, removed; `back_during_exit_acts_on_the_next_layer`; sheets stack; a second menu closes the first; submenu levels and wrap; Esc at each level; a new toast replaces the old one and restarts its time; Undo returns the caller's token once; a tooltip needs its delay and a press cancels it; the active focus scopes for each combination, with a toast's Undo in them.
-- [ ] Implement with the time passed in, so no clock is read. Commit: `feat(ui): add the overlay state`
+- [x] Write failing tests: entering, open, leaving, removed; `back_during_exit_acts_on_the_next_layer`; sheets stack; a second menu closes the first; submenu levels and wrap; Esc at each level; a new toast replaces the old one and restarts its time; Undo returns the caller's token once; a tooltip needs its delay and a press cancels it; the active focus scopes for each combination, with a toast's Undo in them.
+- [x] Implement with the time passed in, so no clock is read. Commit: `feat(ui): add the overlay state`
 
 ### Task 8: Overlay placement
 

@@ -2,7 +2,7 @@
 
 Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of the
 Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)) with its fonts and icons, and plain Rust
-modules that decide what the shell does: the focus engine and the key map ([step 7
+modules that decide what the shell does: the focus engine, the key map and the overlay state ([step 7
 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The rest of the shell state and the
 components in Slint follow.
 
@@ -11,6 +11,7 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `focus` — `FocusEngine` (scopes, census, ring), `focus::spatial::nearest`, and `focus::list` with `step` and `visible`
   for virtualised lists; the types `Direction`, `Rect`, `Size`, `Point`, `Scope`
   ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)).
+- `overlay` — `Overlays`: sheets, the menu with its submenus, toast and tooltip.
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat.
 
 `ui/theme/theme.slint` exports the globals; each token of the [catalogue](../../docs/design/theme-tokens.md) loses the
