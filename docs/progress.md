@@ -30,7 +30,7 @@ Phase 1 step 6 (`koma-subs`) is implemented ([6a plan](superpowers/plans/2026-12
 
 ## In flight
 - **macOS CI is off** (2026-12-23, owner request) from #105 until the owner takes it up again at the end: `gate / macos`, `mutants / macos` and `package / macos` do not run and are not required, so nothing checks the macOS build, gates, mutants or installer on pull requests or pushes to `main`. CI on pull requests and `main` runs Linux and Windows only (`release.yml` still builds on macOS for tags and manual runs); this overrides the macOS and ten-check statements in AGENTS.md and CONTRIBUTING.md. To restore, uncomment the macOS matrix entries in `ci.yml` and `package.yml` and add the three checks back to the "main protection" ruleset (`.github/rulesets/main-protection.json` still lists them). #95 to #101 also had no macOS jobs, and some macOS jobs of #90, #93 and #94 were cancelled before they completed. The mutants of those changes, and of everything merged from #105 on, stay unchecked on macOS, so turning it back on needs a catch-up run.
-- Phase 1 step 7 (`koma-ui`, [plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), [README](../crates/koma-ui/README.md)): tasks 1 to 5, 7 and 9 are built and tested headlessly: theme tokens, bundled fonts and icons, the string lint, the focus engine with list movement, the input map and the overlay state. Nothing of it has been seen in a window yet. Tasks up to 14 are built and follow in stacked pull requests; next: 7-3b (pages, placement and button order). [ADR-0059](adr/0059-unsafe-in-generated-slint-code.md) (unsafe code in generated Slint modules) is Accepted.
+- Phase 1 step 7 (`koma-ui`, [plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), [README](../crates/koma-ui/README.md)): tasks 1 to 10 are built and tested headlessly: theme tokens, bundled fonts and icons, the string lint, focus engine, page stack, overlay state and placement, input map and button order. Nothing of it has been seen in a window yet. Tasks up to 14 are built and follow in stacked pull requests; next: 7-4a (strings and shell state). [ADR-0059](adr/0059-unsafe-in-generated-slint-code.md) (unsafe code in generated Slint modules) is Accepted.
 - Phase 1 step 6c ([plan](superpowers/plans/2026-12-22-phase1-step6c-subtitle-playback.md)) is complete: all eight pull requests are merged.
 - The mutation gate runs the mutated module's tests first ([ADR-0056](adr/0056-mutated-module-tests-first.md), 2026-12-23): 50 `koma-render` mutants went from 26 s to 9 s of test time on Linux with the same outcomes. CI has to show the effect on Windows.
 - `cargo deny` no longer reports duplicate crate versions or the unused `libfuzzer-sys` licence exception ([ADR-0058](adr/0058-duplicate-versions-listed-on-demand.md), 2026-12-23); `cargo tree -d` lists duplicates.
@@ -61,6 +61,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 7, pull request 7-3b (2026-12-23):
+- A menu can flip to the other side of its anchor when a taller submenu opens: `menu` in `overlay/place.rs` picks the side from the current height, but a submenu replaces the list in place ([step 7 design §7](superpowers/specs/2026-12-23-koma-ui-step7-design.md#7-overlays)). To fix with the Slint overlays in 7-4b.
+
 Step 7, pull request 7-3a (2026-12-23):
 - The `koma-player` test `an_interrupt_belongs_to_a_command_that_waits` covers some lines of `worker.rs` only with a certain thread timing, so the coverage gate failed once locally without a change to that file.
 

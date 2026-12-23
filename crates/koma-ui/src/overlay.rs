@@ -7,6 +7,8 @@
 //! still on its way out.
 #![forbid(unsafe_code)]
 
+pub mod place;
+
 use crate::focus::{Direction, Rect, Scope};
 use std::time::Duration;
 
