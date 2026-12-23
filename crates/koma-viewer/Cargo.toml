@@ -45,12 +45,10 @@ wgpu = { version = "=30.0.2", default-features = false, features = [
 # dependency of another version would leave Slint's without it.
 i-slint-common = { version = "~1.19.1", features = ["fontconfig-dlopen"] }
 
-[dev-dependencies]
-tempfile = "3"
-
 [build-dependencies]
 slint-build = "~1.19.1"
 
 [dev-dependencies]
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
+tempfile = "3"
