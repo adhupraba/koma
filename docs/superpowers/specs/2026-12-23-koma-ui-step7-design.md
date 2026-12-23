@@ -211,7 +211,7 @@ Nothing here is decided. Task numbers refer to the [plan](../plans/2026-12-23-ph
 | # | Question | Recommendation | Blocks |
 |---|---|---|---|
 | 1 | `koma-platform` is roadmap step 10, but window chrome and reduced motion in step 7 need it. Create it now, with only those parts? | Yes. Credentials and media keys stay in step 10 | 16, 17 |
-| 2 | The Windows PC and the MacBook are not available, so native window code for them cannot be checked, and macOS CI is off, so macOS code is not even compiled. Build it now unchecked, or wait? | Wait. Finish step 7 on Linux and do tasks 18 and 19 when a machine is available, before step 11 ends | 18, 19 |
+| 2 | The Windows PC and the MacBook are not available, so native window code for them cannot be checked by hand (CI only compiles and tests it). Build it now unchecked, or wait? | Wait. Finish step 7 on Linux and do tasks 18 and 19 when a machine is available, before step 11 ends | 18, 19 |
 | 4 | Read real gamepads in step 7, or in step 11 with the player? `gilrs` adds a system library (libudev) to the Linux packages | Step 11. The mapping is built and tested now | 20 |
 
 The minimum window width for Windows 11 snap zones is already with the owner ([design doc §19](2026-12-01-koma-design.md#19-pending-owner-decisions)). It blocks nothing here: the width is one token.

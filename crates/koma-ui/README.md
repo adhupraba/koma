@@ -16,7 +16,8 @@ prefix its global already says (`type-body` is `Type.body`, `motion-nav` is `Mot
 - `Space`, `Size` (`hero-height(window-height)` clamps), `Radius` (`pill(height)`) and `Elevation` (a `Shadow` per
   token, and the blur of the glass materials).
 - `Motion` — durations, all 0 while `reduced` is true, except `idle`. `Easing` holds the curves: `page`
-  (`ease-out-quart`) for `nav`, `tab`, `sheet`, `sheet-level` and `player`, `exit` (`ease-in`) for `hero-text-out`,
+  (`ease-out-quart`) for `nav`, `tab`, `sheet`, `sheet-level`, `thumb`, `switch`, `menu-level` and
+  `player`, `exit` (`ease-in`) for `hero-text-out`,
   `standard` (`ease-out`) for the rest.
 
 Where the catalogue gives a range, there is one token per element with the mock-up's value: `surface-hover-*` and
