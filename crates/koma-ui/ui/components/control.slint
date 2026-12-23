@@ -107,7 +107,8 @@ export component Control inherits Rectangle {
     }
     @children
     ring := FocusRing {
-        shown: root.ring && root.focused && FocusBridge.ring;
+        // `focused` last: while no ring shows, a change of the focus then does not make Slint draw a covered page again.
+        shown: root.ring && FocusBridge.ring && root.focused;
         radius: root.ring-radius;
     }
 }
