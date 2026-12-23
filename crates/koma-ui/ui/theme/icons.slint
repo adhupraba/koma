@@ -1,0 +1,44 @@
+// Phosphor icons (MIT, assets/icons/LICENSE): docs/design/theme-tokens.md §10. Regular weight, or the one in the name.
+export global Icons {
+    out property <image> caret-left: @image-url("../../assets/icons/caret-left.svg");
+    out property <image> caret-right: @image-url("../../assets/icons/caret-right.svg");
+    out property <image> caret-down-bold: @image-url("../../assets/icons/caret-down-bold.svg");
+    out property <image> check-bold: @image-url("../../assets/icons/check-bold.svg");
+    out property <image> check-circle-fill: @image-url("../../assets/icons/check-circle-fill.svg");
+    out property <image> x: @image-url("../../assets/icons/x.svg");
+    out property <image> x-bold: @image-url("../../assets/icons/x-bold.svg");
+    out property <image> minus: @image-url("../../assets/icons/minus.svg");
+    out property <image> square: @image-url("../../assets/icons/square.svg");
+    out property <image> copy: @image-url("../../assets/icons/copy.svg");
+    out property <image> magnifying-glass: @image-url("../../assets/icons/magnifying-glass.svg");
+    out property <image> dots-three: @image-url("../../assets/icons/dots-three.svg");
+    out property <image> gear-six: @image-url("../../assets/icons/gear-six.svg");
+    out property <image> books: @image-url("../../assets/icons/books.svg");
+    out property <image> sliders-horizontal: @image-url("../../assets/icons/sliders-horizontal.svg");
+    out property <image> plus: @image-url("../../assets/icons/plus.svg");
+    out property <image> keyboard: @image-url("../../assets/icons/keyboard.svg");
+    out property <image> info: @image-url("../../assets/icons/info.svg");
+
+    // The icon of a menu item, which Rust gives by name; an unknown name gives no picture.
+    pure public function named(name: string) -> image {
+        if (name == "gear-six") {
+            return root.gear-six;
+        }
+        if (name == "books") {
+            return root.books;
+        }
+        if (name == "sliders-horizontal") {
+            return root.sliders-horizontal;
+        }
+        if (name == "plus") {
+            return root.plus;
+        }
+        if (name == "keyboard") {
+            return root.keyboard;
+        }
+        if (name == "info") {
+            return root.info;
+        }
+        @image-url("")
+    }
+}

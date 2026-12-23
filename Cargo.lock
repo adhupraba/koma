@@ -2677,6 +2677,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "koma-ui"
+version = "0.1.0"
+dependencies = [
+ "i-slint-backend-testing",
+ "i-slint-common",
+ "koma-features",
+ "slint",
+ "slint-build",
+]
+
+[[package]]
 name = "koma-viewer"
 version = "0.1.0"
 dependencies = [

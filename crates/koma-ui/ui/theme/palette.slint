@@ -1,0 +1,94 @@
+// Colours, materials, shades and scrims: docs/design/theme-tokens.md §1 to §3. Swapping the colour scheme means
+// editing this file.
+export global Palette {
+    // Surfaces
+    out property <color> house: #1A0F14;
+    // The page colour's target. A page animates a property of its own towards it: globals cannot hold animations.
+    in-out property <color> room: root.house;
+    out property <color> velvet: #2A1820;
+    out property <color> velvet-raised: #3A2230;
+    out property <color> velvet-high: #4A2C3C;
+    out property <color> surface-control: root.text-primary.with-alpha(6%);
+    out property <color> surface-ghost: root.text-primary.with-alpha(8%);
+    // Hover fills, 5 to 14 % by element as in the mock-up.
+    out property <color> surface-hover-row: root.text-primary.with-alpha(5%);
+    out property <color> surface-hover-caption: root.text-primary.with-alpha(8%);
+    out property <color> surface-hover-menu: root.text-primary.with-alpha(10%);
+    out property <color> surface-hover-icon: root.text-primary.with-alpha(12%);
+    out property <color> surface-hover-ghost: root.text-primary.with-alpha(14%);
+    out property <color> surface-round: root.text-primary.with-alpha(5%);
+    out property <color> surface-bar-button: root.house.with-alpha(45%);
+    out property <color> switch-off: root.text-primary.with-alpha(16%);
+    out property <color> slider-rail: root.text-primary.with-alpha(20%);
+    out property <color> scroll-bar: root.text-primary.with-alpha(18%);
+    out property <color> caption-round: root.text-primary.with-alpha(10%);
+    out property <color> caption-round-hover: root.text-primary.with-alpha(20%);
+    out property <color> line: root.text-primary.with-alpha(12%);
+    out property <color> line-strong: root.text-primary.with-alpha(22%);
+
+    // Text
+    out property <color> text-primary: #F4E9D8;
+    out property <color> text-body: #E8DCCB;
+    out property <color> text-secondary: #B9A796;
+    // Placeholders and decoration only.
+    out property <color> text-tertiary: #8E7D70;
+
+    // Accent and states
+    out property <color> accent: #E8B04B;
+    out property <color> accent-hover: #F0BE60;
+    out property <color> accent-deep: #B9852C;
+    out property <color> on-accent: #2A1408;
+    out property <color> bulb-off: root.accent.with-alpha(18%);
+    out property <color> positive: #86BE84;
+    out property <color> negative: #E2705F;
+    out property <color> on-negative: #2A0D08;
+    out property <color> focus-ring: root.accent;
+
+    // Player subtitles
+    out property <color> subtitle-white: #FFFFFF;
+    out property <color> subtitle-yellow: #FFE27A;
+    out property <color> subtitle-outline: #000000.with-alpha(85%);
+    out property <color> subtitle-box: #0C0609.with-alpha(75%);
+
+    // Materials; their blur is in Elevation.
+    out property <color> glass: #2A1820.with-alpha(62%);
+    out property <color> glass-strong: #22131A.with-alpha(82%);
+    out property <color> glass-bar: root.house.with-alpha(70%);
+    out property <color> scrim-modal: #0C0609.with-alpha(62%);
+    out property <color> wash-genre: root.house.with-alpha(62%);
+
+    // Player shades
+    out property <brush> shade-player-bottom: @linear-gradient(0deg, #0A0508.with-alpha(88%) 0%, #0A0508.with-alpha(0%) 34%);
+    out property <brush> shade-player-top: @linear-gradient(180deg, #0A0508.with-alpha(70%) 0%, #0A0508.with-alpha(0%) 18%);
+
+    // Opacity of the detail pages' backdrop.
+    out property <float> backdrop-opacity: 0.5;
+
+    // Ambient light: opacity of the glow in sRGB-encoded values.
+    out property <float> ambient-subtle: 0.3;
+    out property <float> ambient-balanced: 0.5;
+    out property <float> ambient-vivid: 0.75;
+    out property <float> ambient-max: 1.0;
+
+    // The page colour of an artwork's mid colour: 40 % artwork, 60 % house, mixed in sRGB.
+    pure public function room-from(artwork: color) -> color {
+        artwork.mix(root.house, 0.4)
+    }
+
+    // Shades into the page colour. They take the page's own, animated colour. shade-hero is all three hero shades.
+    pure public function shade-hero-wide(room: color) -> brush {
+        @linear-gradient(90deg, room 0%, room.with-alpha(0%) 82%)
+    }
+    pure public function shade-hero-near(room: color) -> brush {
+        @linear-gradient(90deg, room 0%, room 22%, room.with-alpha(0%) 64%)
+    }
+    pure public function shade-hero-bottom(room: color) -> brush {
+        @linear-gradient(0deg, room 0%, room.with-alpha(0%) 40%)
+    }
+    pure public function shade-backdrop-left(room: color) -> brush {
+        @linear-gradient(90deg, room 0%, room.with-alpha(0%) 55%)
+    }
+    pure public function shade-backdrop-bottom(room: color) -> brush {
+        @linear-gradient(0deg, room 0%, room.with-alpha(0%) 60%)
+    }
+}

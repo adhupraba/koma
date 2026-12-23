@@ -1,0 +1,14 @@
+// Gives the tests the theme globals and one property animated with each easing token. Not part of the interface.
+import { Easing, Motion, Size } from "../ui/theme/theme.slint";
+export { Palette, Type, Space, Size, Radius, Elevation, Motion, Icons } from "../ui/theme/theme.slint";
+
+export component ThemeProbe inherits Window {
+    in property <bool> moved;
+    out property <length> standard: root.moved ? Size.play-button : 0px;
+    out property <length> page: root.moved ? Size.play-button : 0px;
+    out property <length> exit: root.moved ? Size.play-button : 0px;
+
+    animate standard { duration: Motion.nav; easing: Easing.standard; }
+    animate page { duration: Motion.nav; easing: Easing.page; }
+    animate exit { duration: Motion.nav; easing: Easing.exit; }
+}

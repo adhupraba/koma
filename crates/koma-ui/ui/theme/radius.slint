@@ -1,0 +1,15 @@
+// Corner radii: docs/design/theme-tokens.md §7.
+export global Radius {
+    out property <length> print: 4px;
+    out property <length> badge: 3px;
+    out property <length> field: 10px;
+    out property <length> panel: 14px;
+    out property <length> sheet: 18px;
+    out property <length> check-box: 6px;
+    out property <length> menu-row: 9px;
+    out property <length> tooltip: 8px;
+
+    pure public function pill(height: length) -> length {
+        height / 2
+    }
+}

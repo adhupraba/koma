@@ -1,0 +1,58 @@
+# koma-ui
+
+Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of
+the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)) with its fonts and icons
+([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The focus engine, navigation, overlays and
+components follow.
+
+## Public API
+`ui/theme/theme.slint` exports the globals; each token of the [catalogue](../../docs/design/theme-tokens.md) loses the
+prefix its global already says (`type-body` is `Type.body`, `motion-nav` is `Motion.nav`).
+
+- `Palette` — colours, materials, shades, opacity levels. `room` is the page colour's target; `room-from(artwork)`
+  mixes it; `shade-hero-*` and `shade-backdrop-*` take the page's own animated colour.
+- `Type` — a `TextStyle` (family, size, weight, line-height factor, letter spacing, italic) per text role;
+  `hero-title(window-width)` clamps. Upper case is up to the component.
+- `Space`, `Size` (`hero-height(window-height)` clamps), `Radius` (`pill(height)`) and `Elevation` (a `Shadow` per
+  token, and the blur of the glass materials).
+- `Motion` — durations, all 0 while `reduced` is true, except `idle`. `Easing` holds the curves: `page`
+  (`ease-out-quart`) for `nav`, `tab`, `sheet`, `sheet-level` and `player`, `exit` (`ease-in`) for `hero-text-out`,
+  `standard` (`ease-out`) for the rest.
+
+Where the catalogue gives a range, there is one token per element with the mock-up's value: `surface-hover-*` and
+`glow-*`.
+
+- `Icons` — the icon images, and `named` for the icon of a menu line.
+
+## Fonts and icons
+`assets/` holds the files with their licences ([ADR-0017](../../docs/adr/0017-fonts-and-icons.md),
+[notices](../../THIRD_PARTY_NOTICES.md)); `ui/theme/theme.slint` imports the fonts. All were fetched on 2026-12-23.
+
+| File | Source | SHA-256 |
+|---|---|---|
+| `BigShouldersDisplay.ttf` | `ofl/bigshouldersdisplay/BigShouldersDisplay[wght].ttf` | `60e208dc276a1c35fc5b62e94f9fb959c40c11783a9eb7548175c14b1fbeb720` |
+| `InstrumentSans.ttf` | `ofl/instrumentsans/InstrumentSans[wdth,wght].ttf` | `b24f1812584816958afcf22e22d08e44318c5e51651e25d2438efdde389b33b1` |
+| `InstrumentSans-Italic.ttf` | `ofl/instrumentsans/InstrumentSans-Italic[wdth,wght].ttf` | `a74203cc5066a3b2f8de1a7b0887ef897773c2319dc86c911f8e85350cde0d07` |
+
+- The fonts are from `https://github.com/google/fonts` at commit `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9` (OFL 1.1).
+- The icons are from the npm package `@phosphor-icons/core` 2.1.1 (MIT), whose archive has the SHA-256
+  `313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd`. Only those in use are copied, with LF line ends.
+
+## Invariants
+- In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`).
+- Only `Palette.room` and `Motion` change at run time. Set `Motion.reduced` and never a single duration: that would
+  replace its binding, and it would no longer follow `reduced`.
+- A `Timer` on `hero-rotate` or `chase-step` runs only while that token is above zero.
+- Slint skips animations by itself when the system asks for reduced motion on Windows; `Motion.reduced` is for the
+  in-app setting, macOS and Linux ([ADR-0016](../../docs/adr/0016-motion-system.md)).
+- Every module but the generated `probe` module of `tests/theme.rs` has `#![forbid(unsafe_code)]` ([ADR-0059](../../docs/adr/0059-unsafe-in-generated-slint-code.md)).
+
+## Slint facts (1.19.1, checked 2026-12-23)
+- Easing properties are not allowed in a global that Rust can reach (`i-slint-compiler-1.19.1/langtype.rs`,
+  `ok_for_public_api`), so `Easing` is a global of its own and is not exported to Rust.
+- An animation with a zero duration completes at once (headless test).
+
+## How to test
+`cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
+`build.rs` compiles `tests/theme-probe.slint`, which only the tests use, because Rust reaches Slint globals through a
+component. The headless backend draws nothing, so the look is checked by eye in the gallery that follows.

@@ -1,0 +1,55 @@
+// Durations and easings: docs/design/theme-tokens.md §8, ADR-0016.
+
+// Apart from Motion because Slint does not allow easing properties in globals that Rust can reach.
+export global Easing {
+    // menu, artwork, hover, hud, hero, room, toast, splash-bulb, splash-out
+    out property <easing> standard: ease-out;
+    // nav, tab, sheet, sheet-level, player, thumb, switch, menu-level
+    out property <easing> page: ease-out-quart;
+    // hero-text-out
+    out property <easing> exit: ease-in;
+}
+
+export global Motion {
+    // Set from Rust for the in-app setting and the macOS and Linux preference. Every animation is then off: a zero
+    // duration completes at once.
+    in-out property <bool> reduced: false;
+
+    in-out property <duration> menu: root.reduced ? 0ms : 100ms;
+    in-out property <duration> artwork: root.reduced ? 0ms : 100ms;
+    in-out property <duration> hover: root.reduced ? 0ms : 150ms;
+    in-out property <duration> nav: root.reduced ? 0ms : 240ms;
+    in-out property <duration> tab: root.reduced ? 0ms : 240ms;
+    in-out property <duration> sheet: root.reduced ? 0ms : 260ms;
+    in-out property <duration> sheet-level: root.reduced ? 0ms : 220ms;
+    in-out property <duration> hud: root.reduced ? 0ms : 300ms;
+    in-out property <duration> player: root.reduced ? 0ms : 450ms;
+    in-out property <duration> hero: root.reduced ? 0ms : 700ms;
+    in-out property <duration> hero-text-out: root.reduced ? 0ms : 180ms;
+    in-out property <duration> room: root.reduced ? 0ms : 900ms;
+    in-out property <duration> thumb: root.reduced ? 0ms : 200ms;
+    in-out property <duration> switch: root.reduced ? 0ms : 180ms;
+    in-out property <duration> toast: root.reduced ? 0ms : 200ms;
+    in-out property <duration> menu-level: root.reduced ? 0ms : 160ms;
+    in-out property <duration> splash-bulb: root.reduced ? 0ms : 120ms;
+    in-out property <duration> splash-out: root.reduced ? 0ms : 400ms;
+
+    // Timer intervals. Zero means "do not run": bind the timer's running to `> 0ms`.
+    in-out property <duration> hero-rotate: root.reduced ? 0ms : 10s;
+    in-out property <duration> chase-step: root.reduced ? 0ms : 150ms;
+    in-out property <duration> chase-cycle: root.reduced ? 0ms : 900ms;
+
+    // The splash: before the first bulb, between two bulbs, and after the last one.
+    in-out property <duration> splash-lead: root.reduced ? 0ms : 150ms;
+    in-out property <duration> splash-step: root.reduced ? 0ms : 70ms;
+    in-out property <duration> splash-hold: root.reduced ? 0ms : 350ms;
+
+    // Not animations, so reduced motion keeps them.
+    out property <duration> idle: 3s;
+    out property <duration> toast-stay: 4s;
+    out property <duration> tooltip-delay: 600ms;
+
+    // Scales that motion starts from or goes to.
+    out property <float> sheet-scale: 0.92;
+    out property <float> press-scale: 0.97;
+}

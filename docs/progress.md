@@ -30,6 +30,7 @@ Phase 1 step 6 (`koma-subs`) is implemented ([6a plan](superpowers/plans/2026-12
 
 ## In flight
 - macOS CI is back on since 2026-12-23 (off for part of that day at the owner's request, because no runners were picked up). #95 to #101 had no macOS jobs, and some macOS jobs of #90, #93 and #94 were cancelled before they completed; the mutants of those changes stay unchecked on macOS. The three checks become required again right after this merges.
+- Phase 1 step 7 (`koma-ui`, [plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), [README](../crates/koma-ui/README.md)): tasks 1 to 3 are built and tested headlessly: theme tokens, bundled fonts and icons, and the string lint. Nothing of it has been seen in a window yet. Tasks up to 14 are built and follow in stacked pull requests; next: 7-2a (focus engine). [ADR-0059](adr/0059-unsafe-in-generated-slint-code.md) (unsafe code in generated Slint modules) is Proposed.
 - Phase 1 step 6c ([plan](superpowers/plans/2026-12-22-phase1-step6c-subtitle-playback.md)) is complete: all eight pull requests are merged.
 - The mutation gate runs the mutated module's tests first ([ADR-0056](adr/0056-mutated-module-tests-first.md), 2026-12-23): 50 `koma-render` mutants went from 26 s to 9 s of test time on Linux with the same outcomes. CI has to show the effect on Windows.
 - `cargo deny` no longer reports duplicate crate versions or the unused `libfuzzer-sys` licence exception ([ADR-0058](adr/0058-duplicate-versions-listed-on-demand.md), 2026-12-23); `cargo tree -d` lists duplicates.

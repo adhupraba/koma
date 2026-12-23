@@ -1,4 +1,5 @@
-//! `lint-tokens`: no colour, length or duration literals in `.slint` files outside the theme folder (ADR-0007).
+//! `lint-tokens`: no colour, length or duration literals in `.slint` files outside the theme folder (ADR-0007), and
+//! no user-visible text outside the `Strings` global (docs/i18n.md).
 
 use crate::system::{System, list_files};
 use anyhow::Context;
@@ -16,6 +17,8 @@ pub enum LiteralKind {
     Length,
     /// A number with a time unit.
     Duration,
+    /// A string given to a property the user sees or hears.
+    Text,
 }
 
 /// A forbidden literal and where it starts (1-based line and character column).
@@ -34,6 +37,9 @@ pub struct Violation {
 /// Where the theme tokens live; files under it may hold literals.
 pub const THEME_FOLDER: &str = "crates/koma-ui/ui/theme/";
 
+/// The `Strings` global, the one Koma file with user-visible text.
+const STRINGS_FILE: &str = "crates/koma-ui/ui/strings.slint";
+
 // Invariant: these patterns are constants and compile; every test runs them.
 #[allow(clippy::expect_used)] // invariant: constant pattern
 static COLOUR: LazyLock<Regex> = LazyLock::new(|| {
@@ -48,7 +54,19 @@ static QUANTITY: LazyLock<Regex> = LazyLock::new(|| {
         .expect("invariant: constant pattern")
 });
 
-/// Finds every forbidden literal in Slint source, ignoring comments and strings.
+// A user-visible property that is bound (`:`) or assigned (`=`, `+=`). Slint reads `_` in names as `-`.
+#[allow(clippy::expect_used)] // invariant: constant pattern
+static VISIBLE_PROPERTY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|[^\w-])(?:text|title|placeholder[-_]text|accessible[-_](?:label|description|value))\s*(?::|\+?=)")
+        .expect("invariant: constant pattern")
+});
+
+// A string after `blank_comments_and_strings`, up to the line end when it is not closed.
+#[allow(clippy::expect_used)] // invariant: constant pattern
+static STRING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""[^"\r\n]*"?"#).expect("invariant: constant pattern"));
+
+/// Finds every forbidden colour, length and duration in Slint source, ignoring comments and strings.
 #[must_use]
 pub fn lint_source(source: &str) -> Vec<Violation> {
     let code = blank_comments_and_strings(source);
@@ -94,6 +112,73 @@ pub fn lint_source(source: &str) -> Vec<Violation> {
     violations
 }
 
+/// Finds every non-empty string given to a user-visible property. Strings that are compared are ids and pass.
+#[must_use]
+pub fn lint_text(source: &str) -> Vec<Violation> {
+    let code = blank_comments_and_strings(source);
+    let mut violations = Vec::new();
+    let mut position = 0;
+    while let Some(property) = VISIBLE_PROPERTY.find_at(&code, position) {
+        position = property.end();
+        // `text == …` is a comparison and `text := …` names an element.
+        if code[position..].starts_with('=') {
+            continue;
+        }
+        let end = position + value_length(&code[position..]);
+        for found in STRING.find_iter(&code[position..end]) {
+            let start = position + found.start();
+            let before = code[..start].trim_end();
+            let after = code[position + found.end()..].trim_start();
+            let is_empty = found.as_str().trim_matches('"').is_empty();
+            let is_compared = ["==", "!="]
+                .iter()
+                .any(|operator| before.ends_with(operator) || after.starts_with(operator));
+            if is_empty || is_compared {
+                continue;
+            }
+            let line_start = code[..start].rfind('\n').map_or(0, |newline| newline + 1);
+            // Blanking keeps the number of characters, not of bytes.
+            violations.push(Violation {
+                line: code[..start].matches('\n').count() + 1,
+                column: code[line_start..start].chars().count() + 1,
+                literal: source
+                    .chars()
+                    .skip(code[..start].chars().count())
+                    .take(found.as_str().chars().count())
+                    .collect(),
+                kind: LiteralKind::Text,
+            });
+        }
+        position = end;
+    }
+    violations
+}
+
+/// The length in bytes of the property value that `code` starts with: up to its `;` or `,`, the end of its own block,
+/// or the bracket that closes what is around it.
+fn value_length(code: &str) -> usize {
+    let mut depth = 0_usize;
+    for (index, current) in code.char_indices() {
+        match current {
+            ';' | ',' | ')' | ']' | '}' if depth == 0 => return index,
+            '}' if depth == 1 => return index,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    code.len()
+}
+
+/// Whether a file may hold user-visible text (either path separator): the `Strings` global, whose defaults Rust
+/// replaces, the development viewer, which has no translations (ADR-0046), and the `koma-ui` test fixtures.
+fn may_hold_text(path: &str) -> bool {
+    let path = path.replace('\\', "/");
+    path == STRINGS_FILE
+        || path.starts_with("crates/koma-viewer/")
+        || path.starts_with("crates/koma-ui/tests/")
+}
+
 /// Whether a file is a theme file, where literals belong (either path separator).
 #[must_use]
 pub fn is_theme_file(path: &str) -> bool {
@@ -118,16 +203,21 @@ pub fn check(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> 
         let source = sys
             .read_to_string(&path)
             .with_context(|| format!("cannot read {path}"))?;
-        for violation in lint_source(&source) {
+        let mut violations = lint_source(&source);
+        if !may_hold_text(&path) {
+            violations.extend(lint_text(&source));
+        }
+        for violation in violations {
             clean = false;
-            let kind = match violation.kind {
-                LiteralKind::Colour => "colour",
-                LiteralKind::Length => "length",
-                LiteralKind::Duration => "duration",
+            let (kind, advice) = match violation.kind {
+                LiteralKind::Colour => ("colour", "a theme token"),
+                LiteralKind::Length => ("length", "a theme token"),
+                LiteralKind::Duration => ("duration", "a theme token"),
+                LiteralKind::Text => ("text", "the Strings global"),
             };
             let _ = writeln!(
                 out,
-                "{path}:{}:{}: {kind} literal {}; use a theme token",
+                "{path}:{}:{}: {kind} literal {}; use {advice}",
                 violation.line, violation.column, violation.literal
             );
         }
@@ -135,8 +225,8 @@ pub fn check(sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> 
     Ok(clean)
 }
 
-/// Replaces the contents of `//` and `/* */` comments and `"…"` strings with spaces, keeping line breaks, so
-/// line and column numbers stay the same.
+/// Replaces `//` and `/* */` comments and what is between the quotes of `"…"` strings with spaces, keeping line
+/// breaks, so line and column numbers stay the same.
 fn blank_comments_and_strings(source: &str) -> String {
     #[derive(Clone, Copy, PartialEq)]
     enum State {
@@ -157,8 +247,9 @@ fn blank_comments_and_strings(source: &str) -> String {
             }
             (State::Code, '/', Some('/')) => (false, State::LineComment),
             (State::Code, '/', Some('*')) => (false, State::BlockComment),
-            (State::Code, '"', _) | (State::Escape, _, _) => (false, State::Text),
-            (State::Code, _, _) => (true, State::Code),
+            (State::Code, '"', _) => (true, State::Text),
+            (State::Escape, _, _) => (false, State::Text),
+            (State::Code, _, _) | (State::Text, '"', _) => (true, State::Code),
             (State::BlockComment, '*', Some('/')) => {
                 chars.next();
                 result.push_str("  ");
@@ -166,7 +257,6 @@ fn blank_comments_and_strings(source: &str) -> String {
                 continue;
             }
             (State::Text, '\\', _) => (false, State::Escape),
-            (State::Text, '"', _) => (false, State::Code),
             (other, _, _) => (false, other),
         };
         result.push(if keep || current == '\n' || current == '\r' {
@@ -309,6 +399,146 @@ mod tests {
     #[test]
     fn columns_count_characters() {
         assert_eq!(found("// ü\nt: \"ü\"; w: 2px;")[0].1, 12);
+    }
+
+    fn texts(source: &str) -> Vec<(usize, usize, String)> {
+        lint_text(source)
+            .into_iter()
+            .map(|v| {
+                assert_eq!(v.kind, LiteralKind::Text);
+                (v.line, v.column, v.literal)
+            })
+            .collect()
+    }
+
+    fn text_literals(source: &str) -> Vec<String> {
+        lint_text(source).into_iter().map(|v| v.literal).collect()
+    }
+
+    #[test]
+    fn flags_text_on_every_visible_property() {
+        for property in [
+            "text",
+            "title",
+            "placeholder-text",
+            "accessible-label",
+            "accessible-description",
+            "accessible-value",
+            "accessible_label",
+        ] {
+            let source = format!("Text {{ {property}: \"Play\"; }}");
+            assert_eq!(
+                texts(&source),
+                vec![(1, property.len() + 10, "\"Play\"".to_owned())],
+                "{property}"
+            );
+        }
+    }
+
+    #[test]
+    fn allows_text_that_is_not_visible() {
+        for source in [
+            "text: \"\";",
+            "text: Strings.play;",
+            "id: \"home\";",
+            "page-title: \"home\";",
+            "subtitle: \"home\";",
+            "source: @image-url(\"play.svg\");",
+            "// text: \"Play\";\n/* title: \"Play\"; */",
+            "text: /* \"Play\" */ Strings.play;",
+        ] {
+            assert!(text_literals(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn flags_text_in_expressions() {
+        assert_eq!(
+            text_literals("text: playing ? \"Pause\" : (muted ? \"\" : \"Play\");"),
+            vec!["\"Pause\"", "\"Play\""]
+        );
+        assert_eq!(
+            text_literals("text: { if (a) { return \"One\"; } \"Two\" } id: \"three\";"),
+            vec!["\"One\"", "\"Two\""]
+        );
+        assert_eq!(text_literals("text: @tr(\"Play\");"), vec!["\"Play\""]);
+        assert_eq!(
+            text_literals("text: \"\\{n} items\";"),
+            vec!["\"\\{n} items\""]
+        );
+    }
+
+    #[test]
+    fn allows_ids_compared_in_expressions() {
+        assert!(text_literals("text: kind == \"film\" ? Strings.film : Strings.show;").is_empty());
+        assert!(text_literals("text: \"film\" != kind ? Strings.show : Strings.film;").is_empty());
+        assert_eq!(
+            text_literals("text: kind != \"film\" ? \"Show\" : \"film\" == kind ? \"Film\" : t;"),
+            vec!["\"Show\"", "\"Film\""]
+        );
+    }
+
+    #[test]
+    fn flags_text_in_assignments_but_not_comparisons_or_element_names() {
+        assert_eq!(
+            text_literals("clicked => { label.text = \"One\"; label.text += \"Two\"; }"),
+            vec!["\"One\"", "\"Two\""]
+        );
+        assert!(text_literals("visible: root.text == \"id\";").is_empty());
+        assert!(text_literals("title := Item { id: \"home\"; }").is_empty());
+    }
+
+    #[test]
+    fn a_text_value_ends_with_its_property() {
+        assert!(text_literals("text: a; id: \"b\";").is_empty());
+        assert!(text_literals("[{ text: a, id: \"b\" }]").is_empty());
+        assert!(text_literals("Text { text: a } Item { id: \"b\"; }").is_empty());
+        assert!(text_literals("function f(text: string) { g(\"b\"); }").is_empty());
+        assert!(text_literals("text: f(a, b[0]); id: \"c\";").is_empty());
+        assert_eq!(
+            text_literals("text: f(a, b[0], \"c\"); title: \"d\""),
+            vec!["\"c\"", "\"d\""]
+        );
+        assert_eq!(
+            text_literals("text: \"a;}\" + \"b\";"),
+            vec!["\"a;}\"", "\"b\""]
+        );
+    }
+
+    #[test]
+    fn flags_unterminated_text() {
+        assert_eq!(texts("text: \"Play\nid"), vec![(1, 7, "\"Play".to_owned())]);
+    }
+
+    #[test]
+    fn text_positions_count_lines_and_characters() {
+        assert_eq!(
+            texts("// ü\r\nid: \"ü\";\r\nid: \"ü\"; text: a +\r\n  \"ü\" + \"é\";"),
+            vec![(4, 3, "\"ü\"".to_owned()), (4, 9, "\"é\"".to_owned())]
+        );
+    }
+
+    #[test]
+    fn strings_viewer_and_test_files_may_hold_text() {
+        assert!(may_hold_text("crates/koma-ui/ui/strings.slint"));
+        assert!(may_hold_text(r"crates\koma-viewer\ui\viewer.slint"));
+        assert!(may_hold_text("crates/koma-ui/tests/probe.slint"));
+        assert!(!may_hold_text("crates/koma-ui/ui/app.slint"));
+        assert!(!may_hold_text("crates/koma-ui/ui/strings.slint/x.slint"));
+    }
+
+    #[test]
+    fn check_reports_text_outside_the_exempt_files() {
+        let mut sys = FakeSystem::default()
+            .with_capture(LS_FILES, "a.slint\ncrates/koma-ui/ui/strings.slint\n")
+            .with_file("a.slint", "text: \"Play\";\n")
+            .with_file("crates/koma-ui/ui/strings.slint", "title: \"Play\";\n");
+        let mut out = Vec::new();
+        assert!(!check(&mut sys, &mut out).unwrap());
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "a.slint:1:7: text literal \"Play\"; use the Strings global\n"
+        );
     }
 
     #[test]

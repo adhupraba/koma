@@ -19,6 +19,11 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `velvet-high` | #4A2C3C | `--velvet-3` | cast placeholder faces |
 | `surface-control` | `ivory` @ 6% | — | fields, chips, segmented controls, select buttons, ghost buttons (8%) |
 | `surface-hover` | `ivory` @ 5–14% | — | hover fills on rows, icon buttons and menu items |
+| `surface-round` | `ivory` @ 5% | — | round buttons of detail pages |
+| `surface-bar-button` | `house` @ 45% | — | round buttons of the top bar |
+| `switch-off` | `ivory` @ 16% | — | track of a switch that is off |
+| `slider-rail` | `ivory` @ 20% | — | rail of a slider |
+| `scroll-bar` | `ivory` @ 18% | — | scroll bar of sheets and menus |
 | `line` | `ivory` @ 12% | `--line` | hairline borders and separators |
 | `line-strong` | `ivory` @ 22% | `--line-2` | stronger outlines, scrub rail base |
 | `text-primary` | #F4E9D8 (ivory) | `--ivory` | titles, labels |
@@ -29,6 +34,7 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `accent-hover` | #F0BE60 | — | hovered accent fills |
 | `accent-deep` | #B9852C | `--brass-deep` | pressed accent, accent on light areas |
 | `on-accent` | #2A1408 (ink) | `--ink` | text and icons on accent fills |
+| `on-negative` | #2A0D08 | — | text on `negative` fills |
 | `bulb-off` | `accent` @ 18% | `--bulb-off` | unlit bulbs |
 | `positive` | #86BE84 | `--go` | add buttons (Edit Home) |
 | `negative` | #E2705F | `--stop` | remove, destructive actions, close caption hover |
@@ -127,6 +133,7 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `type-tagline` | Sans 400 italic | 19 | 1.15 | detail tagline |
 | `type-button` | Sans 600 | 16 (14 small) | 1 | buttons |
 | `type-nav` | Sans 500 | 15 | 1 | tabs, settings categories, list labels |
+| `type-control` | Sans 500 | 14 | 1 | segmented controls and selects |
 | `type-meta` | Sans 500 | 15 | 1 | facts row |
 | `type-card-title` | Sans 600 | 15 | 1 | card titles |
 | `type-menu` | Sans 500 | 14.5 | 1 | menu items |
@@ -168,12 +175,37 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `caption-round` | 24, gap 10, right inset 16 | Linux window buttons (`ivory` @ 10%, hover 20%; close hover `negative`) |
 | `mac-buttons-inset` | 100 | top bar left inset on macOS, clearing the system buttons (a constant: Slint reports no safe-area insets on macOS) |
 
+Controls and overlays (from the mock-up, added in step 7):
+
+| Token | Value | Use |
+|---|---|---|
+| `close-button` | 36 | close button of sheets and panels |
+| `segment` | 32 high, inset 16 | options of a segmented control; its thumb lies 3 (`thumb-inset`) inside the track |
+| `switch` | 44 × 26, knob 20 | switches |
+| `check-box` | 22, line 1.5 | check boxes |
+| `slider` | 22 high, rail 3, knob 16 | sliders |
+| `field` | 44 high, inset 14 | text fields |
+| `select-inset` | 16 start, 14 end | select buttons |
+| `button-inset`, `button-gap` | 26 (18 small), 10 (8 small) | inside pill buttons |
+| `overlay-gap` | 8 | from a menu or tooltip to its button and to the window's edges |
+| `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6, the panel 6 (`menu-inset`) |
+| `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
+| `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
+| `scroll-bar` | 4 wide, inset 2 | thin bar of a sheet or menu that scrolls |
+| `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top | inside sheets |
+| `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
+| `tooltip-inset` | 10 × 6 | tooltips |
+| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16, tick 15, check 14, caret 13 | icons by where they are |
+
 ## 7. Radius and elevation
 
 | Token | Value | Use |
 |---|---|---|
 | `radius-print` | 4 | artwork, tiles, genre signs (printed one-sheets have near-square corners) |
 | `radius-badge` | 3 | badges |
+| `radius-check-box` | 6 | check boxes |
+| `radius-tooltip` | 8 | tooltips |
+| `radius-menu-row` | 9 | menu lines |
 | `radius-field` | 10 | fields, list rows |
 | `radius-panel` | 14 | menus, source tiles, setting groups, stats |
 | `radius-sheet` | 18 | sheets |
@@ -181,6 +213,7 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `shadow-poster` | 0 30 60 #000 @ 45% | one-sheet poster, empty-state board |
 | `shadow-sheet` | 0 40 100 #000 @ 55% | sheets |
 | `shadow-menu` | 0 18 40 #000 @ 45% | menus |
+| `shadow-knob` | 0 1 4 #000 @ 40% | knob of a slider |
 | `glow-bulb` | 0 0 6–10 `accent` | lit bulbs, active tab dot |
 
 ## 8. Motion
@@ -206,6 +239,19 @@ off when Windows asks for reduced motion **[Call]**.
 | `motion-hero-rotate` | every 10 s | off | Home rotation, paused on pointer or focus |
 | `motion-idle` | 3 s | 3 s | player controls hide after no input while playing |
 | `motion-chase` | 900 ms per cycle, 150 ms steps | static | bulb spinner (a 150 ms `Timer` steps it) |
+| `motion-thumb` | 200 ms `ease-out-quart` | 0 | thumb of a segmented control |
+| `motion-switch` | 180 ms `ease-out-quart` | 0 | knob of a switch; its track colour fades with `ease-out` |
+| `motion-toast` | 200 ms `ease-out` | 0 | toast fades |
+| `motion-menu-level` | 160 ms `ease-out-quart` | 0 | a submenu slides 24 px and fades |
+| `motion-splash-lead` | 150 ms | 0 | before the first splash bulb |
+| `motion-splash-step` | 70 ms | 0 (all lit) | from one splash bulb to the next |
+| `motion-splash-bulb` | 120 ms `ease-out` | 0 | one splash bulb lights |
+| `motion-splash-hold` | 350 ms | 0 | after the last splash bulb |
+| `motion-splash-out` | 400 ms `ease-out` | 0 | splash fades out |
+| `toast-stay` | 4 s | 4 s | a toast stays |
+| `tooltip-delay` | 600 ms | 600 ms | hover before a tooltip |
+
+Scales: `sheet-scale` 0.92 (a sheet that enters or leaves), `press-scale` 0.97 (a pressed primary button).
 
 ## 9. Bulbs
 
@@ -226,3 +272,6 @@ buttons; **fill** for play/pause, transport and active states. Main glyphs: `mag
 `caret-left`, `play`, `pause`, `skip-back`, `skip-forward`, `arrow-counter-clockwise`, `arrow-clockwise`,
 `speaker-high`, `subtitles`, `list-numbers`, `gear-six`, `picture-in-picture`, `corners-out`, `check-circle`,
 `heart`, `list-plus`, `film-strip`, `folder-simple`, `folder-star`, `books`, `film-slate`, `television-simple`.
+Controls, menus and window buttons also use `caret-right`, `caret-down`, `check`, `x`, `minus`, `square`, `copy`,
+`sliders-horizontal`, `plus`, `keyboard` and `info`. Bundled so far are the ones that `koma-ui` uses
+([README](../../crates/koma-ui/README.md#fonts-and-icons)).
