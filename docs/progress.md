@@ -41,6 +41,9 @@ Phase 1 step 6 (`koma-subs`) is implemented ([6a plan](superpowers/plans/2026-12
   once on Windows (2026-12-23).
 
 ## Waiting on the owner
+A decision:
+- The 2 ms budget of the interface's thread: choose between another budget, a change in Slint and other options; their gains and costs are in [performance](testing/performance.md#step-7-the-interfaces-frames-2026-12-23), at the end of the section. Step 11 judges the budget.
+
 Open owner rows of the [verify register](verify-register.md):
 - V-01: the MacBook Air runs macOS 26 or later.
 - V-03: MacBook Air display, EDR headroom and refresh rate.
@@ -50,7 +53,6 @@ Open owner rows of the [verify register](verify-register.md):
 - V-51: Flathub verification if the repository moves to an organisation.
 - V-52: Windows signing provider and Microsoft Artifact Signing eligibility.
 - V-75: record the Windows PC's display in the hardware matrix.
-- The 2 ms budget of the interface's thread: choose between another budget, a change in Slint and other options; their gains and costs are in [performance](testing/performance.md#step-7-the-interfaces-frames-2026-12-23), at the end of the section. Step 11 judges the budget.
 - V-73: swipe up and down over a shelf of the gallery (`cargo run --release -p koma-ui --example gallery`) on the laptop's trackpad, a little sideways too: the page should scroll.
 - V-84: a Mac with only the Xcode command line tools lets bindgen find libclang.
 - Say whether the tone example (`cargo run -p koma-audio --example tone`), played on the laptop's speakers on 2026-12-12, came from the left before the right.
@@ -64,8 +66,8 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 7, comparison with the mock-up (`feat/ui-parity`, 2026-12-23):
-- The interface's thread takes 2.2 to 5.0 ms per frame at p99 on the AMD 780M (9.6 ms at most, 5.6 ms p99 in the worst run), above its budget of 2 ms, and 2 to 12 frames of a scene are late (13 in the worst run) ([results](testing/performance.md#step-7-the-interfaces-frames-2026-12-23)). A covered page is now kept as one picture (branch `perf/ui-frame-time`): under a sheet or menu 7 to 12 % of the frames take more than 2 ms instead of 20 to 40 %, but the p99 is the same, because the frames that create a page, sheet or menu set it. Slint draws the whole window for each frame, and nothing in `koma-ui` alone is known to meet the budget.
-- A held arrow key in the grid has one interval of about 30 ms (five vsyncs) in every run. Not traced.
+- The interface's thread takes 2.2 to 5.0 ms per frame at p99 on the AMD 780M (9.6 ms at most, 5.6 ms p99 in the worst run), above its budget of 2 ms, and 2 to 12 frames of a scene are late (13 in the worst run) ([results](testing/performance.md#step-7-the-interfaces-frames-2026-12-23)). A covered page is now kept as one picture (branch `perf/ui-frame-time`): under a sheet or menu 6 to 12 % of the frames take more than 2 ms instead of 19 to 40 %, but the p99 is no better, because the frames that create a page, sheet or menu set it. Slint draws the whole window for each frame, and nothing in `koma-ui` alone is known to meet the budget.
+- What a page costs that changes while a sheet or menu covers it, as by a spinner or a picture that fades in, is not measured: it is drawn into its picture again for each frame. Measure it with the first screen that has such content (step 11).
 - The spec and the mock-up disagree on the line height of headings, sheet titles and the splash: factor 1 of the font's own height (1.197 em) in [theme tokens](design/theme-tokens.md#5-typography), CSS `line-height: 1` (1 em) in the mock-up. The spec wins, so these texts take up to 6 px more, and the bulbs of the splash lie about 13 px lower than in the mock-up. The owner may prefer the mock-up's; then the tokens change to a factor of 0.84.
 - The mock-up's app menu shows `?` beside "Keyboard shortcuts"; the spec has no such key. The spec wins; the mock-up is not changed yet.
 - What a card shows on hover (3 px up, play button), its corner bulb, tiles, genre signs and bulb frames are drawn by no component of `koma-ui` yet. They come with the screens in step 11.

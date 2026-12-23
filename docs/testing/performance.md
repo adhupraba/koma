@@ -407,7 +407,8 @@ files have not been measured.
 `cargo run --release -p koma-ui --example gallery -- --measure` plays each scene for 4 s and closes the window. Linux
 development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV, `DRI_PRIME=0`), a normal Wayland window of 1440 × 900 on the
 165 Hz panel at scale 1.33, mains power, balanced power profile. Four runs, in turn with runs of the code before (below); load
-average 5.6 when they began, just after a build, and 0.5 at the end. A cell gives, in ms, the median of the runs' p50 and p99 and, in
+average 5.6 when they began, just after a build, and 0.5 at the end. A throwaway library was loaded that marks the end of each
+frame; it adds about 0.03 ms to a frame here. A cell gives, in ms, the median of the runs' p50 and p99 and, in
 parentheses, the p99 of the worst run and the longest single value of all runs.
 
 - **Interval:** from one frame's start to the next, while something moves. A held arrow key that moves the focus to a card in
@@ -450,19 +451,29 @@ parentheses, the p99 of the worst run and the longest single value of all runs.
 
 **A covered page is one picture.** While a sheet or menu is there, Slint keeps the page below it as a texture
 (`cache-rendering-hint`, set by `PageBridge.covered`) and does not walk its items again. Runs without and with it, in turn,
-four each, all frames of a scene together (about 1,400), UI thread in ms:
+four each, all frames of a scene together (1,332 to 1,448), UI thread in ms. These are the runs of the table above, from the
+library's marks and without its own 0.03 ms, so the longest values are that much lower:
 
 | Scene | p50 | p95 | p99 | Frames over 2 ms | Longest of each run |
 |---|---|---|---|---|---|
 | sheet | 1.68 → 1.38 | 2.51 → 2.29 | 4.04 → 4.12 | 26 % → 12 % | 4.5 to 7.3 → 6.9 to 9.5 |
 | glass sheet | 1.64 → 1.31 | 2.39 → 2.11 | 4.17 → 4.31 | 21 % → 7 % | 5.0 to 6.2 → 5.0 to 6.4 |
-| menu | 1.67 → 1.40 | 2.51 → 2.45 | 4.52 → 4.31 | 20 % → 11 % | 5.6 to 7.8 → 5.7 to 7.7 |
+| menu | 1.63 → 1.34 | 2.50 → 2.17 | 4.26 → 4.28 | 19 % → 6 % | 3.8 to 4.9 → 3.9 to 5.1 |
 | menu over grid | 1.91 → 1.47 | 2.85 → 2.38 | 4.81 → 5.04 | 40 % → 9 % | 4.6 to 5.4 → 4.6 to 6.2 |
-| glass sheet over grid | 1.93 → 1.43 | 2.73 → 2.25 | 4.49 → 4.18 | 39 % → 10 % | 4.5 to 5.9 → 4.5 to 5.6 |
+| glass sheet over grid | 1.93 → 1.43 | 2.73 → 2.25 | 4.49 → 4.18 | 39 % → 10 % | 4.5 to 5.9 → 4.5 to 5.7 |
 
-Over all scenes the mean falls from 1.82 to 1.68 ms. The p99 of these scenes does not change, and the first sheet takes about
-2 ms longer, once. The texture is as large as the window (9 MB here) and exists only while the page is covered. Scenes without
-a sheet or menu differ by up to 0.1 ms between the two, which is the noise.
+The mean of a run, over all frames that follow another within 100 ms, falls from 1.82 to 1.68 ms (median of the four runs). The
+p99 of these scenes does not fall. The first sheet of a run takes longer, once: 5.7 → 8.4 ms, the mean of the four runs.
+
+In the scenes without a sheet or menu the mean per frame changes by −0.03 to +0.10 ms. That is mostly noise: between runs of the
+same code this mean differs by up to 0.27 ms. The tab change may really be a little slower: its p50 went from 1.79 to 1.92 ms and its
+frames over 2 ms from 29 % to 43 %, and in all runs of that day with the change the p50 was 1.87 to 1.99 ms (six runs), without
+it 1.70 to 1.88 ms (eleven runs). With one row less beyond the view as well (below), it was 1.71 to 1.97 ms (six runs). The cause
+is not known.
+
+The texture is as large as the window (9 MB here). Slint lets go of it when it next draws the page without a cover; whether Skia
+keeps that memory for later was not checked. Not measured either: a page that changes while it is covered, as by a spinner or a
+picture that fades in. It is then drawn into the texture again for each frame, which should cost at least as much as drawing it without one.
 
 **The picture stays the same.** 17 still scenes at scale 1 and 1.33, drawn by the software GPU (lavapipe, Xvfb) before and
 after the change: identical without a sheet or menu; with one, at most 0.1 % of the pixels differ, by one level of 255. After the

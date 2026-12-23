@@ -125,6 +125,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A turn of the wheel over a shelf that goes both ways belongs to the shelf when more of it goes sideways, else to the page
   (`focus::list::drifts`). With Shift, a wheel that turns only up or down still scrolls the shelf.
 - Opacity and transforms go on `Glass` itself, never on a parent.
+- No `Glass` in the content of a page. While a sheet or menu covers the page, Slint keeps that content as one picture, and
+  glass in it would no longer blur what lies outside, the page's background (read in Slint 1.19.1 on 2026-12-23:
+  `visit_layer` in `i-slint-renderer-skia-1.19.1/itemrenderer.rs`). The top bar and the overlays are outside.
 - Only `Palette.room` and `Motion` change at run time. Set `Motion.reduced` and never a single duration: that would
   replace its binding, and it would no longer follow `reduced`.
 - A `Timer` on `hero-rotate` or `chase-step` runs only while that token is above zero.
