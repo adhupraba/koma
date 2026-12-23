@@ -101,6 +101,8 @@ impl FocusEngine {
     /// Queues a move and says whether a census must start now.
     pub fn request(&mut self, direction: Direction) -> bool;
     pub fn report(&mut self, node: Node);
+    /// A shelf or grid reports itself; inside it the focus moves by the items' numbers.
+    pub fn report_list(&mut self, list: List);
     /// Ends a census: the new target, if any, and whether another census must start.
     pub fn resolve(&mut self) -> Resolution;
     /// Slint gave a node the focus (Tab, click or our own request).
@@ -186,7 +188,8 @@ Names may change while building; a change is made here first, because other lane
 | 7-3b `feat/ui-pages` | 6, 8, 10 | pages, placement, button order | 84 |
 | 7-4a `feat/ui-state` | 11, `shell.rs` of 12 | strings, shell state; still no generated code | 123 |
 | 7-4b `feat/ui-components` | 12, 13, 14 | bridge, components, overlays in Slint | 32 |
-| 7-5 `feat/ui-shell` | 15 | shell, gallery | to be counted |
+| 7-5a `feat/ui-shell-a` | `focus.rs`, `focus/list.rs` and `pages.rs` of 15 | lists in the focus engine, pages over time | 104 |
+| 7-5b `feat/ui-shell` | rest of 15 | shell, gallery | 65 |
 | 7-6 `feat/ui-chrome` | 16, 17 | `koma-platform` on Linux, window buttons | about 35 |
 | 7-7 to 7-9 | 18, 19, 20 | Windows, macOS, gamepad | set when unblocked |
 

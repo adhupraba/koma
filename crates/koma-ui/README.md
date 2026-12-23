@@ -8,10 +8,16 @@ host, splash) and the gallery follow.
 
 ## Public API
 Rust modules, without Slint types; times are passed in, so none reads a clock:
-- `focus` — `FocusEngine` (scopes, census, ring), `focus::spatial::nearest`, and `focus::list` with `step` and `visible`
-  for virtualised lists; the types `Direction`, `Rect`, `Size`, `Point`, `Scope`
-  ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)).
+- `focus` — `FocusEngine` (scopes, census, ring), `focus::spatial::nearest`, and the types `Direction`, `Rect`, `Size`,
+  `Point`, `Scope` ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)). A shelf or grid takes part in a census as a
+  `List` (`report_list`): inside it the focus moves by the items' numbers, and `Resolution` says whether the target has no
+  element yet (`missing`) and whether an arrow key led there (`moved`).
+- `focus::list` — for virtualised lists: `step`, `visible`, `cells` (the items to create), `scrolled` (the offset that
+  shows an item), and `cell_id` and `cell_of` for the ids of the items.
 - `nav` — `Navigation`: the tab and its stack of pages, with their phases and what is visible.
+- `pages` — `Pages` runs a `Navigation` over time. `push`, `pop`, `switch_tab` and `inserted` start the movements,
+  `advance` ends those that are due and returns the scopes of the pages that are gone, `next_wake` says when. `views` gives
+  each page's `Place`, which Slint animates to; `current`, `tab`, `at_first_page` and `is_scrolled` are for the top bar.
 - `overlay` — `Overlays`: sheets, the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
   `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
   menu does not open with its focus there.
@@ -86,7 +92,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A screen reader reaches covered and disabled elements, so each `accessible-action-*` checks `active` first.
 - A control in a sheet or menu that leaves takes the press and does nothing (`FocusBridge.leaving`), so that a double click
   acts once and does not reach the layer below. This is not `active`: Undo in a fading toast and window buttons above a
-  sheet still work. The scrim of a leaving sheet and the backdrop of a leaving menu take presses in the same way.
+  sheet still work. The scrim of a leaving sheet and the backdrop of a leaving menu take presses in the same way, and hold
+  the wheel back too. All of this lasts only as long as the exit: with reduced motion there is none, so the layer is gone
+  at once and a second click reaches what is below.
 - Rows of a menu are matched by their id and changed in place while `Menu::turns` stays the same; a new level gets new
   elements, which slide in.
 - A held Enter acts once: repeated presses are ignored.
@@ -106,7 +114,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - An animation starts only from a value that was read before the change, as a drawn property is. An overlay therefore
   reads its closed values in `init`: its opening may come before the first frame.
 - A `TouchArea` that gets disabled while it handles a press passes the press on to what is below it
-  (`i-slint-core-1.19.1/items/input_items.rs`). The menu closes on the release for that reason.
+  (`i-slint-core-1.19.1/items/input_items.rs`). The scrim of a leaving sheet and the backdrop of a leaving menu therefore
+  stay enabled and ignore the press instead.
 - After a change of an `if` or a model, the handlers of the old elements can still run once, after the `init` of the new
   ones. An id that is used by both would focus the old one, so the ids of menu lines contain their level.
 - `focus()` on a `FocusScope` that is disabled gives the focus to another element, so `Control` and `Field` ask

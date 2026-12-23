@@ -42,6 +42,55 @@ pub fn visible(
     first.saturating_sub(overscan).min(end)..end
 }
 
+/// How many rows of a grid, or items of a shelf, exist beyond each end of the visible part, so that scrolling and Tab
+/// find them there.
+const OVERSCAN: usize = 2;
+
+/// The items to create for a grid of `columns` that lies `offset` above the viewport; `item` and `gap` are the height of
+/// a row and of the space below it. A shelf is a grid on its side with one column.
+#[must_use]
+pub fn cells(
+    offset: f32,
+    viewport: f32,
+    item: f32,
+    gap: f32,
+    count: usize,
+    columns: usize,
+) -> Range<usize> {
+    let columns = columns.max(1);
+    let rows = visible(
+        offset,
+        viewport,
+        item,
+        gap,
+        count.div_ceil(columns),
+        OVERSCAN,
+    );
+    (rows.start * columns).min(count)..(rows.end * columns).min(count)
+}
+
+/// The scroll offset that shows `length` from `start` on, `lead` clear of the viewport's start, with the least
+/// movement from `offset`. What does not fit shows its start. Offsets past the end are left to the list.
+#[must_use]
+pub fn scrolled(offset: f32, viewport: f32, start: f32, length: f32, lead: f32) -> f32 {
+    let latest = start - lead;
+    let earliest = start + length - viewport;
+    offset.max(earliest).min(latest).max(0.0)
+}
+
+/// The id of an item's element in the list `list`.
+#[must_use]
+pub fn cell_id(list: &str, index: usize) -> String {
+    format!("{list}/{index}")
+}
+
+/// The list and the number of the item with this id; `None` for an element that is not in a list.
+#[must_use]
+pub fn cell_of(id: &str) -> Option<(&str, usize)> {
+    let (list, index) = id.rsplit_once('/')?;
+    Some((list, index.parse().ok()?))
+}
+
 /// A whole number of items; below zero, as while a list is pulled past its start, it is zero.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // `as` saturates, which is what is wanted
 fn whole(items: f32) -> usize {
@@ -154,5 +203,38 @@ mod tests {
         assert_eq!(visible(0.0, 300.0, 0.0, 0.0, 10_000, 1), 0..0);
         assert_eq!(visible(0.0, 300.0, 0.0, 10.0, 10_000, 1), 0..0);
         assert_eq!(visible(0.0, 300.0, -1.0, 10.0, 10_000, 1), 0..0);
+    }
+
+    #[test]
+    fn the_items_of_whole_rows_exist() {
+        // Rows of 90 with gaps of 10, of which 3 to 6 show, and two more on each side.
+        assert_eq!(cells(350.0, 300.0, 90.0, 10.0, 100, 4), 4..36);
+        assert_eq!(cells(0.0, 300.0, 90.0, 10.0, 11, 4), 0..11);
+        assert_eq!(cells(350.0, 300.0, 90.0, 10.0, 100, 1), 1..9);
+        assert_eq!(cells(9000.0, 300.0, 90.0, 10.0, 11, 4), 11..11);
+        // No column yet, before the first layout, counts as one.
+        assert_eq!(cells(0.0, 100.0, 90.0, 10.0, 100, 0), 0..3);
+    }
+
+    #[test]
+    fn a_list_scrolls_by_the_least_distance() {
+        let to = |offset, start, length| scrolled(offset, 500.0, start, length, 70.0);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(to(100.0, 200.0, 50.0), 100.0), "it shows whole");
+        assert!(near(to(100.0, 170.0, 430.0), 100.0), "it just fits");
+        assert!(near(to(100.0, 580.0, 50.0), 130.0), "down");
+        assert!(near(to(100.0, 160.0, 50.0), 90.0), "up, clear of the lead");
+        assert!(near(to(100.0, 20.0, 50.0), 0.0), "not past the start");
+        assert!(near(to(0.0, 300.0, 600.0), 230.0), "too long: its start");
+    }
+
+    #[test]
+    fn an_id_names_the_list_and_the_item() {
+        assert_eq!(cell_id("films", 12), "films/12");
+        assert_eq!(cell_of("films/12"), Some(("films", 12)));
+        assert_eq!(cell_of("a/b/3"), Some(("a/b", 3)));
+        for other in ["films", "films/", "films/x", "films/-1"] {
+            assert_eq!(cell_of(other), None, "{other}");
+        }
     }
 }
