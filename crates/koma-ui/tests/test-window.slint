@@ -9,6 +9,8 @@ import { Slider } from "../ui/components/slider.slint";
 import { Field } from "../ui/components/field.slint";
 import { Artwork } from "../ui/components/artwork.slint";
 import { Bulbs, Spinner } from "../ui/components/bulbs.slint";
+import { FocusRing } from "../ui/components/focus-ring.slint";
+import { Label } from "../ui/components/label.slint";
 import { Select } from "../ui/components/select.slint";
 import { Glass } from "../ui/components/glass.slint";
 import { Sheet } from "../ui/overlays/sheet.slint";
@@ -18,9 +20,9 @@ import { PageBridge, PageKind, PageState } from "../ui/shell/bridge.slint";
 import { Grid, Shelf } from "../ui/shell/list.slint";
 import { Page } from "../ui/shell/page.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
-import { Icons, Palette, Size, Space } from "../ui/theme/theme.slint";
+import { Icons, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.slint";
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
-export { Motion, Palette, Size, Space } from "../ui/theme/theme.slint";
+export { Motion, Palette, Radius, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
@@ -322,6 +324,27 @@ export component AppWindow inherits ShellWindow {
     // Not when the real bar is there.
     property <int> bar-scope: PageBridge.pages.length == 0 ? 1 : 99;
 
+    // What the tests cannot read from an element.
+    out property <brush> bar-button-fill: bar-button.background;
+    out property <brush> close-button-fill: close-button.background;
+    out property <bool> cuts-title: title.overflow == TextOverflow.clip;
+    out property <bool> cuts-text: text.overflow == TextOverflow.clip;
+    out property <length> square-ring: square.outer-radius;
+    out property <length> round-ring: round.outer-radius;
+    out property <length> round-ring-reach: round.reach;
+
+    title := Label {
+        style: Type.page-title;
+        visible: false;
+    }
+    text := Label {
+        style: Type.body;
+        visible: false;
+    }
+    square := FocusRing { }
+    round := FocusRing {
+        radius: Radius.field;
+    }
     // The bar has scope 1, the page scope 2 and the page of controls scope 3.
     bar := Button {
         x: Space.page-inset;
@@ -337,7 +360,7 @@ export component AppWindow inherits ShellWindow {
             root.open-menu(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
         }
     }
-    RoundButton {
+    bar-button := RoundButton {
         x: 6 * Space.page-inset;
         y: 0px;
         kind: RoundKind.bar;
@@ -355,6 +378,16 @@ export component AppWindow inherits ShellWindow {
         label: "Like";
         lit: true;
         icon: Icons.info;
+    }
+    // No scope of the tests is that of this one: it takes the pointer only.
+    close-button := RoundButton {
+        x: 10 * Space.page-inset;
+        y: 0px;
+        kind: RoundKind.close;
+        scope: 98;
+        node: "Dismiss";
+        label: "Dismiss";
+        icon: Icons.x;
     }
     Glass {
         x: 12 * Space.page-inset;

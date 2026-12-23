@@ -197,7 +197,10 @@ Where the catalogue gives a range, there is one token per element with the mock-
 `cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
 `build.rs` also compiles two files that only the tests use, because Rust reaches Slint globals through a component:
 `tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
-`tests/theme-probe.slint`. The headless backend draws nothing, so the look (glass, shadows, text) is checked by eye in the
+`tests/theme-probe.slint`. The headless backend draws nothing and does not read colours, radii or shadows. The unit tests check
+those of an element in `tests/test-window.slint` that has them as properties: that titles are not cut off, that the ring of a
+square element is square and that a close button keeps its fill under the pointer. The rest of the look (glass, shadows, that
+the bulbs of the spinner do not glow, text as drawn) is checked by eye in the
 gallery: `cargo run -p koma-ui --example gallery` opens a normal window. Its Films page has 10,000 items, and its Shows page
 has all controls and the switches for reduced motion, the pseudo-locale and the flat window buttons of Windows. On Linux it
 follows the desktop's button order and reduced motion. It includes `src/bind.rs` as a module of its own,

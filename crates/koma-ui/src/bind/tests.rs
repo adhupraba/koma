@@ -1460,6 +1460,42 @@ fn the_labels_of_a_menu_start_behind_a_column_of_icons() {
 }
 
 #[test]
+fn a_close_button_keeps_its_fill_under_the_pointer() {
+    let stage = Stage::new();
+    let fills = || {
+        let window = &stage.window;
+        (window.get_bar_button_fill(), window.get_close_button_fill())
+    };
+    let hover = |label| {
+        let place = stage.find(label).absolute_position();
+        stage.move_pointer(place.x + 9.0, place.y + 9.0);
+    };
+    let resting = fills();
+    hover("More");
+    stage.pass(500);
+    assert_ne!(fills().0, resting.0);
+    hover("Dismiss");
+    stage.pass(500);
+    assert_eq!(fills(), resting);
+}
+
+#[test]
+fn the_ring_of_a_square_element_is_square() {
+    let window = Stage::new().window;
+    assert!(near(window.get_square_ring(), 0.0));
+    let round = window.get_round_ring_reach() + window.global::<ui::Radius>().get_field();
+    assert!(near(window.get_round_ring(), round));
+}
+
+/// Slint cuts a text off at its box unless it may be elided. The box of a title is lower than its letters.
+#[test]
+fn only_titles_show_what_leaves_their_line() {
+    let window = Stage::new().window;
+    assert!(!window.get_cuts_title());
+    assert!(window.get_cuts_text());
+}
+
+#[test]
 fn a_separator_is_a_whole_number_of_display_pixels_high() {
     let stage = Stage::new();
     stage.open_menu(items());
