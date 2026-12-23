@@ -10,7 +10,10 @@ export struct Shadow {
 export global Elevation {
     out property <Shadow> poster: { offset-y: 30px, blur: 60px, color: #000000.with-alpha(45%) };
     out property <Shadow> sheet: { offset-y: 40px, blur: 100px, color: #000000.with-alpha(55%) };
-    out property <Shadow> menu: { offset-y: 18px, blur: 40px, color: #000000.with-alpha(45%) };
+    // The shadows of glass. Slint draws a shadow with the alpha of its panel, so theirs is that much higher: beside the
+    // panel it has the strength of the design, 45 % for a menu and 55 % for a sheet.
+    out property <Shadow> menu: { offset-y: 18px, blur: 40px, color: #000000.with-alpha(45% / 62%) };
+    out property <Shadow> sheet-glass: { offset-y: 40px, blur: 100px, color: #000000.with-alpha(55% / 82%) };
 
     // glow-bulb, 6 to 10 px by element as in the mock-up: progress bulbs, hero rotation bulbs, the active tab's dot.
     out property <Shadow> glow-bulb: { offset-y: 0px, blur: 6px, color: Palette.accent };

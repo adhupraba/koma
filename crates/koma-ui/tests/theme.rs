@@ -791,7 +791,21 @@ fn shadows_glows_and_blur_match_the_design() {
         colour(0, 45.0),
     );
     assert_shadow("sheet", elevation.get_sheet(), 40.0, 100.0, colour(0, 55.0));
-    assert_shadow("menu", elevation.get_menu(), 18.0, 40.0, colour(0, 45.0));
+    // Slint draws a shadow through its panel's own opacity: 62 % for a menu and 82 % for a glass sheet.
+    assert_shadow(
+        "sheet-glass",
+        elevation.get_sheet_glass(),
+        40.0,
+        100.0,
+        colour(0, 55.0 / 0.82),
+    );
+    assert_shadow(
+        "menu",
+        elevation.get_menu(),
+        18.0,
+        40.0,
+        colour(0, 45.0 / 0.62),
+    );
     assert_shadow("glow-bulb", elevation.get_glow_bulb(), 0.0, 6.0, accent);
     assert_shadow(
         "glow-rotation",

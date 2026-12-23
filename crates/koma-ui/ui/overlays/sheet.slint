@@ -58,7 +58,7 @@ export component Sheet inherits Rectangle {
         border-radius: Radius.sheet;
         drop-shadow-offset-y: Elevation.sheet.offset-y;
         drop-shadow-blur: Elevation.sheet.blur;
-        drop-shadow-color: Elevation.sheet.color;
+        drop-shadow-color: root.glass ? Elevation.sheet-glass.color : Elevation.sheet.color;
         opacity: root.open ? 1 : 0;
         transform-scale-x: root.open ? 1 : Motion.sheet-scale;
         transform-scale-y: self.transform-scale-x;

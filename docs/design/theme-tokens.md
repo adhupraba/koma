@@ -232,10 +232,13 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `radius-sheet` | 18 | sheets |
 | `radius-pill` | height / 2 | buttons, chips, segmented controls, toasts |
 | `shadow-poster` | 0 30 60 #000 @ 45% | one-sheet poster, empty-state board |
-| `shadow-sheet` | 0 40 100 #000 @ 55% | sheets |
+| `shadow-sheet` | 0 40 100 #000 @ 55% | sheets (`sheet-glass` for glass ones, see below) |
 | `shadow-menu` | 0 18 40 #000 @ 45% | menus |
 | `shadow-knob` | 0 1 4 #000 @ 40% | knob of a slider |
 | `glow-bulb` | 0 0 6–10 `accent` | lit bulbs, active tab dot |
+
+Slint draws a shadow with the opacity of its panel. The colours in code for menus and glass sheets are therefore 45% / 62% and
+55% / 82% black, which gives the values above beside the panel. Unlike CSS, Slint also draws the shadow under the glass.
 
 ## 8. Motion
 
