@@ -403,6 +403,30 @@ one that changes every frame. "Off" is the same clip with subtitles off. GPU col
 step 6d; it is a deferred finding in [progress](../progress.md#deferred-findings), to be fixed as its own change. Real
 files have not been measured.
 
+### GPU time of the interface (2026-12-24)
+`koma-ui`'s gallery with `--measure`, release, on the Linux development laptop: 2560 × 1600 panel at 165 Hz (6.06 ms per
+frame) driven by the AMD 780M, mains power, balanced profile, build of `d92bc57`. A throwaway Vulkan layer put a timestamp
+around every queue submission (Skia's and wgpu's); a frame's GPU time is their sum, without the gaps between them. Three
+runs per GPU in the normal window (1921 × 1201), one maximised (2560 × 1557). A second agent checked the figures against
+the raw data.
+
+| GPU, window | p50 by scene | Highest scene p99 | Longest frame | Frames over 6.06 ms | Late frames per run |
+|---|---|---|---|---|---|
+| AMD 780M, normal | 0.47–2.28 ms | 2.76 ms | 4.15 ms | 0 | 31–48 of about 3,420 |
+| RTX 4060, normal | 0.15–0.77 ms | 2.89 ms | 3.18 ms | 0 | 177–307 of about 3,100 |
+| AMD 780M, maximised | 0.76–3.71 ms | 4.56 ms | 5.43 ms | 0 | one run |
+| RTX 4060, maximised | 0.17–0.88 ms | 8.17 ms | 8.24 ms | 21 of 3,911 | one run |
+
+- **No GPU work needs to be saved now** for the interface alone at 165 Hz in the normal window. The AMD GPU stayed at
+  800 of 2700 MHz. Maximised, the reserve is smaller, and the RTX 4060 went over the period in two sheet scenes while in a
+  reduced power state (cause not proven).
+- **The RTX 4060's frames are copied over PCIe to the AMD GPU**, which drives the panel. The copy is not in the figures
+  (about 4.6 ms calculated at PCIe generation 1). It has about five times as many late frames as the AMD GPU; its low power
+  states slow both drawing and copy, and the two shares were not separated.
+- **Not to be assumed:** a frame below 6.06 ms of GPU time is not thereby on time (from its first submission until the GPU
+  was done, some frames took longer); the wheel scenes turn the wheel every 8 ms and say nothing about 165 Hz. Not
+  measured: video under the interface, 240 Hz, battery power, the compositor.
+
 ### Step 7: the interface's frames (2026-12-23)
 `cargo run --release -p koma-ui --example gallery -- --measure` plays each scene for 4 s and closes the window. Linux
 development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV, `DRI_PRIME=0`), a normal Wayland window of 1440 × 900 on the
