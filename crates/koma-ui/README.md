@@ -25,7 +25,8 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   menu does not open with its focus there.
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat.
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
-  desktop's setting; `bind::show_window_buttons` shows them.
+  desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
+  `bind::show_window_buttons` shows them.
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
   what it does not do itself. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
@@ -43,6 +44,7 @@ Slint:
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
+  `TooltipArea` (gives a control a tooltip),
   `ScrollArea` (clips and scrolls, for pages, sheets and menus).
 - `ui/overlays/` — `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
@@ -100,7 +102,7 @@ Where the catalogue gives a range, there is one token per element with the mock-
   that exist before the `Bridge` need no call unless they are in the main scope.
 - Scope 1 is the top bar (`shell::BAR`), 8 the window buttons (`focus::WINDOW`), pages have scopes from 10 on, and those
   below zero belong to overlays. Tab reaches the window buttons unless a sheet or menu is open, an arrow key only leaves them,
-  and a click on one does not move the focus (`Control.focus-on-press`). In an
+  and using one, also with a screen reader and above a sheet or menu, does not move the focus (`Control.takes-focus`). In an
   overlay the element that takes the focus scrolls itself into view. A page and a shelf scroll to it when a key moved the
   focus, clear of the top bar, by the distance that `focus::list::scrolled` gives; a click scrolls nothing. The one exception is
   `Field`: its `TextInput` takes the focus itself and cannot be made larger than the page as `Control`'s `FocusScope` is,
@@ -174,6 +176,12 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - `WindowMoveArea` takes over a press once the pointer has moved 8 px, also one on a control inside it, which then is not
   clicked (`i-slint-core-1.19.1/items/drag_n_drop.rs`; headless test). The testing backend counts the moves only with its
   `internal` feature, which changes its other functions, so the tests check the click alone.
+- On Wayland winit does not know whether a window is minimised (`is_minimized` gives `None`,
+  `winit-0.30.13/src/platform_impl/linux/wayland/window/mod.rs:368`), so Slint's `minimized` stays true after the window is back.
+  Then a second request to minimise does nothing, and Slint no longer follows the desktop's maximised state
+  (`i-slint-backend-winit-1.19.1/winitwindowadapter.rs:1357`). `bind` sets it back when the window becomes active again, which
+  Slint tells only the element with the focus, or when the pointer is pressed (headless tests; V-24 is the check on a real
+  desktop). A mere move of the pointer does not count: on X11 it may come before the window goes and would bring it back.
 - `close()` of a window asks `on_close_requested` first, like the desktop's own close button.
 - `resize-border-width` works only while the window has no frame, and takes the press before any element
   (`i-slint-backend-winit-1.19.1/drag_resize_window.rs`). It is 0 while the window is maximised or in full screen.

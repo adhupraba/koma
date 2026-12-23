@@ -1,0 +1,25 @@
+import { OverlayBridge } from "../overlays/bridge.slint";
+
+// Gives the control that it fills a tooltip. Only controls with one contain it, so that cards and rows carry no change
+// handler for nothing.
+export component TooltipArea {
+    in property <int> scope;
+    in property <string> node;
+    in property <string> text;
+    in property <bool> hovered;
+
+    width: 100%;
+    height: 100%;
+    changed hovered => {
+        if (root.hovered) {
+            OverlayBridge.hover(root.scope, root.node, root.text, {
+                x: root.absolute-position.x,
+                y: root.absolute-position.y,
+                width: root.width,
+                height: root.height,
+            });
+        } else {
+            OverlayBridge.unhover(root.scope, root.node);
+        }
+    }
+}

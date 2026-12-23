@@ -1859,6 +1859,7 @@ fn a_window_that_is_gone_ends_quietly() {
     let weak = window.as_weak();
     drop(window);
     assert!(weak.upgrade().is_none());
+    bridge.0.is_back();
     bridge.set_reduced_motion(true);
     bridge.update(|shell, now| shell.close_sheet(sheet, now));
     assert_eq!(bridge.0.shell.borrow().sheets()[0].phase, Phase::Leaving);

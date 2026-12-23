@@ -1,6 +1,5 @@
 // What Rust says about pages and lists, and what they report (step 7 design §5.4 and §6).
 import { Place } from "../overlays/bridge.slint";
-import { Size, Space } from "../theme/theme.slint";
 
 export enum TabName {
     home,
@@ -90,12 +89,10 @@ export enum WindowAction {
     close,
 }
 
+// As in chrome.rs.
 export enum CaptionStyle {
-    // Round buttons, as on Linux.
     round,
-    // Flat ones as high as the top bar, as on Windows.
     flat,
-    // The system's own, as on macOS.
     system,
 }
 
@@ -104,16 +101,22 @@ export global WindowBridge {
     in property <int> scope;
     // From left to right.
     in property <[WindowAction]> buttons: [WindowAction.minimise, WindowAction.maximise, WindowAction.close];
-    in-out property <CaptionStyle> style: Platform.os == OperatingSystemType.windows ? CaptionStyle.flat
-        : Platform.os == OperatingSystemType.macos ? CaptionStyle.system : CaptionStyle.round;
-    // The window's own properties; it follows them.
+    in-out property <CaptionStyle> style;
+    // The window's own properties; it follows them. On Wayland it is not told that it is no longer minimised: Rust sets
+    // that back.
     in-out property <bool> minimised;
     in-out property <bool> maximised;
     in-out property <bool> full-screen;
 
+    pure callback start-of(style: CaptionStyle) -> length;
+    pure callback end-of(style: CaptionStyle, buttons: float) -> length;
     // Where a row at the top of the window starts, and the space it leaves at its end.
-    out property <length> inset-start: root.style == CaptionStyle.system ? Space.mac-buttons-inset : Space.page-inset;
-    out property <length> inset-end: root.style == CaptionStyle.system || root.buttons.length == 0 ? Space.page-inset
-        : root.style == CaptionStyle.flat ? root.buttons.length * Size.caption-button-width + Space.caption-clear-flat
-        : root.buttons.length * (Size.caption-round + Space.caption-round-gap) - Space.caption-round-gap + Space.caption-round-inset + Space.caption-clear-round;
+    out property <length> inset-start: root.start-of(root.style);
+    out property <length> inset-end: root.end-of(root.style, root.buttons.length);
+
+    public function toggle-maximised() {
+        if (!root.full-screen) {
+            root.maximised = !root.maximised;
+        }
+    }
 }

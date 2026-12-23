@@ -18,7 +18,7 @@ mod measure;
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
 use koma_ui::{chrome, focus, input, nav, overlay, pages, shell, strings};
 
-use bind::{Bridge, show_strings};
+use bind::{Bridge, show_strings, show_window_buttons};
 use focus::Rect;
 use nav::{Route, Tab};
 use overlay::Item;
@@ -77,6 +77,8 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     // Nothing has set it before.
     let _ = shared.set(bridge.clone());
     show_strings(&window, &Strings::english());
+    // Until the desktop says otherwise, which only Linux does.
+    show_window_buttons(&window, &chrome::button_order(None));
     connect(&window, &bridge);
     ui::PageBridge::get(&window).set_splash(splash);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
@@ -91,7 +93,7 @@ fn follow_desktop(window: &ui::AppWindow) {
         // Fails only when the event loop has ended.
         let _ = weak.upgrade_in_event_loop(move |window| {
             let order = chrome::button_order(settings.button_layout.as_deref());
-            bind::show_window_buttons(&window, &order);
+            show_window_buttons(&window, &order);
             let gallery = ui::Gallery::get(&window);
             gallery.set_system_reduced(settings.reduced_motion == Some(true));
             gallery.invoke_settings_changed();

@@ -66,7 +66,7 @@ crates/koma-ui/
     nav.rs             tabs and page stack
     overlay.rs, overlay/place.rs        sheets, menus, toast, tooltip; placement
     input.rs           keys and gamepad buttons to commands
-    chrome.rs          order of the window buttons
+    chrome.rs          order, style and room of the window buttons
     strings.rs         Fluent bundle to the Strings global
     shell.rs           combines the modules: command in, state and effects out
     bind.rs            connects shell.rs to the generated types

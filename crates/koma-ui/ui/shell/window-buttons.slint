@@ -1,5 +1,6 @@
 import { Control } from "../components/control.slint";
 import { Icon } from "../components/icon.slint";
+import { TooltipArea } from "../components/tooltip-area.slint";
 import { Strings } from "../strings.slint";
 import { Easing, Icons, Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
 import { Sharp } from "../theme/sharp.slint";
@@ -18,11 +19,10 @@ component WindowButton inherits Control {
 
     accessible-role: button;
     accessible-label: root.label;
-    tooltip: root.label;
     scope: WindowBridge.scope;
     node: root.closes ? "close" : root.action == WindowAction.minimise ? "minimise" : "maximise";
     // As with a window that the system decorates, the page keeps the focus.
-    focus-on-press: false;
+    takes-focus: false;
     // Hidden then, and a focused button must not act.
     enabled: !WindowBridge.full-screen;
     width: root.flat ? Size.caption-button-width : Size.caption-round;
@@ -37,10 +37,16 @@ component WindowButton inherits Control {
         } else if (root.action == WindowAction.minimise) {
             WindowBridge.minimised = true;
         } else {
-            WindowBridge.maximised = !WindowBridge.maximised;
+            WindowBridge.toggle-maximised();
         }
     }
 
+    TooltipArea {
+        scope: root.scope;
+        node: root.node;
+        text: root.label;
+        hovered: root.hovered;
+    }
     sharp := Sharp {
         near: root.flat ? Size.icon-caption-flat : Size.icon-caption-round;
     }

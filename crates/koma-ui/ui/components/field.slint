@@ -109,6 +109,8 @@ export component Field inherits Rectangle {
                 changed has-focus => {
                     if (self.has-focus && !root.given) {
                         link.gained();
+                        // A `TextInput` does not say why: perhaps the window is active again. If not, the field is in use.
+                        FocusBridge.activated();
                     }
                     root.given = false;
                 }

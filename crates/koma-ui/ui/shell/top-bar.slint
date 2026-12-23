@@ -81,9 +81,7 @@ export component TopBar inherits Rectangle {
                 }
             }
             double-clicked => {
-                if (!WindowBridge.full-screen) {
-                    WindowBridge.maximised = !WindowBridge.maximised;
-                }
+                WindowBridge.toggle-maximised();
             }
         }
         back-button := RoundButton {

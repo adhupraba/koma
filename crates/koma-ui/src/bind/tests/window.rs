@@ -1,7 +1,7 @@
 //! The window buttons and the top bar as the title bar.
 
 use super::*;
-use crate::chrome::{WindowButton, button_order};
+use crate::chrome::{CaptionStyle, WindowButton, button_order};
 use crate::focus::WINDOW;
 
 impl Stage {
@@ -87,6 +87,22 @@ fn the_window_buttons_stand_in_the_order_of_the_desktop() {
 }
 
 #[test]
+fn a_new_window_has_the_buttons_of_its_system() {
+    let stage = Stage::new();
+    let expected = shown_style(chrome::caption_style(std::env::consts::OS));
+    let style = ui::WindowBridge::get(&stage.window).get_style();
+    assert_eq!(style, expected);
+    for (style, shown) in [
+        (CaptionStyle::Round, ui::CaptionStyle::Round),
+        (CaptionStyle::Flat, ui::CaptionStyle::Flat),
+        (CaptionStyle::System, ui::CaptionStyle::System),
+    ] {
+        assert_eq!(shown_style(style), shown);
+        assert_eq!(caption_style(shown), style);
+    }
+}
+
+#[test]
 fn round_buttons_stand_as_in_the_design() {
     let stage = Stage::round();
     let round = |x| [x, 22.0, 24.0, 24.0];
@@ -158,6 +174,89 @@ fn the_close_button_closes_a_window_whose_owner_agrees() {
     let stage = Stage::round();
     stage.click_window(2);
     assert!(!stage.window.window().is_visible());
+}
+
+impl Stage {
+    fn set_active(&self, active: bool) {
+        let window = self.window.window();
+        window.dispatch_event(WindowEvent::WindowActiveChanged(active));
+        self.settle();
+    }
+
+    fn is_minimised(&self) -> bool {
+        self.window.window().is_minimized()
+    }
+}
+
+/// On Wayland nobody tells a window that it is no longer minimised.
+#[test]
+fn a_window_that_becomes_active_again_is_not_minimised() {
+    let stage = Stage::round();
+    let returns = |from: &str| {
+        stage.set_active(true);
+        stage.click_window(0);
+        assert!(stage.is_minimised(), "{from}");
+        stage.set_active(false);
+        assert!(stage.is_minimised(), "{from}: it is only gone");
+        stage.set_active(true);
+        assert!(!stage.is_minimised(), "{from}");
+    };
+    returns("a button has the focus");
+    returns("a second time");
+    stage.open_sheet("Sheet of controls");
+    stage.pass(300);
+    stage.click("Sheet field");
+    returns("a field has the focus");
+    let focus = ui::FocusBridge::get(&stage.window);
+    focus.set_park(focus.get_park() + 1);
+    stage.settle();
+    returns("the window itself has the focus");
+}
+
+#[test]
+fn a_press_shows_that_the_window_is_not_minimised() {
+    let stage = Stage::round();
+    stage.click_window(0);
+    stage.move_pointer(600.0, 34.0);
+    assert!(
+        stage.is_minimised(),
+        "the pointer may have moved before it went"
+    );
+    stage.click_at(600.0, 34.0);
+    assert!(!stage.is_minimised());
+    for _ in 0..2 {
+        stage.click_window(0);
+        assert!(stage.is_minimised(), "it works each time");
+    }
+}
+
+#[test]
+fn a_screen_reader_uses_the_window_buttons_and_leaves_the_focus() {
+    let stage = Stage::round();
+    let use_button = |index: usize| {
+        stage.buttons()[index].invoke_accessible_default_action();
+        stage.settle();
+    };
+    let before = stage.focus();
+    use_button(1);
+    assert!(stage.is_maximised());
+    assert_eq!(stage.focus(), before);
+    let sheet = stage.open_sheet("A sheet");
+    stage.pass(300);
+    stage.click("Fine");
+    use_button(1);
+    assert!(!stage.is_maximised(), "also above a sheet");
+    assert_eq!(stage.focus(), (sheet.0, "Fine".to_owned()));
+    stage.open_menu(items());
+    use_button(0);
+    assert!(stage.is_minimised(), "and with a menu open");
+    let maximise = stage.buttons().remove(1);
+    stage.window.window().set_fullscreen(true);
+    stage.settle();
+    assert!(stage.buttons().is_empty());
+    maximise.invoke_accessible_default_action();
+    stage.settle();
+    assert!(!stage.is_maximised(), "but not in full screen");
 }
 
 #[test]

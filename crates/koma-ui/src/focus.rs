@@ -475,8 +475,8 @@ impl FocusEngine {
             .then_some(before)
     }
 
-    /// The elements that a move from `from` can go to, without the window buttons. A list without any, as when it is far out of view, stands for its
-    /// first item, or for its last one on the way up, at the nearest point of its near side.
+    /// The elements that a move from `from` can go to, without the window buttons. A list without any, as when it is far
+    /// out of view, stands for its first item, or for its last one on the way up, at the nearest point of its near side.
     fn candidates(&self, from: Option<Rect>, direction: Direction) -> Vec<Node> {
         let lists = self.lists.iter().filter_map(|list| {
             let last = list.count.checked_sub(1)?;

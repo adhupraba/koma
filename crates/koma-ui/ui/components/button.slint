@@ -2,6 +2,7 @@ import { Easing, Elevation, Motion, Palette, Radius, Size, Space, Type } from ".
 import { Control } from "control.slint";
 import { Icon } from "icon.slint";
 import { Label } from "label.slint";
+import { TooltipArea } from "tooltip-area.slint";
 
 export enum ButtonKind {
     primary,
@@ -80,7 +81,6 @@ export component RoundButton inherits Control {
 
     accessible-role: button;
     accessible-label: root.label;
-    tooltip: root.label;
     width: root.size;
     height: root.size;
     border-radius: Radius.pill(root.size);
@@ -92,6 +92,12 @@ export component RoundButton inherits Control {
         : root.kind == RoundKind.bar ? Palette.surface-bar-button : Palette.surface-ghost;
     animate background { duration: Motion.hover; easing: Easing.standard; }
 
+    TooltipArea {
+        scope: root.scope;
+        node: root.node;
+        text: root.label;
+        hovered: root.hovered;
+    }
     Icon {
         size: root.kind == RoundKind.detail ? Size.icon-round : root.kind == RoundKind.bar ? Size.icon-bar : Size.icon-button-label;
         source: root.icon;

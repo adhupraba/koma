@@ -1,7 +1,7 @@
 //! Connects the shell to the generated Slint code: passes events on and shows the shell's state. It decides nothing.
 #![forbid(unsafe_code)]
 
-use crate::chrome::WindowButton;
+use crate::chrome::{self, CaptionStyle, WindowButton};
 use crate::focus::{Direction, List, Node, Point, Rect, Scope, Size, Target, WINDOW, list};
 use crate::input::{Command, Key, Modifiers};
 use crate::nav::{Route, Tab};
@@ -57,7 +57,7 @@ impl Bridge {
             toasts: Rc::default(),
             tooltips: Rc::default(),
         }));
-        ui::WindowBridge::get(window).set_scope(WINDOW.0);
+        connect_window(window);
         let pages = ui::PageBridge::get(window);
         pages.set_bar_scope(BAR.0);
         pages.set_pages(ModelRc::from(bridge.0.pages.clone()));
@@ -127,7 +127,12 @@ impl Bridge {
             bridge.update(|shell, _| shell.gained(Scope(scope), &id, key_use(keys)));
         });
         let bridge = self.clone();
-        focus.on_pressed(move || bridge.update(|shell, _| shell.pointer_pressed()));
+        focus.on_pressed(move || {
+            bridge.0.is_back();
+            bridge.update(|shell, _| shell.pointer_pressed());
+        });
+        let bridge = self.clone();
+        focus.on_activated(move || bridge.0.is_back());
         let bridge = self.clone();
         focus.on_inserted(move |scope| {
             // In the next turn: what is open from the start does not animate.
@@ -308,6 +313,52 @@ impl Bridge {
             }
             None => self.0.timer.stop(),
         }
+    }
+}
+
+impl Inner {
+    /// The window is in use, so it is not minimised. A window on Wayland is not told so, and Slint would ignore the next
+    /// request to minimise it.
+    fn is_back(&self) {
+        if let Some(window) = self.window.upgrade() {
+            ui::WindowBridge::get(&window).set_minimised(false);
+        }
+    }
+}
+
+fn connect_window(window: &ui::AppWindow) {
+    let bridge = ui::WindowBridge::get(window);
+    bridge.set_scope(WINDOW.0);
+    let style = chrome::caption_style(std::env::consts::OS);
+    bridge.set_style(shown_style(style));
+    let (space, size) = (ui::Space::get(window), ui::Size::get(window));
+    let lengths = chrome::Lengths {
+        page: space.get_page_inset(),
+        system: space.get_mac_buttons_inset(),
+        flat: size.get_caption_button_width(),
+        flat_clear: space.get_caption_clear_flat(),
+        round: size.get_caption_round(),
+        round_gap: space.get_caption_round_gap(),
+        round_inset: space.get_caption_round_inset(),
+        round_clear: space.get_caption_clear_round(),
+    };
+    bridge.on_start_of(move |style| chrome::start(caption_style(style), &lengths));
+    bridge.on_end_of(move |style, buttons| chrome::end(caption_style(style), buttons, &lengths));
+}
+
+fn shown_style(style: CaptionStyle) -> ui::CaptionStyle {
+    match style {
+        CaptionStyle::Round => ui::CaptionStyle::Round,
+        CaptionStyle::Flat => ui::CaptionStyle::Flat,
+        CaptionStyle::System => ui::CaptionStyle::System,
+    }
+}
+
+fn caption_style(style: ui::CaptionStyle) -> CaptionStyle {
+    match style {
+        ui::CaptionStyle::Round => CaptionStyle::Round,
+        ui::CaptionStyle::Flat => CaptionStyle::Flat,
+        ui::CaptionStyle::System => CaptionStyle::System,
     }
 }
 
