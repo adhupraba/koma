@@ -6,7 +6,7 @@ import { Elevation, Palette, Size } from "../theme/theme.slint";
 export component Glass inherits Rectangle {
     in property <color> tint: Palette.glass;
     in property <length> blur: Elevation.glass-blur;
-    // Whether it has a hairline around it.
+    // Whether it has a hairline around it, as menus, toasts and tooltips have; sheets and the top bar have none.
     in property <bool> outlined: true;
     in property <image> backdrop;
     in property <length> backdrop-x;

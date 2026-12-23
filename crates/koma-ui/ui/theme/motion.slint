@@ -8,6 +8,8 @@ export global Easing {
     out property <easing> page: ease-out-quart;
     // hero-text-out
     out property <easing> exit: ease-in;
+    // chase-in, chase-out
+    out property <easing> even: linear;
 }
 
 export global Motion {
@@ -38,6 +40,9 @@ export global Motion {
     in-out property <duration> hero-rotate: root.reduced ? 0ms : 10s;
     in-out property <duration> chase-step: root.reduced ? 0ms : 150ms;
     in-out property <duration> chase-cycle: root.reduced ? 0ms : 900ms;
+    // How long a bulb of the spinner takes to light, and to go out again.
+    in-out property <duration> chase-in: root.reduced ? 0ms : 135ms;
+    in-out property <duration> chase-out: root.reduced ? 0ms : 225ms;
 
     // The splash: before the first bulb, between two bulbs, and after the last one.
     in-out property <duration> splash-lead: root.reduced ? 0ms : 150ms;

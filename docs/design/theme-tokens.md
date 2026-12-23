@@ -66,7 +66,7 @@ pages takes its colour from the featured or opened title:
 | `glass-bar` | `house` @ 70% + `backdrop-blur: 20px` + bottom `line` | top bar once the page scrolls under it |
 | `scrim-modal` | #0C0609 @ 62% | behind sheets |
 | `nav-dim` | `house` @ 55% | over a page that another one covers (`motion-nav`) |
-| `shade-hero` | `room` 100% → 0% left to right (0–82%), plus 22–64% and bottom 0–40% | hero artwork into the page |
+| `shade-hero` | `room` 100% → 0% left to right (0–82%), plus 90% → 0% over 22–64% and 100% → 0% from the bottom (0–40%) | hero artwork into the page |
 | `shade-backdrop` | `room` left 0–55% and bottom 0–60% over the backdrop at 50% opacity | detail pages |
 | `shade-player-bottom` | #0A0508 @ 88% → 0% over the bottom 34% | player controls |
 | `shade-player-top` | #0A0508 @ 70% → 0% over the top 18% | player title |
@@ -113,24 +113,28 @@ Two families, both SIL Open Font License 1.1 (Google Fonts metadata, checked 202
 text). Line heights are Slint `line-height-factor` values, relative to the font's natural line height
 (Big Shoulders Display 1.197 em, Instrument Sans 1.22 em, from the fonts' own metrics, which Slint and Chrome both use;
 checked 2026-12-23, V-16).
+Factor 0.835 makes a line of the display face as high as the font's size, which is CSS `line-height: 1`. Titles are 0.845 em
+high in the mock-up (0.71 × 1.19, a rounded natural height). Slint rounds the height of a text up to whole pixels and Chrome
+does not, so their factor is 0.7045 and not 0.706: it gives the heights of the mock-up
+at every fixed size (computed; measured for page titles).
 
 | Token | Family, weight | Size | Line-height factor | Notes |
 |---|---|---|---|---|
-| `type-hero-title` | Display 900 | clamp(84, 8.6% of window width, 132) | 0.71 | upper case, −0.005 em |
-| `type-detail-title` | Display 900 | 104 (84 below 1240 px or for shows) | 0.71 | upper case |
-| `type-page-title` | Display 900 | 96 (80 for folders, 64 for Settings) | 0.71 | upper case |
-| `type-board-title` | Display 900 | 76 | 0.75 | upper case, 0.04 em |
-| `type-pause-title` | Display 900 | 72 | 0.71 | upper case |
-| `type-poster-title` | Display 900 | 46 | 0.73 | upper case, on the one-sheet poster |
-| `type-genre` | Display 900 | 44 | 1 | upper case, 0.06 em |
-| `type-stat` | Display 900 | 64 | 1 | Library counts, in `accent` |
-| `type-mark` | Display 900 | 30 | 1 | "KOMA", 0.04 em |
-| `type-splash` | Display 900 | 132 | 1 | "KOMA" on the splash, 0.06 em |
-| `type-search` | Display 700 | 64 | 1 | search field, upper case, 0.02 em |
+| `type-hero-title` | Display 900 | clamp(84, 8.6% of window width, 132) | 0.7045 | upper case, −0.005 em |
+| `type-detail-title` | Display 900 | 104 (84 below 1240 px or for shows) | 0.7045 | upper case |
+| `type-page-title` | Display 900 | 96 (80 for folders, 64 for Settings) | 0.7045 | upper case |
+| `type-board-title` | Display 900 | 76 | 0.746 | upper case, 0.04 em |
+| `type-pause-title` | Display 900 | 72 | 0.7045 | upper case |
+| `type-poster-title` | Display 900 | 46 | 0.726 | upper case, on the one-sheet poster |
+| `type-genre` | Display 900 | 44 | 0.835 | upper case, 0.06 em |
+| `type-stat` | Display 900 | 64 | 0.835 | Library counts, in `accent` |
+| `type-mark` | Display 900 | 30 | 0.835 | "KOMA", 0.04 em |
+| `type-splash` | Display 900 | 132 | 0.835 | "KOMA" on the splash, 0.06 em |
+| `type-search` | Display 700 | 64 | 0.835 | search field, upper case, 0.02 em |
 | `type-pane-title` | Display 700 | 36 | 1 | Settings pane titles |
-| `type-sheet-title` | Display 700 | 32 (26 in side panes) | 1 | sheet titles |
-| `type-section` | Display 700 | 30 | 1 | row headings (0.01 em), player title (upper case, 0.02 em) |
-| `type-score` | Display 700 | 22 | 1 | rating numbers |
+| `type-sheet-title` | Display 700 | 32 (26 in side panes) | 0.835 (1 in side panes) | sheet titles |
+| `type-section` | Display 700 | 30 | 0.835 | row headings (0.01 em), player title (upper case, 0.02 em); the title of the chapters panel and headings inside a page's text take factor 1 |
+| `type-score` | Display 700 | 22 | 1 | rating numbers, 0.02 em |
 | `type-billing` | Display 300 / 700 | 19 | 1 | billing block, upper case, 0.06 em |
 | `type-body-lg` | Sans 400 | 17 | 1.27 | hero description |
 | `type-body` | Sans 400 | 16 | 1.27 | overviews, sheet text |
@@ -143,7 +147,7 @@ checked 2026-12-23, V-16).
 | `type-menu` | Sans 500 | 14.5 | 1 | menu items; the line that goes back from a submenu is 600 (`type-menu-back`) |
 | `type-field` | Sans 400 | 15 | 1 | text and placeholder of a field |
 | `type-card-subtitle` | Sans 400 | 13 | 1 | card subtitles, hints |
-| `type-label` | Sans 500 | 13 | 1 | field labels, spec labels (12.5) |
+| `type-label` | Sans 500 | 13 | 1 | field labels; spec labels are Sans 400 at 12.5 |
 | `type-badge` | Sans 500 | 12 | 1 | certificate and picture badges |
 | `type-subtitle` | Sans 500 | 24 / 32 / 42 | 1 | player subtitles (Small/Medium/Large), 24 / 32 / 42 em at a 1080-line reference video rectangle, white or yellow, 5 px outside stroke or `subtitle-box` box |
 
@@ -205,14 +209,14 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `select-inset` | 16 start, 14 end | select buttons |
 | `button-inset`, `button-gap` | 26 (18 small), 10 (8 small) | inside pill buttons |
 | `overlay-gap` | 8 | from a menu or tooltip to its button and to the window's edges |
-| `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6, the panel 6 (`menu-inset`) |
+| `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6 and, like every separator, a whole number of display pixels high (1 at scale 1.33), the panel 6 (`menu-inset`) |
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
 | `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
 | `tooltip-inset` | 10 × 6 | tooltips |
-| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16, tick 15, check 14, caret 13, window buttons 15 flat and 12 round (drawn as the next odd number of display pixels, so that their thin lines are sharp) | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
+| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16 (14 small), tick 15, check 14, caret 13, window buttons 15 flat and 12 round (drawn as the next odd number of display pixels, so that their thin lines are sharp) | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
 
 ## 7. Radius and elevation
 
@@ -228,10 +232,13 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `radius-sheet` | 18 | sheets |
 | `radius-pill` | height / 2 | buttons, chips, segmented controls, toasts |
 | `shadow-poster` | 0 30 60 #000 @ 45% | one-sheet poster, empty-state board |
-| `shadow-sheet` | 0 40 100 #000 @ 55% | sheets |
+| `shadow-sheet` | 0 40 100 #000 @ 55% | sheets (`sheet-glass` for glass ones, see below) |
 | `shadow-menu` | 0 18 40 #000 @ 45% | menus |
 | `shadow-knob` | 0 1 4 #000 @ 40% | knob of a slider |
-| `glow-bulb` | 0 0 6–10 `accent` | lit bulbs, active tab dot |
+| `glow-bulb` | 0 0 6–10 `accent` | lit bulbs, active tab dot (10; 9 in code, which Slint draws closest to the mock-up) |
+
+Slint draws a shadow with the opacity of its panel. The colours in code for menus and glass sheets are therefore 45% / 62% and
+55% / 82% black, which gives the values above beside the panel. Unlike CSS, Slint also draws the shadow under the glass.
 
 ## 8. Motion
 
@@ -256,6 +263,7 @@ off when Windows asks for reduced motion **[Call]**.
 | `motion-hero-rotate` | every 10 s | off | Home rotation, paused on pointer or focus |
 | `motion-idle` | 3 s | 3 s | player controls hide after no input while playing |
 | `motion-chase` | 900 ms per cycle, 150 ms steps | static | bulb spinner (a 150 ms `Timer` steps it) |
+| `motion-chase-in`, `-out` | 135 ms, 225 ms `linear` | 0 | a bulb of the spinner lights, goes out; it has no glow |
 | `motion-thumb` | 200 ms `ease-out-quart` | 0 | thumb of a segmented control |
 | `motion-switch` | 180 ms `ease-out-quart` | 0 | knob of a switch; its track colour fades with `ease-out` |
 | `motion-toast` | 200 ms `ease-out` | 0 | toast fades |
@@ -263,7 +271,7 @@ off when Windows asks for reduced motion **[Call]**.
 | `motion-splash-lead` | 150 ms | 0 | before the first splash bulb |
 | `motion-splash-step` | 70 ms | 0 (all lit) | from one splash bulb to the next |
 | `motion-splash-bulb` | 120 ms `ease-out` | 0 | one splash bulb lights |
-| `motion-splash-hold` | 350 ms | 0 | after the last splash bulb |
+| `motion-splash-hold` | 350 ms | 0 | after the last splash bulb; the fade starts 1200 ms after the window's first frame |
 | `motion-splash-out` | 400 ms `ease-out` | 0 | splash fades out |
 | `toast-stay` | 4 s | 4 s | a toast stays |
 | `tooltip-delay` | 600 ms | 600 ms | hover before a tooltip |

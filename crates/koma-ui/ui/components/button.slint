@@ -46,7 +46,7 @@ export component Button inherits Control {
         if root.icon.width > 0: VerticalLayout {
             alignment: center;
             Icon {
-                size: Size.icon-button-label;
+                size: root.small ? Size.icon-button-label-small : Size.icon-button-label;
                 source: root.icon;
                 color: root.ink;
             }
@@ -66,7 +66,7 @@ export enum RoundKind {
     detail,
     // The top bar and the player's top row.
     bar,
-    // The close button of a sheet or panel.
+    // The close button of a sheet or panel. It looks the same under the pointer.
     close,
 }
 
@@ -87,9 +87,10 @@ export component RoundButton inherits Control {
     ring-radius: Radius.pill(root.size);
     border-width: root.kind == RoundKind.detail ? Size.hairline : 0px;
     border-color: Palette.line;
-    background: root.hovered ? Palette.surface-hover-icon
+    background: root.kind == RoundKind.close ? Palette.surface-ghost
+        : root.hovered ? Palette.surface-hover-icon
         : root.kind == RoundKind.detail ? Palette.surface-round
-        : root.kind == RoundKind.bar ? Palette.surface-bar-button : Palette.surface-ghost;
+        : Palette.surface-bar-button;
     animate background { duration: Motion.hover; easing: Easing.standard; }
 
     TooltipArea {

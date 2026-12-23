@@ -55,6 +55,9 @@ export global PageBridge {
     in property <bool> covered;
     // Shows the splash, which sets it back when it ends. Set it before the window shows.
     in-out property <bool> splash;
+    // The window has drawn a frame. Its owner sets this after the first one (Slint tells only Rust); the splash waits for it,
+    // or a slow start would use up its time before anything shows.
+    in property <bool> drawn;
 
     callback open-tab(tab: TabName);
     callback back();

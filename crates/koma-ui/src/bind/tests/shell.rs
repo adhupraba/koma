@@ -758,6 +758,87 @@ fn the_splash_lights_ten_bulbs_and_leaves() {
     assert!(!ui::PageBridge::get(&stage.window).get_splash());
 }
 
+/// When the splash starts to fade and when it is gone, in ms, on a display that draws a frame each time this long.
+fn splash_times(stage: &Stage, frame: u64) -> (u64, u64) {
+    ui::PageBridge::get(&stage.window).set_splash(true);
+    stage.pass(0);
+    let (mut time, mut fades) = (0, None);
+    loop {
+        let mut splash = ElementHandle::find_by_element_type_name(&stage.window, "Splash");
+        let Some(splash) = splash.next() else {
+            return (fades.unwrap(), time);
+        };
+        if fades.is_none() && splash.computed_opacity() < 1.0 {
+            fades = Some(time);
+        }
+        stage.pass(frame);
+        time += frame;
+        assert!(time < 3000);
+    }
+}
+
+#[test]
+fn the_splash_takes_as_long_on_every_display() {
+    let stage = Stage::tab(Tab::Home);
+    for frame in [7, 17, 42] {
+        let (fades, gone) = splash_times(&stage, frame);
+        // One frame for the timer, and one for the first step of the fade.
+        assert!(
+            (1200..=1200 + 2 * frame).contains(&fades),
+            "{frame}: {fades}"
+        );
+        assert!((1600..=1600 + 3 * frame).contains(&gone), "{frame}: {gone}");
+    }
+}
+
+#[test]
+fn the_splash_starts_with_the_first_frame() {
+    let stage = Stage::tab(Tab::Home);
+    let bridge = ui::PageBridge::get(&stage.window);
+    let lit = || {
+        let bulbs = ElementHandle::find_by_element_id(&stage.window, "Bulb::light");
+        bulbs.filter(|bulb| bulb.computed_opacity() > 0.0).count()
+    };
+    for reduced in [false, true] {
+        stage.bridge.set_reduced_motion(reduced);
+        bridge.set_drawn(false);
+        bridge.set_splash(true);
+        stage.pass(0);
+        // The first frame takes long.
+        for _ in 0..3 {
+            stage.pass(900);
+        }
+        assert!(bridge.get_splash(), "reduced: {reduced}");
+        assert_eq!(lit(), if reduced { 10 } else { 0 });
+        bridge.set_drawn(true);
+        stage.pass(0);
+        if reduced {
+            stage.settle();
+            assert!(!bridge.get_splash());
+            continue;
+        }
+        stage.pass(150);
+        for bulb in 1..=10 {
+            stage.pass(35);
+            assert_eq!(lit(), bulb);
+            stage.pass(35);
+        }
+        // 850 ms have passed; the fade starts after 1200.
+        let splash = || {
+            let mut splash = ElementHandle::find_by_element_type_name(&stage.window, "Splash");
+            splash.next().unwrap().computed_opacity()
+        };
+        stage.pass(340);
+        assert!(splash() > 0.99);
+        stage.pass(10);
+        stage.pass(100);
+        assert!(splash() < 0.99);
+        stage.pass(400);
+        stage.settle();
+        assert!(!bridge.get_splash());
+    }
+}
+
 #[test]
 fn the_splash_keeps_the_keys_from_what_is_below() {
     let stage = Stage::tab(Tab::Home);

@@ -191,7 +191,7 @@ All sheets: scrim `scrim-modal`, panel `velvet` (glass over the player), radius 
 with a round close button, fade + scale from 0.92 (`motion-sheet`), and the same animation in reverse when closing.
 Esc or a scrim click closes. Focus stays inside the open sheet. A sheet takes at most 86% of the window's height; what
 does not fit scrolls below the title, with a thin bar at the right, and the focused element scrolls into view.
-Only glass sheets have the hairline.
+No sheet has a hairline around it, a glass one neither; menus, toasts and tooltips have one.
 
 1. **Add files** (920 × 640, two panes). Left: "Add files", From a URL, Downloads, Saved shares (each source),
    **Add a source** (selected), storage bar "412 GB available on this computer". Right: "Add a source" — "Koma reads
@@ -217,7 +217,8 @@ Only glass sheets have the hairline.
   label, optional hint or value, tick column for exclusive choices and on/off items (Loop), caret for submenus. A menu
   or submenu opens with the focus on the ticked choice, else on its first item; an on/off item that is ticked does not
   count. Choosing an action closes the menu, except in the sort menu's list of orders: there it stays open, the tick
-  moves and the focus stays. **Submenus open in
+  moves and the focus stays. The line under the pointer is filled (`surface-hover`), or the focused one once a key is
+  used: a menu opened with the pointer starts without a filled line. **Submenus open in
   place**: the list slides sideways and gains a back row with the submenu's name. Arrow keys move, → or Enter
   opens a submenu, ← or Esc goes back, with the focus on the item that opened the submenu, Esc closes. A menu that is longer than the window has room for, such as a
   select with many options, ends 8 px from the window's edges and scrolls inside, with a thin bar at the right; the
@@ -233,12 +234,13 @@ Only glass sheets have the hairline.
 
 ## 5. Components
 - **Buttons:** primary (brass fill, ink text, pill), ghost (`surface-control` + hairline), danger (`negative`), small
-  variants 38 px; round icon buttons 48 px (detail) and 40 px (bars).
+  variants 38 px; round icon buttons 48 px (detail) and 40 px (bars); the round
+  close button of sheets and panels (36 px) has no hover fill of its own.
 - **Segmented control:** pill track with a brass thumb that slides to the chosen option (200 ms `ease-out-quart`).
 - **Switch:** 44 × 26, brass when on; **check box:** 22 px rounded square, brass when checked.
 - **Slider:** 3 px rail, brass fill, 16 px ivory knob. **Field:** 44 px, radius 10, brass inner border when focused.
 - **Select:** pill with value and caret; opens a menu of options.
-- **Focus ring:** 2 px brass, 3 px outside every focusable element. Cards ring their artwork only; text fields
+- **Focus ring:** 2 px brass, 3 px outside every focusable element, round only where the element is. Cards ring their artwork only; text fields
   show focus on their container (the field's brass border, the search underline), never as a box around the text.
 - **Artwork:** placeholder in the title's dark colour, then the image fades in (`motion-artwork`).
 

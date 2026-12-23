@@ -116,6 +116,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
   that exist: a held Tab is faster than the scrolling and would leave the list in the middle. At the last item, or with
   Shift the first, the key is left to Slint once that item exists. A list tells its items and their number with
   `ListBridge.slide` whenever they change.
+- The splash waits for `PageBridge.drawn`, which the owner of the window sets once, after the first frame (`tell_first_frame`
+  in the gallery): Slint tells only a rendering notifier in Rust of a drawn frame, and a window has room for one. Without it
+  the splash stays. A slow start therefore does not shorten it.
 - While the splash is up it takes the keys (`KeyRoot.covered`), also while it fades; clicks and the wheel reach the page
   as soon as the fade starts. Commands that do not come from the keyboard, as those of a gamepad will, have to ask for
   `PageBridge.splash` themselves.
@@ -185,7 +188,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - `close()` of a window asks `on_close_requested` first, like the desktop's own close button.
 - `resize-border-width` works only while the window has no frame, and takes the press before any element
   (`i-slint-backend-winit-1.19.1/drag_resize_window.rs`). It is 0 while the window is maximised or in full screen.
-- Physical lengths (`phx`) are not allowed in a global, which does not know the scale; hence the component `Sharp` in `ui/theme/`.
+- Physical lengths (`phx`) are not allowed in a global, which does not know the scale; hence the components `Sharp` (icons) and `Hairline`
+  (separators) in `ui/theme/`.
 - A `Path` with a viewbox is fitted into its element less the stroke width (`i-slint-core-1.19.1/items/path.rs:165-197`), so
   two strokes of different width over the same path need elements of different size.
 
@@ -193,7 +197,10 @@ Where the catalogue gives a range, there is one token per element with the mock-
 `cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
 `build.rs` also compiles two files that only the tests use, because Rust reaches Slint globals through a component:
 `tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
-`tests/theme-probe.slint`. The headless backend draws nothing, so the look (glass, shadows, text) is checked by eye in the
+`tests/theme-probe.slint`. The headless backend draws nothing and does not read colours, radii or shadows. The unit tests check
+those of an element in `tests/test-window.slint` that has them as properties: that titles are not cut off, that the ring of a
+square element is square and that a close button keeps its fill under the pointer. The rest of the look (glass, shadows, that
+the bulbs of the spinner do not glow, text as drawn) is checked by eye in the
 gallery: `cargo run -p koma-ui --example gallery` opens a normal window. Its Films page has 10,000 items, and its Shows page
 has all controls and the switches for reduced motion, the pseudo-locale and the flat window buttons of Windows. On Linux it
 follows the desktop's button order and reduced motion. It includes `src/bind.rs` as a module of its own,

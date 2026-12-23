@@ -440,6 +440,7 @@ parentheses, the p99 of the worst run and the longest single value of all runs.
 | idle, grid | none | – | – | – | – | – |
 
 - **Idle:** met; not one frame in 4 s, on both pages.
+- **After the parity fixes** (`feat/ui-mock-parity`, 2026-12-23): three runs each of `main` and the branch in turn, same laptop, without the marking library. The median UI thread p99 of a scene is between 0.7 ms lower and 0.3 ms higher than on `main`, within the noise of runs of the same code; late frames likewise. No scene got measurably slower, and the budget is still missed.
 - **UI thread (≤ 2 ms p99):** **missed** in every scene: 2.2 to 5.0 ms, 5.6 ms in the worst run, and 9.6 ms for the longest
   frame, the first sheet. The median is within the budget. S2 had 3.4 ms on this GPU
   ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results)). The frames that create a page, sheet or menu set the

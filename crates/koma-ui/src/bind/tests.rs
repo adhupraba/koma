@@ -45,6 +45,7 @@ impl Stage {
         let log = used.clone();
         window.on_used(move |name| log.borrow_mut().push(name.into()));
         window.show().unwrap();
+        ui::PageBridge::get(&window).set_drawn(true);
         let stage = Self {
             window,
             bridge,
@@ -575,6 +576,17 @@ fn buttons_have_the_sizes_of_the_design() {
 }
 
 #[test]
+fn the_icon_of_a_small_button_is_smaller() {
+    let stage = Stage::new();
+    let bar = stage.find("Bar");
+    let icons = bar.query_descendants().match_type_name("Icon").find_all();
+    let [icon] = icons.as_slice() else {
+        panic!("not one icon");
+    };
+    assert!(near(icon.size().width, 14.0), "{:?}", icon.size());
+}
+
+#[test]
 fn a_screen_reader_cannot_use_a_disabled_or_covered_control() {
     let stage = Stage::new();
     stage.find("Disabled").invoke_accessible_default_action();
@@ -862,6 +874,37 @@ fn the_spinner_lights_one_bulb_after_the_other() {
 }
 
 #[test]
+fn a_bulb_of_the_spinner_lights_faster_than_it_goes_out() {
+    let stage = Stage::controls();
+    let bulb = || {
+        let bulbs = ElementQuery::from_root(&stage.window)
+            .match_id("Bulb::light")
+            .find_all();
+        bulbs[12 + 1].computed_opacity()
+    };
+    for _ in 0..900 {
+        if bulb() > 0.0 {
+            break;
+        }
+        stage.pass(1);
+    }
+    // At an even speed: 135 ms from dark to lit, and from the next bulb's turn on, after 150 ms, 225 ms back.
+    let mut seen = Vec::new();
+    for _ in 0..15 {
+        for _ in 0..9 {
+            stage.pass(3);
+        }
+        seen.push(bulb());
+    }
+    let expected = [
+        0.2, 0.4, 0.6, 0.8, 1.0, 0.95, 0.83, 0.71, 0.59, 0.47, 0.35, 0.23, 0.11, 0.0, 0.0,
+    ];
+    for (seen, expected) in seen.iter().zip(expected) {
+        assert!((seen - expected).abs() < 0.03, "{seen} {expected}");
+    }
+}
+
+#[test]
 fn the_spinner_rests_with_reduced_motion() {
     let stage = Stage::controls();
     stage.bridge.set_reduced_motion(true);
@@ -912,7 +955,7 @@ fn glass_shows_a_supplied_picture_at_its_place_in_the_window() {
 }
 
 #[test]
-fn only_glass_has_a_hairline() {
+fn a_sheet_has_no_hairline() {
     let stage = Stage::new();
     let lines = || ElementHandle::find_by_element_id(&stage.window, "Glass::hairline").count();
     let before = lines();
@@ -920,7 +963,9 @@ fn only_glass_has_a_hairline() {
     stage.open_sheet("A sheet");
     assert_eq!(lines(), before);
     stage.open_sheet("Glass sheet");
-    assert_eq!(lines(), before + 1);
+    assert_eq!(lines(), before);
+    stage.open_menu(items());
+    assert_eq!(lines(), before + 1, "that of the menu");
 }
 
 // ----- Sheets
@@ -1302,6 +1347,47 @@ fn a_menu_works_by_pointer() {
     assert_eq!(stage.events(), [Event::Chosen { menu, token: 10 }]);
 }
 
+/// The labels of the filled lines of the menu.
+fn filled(stage: &Stage) -> Vec<String> {
+    let rows = ElementHandle::find_by_element_type_name(&stage.window, "Row");
+    let fills = |row: &ElementHandle| {
+        row.query_descendants()
+            .match_id("Row::fill")
+            .find_all()
+            .len()
+    };
+    rows.filter(|row| fills(row) == 1)
+        .map(|row| row.accessible_label().unwrap().into())
+        .collect()
+}
+
+#[test]
+fn a_menu_fills_the_line_under_the_pointer_or_the_one_that_a_key_chose() {
+    let stage = Stage::new();
+    // The press that opens the menu.
+    stage.click("Bar");
+    stage.open_menu(items());
+    stage.pass(200);
+    assert_eq!(stage.focused(), "0/0");
+    assert_eq!(filled(&stage), [""; 0], "as long as only the press was");
+    let line = stage.find("More items").absolute_position();
+    stage.move_pointer(line.x + 40.0, line.y + 20.0);
+    assert_eq!(filled(&stage), ["More items"]);
+    stage.press(SlintKey::DownArrow);
+    assert_eq!(filled(&stage), ["Delete"], "not the one below the pointer");
+    stage.move_pointer(line.x + 41.0, line.y - 30.0);
+    assert_eq!(filled(&stage), ["New"]);
+}
+
+#[test]
+fn a_menu_opened_by_key_fills_its_first_line() {
+    let stage = Stage::new();
+    stage.press(SlintKey::DownArrow);
+    stage.open_menu(items());
+    stage.pass(200);
+    assert_eq!(filled(&stage), ["New"]);
+}
+
 #[test]
 fn a_press_beside_a_menu_only_closes_it() {
     let stage = Stage::new();
@@ -1371,6 +1457,75 @@ fn the_labels_of_a_menu_start_behind_a_column_of_icons() {
         .map(|text| text.absolute_position().x - start)
         .collect();
     assert_eq!(places, [50.0, 18.0]);
+}
+
+#[test]
+fn a_close_button_keeps_its_fill_under_the_pointer() {
+    let stage = Stage::new();
+    let fills = || {
+        let window = &stage.window;
+        (window.get_bar_button_fill(), window.get_close_button_fill())
+    };
+    let hover = |label| {
+        let place = stage.find(label).absolute_position();
+        stage.move_pointer(place.x + 9.0, place.y + 9.0);
+    };
+    let resting = fills();
+    hover("More");
+    stage.pass(500);
+    assert_ne!(fills().0, resting.0);
+    hover("Dismiss");
+    stage.pass(500);
+    assert_eq!(fills(), resting);
+}
+
+#[test]
+fn the_ring_of_a_square_element_is_square() {
+    let window = Stage::new().window;
+    assert!(near(window.get_square_ring(), 0.0));
+    let round = window.get_round_ring_reach() + window.global::<ui::Radius>().get_field();
+    assert!(near(window.get_round_ring(), round));
+}
+
+/// Slint cuts a text off at its box unless it may be elided. The box of a title is lower than its letters.
+#[test]
+fn only_titles_show_what_leaves_their_line() {
+    let window = Stage::new().window;
+    assert!(!window.get_cuts_title());
+    assert!(window.get_cuts_text());
+}
+
+#[test]
+fn a_separator_is_a_whole_number_of_display_pixels_high() {
+    let stage = Stage::new();
+    stage.open_menu(items());
+    stage.open_sheet("Sheet with actions");
+    for (scale_factor, pixels) in [(1.0, 1.0), (1.33, 1.0), (1.5, 1.0), (2.0, 2.0), (0.75, 1.0)] {
+        let scale = WindowEvent::ScaleFactorChanged { scale_factor };
+        stage.window.window().dispatch_event(scale);
+        let lines = ElementHandle::find_by_element_type_name(&stage.window, "Hairline");
+        let heights: Vec<f32> = lines
+            .map(|line| line.size().height * scale_factor)
+            .collect();
+        assert!(!heights.is_empty());
+        for height in heights {
+            assert!((height - pixels).abs() < 0.01, "{height} at {scale_factor}");
+        }
+    }
+}
+
+#[test]
+fn a_tick_is_at_the_left_of_its_column() {
+    let stage = Stage::new();
+    let ticked = |on| Item {
+        tick: Some(on),
+        ..Item::action("Choice", 1)
+    };
+    stage.open_menu(vec![ticked(false), ticked(true)]);
+    stage.pass(200);
+    let start = stage.by_id("Menu::panel").absolute_position().x;
+    let tick = stage.by_id("Level::tick").absolute_position().x;
+    assert!(near(tick - start, 6.0 + 12.0), "{}", tick - start);
 }
 
 /// Lines "Line 0" to "Line 29", more than the window has room for.
@@ -1724,6 +1879,22 @@ fn a_toast_stays_and_leaves() {
     stage.pass(300);
     stage.settle();
     assert!(!stage.exists("Saved"));
+}
+
+#[test]
+fn a_toast_ends_behind_its_text_as_in_the_design() {
+    let stage = Stage::new();
+    for (undo, space) in [(None, 16.0 + 10.0), (Some(7), 10.0)] {
+        stage.toast("Saved", undo);
+        stage.pass(300);
+        let last = match undo {
+            Some(_) => stage.find("Undo"),
+            None => stage.by_id("Toast::message"),
+        };
+        let end = |element: &ElementHandle| element.absolute_position().x + element.size().width;
+        let panel = stage.by_id("Toast::panel");
+        assert!(near(end(&panel) - end(&last), space), "{undo:?}");
+    }
 }
 
 #[test]

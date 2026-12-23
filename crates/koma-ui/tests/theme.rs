@@ -258,7 +258,7 @@ fn shades_fade_to_transparent_where_the_design_says() {
             "hero-near",
             palette.invoke_shade_hero_near(room),
             90.0,
-            room,
+            room.with_alpha(0.9),
             Some(0.22),
             0.64,
         ),
@@ -412,62 +412,62 @@ fn text_styles_follow_the_type_scale() {
         (
             "detail-title",
             styles.get_detail_title(),
-            (DISPLAY, 104.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 104.0, 900, 0.7045, 0.0, false),
         ),
         (
             "detail-title-compact",
             styles.get_detail_title_compact(),
-            (DISPLAY, 84.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 84.0, 900, 0.7045, 0.0, false),
         ),
         (
             "page-title",
             styles.get_page_title(),
-            (DISPLAY, 96.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 96.0, 900, 0.7045, 0.0, false),
         ),
         (
             "page-title-folder",
             styles.get_page_title_folder(),
-            (DISPLAY, 80.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 80.0, 900, 0.7045, 0.0, false),
         ),
         (
             "page-title-settings",
             styles.get_page_title_settings(),
-            (DISPLAY, 64.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 64.0, 900, 0.7045, 0.0, false),
         ),
         (
             "board-title",
             styles.get_board_title(),
-            (DISPLAY, 76.0, 900, 0.75, 0.04, false),
+            (DISPLAY, 76.0, 900, 0.746, 0.04, false),
         ),
         (
             "pause-title",
             styles.get_pause_title(),
-            (DISPLAY, 72.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 72.0, 900, 0.7045, 0.0, false),
         ),
         (
             "poster-title",
             styles.get_poster_title(),
-            (DISPLAY, 46.0, 900, 0.73, 0.0, false),
+            (DISPLAY, 46.0, 900, 0.726, 0.0, false),
         ),
         (
             "genre",
             styles.get_genre(),
-            (DISPLAY, 44.0, 900, 1.0, 0.06, false),
+            (DISPLAY, 44.0, 900, 0.835, 0.06, false),
         ),
         (
             "stat",
             styles.get_stat(),
-            (DISPLAY, 64.0, 900, 1.0, 0.0, false),
+            (DISPLAY, 64.0, 900, 0.835, 0.0, false),
         ),
         (
             "mark",
             styles.get_mark(),
-            (DISPLAY, 30.0, 900, 1.0, 0.04, false),
+            (DISPLAY, 30.0, 900, 0.835, 0.04, false),
         ),
         (
             "search",
             styles.get_search(),
-            (DISPLAY, 64.0, 700, 1.0, 0.02, false),
+            (DISPLAY, 64.0, 700, 0.835, 0.02, false),
         ),
         (
             "pane-title",
@@ -477,7 +477,7 @@ fn text_styles_follow_the_type_scale() {
         (
             "sheet-title",
             styles.get_sheet_title(),
-            (DISPLAY, 32.0, 700, 1.0, 0.0, false),
+            (DISPLAY, 32.0, 700, 0.835, 0.0, false),
         ),
         (
             "sheet-title-side",
@@ -487,17 +487,17 @@ fn text_styles_follow_the_type_scale() {
         (
             "section",
             styles.get_section(),
-            (DISPLAY, 30.0, 700, 1.0, 0.01, false),
+            (DISPLAY, 30.0, 700, 0.835, 0.01, false),
         ),
         (
             "player-title",
             styles.get_player_title(),
-            (DISPLAY, 30.0, 700, 1.0, 0.02, false),
+            (DISPLAY, 30.0, 700, 0.835, 0.02, false),
         ),
         (
             "score",
             styles.get_score(),
-            (DISPLAY, 22.0, 700, 1.0, 0.0, false),
+            (DISPLAY, 22.0, 700, 1.0, 0.02, false),
         ),
         (
             "billing",
@@ -573,7 +573,7 @@ fn text_styles_follow_the_type_scale() {
         (
             "label-spec",
             styles.get_label_spec(),
-            (TEXT, 12.5, 500, 1.0, 0.0, false),
+            (TEXT, 12.5, 400, 1.0, 0.0, false),
         ),
         (
             "badge",
@@ -609,7 +609,7 @@ fn the_hero_title_follows_the_window_width_within_limits() {
         assert_style(
             "hero-title",
             &style,
-            (DISPLAY, size, 900, 0.71, -0.005, false),
+            (DISPLAY, size, 900, 0.7045, -0.005, false),
         );
     }
 }
@@ -791,7 +791,21 @@ fn shadows_glows_and_blur_match_the_design() {
         colour(0, 45.0),
     );
     assert_shadow("sheet", elevation.get_sheet(), 40.0, 100.0, colour(0, 55.0));
-    assert_shadow("menu", elevation.get_menu(), 18.0, 40.0, colour(0, 45.0));
+    // Slint draws a shadow through its panel's own opacity: 62 % for a menu and 82 % for a glass sheet.
+    assert_shadow(
+        "sheet-glass",
+        elevation.get_sheet_glass(),
+        40.0,
+        100.0,
+        colour(0, 55.0 / 0.82),
+    );
+    assert_shadow(
+        "menu",
+        elevation.get_menu(),
+        18.0,
+        40.0,
+        colour(0, 45.0 / 0.62),
+    );
     assert_shadow("glow-bulb", elevation.get_glow_bulb(), 0.0, 6.0, accent);
     assert_shadow(
         "glow-rotation",
@@ -800,7 +814,7 @@ fn shadows_glows_and_blur_match_the_design() {
         8.0,
         accent,
     );
-    assert_shadow("glow-dot", elevation.get_glow_dot(), 0.0, 10.0, accent);
+    assert_shadow("glow-dot", elevation.get_glow_dot(), 0.0, 9.0, accent);
     assert!(close(elevation.get_glass_blur(), 24.0));
     assert!(close(elevation.get_glass_bar_blur(), 20.0));
 }
@@ -823,6 +837,8 @@ fn durations(motion: &Motion) -> Vec<i64> {
         motion.get_hero_rotate(),
         motion.get_chase_step(),
         motion.get_chase_cycle(),
+        motion.get_chase_in(),
+        motion.get_chase_out(),
     ]
 }
 
@@ -831,11 +847,11 @@ fn reduced_motion_zeroes_every_duration_and_back() {
     let probe = probe();
     let motion = probe.global::<Motion>();
     let designed = [
-        100, 100, 150, 240, 240, 260, 220, 300, 450, 700, 180, 900, 10_000, 150, 900,
+        100, 100, 150, 240, 240, 260, 220, 300, 450, 700, 180, 900, 10_000, 150, 900, 135, 225,
     ];
     assert_eq!(durations(&motion), designed);
     motion.set_reduced(true);
-    assert_eq!(durations(&motion), [0; 15]);
+    assert_eq!(durations(&motion), [0; 17]);
     assert_eq!(motion.get_idle(), 3000);
     motion.set_reduced(false);
     assert_eq!(durations(&motion), designed);
@@ -912,6 +928,11 @@ fn control_and_overlay_sizes_match_the_design() {
         ("sheet-foot-bottom", space.get_sheet_foot_bottom(), 22.0),
         ("icon-field", size.get_icon_field(), 17.0),
         ("icon-button-label", size.get_icon_button_label(), 16.0),
+        (
+            "icon-button-label-small",
+            size.get_icon_button_label_small(),
+            14.0,
+        ),
         ("icon-tick", size.get_icon_tick(), 15.0),
         ("icon-caption-flat", size.get_icon_caption_flat(), 15.0),
         ("icon-caption-round", size.get_icon_caption_round(), 12.0),
@@ -1008,7 +1029,7 @@ fn control_colours_match_the_design() {
     assert!(close(knob.offset_y, 1.0) && close(knob.blur, 4.0));
     assert_eq!(knob.color, colour(0, 40.0));
     let splash = probe.global::<Type>().get_splash();
-    assert_style("splash", &splash, (DISPLAY, 132.0, 900, 1.0, 0.06, false));
+    assert_style("splash", &splash, (DISPLAY, 132.0, 900, 0.835, 0.06, false));
     let control = probe.global::<Type>().get_control();
     assert_style("control", &control, (TEXT, 14.0, 500, 1.0, 0.0, false));
 }

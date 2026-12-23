@@ -1,0 +1,10 @@
+import { Palette } from "palette.slint";
+import { Size } from "size.slint";
+
+// A separator across its parent. It is a whole number of the display's pixels high, as a border is, and never less than one:
+// a line of 1.33 pixels would fill two rows. A global does not know the display's scale.
+export component Hairline inherits Rectangle {
+    // The tenth keeps a height that is a whole number of pixels from falling to the one below by rounding.
+    height: max(1, floor(Size.hairline / 1phx + 0.1)) * 1phx;
+    background: Palette.line;
+}

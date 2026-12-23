@@ -23,8 +23,10 @@ use focus::Rect;
 use nav::{Route, Tab};
 use overlay::Item;
 use shell::{Anchor, Event, reduced};
-use slint::{ComponentHandle, Global, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
-use std::cell::OnceCell;
+use slint::{
+    ComponentHandle, Global, Image, ModelRc, RenderingState, Rgb8Pixel, SharedPixelBuffer, VecModel,
+};
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::Instant;
 use strings::Strings;
@@ -58,8 +60,27 @@ fn main() -> Result<(), slint::PlatformError> {
     follow_desktop(&window);
     if measured {
         measure::start(&window, &bridge)?;
+    } else {
+        tell_first_frame(&window);
     }
     window.run()
+}
+
+/// Starts the splash once the window has drawn a frame. A window has room for one notifier, and measuring takes it; there is
+/// no splash then.
+fn tell_first_frame(window: &ui::AppWindow) {
+    let weak = window.as_weak();
+    let told = Cell::new(false);
+    let notified = window.window().set_rendering_notifier(move |state, _| {
+        if matches!(state, RenderingState::AfterRendering) && !told.replace(true) {
+            // The event wakes the event loop, which starts the timers. It fails only when the loop has ended.
+            let _ =
+                weak.upgrade_in_event_loop(|window| ui::PageBridge::get(&window).set_drawn(true));
+        }
+    });
+    if notified.is_err() {
+        ui::PageBridge::get(window).set_drawn(true);
+    }
 }
 
 /// The window with its shell at the first page.
