@@ -1,0 +1,99 @@
+// Sizes of elements: docs/design/theme-tokens.md §6 and §9.
+export global Size {
+    // Follows the window height: 80 % of it, from 600 to 820 px.
+    pure public function hero-height(window-height: length) -> length {
+        clamp(window-height * 0.8, 600px, 820px)
+    }
+
+    out property <length> topbar-height: 68px;
+    // Below this window width, detail pages use the smaller title and poster.
+    out property <length> compact-width: 1240px;
+    out property <length> window-min-width: 960px;
+    out property <length> window-min-height: 600px;
+    // The page colour fades into the house colour over this height.
+    out property <length> room-wash-height: 1700px;
+    out property <length> still-width: 320px;
+    out property <length> still-height: 180px;
+    out property <length> poster-shelf-width: 150px;
+    out property <length> poster-shelf-height: 225px;
+    out property <length> poster-grid-width: 168px;
+    out property <length> poster-grid-height: 252px;
+    out property <length> shelf-tile-width: 172px;
+    out property <length> shelf-tile-height: 91px;
+    out property <length> genre-sign-width: 330px;
+    out property <length> genre-sign-height: 130px;
+    out property <length> episode-card-width: 240px;
+    out property <length> episode-card-height: 135px;
+    out property <length> cast-face: 72px;
+    out property <length> source-tile-width: 250px;
+    out property <length> source-tile-height: 120px;
+    out property <length> folder-tile-width: 168px;
+    out property <length> folder-tile-height: 110px;
+    out property <length> one-sheet-poster-width: 380px;
+    out property <length> one-sheet-poster-height: 570px;
+    out property <length> one-sheet-poster-compact-width: 300px;
+    out property <length> one-sheet-poster-compact-height: 450px;
+    out property <length> button-height: 48px;
+    out property <length> button-height-small: 38px;
+    out property <length> round-button: 48px;
+    out property <length> icon-button: 40px;
+    out property <length> play-button: 64px;
+    out property <length> chapters-panel-width: 380px;
+    out property <length> scrub-preview-width: 256px;
+    out property <length> scrub-preview-height: 128px;
+    out property <length> menu-width-min: 240px;
+    out property <length> menu-width-max: 340px;
+    out property <length> caption-button-width: 46px;
+    out property <length> caption-button-height: 68px;
+    out property <length> caption-round: 24px;
+    out property <length> hairline: 1px;
+    out property <length> focus-ring-width: 2px;
+    out property <length> subtitle-outline-width: 5px;
+
+    // Controls
+    out property <length> close-button: 36px;
+    out property <length> segment-height: 32px;
+    out property <length> switch-width: 44px;
+    out property <length> switch-height: 26px;
+    out property <length> switch-knob: 20px;
+    out property <length> check-box: 22px;
+    out property <length> check-box-line: 1.5px;
+    out property <length> slider-height: 22px;
+    out property <length> slider-rail: 3px;
+    out property <length> slider-knob: 16px;
+    out property <length> field-height: 44px;
+
+    // Overlays
+    out property <length> menu-row: 40px;
+    out property <length> toast-height: 52px;
+    // The most of the window's height that a sheet takes.
+    out property <float> sheet-height-share: 0.86;
+    out property <length> scroll-bar: 4px;
+
+    // Icons, by where they are
+    out property <length> icon-round: 20px;
+    out property <length> icon-bar: 19px;
+    out property <length> icon-menu: 18px;
+    out property <length> icon-field: 17px;
+    out property <length> icon-button-label: 16px;
+    out property <length> icon-tick: 15px;
+    out property <length> icon-check: 14px;
+    out property <length> icon-caret: 13px;
+
+    out property <length> bulb: 7px;
+    out property <length> bulb-small: 5px;
+    out property <length> bulb-large: 10px;
+    // Hero rotation bulbs and the corner bulb of unwatched posters.
+    out property <length> bulb-corner: 9px;
+    out property <length> bulb-frame-pitch: 15px;
+    out property <length> bulb-frame-pitch-board: 18px;
+    out property <length> bulb-frame-stroke: 5px;
+    out property <length> bulb-frame-halo: 11px;
+
+    // Bulbs in a row
+    out property <int> bulb-row-hero: 24;
+    out property <int> bulb-row-still: 18;
+    out property <int> bulb-row-grid: 12;
+    out property <int> bulb-row-episode: 16;
+    out property <int> bulb-countdown: 10;
+}

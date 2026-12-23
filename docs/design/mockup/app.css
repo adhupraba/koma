@@ -349,7 +349,7 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .sheet.glass{background:var(--glass-strong)}
 .sheet-h{display:flex;align-items:center;gap:14px;padding:22px 24px 12px}
 .sheet-h h3{flex:1;font:700 32px var(--display);line-height:1}
-.sheet-b{padding:8px 24px 24px;overflow-y:auto;scrollbar-width:thin}
+.sheet-b{padding:8px 24px 24px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(244,233,216,.18) transparent}
 .sheet-f{display:flex;gap:10px;justify-content:flex-end;padding:14px 24px 22px;border-top:1px solid var(--line)}
 .x{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-size:16px;background:rgba(244,233,216,.08)}
 .two{display:flex;min-height:0;flex:1}
@@ -365,9 +365,9 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .stack>.lvl{transition:transform 220ms var(--ease-out-quart),opacity 220ms var(--ease-out-quart)}
 .stack>.lvl.off-r{transform:translateX(40px);opacity:0}
 .stack>.lvl.off-l{transform:translateX(-40px);opacity:0}
-.menu{position:absolute;pointer-events:auto;min-width:240px;max-width:340px;padding:6px;border-radius:var(--r-panel);opacity:0;transform:translateY(-4px);transition:opacity var(--t-menu) var(--ease-out),transform var(--t-menu) var(--ease-out);box-shadow:inset 0 0 0 1px var(--line),0 18px 40px rgba(0,0,0,.45)}
+.menu{position:absolute;pointer-events:auto;display:flex;flex-direction:column;max-height:calc(100% - 16px);min-width:240px;max-width:340px;padding:6px;border-radius:var(--r-panel);opacity:0;transform:translateY(-4px);transition:opacity var(--t-menu) var(--ease-out),transform var(--t-menu) var(--ease-out);box-shadow:inset 0 0 0 1px var(--line),0 18px 40px rgba(0,0,0,.45)}
 .menu.in{opacity:1;transform:none}
-.menu-lvl{transition:transform 160ms var(--ease-out-quart),opacity 160ms var(--ease-out-quart)}
+.menu-lvl{min-height:0;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(244,233,216,.18) transparent;transition:transform 160ms var(--ease-out-quart),opacity 160ms var(--ease-out-quart)}
 .mi{display:flex;align-items:center;gap:12px;width:100%;height:40px;padding:0 12px;border-radius:9px;font:500 14.5px var(--ui);text-align:left}
 .mi:hover,.mi:focus-visible{background:rgba(244,233,216,.1);outline:none}
 .mi i.lead{font-size:18px;width:20px;color:var(--dust)}

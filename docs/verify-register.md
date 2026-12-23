@@ -57,7 +57,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-22 | Windows: Koma's maximise button handles hover, press and click as non-client messages | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
 | V-23 | Reading GNOME's button layout from inside Flatpak (settings portal) | [ADR-0020](adr/0020-window-chrome-and-resizing.md), [UI spec §1](design/ui-spec.md#1-global-structure) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
 | V-24 | Look of a frameless window on GNOME Wayland (shadow, corners) | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
-| V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once | [ADR-0016](adr/0016-motion-system.md) | phase 1 step 7 (motion in `koma-ui`) and a headless test | Claude | Open |
+| V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once (confirmed 2026-12-23 by the headless tests of [`koma-ui`](../crates/koma-ui/README.md); the portal is open) | [ADR-0016](adr/0016-motion-system.md) | phase 1 step 7 (motion in `koma-ui`) and a headless test | Claude | Open |
 | V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | per OS in phase 1 step 11, with `cargo xtask perf` (Linux: Wayland presentation feedback works, S2, 2026-12-06) | Claude | Open |
 | V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) | Claude | Open |
 | V-66 | Cause of the AMD misses at the video frame interval during scrolls and animations (hypothesis: the integrated GPU shares its time and memory bandwidth with the compositor) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) | Claude | Open |
@@ -74,7 +74,8 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-33 | Linux distributions' licence rules for packaging Koma | [ADR-0010](adr/0010-licensing-policy.md) | when packaging for a distribution | Claude | Open |
 | V-34 | Cost and terms of the commercial Slint licence | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 3 | Owner | Open |
 | V-35 | Licences of the Fluent crates | [i18n](i18n.md) | phase 1 (`koma-ui`) | Claude | Open |
-| V-36 | Script coverage of the bundled fonts | [i18n](i18n.md) | phase 1 | Claude | Open |
+| V-110 | `gilrs` finds gamepads inside Flatpak, and its libudev dependency is met in each Linux package | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | the gamepad task (step 7 or 11, owner question) | Claude | Open |
+| V-111 | KDE Plasma offers the button order and the reduced-motion setting through the settings portal | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | when a KDE session is available | Claude | Open |
 | V-37 | Protocol crates per source (SMB first, via S6) | [design §9](superpowers/specs/2026-12-01-koma-design.md#9-sources) | S6, then per source | Claude | Open |
 | V-38 | `souvlaki` for media keys and now playing | [design §10.3](superpowers/specs/2026-12-01-koma-design.md#103-input-and-focus--adr-0013) | phase 1 | Claude | Open |
 | V-39 | `cargo-about` for third-party notices | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 | Claude | Open |
@@ -107,6 +108,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-97 | The subtitle style tokens (`subtitle-white` #FFFFFF, `subtitle-yellow` #FFE27A, `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42 em at the 1080-line reference) read well over real video | [style.rs](../crates/koma-subs/src/style.rs), [README](../crates/koma-subs/README.md) (values from [theme tokens §1](design/theme-tokens.md#1-palette)) | the owner's visual check in phase 1 step 6d/11; prepared in step 6d ([command and points](progress.md#waiting-on-the-owner)) | Owner | Open |
 | V-100 | GPG fingerprints of the pinned tarballs on the projects' own pages (keys checked from keyservers only; HarfBuzz/FriBidi publish no signature) | [ffmpeg.toml](../xtask/ffmpeg.toml), [pins.rs](../xtask/src/ffmpeg/pins.rs) | check each project's own key page | Claude | Open |
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
+
+## Closed on 2026-12-23
+Closed by phase 1 step 7 (task 2).
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-36: script coverage of the bundled fonts | `fc-query` on the files: Latin-script languages only, for both families; Vietnamese only in Big Shoulders Display | [i18n](i18n.md#fonts-and-fallback) |
 
 ## Closed on 2026-12-22
 Closed by step 6b completion (PRs #74, #81, #84, #85 and 6b-2c); V-102 by step 6c task 2 (pull request 6c-1).

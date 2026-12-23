@@ -1,0 +1,54 @@
+// Gaps and insets: docs/design/theme-tokens.md §6 and §9.
+export global Space {
+    out property <length> page-inset: 48px;
+    out property <length> row-gap: 52px;
+    // How far the first row overlaps the hero.
+    out property <length> hero-overlap: 36px;
+    out property <length> shelf-gap: 22px;
+    out property <length> grid-row-gap: 30px;
+    out property <length> grid-column-gap: 24px;
+    out property <length> player-inset: 40px;
+    out property <length> caption-round-gap: 10px;
+    out property <length> caption-round-inset: 16px;
+    // Clears the system buttons on macOS, where Slint reports no safe area.
+    out property <length> mac-buttons-inset: 100px;
+    out property <length> bulb-gap: 5px;
+    out property <length> bulb-gap-small: 4px;
+    out property <length> bulb-gap-large: 7px;
+    out property <length> focus-ring-offset: 3px;
+
+    // Controls
+    out property <length> button-inset: 26px;
+    out property <length> button-inset-small: 18px;
+    out property <length> button-gap: 10px;
+    out property <length> button-gap-small: 8px;
+    // Between a control's edge and the thumb or knob in it.
+    out property <length> thumb-inset: 3px;
+    out property <length> segment-inset: 16px;
+    out property <length> select-inset-start: 16px;
+    out property <length> select-inset-end: 14px;
+    out property <length> field-inset: 14px;
+
+    // Overlays. overlay-gap is the space to an overlay's anchor and the least space to the window's edges.
+    out property <length> overlay-gap: 8px;
+    out property <length> menu-inset: 6px;
+    out property <length> menu-row-inset: 12px;
+    out property <length> menu-line-inset-x: 8px;
+    out property <length> menu-line-inset-y: 6px;
+    out property <length> menu-drop: 4px;
+    out property <length> menu-level-slide: 24px;
+    out property <length> sheet-margin: 32px;
+    out property <length> sheet-inset: 24px;
+    out property <length> sheet-head-top: 22px;
+    out property <length> sheet-head-gap: 14px;
+    out property <length> sheet-head-bottom: 12px;
+    out property <length> sheet-body-top: 8px;
+    out property <length> scroll-bar-inset: 2px;
+    out property <length> toast-bottom: 36px;
+    out property <length> toast-inset-start: 20px;
+    out property <length> toast-inset-end: 10px;
+    out property <length> toast-gap: 16px;
+    out property <length> toast-drop: 12px;
+    out property <length> tooltip-inset-x: 10px;
+    out property <length> tooltip-inset-y: 6px;
+}

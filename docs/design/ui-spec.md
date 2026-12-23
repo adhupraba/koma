@@ -183,7 +183,9 @@ grouped rows (title, one-line explanation, control on the right).
 ## 3. Sheets
 All sheets: scrim `scrim-modal`, panel `velvet` (glass over the player), radius 18, title in `type-sheet-title`
 with a round close button, fade + scale from 0.92 (`motion-sheet`), and the same animation in reverse when closing.
-Esc or a scrim click closes. Focus stays inside the open sheet.
+Esc or a scrim click closes. Focus stays inside the open sheet. A sheet takes at most 86% of the window's height; what
+does not fit scrolls below the title, with a thin bar at the right, and the focused element scrolls into view.
+Only glass sheets have the hairline.
 
 1. **Add files** (920 × 640, two panes). Left: "Add files", From a URL, Downloads, Saved shares (each source),
    **Add a source** (selected), storage bar "412 GB available on this computer". Right: "Add a source" — "Koma reads
@@ -208,7 +210,10 @@ Esc or a scrim click closes. Focus stays inside the open sheet.
   when they close. Items: icon,
   label, optional hint or value, tick column when choices are exclusive, caret for submenus. **Submenus open in
   place**: the list slides sideways and gains a back row with the submenu's name. Arrow keys move, → or Enter
-  opens a submenu, ← or Esc goes back, Esc closes.
+  opens a submenu, ← or Esc goes back, Esc closes. A menu that is longer than the window has room for, such as a
+  select with many options, ends 8 px from the window's edges and scrolls inside, with a thin bar at the right; the
+  focused line scrolls into view.
+- **The wheel** over an open menu or sheet, or over the page around it, never scrolls the page below.
 - **Item menu** (⋯ on detail, right-click, Menu key or Shift+F10 on a card): Play/Resume, Mark as watched/unwatched,
   Add to playlist ›, Loop, Rate ›, Edit metadata…, Show in file manager, and for titles in progress "Remove from
   Continue watching" (red).

@@ -210,6 +210,8 @@ function closeMenu(instant) {
 }
 document.addEventListener('pointerdown', e => { if (menu && !menu.el.contains(e.target) && !(menu.anchor && menu.anchor.contains && menu.anchor.contains(e.target))) closeMenu(); }, true);
 
+document.addEventListener('wheel', e => { if (menu && !menu.el.contains(e.target)) e.preventDefault(); }, {passive: false});
+
 // ---------- sheets (modal: scrim + panel that fades in while scaling up from 0.92) ----------
 const sheets = [];
 function openSheet({title, body = '', foot = '', width = 640, height, cls = '', glass, onMount, onClose, raw}) {

@@ -69,3 +69,4 @@ Claude with the owner's delegation.
 | [0056](0056-mutated-module-tests-first.md) | The mutation gate runs the mutated module's tests first; builds on 0054 | Accepted (2026-12-23, owner approval to merge CI work) |
 | [0057](0057-one-test-device-from-open-device.md) | GPU tests take their device from `open_device`; supersedes 0045 in part | Accepted (2026-12-23, approval to merge completed work) |
 | [0058](0058-duplicate-versions-listed-on-demand.md) | Duplicate crate versions are listed on demand; supersedes 0030 in part | Accepted (2026-12-23, owner request to remove the warnings) |
+| [0059](0059-unsafe-in-generated-slint-code.md) | Unsafe code in generated Slint modules; refines 0019, 0046 and 0049 | Accepted (2026-12-23, owner approval) |

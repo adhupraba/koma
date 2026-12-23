@@ -1,0 +1,24 @@
+// Shadows, glows and backdrop blur: docs/design/theme-tokens.md §3 and §7.
+import { Palette } from "palette.slint";
+
+export struct Shadow {
+    offset-y: length,
+    blur: length,
+    color: color,
+}
+
+export global Elevation {
+    out property <Shadow> poster: { offset-y: 30px, blur: 60px, color: #000000.with-alpha(45%) };
+    out property <Shadow> sheet: { offset-y: 40px, blur: 100px, color: #000000.with-alpha(55%) };
+    out property <Shadow> menu: { offset-y: 18px, blur: 40px, color: #000000.with-alpha(45%) };
+
+    // glow-bulb, 6 to 10 px by element as in the mock-up: progress bulbs, hero rotation bulbs, the active tab's dot.
+    out property <Shadow> glow-bulb: { offset-y: 0px, blur: 6px, color: Palette.accent };
+    out property <Shadow> glow-rotation: { offset-y: 0px, blur: 8px, color: Palette.accent };
+    out property <Shadow> glow-dot: { offset-y: 0px, blur: 10px, color: Palette.accent };
+
+    out property <Shadow> knob: { offset-y: 1px, blur: 4px, color: #000000.with-alpha(40%) };
+
+    out property <length> glass-blur: 24px;
+    out property <length> glass-bar-blur: 20px;
+}
