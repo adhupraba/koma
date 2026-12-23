@@ -70,6 +70,9 @@ export global Size {
     out property <float> sheet-height-share: 0.86;
     out property <length> scroll-bar: 4px;
 
+    // More than any window has.
+    out property <length> beyond: 20000px;
+
     // Icons, by where they are
     out property <length> icon-round: 20px;
     out property <length> icon-bar: 19px;
@@ -85,6 +88,8 @@ export global Size {
     out property <length> bulb-large: 10px;
     // Hero rotation bulbs and the corner bulb of unwatched posters.
     out property <length> bulb-corner: 9px;
+    // Below the active tab.
+    out property <length> tab-dot: 6px;
     out property <length> bulb-frame-pitch: 15px;
     out property <length> bulb-frame-pitch-board: 18px;
     out property <length> bulb-frame-stroke: 5px;
@@ -96,4 +101,5 @@ export global Size {
     out property <int> bulb-row-grid: 12;
     out property <int> bulb-row-episode: 16;
     out property <int> bulb-countdown: 10;
+    out property <int> bulb-splash: 10;
 }

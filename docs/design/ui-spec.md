@@ -122,6 +122,8 @@ progress bulbs, "4. Interference" and length; the selected episode has a brass r
 the play hint plays it. Then Cast and crew and the technical footer.
 
 ### 2.8 Settings (⋯ → Settings, Ctrl+,)
+On macOS the shortcut is ⌘,.
+
 Left: "SETTINGS" and categories with icons (selected: brass-tinted fill, brass icon). Right: pane title and
 grouped rows (title, one-line explanation, control on the right).
 - **General:** language, start tab, check for updates.
@@ -239,8 +241,8 @@ Only glass sheets have the hairline.
 ## 6. Input
 One focus engine for keyboard, gamepad and remotes ([ADR-0013](../adr/0013-input-model-and-focus.md)): arrow keys
 move focus to the nearest control in that direction and scroll it into view; Enter activates; Esc or Backspace
-goes back or closes the top layer; `/` opens Search; Ctrl+, opens Settings; Shift+F10 or the Menu key opens the
-focused card's menu. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
+goes back or closes the top layer; `/` opens Search; Ctrl+, (⌘, on macOS) opens Settings; Shift+F10 or the Menu key
+opens the focused card's menu. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
 I playback stats. Gamepad: stick or D-pad moves focus, A selects, B goes back.
 
 ## 7. Responsive behaviour

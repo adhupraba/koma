@@ -1,0 +1,64 @@
+import { FocusBridge } from "../focus.slint";
+import { ScrollArea } from "../components/scroll-area.slint";
+import { Easing, Motion, Palette, Size, Space } from "../theme/theme.slint";
+import { ListBridge, PageBridge, PagePlace, PageState } from "bridge.slint";
+
+// A page of the stack, below the top bar and as large as the window. Its content comes from the screen and starts at the
+// window's upper edge. It scrolls up and down.
+export component Page inherits Rectangle {
+    in property <PageState> page;
+    property <bool> under-bar: scroll.offset > Space.bar-scroll;
+    property <int> reveal: FocusBridge.reveal-scope == root.page.scope ? FocusBridge.reveal-serial : 0;
+
+    x: root.page.place == PagePlace.ahead ? root.width : root.page.place == PagePlace.behind ? -root.width * Motion.nav-shift : 0px;
+    opacity: root.page.place == PagePlace.clear ? 0 : 1;
+    visible: root.page.visible;
+    background: Palette.house;
+    animate x { duration: Motion.nav; easing: Easing.page; }
+    animate opacity { duration: Motion.tab; easing: Easing.page; }
+
+    init => {
+        // An animation starts from a value that was read before; this may come before the first frame.
+        let still = (root.x == 0px) == (root.opacity == 1);
+        FocusBridge.inserted(root.page.scope);
+    }
+    changed under-bar => {
+        PageBridge.scrolled(root.page.scope, root.under-bar);
+    }
+    changed reveal => {
+        if (root.reveal != 0) {
+            // Both places are of this moment, so a scroll that runs does not matter.
+            let start = FocusBridge.reveal-top - scroll.absolute-position.y + scroll.offset;
+            scroll.scroll-to(ListBridge.scrolled(scroll.offset, scroll.height, start, FocusBridge.reveal-height, Size.topbar-height));
+        }
+    }
+
+    // Keeps the pointer from what is below the page.
+    TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                FocusBridge.pressed();
+            }
+        }
+        scroll-event(event) => {
+            accept
+        }
+    }
+    scroll := ScrollArea {
+        width: 100%;
+        height: 100%;
+        content-length: content.preferred-height;
+        bar-start: Size.topbar-height;
+        content := VerticalLayout {
+            alignment: start;
+            @children
+        }
+    }
+    dim := Rectangle {
+        background: Palette.nav-dim;
+        opacity: root.page.place == PagePlace.behind ? 1 : 0;
+        animate opacity { duration: Motion.nav; easing: Easing.page; }
+        // A page on its way out takes no clicks.
+        if root.page.place != PagePlace.here: TouchArea { }
+    }
+}

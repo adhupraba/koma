@@ -23,7 +23,7 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `surface-bar-button` | `house` @ 45% | — | round buttons of the top bar |
 | `switch-off` | `ivory` @ 16% | — | track of a switch that is off |
 | `slider-rail` | `ivory` @ 20% | — | rail of a slider |
-| `scroll-bar` | `ivory` @ 18% | — | scroll bar of sheets and menus |
+| `scroll-bar` | `ivory` @ 18% | — | scroll bar of pages, sheets and menus |
 | `line` | `ivory` @ 12% | `--line` | hairline borders and separators |
 | `line-strong` | `ivory` @ 22% | `--line-2` | stronger outlines, scrub rail base |
 | `text-primary` | #F4E9D8 (ivory) | `--ivory` | titles, labels |
@@ -64,6 +64,7 @@ pages takes its colour from the featured or opened title:
 | `glass-strong` | #22131A @ 82% + `backdrop-blur: 24px` | sheets over the player, tooltips |
 | `glass-bar` | `house` @ 70% + `backdrop-blur: 20px` + bottom `line` | top bar once the page scrolls under it |
 | `scrim-modal` | #0C0609 @ 62% | behind sheets |
+| `nav-dim` | `house` @ 55% | over a page that another one covers (`motion-nav`) |
 | `shade-hero` | `room` 100% → 0% left to right (0–82%), plus 22–64% and bottom 0–40% | hero artwork into the page |
 | `shade-backdrop` | `room` left 0–55% and bottom 0–60% over the backdrop at 50% opacity | detail pages |
 | `shade-player-bottom` | #0A0508 @ 88% → 0% over the bottom 34% | player controls |
@@ -122,6 +123,7 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `type-genre` | Display 900 | 44 | 1 | upper case, 0.06 em |
 | `type-stat` | Display 900 | 64 | 1 | Library counts, in `accent` |
 | `type-mark` | Display 900 | 30 | 1 | "KOMA", 0.04 em |
+| `type-splash` | Display 900 | 132 | 1 | "KOMA" on the splash, 0.06 em |
 | `type-search` | Display 700 | 64 | 1 | search field, upper case, 0.02 em |
 | `type-pane-title` | Display 700 | 36 | 1 | Settings pane titles |
 | `type-sheet-title` | Display 700 | 32 (26 in side panes) | 1 | sheet titles |
@@ -175,10 +177,17 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `caption-round` | 24, gap 10, right inset 16 | Linux window buttons (`ivory` @ 10%, hover 20%; close hover `negative`) |
 | `mac-buttons-inset` | 100 | top bar left inset on macOS, clearing the system buttons (a constant: Slint reports no safe-area insets on macOS) |
 
-Controls and overlays (from the mock-up, added in step 7):
+Shell, controls and overlays (from the mock-up, added in step 7):
 
 | Token | Value | Use |
 |---|---|---|
+| `bar-gap`, `bar-button-gap` | 28, 10 | top bar: between the wordmark and the tabs, and between its buttons |
+| `bar-back-gap`, `bar-back-slide` | 20, 8 | top bar: after the back button, and its way when it appears |
+| `bar-scroll` | 24 | how far a page scrolls before the top bar turns to glass |
+| `tab-inset`, `tab-dot`, `tab-dot-drop` | 8, 6, 4 | above and below a tab's text; the dot of the active tab, and how far below the tab it ends |
+| `shelf-inset` | 6 top, 12 bottom | around the cards of a shelf, for their focus rings |
+| `splash-gap` | 22 | between the wordmark and the bulbs of the splash |
+| `beyond` | 20000 | larger than any window: keeps Slint from scrolling a page by itself ([README](../../crates/koma-ui/README.md#slint-facts-1191-checked-2026-12-23)) |
 | `close-button` | 36 | close button of sheets and panels |
 | `segment` | 32 high, inset 16 | options of a segmented control; its thumb lies 3 (`thumb-inset`) inside the track |
 | `switch` | 44 × 26, knob 20 | switches |
@@ -191,7 +200,7 @@ Controls and overlays (from the mock-up, added in step 7):
 | `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6, the panel 6 (`menu-inset`) |
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
-| `scroll-bar` | 4 wide, inset 2 | thin bar of a sheet or menu that scrolls |
+| `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top | inside sheets |
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
 | `tooltip-inset` | 10 × 6 | tooltips |
@@ -251,7 +260,9 @@ off when Windows asks for reduced motion **[Call]**.
 | `toast-stay` | 4 s | 4 s | a toast stays |
 | `tooltip-delay` | 600 ms | 600 ms | hover before a tooltip |
 
-Scales: `sheet-scale` 0.92 (a sheet that enters or leaves), `press-scale` 0.97 (a pressed primary button).
+Scales: `sheet-scale` 0.92 (a sheet that enters or leaves), `press-scale` 0.97 (a pressed primary button),
+`tab-dot-scale` 0.4 (the dot of a tab that is not active). `nav-shift` 0.12 is how far a covered page moves left, as a share
+of the window's width.
 
 ## 9. Bulbs
 
@@ -262,6 +273,7 @@ Bulbs are Koma's motif; a lit bulb always means something (progress, new, curren
 | `bulb` | 7 (5 small, 10 large, 9 rotation and corner) | circles, gap 5 (4 small, 7 large) |
 | `bulb-row-hero` | 24 bulbs | resume progress in the hero |
 | `bulb-row-card` | 18 (stills), 12 (grids), 16 (episodes) | progress under cards |
+| `bulb-splash` | 10 | splash, lit one after the other |
 | `bulb-countdown` | 10 | Up next countdown, one goes out every ~2 s |
 | `bulb-frame` | dots every 15 px (18 on the board), 5 px stroke, 11 px halo | genre signs (lit on focus or hover) and the empty-state board |
 

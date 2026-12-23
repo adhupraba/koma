@@ -1,12 +1,15 @@
 // The root of the interface: what Rust can reach, and the window.
 import { KeyRoot } from "focus.slint";
 import { Layers } from "overlays/layers.slint";
+import { PageBridge } from "shell/bridge.slint";
+import { Splash } from "shell/splash.slint";
 import { Palette, Size, Type } from "theme/theme.slint";
 
 export { FocusBridge, KeyUse } from "focus.slint";
 export { Motion, Palette, Space } from "theme/theme.slint";
 export { Strings } from "strings.slint";
 export * from "overlays/bridge.slint";
+export { ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName } from "shell/bridge.slint";
 
 // The window without its content. Everything in it receives keys through the shell; the overlays lie above the content.
 export component ShellWindow inherits Window {
@@ -18,8 +21,14 @@ export component ShellWindow inherits Window {
     forward-focus: keys;
 
     keys := KeyRoot {
+        covered: PageBridge.splash;
         @children
         Layers { }
+        if PageBridge.splash: Splash {
+            finished => {
+                PageBridge.splash = false;
+            }
+        }
     }
 }
 

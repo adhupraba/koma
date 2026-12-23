@@ -1,4 +1,4 @@
-import { Palette, Radius, Size, Space } from "../theme/theme.slint";
+import { Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
 
 // Clips its content and scrolls it up and down when it is higher than the area, with a thin bar at the right. In a layer,
 // the element that takes the focus scrolls into view by itself (FocusLink).
@@ -7,6 +7,14 @@ export component ScrollArea inherits Rectangle {
     in property <length> content-length;
     // How far the bar stays from the lower edge, as where the area ends in rounded corners.
     in property <length> bar-end: Space.scroll-bar-inset;
+    // The same at the upper edge, as below the top bar.
+    in property <length> bar-start: Space.scroll-bar-inset;
+    // How far the content is scrolled.
+    out property <length> offset: -flick.content-y;
+
+    public function scroll-to(offset: length) {
+        flick.scroll-to({ x: 0px, y: offset }, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
+    }
 
     preferred-height: root.content-length;
     min-height: 0px;
@@ -19,9 +27,9 @@ export component ScrollArea inherits Rectangle {
         @children
     }
     if root.content-length > root.height: bar := Rectangle {
-        property <length> way: root.height - Space.scroll-bar-inset - root.bar-end;
+        property <length> way: root.height - root.bar-start - root.bar-end;
         x: root.width - self.width - Space.scroll-bar-inset;
-        y: Space.scroll-bar-inset - flick.content-y / root.content-length * self.way;
+        y: root.bar-start - flick.content-y / root.content-length * self.way;
         width: Size.scroll-bar;
         height: root.height / root.content-length * self.way;
         border-radius: Radius.pill(self.width);

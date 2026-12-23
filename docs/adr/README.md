@@ -70,4 +70,5 @@ Claude with the owner's delegation.
 | [0057](0057-one-test-device-from-open-device.md) | GPU tests take their device from `open_device`; supersedes 0045 in part | Accepted (2026-12-23, approval to merge completed work) |
 | [0058](0058-duplicate-versions-listed-on-demand.md) | Duplicate crate versions are listed on demand; supersedes 0030 in part | Accepted (2026-12-23, owner request to remove the warnings) |
 | [0059](0059-unsafe-in-generated-slint-code.md) | Unsafe code in generated Slint modules; refines 0019, 0046 and 0049 | Accepted (2026-12-23, owner approval) |
+| [0060](0060-grids-create-their-own-cells.md) | Grids create their own cells instead of a `ListView` of rows | Accepted (2026-12-23) |
 | [0061](0061-mutants-of-other-systems-left-out.md) | Mutants of code for other systems are left out; refines 0008 | Proposed (2026-12-23) |

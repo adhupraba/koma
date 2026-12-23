@@ -144,6 +144,8 @@ Only visible items of a shelf or grid exist, so inside a list the engine moves b
 2. The list scrolls the target into view, smoothly, or instantly with reduced motion.
 3. The item takes focus when it exists: a node checks `target` in `init` as well as in `changed`, since `changed` does not run for the first value.
 
+Tab moves inside a list by index as well, in the same three steps: Slint's own order holds only the items that exist, so a held Tab, faster than the scrolling, would leave the list in the middle. After the last item, or before the first with Shift, Slint moves the focus on, as soon as that item exists ([ADR-0013](../../adr/0013-input-model-and-focus.md): the two orders agree).
+
 Outside lists, every node of the page exists, also those scrolled out of view, so a census can choose one. Whenever a node gains the focus by a key, Tab included, the page and the row around it scroll by the least distance that shows it whole and clear of the top bar ([UI spec §6](../../design/ui-spec.md#6-input), [accessibility](../../accessibility.md#requirements)). The distance is computed in Rust from the reported rectangle. In a sheet or menu, which has no top bar, the element does it itself with Slint's `ensure-visible`, at once.
 
 ### 5.5 Ring and pointer
