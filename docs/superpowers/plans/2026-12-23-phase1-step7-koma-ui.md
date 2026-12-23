@@ -230,9 +230,9 @@ Names may change while building; a change is made here first, because other lane
 
 ### Task 4: Focus engine
 
-- [ ] Write failing tests for `nearest`: each direction; 4 px overlap accepted and 5 px refused; the weight 2.2 decides between a near diagonal and a far straight candidate; ties; no candidate; no current element gives reading order.
-- [ ] Write failing tests for the engine: `queued_moves_run_in_order`, `reports_of_inactive_scopes_are_dropped`, `closing_returns_focus`, `a_vanished_opener_gives_the_first_node`, `the_ring_shows_after_a_key_and_hides_after_a_press`, `a_census_without_nodes_changes_nothing`.
-- [ ] Implement; reuse the report buffer between censuses. Commit: `feat(ui): add the focus engine`
+- [x] Write failing tests for `nearest`: each direction; 4 px overlap accepted and 5 px refused; the weight 2.2 decides between a near diagonal and a far straight candidate; ties; no candidate; no current element gives reading order.
+- [x] Write failing tests for the engine: `queued_moves_run_in_order`, `reports_of_inactive_scopes_are_dropped`, `closing_returns_focus`, `a_vanished_opener_gives_the_first_node`, `the_ring_shows_after_a_key_and_hides_after_a_press`, `a_census_without_nodes_changes_nothing`.
+- [x] Implement; reuse the report buffer between censuses. Commit: `feat(ui): add the focus engine`
 
 ### Task 5: List movement
 

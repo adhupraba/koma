@@ -1,11 +1,16 @@
 # koma-ui
 
-Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of
-the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)) with its fonts and icons
-([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The focus engine, navigation, overlays and
-components follow.
+Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of the
+Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)) with its fonts and icons, and plain Rust
+modules that decide what the shell does: the focus engine ([step 7
+design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The rest of the shell state and the
+components in Slint follow.
 
 ## Public API
+Rust modules, without Slint types; times are passed in, so none reads a clock:
+- `focus` — `FocusEngine` (scopes, census, ring), `focus::spatial::nearest`; the types `Direction`,
+  `Rect`, `Size`, `Point`, `Scope` ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)).
+
 `ui/theme/theme.slint` exports the globals; each token of the [catalogue](../../docs/design/theme-tokens.md) loses the
 prefix its global already says (`type-body` is `Type.body`, `motion-nav` is `Motion.nav`).
 
@@ -40,6 +45,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
   `313332be6190b724da24107addd781799b48bf76b13963f24501112ffe1baadd`. Only those in use are copied, with LF line ends.
 
 ## Invariants
+- The last of the active focus scopes is the main one; it gets the focus when it changes. Report the focus of an opener
+  (`FocusEngine::gained`) before opening its layer, so that it gets the focus back.
 - In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`).
 - Only `Palette.room` and `Motion` change at run time. Set `Motion.reduced` and never a single duration: that would
   replace its binding, and it would no longer follow `reduced`.
