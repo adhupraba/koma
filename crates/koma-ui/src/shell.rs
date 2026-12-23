@@ -235,7 +235,7 @@ impl Shell {
         }
         if !modifiers.control && !modifiers.other {
             match key {
-                Key::Tab => return (self.tab(false), None),
+                Key::Tab => return (self.tab(modifiers.shift), None),
                 Key::Backtab => return (self.tab(true), None),
                 _ => {}
             }
@@ -1581,6 +1581,14 @@ mod tests {
         let there = shell.focus_state();
         assert_eq!(there.target, Some(target(page, "films/3")));
         assert_eq!(there.park, before.park + 1);
+        // The winit backend sends Tab with Shift, not Backtab.
+        let shift = Modifiers {
+            control: false,
+            shift: true,
+            other: false,
+        };
+        assert_eq!(shell.key(Key::Tab, shift, ms(0)), (true, None));
+        assert_eq!(shell.focus_state().target, Some(target(page, "films/2")));
         // Other shortcuts are not for the list.
         for (control, other) in [(true, false), (false, true)] {
             let modifiers = Modifiers {

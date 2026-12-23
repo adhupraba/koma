@@ -107,8 +107,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
   that exist: a held Tab is faster than the scrolling and would leave the list in the middle. At the last item, or with
   Shift the first, the key is left to Slint once that item exists. A list tells its items and their number with
   `ListBridge.slide` whenever they change.
-- While the splash is up it takes the keys (`KeyRoot.covered`), also while it fades. Commands that do not come from the
-  keyboard, as those of a gamepad will, have to ask for `PageBridge.splash` themselves.
+- While the splash is up it takes the keys (`KeyRoot.covered`), also while it fades; clicks and the wheel reach the page
+  as soon as the fade starts. Commands that do not come from the keyboard, as those of a gamepad will, have to ask for
+  `PageBridge.splash` themselves.
 - A screen reader reaches covered and disabled elements, so each `accessible-action-*` checks `active` first.
 - A control in a sheet or menu that leaves takes the press and does nothing (`FocusBridge.leaving`), so that a double click
   acts once and does not reach the layer below. This is not `active`: Undo in a fading toast and window buttons above a

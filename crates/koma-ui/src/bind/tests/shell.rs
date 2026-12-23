@@ -613,6 +613,17 @@ fn a_held_tab_key_leaves_out_no_item() {
         text: shift.clone(),
     });
     all.reverse();
+    // The winit backend sends Tab while Shift is held, others send Backtab.
+    assert_eq!(hold(SlintKey::Tab, "Top"), all);
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: shift.clone(),
+    });
+    all.reverse();
+    assert_eq!(hold(SlintKey::Tab, "second/0"), all);
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    all.reverse();
     assert_eq!(hold(SlintKey::Backtab, "Top"), all);
     window.dispatch_event(WindowEvent::KeyReleased { text: shift });
 }
