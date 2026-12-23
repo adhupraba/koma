@@ -23,9 +23,8 @@ use focus::Rect;
 use nav::{Route, Tab};
 use overlay::Item;
 use shell::{Anchor, Event, reduced};
-use slint::{
-    ComponentHandle, Global, Image, ModelRc, RenderingState, Rgb8Pixel, SharedPixelBuffer, VecModel,
-};
+use slint::wgpu_30::wgpu;
+use slint::{ComponentHandle, Global, GraphicsAPI, Image, ModelRc, RenderingState, VecModel};
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::Instant;
@@ -71,7 +70,10 @@ fn main() -> Result<(), slint::PlatformError> {
 fn tell_first_frame(window: &ui::AppWindow) {
     let weak = window.as_weak();
     let told = Cell::new(false);
-    let notified = window.window().set_rendering_notifier(move |state, _| {
+    let notified = window.window().set_rendering_notifier(move |state, api| {
+        if matches!(state, RenderingState::RenderingSetup) {
+            give_pictures(&weak, api);
+        }
         if matches!(state, RenderingState::AfterRendering) && !told.replace(true) {
             // The event wakes the event loop, which starts the timers. It fails only when the loop has ended.
             let _ =
@@ -147,7 +149,6 @@ fn follow(bridge: &Bridge, event: Event) {
 
 fn connect(window: &ui::AppWindow, bridge: &Bridge) {
     let gallery = ui::Gallery::get(window);
-    gallery.set_pictures(ModelRc::new(VecModel::from(pictures())));
     let shell = bridge.clone();
     gallery.on_open_film(move |key| {
         shell.update(|shell, now| shell.open_page(Route::Film(key.into()), now));
@@ -212,8 +213,17 @@ fn items() -> Vec<Item> {
     ]
 }
 
-/// Generated gradients, no artwork.
-fn pictures() -> Vec<Image> {
+/// Gives the window its pictures, once it has a graphics device.
+fn give_pictures(window: &slint::Weak<ui::AppWindow>, api: &GraphicsAPI<'_>) {
+    if let (Some(window), GraphicsAPI::WGPU30 { device, queue, .. }) = (window.upgrade(), api) {
+        let pictures = pictures(device, queue);
+        ui::Gallery::get(&window).set_pictures(ModelRc::new(VecModel::from(pictures)));
+    }
+}
+
+/// Generated gradients, no artwork. They are textures, as artwork is to be: Slint converts and uploads a picture in memory
+/// again for each element that shows it, in the frame that shows it first.
+fn pictures(device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Image> {
     let pairs = [
         ([0x8C, 0x3B, 0x2E], [0x2B, 0x12, 0x18]),
         ([0x2F, 0x5D, 0x62], [0x10, 0x1C, 0x2B]),
@@ -221,19 +231,54 @@ fn pictures() -> Vec<Image> {
         ([0x5B, 0x4B, 0x8A], [0x17, 0x12, 0x2C]),
         ([0x6B, 0x7F, 0x4E], [0x1B, 0x24, 0x18]),
     ];
-    pairs.map(|(top, bottom)| gradient(top, bottom)).into()
+    let pictures = pairs.into_iter().map(|(top, bottom)| {
+        let size = wgpu::Extent3d {
+            width: SIDE.into(),
+            height: SIDE.into(),
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("gallery picture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            // The first two are what Slint asks for.
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * u32::from(SIDE)),
+            rows_per_image: None,
+        };
+        queue.write_texture(
+            texture.as_image_copy(),
+            &gradient(top, bottom),
+            layout,
+            size,
+        );
+        // Its format and usage are those that Slint takes.
+        Image::try_from(texture).unwrap_or_default()
+    });
+    pictures.collect()
 }
 
-fn gradient(top: [u8; 3], bottom: [u8; 3]) -> Image {
-    const SIDE: u16 = 256;
-    let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(SIDE.into(), SIDE.into());
-    for (row, pixels) in (0..SIDE).zip(picture.make_mut_slice().chunks_exact_mut(SIDE.into())) {
+/// The width and height of a picture.
+const SIDE: u16 = 256;
+
+/// The pixels from the top row to the bottom row, four bytes each.
+fn gradient(top: [u8; 3], bottom: [u8; 3]) -> Vec<u8> {
+    let rows = (0..SIDE).flat_map(|row| {
         let mix = |index: usize| {
             let (top, bottom) = (u16::from(top[index]), u16::from(bottom[index]));
             let mixed = (top * (SIDE - 1 - row) + bottom * row) / (SIDE - 1);
             u8::try_from(mixed).unwrap_or(u8::MAX)
         };
-        pixels.fill(Rgb8Pixel::new(mix(0), mix(1), mix(2)));
-    }
-    Image::from_rgb8(picture)
+        [mix(0), mix(1), mix(2), u8::MAX].repeat(SIDE.into())
+    });
+    rows.collect()
 }
