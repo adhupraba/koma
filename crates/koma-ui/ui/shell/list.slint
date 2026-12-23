@@ -1,0 +1,117 @@
+import { FocusBridge } from "../focus.slint";
+import { Motion, Size, Space } from "../theme/theme.slint";
+import { ListBridge, Span } from "bridge.slint";
+
+// What a shelf and a grid share: only the items near the visible part exist. The screen creates them, one for each number
+// in `cells`, at the place and with the node id that the list gives:
+//
+//     films := Shelf {
+//         for index in films.cells: Card { x: films.cell-x(index); y: films.cell-y(index); node: films.id(index); }
+//     }
+component CellList inherits Rectangle {
+    in property <int> scope;
+    // The list's name, unique in the scope.
+    in property <string> node;
+    in property <int> count;
+    // The size of an item with all its texts.
+    in property <length> cell-width;
+    in property <length> cell-height;
+    in property <int> columns;
+    in property <Span> span;
+    out property <[int]> cells: ListBridge.cells();
+    // The space that the focus ring of an item needs.
+    out property <length> reach: Space.focus-ring-offset + Size.focus-ring-width;
+
+    // An item is to scroll into view.
+    callback reveal(index: int);
+
+    property <int> census: FocusBridge.census;
+    property <int> shown: FocusBridge.target-scope == root.scope && FocusBridge.target-list == root.node ? FocusBridge.show : 0;
+
+    pure public function id(index: int) -> string {
+        root.node + "/" + index
+    }
+
+    function slide() {
+        ListBridge.slide(root.scope, root.node, root.cells, root.span);
+    }
+
+    init => {
+        root.slide();
+    }
+    changed span => {
+        root.slide();
+    }
+    changed census => {
+        if (FocusBridge.active(root.scope, FocusBridge.revision)) {
+            ListBridge.report(root.scope, root.node, {
+                x: root.absolute-position.x,
+                y: root.absolute-position.y,
+                width: root.width,
+                height: root.height,
+            }, root.columns, root.count);
+        }
+    }
+    changed shown => {
+        if (root.shown != 0) {
+            root.reveal(FocusBridge.target-index);
+        }
+    }
+}
+
+// A row of items that scrolls sideways.
+export component Shelf inherits CellList {
+    property <length> pitch: root.cell-width + Space.shelf-gap;
+
+    columns: root.count;
+    span: ListBridge.span(-flick.content-x - Space.page-inset, root.width, root.cell-width, Space.shelf-gap, root.count, 1);
+    height: root.cell-height + Space.shelf-inset-top + Space.shelf-inset-bottom;
+
+    pure public function cell-x(index: int) -> length {
+        Space.page-inset + index * root.pitch
+    }
+    pure public function cell-y(index: int) -> length {
+        Space.shelf-inset-top
+    }
+
+    reveal(index) => {
+        flick.scroll-to({
+            x: ListBridge.scrolled(-flick.content-x, root.width, root.cell-x(index) - root.reach, root.cell-width + 2 * root.reach, 0px),
+            y: 0px,
+        }, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        FocusBridge.reveal(root.scope, root.absolute-position.y + root.cell-y(index) - root.reach, root.cell-height + 2 * root.reach);
+    }
+
+    flick := Flickable {
+        // A press belongs to what is below the pointer; touch still scrolls.
+        mouse-drag-pan-enabled: false;
+        content-width: max(root.width, 2 * Space.page-inset + root.count * root.pitch - Space.shelf-gap);
+        content-height: root.height;
+        @children
+    }
+}
+
+// Items in as many columns as fit the width. It scrolls with its page.
+export component Grid inherits CellList {
+    // The height of the page.
+    in property <length> viewport;
+    property <length> pitch-x: root.cell-width + Space.grid-column-gap;
+    property <length> pitch-y: root.cell-height + Space.grid-row-gap;
+
+    columns: max(1, floor((root.width - 2 * Space.page-inset + Space.grid-column-gap) / root.pitch-x));
+    span: ListBridge.span(-root.absolute-position.y, root.viewport, root.cell-height, Space.grid-row-gap, root.count, root.columns);
+    height: max(0px, ceil(root.count / root.columns) * root.pitch-y - Space.grid-row-gap);
+
+    pure public function cell-x(index: int) -> length {
+        Space.page-inset + Math.mod(index, root.columns) * root.pitch-x
+    }
+    pure public function cell-y(index: int) -> length {
+        floor(index / root.columns) * root.pitch-y
+    }
+
+    reveal(index) => {
+        FocusBridge.reveal(root.scope, root.absolute-position.y + root.cell-y(index) - root.reach, root.cell-height + 2 * root.reach);
+    }
+
+    @children
+}

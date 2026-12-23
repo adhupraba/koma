@@ -1,0 +1,184 @@
+//! Shows the shell and every component in a window with made-up content, to compare them with the mock-up by eye.
+//!
+//! `cargo run -p koma-ui --example gallery`
+
+// `cargo test --all-targets` builds examples as tests too. Then `bind.rs` would bring its own tests along, which need
+// another window. Clippy still checks this file.
+#![cfg(not(test))]
+
+#[path = "../src/bind.rs"]
+mod bind;
+
+// What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
+use koma_ui::{focus, input, nav, overlay, pages, shell, strings};
+
+use bind::{Bridge, show_strings};
+use focus::Rect;
+use nav::{Route, Tab};
+use overlay::Item;
+use shell::{Anchor, Event, reduced};
+use slint::{ComponentHandle, Global, Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use std::cell::OnceCell;
+use std::rc::Rc;
+use std::time::Instant;
+use strings::Strings;
+
+/// Generated Slint bindings, in a module of their own because their code does not follow Koma's lints. Slint reports a
+/// missing edition as a deprecation; `build.rs` names none either, so the components behave here as in the interface.
+#[allow(
+    deprecated,
+    unsafe_code,
+    clippy::all,
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo
+)]
+mod ui {
+    slint::slint! {
+        export * from "gallery.slint";
+    }
+}
+
+fn main() -> Result<(), slint::PlatformError> {
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("skia-wgpu".into())
+        .select()?;
+    open()?.run()
+}
+
+/// The window with its shell at the first page.
+fn open() -> Result<ui::AppWindow, slint::PlatformError> {
+    let window = ui::AppWindow::new()?;
+    let start = Instant::now();
+    let shared = Rc::new(OnceCell::<Bridge>::new());
+    let events = shared.clone();
+    let on_event = move |event| {
+        if let Some(bridge) = events.get() {
+            follow(bridge, event);
+        }
+    };
+    let bridge = Bridge::new(&window, move || start.elapsed(), on_event);
+    // Nothing has set it before.
+    let _ = shared.set(bridge.clone());
+    show_strings(&window, &Strings::english());
+    connect(&window, &bridge);
+    ui::PageBridge::get(&window).set_splash(true);
+    bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
+    Ok(window)
+}
+
+/// Does what the shell leaves to its owner.
+fn follow(bridge: &Bridge, event: Event) {
+    let page = |route| bridge.update(|shell, now| shell.open_page(route, now));
+    let sheet = |name| {
+        bridge.update(|shell, now| shell.open_sheet(name, now));
+    };
+    let toast = |text: &str| bridge.update(|shell, now| shell.show_toast(text, None, now));
+    match event {
+        Event::Back => {}
+        Event::Search => page(Route::Search),
+        Event::Settings | Event::Shortcuts => page(Route::Settings),
+        Event::Library => page(Route::Library),
+        Event::EditHome => sheet("Edit Home"),
+        Event::AddFiles => sheet("Add files"),
+        Event::About => sheet("About Koma"),
+        Event::ItemMenu(target) => toast(&format!("The menu of {}", target.id)),
+        Event::Chosen { token, .. } => toast(&format!("Chose item {token}")),
+        Event::Undo(_) => toast("Undone"),
+    }
+}
+
+fn connect(window: &ui::AppWindow, bridge: &Bridge) {
+    let gallery = ui::Gallery::get(window);
+    gallery.set_pictures(ModelRc::new(VecModel::from(pictures())));
+    let shell = bridge.clone();
+    gallery.on_open_film(move |key| {
+        shell.update(|shell, now| shell.open_page(Route::Film(key.into()), now));
+    });
+    let shell = bridge.clone();
+    gallery.on_open_sheet(move |name| {
+        shell.update(|shell, now| shell.open_sheet(&name, now));
+    });
+    let shell = bridge.clone();
+    gallery.on_toast(move |undo| {
+        let undo = undo.then_some(1);
+        shell.update(|shell, now| shell.show_toast("Marked as watched", undo, now));
+    });
+    let shell = bridge.clone();
+    gallery.on_item_menu(move |place| {
+        let anchor = Anchor {
+            rect: Rect {
+                x: place.x,
+                y: place.y,
+                width: place.width,
+                height: place.height,
+            },
+            at_right: false,
+        };
+        shell.update(|shell, now| shell.open_menu(items(), anchor, now));
+    });
+    let shell = bridge.clone();
+    let weak = window.as_weak();
+    gallery.on_settings_changed(move || {
+        if let Some(window) = weak.upgrade() {
+            let gallery = ui::Gallery::get(&window);
+            shell.set_reduced_motion(reduced(gallery.get_reduced(), false));
+            let strings = if gallery.get_pseudo() {
+                Strings::pseudo()
+            } else {
+                Strings::english()
+            };
+            show_strings(&window, &strings);
+        }
+    });
+}
+
+/// A menu with a line of every kind.
+fn items() -> Vec<Item> {
+    let stars = (1..=5).map(|stars| Item {
+        tick: Some(stars == 4),
+        ..Item::action(&format!("{stars} of 5"), 10 + stars)
+    });
+    vec![
+        Item {
+            icon: "info".to_owned(),
+            hint: "Enter".to_owned(),
+            ..Item::action("Details", 1)
+        },
+        Item::opening("Rate", stars.collect()),
+        Item::separator(),
+        Item {
+            danger: true,
+            ..Item::action("Remove from Continue watching", 2)
+        },
+    ]
+}
+
+/// Pictures that nobody has the rights to: two colours that run into each other.
+fn pictures() -> Vec<Image> {
+    let pairs = [
+        ([0x8C, 0x3B, 0x2E], [0x2B, 0x12, 0x18]),
+        ([0x2F, 0x5D, 0x62], [0x10, 0x1C, 0x2B]),
+        ([0xC9, 0x8A, 0x3C], [0x4A, 0x1E, 0x24]),
+        ([0x5B, 0x4B, 0x8A], [0x17, 0x12, 0x2C]),
+        ([0x6B, 0x7F, 0x4E], [0x1B, 0x24, 0x18]),
+    ];
+    pairs.map(|(top, bottom)| gradient(top, bottom)).into()
+}
+
+fn gradient(top: [u8; 3], bottom: [u8; 3]) -> Image {
+    const HEIGHT: u16 = 256;
+    let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(1, HEIGHT.into());
+    for (row, pixel) in (0..HEIGHT).zip(picture.make_mut_slice()) {
+        let mix = |index: usize| {
+            let (top, bottom) = (u16::from(top[index]), u16::from(bottom[index]));
+            let mixed = (top * (HEIGHT - 1 - row) + bottom * row) / (HEIGHT - 1);
+            u8::try_from(mixed).unwrap_or(u8::MAX)
+        };
+        *pixel = Rgb8Pixel::new(mix(0), mix(1), mix(2));
+    }
+    Image::from_rgb8(picture)
+}

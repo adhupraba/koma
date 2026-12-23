@@ -3,8 +3,9 @@
 Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of
 the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)), the components and overlays, and the
 plain Rust modules that decide what the shell does
-([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell's own screens (top bar, page
-host, splash) and the gallery follow.
+([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
+(top bar, page host, lists, splash); the screens themselves follow in step 11. `examples/gallery.rs` shows everything with
+made-up content.
 
 ## Public API
 Rust modules, without Slint types; times are passed in, so none reads a clock:
@@ -25,8 +26,9 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat.
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)).
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
-- `shell` — `Shell` joins the focus engine, the overlays and the key map, and gives the owner an `Event` for what it does
-  not do itself; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
+- `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
+  what it does not do itself. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
+  open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
   the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
 
 With Slint types:
@@ -35,13 +37,16 @@ With Slint types:
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
-- `ui/app.slint` — `ShellWindow`, a window that routes keys and draws menus, tooltips and toasts above its content.
+- `ui/app.slint` — `ShellWindow`, a window that routes keys and draws menus, tooltips and toasts above its content, and the
+  splash above all while `PageBridge.splash` is set.
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
-  `ScrollArea` (clips and scrolls, for sheets and menus).
+  `ScrollArea` (clips and scrolls, for pages, sheets and menus).
 - `ui/overlays/` — `Sheet` (its content comes from the screen that uses it), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
+- `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`
+  and `Grid` (only the items near the visible part exist), `Splash`, and the globals `PageBridge` and `ListBridge`.
 - `ui/strings.slint` — the `Strings` global, one property for each static message.
 
 `ui/theme/theme.slint` exports the globals; each token of the [catalogue](../../docs/design/theme-tokens.md) loses the
@@ -88,8 +93,13 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - An opener has the focus before its layer opens: `Control` focuses itself before `clicked`.
 - A page calls `FocusBridge.inserted(scope)` from its `init`, else arrow keys wait for its elements for ever. Elements
   that exist before the `Bridge` need no call unless they are in the main scope.
-- Scopes below zero belong to overlays. There the element that takes the focus scrolls itself into view; pages scroll
-  from Rust, clear of the top bar.
+- Scope 1 is the top bar (`shell::BAR`), pages have scopes from 10 on, and those below zero belong to overlays. In an
+  overlay the element that takes the focus scrolls itself into view. A page and a shelf scroll to it when a key moved the
+  focus, clear of the top bar, by the distance that `focus::list::scrolled` gives; a click scrolls nothing.
+- A screen creates one element for each number in a list's `cells`, at `cell-x` and `cell-y`, with the node `id(number)`,
+  which is `<list>/<number>`. In a page, no other node may have an id that ends in a slash and a number.
+- When the list scrolls the focused item away, its element is gone and the window takes the keys (`Shell::list_shows`), so
+  that the next arrow key goes on from that item.
 - A screen reader reaches covered and disabled elements, so each `accessible-action-*` checks `active` first.
 - A control in a sheet or menu that leaves takes the press and does nothing (`FocusBridge.leaving`), so that a double click
   acts once and does not reach the layer below. This is not `active`: Undo in a fading toast and window buttons above a
@@ -130,6 +140,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A `Flickable` glides for 180 ms after a turn of the wheel unless the system asks for reduced motion
   (`i-slint-core-1.19.1/items/flickable.rs`); `Motion.reduced` does not reach it.
 - The testing backend does not find elements that a `Flickable` clips away entirely.
+- Slint scrolls every `Flickable` around an element that takes the focus, also after a click, by the least distance that
+  shows it (`i-slint-core-1.19.1/window.rs`, `publish_focus_item`), but not for an element larger than the view (headless
+  test). In a page, the `FocusScope` of `Control` is therefore larger than any window (`Size.beyond`), and Koma scrolls.
 - A `Rectangle` component outside a layout is as wide as its parent unless it gets a width.
 
 ## How to test
@@ -137,4 +150,6 @@ Where the catalogue gives a range, there is one token per element with the mock-
 `build.rs` also compiles two files that only the tests use, because Rust reaches Slint globals through a component:
 `tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
 `tests/theme-probe.slint`. The headless backend draws nothing, so the look (glass, shadows, text) is checked by eye in the
-gallery.
+gallery: `cargo run -p koma-ui --example gallery` opens a normal window. Its Films page has 10,000 items, and its Shows page
+has all controls and the switches for reduced motion and the pseudo-locale. It includes `src/bind.rs` as a module of its own,
+because its window is another Slint component than the interface's. Nobody has looked at it yet (2026-12-23).
