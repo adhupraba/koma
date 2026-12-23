@@ -203,7 +203,7 @@ Where the catalogue gives a range, there is one token per element with the mock-
   (`i-slint-core-1.19.1/items/flickable.rs:591-604`); `interactive` does not change that. One whose content is as wide as
   itself leaves the turn to what is below. `Shelf` does this for the one event: a `TouchArea` above the content sets
   `drifting` before the `Flickable` gets the event, and one below the `Flickable` clears it (headless test with wheel
-  events; confirmed by the owner on a trackpad, whose events have other phases, on 2026-12-24, V-73).
+  events; a trackpad's have other phases, and the owner ran the steps of V-73 on 2026-12-24 and reported them working).
 - `WindowMoveArea` takes over a press once the pointer has moved 8 px, also one on a control inside it, which then is not
   clicked (`i-slint-core-1.19.1/items/drag_n_drop.rs`; headless test). The testing backend counts the moves only with its
   `internal` feature, which changes its other functions, so the tests check the click alone.
@@ -211,8 +211,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
   `winit-0.30.13/src/platform_impl/linux/wayland/window/mod.rs:368`), so Slint's `minimized` stays true after the window is back.
   Then a second request to minimise does nothing, and Slint no longer follows the desktop's maximised state
   (`i-slint-backend-winit-1.19.1/winitwindowadapter.rs:1357`). `bind` sets it back when the window becomes active again, which
-  Slint tells only the element with the focus, or when the pointer is pressed (headless tests; the owner found the
-  buttons fine on GNOME Wayland on 2026-12-24, V-24). A mere move of the pointer does not count: on X11 it may come before the
+  Slint tells only the element with the focus, or when the pointer is pressed (headless tests; the owner ran the
+  steps of V-24 on 2026-12-24 and reported them working). A mere move of the pointer does not count: on X11 it may come before the
   window goes and would bring it back.
 - `close()` of a window asks `on_close_requested` first, like the desktop's own close button.
 - The outer 6 px of a frameless window belong to resizing (`Size.resize-border`), and the scroll bar of a page lies there.

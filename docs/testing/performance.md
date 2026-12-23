@@ -442,8 +442,6 @@ probably because it was hidden, so it is left out. ms, p50 / p99 / longest of ea
 | grid, wheel | 4.17 / 5.25 / 12.37; 4.17 / 4.84 / 9.01 | 1.01 / 1.59 / 9.12; 1.02 / 1.42 / 2.44 | 1.56 / 2.77 / 3.20; 1.55 / 2.81 / 3.80 |
 
 - The budget of 2 ms at p99 is **missed**, as in the other scenes, and here the median misses it too.
-- An earlier test of the same branch by its reviewer gave 5.2 to 7.2 ms at p99 for a drag and 3.6 to 4.8 ms for the wheel. Its
-  setup is not recorded here, so the figures cannot be compared one by one; both say that a drag costs more.
 - Not tried: giving the elements of the cards that go to those that come, instead of creating new ones. It could save most of
   the difference, but an element would then change its item while it may have the focus, so it is not a small change.
 

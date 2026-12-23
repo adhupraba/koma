@@ -44,9 +44,8 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   `OUTLINE_COLOUR`, `OUTLINE_ALPHA`, `BOX_COLOUR`, `BOX_ALPHA`, the bundled face metrics
   `UNITS_PER_EM` (1,000), `WIN_ASCENT` (986), `WIN_DESCENT` (350), and `fontsize_for_em(em: f32) -> f32`
   (ratio 1.336, mapping 24/32/42 em to 32/43/56 ASS `Fontsize` points; V-101 closed 2026-12-22).
-  V-97 closed 2026-12-24: the subtitle style tokens (`subtitle-white` #FFFFFF, `subtitle-yellow` #FFE27A,
-  `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42 em at the 1080-line
-  reference) look good over video in the owner's visual check.
+  V-97 closed 2026-12-24: the owner says that subtitles over video look good and that the viewer's keys `Y` (white
+  or yellow) and `B` (outline or box) work.
 - `fonts`: `DEFAULT_FAMILY` (`Instrument Sans`), `BundledFont`, `BUNDLED_FONTS` (four static faces:
   Medium, MediumItalic, Bold, BoldItalic from `assets/fonts/`), and allocation-free
   `is_font_attachment(name, mime)` (ten MIME types confirmed 2026-12-21, plus `.ttf/.ttc/.otf/.otc`).

@@ -4,9 +4,8 @@
 //! follow `docs/design/theme-tokens.md` and the mock-up, and the tests check them against those
 //! documents.
 //!
-//! V-97 closed 2026-12-24: the subtitle style tokens (`subtitle-white` #FFFFFF, `subtitle-yellow`
-//! #FFE27A, `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42
-//! em at the 1080-line reference) look good over video in the owner's visual check.
+//! V-97 closed 2026-12-24: the owner says that subtitles over video look good and that the viewer's
+//! keys `Y` (white or yellow) and `B` (outline or box) work.
 //!
 //! [Verify] V-101: libass 0.17.5 sizes `Fontsize` by OS/2 win ascent+descent (GDI metrics) and
 //! `fontsize_for_em` matches the em size in the round-trip render test (`H` against

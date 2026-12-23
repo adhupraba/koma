@@ -107,8 +107,8 @@ Closed by the owner's checks by hand of the gallery and of `koma-viewer`.
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
-| V-24: look of a frameless window on GNOME Wayland (shadow, corners) | the owner tried the gallery there: moving, resizing, the buttons and the look work fine, so Linux keeps the frameless window ([ADR-0020](adr/0020-window-chrome-and-resizing.md)'s marker stays in its accepted, unchanged body) | [README](../crates/koma-ui/README.md) |
-| V-73: on a real trackpad, a swipe up or down over a `Shelf` that drifts sideways scrolls the page | yes: the owner swiped over a shelf of the gallery on a trackpad and the page scrolled | [Slint mapping](design/slint-mapping.md), [README](../crates/koma-ui/README.md) |
+| V-24: look of a frameless window on GNOME Wayland (shadow, corners) | the owner ran the listed steps with the gallery and reported them working, so Linux keeps the frameless window ([ADR-0020](adr/0020-window-chrome-and-resizing.md)'s marker stays in its accepted, unchanged body) | [README](../crates/koma-ui/README.md) |
+| V-73: on a real trackpad, a swipe up or down over a `Shelf` that drifts sideways scrolls the page | the owner ran the listed steps with the gallery and reported them working | [Slint mapping](design/slint-mapping.md), [README](../crates/koma-ui/README.md) |
 | V-97: the subtitle style tokens (white, yellow, outline, box, sizes) read well over real video | the owner says that subtitles over video look good; the keys `Y` (white or yellow) and `B` (outline or box) work on a plain-text `.srt` over a synthetic clip. The owner did not report on single sizes or displays | [README](../crates/koma-subs/README.md), [style.rs](../crates/koma-subs/src/style.rs) |
 
 ## Closed on 2026-12-23
