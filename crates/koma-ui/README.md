@@ -148,6 +148,10 @@ Where the catalogue gives a range, there is one token per element with the mock-
 ## Slint facts (1.19.1, checked 2026-12-23)
 - Easing properties are not allowed in a global that Rust can reach (`i-slint-compiler-1.19.1/langtype.rs`,
   `ok_for_public_api`), so `Easing` is a global of its own and is not exported to Rust.
+- A picture from pixels in memory (`Image::from_rgb8`) has no cache key: it is converted and uploaded again for each element that
+  shows it (`i-slint-renderer-skia-1.19.1/cached_image.rs`). Give artwork as a texture (`Image::try_from`), as the gallery does.
+- A cached picture of elements (`cache-rendering-hint`) is drawn again when a property that its drawing read may have changed,
+  also when the new value is the same. A binding with `&&` reads only up to the first false part, so the order counts.
 - An animation with a zero duration completes at once (headless test).
 - An animation starts only from a value that was read before the change, as a drawn property is. An overlay therefore
   reads its closed values in `init`: its opening may come before the first frame.
