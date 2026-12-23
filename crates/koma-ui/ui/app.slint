@@ -21,6 +21,7 @@ export component ShellWindow inherits Window {
     forward-focus: keys;
 
     keys := KeyRoot {
+        covered: PageBridge.splash;
         @children
         Layers { }
         if PageBridge.splash: Splash {

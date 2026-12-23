@@ -380,6 +380,20 @@ fn search_and_the_menu_give_their_events() {
     ));
 }
 
+#[test]
+fn the_menu_names_the_key_for_settings_of_this_system() {
+    let stage = Stage::tab(Tab::Home);
+    stage.click("Menu");
+    let shell = stage.bridge.0.shell.borrow();
+    let hint = &shell.overlays().current_menu().unwrap().items()[0].hint;
+    let expected = if cfg!(target_os = "macos") {
+        "⌘,"
+    } else {
+        "Ctrl+,"
+    };
+    assert_eq!(hint, expected);
+}
+
 // ----- Shelves and grids
 
 #[test]
@@ -569,6 +583,68 @@ fn a_focused_node_scrolls_into_view_by_tab() {
 }
 
 #[test]
+fn a_held_tab_key_leaves_out_no_item() {
+    let stage = Stage::tab(Tab::Home);
+    stage.window.set_count(30);
+    stage.settle();
+    let mut all = vec!["Top".to_owned()];
+    all.extend((0..30).map(|index| format!("first/{index}")));
+    all.push("second/0".to_owned());
+    // A key every 10 ms, or as many in a slow frame, is faster than the shelf scrolls.
+    let hold = |key: SlintKey, last: &str| {
+        let mut seen = vec![stage.focused()];
+        for _ in 0..100 {
+            if seen.last().is_some_and(|seen| seen == last) {
+                break;
+            }
+            stage.type_key(key);
+            stage.pass(10);
+            seen.push(stage.focused());
+        }
+        // At the end of the shelf the key waits until the last item is there.
+        seen.dedup();
+        stage.rest();
+        seen
+    };
+    assert_eq!(hold(SlintKey::Tab, "second/0"), all);
+    let shift: SharedString = SlintKey::Shift.into();
+    let window = stage.window.window();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    all.reverse();
+    assert_eq!(hold(SlintKey::Backtab, "Top"), all);
+    window.dispatch_event(WindowEvent::KeyReleased { text: shift });
+}
+
+#[test]
+fn a_held_tab_key_goes_through_a_grid() {
+    let stage = Stage::tab(Tab::Films);
+    for _ in 0..200 {
+        stage.type_key(SlintKey::Tab);
+        stage.pass(10);
+    }
+    stage.rest();
+    assert_eq!(stage.focused(), "films/199");
+    stage.assert_in_view("films/199");
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.used(), ["films/199"]);
+}
+
+#[test]
+fn tab_goes_on_from_an_item_that_is_scrolled_away() {
+    let stage = Stage::tab(Tab::Home);
+    stage.window.set_count(30);
+    stage.settle();
+    stage.press(SlintKey::DownArrow);
+    stage.wheel_sideways(500.0, 300.0, -3000.0);
+    stage.press(SlintKey::Tab);
+    stage.rest();
+    assert_eq!(stage.focused(), "first/1");
+    stage.assert_in_view("first/1");
+}
+
+#[test]
 fn a_click_does_not_scroll() {
     let stage = Stage::tab(Tab::Home);
     // The sixth item is cut off at the right edge.
@@ -614,6 +690,30 @@ fn the_splash_lights_ten_bulbs_and_leaves() {
     stage.settle();
     assert_eq!(splash(), None);
     assert!(!ui::PageBridge::get(&stage.window).get_splash());
+}
+
+#[test]
+fn the_splash_keeps_the_keys_from_what_is_below() {
+    let stage = Stage::tab(Tab::Home);
+    let bridge = ui::PageBridge::get(&stage.window);
+    bridge.set_splash(true);
+    stage.settle();
+    let keys: [SharedString; 5] = [
+        SlintKey::DownArrow.into(),
+        SlintKey::Tab.into(),
+        SlintKey::Return.into(),
+        SlintKey::Escape.into(),
+        "/".into(),
+    ];
+    for key in &keys {
+        stage.press(key.clone());
+    }
+    assert_eq!(stage.focused(), "Top");
+    assert_eq!((stage.used(), stage.events()), (vec![], vec![]));
+    bridge.set_splash(false);
+    stage.settle();
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.used(), ["Top"]);
 }
 
 #[test]

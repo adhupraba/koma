@@ -5,6 +5,8 @@
 // `cargo test --all-targets` builds examples as tests too. Then `bind.rs` would bring its own tests along, which need
 // another window. Clippy still checks this file.
 #![cfg(not(test))]
+// Only the generated code in `ui` may contain it (ADR-0059).
+#![deny(unsafe_code)]
 
 #[path = "../src/bind.rs"]
 mod bind;
@@ -157,7 +159,7 @@ fn items() -> Vec<Item> {
     ]
 }
 
-/// Pictures that nobody has the rights to: two colours that run into each other.
+/// Generated gradients, no artwork.
 fn pictures() -> Vec<Image> {
     let pairs = [
         ([0x8C, 0x3B, 0x2E], [0x2B, 0x12, 0x18]),

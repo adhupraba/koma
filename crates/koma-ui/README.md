@@ -95,11 +95,20 @@ Where the catalogue gives a range, there is one token per element with the mock-
   that exist before the `Bridge` need no call unless they are in the main scope.
 - Scope 1 is the top bar (`shell::BAR`), pages have scopes from 10 on, and those below zero belong to overlays. In an
   overlay the element that takes the focus scrolls itself into view. A page and a shelf scroll to it when a key moved the
-  focus, clear of the top bar, by the distance that `focus::list::scrolled` gives; a click scrolls nothing.
+  focus, clear of the top bar, by the distance that `focus::list::scrolled` gives; a click scrolls nothing. The one exception is
+  `Field`: its `TextInput` takes the focus itself and cannot be made larger than the page as `Control`'s `FocusScope` is,
+  so a click on a field that is partly out of view lets Slint scroll it in, by the least distance and without regard to the
+  top bar. That is accepted, because the text that is typed next must show.
 - A screen creates one element for each number in a list's `cells`, at `cell-x` and `cell-y`, with the node `id(number)`,
   which is `<list>/<number>`. In a page, no other node may have an id that ends in a slash and a number.
 - When the list scrolls the focused item away, its element is gone and the window takes the keys (`Shell::list_shows`), so
   that the next arrow key goes on from that item.
+- Inside a shelf or grid Tab goes by the items' numbers too (`Shell::key`), because Slint's own order holds only the items
+  that exist: a held Tab is faster than the scrolling and would leave the list in the middle. At the last item, or with
+  Shift the first, the key is left to Slint once that item exists. A list tells its items and their number with
+  `ListBridge.slide` whenever they change.
+- While the splash is up it takes the keys (`KeyRoot.covered`), also while it fades. Commands that do not come from the
+  keyboard, as those of a gamepad will, have to ask for `PageBridge.splash` themselves.
 - A screen reader reaches covered and disabled elements, so each `accessible-action-*` checks `active` first.
 - A control in a sheet or menu that leaves takes the press and does nothing (`FocusBridge.leaving`), so that a double click
   acts once and does not reach the layer below. This is not `active`: Undo in a fading toast and window buttons above a
@@ -116,7 +125,7 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A `Timer` on `hero-rotate` or `chase-step` runs only while that token is above zero.
 - Slint skips animations by itself when the system asks for reduced motion on Windows; `Motion.reduced` is for the
   in-app setting, macOS and Linux ([ADR-0016](../../docs/adr/0016-motion-system.md)).
-- Every module but `ui`, and the generated `probe` module of `tests/theme.rs`, has `#![forbid(unsafe_code)]` ([ADR-0059](../../docs/adr/0059-unsafe-in-generated-slint-code.md)).
+- Every module but `ui`, and the generated `probe` module of `tests/theme.rs`, has `#![forbid(unsafe_code)]`; `examples/gallery.rs` and `tests/theme.rs` deny it at their root and allow it on the generated module ([ADR-0059](../../docs/adr/0059-unsafe-in-generated-slint-code.md)).
 
 ## Slint facts (1.19.1, checked 2026-12-23)
 - Easing properties are not allowed in a global that Rust can reach (`i-slint-compiler-1.19.1/langtype.rs`,

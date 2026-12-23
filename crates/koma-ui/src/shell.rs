@@ -115,6 +115,8 @@ pub struct Choice {
 pub struct MainMenu {
     /// Settings.
     pub settings: String,
+    /// The key that opens Settings.
+    pub settings_hint: String,
     /// Manage library.
     pub library: String,
     /// Edit Home.
@@ -125,6 +127,17 @@ pub struct MainMenu {
     pub shortcuts: String,
     /// About Koma.
     pub about: String,
+}
+
+/// What a shelf or grid said last.
+#[derive(Debug)]
+struct ShownList {
+    scope: Scope,
+    id: String,
+    /// The items that have an element.
+    shown: Range<usize>,
+    /// The number of all items.
+    count: usize,
 }
 
 /// A select whose menu is open.
@@ -157,6 +170,8 @@ pub struct Shell {
     shown: i32,
     /// How many layers were opened.
     layers: i32,
+    /// The shelves and grids of the pages.
+    lists: Vec<ShownList>,
     sheets: Vec<(Scope, String)>,
     anchors: Vec<(Scope, Anchor)>,
     /// The element with the tooltip.
@@ -182,6 +197,7 @@ impl Shell {
             keys: KeyUse::Plain,
             shown: 0,
             layers: 0,
+            lists: Vec::new(),
             sheets: Vec::new(),
             anchors: Vec::new(),
             hovered: None,
@@ -210,11 +226,19 @@ impl Shell {
     // ----- Keys and commands
 
     /// A key was pressed. Says whether it is used up; if not, it is for the focused element. The event is for the owner.
+    /// Tab is used up only inside a shelf or grid, where it goes to the next item by number.
     pub fn key(&mut self, key: Key, modifiers: Modifiers, now: Duration) -> (bool, Option<Event>) {
         self.focus.key_pressed();
         let sideways = matches!(key, Key::Arrow(Direction::Left | Direction::Right));
         if sideways && self.keys == KeyUse::Sideways {
             return (false, None);
+        }
+        if !modifiers.control && !modifiers.other {
+            match key {
+                Key::Tab => return (self.tab(false), None),
+                Key::Backtab => return (self.tab(true), None),
+                _ => {}
+            }
         }
         let command = input::command(key, modifiers, self.keys == KeyUse::Text);
         command.map_or((false, None), |command| self.command(command, now))
@@ -248,6 +272,43 @@ impl Shell {
             Command::ItemMenu => self.focus.focus().cloned().map(Event::ItemMenu),
         };
         (true, event)
+    }
+
+    /// Tab, or with Shift `back`, in a shelf or grid. Slint knows only the items that have an element, so while a held key
+    /// is faster than the scrolling it would leave the list in the middle. False leaves the key to Slint.
+    fn tab(&mut self, back: bool) -> bool {
+        let focus = self.focus.focus();
+        let cell = focus.and_then(|focus| Some((focus.scope, list::cell_of(&focus.id)?)));
+        let Some((scope, (id, index))) = cell else {
+            return false;
+        };
+        let mut lists = self.lists.iter();
+        let Some(list) = lists.find(|list| list.scope == scope && list.id == id) else {
+            return false;
+        };
+        let next = if back {
+            index.min(list.count).checked_sub(1)
+        } else {
+            Some(index + 1).filter(|next| *next < list.count)
+        };
+        if let Some(next) = next {
+            let missing = !list.shown.contains(&next);
+            let id = list::cell_id(id, next);
+            self.focus.gained(scope, &id);
+            self.keys = KeyUse::Plain;
+            self.aim();
+            self.show_target();
+            if missing {
+                self.state.park += 1;
+            }
+            return true;
+        }
+        // The first or last item. Slint goes on from its element, which is there after the scrolling.
+        let waits = index < list.count && !list.shown.contains(&index);
+        if waits {
+            self.show_target();
+        }
+        waits
     }
 
     fn move_focus(&mut self, direction: Direction) {
@@ -333,14 +394,22 @@ impl Shell {
         self.overlays.hide_tooltip();
     }
 
-    /// A list has elements for these items only. If the focus was on another one, the window takes the keys until that
-    /// item is back.
-    pub fn list_shows(&mut self, scope: Scope, id: &str, shown: &Range<usize>) {
+    /// A list of `count` items has elements for these only. If the focus was on another one, the window takes the keys
+    /// until that item is back.
+    pub fn list_shows(&mut self, scope: Scope, id: &str, shown: Range<usize>, count: usize) {
         let focus = self.focus.focus().filter(|focus| focus.scope == scope);
         let cell = focus.and_then(|focus| list::cell_of(&focus.id));
         if cell.is_some_and(|(list, index)| list == id && !shown.contains(&index)) {
             self.state.park += 1;
         }
+        self.lists
+            .retain(|list| list.scope != scope || list.id != id);
+        self.lists.push(ShownList {
+            scope,
+            id: id.to_owned(),
+            shown,
+            count,
+        });
     }
 
     /// A page or an overlay exists since the last turn, in its closed form: it opens, and its elements can take the
@@ -362,6 +431,7 @@ impl Shell {
         if let Some(pages) = &mut self.pages {
             for gone in pages.switch_tab(tab, now) {
                 self.focus.forget(gone);
+                self.lists.retain(|list| list.scope != gone);
             }
         } else {
             self.pages = Some(Pages::new(tab, self.page_timings));
@@ -454,7 +524,7 @@ impl Shell {
         };
         let items = vec![
             Item {
-                hint: "Ctrl+,".to_owned(),
+                hint: texts.settings_hint.clone(),
                 ..item(&texts.settings, "gear-six", 0)
             },
             item(&texts.library, "books", 1),
@@ -572,6 +642,7 @@ impl Shell {
         if let Some(pages) = &mut self.pages {
             for gone in pages.advance(now) {
                 self.focus.forget(gone);
+                self.lists.retain(|list| list.scope != gone);
             }
         }
         self.update_scopes();
@@ -1422,7 +1493,7 @@ mod tests {
         assert_eq!(shell.focus_state().show, 0, "a new page stays as it is");
         shell.gained(Scope(10), "a", KeyUse::Plain);
         // Tab.
-        press(&mut shell, Key::Character('\t'));
+        press(&mut shell, Key::Tab);
         shell.gained(Scope(10), "b", KeyUse::Plain);
         let tab = shell.focus_state().show;
         assert_eq!(tab, 1);
@@ -1466,18 +1537,118 @@ mod tests {
         );
         assert_eq!(parks(&shell), before + 1);
         // The list scrolls: only the one with the focus matters.
-        shell.list_shows(Scope(10), "films", &(2..5));
-        shell.list_shows(Scope(10), "shows", &(5..9));
-        shell.list_shows(Scope(11), "films", &(5..9));
+        shell.list_shows(Scope(10), "films", 2..5, 9);
+        shell.list_shows(Scope(10), "shows", 5..9, 9);
+        shell.list_shows(Scope(11), "films", 5..9, 9);
         assert_eq!(parks(&shell), before + 1);
-        shell.list_shows(Scope(10), "films", &(5..9));
+        shell.list_shows(Scope(10), "films", 5..9, 9);
         assert_eq!(parks(&shell), before + 2);
+    }
+
+    #[test]
+    fn tab_moves_inside_a_list_by_number() {
+        let mut shell = home();
+        let page = Scope(10);
+        shell.list_shows(page, "shows", 0..4, 4);
+        shell.list_shows(Scope(11), "films", 0..4, 4);
+        shell.list_shows(page, "films", 0..5, 9);
+        shell.list_shows(page, "films", 0..4, 6);
+        // What is no item is left to Slint.
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+        shell.gained(page, "others/1", KeyUse::Plain);
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+
+        // Each list of the page counts for itself.
+        shell.gained(page, "shows/0", KeyUse::Plain);
+        assert_eq!(press(&mut shell, Key::Tab), (true, None));
+
+        shell.gained(page, "films/2", KeyUse::Sideways);
+        let before = shell.focus_state();
+        assert_eq!(press(&mut shell, Key::Tab), (true, None));
+        let there = shell.focus_state();
+        assert_eq!(there.target, Some(target(page, "films/3")));
+        assert_eq!((there.serial, there.park), (before.serial + 1, before.park));
+        assert_eq!(there.show, before.show + 1);
+        // Not Sideways any more.
+        let sideways = Key::Arrow(Direction::Right);
+        assert_eq!(press(&mut shell, sideways), (true, None));
+        // The next one has no element yet.
+        assert_eq!(press(&mut shell, Key::Tab), (true, None));
+        let there = shell.focus_state();
+        assert_eq!(there.target, Some(target(page, "films/4")));
+        assert_eq!(there.park, before.park + 1);
+        assert_eq!(press(&mut shell, Key::Backtab), (true, None));
+        let there = shell.focus_state();
+        assert_eq!(there.target, Some(target(page, "films/3")));
+        assert_eq!(there.park, before.park + 1);
+        // Other shortcuts are not for the list.
+        for (control, other) in [(true, false), (false, true)] {
+            let modifiers = Modifiers {
+                control,
+                shift: false,
+                other,
+            };
+            assert_eq!(shell.key(Key::Tab, modifiers, ms(0)), (false, None));
+        }
+    }
+
+    #[test]
+    fn tab_leaves_a_list_from_an_end_that_is_there() {
+        let mut shell = home();
+        let page = Scope(10);
+        for (key, end, there, away) in [
+            (Key::Tab, "films/8", 5..9, 0..4),
+            (Key::Backtab, "films/0", 0..4, 5..9),
+        ] {
+            shell.list_shows(page, "films", there, 9);
+            shell.gained(page, end, KeyUse::Plain);
+            assert_eq!(press(&mut shell, key), (false, None));
+            // Scrolled away, it comes back first.
+            shell.list_shows(page, "films", away, 9);
+            let before = shell.focus_state();
+            assert_eq!(press(&mut shell, key), (true, None));
+            let after = shell.focus_state();
+            assert_eq!(after.target, before.target);
+            assert_ne!(after.show, before.show);
+        }
+        // Items were removed since: 5 is the last one now, and 8 will not come back.
+        shell.list_shows(page, "films", 0..4, 6);
+        shell.gained(page, "films/8", KeyUse::Plain);
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+        assert_eq!(press(&mut shell, Key::Backtab), (true, None));
+        let target_now = shell.focus_state().target;
+        assert_eq!(target_now, Some(target(page, "films/5")));
+        // As many as the number of the item.
+        shell.list_shows(page, "films", 0..4, 5);
+        assert_eq!(press(&mut shell, Key::Tab), (false, None));
+    }
+
+    #[test]
+    fn the_lists_of_a_page_go_with_it() {
+        let mut shell = home();
+        shell.list_shows(Scope(10), "films", 0..4, 9);
+        shell.open_page(film("a"), ms(0));
+        shell.inserted(Scope(11), ms(0));
+        shell.list_shows(Scope(11), "cast", 0..4, 9);
+        shell.command(Command::Back, ms(0));
+        shell.advance(ms(240));
+        let scopes =
+            |shell: &Shell| -> Vec<Scope> { shell.lists.iter().map(|list| list.scope).collect() };
+        assert_eq!(scopes(&shell), [Scope(10)]);
+        // A page that a tab removes at once, before it was inserted, and one that fades out.
+        shell.open_page(film("b"), ms(300));
+        shell.inserted(Scope(12), ms(300));
+        shell.advance(ms(600));
+        shell.list_shows(Scope(12), "cast", 0..4, 9);
+        shell.open_tab(Tab::Films, ms(600));
+        assert_eq!(scopes(&shell), [Scope(12)]);
     }
 
     #[test]
     fn the_main_menu_gives_the_event_of_each_item() {
         let texts = MainMenu {
             settings: "Settings".to_owned(),
+            settings_hint: "Ctrl+,".to_owned(),
             about: "About".to_owned(),
             ..MainMenu::default()
         };

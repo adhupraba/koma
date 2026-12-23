@@ -1,4 +1,6 @@
 //! The theme tokens hold the values of docs/design/theme-tokens.md and follow reduced motion (ADR-0007, ADR-0016).
+// Only the generated code in `probe` may contain it (ADR-0059).
+#![deny(unsafe_code)]
 // The helpers fail a test like the tests themselves; the token tables are long but hold no logic.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
 

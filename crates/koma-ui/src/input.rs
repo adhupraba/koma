@@ -37,6 +37,10 @@ pub enum Key {
     Menu,
     /// F10.
     F10,
+    /// Tab. Slint moves the focus, except inside a shelf or grid: see [`Shell::key`](crate::shell::Shell::key).
+    Tab,
+    /// Tab with Shift.
+    Backtab,
     /// A key that types a character.
     Character(char),
 }
@@ -224,7 +228,7 @@ mod tests {
         other: true,
         ..NONE
     };
-    const KEYS: [Key; 12] = [
+    const KEYS: [Key; 14] = [
         Key::Arrow(Up),
         Key::Arrow(Down),
         Key::Arrow(Left),
@@ -234,6 +238,8 @@ mod tests {
         Key::Backspace,
         Key::Menu,
         Key::F10,
+        Key::Tab,
+        Key::Backtab,
         Key::Character(','),
         Key::Character('/'),
         Key::Character(' '),

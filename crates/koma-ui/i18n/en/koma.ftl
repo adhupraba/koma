@@ -15,6 +15,9 @@ main-menu = Menu
 ## The menu of the top bar
 
 menu-settings = Settings
+# The key for Settings, on macOS with the sign of the Command key.
+menu-settings-hint = Ctrl+,
+menu-settings-hint-mac = ⌘,
 menu-manage-library = Manage library
 menu-edit-home = Edit Home
 menu-add-files = Add files…

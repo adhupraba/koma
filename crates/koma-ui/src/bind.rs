@@ -166,10 +166,10 @@ impl Bridge {
         });
         lists.on_scrolled(list::scrolled);
         let bridge = self.clone();
-        lists.on_slide(move |scope, id, cells, span| {
+        lists.on_slide(move |scope, id, cells, span, count| {
             slide(&cells, span.first..span.end);
             let shown = whole(span.first)..whole(span.end);
-            bridge.update(|shell, _| shell.list_shows(Scope(scope), &id, &shown));
+            bridge.update(|shell, _| shell.list_shows(Scope(scope), &id, shown, whole(count)));
         });
         let bridge = self.clone();
         lists.on_report(move |scope, id, place, columns, count| {
@@ -579,6 +579,8 @@ fn key(text: &str) -> Option<Key> {
         (SlintKey::Backspace, Key::Backspace),
         (SlintKey::Menu, Key::Menu),
         (SlintKey::F10, Key::F10),
+        (SlintKey::Tab, Key::Tab),
+        (SlintKey::Backtab, Key::Backtab),
     ];
     let named = keys
         .into_iter()
@@ -621,8 +623,15 @@ fn timings(window: &ui::AppWindow) -> Timings {
 /// The texts of the top bar's menu, as the window shows them.
 fn main_menu(window: &ui::AppWindow) -> MainMenu {
     let strings = ui::Strings::get(window);
+    let hints = [
+        strings.get_menu_settings_hint(),
+        strings.get_menu_settings_hint_mac(),
+    ];
     MainMenu {
         settings: strings.get_menu_settings().into(),
+        settings_hint: hints[usize::from(cfg!(target_os = "macos"))]
+            .as_str()
+            .into(),
         library: strings.get_menu_manage_library().into(),
         edit_home: strings.get_menu_edit_home().into(),
         add_files: strings.get_menu_add_files().into(),
@@ -644,6 +653,8 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_search(text("search"));
     global.set_main_menu(text("main-menu"));
     global.set_menu_settings(text("menu-settings"));
+    global.set_menu_settings_hint(text("menu-settings-hint"));
+    global.set_menu_settings_hint_mac(text("menu-settings-hint-mac"));
     global.set_menu_manage_library(text("menu-manage-library"));
     global.set_menu_edit_home(text("menu-edit-home"));
     global.set_menu_add_files(text("menu-add-files"));

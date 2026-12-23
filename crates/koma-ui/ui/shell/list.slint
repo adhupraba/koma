@@ -33,13 +33,16 @@ component CellList inherits Rectangle {
     }
 
     function slide() {
-        ListBridge.slide(root.scope, root.node, root.cells, root.span);
+        ListBridge.slide(root.scope, root.node, root.cells, root.span, root.count);
     }
 
     init => {
         root.slide();
     }
     changed span => {
+        root.slide();
+    }
+    changed count => {
         root.slide();
     }
     changed census => {

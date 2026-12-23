@@ -128,6 +128,8 @@ export component FocusLink {
 
 // The bottom of a window: takes every key first, and the focus while no element has it.
 export component KeyRoot inherits FocusScope {
+    // Something covers the window that takes no keys: they do nothing.
+    in property <bool> covered;
     property <int> park: FocusBridge.park;
     property <int> census: FocusBridge.census;
     // Follows `census` one round later, when every element has reported.
@@ -136,7 +138,7 @@ export component KeyRoot inherits FocusScope {
     focus-on-click: false;
     focus-on-tab-navigation: false;
     capture-key-pressed(event) => {
-        FocusBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt || event.modifiers.meta) ? accept : reject
+        root.covered || FocusBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt || event.modifiers.meta) ? accept : reject
     }
     changed park => {
         self.focus();
