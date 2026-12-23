@@ -1,6 +1,6 @@
 # Koma UI shell — phase 1 step 7 design
 
-- **Status:** Draft. The open questions in [§13](#13-open-questions-for-the-owner) are the owner's; everything else marked **[Call]** is a builder's choice.
+- **Status:** Draft. The owner's answers to the questions in [§13](#13-open-questions-for-the-owner) came on 2026-12-23; everything else marked **[Call]** is a builder's choice.
 - **Date:** 2026-12-23
 - **Roadmap:** phase 1 step 7 ([roadmap](../../roadmap.md)): `koma-ui` shell, theme tokens, focus engine, motion, in-window overlays, window chrome
 - **Plan:** [2026-12-23-phase1-step7-koma-ui.md](../plans/2026-12-23-phase1-step7-koma-ui.md)
@@ -196,7 +196,7 @@ The ring shows after keyboard or gamepad input and hides after a pointer press, 
 ## 11. Window chrome
 
 - `chrome.rs` turns a button-layout string such as `:minimize,maximize,close` into an ordered list. Unknown names are ignored. Buttons named left of the colon are drawn at the right too, because the UI spec puts Linux buttons at the right **[Call]**. An empty or unreadable setting gives minimise, maximise, close; a layout without `close` is respected.
-- **Linux:** frameless window, resize borders from Slint, top bar inside a `WindowMoveArea`, double click maximises. `koma-platform` reads the button layout and the motion preference through the settings portal with `zbus` and watches them for changes, off the UI thread.
+- **Linux:** frameless window, resize borders from Slint, top bar inside a `WindowMoveArea`, double click maximises. `koma-platform` reads the button layout and the motion preference through the settings portal with `zbus` and watches them for changes, off the UI thread ([README](../../../crates/koma-platform/README.md)). Motion is reduced when GNOME's `enable-animations` is off or the setting that all desktops share, `org.freedesktop.appearance reduced-motion`, asks for it **[Call]**.
 - **Windows:** the buttons are drawn by the same component in the flat 46 × 68 form. Snap layouts need the native hit test in `koma-platform`.
 - **macOS:** no drawn buttons; the top bar starts at 100 px. Centring the system buttons needs native code in `koma-platform`.
 - If the check of V-24 shows that a frameless window does not work well on a desktop, that desktop gets native decorations ([ADR-0020](../../adr/0020-window-chrome-and-resizing.md)).
@@ -211,13 +211,13 @@ The ring shows after keyboard or gamepad input and hides after a pointer press, 
 
 ## 13. Open questions for the owner
 
-Nothing here is decided. Task numbers refer to the [plan](../plans/2026-12-23-phase1-step7-koma-ui.md). Question 3 (tab stacks) is gone: the UI spec settles it ([§6](#6-navigation)).
+The coordinator passed on the owner's answers on 2026-12-23. Task numbers refer to the [plan](../plans/2026-12-23-phase1-step7-koma-ui.md). Question 3 (tab stacks) is gone: the UI spec settles it ([§6](#6-navigation)).
 
-| # | Question | Recommendation | Blocks |
-|---|---|---|---|
-| 1 | `koma-platform` is roadmap step 10, but window chrome and reduced motion in step 7 need it. Create it now, with only those parts? | Yes. Credentials and media keys stay in step 10 | 16, 17 |
-| 2 | The Windows PC and the MacBook are not available, so native window code for them cannot be checked by hand (CI only compiles and tests it). Build it now unchecked, or wait? | Wait. Finish step 7 on Linux and do tasks 18 and 19 when a machine is available, before step 11 ends | 18, 19 |
-| 4 | Read real gamepads in step 7, or in step 11 with the player? `gilrs` adds a system library (libudev) to the Linux packages | Step 11. The mapping is built and tested now | 20 |
+| # | Question | Recommendation | Blocks | Answer (2026-12-23) |
+|---|---|---|---|---|
+| 1 | `koma-platform` is roadmap step 10, but window chrome and reduced motion in step 7 need it. Create it now, with only those parts? | Yes. Credentials and media keys stay in step 10 | 16, 17 | Yes, with only the window chrome and reduced motion |
+| 2 | The Windows PC and the MacBook are not available, so native window code for them cannot be checked by hand (CI only compiles and tests it). Build it now unchecked, or wait? | Wait. Finish step 7 on Linux and do tasks 18 and 19 when a machine is available, before step 11 ends | 18, 19 | Wait for the machines |
+| 4 | Read real gamepads in step 7, or in step 11 with the player? `gilrs` adds a system library (libudev) to the Linux packages | Step 11. The mapping is built and tested now | 20 | Step 11 |
 
 The minimum window width for Windows 11 snap zones is already with the owner ([design doc §19](2026-12-01-koma-design.md#19-pending-owner-decisions)). It blocks nothing here: the width is one token.
 
@@ -225,4 +225,4 @@ The minimum window width for Windows 11 snap zones is already with the owner ([d
 
 - Existing rows due in this step: V-16, V-18, V-19, V-20, V-21, V-22, V-23, V-24, V-25, V-35, V-36, V-73 ([register](../../verify-register.md)).
 - **[Verify]** (V-110) `gilrs` finds gamepads inside Flatpak, and its libudev dependency is met in each Linux package.
-- **[Verify]** (V-111) KDE Plasma offers the button order and the reduced-motion setting through the settings portal.
+- **[Verify]** (V-111) KDE Plasma offers the button order and the reduced-motion setting through the settings portal. The portal documents a shared `button-placement` setting (2026-12-23), which Koma does not read.

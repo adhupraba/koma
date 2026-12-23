@@ -1,0 +1,47 @@
+# koma-platform
+
+Operating system integration that neither Slint nor winit provides
+([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). So far it reads two settings of the Linux desktop:
+the order of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) and reduced motion
+([ADR-0016](../../docs/adr/0016-motion-system.md)). On Windows and macOS the crate is empty until their window code
+(tasks 18 and 19 of the [step 7 plan](../../docs/superpowers/plans/2026-12-23-phase1-step7-koma-ui.md)); credentials and
+media keys come with step 10.
+
+## Public API
+- `linux::watch(report)` — starts a thread that reads the settings and calls `report` there: once at the start and again
+  after each change that Koma cares about.
+- `linux::DesktopSettings` — `button_layout`, the input for `koma_ui::chrome::button_order`, and `reduced_motion`. `None`
+  means that the desktop does not say.
+
+## Invariants
+- The caller never waits: the bus, the portal and `report` all run on the watching thread. `report` hands the settings to
+  the UI thread, for example with `slint::Weak::upgrade_in_event_loop`. Until the first report the settings are unknown,
+  and the first report may take as long as the desktop needs to start the portal (at most 25 s for each call).
+- Whatever goes wrong (no session bus, no portal, an error, no answer in time, a value of another type) gives "unknown",
+  never an error or a guess. Changes are followed all the same, unless there is no bus or it refuses to send them.
+- Motion is reduced when GNOME's `enable-animations` is off or the shared `reduced-motion` setting asks for it.
+- The thread lives as long as the connection to the bus, so `watch` is called once, at the start of the program.
+- Files that only one system compiles are named `linux.rs`, `windows.rs` or `macos.rs`, so that the mutation gate leaves
+  them out on the others ([ADR-0061](../../docs/adr/0061-mutants-of-other-systems-left-out.md)).
+- No `unsafe` code yet; the Windows and macOS window code will need some (ADR-0019).
+
+## Facts (checked 2026-12-23)
+- The settings portal's `ReadAll` takes a list of groups and returns their settings in one call, and `SettingChanged`
+  tells each change ([portal documentation](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)).
+  `ReadAll` avoids the choice between `ReadOne` (version 2 of the portal) and the deprecated `Read`.
+- The group `org.freedesktop.appearance` is the same on all desktops. It has `reduced-motion` (1 asks for it), and also
+  `button-placement`, two lists of buttons, which Koma does not read yet (V-111). Groups such as `org.gnome.desktop.*` are
+  the desktop's own.
+- Flatpak lets every application talk to `org.freedesktop.portal.*`, without a permission in the manifest
+  ([Flatpak documentation](https://docs.flatpak.org/en/latest/sandbox-permissions.html)). Not tried yet (V-23, V-25).
+- `zbus` 5.19.0 (MIT) and `futures-lite` 2.7.0 (Apache-2.0 or MIT) were in the tree already through Slint's winit backend.
+
+## How to test
+`cargo test -p koma-platform`. The tests are their own message bus with a fake portal, over a socket pair. They need no
+`dbus-daemon` and never touch the session's bus: the test of `watch` itself starts the test program again with
+`DBUS_SESSION_BUS_ADDRESS` set to a socket of its own. On Windows and macOS there is nothing to test yet.
+
+The tests switch on `bus-impl` of `zbus`, which `koma-features` does not have
+([ADR-0055](../../docs/adr/0055-shared-test-build.md)): a test build of this crate alone compiles `zbus` again (about 8 s
+on the development laptop), and one of `koma-viewer` alone `uuid` and `zbus`. Listing it there would make every other
+crate's test build compile `zbus`.
