@@ -55,7 +55,8 @@ impl Stage {
         self.wheel_both(x, y, delta_x, 0.0);
     }
 
-    /// Turns the wheel both ways at once, as a trackpad does.
+    /// Turns the wheel both ways at once. Slint gives this event the phase `Cancelled`. From winit, a wheel sends `Moved`
+    /// and a trackpad `Started`, `Moved` and `Ended`, which the public API cannot.
     fn wheel_both(&self, x: f32, y: f32, delta_x: f32, delta_y: f32) {
         self.move_pointer(x, y);
         let position = LogicalPosition::new(x, y);
@@ -446,9 +447,10 @@ fn the_wheel_over_a_shelf_scrolls_the_page() {
     assert!(near(stage.find("Top").absolute_position().y, place - 30.0));
 }
 
-/// A swipe up or down on a trackpad always drifts a little sideways. Slint's row would keep all of it (V-73).
+/// A turn of the wheel up or down can drift a little sideways. Slint's row would keep all of it (V-73). This does not
+/// show that a swipe on a real trackpad works: its events have other phases (see `wheel_both`).
 #[test]
-fn a_swipe_over_a_shelf_goes_where_most_of_it_goes() {
+fn a_turn_over_a_shelf_goes_where_most_of_it_goes() {
     let stage = Stage::tab(Tab::Home);
     let row = || stage.find("first/2").absolute_position();
     let start = row();

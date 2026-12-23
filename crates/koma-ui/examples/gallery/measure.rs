@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 /// How long each part runs, and how long the window has to come to rest before it.
 const PART: Duration = Duration::from_secs(4);
 const REST: Duration = Duration::from_secs(1);
+/// Milliseconds between two turns of the wheel.
+const WHEEL: u64 = 8;
 
 /// One frame: when it began, how long drawing it took, the processor time of the interface's thread until its end, and
 /// whether something was still moving after it.
@@ -25,6 +27,8 @@ struct Frame {
     drawing: Duration,
     busy: Duration,
     moving: bool,
+    /// Whether it is the first after an action, which creates what then moves.
+    first: bool,
 }
 
 /// What a part does: its name, the tab it needs, how often it acts, and the action with its number. The action number is
@@ -35,6 +39,8 @@ struct Part {
     every: Duration,
     /// Something moves all the time, also where Slint reports no animation, as while a page scrolls.
     steady: bool,
+    /// The display's refresh paces the frames, so that a longer interval is a missed one. The wheel turns more slowly.
+    paced: bool,
     act: Box<dyn Fn(u32)>,
 }
 
@@ -42,6 +48,10 @@ struct Part {
 struct Record {
     frames: RefCell<Vec<Frame>>,
     begun: Cell<Option<Instant>>,
+    /// The processor time of the thread when the part began.
+    before: Cell<Duration>,
+    /// Something was done since the last frame.
+    acted: Cell<bool>,
 }
 
 /// Starts the measurement; the window closes at its end.
@@ -58,6 +68,7 @@ pub fn start(window: &crate::ui::AppWindow, bridge: &Bridge) -> Result<(), slint
                     frames.frames.borrow_mut().push(Frame {
                         begin,
                         drawing: begin.elapsed(),
+                        first: frames.acted.take(),
                         busy: thread_time(),
                         moving: weak
                             .upgrade()
@@ -71,8 +82,15 @@ pub fn start(window: &crate::ui::AppWindow, bridge: &Bridge) -> Result<(), slint
     let mut parts = parts(window, bridge);
     parts.reverse();
     say(&format!(
-        "{:<28} {:>6} {:>17} {:>17} {:>17} {:>6}",
-        "ms, p50 / p99 / max", "frames", "interval", "drawing", "thread", "late"
+        "{:<24} {:>6} {:>17} {:>17} {:>17} {:>6} {:>17} {:>4}",
+        "ms, p50 / p99 / max",
+        "frames",
+        "interval",
+        "drawing",
+        "thread",
+        "firsts",
+        "thread, firsts",
+        "late"
     ));
     next(bridge.clone(), record, Rc::new(RefCell::new(parts)));
     Ok(())
@@ -88,8 +106,10 @@ fn next(bridge: Bridge, record: Rc<Record>, parts: Rc<RefCell<Vec<Part>>>) {
     bridge.update(|shell, now| shell.open_tab(part.tab, now));
     Timer::single_shot(REST, move || {
         record.frames.borrow_mut().clear();
-        let (name, steady) = (part.name, part.steady);
+        record.before.set(thread_time());
+        let (name, steady, paced) = (part.name, part.steady, part.paced);
         let timer = Timer::default();
+        let acts = record.clone();
         let count = Cell::new(0);
         // One action less than fits, and an even number.
         let fits = u32::try_from(PART.as_millis() / part.every.as_millis()).unwrap_or(u32::MAX);
@@ -97,12 +117,13 @@ fn next(bridge: Bridge, record: Rc<Record>, parts: Rc<RefCell<Vec<Part>>>) {
         timer.start(TimerMode::Repeated, part.every, move || {
             if count.get() < last {
                 (part.act)(count.get());
+                acts.acted.set(true);
                 count.set(count.get() + 1);
             }
         });
         Timer::single_shot(PART, move || {
             drop(timer);
-            report(name, steady, &record.frames.borrow());
+            report(name, steady, paced, &record);
             next(bridge, record, parts);
         });
     });
@@ -114,6 +135,7 @@ fn parts(window: &crate::ui::AppWindow, bridge: &Bridge) -> Vec<Part> {
         tab,
         every: Duration::from_millis(every),
         steady: every < 100,
+        paced: every != WHEEL,
         act,
     };
     let still = PART.as_millis().try_into().unwrap_or(u64::MAX);
@@ -159,7 +181,7 @@ fn parts(window: &crate::ui::AppWindow, bridge: &Bridge) -> Vec<Part> {
     };
     vec![
         part("idle, home", Tab::Home, still, shell(|_, _| {})),
-        part("shelf, wheel", Tab::Home, 8, wheel(true)),
+        part("shelf, wheel", Tab::Home, WHEEL, wheel(true)),
         part("push and pop", Tab::Home, 400, shell(push_and_pop)),
         part("tabs", Tab::Home, 400, shell(tabs)),
         part(
@@ -175,7 +197,7 @@ fn parts(window: &crate::ui::AppWindow, bridge: &Bridge) -> Vec<Part> {
             shell(|bridge, count| sheet(bridge, count, "Glass sheet")),
         ),
         part("menu", Tab::Home, 250, shell(menu)),
-        part("grid, wheel", Tab::Films, 8, wheel(false)),
+        part("grid, wheel", Tab::Films, WHEEL, wheel(false)),
         part("grid, arrow held", Tab::Films, 33, held(Key::DownArrow)),
         part("grid, pushed page", Tab::Films, 400, shell(push_and_pop)),
         part("menu over grid", Tab::Films, 250, shell(menu)),
@@ -245,15 +267,28 @@ fn thread_time() -> Duration {
         .map_or(Duration::ZERO, Duration::from_nanos)
 }
 
-fn report(name: &str, steady: bool, frames: &[Frame]) {
+fn report(name: &str, steady: bool, paced: bool, record: &Record) {
+    let frames = record.frames.borrow();
     // The time to the next frame counts only while something moves: after that, none is due.
-    let pairs = || frames.windows(2).filter(|pair| steady || pair[0].moving);
-    let mut intervals: Vec<_> = pairs().map(|pair| pair[1].begin - pair[0].begin).collect();
-    let mut busy: Vec<_> = pairs()
-        .map(|pair| pair[1].busy.saturating_sub(pair[0].busy))
+    let mut intervals: Vec<_> = frames
+        .windows(2)
+        .filter(|pair| steady || pair[0].moving || pair[0].first)
+        .map(|pair| pair[1].begin - pair[0].begin)
         .collect();
+    // The processor time counts for every frame.
+    let mut busy = Vec::new();
+    let mut firsts = Vec::new();
+    let mut before = record.before.get();
+    for frame in frames.iter() {
+        let time = frame.busy.saturating_sub(before);
+        busy.push(time);
+        if !steady && frame.first {
+            firsts.push(time);
+        }
+        before = frame.busy;
+    }
     let mut drawing: Vec<_> = frames.iter().map(|frame| frame.drawing).collect();
-    for times in [&mut intervals, &mut busy, &mut drawing] {
+    for times in [&mut intervals, &mut busy, &mut firsts, &mut drawing] {
         times.sort_unstable();
     }
     let usual = share(&intervals, 50);
@@ -266,11 +301,18 @@ fn report(name: &str, steady: bool, frames: &[Frame]) {
         format!("{:.2}/{:.2}/{:.2}", ms(50), ms(99), ms(100))
     };
     say(&format!(
-        "{name:<28} {:>6} {:>17} {:>17} {:>17} {late:>6}",
+        "{name:<24} {:>6} {:>17} {:>17} {:>17} {:>6} {:>17} {:>4}",
         frames.len(),
         row(&intervals),
         row(&drawing),
-        row(&busy)
+        row(&busy),
+        firsts.len(),
+        row(&firsts),
+        if paced {
+            late.to_string()
+        } else {
+            "-".to_owned()
+        },
     ));
 }
 

@@ -160,7 +160,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A `Flickable` that can scroll sideways takes every turn of the wheel with a sideways part and drops the rest of it
   (`i-slint-core-1.19.1/items/flickable.rs:591-604`); `interactive` does not change that. One whose content is as wide as
   itself leaves the turn to what is below. `Shelf` does this for the one event: a `TouchArea` above the content sets
-  `drifting` before the `Flickable` gets the event, and one below the `Flickable` clears it (headless test).
+  `drifting` before the `Flickable` gets the event, and one below the `Flickable` clears it (headless test with wheel
+  events; not tried on a real trackpad, whose events have other phases, V-73).
 - A `Path` with a viewbox is fitted into its element less the stroke width (`i-slint-core-1.19.1/items/path.rs:165-197`), so
   two strokes of different width over the same path need elements of different size.
 

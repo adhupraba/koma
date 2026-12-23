@@ -1369,7 +1369,6 @@ fn a_press_beside_a_leaving_menu_does_nothing() {
     assert!(stage.ring(), "the page does not notice the press");
 }
 
-/// Lines "Line 0" to "Line 29", more than the window has room for.
 #[test]
 fn the_labels_of_a_menu_start_behind_a_column_of_icons() {
     let stage = Stage::new();
@@ -1387,6 +1386,7 @@ fn the_labels_of_a_menu_start_behind_a_column_of_icons() {
     assert_eq!(places, [50.0, 18.0]);
 }
 
+/// Lines "Line 0" to "Line 29", more than the window has room for.
 fn many() -> Vec<Item> {
     let lines = (0..30).map(|index| Item::action(&format!("Line {index}"), index));
     lines.collect()

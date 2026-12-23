@@ -308,7 +308,7 @@ Names may change while building; a change is made here first, because other lane
 - [x] Write failing tests: push and pop geometry over time; the tab dot shows only on a tab's first page; the bar turns to glass after 24 px of scrolling; `focus_survives_scrolling_its_item_away`; `a_focused_node_scrolls_into_view` (by arrow and by Tab, down the page and sideways in a row, never under the top bar); a pushed page focuses its first node; a grid of 10,000 items creates only visible rows plus overscan; a shelf does the same sideways; the splash lights ten bulbs and leaves.
 - [x] Implement the top bar, page host with a thin scroll bar (Slint draws none, [mapping](../../design/slint-mapping.md)), shelf, grid and splash.
 - [x] Write `examples/gallery.rs`: synthetic pages with every component and overlay, the pseudo-locale and a reduced-motion switch. No personal data and no artwork files.
-- [x] Compare the gallery with the mock-up in a normal window on Linux: V-16, V-18, V-19, V-20 (Linux) and V-73. Record the results in the register. (Pictures were taken in a private X server with a software GPU, the frame times in a normal window on the AMD GPU.)
+- [x] Compare the gallery with the mock-up in a normal window on Linux: V-16, V-18, V-19, V-20 (Linux) and V-73 (wheel events only; a real trackpad is open). Record the results in the register. (Pictures were taken in a private X server with a software GPU, the frame times in a normal window on the AMD GPU.)
 - [x] Commit: `feat(ui): add the shell and a gallery`
 
 ## PR 7-6 (after answer 1)

@@ -406,41 +406,53 @@ files have not been measured.
 ### Step 7: the interface's frames (2026-12-23)
 `cargo run --release -p koma-ui --example gallery -- --measure` plays each scene for 4 s and closes the window. Linux
 development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV, `DRI_PRIME=0`), a normal Wayland window of 1440 × 900 on the
-165 Hz panel at scale 1.33, mains power, balanced power profile. Three runs; load average below 2 before two of them, not
-known before the third; a desktop file indexer used about half a core. Cells are the median of the runs as p50 / p99 in ms, the worst run in
-parentheses.
+165 Hz panel at scale 1.33, mains power, balanced power profile. Three runs; load average 0.5 to 1.8 when they began or
+ended, with a desktop file indexer using about half a core. A cell gives, in ms, the median of the runs' p50 and p99 and, in
+parentheses, the p99 of the worst run and the longest single value of all runs.
 
-- **Interval:** from one frame's start to the next, while something moves. The wheel scenes turn the wheel every 8 ms and
-  so have a frame every 8 ms.
+- **Interval:** from one frame's start to the next, while something moves.
 - **Drawing:** between Slint's notifications before and after rendering, without submitting and presenting.
-- **UI thread:** the processor time of the thread from frame to frame (`/proc/thread-self/schedstat`): events, layout,
-  drawing, submitting and presenting.
+- **UI thread:** the processor time of the thread from the end of drawing one frame to the end of drawing the next, for
+  every frame (`/proc/thread-self/schedstat`): submitting and presenting the earlier frame, events, layout, drawing. Time
+  spent waiting, as for the display, is not in it.
+- **First frame:** the same for the first frame after an action, which creates the page, sheet or menu: median, and the
+  longest of all runs in parentheses.
 - **Late:** intervals of more than 1.5 times the median, which stand for missed vsyncs; presentation times were not read.
+  Median of the runs, and the worst run in parentheses. The wheel scenes turn the wheel every 8 ms on a display of 6.06 ms and
+  draw only then, so they say nothing about missed vsyncs.
 
-| Scene | Frames | Interval | Drawing | UI thread | Late |
-|---|---|---|---|---|---|
-| idle, home | none | – | – | – | – |
-| shelf, wheel | 496 | 8.02 / 8.65 | 0.63 / 1.16 | 1.42 / 2.64 (2.78) | 1 (2) |
-| push and pop | 342 | 6.06 / 12.43 | 0.95 / 2.76 | 1.59 / 2.90 (3.38) | 8 (8) |
-| tabs | 341 | 6.06 / 12.04 | 1.13 / 3.25 | 1.85 / 4.45 (4.84) | 5 (6) |
-| sheet | 363 | 6.07 / 11.90 | 0.98 / 2.51 | 1.72 / 3.00 (3.01) | 6 (12) |
-| glass sheet | 357 | 6.06 / 11.22 | 1.03 / 2.81 | 1.65 / 2.96 (3.24) | 5 (9) |
-| menu | 339 | 6.06 / 12.29 | 0.88 / 1.95 | 1.44 / 2.73 (2.87) | 7 (11) |
-| grid, wheel | 502 | 8.01 / 8.57 | 1.09 / 2.19 | 1.87 / 3.33 (3.42) | 3 (4) |
-| grid, arrow held | 645 | 6.07 / 7.19 | 1.15 / 2.18 | 2.00 / 3.42 (3.57) | 5 (9) |
-| grid, pushed page | 342 | 6.05 / 8.60 | 1.17 / 2.56 | 1.85 / 3.14 (3.16) | 3 (4) |
-| menu over grid | 333 | 6.05 / 9.74 | 1.23 / 2.60 | 1.99 / 3.10 (3.35) | 5 (6) |
-| glass sheet over grid | 359 | 6.06 / 8.37 | 1.31 / 2.68 | 2.01 / 3.20 (3.48) | 3 (4) |
-| idle, grid | none | – | – | – | – |
+| Scene | Frames | Interval | Drawing | UI thread | First frame | Late |
+|---|---|---|---|---|---|---|
+| idle, home | none | – | – | – | – | – |
+| shelf, wheel | 497 | 8.02 / 8.46 (8.52, 13.43) | 0.59 / 1.28 (1.29, 2.49) | 1.26 / 2.78 (2.84, 3.42) | – | – |
+| push and pop | 339 | 6.06 / 11.75 (12.20, 12.77) | 1.00 / 2.79 (2.88, 5.07) | 1.65 / 4.46 (4.49, 6.08) | 3.92 (5.08) | 7 (9) |
+| tabs | 342 | 6.06 / 8.65 (11.96, 12.41) | 1.20 / 3.45 (4.03, 7.35) | 1.88 / 5.10 (5.10, 8.44) | 3.35 (5.13) | 3 (6) |
+| sheet | 361 | 6.06 / 10.40 (11.54, 12.73) | 1.01 / 2.54 (2.69, 5.28) | 1.75 / 4.15 (4.38, 6.10) | 3.79 (6.10) | 7 (7) |
+| glass sheet | 362 | 6.06 / 8.54 (8.95, 12.55) | 1.04 / 2.71 (2.83, 4.06) | 1.73 / 4.21 (4.43, 5.14) | 3.58 (4.95) | 3 (3) |
+| menu | 336 | 6.03 / 12.02 (12.57, 13.73) | 0.92 / 2.60 (2.85, 3.00) | 1.64 / 4.35 (4.63, 5.34) | 3.36 (5.34) | 8 (8) |
+| grid, wheel | 506 | 8.01 / 8.58 (8.72, 14.47) | 1.09 / 2.09 (2.12, 3.14) | 1.83 / 3.53 (3.64, 4.06) | – | – |
+| grid, arrow held | 649 | 6.06 / 7.23 (7.36, 31.24) | 1.20 / 2.26 (2.46, 4.02) | 2.02 / 3.36 (3.73, 5.68) | – | 3 (4) |
+| grid, pushed page | 337 | 6.06 / 8.76 (9.24, 13.10) | 1.21 / 2.91 (2.99, 3.54) | 1.82 / 4.56 (5.15, 6.04) | 4.14 (6.04) | 3 (4) |
+| menu over grid | 333 | 6.05 / 11.97 (12.01, 12.77) | 1.27 / 3.04 (3.07, 3.77) | 1.92 / 4.88 (5.15, 5.50) | 4.38 (5.50) | 8 (9) |
+| glass sheet over grid | 360 | 6.06 / 8.92 (11.84, 12.77) | 1.29 / 2.77 (3.15, 3.25) | 1.83 / 4.41 (4.53, 5.59) | 3.72 (5.59) | 3 (9) |
+| idle, grid | none | – | – | – | – | – |
 
 - **Idle:** met; not one frame in 4 s, on both pages.
-- **UI thread (≤ 2 ms p99):** **missed** in every scene, at 2.6 to 4.5 ms; the median is within it or at it. S2 had 3.4 ms on this GPU
-  ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results)). The tab change is the worst: it creates a whole page.
-- **Zero missed vsyncs:** **missed**; 1 to 8 late frames in a scene of 330 to 645. Phase 1 step 11 judges this budget.
-- **10,000 items:** a grid or shelf creates only what is near the view. Scrolling the grid costs about 0.4 ms more at the
+- **UI thread (≤ 2 ms p99):** **missed** in every scene: 2.8 to 5.1 ms, 5.2 ms in the worst run, and 8.4 ms for the longest
+  frame, in the tab change. The median is within the budget or at it. S2 had 3.4 ms on this GPU
+  ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results)). Frames that create something take 3.4 to 4.4 ms at the
+  median and up to 6.1 ms. Earlier figures of this section (2.6 to 4.5 ms) left out the first frame after each pause.
+- **Zero missed vsyncs:** **missed**; 3 to 8 late frames in a scene of 333 to 649, 9 in the worst run, without the wheel
+  scenes. Phase 1 step 11 judges this budget.
+- **Held arrow key:** one interval of about 30 ms in the grid in every run (30.3 to 31.2 ms), about five vsyncs. Its cause is
+  not traced.
+- **10,000 items:** a grid or shelf creates only what is near the view. Scrolling the grid costs about 0.6 ms more at the
   median than scrolling the shelf page.
-- **Where the time goes** (sampled over all scenes): 91 % lies in Slint's renderer, which draws the whole window again for each frame:
-  17 % text, whose layout is cached, 17 % Skia's flush, 3 % backdrop blur, the rest walking the items. `koma-ui`'s own Rust code
-  takes about 1 %.
-- **Tried without effect beyond the noise:** creating the focus ring only for the focused element (one run), and link-time
-  optimisation with one codegen unit (one run). Neither is kept.
+- **Where the time goes:** one run of all scenes, sampled by the UI thread's processor time (a throwaway library, loaded with
+  `LD_PRELOAD`, that takes a stack at each `SIGPROF` of a `CLOCK_THREAD_CPUTIME_ID` timer; symbols from `addr2line`; 8,224
+  samples; `perf` is not allowed on this machine). 86 % lie in Slint's `WGPUSurface::render`, which draws the whole window
+  again for each frame: 61 % walking and drawing the items (of all samples, 16 % text, whose layout is cached, 8 % images and
+  3 % backdrop blur), 14 % Skia's flush, 4 % presenting and 4 % getting the next picture of the swap chain. `koma-ui`'s own
+  Rust code takes about 1 %.
+- **Tried without effect beyond the noise** (measured before the correction above): creating the focus ring only for the
+  focused element (one run), and link-time optimisation with one codegen unit (one run). Neither is kept.

@@ -25,7 +25,7 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 | Wrapping poster grids (`flex-wrap`) in the library | `Grid`: Rust gives the numbers of the items near the visible part, the screen creates an element for each at the place that the grid computes from its columns, and the grid scrolls with its page ([ADR-0060](../adr/0060-grids-create-their-own-cells.md)) | `koma-ui/ui/shell/list.slint`; `koma-ui/src/focus/list.rs` |
 | Small wraps (chips, option pills, recent searches) | `FlexboxLayout` (instantiates every child: fine for tens of items, not for grids) | `compiler/builtin_elements.rs:2983-3176` |
 | Vertical page scrolling, wheel smoothing, trackpad momentum | `Flickable` (built-in fling, per-OS velocity tracking); set `mouse-drag-pan-enabled: false` so mouse presses are not held back 100 ms | `core/items/flickable.rs:66-81`; `compiler/builtin_elements.rs:1657-1677` |
-| Horizontal rows inside the vertical page | `Flickable` per row. `ListView` virtualises vertical lists only, so long rows (Unwatched, More like this) are windowed by hand from `content-x` (slint-ui/slint issue #3614, open). A trackpad gesture with horizontal drift is captured by the row and its vertical part is lost (no axis lock), so `Shelf` has nothing to scroll while a turn of the wheel goes more up or down than sideways, and leaves it to the page (V-73, 2026-12-23) | `compiler/widgets/common/listview.slint:13`; `core/items/flickable.rs:591-604, 694-706` |
+| Horizontal rows inside the vertical page | `Flickable` per row. `ListView` virtualises vertical lists only, so long rows (Unwatched, More like this) are windowed by hand from `content-x` (slint-ui/slint issue #3614, open). A trackpad gesture with horizontal drift is captured by the row and its vertical part is lost (no axis lock), so `Shelf` has nothing to scroll while a turn of the wheel goes more up or down than sideways, and leaves it to the page (headless test of 2026-12-23; a real trackpad is **[Verify]**, V-73) | `compiler/widgets/common/listview.slint:13`; `core/items/flickable.rs:591-604, 694-706` |
 | Scrollbars | `Flickable` draws none; a thin bar drawn from `content-y` | `compiler/builtin_elements.rs:1651-1652` |
 | `border-radius` (per corner), solid borders, inset hairlines | `Rectangle` `border-*-radius`, `border-width`, `border-color` (borders are drawn inside the geometry) | `compiler/builtin_elements.rs:553-643` |
 | `overflow: hidden` with rounded corners | `clip: true` on a rounded `Rectangle`; `Image` has no radius, so artwork sits in a clipped `Rectangle` | `compiler/builtin_elements.rs:579-625, 820-967` |
@@ -97,7 +97,8 @@ and against slint-ui/slint GitHub issues read on that date. Paths below are insi
 - **[Verify]** Look of the system font fallback for non-Latin text on Windows and macOS ([i18n](../i18n.md)); Linux is
   checked.
 - Closed 2026-12-23: blur under `transform-scale` and during fades (V-18). In 60 pictures a second of a glass sheet that
-  opens, the blurred part scales and fades with the panel and nothing jumps at the end.
+  opens, recorded with a software GPU only (Xvfb, lavapipe), the blurred part scales and fades with the panel and nothing
+  jumps at the end.
 - Closed 2026-12-23: natural line heights (V-16). Slint takes them from the fonts as Chrome does; Chrome rounds ascent and
   descent to whole pixels, so a line may differ by up to 1 px.
 - Closed 2026-12-01: variable-font weight selection works (see the Fonts row).
