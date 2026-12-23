@@ -271,7 +271,7 @@ off when Windows asks for reduced motion **[Call]**.
 | `motion-splash-lead` | 150 ms | 0 | before the first splash bulb |
 | `motion-splash-step` | 70 ms | 0 (all lit) | from one splash bulb to the next |
 | `motion-splash-bulb` | 120 ms `ease-out` | 0 | one splash bulb lights |
-| `motion-splash-hold` | 350 ms | 0 | after the last splash bulb |
+| `motion-splash-hold` | 350 ms | 0 | after the last splash bulb; the fade starts 1200 ms after the start |
 | `motion-splash-out` | 400 ms `ease-out` | 0 | splash fades out |
 | `toast-stay` | 4 s | 4 s | a toast stays |
 | `tooltip-delay` | 600 ms | 600 ms | hover before a tooltip |

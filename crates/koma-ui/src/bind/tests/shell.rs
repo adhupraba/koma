@@ -758,6 +758,39 @@ fn the_splash_lights_ten_bulbs_and_leaves() {
     assert!(!ui::PageBridge::get(&stage.window).get_splash());
 }
 
+/// When the splash starts to fade and when it is gone, in ms, on a display that draws a frame each time this long.
+fn splash_times(stage: &Stage, frame: u64) -> (u64, u64) {
+    ui::PageBridge::get(&stage.window).set_splash(true);
+    stage.pass(0);
+    let (mut time, mut fades) = (0, None);
+    loop {
+        let mut splash = ElementHandle::find_by_element_type_name(&stage.window, "Splash");
+        let Some(splash) = splash.next() else {
+            return (fades.unwrap(), time);
+        };
+        if fades.is_none() && splash.computed_opacity() < 1.0 {
+            fades = Some(time);
+        }
+        stage.pass(frame);
+        time += frame;
+        assert!(time < 3000);
+    }
+}
+
+#[test]
+fn the_splash_takes_as_long_on_every_display() {
+    let stage = Stage::tab(Tab::Home);
+    for frame in [7, 17, 42] {
+        let (fades, gone) = splash_times(&stage, frame);
+        // One frame for the timer, and one for the first step of the fade.
+        assert!(
+            (1200..=1200 + 2 * frame).contains(&fades),
+            "{frame}: {fades}"
+        );
+        assert!((1600..=1600 + 3 * frame).contains(&gone), "{frame}: {gone}");
+    }
+}
+
 #[test]
 fn the_splash_keeps_the_keys_from_what_is_below() {
     let stage = Stage::tab(Tab::Home);

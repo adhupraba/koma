@@ -3,26 +3,42 @@ import { Label } from "../components/label.slint";
 import { Strings } from "../strings.slint";
 import { Easing, Motion, Palette, Size, Space, Type } from "../theme/theme.slint";
 
+// A bulb that lights at its own time after the start. No timer waits for the one before it: each may be late by a frame of the
+// display, and that would add up.
+component SplashBulb inherits Bulb {
+    in property <int> index;
+    property <bool> due;
+
+    size: BulbSize.large;
+    lit: root.due || Motion.splash-step == 0ms;
+    fade: Motion.splash-bulb;
+    Timer {
+        interval: Motion.splash-lead + root.index * Motion.splash-step;
+        running: !root.due;
+        triggered => {
+            root.due = true;
+        }
+    }
+}
+
 // The wordmark over a row of bulbs that light one after the other; then it fades out over the first page. With reduced
 // motion all bulbs are lit and it leaves at once.
 export component Splash inherits Rectangle {
     // It has faded out and can go.
     callback finished();
-    // The number of lit bulbs, then one step to wait and one to fade.
-    property <int> step;
-    property <bool> leaving: root.step > Size.bulb-splash;
+    property <bool> leaving;
 
     background: Palette.house;
     opacity: root.leaving ? 0 : 1;
     animate opacity { duration: Motion.splash-out; easing: Easing.standard; }
 
     Timer {
-        interval: root.step == 0 ? Motion.splash-lead : root.step < Size.bulb-splash ? Motion.splash-step : root.leaving ? Motion.splash-out : Motion.splash-hold;
+        interval: root.leaving ? Motion.splash-out : Motion.splash-lead + Size.bulb-splash * Motion.splash-step + Motion.splash-hold;
         triggered => {
             if (root.leaving) {
                 root.finished();
             } else {
-                root.step += 1;
+                root.leaving = true;
             }
         }
     }
@@ -44,10 +60,8 @@ export component Splash inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             spacing: Space.bulb-gap-large;
-            for index in Size.bulb-splash: Bulb {
-                size: BulbSize.large;
-                lit: index < root.step || Motion.splash-step == 0ms;
-                fade: Motion.splash-bulb;
+            for index in Size.bulb-splash: SplashBulb {
+                index: index;
             }
         }
     }
