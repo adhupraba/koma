@@ -76,9 +76,18 @@ pub struct Point {
     pub y: f32,
 }
 
-/// A layer or page whose elements take the focus together: the top bar, a page, a sheet, a menu.
+/// A layer or page whose elements take the focus together: the top bar, a page, a sheet, a menu. Layers above the pages
+/// have numbers below zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scope(pub i32);
+
+impl Scope {
+    /// Whether it is a sheet, a menu or a toast.
+    #[must_use]
+    pub fn is_layer(self) -> bool {
+        self.0 < 0
+    }
+}
 
 /// An element that can take the focus, as a census reports it.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +98,29 @@ pub struct Node {
     pub id: String,
     /// Where the element is now.
     pub rect: Rect,
+}
+
+/// A shelf or grid, as a census reports it. Only the items near the visible part exist, as elements whose ids
+/// [`list::cell_id`] gives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct List {
+    /// The scope the list is in.
+    pub scope: Scope,
+    /// The list's name, unique in its scope.
+    pub id: String,
+    /// Where the list is now.
+    pub rect: Rect,
+    /// The items in a row; a shelf has one row.
+    pub columns: usize,
+    /// The number of all items.
+    pub count: usize,
+}
+
+impl List {
+    /// Whether the element is an item of this list.
+    fn holds(&self, node: &Node) -> bool {
+        node.scope == self.scope && list::cell_of(&node.id).is_some_and(|(id, _)| id == self.id)
+    }
 }
 
 /// The name of an element: its scope and its id there.
@@ -105,6 +137,13 @@ pub struct Target {
 pub struct Resolution {
     /// The element to give the focus to; `None` leaves the focus where it is.
     pub target: Option<Target>,
+    /// Whether the target is an item of a list that has no element now. It takes the focus when it has one; until then
+    /// the window takes the keys. With [`moved`](Self::moved) the list scrolls there, which creates it.
+    pub missing: bool,
+    /// Whether an arrow key moved the focus there, so that it scrolls into view. Without it everything stays as it was
+    /// scrolled, as when a sheet closes: if the item with the focus is scrolled away then, it is `missing` too, and gets
+    /// its element when the user scrolls back or presses an arrow key, which goes on from its number.
+    pub moved: bool,
     /// Whether another census must start for a move that waits.
     pub again: bool,
 }
@@ -134,6 +173,7 @@ pub struct FocusEngine {
     /// A census runs.
     counting: bool,
     nodes: Vec<Node>,
+    lists: Vec<List>,
     ring: bool,
 }
 
@@ -178,6 +218,7 @@ impl FocusEngine {
         // Moves and reports from before the change do not belong to the new main scope.
         self.queue.clear();
         self.nodes.clear();
+        self.lists.clear();
         self.entering = true;
         self.counting = true;
         true
@@ -214,6 +255,14 @@ impl FocusEngine {
         }
     }
 
+    /// Reports a list during a census, as [`report`](Self::report) does an element. The arrow keys move inside it by
+    /// the numbers of its items.
+    pub fn report_list(&mut self, list: List) {
+        if self.is_active(list.scope) {
+            self.lists.push(list);
+        }
+    }
+
     /// Ends a census: the new target, if any, and whether another census must start.
     ///
     /// When the main scope reported nothing, because its elements do not exist yet, the focus still goes there with the
@@ -221,15 +270,14 @@ impl FocusEngine {
     pub fn resolve(&mut self) -> Resolution {
         let entry = self.entry();
         let waits = entry.is_none() && self.awaits_elements();
-        let index = entry.or_else(|| if waits { None } else { self.next_move() });
-        let target = index.map(|index| {
-            let node = self.nodes.swap_remove(index);
-            Target {
-                scope: node.scope,
-                id: node.id,
-            }
-        });
+        let entered = entry.is_some();
+        let target = entry.or_else(|| if waits { None } else { self.next_move() });
+        let moved = !entered && target.is_some();
+        let missing = target
+            .as_ref()
+            .is_some_and(|target| self.find(target).is_none());
         self.nodes.clear();
+        self.lists.clear();
         if let Some(target) = &target {
             self.entering = false;
             self.wishes.clear();
@@ -238,6 +286,8 @@ impl FocusEngine {
         self.counting = !waits && !self.queue.is_empty();
         Resolution {
             target,
+            missing,
+            moved,
             again: self.counting,
         }
     }
@@ -300,37 +350,153 @@ impl FocusEngine {
         self.entering && main.is_some_and(|main| !self.created.contains(main))
     }
 
-    /// The reported element with that name.
-    fn find(&self, target: &Target) -> Option<usize> {
-        self.nodes
-            .iter()
-            .position(|node| node.scope == target.scope && node.id == target.id)
+    /// The place of the reported element with that name.
+    fn find(&self, target: &Target) -> Option<Rect> {
+        place(&self.nodes, target)
+    }
+
+    /// The reported list that the target is an item of, and the item's number.
+    fn list_of(&self, target: &Target) -> Option<(&List, usize)> {
+        let (id, index) = list::cell_of(&target.id)?;
+        let mut lists = self.lists.iter();
+        let list = lists.find(|list| list.scope == target.scope && list.id == id)?;
+        Some((list, index))
+    }
+
+    /// Whether the target is there, as an element or as an item of a list that can scroll to it.
+    fn exists(&self, target: &Target) -> bool {
+        let in_list = || {
+            let list = self.list_of(target);
+            list.is_some_and(|(list, index)| index < list.count)
+        };
+        self.find(target).is_some() || in_list()
     }
 
     /// Where the focus goes in a scope that has just become the main one.
-    fn entry(&self) -> Option<usize> {
+    fn entry(&self) -> Option<Target> {
         if !self.entering {
             return None;
         }
-        let main = self.active.last()?;
-        let wished = self.wishes.iter().find_map(|wish| self.find(wish));
-        wished.or_else(|| {
-            let nodes = self.nodes.iter().enumerate();
-            nodes
-                .filter(|(_, node)| node.scope == *main)
-                .min_by(|a, b| spatial::reading_order(&a.1.rect, &b.1.rect))
-                .map(|(index, _)| index)
-        })
+        let main = *self.active.last()?;
+        if let Some(wish) = self.wishes.iter().find(|wish| self.exists(wish)) {
+            return Some(wish.clone());
+        }
+        // A list stands for its first item, which may be scrolled away or not exist yet.
+        let lists = self.lists.iter().filter(|list| list.count > 0);
+        let lists = lists.map(|list| (list.scope, list.rect, list::cell_id(&list.id, 0)));
+        let nodes = self.nodes.iter();
+        let nodes = nodes.map(|node| (node.scope, node.rect, node.id.clone()));
+        lists
+            .chain(nodes)
+            .filter(|(scope, ..)| *scope == main)
+            .min_by(|a, b| spatial::reading_order(&a.1, &b.1))
+            .map(|(scope, _, id)| Target { scope, id })
     }
 
-    /// Where the oldest queued move goes.
-    fn next_move(&mut self) -> Option<usize> {
+    /// Where the oldest queued move goes: inside a list to the next item, else to the nearest element, one of the same
+    /// scope if there is any. On the way down, a toast over the main scope comes before what lies too low to reach the
+    /// toast from.
+    fn next_move(&mut self) -> Option<Target> {
         let direction = self.queue.pop_front()?;
-        let from = self.focus.as_ref().and_then(|focus| self.find(focus));
-        let from = from.map(|index| self.nodes[index].rect);
-        let rects: Vec<Rect> = self.nodes.iter().map(|node| node.rect).collect();
-        spatial::nearest(from, direction, &rects)
+        let passed = self.passed(direction);
+        let start = passed.or(self.focus.as_ref());
+        let cell = start.and_then(|start| self.list_of(start));
+        let step = cell.and_then(|(list, index)| {
+            let next = list::step(index, list.columns, list.count, direction)?;
+            Some(Target {
+                scope: list.scope,
+                id: list::cell_id(&list.id, next),
+            })
+        });
+        let here = start.and_then(|start| self.find(start));
+        let from = match (here, cell) {
+            // A row ends at the sides of its list, also a short last row.
+            (Some(here), Some((list, _)))
+                if matches!(direction, Direction::Left | Direction::Right) =>
+            {
+                Some(Rect {
+                    x: list.rect.x,
+                    width: list.rect.width,
+                    ..here
+                })
+            }
+            // The list itself when the item is scrolled away.
+            (here, cell) => here.or(cell.map(|(list, _)| list.rect)),
+        };
+        // Without a place to start from, the first of all elements is the answer.
+        let scope = start.filter(|_| from.is_some()).map(|start| start.scope);
+
+        // The list with the focus is left at this point, so its own items are not where to go.
+        let mut nodes = self.candidates(from, direction);
+        nodes.retain(|node| cell.is_none_or(|(list, _)| !list.holds(node)));
+        let nearest = |from: Option<Rect>, wanted: &dyn Fn(Scope) -> bool| {
+            let nodes: Vec<&Node> = nodes.iter().filter(|node| wanted(node.scope)).collect();
+            let rects: Vec<Rect> = nodes.iter().map(|node| node.rect).collect();
+            let node = nodes[spatial::nearest(from, direction, &rects)?];
+            Some(Target {
+                scope: node.scope,
+                id: node.id.clone(),
+            })
+        };
+
+        // From an item that is scrolled away, the move only brings the list back: where the next one will be, and whether
+        // it can still reach the toast, is not known before.
+        let away = here.is_none() && step.is_some();
+        let own = step.or_else(|| nearest(from, &|other| Some(other) == scope));
+        if passed.is_some() {
+            return own;
+        }
+        let main = self.active.last().copied();
+        if direction == Direction::Down && scope == main && !away {
+            let toast = |from| nearest(from, &|other| other.is_layer() && Some(other) != main);
+            let next = own.as_ref();
+            let next = next.and_then(|own| self.find(own).or_else(|| place(&nodes, own)));
+            if next.is_none_or(|next| toast(Some(next)).is_none())
+                && let Some(toast) = toast(from)
+            {
+                return Some(toast);
+            }
+        }
+        // The top bar lies over the page, so it may be nearer than what the page has scrolled away above it. It is the
+        // next one only when the page has nothing more there.
+        own.or_else(|| nearest(from, &|other| Some(other) != scope))
     }
+
+    /// The element that a move down from a toast goes on from: the one of the main scope that had the focus before. So
+    /// the toast is one stop on the way down, which neither leaves out a row nor changes the column.
+    fn passed(&self, direction: Direction) -> Option<&Target> {
+        let from_layer = self.focus.as_ref()?.scope.is_layer();
+        let before = self.before.as_ref()?;
+        let main = self.active.last() == Some(&before.scope);
+        (direction == Direction::Down && from_layer && main && self.exists(before))
+            .then_some(before)
+    }
+
+    /// The elements that a move from `from` can go to. A list without any, as when it is far out of view, stands for its
+    /// first item, or for its last one on the way up, at the nearest point of its near side.
+    fn candidates(&self, from: Option<Rect>, direction: Direction) -> Vec<Node> {
+        let lists = self.lists.iter().filter_map(|list| {
+            let last = list.count.checked_sub(1)?;
+            let index = if direction == Direction::Up { last } else { 0 };
+            let empty = !self.nodes.iter().any(|node| list.holds(node));
+            empty.then(|| Node {
+                scope: list.scope,
+                id: list::cell_id(&list.id, index),
+                rect: from.map_or(list.rect, |from| {
+                    spatial::near_side(from, direction, list.rect)
+                }),
+            })
+        });
+        self.nodes.iter().cloned().chain(lists).collect()
+    }
+}
+
+/// The place of the element with that name among `nodes`.
+fn place(nodes: &[Node], target: &Target) -> Option<Rect> {
+    let mut nodes = nodes.iter();
+    nodes
+        .find(|node| node.scope == target.scope && node.id == target.id)
+        .map(|node| node.rect)
 }
 
 #[cfg(test)]
@@ -339,9 +505,9 @@ mod tests {
 
     const BAR: Scope = Scope(1);
     const PAGE: Scope = Scope(2);
-    const SHEET: Scope = Scope(3);
-    const MENU: Scope = Scope(4);
-    const TOAST: Scope = Scope(5);
+    const SHEET: Scope = Scope(-3);
+    const MENU: Scope = Scope(-4);
+    const TOAST: Scope = Scope(-5);
 
     /// An element of 20 by 20 with its place in a grid of 100 px steps.
     fn node(scope: Scope, id: &str, column: u8, row: u8) -> Node {
@@ -390,6 +556,8 @@ mod tests {
             census(&mut engine, &window()),
             Resolution {
                 target: target(PAGE, "a"),
+                missing: false,
+                moved: false,
                 again: false
             }
         );
@@ -407,6 +575,14 @@ mod tests {
         assert!((rect.right() - 40.0).abs() < 1e-3);
         assert!((rect.bottom() - 70.0).abs() < 1e-3);
         assert_eq!(rect.centre(), Point { x: 25.0, y: 45.0 });
+    }
+
+    #[test]
+    fn only_scopes_below_zero_are_layers() {
+        assert_eq!(
+            [-1, 0, 1].map(|scope| Scope(scope).is_layer()),
+            [true, false, false]
+        );
     }
 
     #[test]
@@ -441,6 +617,8 @@ mod tests {
             census(&mut engine, &window()),
             Resolution {
                 target: None,
+                missing: false,
+                moved: false,
                 again: false
             }
         );
@@ -455,6 +633,8 @@ mod tests {
         assert!(!engine.request(Direction::Up));
         let step = |id, again| Resolution {
             target: target(PAGE, id),
+            missing: false,
+            moved: true,
             again,
         };
         assert_eq!(census(&mut engine, &window()), step("b", true));
@@ -653,6 +833,8 @@ mod tests {
             census(&mut engine, &nodes),
             Resolution {
                 target: target(SHEET, "close"),
+                missing: false,
+                moved: false,
                 again: false
             }
         );
@@ -680,6 +862,8 @@ mod tests {
         engine.request(Direction::Down);
         let nothing = Resolution {
             target: None,
+            missing: false,
+            moved: false,
             again: false,
         };
         assert_eq!(census(&mut engine, &[]), nothing);
@@ -704,6 +888,8 @@ mod tests {
             census(&mut engine, &sheet),
             Resolution {
                 target: target(SHEET, "close"),
+                missing: false,
+                moved: false,
                 again: true
             }
         );
@@ -716,6 +902,8 @@ mod tests {
         engine.set_scopes(&[BAR, SHEET]);
         let nothing = Resolution {
             target: None,
+            missing: false,
+            moved: false,
             again: false,
         };
         assert!(!engine.request(Direction::Down), "a census runs");
@@ -735,6 +923,8 @@ mod tests {
         assert_eq!(census(&mut engine, &sheet).target, target(SHEET, "ok"));
         let last = Resolution {
             target: target(SHEET, "more"),
+            missing: false,
+            moved: true,
             again: false,
         };
         assert_eq!(census(&mut engine, &sheet), last);
@@ -815,5 +1005,467 @@ mod tests {
         assert!(!engine.ring());
         engine.key_pressed();
         assert!(engine.ring());
+    }
+
+    /// A list below the window's bar with its first item at the height of row 1.
+    fn list(scope: Scope, id: &str, columns: usize, count: usize) -> List {
+        List {
+            scope,
+            id: id.to_owned(),
+            rect: Rect {
+                x: 0.0,
+                y: 100.0,
+                width: 500.0,
+                height: 120.0,
+            },
+            columns,
+            count,
+        }
+    }
+
+    /// A page with a button, a list whose items 4 to 6 exist and a button below, with the focus on item 5.
+    fn in_list(columns: usize, count: usize) -> (FocusEngine, Vec<Node>) {
+        let mut engine = engine();
+        engine.gained(PAGE, "films/5");
+        let nodes = vec![
+            node(PAGE, "above", 0, 0),
+            node(PAGE, "films/4", 1, 1),
+            node(PAGE, "films/5", 2, 1),
+            node(PAGE, "films/6", 3, 1),
+            node(PAGE, "below", 0, 3),
+        ];
+        engine.report_list(list(PAGE, "films", columns, count));
+        (engine, nodes)
+    }
+
+    #[test]
+    fn a_move_inside_a_list_goes_by_number() {
+        let (mut engine, nodes) = in_list(3, 100);
+        engine.request(Direction::Down);
+        let below = Resolution {
+            target: target(PAGE, "films/8"),
+            missing: true,
+            moved: true,
+            again: false,
+        };
+        assert_eq!(census(&mut engine, &nodes), below);
+        engine.request(Direction::Left);
+        engine.report_list(list(PAGE, "films", 3, 100));
+        let left = census(&mut engine, &nodes);
+        assert_eq!(left.target, target(PAGE, "films/7"));
+        engine.request(Direction::Left);
+        engine.report_list(list(PAGE, "films", 3, 100));
+        let left = census(&mut engine, &nodes);
+        assert_eq!(
+            (left.target, left.missing),
+            (target(PAGE, "films/6"), false)
+        );
+    }
+
+    #[test]
+    fn a_move_leaves_the_scope_only_when_nothing_more_is_there() {
+        let mut engine = engine();
+        engine.gained(PAGE, "b");
+        // The page is scrolled: `a` is far above the window, and the bar lies between.
+        let mut nodes = window();
+        nodes[2].rect.y = -900.0;
+        engine.request(Direction::Up);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "a"));
+        nodes[3].rect.y = -1000.0;
+        engine.request(Direction::Up);
+        assert_eq!(census(&mut engine, &nodes).target, target(BAR, "menu"));
+    }
+
+    #[test]
+    fn a_move_past_the_edge_of_a_list_goes_to_the_nearest_element() {
+        let (mut engine, nodes) = in_list(7, 7);
+        engine.request(Direction::Down);
+        let below = census(&mut engine, &nodes);
+        assert_eq!(
+            (below.target, below.missing),
+            (target(PAGE, "below"), false)
+        );
+        // From the list itself when the item has no element.
+        let (mut engine, mut nodes) = in_list(7, 7);
+        nodes.remove(2);
+        engine.request(Direction::Up);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "above"));
+    }
+
+    #[test]
+    fn a_move_down_past_the_edge_of_a_list_keeps_the_column() {
+        let (mut engine, mut nodes) = in_list(7, 7);
+        engine.gained(PAGE, "films/6");
+        // The middle of the list is nearer to `beside`.
+        nodes.extend([node(PAGE, "beside", 2, 3), node(PAGE, "under", 3, 3)]);
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "under"));
+    }
+
+    #[test]
+    fn only_the_list_with_the_focus_moves_by_number() {
+        let mut engine = engine();
+        engine.gained(PAGE, "films/6");
+        let nodes = [node(PAGE, "films/6", 3, 1)];
+        // The focus is on the last item of its own list; the others would go on.
+        engine.report_list(list(PAGE, "shows", 9, 9));
+        engine.report_list(list(BAR, "films", 9, 9));
+        engine.report_list(list(PAGE, "films", 7, 7));
+        engine.request(Direction::Right);
+        assert_eq!(census(&mut engine, &nodes).target, None);
+        // The lists of a census are gone after it, and those of other scopes do not count.
+        engine.report_list(list(SHEET, "films", 9, 9));
+        engine.request(Direction::Right);
+        assert_eq!(census(&mut engine, &nodes).target, None);
+    }
+
+    #[test]
+    fn a_new_page_focuses_the_first_item_of_its_list() {
+        let mut engine = engine();
+        engine.set_scopes(&[BAR, SHEET]);
+        engine.report_list(list(SHEET, "empty", 1, 0));
+        engine.report_list(list(BAR, "other", 1, 9));
+        let mut films = list(SHEET, "films", 3, 9);
+        films.rect.y = 150.0;
+        engine.report_list(films);
+        let nodes = [node(SHEET, "films/3", 0, 2), node(SHEET, "ok", 0, 3)];
+        let first = Resolution {
+            target: target(SHEET, "films/0"),
+            missing: true,
+            moved: false,
+            again: false,
+        };
+        assert_eq!(census(&mut engine, &nodes), first);
+    }
+
+    #[test]
+    fn an_item_that_is_scrolled_away_gets_the_focus_back() {
+        for (count, expected) in [(6, "films/5"), (5, "a")] {
+            let mut engine = engine();
+            engine.gained(PAGE, "films/5");
+            engine.set_scopes(&[BAR, SHEET]);
+            census(&mut engine, &[node(SHEET, "ok", 0, 1)]);
+            // A report from before the change does not count.
+            engine.report_list(list(BAR, "early", 1, 1));
+            engine.set_scopes(&[BAR, PAGE]);
+            assert_eq!(engine.lists, []);
+            let mut films = list(PAGE, "films", 1, count);
+            films.rect.y = 400.0;
+            engine.report_list(films);
+            let back = census(&mut engine, &window());
+            assert_eq!(back.target, target(PAGE, expected), "of {count}");
+            // The page stays as it was scrolled, so the item may have no element.
+            assert_eq!((back.missing, back.moved), (count == 6, false));
+        }
+    }
+
+    #[test]
+    fn a_move_goes_on_from_an_item_that_got_the_focus_back_out_of_view() {
+        let mut engine = engine();
+        engine.gained(PAGE, "films/5");
+        engine.set_scopes(&[BAR, SHEET]);
+        engine.set_scopes(&[BAR, PAGE]);
+        for expected in ["films/5", "films/6"] {
+            engine.report_list(list(PAGE, "films", 1, 9));
+            let there = census(&mut engine, &window());
+            assert_eq!(there.target, target(PAGE, expected));
+            assert_eq!((there.missing, there.moved), (true, expected == "films/6"));
+            engine.request(Direction::Down);
+        }
+    }
+
+    #[test]
+    fn a_list_does_not_go_back_to_its_own_items_at_an_edge() {
+        // 4 5 6
+        // 7
+        let (mut engine, mut nodes) = in_list(3, 8);
+        engine.gained(PAGE, "films/7");
+        nodes.push(node(PAGE, "films/7", 1, 2));
+        engine.request(Direction::Right);
+        assert_eq!(census(&mut engine, &nodes).target, None);
+        // Those of another list are where to go.
+        engine.report_list(list(PAGE, "films", 3, 8));
+        nodes.push(node(PAGE, "shows/2", 6, 2));
+        engine.request(Direction::Right);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "shows/2"));
+    }
+
+    #[test]
+    fn a_short_row_ends_where_the_full_rows_do() {
+        // 0 1 2
+        // 3      with buttons above and below that lie to the right of item 3, but not of the list.
+        for (id, direction) in [("films/3", Direction::Right), ("films/0", Direction::Left)] {
+            let mut engine = engine();
+            engine.set_scopes(&[TOAST, BAR, PAGE]);
+            engine.gained(PAGE, id);
+            let mut films = list(PAGE, "films", 3, 4);
+            films.rect.x = 100.0;
+            let mut nodes = vec![
+                node(BAR, "back", 1, 0),
+                node(BAR, "menu", 5, 0),
+                node(PAGE, "sort", 4, 0),
+                node(PAGE, "films/0", 2, 1),
+                node(PAGE, "films/3", 2, 2),
+                undo(),
+            ];
+            engine.report_list(films.clone());
+            engine.request(direction);
+            assert_eq!(census(&mut engine, &nodes).target, None, "{direction:?}");
+            // What lies beside the whole list is still reached.
+            nodes.extend([node(PAGE, "left", 0, 2), node(PAGE, "right", 7, 2)]);
+            engine.report_list(films);
+            engine.request(direction);
+            let beside = if direction == Direction::Left {
+                "left"
+            } else {
+                "right"
+            };
+            assert_eq!(census(&mut engine, &nodes).target, target(PAGE, beside));
+        }
+    }
+
+    #[test]
+    fn a_list_without_elements_stands_for_an_item() {
+        for (direction, expected) in [(Direction::Down, "films/0"), (Direction::Up, "films/8")] {
+            let mut engine = engine();
+            engine.gained(PAGE, "b");
+            let far = |id: &str, count| {
+                let mut far = list(PAGE, id, 3, count);
+                far.rect.y = if direction == Direction::Up {
+                    -900.0
+                } else {
+                    900.0
+                };
+                far
+            };
+            engine.report_list(far("films", 9));
+            engine.report_list(far("empty", 0));
+            engine.request(direction);
+            let nodes = [node(BAR, "menu", 0, 0), node(PAGE, "b", 0, 2)];
+            let there = census(&mut engine, &nodes);
+            assert_eq!(there.target, target(PAGE, expected));
+            assert_eq!((there.missing, there.moved), (true, true));
+        }
+    }
+
+    #[test]
+    fn a_wide_and_tall_list_without_elements_is_not_passed_by() {
+        let place = |id: &str, y| Node {
+            scope: PAGE,
+            id: id.to_owned(),
+            rect: Rect {
+                x: 40.0,
+                y,
+                width: 150.0,
+                height: 50.0,
+            },
+        };
+        for (direction, expected) in [(Direction::Down, "films/0"), (Direction::Up, "films/8")] {
+            let mut engine = engine();
+            engine.gained(PAGE, "item");
+            let mut films = list(PAGE, "films", 3, 9);
+            films.rect = Rect {
+                x: 40.0,
+                y: -330.0,
+                width: 1200.0,
+                height: 660.0,
+            };
+            engine.report_list(films);
+            engine.request(direction);
+            // The button beyond the list is in line with the item, the middle of the list is not.
+            let (item, button) = if direction == Direction::Up {
+                (400.0, -430.0)
+            } else {
+                (-430.0, 400.0)
+            };
+            let nodes = [place("item", item), place("button", button)];
+            let there = census(&mut engine, &nodes);
+            assert_eq!(there.target, target(PAGE, expected));
+        }
+    }
+
+    #[test]
+    fn a_list_with_elements_does_not_stand_for_itself() {
+        let mut engine = engine();
+        engine.gained(PAGE, "b");
+        let mut films = list(PAGE, "films", 3, 9);
+        films.rect.y = 300.0;
+        engine.report_list(films);
+        engine.request(Direction::Down);
+        let nodes = [node(PAGE, "b", 0, 2), node(PAGE, "films/4", 1, 4)];
+        // The near side of the list is nearer than its element, so it would win.
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "films/4"));
+    }
+
+    /// Undo at the height of row 5.
+    fn undo() -> Node {
+        node(TOAST, "undo", 3, 5)
+    }
+
+    #[test]
+    fn a_long_page_goes_down_through_undo_and_on() {
+        let mut engine = engine();
+        engine.set_scopes(&[TOAST, BAR, PAGE]);
+        let mut nodes = vec![node(BAR, "menu", 0, 0), undo()];
+        let rows = [(1, "1"), (2, "2"), (4, "4"), (6, "6"), (7, "7")];
+        nodes.extend(rows.map(|(row, id)| node(PAGE, id, 0, row)));
+        engine.gained(PAGE, "1");
+        for expected in ["2", "4"] {
+            engine.request(Direction::Down);
+            assert_eq!(census(&mut engine, &nodes).target, target(PAGE, expected));
+        }
+        // From 6 there would be no way down to Undo.
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(TOAST, "undo"));
+        for expected in ["6", "7"] {
+            engine.request(Direction::Down);
+            assert_eq!(census(&mut engine, &nodes).target, target(PAGE, expected));
+        }
+    }
+
+    #[test]
+    fn undo_comes_after_the_last_element_of_a_page() {
+        let mut engine = engine();
+        engine.gained(PAGE, "c");
+        engine.set_scopes(&[TOAST, BAR, PAGE]);
+        let mut nodes = window();
+        nodes.push(undo());
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(TOAST, "undo"));
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, None);
+        engine.request(Direction::Up);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "c"));
+    }
+
+    #[test]
+    fn the_bar_leads_to_the_page_and_not_to_undo() {
+        let mut engine = engine();
+        engine.set_scopes(&[TOAST, BAR, PAGE]);
+        engine.gained(BAR, "menu");
+        let mut nodes = window();
+        nodes.push(undo());
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "a"));
+        // Without a place to start from, the first element is the next one.
+        engine.gained(PAGE, "gone");
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(BAR, "menu"));
+    }
+
+    #[test]
+    fn the_bar_does_not_stand_in_the_way_down() {
+        let mut engine = engine();
+        engine.gained(PAGE, "a");
+        // The page is scrolled by the wheel: `a` is above the window and `b` under the bar.
+        let mut nodes = window();
+        nodes[2].rect.y = -300.0;
+        nodes[1].rect.y = 30.0;
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "b"));
+    }
+
+    #[test]
+    fn a_list_goes_down_through_undo_and_on() {
+        let mut engine = engine();
+        engine.set_scopes(&[TOAST, BAR, PAGE]);
+        engine.gained(PAGE, "films/1");
+        // Two columns; the rows lie at 1, 3, 5 and so on, and the last ones do not exist.
+        let mut nodes = vec![node(BAR, "menu", 0, 0), undo()];
+        for (id, column, row) in [
+            ("films/0", 0, 1),
+            ("films/1", 1, 1),
+            ("films/2", 0, 3),
+            ("films/3", 1, 3),
+            ("films/4", 0, 5),
+            ("films/5", 1, 5),
+        ] {
+            nodes.push(node(PAGE, id, column, row));
+        }
+        let mut down = |nodes: &[Node]| {
+            engine.report_list(list(PAGE, "films", 2, 100));
+            engine.request(Direction::Down);
+            census(&mut engine, nodes).target
+        };
+        assert_eq!(down(&nodes), target(PAGE, "films/3"));
+        assert_eq!(down(&nodes), target(TOAST, "undo"));
+        assert_eq!(down(&nodes), target(PAGE, "films/5"));
+        // Beside Undo already.
+        assert_eq!(down(&nodes), target(PAGE, "films/7"));
+    }
+
+    #[test]
+    fn undo_waits_for_the_rest_of_a_list_that_is_scrolled_away() {
+        // The focus is on item 1 of a list in two columns; neither it nor the item below it has an element.
+        for (count, expected) in [(100, target(PAGE, "films/3")), (2, target(TOAST, "undo"))] {
+            let mut engine = engine();
+            engine.set_scopes(&[TOAST, BAR, PAGE]);
+            engine.gained(PAGE, "films/1");
+            engine.report_list(list(PAGE, "films", 2, count));
+            engine.request(Direction::Down);
+            let nodes = [node(BAR, "menu", 0, 0), undo()];
+            assert_eq!(census(&mut engine, &nodes).target, expected, "of {count}");
+        }
+    }
+
+    #[test]
+    fn undo_comes_before_a_list_without_elements_only_when_that_is_lower() {
+        for (y, expected) in [
+            (-700.0, target(PAGE, "films/0")),
+            (900.0, target(TOAST, "undo")),
+        ] {
+            let mut engine = engine();
+            engine.set_scopes(&[TOAST, BAR, PAGE]);
+            engine.gained(PAGE, "b");
+            let mut films = list(PAGE, "films", 2, 100);
+            films.rect.y = y;
+            engine.report_list(films);
+            engine.request(Direction::Down);
+            let mut above = node(PAGE, "b", 0, 0);
+            above.rect.y = -900.0;
+            assert_eq!(census(&mut engine, &[above, undo()]).target, expected);
+        }
+    }
+
+    #[test]
+    fn a_move_down_from_undo_goes_on_only_from_what_is_still_there() {
+        for (before, expected) in [
+            ((PAGE, "gone"), "d"),
+            ((BAR, "menu"), "d"),
+            ((PAGE, "a"), "b"),
+        ] {
+            let mut engine = engine();
+            engine.set_scopes(&[TOAST, BAR, PAGE]);
+            engine.gained(before.0, before.1);
+            engine.gained(TOAST, "undo");
+            let mut nodes = window();
+            nodes.extend([undo(), node(PAGE, "d", 3, 6)]);
+            engine.request(Direction::Down);
+            let next = census(&mut engine, &nodes).target;
+            assert_eq!(next, target(PAGE, expected), "after {}", before.1);
+        }
+    }
+
+    #[test]
+    fn a_move_up_from_undo_goes_to_the_nearest_element() {
+        let mut engine = engine();
+        engine.set_scopes(&[TOAST, BAR, PAGE]);
+        engine.gained(TOAST, "undo");
+        let mut nodes = window();
+        nodes.push(undo());
+        engine.request(Direction::Up);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "c"));
+    }
+
+    #[test]
+    fn a_sheet_leads_down_to_undo_too() {
+        let mut engine = engine();
+        engine.set_scopes(&[TOAST, SHEET]);
+        engine.gained(SHEET, "a");
+        let nodes = [node(SHEET, "a", 0, 1), node(SHEET, "b", 0, 2), undo()];
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(SHEET, "b"));
+        engine.request(Direction::Down);
+        assert_eq!(census(&mut engine, &nodes).target, target(TOAST, "undo"));
     }
 }
