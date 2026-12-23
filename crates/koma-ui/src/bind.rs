@@ -132,6 +132,14 @@ impl Bridge {
             bridge.update(|shell, _| shell.pointer_pressed());
         });
         let bridge = self.clone();
+        focus.on_click_begins(move |x, y| {
+            let now = (bridge.0.clock)();
+            let mut shell = bridge.0.shell.borrow_mut();
+            shell.click_begins(Point { x, y }, now);
+        });
+        let bridge = self.clone();
+        focus.on_takes_click(move |scope| bridge.0.shell.borrow().takes_click(Scope(scope)));
+        let bridge = self.clone();
         focus.on_activated(move || bridge.0.is_back());
         let bridge = self.clone();
         focus.on_inserted(move |scope| {

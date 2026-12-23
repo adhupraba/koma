@@ -23,7 +23,7 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `overlay` — `Overlays`: sheets, the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
   `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
   menu does not open with its focus there.
-- `input` — `command` for keys and `Gamepad` for buttons, stick and repeat.
+- `input` — `command` for keys and `Gamepad` for buttons, stick and repeat; `Press` tells a double click.
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
   desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
   `bind::show_window_buttons` shows them.
@@ -128,6 +128,11 @@ Where the catalogue gives a range, there is one token per element with the mock-
   sheet still work. The scrim of a leaving sheet and the backdrop of a leaving menu take presses in the same way, and hold
   the wheel back too. All of this lasts only as long as the exit: with reduced motion there is none, so the layer is gone
   at once and a second click reaches what is below.
+- A click of the pointer on a menu line counts only if the menu showed that level when the click, or the run of clicks it
+  belongs to, began (`Shell::takes_click`). Clicks are a run when each is less than 500 ms after the last and less than 10 px
+  from it (`input::Press`), as Slint tells a double click by default. So the second click of a double click that opens a menu,
+  a submenu or the level above chooses nothing, also with reduced motion, while a click elsewhere counts at once. Keys and
+  screen readers are not asked.
 - Rows of a menu are matched by their id and changed in place while `Menu::turns` stays the same; a new level gets new
   elements, which slide in.
 - A held Enter acts once: repeated presses are ignored.
@@ -164,6 +169,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
   `active` first (headless test).
 - In `init`, a layout does not have the height of its `for` and `if` elements yet. A menu therefore chooses its side when it
   opens, one turn later (headless test).
+- `TouchArea` reports `double-clicked` only after `clicked` and gives no click count (`i-slint-core-1.19.1/items/input_items.rs`),
+  so an element cannot tell the second click of a double click that began on another one. The time between the clicks, which
+  Slint takes from the desktop (`i-slint-backend-winit-1.19.1/lib.rs`, `click_interval`), is not given to the application.
 - `TouchArea` calls `moved` while any button is down, but `pressed` is true only for the left one
   (`i-slint-core-1.19.1/items/input_items.rs`).
 - `TextInput` has a built-in `accessible-action-set-value` that ignores `enabled`

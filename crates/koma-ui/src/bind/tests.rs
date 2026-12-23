@@ -1341,10 +1341,82 @@ fn a_menu_works_by_pointer() {
     stage.click("More items");
     stage.pass(200);
     stage.click("More items");
-    stage.pass(200);
+    // Longer than a double click: the line lies where the back line was.
+    stage.pass(500);
     assert!(stage.exists("New"), "the back line has the submenu's name");
     stage.click("New");
     assert_eq!(stage.events(), [Event::Chosen { menu, token: 10 }]);
+}
+
+#[test]
+fn a_double_click_on_a_menu_line_acts_once() {
+    let stage = Stage::new();
+    for reduced in [false, true] {
+        stage.bridge.set_reduced_motion(reduced);
+        let deep = vec![Item::action("Deep", 20), Item::action("Deeper", 21)];
+        let more = Item::opening("More items", deep);
+        // The submenu's back line comes where its opener was, or its first item does.
+        for before in [vec![], vec![Item::action("First", 1)]] {
+            let place = before.len();
+            let items = before.into_iter().chain([more.clone()]);
+            let menu = stage.open_menu(items.chain([Item::action("Last", 3)]).collect());
+            stage.pass(1000);
+            stage.double_click("More items");
+            assert!(stage.exists("Deep"), "line {place}, reduced: {reduced}");
+            assert_eq!(stage.events(), []);
+            // Back, where the first level has a line at that place too.
+            stage.pass(1000);
+            stage.double_click("More items");
+            assert!(stage.exists("Last"), "line {place}, reduced: {reduced}");
+            assert_eq!(stage.events(), []);
+            stage.pass(1000);
+            stage.click("Last");
+            assert_eq!(stage.events(), [Event::Chosen { menu, token: 3 }]);
+            stage.pass(1000);
+        }
+    }
+}
+
+#[test]
+fn a_choice_right_after_a_submenu_opened_counts() {
+    let stage = Stage::new();
+    let submenu = || {
+        let menu = stage.open_menu(items());
+        stage.pass(1000);
+        stage.click("More items");
+        menu
+    };
+    // The pointer goes to another line.
+    let menu = submenu();
+    stage.click("Deeper");
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 21 }]);
+    // Enter, and what a screen reader does, while the pointer stays.
+    stage.pass(1000);
+    let menu = submenu();
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 20 }]);
+    stage.pass(1000);
+    let menu = submenu();
+    stage.find("Deep").invoke_accessible_default_action();
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 20 }]);
+}
+
+#[test]
+fn a_double_click_on_a_select_under_its_own_menu_chooses_nothing() {
+    let stage = Stage::controls();
+    let options = (0..30).map(|index| format!("Line {index}").into());
+    let options: Vec<SharedString> = options.collect();
+    let options = ModelRc::new(VecModel::from(options));
+    stage.window.set_select_options(options);
+    stage.settle();
+    let select = stage.find("A select");
+    let middle = select.absolute_position().y + select.size().height / 2.0;
+    stage.double_click("A select");
+    let (top, bottom) = Stage::edges(&stage.by_id("Menu::panel"));
+    assert!(top < middle && middle < bottom, "the menu covers it");
+    assert_eq!(stage.used(), [""; 0]);
+    stage.click("Line 2");
+    assert_eq!(stage.used(), ["select 2"]);
 }
 
 /// The labels of the filled lines of the menu.

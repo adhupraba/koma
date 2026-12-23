@@ -88,8 +88,11 @@ export component Control inherits Rectangle {
                 if (link.active && root.takes-focus) {
                     focus-scope.focus();
                 }
-                if (event.button == PointerEventButton.left && !FocusBridge.leaving(root.scope)) {
-                    root.dragged(self.mouse-x);
+                if (event.button == PointerEventButton.left) {
+                    FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    if (!FocusBridge.leaving(root.scope)) {
+                        root.dragged(self.mouse-x);
+                    }
                 }
             }
         }
@@ -100,7 +103,7 @@ export component Control inherits Rectangle {
             }
         }
         clicked => {
-            if (!FocusBridge.leaving(root.scope)) {
+            if (FocusBridge.takes-click(root.scope)) {
                 root.clicked();
             }
         }
