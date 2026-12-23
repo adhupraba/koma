@@ -224,6 +224,19 @@ impl Stage {
         scope
     }
 
+    fn sheet_phases(&self) -> Vec<Phase> {
+        self.sheets().iter().map(|sheet| sheet.phase).collect()
+    }
+
+    /// Asks this element to take the focus, as the shell does, also when the shell would not.
+    fn target(&self, scope: Scope, id: &str) {
+        let focus = ui::FocusBridge::get(&self.window);
+        focus.set_target_scope(scope.0);
+        focus.set_target_id(id.into());
+        focus.set_target_serial(focus.get_target_serial() + 1);
+        self.settle();
+    }
+
     fn toast(&self, text: &str, undo: Option<i32>) {
         self.bridge
             .update(|shell, now| shell.show_toast(text, undo, now));
@@ -513,6 +526,32 @@ fn a_button_above_a_sheet_works_and_leaves_the_focus() {
     assert_eq!(stage.focus(), (sheet.0, "Fine".to_owned()));
     stage.press(SlintKey::Return);
     assert_eq!(stage.used(), ["A sheet"], "it still has the keys");
+}
+
+#[test]
+fn a_covered_element_does_not_take_the_focus() {
+    let stage = Stage::new();
+    stage.open_sheet("A sheet");
+    stage.pass(300);
+    stage.click("Fine");
+    stage.used();
+    stage.target(PAGE, "Two");
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.used(), ["A sheet"]);
+}
+
+#[test]
+fn an_element_created_below_a_layer_does_not_take_the_focus() {
+    let stage = Stage::new();
+    stage.open_sheet("A sheet");
+    stage.pass(300);
+    stage.click("Fine");
+    stage.used();
+    stage.target(CONTROLS, "switch");
+    stage.window.set_controls(true);
+    stage.settle();
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.used(), ["A sheet"]);
 }
 
 // ----- Buttons
@@ -1069,11 +1108,87 @@ fn a_double_click_on_close_closes_one_sheet() {
     stage.open_sheet("Above");
     stage.pass(300);
     stage.double_click("Close");
-    let phases: Vec<Phase> = stage.sheets().iter().map(|sheet| sheet.phase).collect();
-    assert_eq!(phases, [Phase::Open, Phase::Leaving]);
+    assert_eq!(stage.sheet_phases(), [Phase::Open, Phase::Leaving]);
     stage.pass(300);
     stage.click("Close");
     assert_eq!(stage.sheets()[0].phase, Phase::Leaving);
+}
+
+#[test]
+fn a_double_click_on_the_scrim_closes_one_sheet() {
+    let stage = Stage::new();
+    stage.open_sheet("Below");
+    stage.open_sheet("Above");
+    stage.pass(300);
+    for _ in 0..2 {
+        stage.click_at(20.0, 580.0);
+        assert_eq!(stage.sheet_phases(), [Phase::Open, Phase::Leaving]);
+    }
+    stage.pass(300);
+    stage.click_at(20.0, 580.0);
+    assert_eq!(stage.sheet_phases(), [Phase::Leaving]);
+}
+
+#[test]
+fn a_press_on_a_leaving_scrim_does_nothing() {
+    let stage = Stage::new();
+    stage.open_sheet("A sheet");
+    stage.pass(300);
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.sheet_phases(), [Phase::Leaving]);
+    assert!(stage.ring());
+    stage.click("Three");
+    assert_eq!(stage.used(), [""; 0]);
+    assert_eq!(stage.focused(), "One");
+    assert!(stage.ring(), "the page does not notice the press");
+    stage.pass(300);
+    stage.click("Three");
+    assert_eq!(stage.used(), ["Three"]);
+}
+
+#[test]
+fn a_slider_in_a_leaving_sheet_stays() {
+    let stage = Stage::new();
+    stage.open_sheet("Sheet of controls");
+    stage.pass(300);
+    let slider = stage.find("Sheet slider");
+    let value = || slider.accessible_value().unwrap().parse::<f32>().unwrap();
+    let (place, size) = (slider.absolute_position(), slider.size());
+    let at = |share: f32| {
+        LogicalPosition::new(place.x + size.width * share, place.y + size.height / 2.0)
+    };
+    let button = PointerEventButton::Left;
+    let window = stage.window.window();
+    let position = at(0.2);
+    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+    stage.move_pointer(at(0.3).x, at(0.3).y);
+    assert!((value() - 3.0).abs() < 0.1, "{}", value());
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.sheet_phases(), [Phase::Leaving]);
+    let before = value();
+    stage.move_pointer(at(0.6).x, at(0.6).y);
+    assert!((value() - before).abs() < 1e-3, "moved to {}", value());
+    let position = at(0.6);
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    stage.click_at(at(0.8).x, at(0.8).y);
+    assert!((value() - before).abs() < 1e-3, "pressed to {}", value());
+    assert_eq!(stage.sheet_phases(), [Phase::Leaving]);
+}
+
+#[test]
+fn a_field_in_a_leaving_sheet_leaves_the_focus() {
+    let stage = Stage::new();
+    stage.press(SlintKey::DownArrow);
+    stage.open_sheet("Sheet of controls");
+    stage.pass(300);
+    stage.click("Sheet field");
+    assert_eq!(stage.focused(), "sheet field");
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.focused(), "Two");
+    stage.click("Sheet field");
+    assert_eq!(stage.focused(), "Two");
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.used(), ["Two"], "it still has the keys");
 }
 
 #[test]
@@ -1174,6 +1289,47 @@ fn a_press_beside_a_menu_only_closes_it() {
     assert!(!stage.exists("New"));
     stage.click("Three");
     assert_eq!(stage.used(), ["Three"]);
+}
+
+#[test]
+fn a_double_click_beside_a_menu_leaves_the_sheet_below() {
+    let stage = Stage::new();
+    stage.open_sheet("A sheet");
+    stage.open_menu(items());
+    stage.pass(300);
+    for _ in 0..2 {
+        stage.click_at(20.0, 580.0);
+        assert!(stage.exists("New"), "the menu is still leaving");
+        assert_eq!(stage.sheet_phases(), [Phase::Open]);
+    }
+    stage.pass(200);
+    stage.click_at(20.0, 580.0);
+    assert_eq!(stage.sheet_phases(), [Phase::Leaving]);
+}
+
+#[test]
+fn a_click_on_a_line_of_a_leaving_menu_chooses_nothing() {
+    let stage = Stage::new();
+    stage.open_menu(items());
+    stage.pass(200);
+    stage.press(SlintKey::Escape);
+    stage.click("New");
+    assert_eq!(stage.events(), []);
+    assert_eq!(stage.focused(), "One");
+}
+
+#[test]
+fn a_press_beside_a_leaving_menu_does_nothing() {
+    let stage = Stage::new();
+    stage.open_menu(items());
+    stage.pass(200);
+    stage.press(SlintKey::Escape);
+    assert!(stage.ring());
+    stage.click("Three");
+    assert!(stage.exists("New"), "it is still leaving");
+    assert_eq!(stage.used(), [""; 0]);
+    assert_eq!(stage.focused(), "One");
+    assert!(stage.ring(), "the page does not notice the press");
 }
 
 /// Lines "Line 0" to "Line 29", more than the window has room for.
@@ -1574,6 +1730,11 @@ fn undo_works_while_the_toast_fades() {
     stage.toast("Removed", Some(7));
     stage.pass(4000);
     stage.settle();
+    let phase = || {
+        let shell = stage.bridge.0.shell.borrow();
+        shell.overlays().toast().unwrap().layer.phase
+    };
+    assert_eq!(phase(), Phase::Leaving);
     stage.click("Undo");
     assert_eq!(stage.events(), [Event::Undo(7)]);
     assert_eq!(stage.focused(), "Two");

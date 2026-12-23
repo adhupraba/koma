@@ -27,11 +27,13 @@ export component Sheet inherits Rectangle {
         background: root.open ? Palette.scrim-modal : Palette.scrim-modal.with-alpha(0%);
         animate background { duration: Motion.sheet; easing: Easing.standard; }
         TouchArea {
-            // While it leaves, a press goes to what is below.
-            enabled: root.sheet.phase != LayerPhase.leaving;
+            // While it leaves, it takes a press and does nothing: the second click of a double click must not reach what
+            // is below.
             clicked => {
-                FocusBridge.pressed();
-                OverlayBridge.close-sheet(root.sheet.scope);
+                if (root.sheet.phase != LayerPhase.leaving) {
+                    FocusBridge.pressed();
+                    OverlayBridge.close-sheet(root.sheet.scope);
+                }
             }
             scroll-event(event) => {
                 accept
@@ -55,7 +57,7 @@ export component Sheet inherits Rectangle {
         accessible-role: groupbox;
         accessible-label: root.title;
 
-        // A press beside the controls is not one on the scrim.
+        // A press beside the controls is not one on the scrim. While the sheet leaves, the scrim takes it.
         TouchArea {
             enabled: root.sheet.phase != LayerPhase.leaving;
             pointer-event(event) => {

@@ -259,6 +259,18 @@ export component AppWindow inherits ShellWindow {
             node: "Remove";
             text: "Remove";
         }
+        if sheet.name == "Sheet of controls": Slider {
+            scope: sheet.scope;
+            node: "sheet slider";
+            label: "Sheet slider";
+            value: 5;
+            maximum: 10;
+        }
+        if sheet.name == "Sheet of controls": Field {
+            scope: sheet.scope;
+            node: "sheet field";
+            label: "Sheet field";
+        }
         for index in root.tall ? 20 : 0: Button {
             scope: sheet.scope;
             node: "Row " + index;

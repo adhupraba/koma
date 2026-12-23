@@ -171,10 +171,9 @@ export component Menu inherits Rectangle {
     }
 
     TouchArea {
-        enabled: root.menu.phase != LayerPhase.leaving;
-        // Not on the press: a TouchArea that is disabled while it handles one passes it on to what is below.
+        // Any button closes the menu. While it leaves, a press does nothing and does not reach what is below.
         pointer-event(event) => {
-            if (event.kind == PointerEventKind.up) {
+            if (event.kind == PointerEventKind.up && root.menu.phase != LayerPhase.leaving) {
                 FocusBridge.pressed();
                 OverlayBridge.close-menu();
             }

@@ -62,7 +62,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 7, pull request 7-4b (2026-12-23):
-- A double click on the scrim over stacked sheets probably closes both, because a leaving scrim passes presses through. Not tested.
+- A double click on a menu line that opens a submenu also chooses the line that the submenu shows at that place (confirmed in the headless tests). The second click lands on a new element, and Slint 1.19.1 reports `double-clicked` only after `clicked` and gives no click count, so the line cannot tell it from a click of its own. Ignoring clicks while the level slides in (160 ms) would miss slower double clicks and all of them with reduced motion.
 
 Phase 1 step 7, tasks 12 to 14 (2026-12-23):
 - Slint's `Flickable` glides for 180 ms after a turn of the wheel and follows only the system's motion setting, not `Motion.reduced`. Decide with the page scrolling of task 15 how the in-app setting reaches it.

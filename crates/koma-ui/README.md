@@ -86,7 +86,7 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A screen reader reaches covered and disabled elements, so each `accessible-action-*` checks `active` first.
 - A control in a sheet or menu that leaves takes the press and does nothing (`FocusBridge.leaving`), so that a double click
   acts once and does not reach the layer below. This is not `active`: Undo in a fading toast and window buttons above a
-  sheet still work.
+  sheet still work. The scrim of a leaving sheet and the backdrop of a leaving menu take presses in the same way.
 - Rows of a menu are matched by their id and changed in place while `Menu::turns` stays the same; a new level gets new
   elements, which slide in.
 - A held Enter acts once: repeated presses are ignored.
