@@ -70,7 +70,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 7, the same look as the mock-up (`feat/ui-mock-parity`, 2026-12-23): compared at scale 1 and 1.33 in a virtual X server with a software GPU; the frame times were not measured again. What still differs:
-- Slint draws the shadow of a panel under its glass too, which CSS does not, so menus and glass sheets are a little darker over bright pictures. Beside them the shadow now has the strength of the mock-up, which makes the inside of a menu up to about 6 of 255 levels darker than before.
+- Slint draws the shadow of a panel under its glass too, which CSS does not, so menus and glass sheets are a little darker over bright pictures. Beside them the shadow now has the strength of the mock-up, which makes the inside of a menu up to 8 of 255 levels darker than before.
 - Shadows end sooner than in CSS (at most 2 levels), and the glow of the bulbs falls off slightly differently.
 - Text is slightly heavier, light on dark, and at scale 1 rows of text differ by 1 to 2 px in width. Icons have softer lines and lie up to 1 px off, because Chrome draws them from a hinted font.
 - The text of a toast and what is typed into a field lie 1 px higher than in the mock-up at scale 1, and the tab's dot half a pixel. In a field the placeholder is right: its box has a height in whole pixels, while the `TextInput` centres its line itself. Moving the input by half a pixel put it right at scale 1 and wrong at 1.33.
