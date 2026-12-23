@@ -32,7 +32,8 @@ pub enum Event {
     Settings,
     /// Open the menu of this element.
     ItemMenu(Target),
-    /// An item of a menu was chosen.
+    /// An item of a menu was chosen. The menu may still be open, for [`Shell::refresh_menu`] to show what changed: see
+    /// [`Item::keep_open`].
     Chosen {
         /// What [`Shell::open_menu`] returned.
         menu: Scope,
@@ -298,6 +299,24 @@ impl Shell {
         scope
     }
 
+    /// Gives the open menu with this scope new items, as [`Overlays::refresh_menu`] does. The focus goes to the selected
+    /// line, whose id is another one when a level closed, but stays on Undo in a toast. Ignored when the menu is no
+    /// longer open.
+    pub fn refresh_menu(&mut self, menu: Scope, items: Vec<Item>) {
+        let open = self.overlays.current_menu();
+        if open.is_none_or(|open| open.layer.scope != menu) {
+            return;
+        }
+        self.overlays.refresh_menu(menu, items);
+        // Without a focus, as in a menu that had no lines, the menu is where it belongs.
+        let focus = self.focus.focus();
+        let is_elsewhere = focus.is_some_and(|focus| focus.scope != menu);
+        if !is_elsewhere && !self.follow_menu() {
+            self.state.park += 1;
+            self.state.target = None;
+        }
+    }
+
     /// Opens the menu of a select. The choice comes back in [`choice`](Self::choice).
     pub fn open_select(
         &mut self,
@@ -360,8 +379,11 @@ impl Shell {
     /// Shows a toast in place of the one before; with a token it has Undo.
     pub fn show_toast(&mut self, text: &str, undo: Option<i32>, now: Duration) {
         let scope = self.new_layer();
-        self.overlays.show_toast(scope, text, undo, now);
+        let replaced = self.overlays.show_toast(scope, text, undo, now);
         self.update_scopes();
+        if let Some(replaced) = replaced {
+            self.focus.forget(replaced);
+        }
     }
 
     /// Undo in the toast.
@@ -865,6 +887,100 @@ mod tests {
         assert_eq!(shell.choose_in_menu("0/0", ms(6)), None, "it is closing");
     }
 
+    /// Two orders that keep the menu open, with the tick on one of them.
+    fn orders(ticked: i32) -> Vec<Item> {
+        let order = |label: &str, token| Item {
+            tick: Some(token == ticked),
+            keep_open: true,
+            ..Item::action(label, token)
+        };
+        vec![order("Title", 0), order("Year", 1)]
+    }
+
+    #[test]
+    fn an_item_that_keeps_the_menu_open_gives_the_event_and_the_tick_moves() {
+        let mut shell = shell();
+        let menu = shell.open_menu(orders(0), anchor(), ms(0));
+        let chosen = Event::Chosen { menu, token: 1 };
+        assert_eq!(shell.choose_in_menu("0/1", ms(5)), Some(chosen));
+        assert!(shell.is_active(menu) && !shell.is_active(PAGE));
+        assert_eq!(shell.focus_state().target, Some(target(menu, "0/1")));
+        let ticks = |shell: &Shell| -> Vec<_> {
+            let menu = shell.overlays().current_menu().unwrap();
+            menu.items().iter().map(|item| item.tick).collect()
+        };
+        assert_eq!(ticks(&shell), [Some(true), Some(false)]);
+        let park = shell.focus_state().park;
+        shell.refresh_menu(menu, orders(1));
+        assert_eq!(ticks(&shell), [Some(false), Some(true)]);
+        let state = shell.focus_state();
+        assert_eq!(state.target, Some(target(menu, "0/1")));
+        assert_eq!(state.park, park);
+        assert_eq!(selected(&shell), Some(Row::Item(1)));
+    }
+
+    #[test]
+    fn a_refresh_that_closes_a_level_moves_the_focus_to_the_line_there() {
+        let mut shell = shell();
+        let menu = shell.open_menu(items(), anchor(), ms(0));
+        shell.choose_in_menu("0/1", ms(0));
+        let before = shell.focus_state();
+        assert_eq!(before.target, Some(target(menu, "1/0")));
+        shell.refresh_menu(menu, orders(0));
+        let state = shell.focus_state();
+        assert_eq!(state.target, Some(target(menu, "0/1")));
+        assert_eq!(state.serial, before.serial + 1);
+    }
+
+    #[test]
+    fn a_refresh_leaves_the_focus_on_undo() {
+        let mut shell = shell();
+        let menu = shell.open_menu(orders(0), anchor(), ms(0));
+        shell.show_toast("Removed", Some(7), ms(0));
+        let toast = shell.overlays().toast().unwrap().layer.scope;
+        shell.gained(toast, "undo", KeyUse::Plain);
+        let before = shell.focus_state();
+        shell.refresh_menu(menu, orders(1));
+        assert_eq!(shell.focus_state(), before);
+        shell.refresh_menu(menu, Vec::new());
+        assert_eq!(shell.focus_state(), before);
+    }
+
+    #[test]
+    fn the_window_keeps_the_keys_while_a_refreshed_menu_has_no_lines() {
+        let mut shell = shell();
+        let menu = shell.open_menu(orders(0), anchor(), ms(0));
+        let before = shell.focus_state();
+        shell.refresh_menu(menu, Vec::new());
+        let state = shell.focus_state();
+        assert_eq!(state.target, None);
+        assert_eq!((state.park, state.serial), (before.park + 1, before.serial));
+        shell.refresh_menu(menu, orders(1));
+        assert_eq!(shell.focus_state().target, Some(target(menu, "0/1")));
+    }
+
+    #[test]
+    fn a_menu_opened_without_lines_gets_the_focus_with_them() {
+        let mut shell = shell();
+        let menu = shell.open_menu(Vec::new(), anchor(), ms(0));
+        shell.refresh_menu(menu, orders(0));
+        assert_eq!(shell.focus_state().target, Some(target(menu, "0/0")));
+    }
+
+    #[test]
+    fn a_refresh_of_a_menu_that_is_not_open_changes_nothing() {
+        let mut shell = shell();
+        let first = shell.open_menu(orders(0), anchor(), ms(0));
+        shell.open_menu(items(), anchor(), ms(0));
+        let before = shell.focus_state();
+        shell.refresh_menu(first, orders(1));
+        assert_eq!(shell.focus_state(), before);
+        shell.close_menu(ms(0));
+        let before = shell.focus_state();
+        shell.refresh_menu(first, orders(1));
+        assert_eq!(shell.focus_state(), before);
+    }
+
     #[test]
     fn choosing_a_submenu_opens_it_and_a_line_that_is_gone_does_nothing() {
         let mut shell = shell();
@@ -930,6 +1046,29 @@ mod tests {
         assert_eq!(shell.undo(ms(10)), Some(Event::Undo(7)));
         assert!(!shell.is_active(toast));
         assert_eq!(shell.undo(ms(10)), None);
+    }
+
+    #[test]
+    fn a_toast_in_place_of_one_with_the_focus_gives_it_back_to_the_page() {
+        let mut shell = shell();
+        shell.show_toast("Removed", Some(7), ms(0));
+        let first = shell.overlays().toast().unwrap().layer.scope;
+        shell.inserted(first);
+        shell.gained(first, "undo", KeyUse::Plain);
+        let before = shell.focus_state();
+        shell.show_toast("Marked as watched", Some(8), ms(10));
+        let second = shell.overlays().toast().unwrap().layer.scope;
+        assert!(shell.is_active(second) && !shell.is_active(first));
+        let state = shell.focus_state();
+        assert_eq!(state.target, None);
+        assert_eq!(
+            (state.census, state.park),
+            (before.census + 1, before.park + 1)
+        );
+        census(&mut shell, &WINDOW);
+        assert_eq!(shell.focus_state().target, Some(target(PAGE, "a")));
+        // Nothing of the first toast is left to pile up.
+        assert!(!format!("{:?}", shell.focus).contains(&format!("{first:?}")));
     }
 
     #[test]

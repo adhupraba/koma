@@ -132,6 +132,10 @@ fn pseudo(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fluent_bundle::FluentError;
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::resolver::errors::ReferenceKind;
+    use fluent_syntax::ast::Entry;
     use std::io::Write;
     use std::sync::{Arc, Mutex};
 
@@ -164,23 +168,62 @@ mod tests {
         text.lines().map(str::to_owned).collect()
     }
 
-    /// The keys of the English messages, in order.
-    fn keys() -> Vec<&'static str> {
-        let messages = ENGLISH.lines().filter(|line| !line.starts_with('#'));
-        messages
-            .filter_map(|line| Some(line.split_once(" = ")?.0))
-            .collect()
+    /// The keys of the messages without variables, in order.
+    fn static_keys(messages: &str) -> Vec<String> {
+        let resource = FluentResource::try_new(messages.to_owned()).unwrap();
+        let keys = resource.entries().filter_map(|entry| match entry {
+            Entry::Message(message) => Some(message.id.name.to_owned()),
+            _ => None,
+        });
+        let bundle = bundle("en", messages);
+        keys.filter(|key| !uses_variables(&bundle, key)).collect()
+    }
+
+    /// Whether the text of a message asks for an argument.
+    fn uses_variables(bundle: &FluentBundle<FluentResource>, key: &str) -> bool {
+        let text = bundle.get_message(key).unwrap().value().unwrap();
+        let mut errors = Vec::new();
+        bundle.format_pattern(text, None, &mut errors);
+        errors.iter().any(|error| {
+            matches!(
+                error,
+                FluentError::ResolverError(ResolverError::Reference(
+                    ReferenceKind::Variable { .. }
+                ))
+            )
+        })
     }
 
     #[test]
-    fn every_key_has_a_property_and_every_property_a_key() {
+    fn messages_with_variables_need_no_property() {
+        let messages = "\
+# Comment = no key
+plain = Plain
+named = To { $name }
+left = { $minutes ->
+    [one] One minute left
+   *[other] Some minutes left
+ }
+long =
+    On two
+    lines
+-term = Koma
+about = About { -term }
+broken = See { nothing }
+";
+        // The broken one stays, so that the test of the English texts finds it.
+        assert_eq!(static_keys(messages), ["plain", "long", "about", "broken"]);
+    }
+
+    #[test]
+    fn every_static_key_has_a_property_and_every_property_a_key() {
         let slint = include_str!("../ui/strings.slint");
         let properties: Vec<&str> = slint
             .lines()
             .filter_map(|line| line.trim().strip_prefix("in property <string> "))
             .map(|name| name.trim_end_matches(';'))
             .collect();
-        assert_eq!(properties, keys());
+        assert_eq!(properties, static_keys(ENGLISH));
         assert!(properties.contains(&"tab-home"));
     }
 
@@ -188,8 +231,8 @@ mod tests {
     fn every_english_message_has_a_text() {
         let log = logged(|| {
             let strings = Strings::english();
-            for key in keys() {
-                let text = strings.text(key);
+            for key in static_keys(ENGLISH) {
+                let text = strings.text(&key);
                 assert!(!text.is_empty() && text != key, "{key}");
             }
             assert_eq!(strings.text("tab-films"), "Films");

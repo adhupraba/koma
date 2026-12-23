@@ -2735,6 +2735,7 @@ name = "koma-ui"
 version = "0.1.0"
 dependencies = [
  "fluent-bundle",
+ "fluent-syntax",
  "i-slint-backend-testing",
  "i-slint-common",
  "koma-features",
@@ -2742,7 +2743,6 @@ dependencies = [
  "slint-build",
  "tracing",
  "tracing-subscriber",
- "unic-langid",
 ]
 
 [[package]]

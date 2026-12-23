@@ -274,7 +274,7 @@ Names may change while building; a change is made here first, because other lane
 ### Task 11: Strings
 
 - [x] The library has no generated Slint code yet: `strings.rs` gives the text for a key, the tests read the property names from the source of `ui/strings.slint`, and task 12 sets the properties in `bind.rs`.
-- [x] Write failing tests: every key of `koma.ftl` has a property and the reverse; a missing key gives the English text and one log line; an argument is inserted; the pseudo-locale lengthens a text by about 40 %, adds accents and keeps its arguments.
+- [x] Write failing tests: every key of `koma.ftl` whose message has no variables has a property and the reverse; a missing key gives the English text and one log line; an argument is inserted; the pseudo-locale lengthens a text by about 40 %, adds accents and keeps its arguments.
 - [x] Implement with `fluent-bundle`; check `cargo deny` and close V-35. Commit: `feat(ui): fill ui strings from fluent`
 
 ### Task 12: Bridge and first components
@@ -334,3 +334,4 @@ Names may change while building; a change is made here first, because other lane
 ### Task 20: Gamepad device (after answer 4)
 
 - [ ] Read `gilrs` events on their own thread and pass them to `input.rs`; close V-110.
+- [ ] A gamepad's commands go to `Shell::command`, which skips two things that `Shell::key` does: they do not call `key_pressed()`, so the focus ring shows only after a move outside a menu, and Left and Right leave a slider (`KeyUse::Sideways`) instead of changing it. Write failing tests for both, then fix them.

@@ -58,7 +58,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 ## Invariants
 - The last of the active focus scopes is the main one; it gets the focus when it changes. Report the focus of an opener
   (`FocusEngine::gained`) before opening its layer, so that it gets the focus back.
-- Each key of `koma.ftl` has a property in `ui/strings.slint`, in the same order (tested).
+- Each message of `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order (tested). Those
+  with variables have none: the view-models format them with `Strings::format`.
 - In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`). The
   gamepad's dead zone, repeat times and turn threshold are constants in `src/input.rs`: they describe the input, not the
   look.

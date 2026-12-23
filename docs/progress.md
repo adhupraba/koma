@@ -61,6 +61,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 7, pull request 7-4a (2026-12-23):
+- Gamepad commands go to `Shell::command` and so skip what `Shell::key` does first: the focus ring shows only after a move outside a menu, and Left and Right leave a slider instead of changing it. To fix with the gamepad device ([plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), task 20); nothing sends gamepad commands before that.
+
 Step 7, pull request 7-3b (2026-12-23):
 - A menu can flip to the other side of its anchor when a taller submenu opens: `menu` in `overlay/place.rs` picks the side from the current height, but a submenu replaces the list in place ([step 7 design §7](superpowers/specs/2026-12-23-koma-ui-step7-design.md#7-overlays)). To fix with the Slint overlays in 7-4b.
 

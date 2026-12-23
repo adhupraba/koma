@@ -1,4 +1,5 @@
-# Koma's English texts (docs/i18n.md). Each key has a property of the same name in ui/strings.slint.
+# Koma's English texts (docs/i18n.md). Each message without variables has a property of the same name in
+# ui/strings.slint; the others are formatted in Rust.
 
 ## Top bar
 
