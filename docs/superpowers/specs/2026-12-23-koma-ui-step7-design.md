@@ -147,7 +147,7 @@ The ring shows after keyboard or gamepad input and hides after a pointer press, 
 
 ## 6. Navigation
 
-`nav.rs` holds the current tab and a stack of pages. Each page has an id, a route, its saved focus and a phase: `Entering`, `Shown`, `Covered`, `Leaving`.
+`nav.rs` holds the current tab and a stack of pages. Each page has an id, a route and a phase: `Entering`, `Shown`, `Covered`, `Leaving`. Its saved focus is kept by `FocusEngine`, under the page's scope.
 
 - **Push** adds a page and covers the one below. **Pop** marks the top page as leaving and uncovers the one below; the page is removed when its animation has run. Further pops during the animation act on the next page.
 - **Tab switch** crossfades: the new page fades in over the old one, which stays opaque until it is removed. It replaces the whole stack, so a tab always opens at its first page: the [UI spec §1](../../design/ui-spec.md#1-global-structure) says so and the mock-up does it.

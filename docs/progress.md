@@ -61,6 +61,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 7, pull request 7-3b (2026-12-23):
+- A menu can flip to the other side of its anchor when a taller submenu opens: `menu` in `overlay/place.rs` picks the side from the current height, but a submenu replaces the list in place ([step 7 design §7](superpowers/specs/2026-12-23-koma-ui-step7-design.md#7-overlays)). To fix with the Slint overlays in 7-4b.
+
 Step 7, pull request 7-3a (2026-12-23):
 - The `koma-player` test `an_interrupt_belongs_to_a_command_that_waits` covers some lines of `worker.rs` only with a certain thread timing, so the coverage gate failed once locally without a change to that file.
 

@@ -249,7 +249,7 @@ Names may change while building; a change is made here first, because other lane
 
 ### Task 6: Page stack
 
-- [x] Write failing tests: push covers, pop uncovers, `settled` removes; `pop_during_push`; two pops during one exit; the first page cannot be popped; pushing the top route again does nothing; `settled` for an unknown page is ignored; saved focus returns.
+- [x] Write failing tests: push covers, pop uncovers, `settled` removes; `pop_during_push`; two pops during one exit; the first page cannot be popped; pushing the top route again does nothing; `settled` for an unknown page is ignored. That the saved focus returns is tested in `focus.rs` (`closing_returns_focus`), because the focus engine keeps it per scope.
 - [x] Write failing tests for `switch_tab`: it replaces the whole stack (spec §6), crossfade phases, the current tab again returns to its first page **[Call]**, a switch during a push.
 - [x] Implement.
 - [x] Commit: `feat(ui): add tabs and the page stack`

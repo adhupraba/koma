@@ -136,7 +136,7 @@ mod tests {
             menu(button(400.0, 416.0), Align::Left, tall, WINDOW, MARGIN),
             at(400.0, 8.0)
         );
-        // Too little above, though more than below would need no choice: 416 below is enough.
+        // Exactly enough below: 416 px, for 400 and 8 on each side. The 144 px above do not matter.
         assert_eq!(
             menu(button(400.0, 144.0), Align::Left, tall, WINDOW, MARGIN),
             at(400.0, 192.0)
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_menu_above_is_chosen_only_with_enough_room_or_more_than_below() {
-        // 215 px above and 216 needed; 345 below, also too little for 330 + 16.
+        // 346 px needed: 345 below is one too few, but still more than the 215 above.
         let tall = Size {
             width: 240.0,
             height: 330.0,

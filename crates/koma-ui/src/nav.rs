@@ -155,8 +155,10 @@ impl Navigation {
     }
 
     /// The animation of a page has ended. A caller that starts another animation for the page, because its phase has
-    /// changed, reports only the end of the new one. Unknown pages are ignored. Returns the pages that are gone, for the
-    /// focus engine to forget.
+    /// changed, reports only the end of the new one. A page that is leaving with [`Transition::Fade`] has no animation of
+    /// its own: the end of the slide or fade that the tab switch interrupted must not be reported for it, because that
+    /// would remove the page before the new one covers it. Unknown pages are ignored. Returns the pages that are gone,
+    /// for the focus engine to forget.
     pub fn settled(&mut self, page: PageId) -> Vec<PageId> {
         let Some(index) = self.index(page) else {
             return Vec::new();
