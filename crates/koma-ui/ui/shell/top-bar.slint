@@ -5,7 +5,7 @@ import { Glass } from "../components/glass.slint";
 import { Label } from "../components/label.slint";
 import { Strings } from "../strings.slint";
 import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
-import { PageBridge, TabName } from "bridge.slint";
+import { PageBridge, TabName, WindowBridge } from "bridge.slint";
 
 component TabButton inherits Control {
     in property <TabName> tab;
@@ -46,120 +46,128 @@ component TabButton inherits Control {
     }
 }
 
-// The bar over the pages: back, the wordmark, the tabs, Search and the menu.
+// The bar over the pages: back, the wordmark, the tabs, Search and the menu. It is also the title bar: dragging it moves
+// the window, and a double click beside its buttons maximises it.
 export component TopBar inherits Rectangle {
     // The space at each end, more where the window buttons are.
-    in property <length> inset-start: Space.page-inset;
-    in property <length> inset-end: Space.page-inset;
+    in property <length> inset-start: WindowBridge.inset-start;
+    in property <length> inset-end: WindowBridge.inset-end;
     property <bool> back: !PageBridge.at-first;
 
     y: 0px;
     height: Size.topbar-height;
 
-    glass := Glass {
-        tint: Palette.glass-bar;
-        blur: Elevation.glass-bar-blur;
-        outlined: false;
-        opacity: PageBridge.glass ? 1 : 0;
-        visible: self.opacity > 0;
-        animate opacity { duration: Motion.hover; easing: Easing.standard; }
-        Rectangle {
-            y: parent.height;
-            height: Size.hairline;
-            background: Palette.line;
-        }
-    }
-    // A press on the bar is not one on the page; the wheel still scrolls the page.
-    TouchArea {
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
-                FocusBridge.pressed();
+    WindowMoveArea {
+        enabled: !WindowBridge.full-screen;
+
+        glass := Glass {
+            tint: Palette.glass-bar;
+            blur: Elevation.glass-bar-blur;
+            outlined: false;
+            opacity: PageBridge.glass ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Motion.hover; easing: Easing.standard; }
+            Rectangle {
+                y: parent.height;
+                height: Size.hairline;
+                background: Palette.line;
             }
         }
-    }
-    back-button := RoundButton {
-        x: root.inset-start - (root.back ? 0px : Space.bar-back-slide);
-        kind: RoundKind.bar;
-        scope: PageBridge.bar-scope;
-        node: "back";
-        label: Strings.back;
-        icon: Icons.caret-left;
-        enabled: root.back;
-        opacity: root.back ? 1 : 0;
-        visible: self.opacity > 0;
-        animate x { duration: Motion.nav; easing: Easing.page; }
-        animate opacity { duration: Motion.nav; easing: Easing.standard; }
-        clicked => {
-            PageBridge.back();
-        }
-    }
-    HorizontalLayout {
-        padding-left: root.inset-start + (root.back ? Size.icon-button + Space.bar-back-gap : 0px);
-        padding-right: root.inset-end;
-        spacing: Space.bar-gap;
-        wordmark := Label {
-            style: Type.mark;
-            text: Strings.wordmark;
-            color: Palette.text-primary;
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            alignment: center;
-            HorizontalLayout {
-                spacing: Space.bar-gap;
-                accessible-role: tab-list;
-                TabButton {
-                    node: "home";
-                    tab: TabName.home;
-                    text: Strings.tab-home;
-                }
-                TabButton {
-                    node: "films";
-                    tab: TabName.films;
-                    text: Strings.tab-films;
-                }
-                TabButton {
-                    node: "shows";
-                    tab: TabName.shows;
-                    text: Strings.tab-shows;
-                }
-                TabButton {
-                    node: "files";
-                    tab: TabName.files;
-                    text: Strings.tab-files;
+        // A press on the bar is not one on the page; the wheel still scrolls the page.
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    FocusBridge.pressed();
                 }
             }
+            double-clicked => {
+                WindowBridge.toggle-maximised();
+            }
         }
-        Rectangle {
-            horizontal-stretch: 1;
+        back-button := RoundButton {
+            x: root.inset-start - (root.back ? 0px : Space.bar-back-slide);
+            kind: RoundKind.bar;
+            scope: PageBridge.bar-scope;
+            node: "back";
+            label: Strings.back;
+            icon: Icons.caret-left;
+            enabled: root.back;
+            opacity: root.back ? 1 : 0;
+            visible: self.opacity > 0;
+            animate x { duration: Motion.nav; easing: Easing.page; }
+            animate opacity { duration: Motion.nav; easing: Easing.standard; }
+            clicked => {
+                PageBridge.back();
+            }
         }
-        VerticalLayout {
-            alignment: center;
-            HorizontalLayout {
-                spacing: Space.bar-button-gap;
-                RoundButton {
-                    kind: RoundKind.bar;
-                    scope: PageBridge.bar-scope;
-                    node: "search";
-                    label: Strings.search;
-                    icon: Icons.magnifying-glass;
-                    clicked => {
-                        PageBridge.search();
+        HorizontalLayout {
+            padding-left: root.inset-start + (root.back ? Size.icon-button + Space.bar-back-gap : 0px);
+            padding-right: root.inset-end;
+            spacing: Space.bar-gap;
+            wordmark := Label {
+                style: Type.mark;
+                text: Strings.wordmark;
+                color: Palette.text-primary;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: Space.bar-gap;
+                    accessible-role: tab-list;
+                    TabButton {
+                        node: "home";
+                        tab: TabName.home;
+                        text: Strings.tab-home;
+                    }
+                    TabButton {
+                        node: "films";
+                        tab: TabName.films;
+                        text: Strings.tab-films;
+                    }
+                    TabButton {
+                        node: "shows";
+                        tab: TabName.shows;
+                        text: Strings.tab-shows;
+                    }
+                    TabButton {
+                        node: "files";
+                        tab: TabName.files;
+                        text: Strings.tab-files;
                     }
                 }
-                menu := RoundButton {
-                    kind: RoundKind.bar;
-                    scope: PageBridge.bar-scope;
-                    node: "menu";
-                    label: Strings.main-menu;
-                    icon: Icons.dots-three;
-                    clicked => {
-                        PageBridge.open-menu({
-                            x: menu.absolute-position.x,
-                            y: menu.absolute-position.y,
-                            width: menu.width,
-                            height: menu.height,
-                        });
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: Space.bar-button-gap;
+                    RoundButton {
+                        kind: RoundKind.bar;
+                        scope: PageBridge.bar-scope;
+                        node: "search";
+                        label: Strings.search;
+                        icon: Icons.magnifying-glass;
+                        clicked => {
+                            PageBridge.search();
+                        }
+                    }
+                    menu := RoundButton {
+                        kind: RoundKind.bar;
+                        scope: PageBridge.bar-scope;
+                        node: "menu";
+                        label: Strings.main-menu;
+                        icon: Icons.dots-three;
+                        clicked => {
+                            PageBridge.open-menu({
+                                x: menu.absolute-position.x,
+                                y: menu.absolute-position.y,
+                                width: menu.width,
+                                height: menu.height,
+                            });
+                        }
                     }
                 }
             }

@@ -14,16 +14,16 @@ import { Slider } from "../ui/components/slider.slint";
 import { Switch } from "../ui/components/switch.slint";
 import { OverlayBridge, Place, SheetState } from "../ui/overlays/bridge.slint";
 import { Sheet } from "../ui/overlays/sheet.slint";
-import { PageBridge, PageKind } from "../ui/shell/bridge.slint";
+import { CaptionStyle, PageBridge, PageKind, WindowBridge } from "../ui/shell/bridge.slint";
 import { Grid, Shelf } from "../ui/shell/list.slint";
 import { Page } from "../ui/shell/page.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
 import { Icons, Motion, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.slint";
 
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
-export { Motion, Palette, Space } from "../ui/theme/theme.slint";
+export { Motion, Palette, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
-export { ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName } from "../ui/shell/bridge.slint";
+export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
 
 // What the pages ask of gallery.rs.
@@ -32,6 +32,8 @@ export global Gallery {
     in property <[image]> pictures;
     in-out property <bool> reduced;
     in-out property <bool> pseudo;
+    // Whether the desktop asks for reduced motion.
+    in property <bool> system-reduced;
     callback open-film(key: string);
     callback open-sheet(name: string);
     callback toast(undo: bool);
@@ -340,6 +342,18 @@ component ControlsPage inherits VerticalLayout {
             checked <=> Gallery.pseudo;
             toggled => {
                 Gallery.settings-changed();
+            }
+        }
+    }
+    Setting {
+        text: "Flat window buttons";
+        Switch {
+            scope: root.scope;
+            node: "flat";
+            label: "Flat window buttons";
+            checked: WindowBridge.style == CaptionStyle.flat;
+            toggled(on) => {
+                WindowBridge.style = on ? CaptionStyle.flat : CaptionStyle.round;
             }
         }
     }

@@ -32,7 +32,10 @@ export global FocusBridge {
     callback report(scope: int, id: string, x: length, y: length, width: length, height: length);
     callback resolve();
     callback gained(scope: int, id: string, keys: KeyUse);
+    // The pointer was pressed anywhere.
     callback pressed();
+    // The desktop made the window the active one again.
+    callback activated();
     // A page or overlay was created.
     callback inserted(scope: int);
     // What a page is to show, in the window's coordinates, and a number that counts up with each request.
@@ -139,6 +142,11 @@ export component KeyRoot inherits FocusScope {
     focus-on-tab-navigation: false;
     capture-key-pressed(event) => {
         root.covered || FocusBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt || event.modifiers.meta) ? accept : reject
+    }
+    focus-gained(reason) => {
+        if (reason == FocusReason.window-activation) {
+            FocusBridge.activated();
+        }
     }
     changed park => {
         self.focus();

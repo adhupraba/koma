@@ -1,0 +1,7 @@
+// The size of a small icon in whole pixels of the display, and an odd number of them: a thin line through the icon's middle
+// then fills one row of pixels instead of half of two, which would look dim. A global does not know the display's scale.
+export component Sharp {
+    in property <length> near;
+    // The tenth keeps a size that is an even number of pixels from falling to the one below by rounding.
+    out property <length> size: (2 * floor(root.near / 2phx + 0.1) + 1) * 1phx;
+}

@@ -82,3 +82,41 @@ export global ListBridge {
     callback slide(scope: int, id: string, cells: [int], span: Span, count: int);
     callback report(scope: int, id: string, place: Place, columns: int, count: int);
 }
+
+export enum WindowAction {
+    minimise,
+    maximise,
+    close,
+}
+
+// As in chrome.rs.
+export enum CaptionStyle {
+    round,
+    flat,
+    system,
+}
+
+// The window and its buttons (step 7 design §11).
+export global WindowBridge {
+    in property <int> scope;
+    // From left to right.
+    in property <[WindowAction]> buttons: [WindowAction.minimise, WindowAction.maximise, WindowAction.close];
+    in-out property <CaptionStyle> style;
+    // The window's own properties; it follows them. On Wayland it is not told that it is no longer minimised: Rust sets
+    // that back.
+    in-out property <bool> minimised;
+    in-out property <bool> maximised;
+    in-out property <bool> full-screen;
+
+    pure callback start-of(style: CaptionStyle) -> length;
+    pure callback end-of(style: CaptionStyle, buttons: float) -> length;
+    // Where a row at the top of the window starts, and the space it leaves at its end.
+    out property <length> inset-start: root.start-of(root.style);
+    out property <length> inset-end: root.end-of(root.style, root.buttons.length);
+
+    public function toggle-maximised() {
+        if (!root.full-screen) {
+            root.maximised = !root.maximised;
+        }
+    }
+}

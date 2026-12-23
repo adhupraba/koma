@@ -5,7 +5,7 @@ use crate::exclusions::{self, Exclusion, coverage_regex};
 use crate::ffmpeg::env;
 use crate::system::{System, remove_dir_if_present, stdout_of};
 use crate::tools::HostOs;
-use crate::{docs, features, identity, runner, tokens};
+use crate::{docs, features, identity, os_files, runner, tokens};
 use anyhow::Context;
 use regex::Regex;
 use runner::TEST_ARGS;
@@ -100,6 +100,7 @@ pub fn ci(
         ("check-docs", Gate::Check(docs::check)),
         ("check-identity", Gate::Check(identity::check)),
         ("check-features", Gate::Check(features::check)),
+        ("check-os-files", Gate::Check(os_files::check)),
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
         (
@@ -161,7 +162,7 @@ pub fn mutants_full(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> an
     }
     let exclusions = exclusions::load(sys)?;
     runner::install(os, sys)?;
-    let verdict = run_mutants(sys, &mutants_args(None, None, false, &exclusions))?;
+    let verdict = run_mutants(sys, &mutants_args(os, None, None, false, &exclusions))?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -202,6 +203,7 @@ pub fn coverage_args(exclusions: &[Exclusion]) -> Vec<String> {
 /// those of the test binaries, which cargo-mutants passes on to `cargo test`.
 #[must_use]
 pub fn mutants_args(
+    os: HostOs,
     diff_path: Option<&str>,
     shard: Option<&str>,
     in_place: bool,
@@ -220,6 +222,9 @@ pub fn mutants_args(
     }
     for exclusion in exclusions {
         args.extend(["--exclude".to_owned(), exclusion.glob.clone()]);
+    }
+    for file in os_files::of_other_systems(os) {
+        args.extend(["--exclude".to_owned(), file]);
     }
     // The first "--" ends cargo-mutants' options, the second ends cargo test's.
     args.extend(strings(&["--", "--"]));
@@ -291,7 +296,7 @@ fn mutants_on_diff(
     sys.write(DIFF_PATH, &diff)
         .with_context(|| format!("cannot write {DIFF_PATH}"))?;
     runner::install(os, sys)?;
-    let args = mutants_args(Some(DIFF_PATH), shard, in_place, exclusions);
+    let args = mutants_args(os, Some(DIFF_PATH), shard, in_place, exclusions);
     Ok(match run_mutants(sys, &args)? {
         Verdict::Passed(Some(elapsed)) => match check_budget(elapsed) {
             Ok(()) => Verdict::Passed(Some(elapsed)),
@@ -456,9 +461,8 @@ pub(crate) mod tests {
     const IDENTITY_METAINFO: &str =
         "<id>io.example.koma</id><name>Koma</name><developer id=\"x\"><name>P</name></developer>";
     const COVERAGE: &str = r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$";
-    const MUTANTS: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs -- -- -Zunstable-options --fail-fast";
-    const FULL: &str =
-        "cargo mutants --workspace --output . --exclude a.rs -- -- -Zunstable-options --fail-fast";
+    const MUTANTS: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
+    const FULL: &str = "cargo mutants --workspace --output . --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
     const EXE: &str = "/ws/target/debug/xtask";
     const RUSTC: &str = "rustc -vV";
     const INSTALL_RUNNER: [&str; 4] = [
@@ -539,6 +543,7 @@ pub(crate) mod tests {
                 LS_FILES,
                 LS_FILES,
                 LS_FILES,
+                LS_FILES,
                 "cargo deny check",
                 r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$",
                 "cargo test --workspace --doc --locked",
@@ -556,7 +561,7 @@ pub(crate) mod tests {
         assert_eq!(
             output(out),
             "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity\n\
-             [ok] check-features\n[ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
+             [ok] check-features\n[ok] check-os-files\n[ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
         );
     }
 
@@ -628,6 +633,15 @@ pub(crate) mod tests {
         let mut out = Vec::new();
         assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
         assert!(output(out).ends_with("[FAILED] check-features\n"));
+        assert!(!sys.commands.contains(&"cargo deny check".to_owned()));
+    }
+
+    #[test]
+    fn failing_check_os_files_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nx/linux.rs\n");
+        let mut out = Vec::new();
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
+        assert!(output(out).ends_with("[FAILED] check-os-files\n"));
         assert!(!sys.commands.contains(&"cargo deny check".to_owned()));
     }
 
@@ -809,8 +823,8 @@ pub(crate) mod tests {
         assert!(check_budget(MUTATION_BUDGET + Duration::from_millis(1)).is_err());
     }
 
-    pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs -- -- -Zunstable-options --fail-fast";
-    pub(crate) const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs -- -- -Zunstable-options --fail-fast";
+    const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
+    const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
 
     #[test]
     fn a_diff_of_several_crates_runs_cargo_mutants_once() {
@@ -842,6 +856,24 @@ pub(crate) mod tests {
             .with_file(crate::exclusions::PATH, TABLE)
             .with_unwritable(crate::runner::FOLDER);
         assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn files_of_other_systems_are_not_mutated() {
+        for (os, excluded) in [
+            (HostOs::Linux, ["macos.rs", "windows.rs"]),
+            (HostOs::MacOs, ["linux.rs", "windows.rs"]),
+            (HostOs::Windows, ["linux.rs", "macos.rs"]),
+        ] {
+            let args = mutants_args(os, None, None, false, &[]);
+            let files: Vec<&String> = args
+                .iter()
+                .zip(args.iter().skip(1))
+                .filter(|(option, _)| *option == "--exclude")
+                .map(|(_, file)| file)
+                .collect();
+            assert_eq!(files, excluded, "{os:?}");
+        }
     }
 
     #[test]

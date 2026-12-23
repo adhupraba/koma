@@ -26,8 +26,12 @@
     snap zones, an open owner question in ADR-0020).
   - **Linux:** round 24 px buttons, 10 px apart, at the right, in the desktop's order (Ubuntu and GNOME:
     minimise, maximise, close). Koma reads the desktop's button-layout setting itself (access from Flatpak **[Verify]**).
+    Buttons that the setting leaves out are not drawn, and the top bar's own buttons move up to those that are left.
   - **macOS:** the system's own close, minimise and full-screen buttons at the left, centred in the top bar by
     Koma's native window code; Koma draws none and starts the top bar 100 px from the left.
+  - Dragging the top bar moves the window, a double click beside its buttons maximises or restores it, and dragging
+    the window's edges resizes it. A click on a window button leaves the focus where it is; Tab reaches the buttons
+    unless a sheet or menu is open, arrow keys do not.
 - **Pages:** each tab has a navigation stack. Opening a title, folder, Library, Search or Settings **pushes** a page:
   it slides in from the right while the old page moves left and dims (`motion-nav`). Back, Esc and Backspace pop.
   Switching tabs replaces the stack with a crossfade. Pages scroll vertically; rows scroll horizontally.

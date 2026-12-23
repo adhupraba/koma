@@ -11,6 +11,8 @@ use std::cell::Cell;
 
 #[path = "tests/shell.rs"]
 mod shell;
+#[path = "tests/window.rs"]
+mod window;
 
 const BAR: Scope = Scope(1);
 const PAGE: Scope = Scope(2);
@@ -514,21 +516,6 @@ fn a_held_enter_accepts_a_field_once() {
     stage.press(SlintKey::Return);
     stage.repeat_key(SlintKey::Return);
     assert_eq!(stage.used(), ["accepted "]);
-}
-
-#[test]
-fn a_button_above_a_sheet_works_and_leaves_the_focus() {
-    let stage = Stage::new();
-    stage.window.set_button_above(true);
-    let sheet = stage.open_sheet("A sheet");
-    stage.pass(300);
-    stage.click("Fine");
-    stage.used();
-    stage.click("Above all");
-    assert_eq!(stage.used(), ["Above all"]);
-    assert_eq!(stage.focus(), (sheet.0, "Fine".to_owned()));
-    stage.press(SlintKey::Return);
-    assert_eq!(stage.used(), ["A sheet"], "it still has the keys");
 }
 
 #[test]
@@ -1872,6 +1859,7 @@ fn a_window_that_is_gone_ends_quietly() {
     let weak = window.as_weak();
     drop(window);
     assert!(weak.upgrade().is_none());
+    bridge.0.is_back();
     bridge.set_reduced_motion(true);
     bridge.update(|shell, now| shell.close_sheet(sheet, now));
     assert_eq!(bridge.0.shell.borrow().sheets()[0].phase, Phase::Leaving);

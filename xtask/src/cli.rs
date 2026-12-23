@@ -27,6 +27,8 @@ pub enum Command {
     CheckIdentity,
     /// Checks that no entry of `koma-features` was left behind by a dependency change.
     CheckFeatures,
+    /// Checks that files named after a system are compiled on that system only.
+    CheckOsFiles,
     /// Validates `docs/testing/coverage-exclusions.md`.
     CheckExclusions,
     /// Lints `.slint` files for literals that must be theme tokens.
@@ -69,6 +71,7 @@ commands:
   check-docs         check links, anchors, crate READMEs and the ADR index
   check-identity     check that the Flatpak files, authors and Windows metadata match the identity
   check-features     check that every koma-features entry is a dependency another crate has
+  check-os-files     check that linux.rs, macos.rs and windows.rs are declared for that system only
   check-exclusions   validate docs/testing/coverage-exclusions.md
   lint-tokens        reject colour, length and duration literals outside the theme
   ffmpeg build       build FFmpeg from the pinned sources into .ffmpeg/install
@@ -107,6 +110,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["check-docs"] => Ok(Command::CheckDocs),
         ["check-identity"] => Ok(Command::CheckIdentity),
         ["check-features"] => Ok(Command::CheckFeatures),
+        ["check-os-files"] => Ok(Command::CheckOsFiles),
         ["check-exclusions"] => Ok(Command::CheckExclusions),
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["ffmpeg", "build"] => Ok(Command::FfmpegBuild),
@@ -367,6 +371,11 @@ mod tests {
         assert_eq!(parse(&args(&["ffmpeg", "env"])), Ok(Command::FfmpegEnv));
         assert!(parse(&args(&["ffmpeg"])).is_err());
         assert!(parse(&args(&["ffmpeg", "build", "x"])).is_err());
+    }
+
+    #[test]
+    fn parses_check_os_files() {
+        assert_eq!(parse(&args(&["check-os-files"])), Ok(Command::CheckOsFiles));
     }
 
     #[test]

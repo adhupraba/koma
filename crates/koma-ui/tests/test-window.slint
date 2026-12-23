@@ -20,9 +20,9 @@ import { Page } from "../ui/shell/page.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
 import { Icons, Palette, Size, Space } from "../ui/theme/theme.slint";
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
-export { Motion, Palette, Space } from "../ui/theme/theme.slint";
+export { Motion, Palette, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
-export { ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName } from "../ui/shell/bridge.slint";
+export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
 
 component FocusPage inherits Rectangle {
@@ -310,8 +310,6 @@ export component AppWindow inherits ShellWindow {
     in property <bool> disabled;
     // Fills the sheets with more than the window has room for.
     in property <bool> tall;
-    // Shows a button of the bar above the sheets, as the window buttons are.
-    in property <bool> button-above;
     in property <length> moved;
     in property <length> scrolled;
     in property <image> artwork;
@@ -420,14 +418,5 @@ export component AppWindow inherits ShellWindow {
             node: "Row " + index;
             text: "Row " + index;
         }
-    }
-    if root.button-above: Button {
-        x: 20 * Space.page-inset - self.width;
-        y: 0px;
-        width: self.preferred-width;
-        scope: 1;
-        node: "Above all";
-        text: "Above all";
-        clicked => { root.used("Above all"); }
     }
 }

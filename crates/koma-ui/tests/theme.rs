@@ -634,6 +634,8 @@ fn spaces_and_radii_match_the_design() {
         ("player-inset", space.get_player_inset(), 40.0),
         ("caption-round-gap", space.get_caption_round_gap(), 10.0),
         ("caption-round-inset", space.get_caption_round_inset(), 16.0),
+        ("caption-clear-flat", space.get_caption_clear_flat(), 14.0),
+        ("caption-clear-round", space.get_caption_clear_round(), 22.0),
         ("mac-buttons-inset", space.get_mac_buttons_inset(), 100.0),
         ("bulb-gap", space.get_bulb_gap(), 5.0),
         ("bulb-gap-small", space.get_bulb_gap_small(), 4.0),
@@ -737,6 +739,7 @@ fn sizes_match_the_design() {
             68.0,
         ),
         ("caption-round", size.get_caption_round(), 24.0),
+        ("resize-border", size.get_resize_border(), 6.0),
         ("hairline", size.get_hairline(), 1.0),
         ("focus-ring-width", size.get_focus_ring_width(), 2.0),
         (
@@ -910,6 +913,8 @@ fn control_and_overlay_sizes_match_the_design() {
         ("icon-field", size.get_icon_field(), 17.0),
         ("icon-button-label", size.get_icon_button_label(), 16.0),
         ("icon-tick", size.get_icon_tick(), 15.0),
+        ("icon-caption-flat", size.get_icon_caption_flat(), 15.0),
+        ("icon-caption-round", size.get_icon_caption_round(), 12.0),
         ("icon-check", size.get_icon_check(), 14.0),
         ("icon-caret", size.get_icon_caret(), 13.0),
         ("button-inset", space.get_button_inset(), 26.0),
@@ -990,6 +995,12 @@ fn control_colours_match_the_design() {
         ("scroll-bar", palette.get_scroll_bar(), ivory, 18.0),
         ("nav-dim", palette.get_nav_dim(), 0x1A_0F14, 55.0),
         ("on-negative", palette.get_on_negative(), 0x2A_0D08, 100.0),
+        (
+            "on-negative-caption",
+            palette.get_on_negative_caption(),
+            0xFF_FFFF,
+            100.0,
+        ),
     ] {
         assert_eq!(actual, colour(rgb, percent), "{name}");
     }
