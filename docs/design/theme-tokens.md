@@ -198,6 +198,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `page-top`, `grid-top` | 104, 32 | above a page's title; between that and a grid |
 | `row-head-gap` | 16 | between a row's heading and its shelf |
 | `card-gap`, `card-line-gap` | 10, 3 | below a card's picture; between its title and subtitle |
+| `card-lift` | 3 | how far the picture of a poster card rises under the pointer |
 | `splash-gap` | 22 | between the wordmark and the bulbs of the splash |
 | `beyond` | 20000 | larger than any window: keeps Slint from scrolling a page by itself ([README](../../crates/koma-ui/README.md#slint-facts-1191-checked-2026-12-23)) |
 | `close-button` | 36 | close button of sheets and panels |
@@ -212,7 +213,8 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6 and, like every separator, a whole number of display pixels high (1 at scale 1.33), the panel 6 (`menu-inset`) |
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
-| `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
+| `scroll-bar` | 4 wide, inset 2; 8 wide under the pointer (`scroll-bar-wide`) | thin bar of a page, sheet or menu that scrolls |
+| `scroll-bar-reach`, `scroll-bar-length-min` | 14, 32 | how far from the edge the pointer gets the bar; the least length of its thumb |
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
 | `tooltip-inset` | 10 × 6 | tooltips |
@@ -251,7 +253,7 @@ off when Windows asks for reduced motion **[Call]**.
 |---|---|---|---|
 | `motion-menu` | 100 ms `ease-out` | 0 | popups fade in and drop 4 px |
 | `motion-artwork` | 100 ms `ease-out` | 0 | placeholder → artwork crossfade |
-| `motion-hover` | 150 ms `ease-out` | 0 | hover fills, play hint, tab dot |
+| `motion-hover` | 150 ms `ease-out` | 0 | hover fills, play hint, tab dot, poster lift, scroll bar width |
 | `motion-nav` | 240 ms `ease-out-quart` | 0 | push: new page slides in from the right; old page moves 12% left and dims to 45% |
 | `motion-tab` | 240 ms `ease-out-quart` | 0 | switching tabs crossfades pages |
 | `motion-sheet` | 260 ms `ease-out-quart` | 0 | sheet fades in and scales 0.92 → 1; scrim fades |

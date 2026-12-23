@@ -1,4 +1,4 @@
-import { FocusBridge } from "../focus.slint";
+import { FocusBridge, PressArea } from "../focus.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
 import { Easing, Motion, Palette, Size, Space } from "../theme/theme.slint";
 import { ListBridge, PageBridge, PagePlace, PageState } from "bridge.slint";
@@ -34,12 +34,7 @@ export component Page inherits Rectangle {
     }
 
     // Keeps the pointer from what is below the page.
-    TouchArea {
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
-                FocusBridge.pressed();
-            }
-        }
+    PressArea {
         scroll-event(event) => {
             accept
         }
@@ -63,6 +58,8 @@ export component Page inherits Rectangle {
         opacity: root.page.place == PagePlace.behind ? 1 : 0;
         animate opacity { duration: Motion.nav; easing: Easing.page; }
         // A page on its way out takes no clicks.
-        if root.page.place != PagePlace.here: TouchArea { }
+        if root.page.place != PagePlace.here: PressArea {
+            inert: true;
+        }
     }
 }

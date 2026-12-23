@@ -24,6 +24,8 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
   menu does not open with its focus there.
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat; `Press` tells a double click.
+- `scroll` — `Bar`: where the thumb of a scroll bar lies and which offset a press or drag leads to; `grip` says where a press
+  holds the thumb.
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
   desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
   `bind::show_window_buttons` shows them.
@@ -41,11 +43,13 @@ With Slint types:
 Slint:
 - `ui/app.slint` — `ShellWindow`, a window without a frame (except on macOS) that routes keys and draws the window buttons
   and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set.
-- `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `KeyRoot` for a window.
+- `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `PressArea` for
+  what only keeps presses from what is below it, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
-  `CheckBox`, `Slider`, `Field`, `Select`, `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
+  `CheckBox`, `Slider`, `Field`, `Select`, `Card` (a picture with two lines, all of it one
+  button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
   `TooltipArea` (gives a control a tooltip),
-  `ScrollArea` (clips and scrolls, for pages, sheets and menus).
+  `ScrollArea` (clips and scrolls, for pages, sheets and menus, with a bar that can be dragged).
 - `ui/overlays/` — `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
@@ -136,6 +140,12 @@ Where the catalogue gives a range, there is one token per element with the mock-
   click after that time still chooses; and quick clicks that go on at the same place stay ignored until a pause of 500 ms.
 - Rows of a menu are matched by their id and changed in place while `Menu::turns` stays the same; a new level gets new
   elements, which slide in.
+- Every `TouchArea` that takes presses asks `FocusBridge.pressed`, or is a `PressArea`: a `TouchArea` takes every button, so a
+  bare one would swallow the mouse's back button. `bind` turns that button into `Command::Back` one turn later. At once, it
+  could disable the pressed element, which would then pass the press on to the one below, and Koma would go back twice.
+  The splash is the exception: it keeps the button to itself, as it does the keys.
+- A press on the track of a scroll bar brings the thumb there and does not go page by page: a grid of 10,000 films has
+  hundreds of pages. In a menu that scrolls, the bar covers the last 14 px of the lines.
 - A held Enter acts once: repeated presses are ignored.
 - Sheets and menus accept the wheel, so that the page below does not scroll.
 - A turn of the wheel over a shelf that goes both ways belongs to the shelf when more of it goes sideways, else to the page
@@ -199,6 +209,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
   Slint tells only the element with the focus, or when the pointer is pressed (headless tests; V-24 is the check on a real
   desktop). A mere move of the pointer does not count: on X11 it may come before the window goes and would bring it back.
 - `close()` of a window asks `on_close_requested` first, like the desktop's own close button.
+- The outer 6 px of a frameless window belong to resizing (`Size.resize-border`), and the scroll bar of a page lies there at
+  rest. It therefore grows to 8 px under the pointer and can be held up to 14 px from the edge; a press on the outermost
+  6 px still resizes the window. While the window is maximised there is no such border.
 - `resize-border-width` works only while the window has no frame, and takes the press before any element
   (`i-slint-backend-winit-1.19.1/drag_resize_window.rs`). It is 0 while the window is maximised or in full screen.
 - Physical lengths (`phx`) are not allowed in a global, which does not know the scale; hence the components `Sharp` (icons) and `Hairline`

@@ -16,7 +16,7 @@ mod bind;
 mod measure;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
-use koma_ui::{chrome, focus, input, nav, overlay, pages, shell, strings};
+use koma_ui::{chrome, focus, input, nav, overlay, pages, scroll, shell, strings};
 
 use bind::{Bridge, show_strings, show_window_buttons};
 use focus::Rect;

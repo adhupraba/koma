@@ -35,6 +35,10 @@
 - **Pages:** each tab has a navigation stack. Opening a title, folder, Library, Search or Settings **pushes** a page:
   it slides in from the right while the old page moves left and dims (`motion-nav`). Back, Esc and Backspace pop.
   Switching tabs replaces the stack with a crossfade. Pages scroll vertically; rows scroll horizontally.
+- **Scroll bar** of a page, sheet or menu that scrolls: a thin bar at the right (4 px). Under the pointer it grows inwards
+  to 8 px. Its thumb can be dragged; a press beside the thumb brings the thumb's middle there, and dragging goes on from
+  that place. The pointer gets it from 14 px off the edge, and a press on it never reaches what is below. It takes no
+  keyboard focus. The mock-up shows the browser's own bar instead, which looks the same at rest.
 - **Layers above pages:** player, sheets (scrim + panel), menus and tooltips, toasts. Koma draws all of them inside
   the window (no OS popups), so each animates in and out as specified.
 - **Launch:** the KOMA mark on `house`, a row of ten bulbs lights left to right (70 ms apart), then the splash
@@ -240,15 +244,18 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 - **Switch:** 44 × 26, brass when on; **check box:** 22 px rounded square, brass when checked.
 - **Slider:** 3 px rail, brass fill, 16 px ivory knob. **Field:** 44 px, radius 10, brass inner border when focused.
 - **Select:** pill with value and caret; opens a menu of options.
-- **Focus ring:** 2 px brass, 3 px outside every focusable element, round only where the element is. Cards ring their artwork only; text fields
+- **Focus ring:** 2 px brass, 3 px outside every focusable element, round only where the element is. Cards ring their artwork only, although all of a card can be clicked; text fields
   show focus on their container (the field's brass border, the search underline), never as a box around the text.
+- **Card:** the picture and the lines below it are one button: a click anywhere on it opens the title. While the pointer is
+  on a poster card, also on its lines, the picture rises by 3 px (`motion-hover`).
 - **Artwork:** placeholder in the title's dark colour, then the image fades in (`motion-artwork`).
 
 ## 6. Input
 One focus engine for keyboard, gamepad and remotes ([ADR-0013](../adr/0013-input-model-and-focus.md)): arrow keys
 move focus to the nearest control in that direction and scroll it into view; Enter activates; Esc or Backspace
 goes back or closes the top layer; `/` opens Search; Ctrl+, (⌘, on macOS) opens Settings; Shift+F10 or the Menu key
-opens the focused card's menu. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
+opens the focused card's menu. The mouse's back button does what Esc does, wherever the pointer is: it goes back one page or
+one level of a menu, or closes the top layer. Its forward button does nothing. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
 I playback stats. Gamepad: stick or D-pad moves focus, A selects, B goes back.
 
 ## 7. Responsive behaviour

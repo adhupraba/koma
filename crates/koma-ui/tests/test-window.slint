@@ -3,6 +3,7 @@ import { ShellWindow } from "../ui/app.slint";
 import { FocusBridge } from "../ui/focus.slint";
 import { Button, ButtonKind, RoundButton, RoundKind } from "../ui/components/button.slint";
 import { Switch } from "../ui/components/switch.slint";
+import { Card } from "../ui/components/card.slint";
 import { CheckBox } from "../ui/components/check-box.slint";
 import { Segmented } from "../ui/components/segmented.slint";
 import { Slider } from "../ui/components/slider.slint";
@@ -24,7 +25,7 @@ import { Icons, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.sli
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
 export { Motion, Palette, Radius, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
-export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
+export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
 
 component FocusPage inherits Rectangle {
@@ -309,6 +310,8 @@ export component AppWindow inherits ShellWindow {
     // The number of items in the first shelf of Home and in the grids.
     in property <int> count: 10000;
     in property <bool> controls;
+    // Shows a poster card and one that does not rise, over the page with scope 2.
+    in property <bool> cards;
     // Disables the slider.
     in property <bool> disabled;
     // Fills the sheets with more than the window has room for.
@@ -404,6 +407,20 @@ export component AppWindow inherits ShellWindow {
         moved: root.moved;
         scrolled: root.scrolled;
         used(name) => { root.used(name); }
+    }
+    for name[index] in root.cards ? ["Poster", "Still"] : []: Card {
+        x: (6 + 9 * index) * Space.page-inset;
+        y: 6 * Size.button-height;
+        width: Size.poster-shelf-width;
+        height: Size.poster-shelf-height + Size.button-height;
+        art-height: Size.poster-shelf-height;
+        scope: 2;
+        node: name;
+        title: name;
+        line: name + " line";
+        lifts: index == 0;
+        source: root.artwork;
+        clicked => { root.used(name); }
     }
     if root.controls: ControlPage {
         artwork: root.artwork;

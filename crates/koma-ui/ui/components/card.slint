@@ -1,0 +1,57 @@
+import { Easing, Motion, Palette, Radius, Space, Type } from "../theme/theme.slint";
+import { Artwork } from "artwork.slint";
+import { Control } from "control.slint";
+import { Label } from "label.slint";
+
+// A picture with a title and a line below it. All of it is one button; the focus ring goes around the picture only. What
+// lies on the picture, such as a badge, goes in as children.
+export component Card inherits Control {
+    in property <length> art-height;
+    in property <image> source;
+    in property <string> title;
+    in property <string> line;
+    // Whether the picture rises while the pointer is on the card, as that of a poster does.
+    in property <bool> lifts;
+    property <length> lift: root.lifts && root.hovered ? Space.card-lift : 0px;
+
+    animate lift { duration: Motion.hover; easing: Easing.standard; }
+
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.line;
+    ring-radius: Radius.print;
+    ring-y: -root.lift;
+    ring-height: root.art-height;
+
+    art := Rectangle {
+        y: -root.lift;
+        height: root.art-height;
+        Artwork {
+            width: 100%;
+            height: 100%;
+            source: root.source;
+        }
+        @children
+    }
+    VerticalLayout {
+        y: root.art-height;
+        height: root.height - root.art-height;
+        padding-top: Space.card-gap;
+        alignment: start;
+        spacing: Space.card-line-gap;
+        title-text := Label {
+            style: Type.card-title;
+            text: root.title;
+            color: Palette.text-primary;
+            overflow: elide;
+            accessible-role: none;
+        }
+        line-text := Label {
+            style: Type.card-subtitle;
+            text: root.line;
+            color: Palette.text-secondary;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
