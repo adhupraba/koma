@@ -25,6 +25,7 @@ unit coverage from the first commit; exclusions only for genuinely untestable co
 | Exclusions | `cargo xtask check-exclusions` | every row of [coverage-exclusions.md](coverage-exclusions.md) has a path, a reason and a date and matches a file; the coverage regex and the mutation excludes are generated from it |
 | Tokens | `cargo xtask lint-tokens` | no colour/length/duration literals outside `ui/theme/` |
 | Shared features | `cargo xtask check-features` | every entry of [`koma-features`](../../crates/koma-features/README.md) is a version that another package depends on ([ADR-0055](../adr/0055-shared-test-build.md)) |
+| Files of one system | `cargo xtask check-os-files` | every `linux.rs`, `macos.rs` and `windows.rs` is declared below the matching `#[cfg(target_os = "…")]` ([ADR-0061](../adr/0061-mutants-of-other-systems-left-out.md)) |
 | Licenses/advisories | `cargo deny check` | pass ([ADR-0010](../adr/0010-licensing-policy.md)) |
 | Docs | `cargo xtask check-docs` | every crate has README; ADR index up to date; links resolve |
 
@@ -32,7 +33,7 @@ Branch coverage in `cargo llvm-cov` requires nightly; the CI may add a nightly b
 but the blocking gates run on the pinned stable toolchain.
 
 `cargo xtask ci` runs the gates in this order and stops at the first failure: fmt, clippy, check-exclusions,
-lint-tokens, check-docs, check-identity, check-features, deny, coverage, doc tests, mutants. Doc tests run on their own because `cargo llvm-cov`
+lint-tokens, check-docs, check-identity, check-features, check-os-files, deny, coverage, doc tests, mutants. Doc tests run on their own because `cargo llvm-cov`
 measures them only on nightly. In its default copy mode (local runs), cargo-mutants copies only files git does not
 ignore (`.cargo/mutants.toml`), so `spikes/` and its build output stay out of its scratch tree; CI runs in place in a
 checkout that contains only tracked files. The mutation gate tests the diff from the merge base of `--base` (default `HEAD`;
@@ -66,7 +67,7 @@ cargo-mutants settings, which would otherwise pass without testing anything.
 Files that only one system compiles are named `linux.rs`, `macos.rs` or `windows.rs`; `xtask` leaves out those of the
 other systems, because cargo-mutants does not read `cfg` and would report their mutants as missed
 ([ADR-0061](../adr/0061-mutants-of-other-systems-left-out.md)).
-`cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
+`cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule, on Ubuntu only: `windows.rs` and `macos.rs` get no full run. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 
 Settings that keep the mutation gate inside its budget on the slower runners:

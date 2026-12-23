@@ -9,6 +9,7 @@ pub mod features;
 pub mod ffmpeg;
 pub mod gates;
 pub mod identity;
+pub mod os_files;
 pub mod package;
 pub mod real_system;
 pub mod release;
@@ -57,6 +58,7 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::CheckDocs => docs::check(sys, out),
         cli::Command::CheckIdentity => identity::check(sys, out),
         cli::Command::CheckFeatures => features::check(sys, out),
+        cli::Command::CheckOsFiles => os_files::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
         cli::Command::MutantsFull => {
             tools::HostOs::current().and_then(|os| gates::mutants_full(os, sys, out))
@@ -257,6 +259,15 @@ mod tests {
             run(&args(&["lint-tokens"]), &mut sys, &mut Vec::new()),
             ExitCode::SUCCESS
         );
+    }
+
+    #[test]
+    fn run_dispatches_check_os_files() {
+        let mut sys = FakeSystem::default().with_capture(LS_FILES, "x/linux.rs\n");
+        let mut out = Vec::new();
+        let code = run(&args(&["check-os-files"]), &mut sys, &mut out);
+        assert_eq!(code, ExitCode::FAILURE);
+        assert!(String::from_utf8(out).unwrap().starts_with("x/linux.rs: "));
     }
 
     #[test]

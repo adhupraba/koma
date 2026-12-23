@@ -5,7 +5,7 @@ use crate::exclusions::{self, Exclusion, coverage_regex};
 use crate::ffmpeg::env;
 use crate::system::{System, remove_dir_if_present, stdout_of};
 use crate::tools::HostOs;
-use crate::{docs, features, identity, runner, tokens};
+use crate::{docs, features, identity, os_files, runner, tokens};
 use anyhow::Context;
 use regex::Regex;
 use runner::TEST_ARGS;
@@ -18,14 +18,6 @@ pub const MUTATION_BUDGET: Duration = Duration::from_mins(15);
 
 /// Where cargo-mutants writes its lists of mutants, one per line, by outcome.
 const MUTANTS_OUT: &str = "mutants.out";
-
-/// The names of source files that only one system compiles. cargo-mutants does not read `cfg`, so on the other systems
-/// it would count every mutant in them as missed; each is tested on its own system (ADR-0061).
-const OS_FILES: [(HostOs, &str); 3] = [
-    (HostOs::Linux, "linux.rs"),
-    (HostOs::MacOs, "macos.rs"),
-    (HostOs::Windows, "windows.rs"),
-];
 
 /// How cargo's line starts when rustc rejects a crate. A mutant that did not build without it was never compiled.
 /// The log also holds the mutation's diff, whose lines start with a space, `+` or `-`, so they never match.
@@ -108,6 +100,7 @@ pub fn ci(
         ("check-docs", Gate::Check(docs::check)),
         ("check-identity", Gate::Check(identity::check)),
         ("check-features", Gate::Check(features::check)),
+        ("check-os-files", Gate::Check(os_files::check)),
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
         (
@@ -230,11 +223,8 @@ pub fn mutants_args(
     for exclusion in exclusions {
         args.extend(["--exclude".to_owned(), exclusion.glob.clone()]);
     }
-    for (_, file) in OS_FILES
-        .iter()
-        .filter(|(compiled_on, _)| *compiled_on != os)
-    {
-        args.extend(["--exclude".to_owned(), (*file).to_owned()]);
+    for file in os_files::of_other_systems(os) {
+        args.extend(["--exclude".to_owned(), file]);
     }
     // The first "--" ends cargo-mutants' options, the second ends cargo test's.
     args.extend(strings(&["--", "--"]));
@@ -553,6 +543,7 @@ pub(crate) mod tests {
                 LS_FILES,
                 LS_FILES,
                 LS_FILES,
+                LS_FILES,
                 "cargo deny check",
                 r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$",
                 "cargo test --workspace --doc --locked",
@@ -570,7 +561,7 @@ pub(crate) mod tests {
         assert_eq!(
             output(out),
             "[ok] fmt (0.0 s)\n[ok] clippy (0.0 s)\n[ok] check-exclusions\n[ok] lint-tokens\n[ok] check-docs\n[ok] check-identity\n\
-             [ok] check-features\n[ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
+             [ok] check-features\n[ok] check-os-files\n[ok] deny (0.0 s)\n[ok] coverage (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
         );
     }
 
@@ -642,6 +633,15 @@ pub(crate) mod tests {
         let mut out = Vec::new();
         assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
         assert!(output(out).ends_with("[FAILED] check-features\n"));
+        assert!(!sys.commands.contains(&"cargo deny check".to_owned()));
+    }
+
+    #[test]
+    fn failing_check_os_files_stops_the_gate() {
+        let mut sys = passing_system(RUST_DIFF).with_capture(LS_FILES, "a.rs\nx/linux.rs\n");
+        let mut out = Vec::new();
+        assert!(!ci(HostOs::Linux, &mut sys, &mut out, "HEAD", None).unwrap());
+        assert!(output(out).ends_with("[FAILED] check-os-files\n"));
         assert!(!sys.commands.contains(&"cargo deny check".to_owned()));
     }
 

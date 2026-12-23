@@ -17,13 +17,19 @@ dependencies exist on one system only.
 - A source file that only one system compiles is named `linux.rs`, `macos.rs` or `windows.rs`.
 - The mutation gate and the weekly full run leave out the files with the names of the other two systems. On its own
   system each file is mutated as before.
+- `cargo xtask check-os-files`, part of `cargo xtask ci`, fails when a file with one of these names is not declared as
+  a module directly below the matching `#[cfg(target_os = "…")]`.
 - Coverage needs no rule: it measures only what is compiled (ADR-0008).
 
 ## Consequences
-- Each file must be tested on its own system in CI. While macOS is off in CI, a change to a `macos.rs` is not mutated
-  anywhere.
+- Each file must be tested on its own system in CI. The gate on pull requests does that for `linux.rs` and
+  `windows.rs`, but only for what a change touches.
+- The weekly full run (`cargo xtask mutants-full` in `scheduled.yml`) runs on Ubuntu only, so `windows.rs` and
+  `macos.rs` get no full run: a mutant that a later change to other code or tests lets through is not found there.
+- While macOS is off in CI, a `macos.rs` is mutated nowhere. The catch-up run that turning macOS on again needs
+  ([progress](../progress.md#in-flight)) must include every `macos.rs`.
 - A file with one of these names must not hold code that other systems compile too: its mutants would be tested on one
-  system only.
+  system only. `check-os-files` finds a declaration without the `cfg`; it does not follow `#[path]`.
 
 ## Alternatives considered
 - **Compile the module for tests on every system:** the Windows build would need a D-Bus library for tests of code that

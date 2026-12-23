@@ -192,7 +192,7 @@ Names may change while building; a change is made here first, because other lane
 | 7-4b `feat/ui-components` | 12, 13, 14 | bridge, components, overlays in Slint | 32 |
 | 7-5a `feat/ui-shell-a` | `focus.rs`, `focus/list.rs` and `pages.rs` of 15 | lists in the focus engine, pages over time | 141 |
 | 7-5b `feat/ui-shell` | rest of 15 | shell, gallery | 100 after its review; over the 85, see above |
-| 7-6a `feat/platform-linux` | 16 | `koma-platform` on Linux, mutation gate per system | 26 |
+| 7-6a `feat/platform-linux` | 16 | `koma-platform` on Linux, mutation gate per system | 45 after its review |
 | 7-6b `feat/ui-chrome` | 17 | window buttons | about 15 |
 | 7-7 to 7-9 | 18, 19, 20 | Windows, macOS, gamepad | set when unblocked |
 
