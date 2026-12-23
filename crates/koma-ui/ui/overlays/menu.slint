@@ -6,16 +6,15 @@ import { Icon } from "../components/icon.slint";
 import { Label } from "../components/label.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
 import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Hairline } from "../theme/hairline.slint";
 import { Strings } from "../strings.slint";
 import { Corner, LayerPhase, MenuRow, MenuRowKind, MenuState, OverlayBridge } from "bridge.slint";
 
 component Line inherits Rectangle {
     height: Size.hairline + 2 * Space.menu-line-inset-y;
-    Rectangle {
+    Hairline {
         x: Space.menu-line-inset-x;
         width: parent.width - 2 * Space.menu-line-inset-x;
-        height: Size.hairline;
-        background: Palette.line;
     }
 }
 

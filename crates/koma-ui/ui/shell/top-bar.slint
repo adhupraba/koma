@@ -3,6 +3,7 @@ import { RoundButton, RoundKind } from "../components/button.slint";
 import { Control } from "../components/control.slint";
 import { Glass } from "../components/glass.slint";
 import { Label } from "../components/label.slint";
+import { Hairline } from "../theme/hairline.slint";
 import { Strings } from "../strings.slint";
 import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
 import { PageBridge, TabName, WindowBridge } from "bridge.slint";
@@ -67,10 +68,8 @@ export component TopBar inherits Rectangle {
             opacity: PageBridge.glass ? 1 : 0;
             visible: self.opacity > 0;
             animate opacity { duration: Motion.hover; easing: Easing.standard; }
-            Rectangle {
+            Hairline {
                 y: parent.height;
-                height: Size.hairline;
-                background: Palette.line;
             }
         }
         // A press on the bar is not one on the page; the wheel still scrolls the page.

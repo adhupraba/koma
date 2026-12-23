@@ -185,7 +185,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - `close()` of a window asks `on_close_requested` first, like the desktop's own close button.
 - `resize-border-width` works only while the window has no frame, and takes the press before any element
   (`i-slint-backend-winit-1.19.1/drag_resize_window.rs`). It is 0 while the window is maximised or in full screen.
-- Physical lengths (`phx`) are not allowed in a global, which does not know the scale; hence the component `Sharp` in `ui/theme/`.
+- Physical lengths (`phx`) are not allowed in a global, which does not know the scale; hence the components `Sharp` (icons) and `Hairline`
+  (separators) in `ui/theme/`.
 - A `Path` with a viewbox is fitted into its element less the stroke width (`i-slint-core-1.19.1/items/path.rs:165-197`), so
   two strokes of different width over the same path need elements of different size.
 

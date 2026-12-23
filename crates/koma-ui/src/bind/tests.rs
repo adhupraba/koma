@@ -1428,6 +1428,25 @@ fn the_labels_of_a_menu_start_behind_a_column_of_icons() {
 }
 
 #[test]
+fn a_separator_is_a_whole_number_of_display_pixels_high() {
+    let stage = Stage::new();
+    stage.open_menu(items());
+    stage.open_sheet("Sheet with actions");
+    for (scale_factor, pixels) in [(1.0, 1.0), (1.33, 1.0), (1.5, 1.0), (2.0, 2.0), (0.75, 1.0)] {
+        let scale = WindowEvent::ScaleFactorChanged { scale_factor };
+        stage.window.window().dispatch_event(scale);
+        let lines = ElementHandle::find_by_element_type_name(&stage.window, "Hairline");
+        let heights: Vec<f32> = lines
+            .map(|line| line.size().height * scale_factor)
+            .collect();
+        assert!(!heights.is_empty());
+        for height in heights {
+            assert!((height - pixels).abs() < 0.01, "{height} at {scale_factor}");
+        }
+    }
+}
+
+#[test]
 fn a_tick_is_at_the_left_of_its_column() {
     let stage = Stage::new();
     let ticked = |on| Item {

@@ -4,6 +4,7 @@ import { Glass } from "../components/glass.slint";
 import { Label } from "../components/label.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
 import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Hairline } from "../theme/hairline.slint";
 import { Strings } from "../strings.slint";
 import { LayerPhase, OverlayBridge, SheetState } from "bridge.slint";
 
@@ -114,10 +115,7 @@ export component Sheet inherits Rectangle {
                 }
             }
             if root.actions.length > 0: foot := VerticalLayout {
-                Rectangle {
-                    height: Size.hairline;
-                    background: Palette.line;
-                }
+                Hairline { }
                 HorizontalLayout {
                     padding-left: Space.sheet-inset;
                     padding-right: Space.sheet-inset;

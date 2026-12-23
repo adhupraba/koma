@@ -209,7 +209,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `select-inset` | 16 start, 14 end | select buttons |
 | `button-inset`, `button-gap` | 26 (18 small), 10 (8 small) | inside pill buttons |
 | `overlay-gap` | 8 | from a menu or tooltip to its button and to the window's edges |
-| `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6, the panel 6 (`menu-inset`) |
+| `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6 and, like every separator, a whole number of display pixels high (1 at scale 1.33), the panel 6 (`menu-inset`) |
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
 | `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
