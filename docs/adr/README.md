@@ -18,7 +18,7 @@ Claude with the owner's delegation.
 | [0005](0005-zero-copy-hw-decode-into-wgpu.md) | Zero-copy hardware decode into wgpu (with the frame hand-off contract) | Proposed — accepted only if spike S1 passes (Linux part met 2026-12-06) |
 | [0006](0006-sqlite-library-database.md) | SQLite for the library database | Accepted |
 | [0007](0007-centralised-theme-tokens.md) | Centralised theme tokens as Slint globals | Accepted |
-| [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted (refined by 0045) |
+| [0008](0008-testing-and-coverage.md) | Testing: 100% functional coverage via coverage + mutation gates | Accepted (refined by 0045; 0061 proposes a refinement) |
 | [0009](0009-api-keys.md) | Third-party API keys in an open-source app | Accepted |
 | [0010](0010-licensing-policy.md) | Licensing and dependency policy | Accepted — binaries keep Slint's Royalty-free terms (owner, 2026-12-03); superseded in part by 0033 |
 | [0011](0011-trunk-based-development.md) | Trunk-based development on main | Superseded by 0047 (2026-12-14); previously superseded in part by 0036 |
@@ -71,3 +71,4 @@ Claude with the owner's delegation.
 | [0058](0058-duplicate-versions-listed-on-demand.md) | Duplicate crate versions are listed on demand; supersedes 0030 in part | Accepted (2026-12-23, owner request to remove the warnings) |
 | [0059](0059-unsafe-in-generated-slint-code.md) | Unsafe code in generated Slint modules; refines 0019, 0046 and 0049 | Accepted (2026-12-23, owner approval) |
 | [0060](0060-grids-create-their-own-cells.md) | Grids create their own cells instead of a `ListView` of rows | Accepted (2026-12-23) |
+| [0061](0061-mutants-of-other-systems-left-out.md) | Mutants of code for other systems are left out; refines 0008 | Proposed (2026-12-23) |

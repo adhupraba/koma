@@ -1,0 +1,29 @@
+[package]
+name = "koma-platform"
+description = "Koma's operating system integration that neither Slint nor winit provides"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The timer of the runtime that `zbus` uses here.
+async-io = "2.6.0"
+futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
+tracing = "0.1.44"
+# The version and the runtime that Slint's winit backend uses, so that there is one copy.
+zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"
+# `bus-impl` lets the tests be the message bus.
+zbus = { version = "5.19.0", default-features = false, features = ["bus-impl"] }

@@ -64,7 +64,7 @@ Spec [§2](../specs/2026-12-23-koma-ui-step7-design.md#2-verified-facts), checke
 | H | 13 other components | `ui/components/*` | 12 | — |
 | I | 14 overlays, select | `ui/overlays/*`, `ui/components/select.slint`, `src/bind.rs` (changed) | 12 | — |
 | I | 15 shell and gallery | `ui/shell/*`, `examples/gallery.rs`, `src/{shell,bind}.rs` (changed) | 13, 14 | — |
-| J | 16 desktop settings on Linux | `crates/koma-platform/*`; root `Cargo.toml`, `Cargo.lock` (changed) | — | 1 |
+| J | 16 desktop settings on Linux | `crates/koma-platform/*`; root `Cargo.toml`, `Cargo.lock`, `xtask/src/gates.rs` (changed), ADR | — | 1 |
 | J | 17 window buttons | `ui/shell/window-buttons.slint`, `examples/gallery.rs` (changed) | 15, 16 | 1 |
 | K | 18 Windows hit test | `koma-platform/src/windows.rs` | 17 | 2 |
 | K | 19 macOS buttons | `koma-platform/src/macos.rs` | 17 | 2 |
@@ -75,7 +75,7 @@ Spec [§2](../specs/2026-12-23-koma-ui-step7-design.md#2-verified-facts), checke
 - Now, next to task 1: task 3.
 - Then the skeleton, one short step by the developer of task 1: every `pub mod` line in `src/lib.rs`, the empty module files, and the plain types `Direction`, `Rect`, `Size`, `Point` and `Scope` in `src/focus.rs`. After it nobody but task 12 edits `src/lib.rs`, and only lane C edits `src/focus.rs`.
 - After the skeleton: lanes A (task 2), C, D, E, F and G at the same time. They share no source file, but C to G share one crate: code that does not compile in one lane stops the tests of the others. Each lane therefore works in a worktree of its own and brings its finished files back, or the lanes run one after the other.
-- After task 12: tasks 13 and 14. Both add export lines to `ui/app.slint`: task 12 marks a place for each. After answer 1: task 16, next to any lane but G, which also changes `Cargo.lock`.
+- After task 12: tasks 13 and 14. Both add export lines to `ui/app.slint`: task 12 marks a place for each. Task 16: next to any lane but G, which also changes `Cargo.lock`.
 - Shared documents (`docs/i18n.md`, `docs/verify-register.md`, `docs/progress.md`, `docs/design/theme-tokens.md`, the `koma-ui` README, `THIRD_PARTY_NOTICES.md`) are edited by the coordinator only; a lane reports the text it needs there.
 - Tasks 12, 15 and 17 join lanes and are done by one developer each.
 
@@ -192,7 +192,8 @@ Names may change while building; a change is made here first, because other lane
 | 7-4b `feat/ui-components` | 12, 13, 14 | bridge, components, overlays in Slint | 32 |
 | 7-5a `feat/ui-shell-a` | `focus.rs`, `focus/list.rs` and `pages.rs` of 15 | lists in the focus engine, pages over time | 141 |
 | 7-5b `feat/ui-shell` | rest of 15 | shell, gallery | 100 after its review; over the 85, see above |
-| 7-6 `feat/ui-chrome` | 16, 17 | `koma-platform` on Linux, window buttons | about 35 |
+| 7-6a `feat/platform-linux` | 16 | `koma-platform` on Linux, mutation gate per system | 45 after its review |
+| 7-6b `feat/ui-chrome` | 17 | window buttons | about 15 |
 | 7-7 to 7-9 | 18, 19, 20 | Windows, macOS, gamepad | set when unblocked |
 
 7-2b, 7-3a and 7-3b need the shared types of 7-2a; 7-4a needs all of them.
@@ -311,32 +312,37 @@ Names may change while building; a change is made here first, because other lane
 - [x] Compare the gallery with the mock-up in a normal window on Linux: V-16, V-18, V-19, V-20 (Linux) and V-73 (wheel events only; a real trackpad is open). Record the results in the register. (Pictures were taken in a private X server with a software GPU, the frame times in a normal window on the AMD GPU.)
 - [x] Commit: `feat(ui): add the shell and a gallery`
 
-## PR 7-6 (after answer 1)
+## PR 7-6
+
+The owner agreed on 2026-12-23 to create `koma-platform` now, with only the window chrome and reduced motion (spec §13, question 1).
 
 ### Task 16: Desktop settings on Linux
 
-- [ ] Create `crates/koma-platform` with README and `koma-features` dev-dependency; no unsafe code yet. Update the roadmap (steps 7 and 10) and the architecture overview.
-- [ ] Write failing tests against a private fake portal service: both settings read; a missing portal, a wrong type, an error and a timeout give "unknown"; a change signal is passed on.
-- [ ] Implement with `zbus`, off the UI thread. Try it inside the Flatpak build and close V-23 and the rest of V-25, or record what is missing.
-- [ ] Commit: `feat(platform): read linux desktop settings`
+- [x] Create `crates/koma-platform` with README and `koma-features` dev-dependency; no unsafe code yet. Update the roadmap (steps 7 and 10) and the architecture overview.
+- [x] Write failing tests against a private fake portal service: both settings read; a missing portal, a wrong type, an error and a timeout give "unknown"; a change signal is passed on.
+- [x] Implement with `zbus`, off the UI thread: `koma_platform::linux::watch`.
+- [x] Leave files for other systems out of the mutation gate ([ADR-0061](../../adr/0061-mutants-of-other-systems-left-out.md)), else it fails on Windows.
+- [ ] Try it inside the Flatpak build and close V-23 and the rest of V-25. Missing: `flatpak` is not installed on the development laptop, and nothing in the Flatpak calls `koma-platform` before step 11.
+- [x] Commit: `feat(platform): read linux desktop settings`
 
 ### Task 17: Window buttons
 
 - [ ] Write failing tests: order from `button_order`; round and flat form; roles and labels; the maximise button's label changes when maximised; hidden in full screen; above an open sheet and usable there with the pointer; arrow keys do not reach them, and Tab does unless a menu or sheet is open.
+- [ ] Call `koma_platform::linux::watch` once in the gallery (Linux only) and hand each report to the UI thread: `button_layout` goes to `chrome::button_order`, `reduced_motion == Some(true)` is the system's side of `shell::reduced`. Until the first report, use the defaults of both.
 - [ ] Implement, with `no-frame`, resize borders, `WindowMoveArea` and double click to maximise in the gallery.
 - [ ] Check on GNOME Wayland by hand: moving, resizing, shadow and corners (V-24). Commit: `feat(ui): draw the window buttons`
 
 ## Blocked tasks
 
-### Task 18: Windows hit test (after answer 2, on the Windows PC)
+### Task 18: Windows hit test (waits for the Windows PC)
 
 - [ ] Answer `WM_NCHITTEST` with `HTMAXBUTTON` over the maximise button and pass hover, press and click on to the component; the rectangle test is plain Rust with unit tests. Read the Windows animation setting for Koma's timers (spec §9). Close V-22.
 
-### Task 19: macOS window buttons (after answer 2, on the MacBook)
+### Task 19: macOS window buttons (waits for the MacBook)
 
 - [ ] Transparent title bar through the winit hook; centre the system buttons after resize, full screen and display changes; read the reduced-motion preference. The position arithmetic has unit tests. Close V-21.
 
-### Task 20: Gamepad device (after answer 4)
+### Task 20: Gamepad device (moved to step 11, owner 2026-12-23)
 
 - [ ] Read `gilrs` events on their own thread and pass them to `input.rs`; close V-110.
 - [ ] A gamepad's commands go to `Shell::command`, which skips two things that `Shell::key` does: they do not call `key_pressed()`, so the focus ring shows only after a move outside a menu, and Left and Right leave a slider (`KeyUse::Sideways`) instead of changing it. Write failing tests for both, then fix them.
