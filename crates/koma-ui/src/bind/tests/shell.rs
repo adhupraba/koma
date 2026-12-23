@@ -199,6 +199,33 @@ fn a_tab_fades_in_over_the_old_page() {
     assert_eq!(stage.focus(), (NEXT, "Sort".to_owned()));
 }
 
+/// Slint then keeps the page as one picture and draws it anew only when something in it changes.
+#[test]
+fn a_page_is_kept_as_a_picture_only_while_a_sheet_or_menu_is_there() {
+    let stage = Stage::tab(Tab::Home);
+    let kept = || ui::PageBridge::get(&stage.window).get_covered();
+    let leaves = |time| {
+        assert!(kept(), "open");
+        stage.press(SlintKey::Escape);
+        assert!(kept(), "on its way out");
+        stage.pass(time);
+        stage.settle();
+        assert!(!kept(), "gone");
+    };
+    assert!(!kept());
+    stage.open_sheet("A sheet");
+    leaves(260);
+    let open = |shell: &mut Shell, now| shell.open_menu(items(), anchor(600.0, 200.0), now);
+    stage.bridge.update(open);
+    stage.settle();
+    leaves(100);
+    stage
+        .bridge
+        .update(|shell, now| shell.show_toast("A toast", None, now));
+    stage.settle();
+    assert!(!kept(), "a toast leaves the page in use");
+}
+
 #[test]
 fn a_page_on_its_way_out_takes_no_clicks() {
     let stage = Stage::tab(Tab::Home);

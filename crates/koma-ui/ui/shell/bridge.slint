@@ -51,6 +51,8 @@ export global PageBridge {
     in property <bool> at-first: true;
     // Whether the current page lies under the top bar.
     in property <bool> glass;
+    // Whether a sheet or menu lies over the pages, also while it comes or goes.
+    in property <bool> covered;
     // Shows the splash, which sets it back when it ends. Set it before the window shows.
     in-out property <bool> splash;
 

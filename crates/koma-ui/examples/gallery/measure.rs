@@ -27,7 +27,7 @@ struct Frame {
     drawing: Duration,
     busy: Duration,
     moving: bool,
-    /// Whether it is the first after an action, which creates what then moves.
+    /// Whether it is the first after an action that creates something, which then moves.
     first: bool,
 }
 
@@ -37,10 +37,11 @@ struct Part {
     name: &'static str,
     tab: Tab,
     every: Duration,
-    /// Something moves all the time, also where Slint reports no animation, as while a page scrolls.
-    steady: bool,
-    /// The display's refresh paces the frames, so that a longer interval is a missed one. The wheel turns more slowly.
-    paced: bool,
+    /// The wheel turns all the time. The page then moves without an animation, and at the wheel's pace: a longer interval
+    /// is not a missed refresh of the display.
+    wheel: bool,
+    /// Each action creates a page, sheet or menu.
+    creates: bool,
     act: Box<dyn Fn(u32)>,
 }
 
@@ -50,8 +51,8 @@ struct Record {
     begun: Cell<Option<Instant>>,
     /// The processor time of the thread when the part began.
     before: Cell<Duration>,
-    /// Something was done since the last frame.
-    acted: Cell<bool>,
+    /// Something was created since the last frame.
+    created: Cell<bool>,
 }
 
 /// Starts the measurement; the window closes at its end.
@@ -68,7 +69,7 @@ pub fn start(window: &crate::ui::AppWindow, bridge: &Bridge) -> Result<(), slint
                     frames.frames.borrow_mut().push(Frame {
                         begin,
                         drawing: begin.elapsed(),
-                        first: frames.acted.take(),
+                        first: frames.created.take(),
                         busy: thread_time(),
                         moving: weak
                             .upgrade()
@@ -107,7 +108,7 @@ fn next(bridge: Bridge, record: Rc<Record>, parts: Rc<RefCell<Vec<Part>>>) {
     Timer::single_shot(REST, move || {
         record.frames.borrow_mut().clear();
         record.before.set(thread_time());
-        let (name, steady, paced) = (part.name, part.steady, part.paced);
+        let (name, wheel, creates) = (part.name, part.wheel, part.creates);
         let timer = Timer::default();
         let acts = record.clone();
         let count = Cell::new(0);
@@ -117,13 +118,13 @@ fn next(bridge: Bridge, record: Rc<Record>, parts: Rc<RefCell<Vec<Part>>>) {
         timer.start(TimerMode::Repeated, part.every, move || {
             if count.get() < last {
                 (part.act)(count.get());
-                acts.acted.set(true);
+                acts.created.set(creates);
                 count.set(count.get() + 1);
             }
         });
         Timer::single_shot(PART, move || {
             drop(timer);
-            report(name, steady, paced, &record);
+            report(name, wheel, &record);
             next(bridge, record, parts);
         });
     });
@@ -134,8 +135,8 @@ fn parts(window: &crate::ui::AppWindow, bridge: &Bridge) -> Vec<Part> {
         name,
         tab,
         every: Duration::from_millis(every),
-        steady: every < 100,
-        paced: every != WHEEL,
+        wheel: every == WHEEL,
+        creates: every >= 100,
         act,
     };
     let still = PART.as_millis().try_into().unwrap_or(u64::MAX);
@@ -267,12 +268,12 @@ fn thread_time() -> Duration {
         .map_or(Duration::ZERO, Duration::from_nanos)
 }
 
-fn report(name: &str, steady: bool, paced: bool, record: &Record) {
+fn report(name: &str, wheel: bool, record: &Record) {
     let frames = record.frames.borrow();
     // The time to the next frame counts only while something moves: after that, none is due.
     let mut intervals: Vec<_> = frames
         .windows(2)
-        .filter(|pair| steady || pair[0].moving || pair[0].first)
+        .filter(|pair| wheel || pair[0].moving || pair[0].first)
         .map(|pair| pair[1].begin - pair[0].begin)
         .collect();
     // The processor time counts for every frame.
@@ -282,7 +283,7 @@ fn report(name: &str, steady: bool, paced: bool, record: &Record) {
     for frame in frames.iter() {
         let time = frame.busy.saturating_sub(before);
         busy.push(time);
-        if !steady && frame.first {
+        if frame.first {
             firsts.push(time);
         }
         before = frame.busy;
@@ -308,10 +309,10 @@ fn report(name: &str, steady: bool, paced: bool, record: &Record) {
         row(&busy),
         firsts.len(),
         row(&firsts),
-        if paced {
-            late.to_string()
-        } else {
+        if wheel {
             "-".to_owned()
+        } else {
+            late.to_string()
         },
     ));
 }

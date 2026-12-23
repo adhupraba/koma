@@ -47,7 +47,8 @@ Slint:
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`
-  and `Grid` (only the items near the visible part exist), `Splash`, and the globals `PageBridge` and `ListBridge`.
+  and `Grid` (only the items near the visible part exist), `Splash`, and the globals `PageBridge` and `ListBridge`. While a
+  sheet or menu covers it (`PageBridge.covered`), Slint keeps the page as one picture and redraws it only when it changes.
 - `ui/strings.slint` — the `Strings` global, one property for each static message.
 
 `ui/theme/theme.slint` exports the globals; each token of the [catalogue](../../docs/design/theme-tokens.md) loses the
