@@ -193,6 +193,8 @@ pub struct Shell {
     main_menu: Option<Scope>,
     choice: Option<Choice>,
     clicks: Option<ClickRun>,
+    /// Tab was left to Slint, or with Shift, which is `true`; the element that takes the focus next does so by it.
+    tabbed: Option<bool>,
 }
 
 impl Shell {
@@ -218,6 +220,7 @@ impl Shell {
             main_menu: None,
             choice: None,
             clicks: None,
+            tabbed: None,
         }
     }
 
@@ -243,6 +246,7 @@ impl Shell {
     /// Tab is used up only inside a shelf or grid, where it goes to the next item by number.
     pub fn key(&mut self, key: Key, modifiers: Modifiers, now: Duration) -> (bool, Option<Event>) {
         self.focus.key_pressed();
+        self.tabbed = None;
         let sideways = matches!(key, Key::Arrow(Direction::Left | Direction::Right));
         if sideways && self.keys == KeyUse::Sideways {
             return (false, None);
@@ -291,6 +295,12 @@ impl Shell {
     /// Tab, or with Shift `back`, in a shelf or grid. Slint knows only the items that have an element, so while a held key
     /// is faster than the scrolling it would leave the list in the middle. False leaves the key to Slint.
     fn tab(&mut self, back: bool) -> bool {
+        let used = self.tab_in_list(back);
+        self.tabbed = (!used).then_some(back);
+        used
+    }
+
+    fn tab_in_list(&mut self, back: bool) -> bool {
         let focus = self.focus.focus();
         let cell = focus.and_then(|focus| Some((focus.scope, list::cell_of(&focus.id)?)));
         let Some((scope, (id, index))) = cell else {
@@ -308,13 +318,7 @@ impl Shell {
         if let Some(next) = next {
             let missing = !list.shown.contains(&next);
             let id = list::cell_id(id, next);
-            self.focus.gained(scope, &id);
-            self.keys = KeyUse::Plain;
-            self.aim();
-            self.show_target();
-            if missing {
-                self.state.park += 1;
-            }
+            self.go_to_item(scope, &id, missing);
             return true;
         }
         // The first or last item. Slint goes on from its element, which is there after the scrolling.
@@ -323,6 +327,31 @@ impl Shell {
             self.show_target();
         }
         waits
+    }
+
+    /// Gives the focus to an item of a list, which scrolls there. While it is `missing`, the window takes the keys.
+    fn go_to_item(&mut self, scope: Scope, id: &str, missing: bool) {
+        self.focus.gained(scope, id);
+        self.keys = KeyUse::Plain;
+        self.aim();
+        self.show_target();
+        if missing {
+            self.state.park += 1;
+        }
+    }
+
+    /// Where Tab, or with Shift `back`, enters the list of this item: at its first or last item. Slint came to the first or
+    /// last one that has an element, which in a scrolled list is another one. `None` when that is right.
+    fn list_end(&self, scope: Scope, id: &str, back: bool) -> Option<String> {
+        let (name, index) = list::cell_of(id)?;
+        let mut lists = self.lists.iter();
+        let list = lists.find(|list| list.scope == scope && list.id == name)?;
+        let end = if back {
+            list.count.saturating_sub(1)
+        } else {
+            0
+        };
+        (index != end).then(|| list::cell_id(name, end))
     }
 
     fn move_focus(&mut self, direction: Direction) {
@@ -383,6 +412,12 @@ impl Shell {
         if !self.is_active(scope) {
             return;
         }
+        let tabbed = self.tabbed.take();
+        if let Some(end) = tabbed.and_then(|back| self.list_end(scope, id, back)) {
+            // Whether it has an element or not: the window has the keys until it takes the focus.
+            self.go_to_item(scope, &end, true);
+            return;
+        }
         self.focus.gained(scope, id);
         self.keys = keys;
         let target = self.focus.focus().cloned();
@@ -405,6 +440,7 @@ impl Shell {
     /// The pointer was pressed anywhere: the ring and the tooltip hide.
     pub fn pointer_pressed(&mut self) {
         self.focus.pointer_pressed();
+        self.tabbed = None;
         self.overlays.hide_tooltip();
     }
 
@@ -1662,6 +1698,53 @@ mod tests {
         assert_eq!(parks(&shell), before + 1);
         shell.list_shows(Scope(10), "films", 5..9, 9);
         assert_eq!(parks(&shell), before + 2);
+    }
+
+    #[test]
+    fn tab_enters_a_list_at_its_end() {
+        let page = Scope(10);
+        let enter = |key: Option<Key>, id: &str| {
+            let mut shell = home();
+            shell.list_shows(Scope(11), "films", 0..2, 2);
+            shell.list_shows(page, "shows", 0..3, 3);
+            shell.list_shows(page, "films", 4..8, 30);
+            shell.gained(page, "a", KeyUse::Plain);
+            if let Some(key) = key {
+                assert_eq!(press(&mut shell, key), (false, None));
+            }
+            let before = shell.focus_state();
+            shell.gained(page, id, KeyUse::Plain);
+            let state = shell.focus_state();
+            let asked = (state.serial - before.serial, state.park - before.park);
+            // What takes the focus later came by something else.
+            shell.gained(page, "b", KeyUse::Plain);
+            shell.gained(page, "films/5", KeyUse::Plain);
+            assert_eq!(shell.focus_state().target, Some(target(page, "films/5")));
+            (state.target.unwrap().id, asked)
+        };
+        let is = |id: &str, asked| (id.to_owned(), asked);
+        assert_eq!(enter(Some(Key::Tab), "films/4"), is("films/0", (1, 1)));
+        assert_eq!(enter(Some(Key::Backtab), "films/7"), is("films/29", (1, 1)));
+        assert_eq!(enter(Some(Key::Tab), "shows/0"), is("shows/0", (0, 0)));
+        assert_eq!(enter(Some(Key::Backtab), "shows/2"), is("shows/2", (0, 0)));
+        assert_eq!(enter(Some(Key::Tab), "others/4"), is("others/4", (0, 0)));
+        // A click, or an arrow key.
+        assert_eq!(enter(None, "films/4"), is("films/4", (0, 0)));
+
+        let mut shell = home();
+        shell.list_shows(page, "films", 4..8, 30);
+        shell.gained(page, "a", KeyUse::Plain);
+        for other in [true, false] {
+            press(&mut shell, Key::Tab);
+            if other {
+                shell.pointer_pressed();
+            } else {
+                press(&mut shell, Key::Character('x'));
+            }
+            shell.gained(page, "films/6", KeyUse::Plain);
+            assert_eq!(shell.focus_state().target, Some(target(page, "films/6")));
+            shell.gained(page, "a", KeyUse::Plain);
+        }
     }
 
     #[test]

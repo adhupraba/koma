@@ -119,7 +119,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - Inside a shelf or grid Tab goes by the items' numbers too (`Shell::key`), because Slint's own order holds only the items
   that exist: a held Tab is faster than the scrolling and would leave the list in the middle. At the last item, or with
   Shift the first, the key is left to Slint once that item exists. A list tells its items and their number with
-  `ListBridge.slide` whenever they change.
+  `ListBridge.slide` whenever they change. For the same reason `Shell::gained` corrects Slint's choice when Tab enters a list:
+  its first item, or with Shift its last one, and not the first or last that has an element.
 - The splash waits for `PageBridge.drawn`, which the owner of the window sets once, after the first frame (`tell_first_frame`
   in the gallery): Slint tells only a rendering notifier in Rust of a drawn frame, and a window has room for one. Without it
   the splash stays. A slow start therefore does not shorten it.
