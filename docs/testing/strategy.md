@@ -63,6 +63,9 @@ other tests must pass without it: a test that relies on another module's state m
 A run also fails when a mutant did not build and its log shows a linker failure, or no line of it starts with
 `error: could not compile` (ADR-0043): that means broken
 cargo-mutants settings, which would otherwise pass without testing anything.
+Files that only one system compiles are named `linux.rs`, `macos.rs` or `windows.rs`; `xtask` leaves out those of the
+other systems, because cargo-mutants does not read `cfg` and would report their mutants as missed
+([ADR-0061](../adr/0061-mutants-of-other-systems-left-out.md)).
 `cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule. A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 

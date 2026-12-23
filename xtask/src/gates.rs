@@ -19,6 +19,14 @@ pub const MUTATION_BUDGET: Duration = Duration::from_mins(15);
 /// Where cargo-mutants writes its lists of mutants, one per line, by outcome.
 const MUTANTS_OUT: &str = "mutants.out";
 
+/// The names of source files that only one system compiles. cargo-mutants does not read `cfg`, so on the other systems
+/// it would count every mutant in them as missed; each is tested on its own system (ADR-0061).
+const OS_FILES: [(HostOs, &str); 3] = [
+    (HostOs::Linux, "linux.rs"),
+    (HostOs::MacOs, "macos.rs"),
+    (HostOs::Windows, "windows.rs"),
+];
+
 /// How cargo's line starts when rustc rejects a crate. A mutant that did not build without it was never compiled.
 /// The log also holds the mutation's diff, whose lines start with a space, `+` or `-`, so they never match.
 const COMPILE_ERROR: &str = "error: could not compile";
@@ -161,7 +169,7 @@ pub fn mutants_full(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> an
     }
     let exclusions = exclusions::load(sys)?;
     runner::install(os, sys)?;
-    let verdict = run_mutants(sys, &mutants_args(None, None, false, &exclusions))?;
+    let verdict = run_mutants(sys, &mutants_args(os, None, None, false, &exclusions))?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -202,6 +210,7 @@ pub fn coverage_args(exclusions: &[Exclusion]) -> Vec<String> {
 /// those of the test binaries, which cargo-mutants passes on to `cargo test`.
 #[must_use]
 pub fn mutants_args(
+    os: HostOs,
     diff_path: Option<&str>,
     shard: Option<&str>,
     in_place: bool,
@@ -220,6 +229,12 @@ pub fn mutants_args(
     }
     for exclusion in exclusions {
         args.extend(["--exclude".to_owned(), exclusion.glob.clone()]);
+    }
+    for (_, file) in OS_FILES
+        .iter()
+        .filter(|(compiled_on, _)| *compiled_on != os)
+    {
+        args.extend(["--exclude".to_owned(), (*file).to_owned()]);
     }
     // The first "--" ends cargo-mutants' options, the second ends cargo test's.
     args.extend(strings(&["--", "--"]));
@@ -291,7 +306,7 @@ fn mutants_on_diff(
     sys.write(DIFF_PATH, &diff)
         .with_context(|| format!("cannot write {DIFF_PATH}"))?;
     runner::install(os, sys)?;
-    let args = mutants_args(Some(DIFF_PATH), shard, in_place, exclusions);
+    let args = mutants_args(os, Some(DIFF_PATH), shard, in_place, exclusions);
     Ok(match run_mutants(sys, &args)? {
         Verdict::Passed(Some(elapsed)) => match check_budget(elapsed) {
             Ok(()) => Verdict::Passed(Some(elapsed)),
@@ -456,9 +471,8 @@ pub(crate) mod tests {
     const IDENTITY_METAINFO: &str =
         "<id>io.example.koma</id><name>Koma</name><developer id=\"x\"><name>P</name></developer>";
     const COVERAGE: &str = r"cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 100 --fail-under-regions 100 --ignore-filename-regex (^|[/\\])(a\.rs)$";
-    const MUTANTS: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs -- -- -Zunstable-options --fail-fast";
-    const FULL: &str =
-        "cargo mutants --workspace --output . --exclude a.rs -- -- -Zunstable-options --fail-fast";
+    const MUTANTS: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
+    const FULL: &str = "cargo mutants --workspace --output . --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
     const EXE: &str = "/ws/target/debug/xtask";
     const RUSTC: &str = "rustc -vV";
     const INSTALL_RUNNER: [&str; 4] = [
@@ -809,8 +823,8 @@ pub(crate) mod tests {
         assert!(check_budget(MUTATION_BUDGET + Duration::from_millis(1)).is_err());
     }
 
-    pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs -- -- -Zunstable-options --fail-fast";
-    pub(crate) const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs -- -- -Zunstable-options --fail-fast";
+    pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
+    pub(crate) const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
 
     #[test]
     fn a_diff_of_several_crates_runs_cargo_mutants_once() {
@@ -842,6 +856,24 @@ pub(crate) mod tests {
             .with_file(crate::exclusions::PATH, TABLE)
             .with_unwritable(crate::runner::FOLDER);
         assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn files_of_other_systems_are_not_mutated() {
+        for (os, excluded) in [
+            (HostOs::Linux, ["macos.rs", "windows.rs"]),
+            (HostOs::MacOs, ["linux.rs", "windows.rs"]),
+            (HostOs::Windows, ["linux.rs", "macos.rs"]),
+        ] {
+            let args = mutants_args(os, None, None, false, &[]);
+            let files: Vec<&String> = args
+                .iter()
+                .zip(args.iter().skip(1))
+                .filter(|(option, _)| *option == "--exclude")
+                .map(|(_, file)| file)
+                .collect();
+            assert_eq!(files, excluded, "{os:?}");
+        }
     }
 
     #[test]
