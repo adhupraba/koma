@@ -124,7 +124,7 @@ impl Item {
         }
     }
 
-    /// An item that closes the menu and gives the token.
+    /// An item that gives the token and closes the menu, unless [`keep_open`](Self::keep_open) is set.
     #[must_use]
     pub fn action(label: &str, token: i32) -> Self {
         Self::new(label, ItemKind::Action(token))
@@ -373,7 +373,8 @@ impl Overlays {
     }
 
     /// Gives the open menu with this scope new items, such as after an action that keeps it open. The level and the
-    /// selected line stay where they still exist. Ignored when the menu is no longer open.
+    /// selected line stay where they still exist; both are matched by position, not by label or token.
+    /// [`Menu::slide`] keeps its value unless a level closes. Ignored when the menu is no longer open.
     pub fn refresh_menu(&mut self, scope: Scope, items: Vec<Item>) {
         if let Some(menu) = self.open_menu_mut()
             && menu.layer.scope == scope
@@ -848,6 +849,7 @@ mod tests {
         overlays.move_in_menu(Up);
         overlays.refresh_menu(MENU, sorts(1));
         assert_eq!(menu(&overlays).title(), Some("Show"));
+        assert_eq!(menu(&overlays).slide(), 1, "as before");
         assert_eq!(selected(&overlays), Some(Row::Back));
 
         let mut without = sorts(1);
@@ -872,6 +874,21 @@ mod tests {
         overlays.refresh_menu(MENU, vec![action("Play", 10)]);
         assert_eq!(menu(&overlays).depth(), 0);
         assert_eq!(selected(&overlays), Some(Row::Item(0)));
+    }
+
+    #[test]
+    fn a_refresh_closes_only_the_levels_that_are_gone() {
+        let mut overlays = with_menu();
+        for direction in [Down, Right, Down, Right] {
+            overlays.move_in_menu(direction);
+        }
+        assert_eq!(menu(&overlays).title(), Some("Best"));
+        let mut without = items();
+        without[2] = submenu("Rate", vec![action("Five", 20), action("Four", 21)]);
+        overlays.refresh_menu(MENU, without);
+        assert_eq!((menu(&overlays).depth(), menu(&overlays).slide()), (1, -1));
+        assert_eq!(menu(&overlays).title(), Some("Rate"));
+        assert_eq!(selected(&overlays), Some(Row::Item(1)));
     }
 
     #[test]

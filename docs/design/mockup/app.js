@@ -166,6 +166,9 @@ function openMenu(anchor, items, opts = {}) {
   el.setAttribute('role', 'menu');
   $('#menus').append(el);
   const levels = [];
+  // An action may rebuild the page and with it the button that opened the menu: opts.find gives the new one.
+  const opener = () => { if (anchor.isConnected === false && opts.find) anchor = opts.find() || anchor; return anchor; };
+  const back = () => { const {from} = levels.pop(); render(levels[levels.length - 1].items, -1, from); };
   const render = (list, dir, at) => {
     const hasTick = list.some(i => i.tick !== undefined);
     const lvl = document.createElement('div');
@@ -178,13 +181,15 @@ function openMenu(anchor, items, opts = {}) {
     if (dir) { lvl.style.transform = 'translateX(' + (dir * 24) + 'px)'; lvl.style.opacity = '0'; lvl.getBoundingClientRect(); lvl.style.transform = ''; lvl.style.opacity = ''; }
     lvl.onclick = e => {
       const b = e.target.closest('[data-mi],[data-mback]'); if (!b) return;
-      if (b.hasAttribute('data-mback')) { levels.pop(); render(levels[levels.length - 1].items, -1); return; }
+      if (b.hasAttribute('data-mback')) { back(); return; }
       const it = list[+b.dataset.mi];
-      if (it.sub) { levels.push({title: it.label, items: typeof it.sub === 'function' ? it.sub() : it.sub}); render(levels[levels.length - 1].items, 1); return; }
-      if (it.keep) { it.act && it.act(); render(typeof opts.items === 'function' ? opts.items() : list, 0, +b.dataset.mi); return; }
+      if (it.sub) { levels.push({title: it.label, from: +b.dataset.mi, items: typeof it.sub === 'function' ? it.sub() : it.sub}); render(levels[levels.length - 1].items, 1); return; }
+      if (it.keep) { it.act && it.act(); if (opts.items) levels[0].items = opts.items(); render(levels[levels.length - 1].items, 0, +b.dataset.mi); return; }
+      const before = opener();
       closeMenu(); it.act && it.act();
+      if (opener() !== before) anchor.focus({preventScroll: true});
     };
-    // The focus goes to the item that kept the menu open, else to the ticked choice, else to the first item.
+    // The focus goes to the item that kept the menu open or whose submenu closed, else to the ticked choice, else to the first item.
     const chosen = at ?? list.findIndex(i => i.tick && !i.toggle);
     const first = $('[data-mi="' + chosen + '"]', lvl) || $('.mi:not(.head)', lvl); if (first && !Q.has('shot')) first.focus({preventScroll: true});
     place();
@@ -192,6 +197,7 @@ function openMenu(anchor, items, opts = {}) {
   const place = () => {
     const W = app.clientWidth, H = app.clientHeight, mw = el.offsetWidth, mh = el.offsetHeight;
     let x, y;
+    opener();
     if (anchor && anchor.getBoundingClientRect) { const r = anchor.getBoundingClientRect(); x = opts.alignRight ? r.right - mw : r.left; y = opts.above ? r.top - mh - 8 : r.bottom + 8; }
     else { x = anchor.x; y = anchor.y; }
     el.style.left = Math.max(8, Math.min(x, W - mw - 8)) + 'px';
@@ -200,7 +206,7 @@ function openMenu(anchor, items, opts = {}) {
   levels.push({title: opts.title || '', items});
   render(items);
   requestAnimationFrame(() => el.classList.add('in'));
-  menu = {el, anchor, back: () => { if (levels.length > 1) { levels.pop(); render(levels[levels.length - 1].items, -1); return true; } return false; }};
+  menu = {el, get anchor() { return opener(); }, back: () => { if (levels.length > 1) { back(); return true; } return false; }};
   return menu;
 }
 function closeMenu(instant) {
@@ -641,7 +647,7 @@ function sortMenu(anchor, kind) {
     {label: 'Show', icon: 'ph-funnel', sub: () => [['all','All'],['unwatched','Unwatched'],['progress','In progress']].map(([k, l]) => ({label: l, tick: s.show === k, act: () => { s.show = k; refresh(); }}))},
     {label: 'Genre', icon: 'ph-tag', sub: () => [{label: 'Any genre', tick: !s.genre, act: () => { s.genre = ''; refresh(); }}, ...[...new Set((kind === 'films' ? FILMS : SHOWS).flatMap(x => x.genres))].sort().map(g => ({label: g, tick: s.genre === g, act: () => { s.genre = g; refresh(); }}))]},
   ];
-  openMenu(anchor, items(), {items, alignRight: true});
+  openMenu(anchor, items(), {items, alignRight: true, find: () => $('[data-act=sort-menu]', topPage().el)});
 }
 function seasonMenu(anchor, x, cur) {
   openMenu(anchor, Object.keys(x.eps).map(Number).map(n => ({label: 'Season ' + n, hint: x.eps[n].length + ' episodes', tick: n === cur, act: () => topPage().setSeason(n)})), {title: 'Select season'});

@@ -210,10 +210,10 @@ Only glass sheets have the hairline.
   when they close. Items: icon,
   label, optional hint or value, tick column for exclusive choices and on/off items (Loop), caret for submenus. A menu
   or submenu opens with the focus on the ticked choice, else on its first item; an on/off item that is ticked does not
-  count. Choosing an item closes the menu, except in the sort menu's list of orders: there it stays open, the tick
+  count. Choosing an action closes the menu, except in the sort menu's list of orders: there it stays open, the tick
   moves and the focus stays. **Submenus open in
   place**: the list slides sideways and gains a back row with the submenu's name. Arrow keys move, → or Enter
-  opens a submenu, ← or Esc goes back, Esc closes. A menu that is longer than the window has room for, such as a
+  opens a submenu, ← or Esc goes back, with the focus on the item that opened the submenu, Esc closes. A menu that is longer than the window has room for, such as a
   select with many options, ends 8 px from the window's edges and scrolls inside, with a thin bar at the right; the
   focused line scrolls into view.
 - **The wheel** over an open menu or sheet, or over the page around it, never scrolls the page below.
