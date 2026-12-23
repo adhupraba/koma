@@ -111,7 +111,7 @@ The UI spec and the mock-up use some timings that have no token yet. Step 7 adds
 - A focusable element is a `FocusNode` (Slint) with a **scope** and an **id** that is unique in the scope. A scope is a layer or a page: the top bar, each page, each sheet, the menu, the window buttons.
 - The engine (Rust) holds the active scopes, the focused node, the last focused node of each scope, and whether the ring shows.
 - Active scopes: the menu if one is open; else the top sheet; else the player; else the top bar and the top page. The window buttons are left out of arrow navigation, so an arrow key never lands on Close, but Tab reaches them while no menu or sheet is open **[Call]**; the pointer always does.
-- A toast with Undo adds its own scope to the active ones while it shows, so Undo works without a mouse (AGENTS.md §4). It never takes the focus by itself.
+- A toast with Undo adds its own scope to the active ones while it shows, so Undo works without a mouse (AGENTS.md §4). It never takes the focus by itself; [§5.3](#53-choosing-the-target) says how the arrow keys get there.
 - A node is enabled only while its scope is active. Slint's own Tab order then stays inside an open sheet, because Tab skips scopes that do not accept focus and wraps around.
 
 ### 5.2 Where the rectangles come from
@@ -131,9 +131,14 @@ This costs nothing while idle or scrolling. Reports for scopes that are no longe
 
 The mock-up's rule: a candidate must lie beyond the current element's edge in the pressed direction, with 4 px of overlap allowed. The score is the distance between centres along the direction plus 2.2 times the distance across it; the lowest score wins, and the first reported in reading order wins a tie. With no current element, the first node in reading order (top to bottom, then left to right) is chosen.
 
+Two layers lie over the page and need rules of their own **[Call]**:
+
+- **The top bar** may be nearer than what the page has scrolled away behind and above it. A move therefore stays in its scope while there is a candidate, and leaves it only at its end.
+- **Undo in a toast** lies at the bottom of the window, over content that goes on below it, so that by the first rule, or inside a list by §5.4, a long page would always pass it. Down therefore goes to Undo when Undo lies below the current element and could no longer be reached from the next one, which is the case before the page scrolls on under the toast. This holds in a page, a sheet and a list alike. Down again goes on from the element that had the focus before, so that no row is left out and the column stays; an element that is already beside Undo passes it. Up from there and then Down reaches Undo again. Left, Right and Up do not look for Undo while the scope has a candidate.
+
 ### 5.4 Lists
 
-Only visible items of a shelf or grid exist, so inside a list the engine moves by model index: left and right by one, up and down by one row in a grid. At an edge it falls back to §5.3. The move is:
+Only visible items of a shelf or grid exist, so inside a list the engine moves by model index: left and right by one, up and down by one row in a grid. At an edge it falls back to §5.3, without the list's own items: Right on the last item of a short last row does not jump up to the row above. A list of which no item exists, because it is far out of view, stands for its first item in §5.3, or for its last one on the way up. The move is:
 
 1. Slint focus is parked on the page's root scope, because a destroyed focused item would leave the window without a key receiver.
 2. The list scrolls the target into view, smoothly, or instantly with reduced motion.

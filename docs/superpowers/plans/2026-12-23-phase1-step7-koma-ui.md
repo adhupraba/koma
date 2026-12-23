@@ -188,14 +188,14 @@ Names may change while building; a change is made here first, because other lane
 | 7-3b `feat/ui-pages` | 6, 8, 10 | pages, placement, button order | 84 |
 | 7-4a `feat/ui-state` | 11, `shell.rs` of 12 | strings, shell state; still no generated code | 123 |
 | 7-4b `feat/ui-components` | 12, 13, 14 | bridge, components, overlays in Slint | 32 |
-| 7-5a `feat/ui-shell-a` | `focus.rs`, `focus/list.rs` and `pages.rs` of 15 | lists in the focus engine, pages over time | 104 |
+| 7-5a `feat/ui-shell-a` | `focus.rs`, `focus/list.rs` and `pages.rs` of 15 | lists in the focus engine, pages over time | 131 |
 | 7-5b `feat/ui-shell` | rest of 15 | shell, gallery | 65 |
 | 7-6 `feat/ui-chrome` | 16, 17 | `koma-platform` on Linux, window buttons | about 35 |
 | 7-7 to 7-9 | 18, 19, 20 | Windows, macOS, gamepad | set when unblocked |
 
 7-2b, 7-3a and 7-3b need the shared types of 7-2a; 7-4a needs all of them.
 
-**Batch limit.** The gate runs two shards per OS with 900 s each ([ADR-0050](../../adr/0050-mutation-budget-900-s-and-in-place-ci.md)). Measured on the development laptop on 2026-12-23: 1.5 s for a mutant while the library has no generated Slint code, 2.5 s with it. The Windows cost of `koma-ui` is not measured yet. The estimate is about 7 s and 12 s, from the Windows shard of pull request #100 (188 s baseline, 3.8 s for each `koma-viewer` mutant), which was about 2.4 times slower than Linux CI. With `2 × (900 s − baseline) ÷ time per mutant`, less a fifth as reserve and with a baseline of 250 s, the limit is about 145 mutants without and 85 with generated code. Check both numbers with the first Windows run of 7-2a and 7-4b.
+**Batch limit.** The gate runs two shards per OS with 900 s each ([ADR-0050](../../adr/0050-mutation-budget-900-s-and-in-place-ci.md)). Measured on the development laptop on 2026-12-23: 1.5 s for a mutant while the library has no generated Slint code, 2.5 s with it. The Windows cost of `koma-ui` is not measured yet. The estimate is about 7 s and 12 s, from the Windows shard of pull request #100 (188 s baseline, 3.8 s for each `koma-viewer` mutant), which was about 2.4 times slower than Linux CI. With `2 × (900 s − baseline) ÷ time per mutant`, less a fifth as reserve and with a baseline of 250 s, the limit is about 145 mutants without and 85 with generated code. Check both numbers with the first Windows run of 7-2a and 7-4b. Pull request 7-5a was opened with 104 mutants and has 131 after its review, more than the 85 estimated for generated code: compare the time of its Windows shards with the 900 s, and split it if they do not fit.
 
 ### PR checkpoints
 

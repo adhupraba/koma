@@ -11,7 +11,8 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `focus` — `FocusEngine` (scopes, census, ring), `focus::spatial::nearest`, and the types `Direction`, `Rect`, `Size`,
   `Point`, `Scope` ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)). A shelf or grid takes part in a census as a
   `List` (`report_list`): inside it the focus moves by the items' numbers, and `Resolution` says whether the target has no
-  element yet (`missing`) and whether an arrow key led there (`moved`).
+  element now (`missing`) and whether an arrow key led there (`moved`). Only both together scroll to the item: a sheet that
+  closes leaves the page as it was scrolled. Down stops at Undo in a toast before the page scrolls on below it.
 - `focus::list` — for virtualised lists: `step`, `visible`, `cells` (the items to create), `scrolled` (the offset that
   shows an item), and `cell_id` and `cell_of` for the ids of the items.
 - `nav` — `Navigation`: the tab and its stack of pages, with their phases and what is visible.
