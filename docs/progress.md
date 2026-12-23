@@ -70,8 +70,8 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 GPU time of the interface (2026-12-24, [results](testing/performance.md#gpu-time-of-the-interface-2026-12-24)):
-- The interface's GPU work needs no saving at 165 Hz on its own. Measure it again with 4K video under it (step 11): video alone took much of the frame on the AMD GPU earlier.
-- On a laptop whose panel hangs on the integrated GPU, drawing on the other GPU costs a copy of every frame and brought many more late frames. Which GPU Koma picks by itself is not tested; decide it in step 11.
+- The interface's GPU work needs no saving at 165 Hz on its own in the normal window. Measure it again with 4K video under it (step 11): video alone took much of the frame on the AMD GPU earlier.
+- On a laptop whose panel hangs on the integrated GPU, drawing on the other GPU costs a copy of every frame and had many more late frames. Which GPU Koma picks by itself is not tested; decide it in step 11.
 - 240 Hz (4.17 ms per frame) is not measured; the maximised AMD figures would not all fit it at the clock seen.
 
 Step 7, the same look as the mock-up (`feat/ui-mock-parity`, 2026-12-23): compared at scale 1 and 1.33 in a virtual X server with a software GPU; the frame times were not measured again. What still differs:
