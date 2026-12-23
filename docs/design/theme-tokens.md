@@ -66,7 +66,7 @@ pages takes its colour from the featured or opened title:
 | `glass-bar` | `house` @ 70% + `backdrop-blur: 20px` + bottom `line` | top bar once the page scrolls under it |
 | `scrim-modal` | #0C0609 @ 62% | behind sheets |
 | `nav-dim` | `house` @ 55% | over a page that another one covers (`motion-nav`) |
-| `shade-hero` | `room` 100% → 0% left to right (0–82%), plus 22–64% and bottom 0–40% | hero artwork into the page |
+| `shade-hero` | `room` 100% → 0% left to right (0–82%), plus 90% → 0% over 22–64% and 100% → 0% from the bottom (0–40%) | hero artwork into the page |
 | `shade-backdrop` | `room` left 0–55% and bottom 0–60% over the backdrop at 50% opacity | detail pages |
 | `shade-player-bottom` | #0A0508 @ 88% → 0% over the bottom 34% | player controls |
 | `shade-player-top` | #0A0508 @ 70% → 0% over the top 18% | player title |
@@ -115,7 +115,8 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 checked 2026-12-23, V-16).
 Factor 0.835 makes a line of the display face as high as the font's size, which is CSS `line-height: 1`. Titles are 0.845 em
 high in the mock-up (0.71 × 1.19, a rounded natural height). Slint rounds the height of a text up to whole pixels and Chrome
-does not, so their factor is 0.7045 and not 0.706: it gives the heights of the mock-up at every size used here.
+does not, so their factor is 0.7045 and not 0.706: it gives the heights of the mock-up
+at every fixed size (computed; measured for page titles).
 
 | Token | Family, weight | Size | Line-height factor | Notes |
 |---|---|---|---|---|
@@ -133,7 +134,7 @@ does not, so their factor is 0.7045 and not 0.706: it gives the heights of the m
 | `type-pane-title` | Display 700 | 36 | 1 | Settings pane titles |
 | `type-sheet-title` | Display 700 | 32 (26 in side panes) | 0.835 (1 in side panes) | sheet titles |
 | `type-section` | Display 700 | 30 | 0.835 | row headings (0.01 em), player title (upper case, 0.02 em); the title of the chapters panel and headings inside a page's text take factor 1 |
-| `type-score` | Display 700 | 22 | 1 | rating numbers |
+| `type-score` | Display 700 | 22 | 1 | rating numbers, 0.02 em |
 | `type-billing` | Display 300 / 700 | 19 | 1 | billing block, upper case, 0.06 em |
 | `type-body-lg` | Sans 400 | 17 | 1.27 | hero description |
 | `type-body` | Sans 400 | 16 | 1.27 | overviews, sheet text |
@@ -146,7 +147,7 @@ does not, so their factor is 0.7045 and not 0.706: it gives the heights of the m
 | `type-menu` | Sans 500 | 14.5 | 1 | menu items; the line that goes back from a submenu is 600 (`type-menu-back`) |
 | `type-field` | Sans 400 | 15 | 1 | text and placeholder of a field |
 | `type-card-subtitle` | Sans 400 | 13 | 1 | card subtitles, hints |
-| `type-label` | Sans 500 | 13 | 1 | field labels, spec labels (12.5) |
+| `type-label` | Sans 500 | 13 | 1 | field labels; spec labels are Sans 400 at 12.5 |
 | `type-badge` | Sans 500 | 12 | 1 | certificate and picture badges |
 | `type-subtitle` | Sans 500 | 24 / 32 / 42 | 1 | player subtitles (Small/Medium/Large), 24 / 32 / 42 em at a 1080-line reference video rectangle, white or yellow, 5 px outside stroke or `subtitle-box` box |
 

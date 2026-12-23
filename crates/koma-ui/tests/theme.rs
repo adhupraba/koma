@@ -258,7 +258,7 @@ fn shades_fade_to_transparent_where_the_design_says() {
             "hero-near",
             palette.invoke_shade_hero_near(room),
             90.0,
-            room,
+            room.with_alpha(0.9),
             Some(0.22),
             0.64,
         ),
@@ -497,7 +497,7 @@ fn text_styles_follow_the_type_scale() {
         (
             "score",
             styles.get_score(),
-            (DISPLAY, 22.0, 700, 1.0, 0.0, false),
+            (DISPLAY, 22.0, 700, 1.0, 0.02, false),
         ),
         (
             "billing",
@@ -573,7 +573,7 @@ fn text_styles_follow_the_type_scale() {
         (
             "label-spec",
             styles.get_label_spec(),
-            (TEXT, 12.5, 500, 1.0, 0.0, false),
+            (TEXT, 12.5, 400, 1.0, 0.0, false),
         ),
         (
             "badge",
