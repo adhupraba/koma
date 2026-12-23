@@ -1,6 +1,7 @@
 # ADR-0030: Supply chain and release engineering
 
-- **Status:** Accepted
+- **Status:** Accepted · superseded in part by [ADR-0058](0058-duplicate-versions-listed-on-demand.md) (duplicate versions
+  are no longer reported by the gate)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0010](0010-licensing-policy.md), [ADR-0011](0011-trunk-based-development.md), [ADR-0023](0023-release-signing-readiness.md), [ADR-0026](0026-security-model.md), [ADR-0032](0032-ffmpeg-build-and-shipping.md)
