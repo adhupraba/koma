@@ -1,0 +1,31 @@
+// The texts of the interface (docs/i18n.md). Rust fills each property with the message of the same name in
+// i18n/<language>/koma.ftl; other .slint files take every text from here.
+export global Strings {
+    // Top bar
+    in property <string> wordmark;
+    in property <string> tab-home;
+    in property <string> tab-films;
+    in property <string> tab-shows;
+    in property <string> tab-files;
+    in property <string> back;
+    in property <string> search;
+    in property <string> main-menu;
+
+    // The menu of the top bar
+    in property <string> menu-settings;
+    in property <string> menu-manage-library;
+    in property <string> menu-edit-home;
+    in property <string> menu-add-files;
+    in property <string> menu-keyboard-shortcuts;
+    in property <string> menu-about;
+
+    // Window buttons
+    in property <string> window-minimise;
+    in property <string> window-maximise;
+    in property <string> window-restore;
+    in property <string> window-close;
+
+    // Sheets and toasts
+    in property <string> sheet-close;
+    in property <string> toast-undo;
+}
