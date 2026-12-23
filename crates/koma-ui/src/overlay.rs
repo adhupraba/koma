@@ -2,6 +2,9 @@
 //!
 //! Times are passed in, as the time since any fixed moment; the module reads no clock. The caller calls
 //! [`Overlays::advance`] at the time that [`Overlays::next_wake`] gives.
+//!
+//! The scope that the caller gives to a sheet, menu or toast is its name: each needs its own, also while another one is
+//! still on its way out.
 #![forbid(unsafe_code)]
 
 use crate::focus::{Direction, Rect, Scope};
@@ -29,14 +32,14 @@ pub enum Phase {
     Entering,
     /// Open, or on its way there.
     Open,
-    /// On its way out. It takes no input any more.
+    /// On its way out. It has no focus and takes no keys; only [`Overlays::undo`] still works on a toast.
     Leaving,
 }
 
 /// What sheets, menus and toasts have in common.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layer {
-    /// The focus scope of the overlay's elements, which is also its name.
+    /// The focus scope of the overlay's elements, which is also its name: no other overlay has the same.
     pub scope: Scope,
     /// Where the overlay is in its life.
     pub phase: Phase,
@@ -85,8 +88,13 @@ pub struct Item {
     pub icon: String,
     /// A shortcut or the present value, shown at the end of the line; empty for none.
     pub hint: String,
-    /// Whether the item is the chosen one of its level; `None` where nothing is to choose.
+    /// Whether the item is the chosen one of its level or, for a [`toggle`](Self::toggle), on; `None` for all others.
     pub tick: Option<bool>,
+    /// The tick says on or off, instead of which item is chosen. A menu does not open with its focus on a toggle just
+    /// because it is on.
+    pub toggle: bool,
+    /// The action leaves the menu open, for [`Overlays::refresh_menu`] to show what changed.
+    pub keep_open: bool,
     /// The item removes something.
     pub danger: bool,
 }
@@ -94,7 +102,7 @@ pub struct Item {
 /// What choosing a menu item does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemKind {
-    /// Closes the menu and gives this token to whoever opened it.
+    /// Gives this token to whoever opened the menu, and closes it unless the item has [`keep_open`](Item::keep_open).
     Action(i32),
     /// Shows these items in place of the list.
     Submenu(Vec<Item>),
@@ -110,6 +118,8 @@ impl Item {
             icon: String::new(),
             hint: String::new(),
             tick: None,
+            toggle: false,
+            keep_open: false,
             danger: false,
         }
     }
@@ -221,12 +231,31 @@ impl Menu {
         back.into_iter().chain(items).collect()
     }
 
-    /// Selects the ticked item, else the first; not the back line.
+    /// Selects the chosen item, else the first; not the back line.
     fn select_first(&mut self) {
         let items = self.items();
-        let ticked = items.iter().position(|item| item.tick == Some(true));
+        let is_chosen = |item: &Item| item.tick == Some(true) && !item.toggle;
+        let chosen = items.iter().position(is_chosen);
         let first = || self.rows().into_iter().find(|row| *row != Row::Back);
-        self.selected = ticked.map(Row::Item).or_else(first);
+        self.selected = chosen.map(Row::Item).or_else(first);
+    }
+
+    /// Replaces the items. The level and the selected line stay where they still exist.
+    fn refresh(&mut self, root: Vec<Item>) {
+        let mut items = root.as_slice();
+        let still_there = self.path.iter().take_while(|index| {
+            items = items.get(**index).map_or(&[], Item::submenu);
+            !items.is_empty()
+        });
+        let depth = still_there.count();
+        self.root = root;
+        if let Some(opened) = self.path.drain(depth..).next() {
+            self.selected = Some(Row::Item(opened));
+            self.slide = -1;
+        }
+        if !self.selected.is_some_and(|row| self.rows().contains(&row)) {
+            self.select_first();
+        }
     }
 
     /// Selects the next line, from the last on to the first.
@@ -336,21 +365,40 @@ impl Overlays {
         self.sheets.push(Layer::new(scope, now));
     }
 
-    /// Opens a menu with its first item selected. A menu that is open closes.
+    /// Opens a menu with its chosen item selected, else the first. A menu that is open closes.
     pub fn open_menu(&mut self, scope: Scope, items: Vec<Item>, now: Duration) {
         self.tooltip = None;
         self.close_menu(now);
         self.menus.push(Menu::new(Layer::new(scope, now), items));
     }
 
+    /// Gives the open menu with this scope new items, such as after an action that keeps it open. The level and the
+    /// selected line stay where they still exist. Ignored when the menu is no longer open.
+    pub fn refresh_menu(&mut self, scope: Scope, items: Vec<Item>) {
+        if let Some(menu) = self.open_menu_mut()
+            && menu.layer.scope == scope
+        {
+            menu.refresh(items);
+        }
+    }
+
     /// Shows a toast in place of the one before. `undo` is the token that [`undo`](Self::undo) returns; without one the
-    /// toast has no Undo button.
-    pub fn show_toast(&mut self, scope: Scope, text: &str, undo: Option<i32>, now: Duration) {
-        self.toast = Some(Toast {
+    /// toast has no Undo button. Returns the scope of the toast that was replaced, for the focus engine to forget:
+    /// [`advance`](Self::advance) does not report it.
+    #[must_use = "the focus engine must forget the replaced toast"]
+    pub fn show_toast(
+        &mut self,
+        scope: Scope,
+        text: &str,
+        undo: Option<i32>,
+        now: Duration,
+    ) -> Option<Scope> {
+        let replaced = self.toast.replace(Toast {
             layer: Layer::new(scope, now),
             text: text.to_owned(),
             undo,
         });
+        replaced.map(|toast| toast.layer.scope)
     }
 
     /// The overlay exists in its closed form since the last turn: now it can animate to its open one.
@@ -421,19 +469,22 @@ impl Overlays {
         }
     }
 
-    /// Enter or a click on the selected line of the open menu: opens a submenu, goes back, or closes the menu and
-    /// returns the token of the action.
+    /// Enter or a click on the selected line of the open menu: opens a submenu, goes back, or returns the token of
+    /// the action and closes the menu, unless the item keeps it open.
     pub fn activate_in_menu(&mut self, now: Duration) -> Option<i32> {
         let menu = self.open_menu_mut()?;
         let Row::Item(index) = menu.selected? else {
             menu.go_back();
             return None;
         };
-        let ItemKind::Action(token) = menu.items()[index].kind else {
+        let item = &menu.items()[index];
+        let ItemKind::Action(token) = item.kind else {
             menu.enter();
             return None;
         };
-        menu.layer.leave(now);
+        if !item.keep_open {
+            menu.layer.leave(now);
+        }
         Some(token)
     }
 
@@ -445,7 +496,9 @@ impl Overlays {
         Some(token)
     }
 
-    /// The pointer came to rest on a button that has a tooltip.
+    /// The pointer came to rest on a button that has a tooltip. The caller must call
+    /// [`hide_tooltip`](Self::hide_tooltip) when the layer or page of the button ends: the button goes without a report
+    /// that the pointer left it, and only an opening sheet or menu hides the tooltip by itself.
     pub fn hover(&mut self, text: &str, anchor: Rect, now: Duration) {
         self.tooltip = Some(Tooltip {
             text: text.to_owned(),
@@ -455,7 +508,8 @@ impl Overlays {
         });
     }
 
-    /// The pointer left the button or was pressed: the tooltip hides, or does not show.
+    /// The pointer left the button or was pressed, or the button's layer or page ends: the tooltip hides, or does not
+    /// show.
     pub fn hide_tooltip(&mut self) {
         self.tooltip = None;
     }
@@ -743,6 +797,94 @@ mod tests {
     }
 
     #[test]
+    fn a_ticked_toggle_is_not_selected_first() {
+        let looping = Item {
+            tick: Some(true),
+            toggle: true,
+            ..action("Loop", 1)
+        };
+        let normal = Item {
+            tick: Some(true),
+            ..action("Normal", 2)
+        };
+        let mut overlays = overlays();
+        overlays.open_menu(MENU, vec![action("Play", 0), looping.clone()], ms(0));
+        assert_eq!(selected(&overlays), Some(Row::Item(0)));
+        overlays.open_menu(SECOND, vec![action("Play", 0), looping, normal], ms(0));
+        assert_eq!(selected(&overlays), Some(Row::Item(2)), "the choice");
+    }
+
+    /// Title and Year, of which one is ticked and both keep the menu open, and Show › (All).
+    fn sorts(ticked: i32) -> Vec<Item> {
+        let sort = |label, token| Item {
+            tick: Some(token == ticked),
+            keep_open: true,
+            ..action(label, token)
+        };
+        let show = submenu("Show", vec![action("All", 20)]);
+        vec![sort("Title", 0), sort("Year", 1), show]
+    }
+
+    #[test]
+    fn an_item_can_keep_the_menu_open_while_its_tick_moves() {
+        let mut overlays = overlays();
+        overlays.open_menu(MENU, sorts(0), ms(0));
+        overlays.opened(MENU);
+        overlays.move_in_menu(Down);
+        assert_eq!(overlays.activate_in_menu(ms(10)), Some(1));
+        assert_eq!(menu(&overlays).layer.phase, Open);
+        overlays.move_in_menu(Up);
+        overlays.refresh_menu(MENU, sorts(1));
+        assert_eq!(menu(&overlays).items(), sorts(1));
+        assert_eq!(selected(&overlays), Some(Row::Item(0)), "not the tick");
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_level_while_it_exists() {
+        let mut overlays = overlays();
+        overlays.open_menu(MENU, sorts(0), ms(0));
+        overlays.select_in_menu(Row::Item(2));
+        overlays.move_in_menu(Right);
+        overlays.move_in_menu(Up);
+        overlays.refresh_menu(MENU, sorts(1));
+        assert_eq!(menu(&overlays).title(), Some("Show"));
+        assert_eq!(selected(&overlays), Some(Row::Back));
+
+        let mut without = sorts(1);
+        without[2] = action("Reset", 3);
+        overlays.refresh_menu(MENU, without);
+        assert_eq!(menu(&overlays).title(), None);
+        assert_eq!(menu(&overlays).slide(), -1);
+        assert_eq!(selected(&overlays), Some(Row::Item(2)));
+
+        overlays.refresh_menu(MENU, vec![action("Play", 0)]);
+        assert_eq!(selected(&overlays), Some(Row::Item(0)), "the line is gone");
+    }
+
+    #[test]
+    fn a_refresh_goes_back_when_the_opened_item_is_gone() {
+        let mut overlays = with_menu();
+        overlays.move_in_menu(Down);
+        overlays.move_in_menu(Right);
+        overlays.move_in_menu(Down);
+        overlays.move_in_menu(Right);
+        assert_eq!(menu(&overlays).title(), Some("Best"));
+        overlays.refresh_menu(MENU, vec![action("Play", 10)]);
+        assert_eq!(menu(&overlays).depth(), 0);
+        assert_eq!(selected(&overlays), Some(Row::Item(0)));
+    }
+
+    #[test]
+    fn a_refresh_is_for_the_open_menu_only() {
+        let mut overlays = with_menu();
+        overlays.refresh_menu(SECOND, sorts(0));
+        assert_eq!(menu(&overlays).items(), items(), "another menu");
+        overlays.close_menu(ms(10));
+        overlays.refresh_menu(MENU, sorts(0));
+        assert_eq!(menu(&overlays).items(), items(), "it closes");
+    }
+
+    #[test]
     fn a_level_knows_its_depth_and_where_it_came_from() {
         let mut overlays = with_menu();
         let level = |overlays: &Overlays| (menu(overlays).depth(), menu(overlays).slide());
@@ -846,7 +988,7 @@ mod tests {
         overlays.open_menu(MENU, vec![submenu("Empty", Vec::new())], ms(0));
         overlays.move_in_menu(Right);
         assert_eq!(menu(&overlays).title(), None);
-        overlays.open_menu(MENU, Vec::new(), ms(0));
+        overlays.open_menu(SECOND, Vec::new(), ms(0));
         for direction in [Up, Down, Left, Right] {
             assert!(overlays.move_in_menu(direction));
         }
@@ -858,11 +1000,12 @@ mod tests {
     #[test]
     fn a_new_toast_replaces_the_old_and_restarts_its_time() {
         let mut overlays = overlays();
-        overlays.show_toast(TOAST, "First", None, ms(0));
+        assert_eq!(overlays.show_toast(TOAST, "First", None, ms(0)), None);
         overlays.opened(TOAST);
         assert_eq!(overlays.toast().unwrap().layer.phase, Open);
         assert_eq!(overlays.next_wake(), Some(ms(4000)));
-        overlays.show_toast(SECOND, "Second", None, ms(3000));
+        let replaced = overlays.show_toast(SECOND, "Second", None, ms(3000));
+        assert_eq!(replaced, Some(TOAST), "for the focus engine to forget");
         assert_eq!(overlays.next_wake(), Some(ms(7000)));
         assert_eq!(overlays.advance(ms(6999)), []);
         let toast = overlays.toast().unwrap();
@@ -883,7 +1026,7 @@ mod tests {
     fn undo_returns_the_token_once() {
         let mut overlays = overlays();
         assert_eq!(overlays.undo(ms(0)), None);
-        overlays.show_toast(TOAST, "Marked as watched", Some(7), ms(0));
+        let _ = overlays.show_toast(TOAST, "Marked as watched", Some(7), ms(0));
         assert!(overlays.toast().unwrap().has_undo());
         assert_eq!(overlays.undo(ms(100)), Some(7));
         assert!(!overlays.toast().unwrap().has_undo());
@@ -894,7 +1037,7 @@ mod tests {
     #[test]
     fn undo_in_a_fading_toast_does_not_hold_it_up() {
         let mut overlays = overlays();
-        overlays.show_toast(TOAST, "Marked as watched", Some(7), ms(0));
+        let _ = overlays.show_toast(TOAST, "Marked as watched", Some(7), ms(0));
         overlays.advance(ms(4000));
         assert_eq!(overlays.undo(ms(4100)), Some(7));
         assert_eq!(overlays.next_wake(), Some(ms(4200)));
@@ -904,9 +1047,9 @@ mod tests {
     fn the_scopes_follow_what_is_open() {
         let mut overlays = overlays();
         assert_eq!(overlays.scopes(&PAGE), PAGE);
-        overlays.show_toast(TOAST, "Done", None, ms(0));
+        let _ = overlays.show_toast(SECOND, "Done", None, ms(0));
         assert_eq!(overlays.scopes(&PAGE), PAGE, "nothing to focus in it");
-        overlays.show_toast(TOAST, "Done", Some(1), ms(0));
+        let _ = overlays.show_toast(TOAST, "Done", Some(1), ms(0));
         assert_eq!(overlays.scopes(&PAGE), [TOAST, PAGE[0], PAGE[1]]);
         overlays.open_sheet(SHEET, ms(0));
         assert_eq!(overlays.scopes(&PAGE), [TOAST, SHEET]);
@@ -958,7 +1101,7 @@ mod tests {
     fn the_earliest_time_is_the_next_to_wake_at() {
         let mut overlays = with_menu();
         overlays.open_sheet(SHEET, ms(0));
-        overlays.show_toast(TOAST, "Done", None, ms(0));
+        let _ = overlays.show_toast(TOAST, "Done", None, ms(0));
         overlays.close_menu(ms(50));
         overlays.close_sheet(ms(0));
         assert_eq!(overlays.next_wake(), Some(ms(150)));
@@ -979,7 +1122,7 @@ mod tests {
             tooltip_delay: ms(600),
         });
         assert_eq!(overlays.advance(ms(100)), [SHEET]);
-        overlays.show_toast(TOAST, "Done", None, ms(100));
+        let _ = overlays.show_toast(TOAST, "Done", None, ms(100));
         assert_eq!(overlays.advance(ms(4099)), []);
         assert_eq!(overlays.advance(ms(4100)), [TOAST]);
     }

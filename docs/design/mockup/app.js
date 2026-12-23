@@ -166,7 +166,7 @@ function openMenu(anchor, items, opts = {}) {
   el.setAttribute('role', 'menu');
   $('#menus').append(el);
   const levels = [];
-  const render = (list, dir) => {
+  const render = (list, dir, at) => {
     const hasTick = list.some(i => i.tick !== undefined);
     const lvl = document.createElement('div');
     lvl.className = 'menu-lvl';
@@ -181,10 +181,12 @@ function openMenu(anchor, items, opts = {}) {
       if (b.hasAttribute('data-mback')) { levels.pop(); render(levels[levels.length - 1].items, -1); return; }
       const it = list[+b.dataset.mi];
       if (it.sub) { levels.push({title: it.label, items: typeof it.sub === 'function' ? it.sub() : it.sub}); render(levels[levels.length - 1].items, 1); return; }
-      if (it.keep) { it.act && it.act(); render(typeof opts.items === 'function' ? opts.items() : list); return; }
+      if (it.keep) { it.act && it.act(); render(typeof opts.items === 'function' ? opts.items() : list, 0, +b.dataset.mi); return; }
       closeMenu(); it.act && it.act();
     };
-    const first = $('.mi:not(.head)', lvl); if (first && !Q.has('shot')) first.focus({preventScroll: true});
+    // The focus goes to the item that kept the menu open, else to the ticked choice, else to the first item.
+    const chosen = at ?? list.findIndex(i => i.tick && !i.toggle);
+    const first = $('[data-mi="' + chosen + '"]', lvl) || $('.mi:not(.head)', lvl); if (first && !Q.has('shot')) first.focus({preventScroll: true});
     place();
   };
   const place = () => {
@@ -612,7 +614,7 @@ function itemMenuItems(x) {
     {label: inProgress(x) ? 'Resume' : 'Play', icon: 'ph-play', act: () => openPlayer(x.id)},
     {label: watched ? 'Mark as unwatched' : 'Mark as watched', icon: 'ph-check-circle', act: () => setWatched(x, !watched)},
     {label: 'Add to playlist', icon: 'ph-list-plus', sub: PLAYLISTS.map(p => ({label: p, act: () => toast('Added to ' + p)}))},
-    {label: 'Loop', icon: 'ph-repeat', tick: false, act: () => toast('Loop is on for ' + x.title)},
+    {label: 'Loop', icon: 'ph-repeat', tick: false, toggle: true, act: () => toast('Loop is on for ' + x.title)},
     {label: 'Rate', icon: 'ph-star', sub: [5, 4, 3, 2, 1].map(n => ({label: '★'.repeat(n), act: () => toast('Rated ' + n + ' out of 5')}))},
     {sep: true},
     {label: 'Edit metadata…', icon: 'ph-pencil-simple', act: () => editMetaSheet(x)},

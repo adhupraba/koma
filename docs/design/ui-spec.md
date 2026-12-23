@@ -208,7 +208,10 @@ Only glass sheets have the hairline.
 ## 4. Menus, tooltips and toasts
 - **Menus** are glass popups (radius 14, 240–340 wide) that fade in and drop 4 px (`motion-menu`) and fade out
   when they close. Items: icon,
-  label, optional hint or value, tick column when choices are exclusive, caret for submenus. **Submenus open in
+  label, optional hint or value, tick column for exclusive choices and on/off items (Loop), caret for submenus. A menu
+  or submenu opens with the focus on the ticked choice, else on its first item; an on/off item that is ticked does not
+  count. Choosing an item closes the menu, except in the sort menu's list of orders: there it stays open, the tick
+  moves and the focus stays. **Submenus open in
   place**: the list slides sideways and gains a back row with the submenu's name. Arrow keys move, → or Enter
   opens a submenu, ← or Esc goes back, Esc closes. A menu that is longer than the window has room for, such as a
   select with many options, ends 8 px from the window's edges and scrolls inside, with a thin bar at the right; the
