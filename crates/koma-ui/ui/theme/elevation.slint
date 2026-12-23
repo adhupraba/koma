@@ -15,10 +15,11 @@ export global Elevation {
     out property <Shadow> menu: { offset-y: 18px, blur: 40px, color: #000000.with-alpha(45% / 62%) };
     out property <Shadow> sheet-glass: { offset-y: 40px, blur: 100px, color: #000000.with-alpha(55% / 82%) };
 
-    // glow-bulb, 6 to 10 px by element as in the mock-up: progress bulbs, hero rotation bulbs, the active tab's dot.
+    // glow-bulb, 6 to 10 px by element as in the mock-up: progress bulbs, hero rotation bulbs, the active tab's dot. The dot's
+    // is 10 px there, but Slint's shadow looks like that at 9.
     out property <Shadow> glow-bulb: { offset-y: 0px, blur: 6px, color: Palette.accent };
     out property <Shadow> glow-rotation: { offset-y: 0px, blur: 8px, color: Palette.accent };
-    out property <Shadow> glow-dot: { offset-y: 0px, blur: 10px, color: Palette.accent };
+    out property <Shadow> glow-dot: { offset-y: 0px, blur: 9px, color: Palette.accent };
 
     out property <Shadow> knob: { offset-y: 1px, blur: 4px, color: #000000.with-alpha(40%) };
 

@@ -814,7 +814,7 @@ fn shadows_glows_and_blur_match_the_design() {
         8.0,
         accent,
     );
-    assert_shadow("glow-dot", elevation.get_glow_dot(), 0.0, 10.0, accent);
+    assert_shadow("glow-dot", elevation.get_glow_dot(), 0.0, 9.0, accent);
     assert!(close(elevation.get_glass_blur(), 24.0));
     assert!(close(elevation.get_glass_bar_blur(), 20.0));
 }
