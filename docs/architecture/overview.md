@@ -21,7 +21,7 @@ unifies third-party features between test builds ([ADR-0055](../adr/0055-shared-
 | Crate | Responsibility | unsafe |
 |---|---|---|
 | koma-app | composition root, startup, shared GPU setup via `koma_render::open_device`, single instance, command line (today a skeleton that carries the application identity used by packaging) | no ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)) |
-| koma-ui | Slint UI, theme tokens, view-models, navigation, focus, motion, in-window overlays; so far the tokens and focus engine ([README](../../crates/koma-ui/README.md)) | no |
+| koma-ui | Slint UI, theme tokens, view-models, navigation, focus, motion, in-window overlays; so far the tokens, focus and input map ([README](../../crates/koma-ui/README.md)) | no |
 | koma-core | domain types, commands/events, traits, use-cases (no IO); since step 2: media time, source paths, the Playable and the `RandomAccess` byte stream; since step 5b: zero-operation `hw` seal module ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)) ([README](../../crates/koma-core/README.md)) | **seal only** (`hw` module: zero unsafe operations, `pub unsafe fn` constructors only) |
 | koma-db | SQLite (`library.db`, `user.db`), migrations, backups, integrity check, repositories, FTS, settings | no |
 | koma-library | scan, change detection, source availability, filename parser, matcher, jobs | no |

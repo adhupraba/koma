@@ -4,6 +4,7 @@
 //! [`FocusEngine::report`] calls, one for each element of the active scopes, and then [`FocusEngine::resolve`].
 #![forbid(unsafe_code)]
 
+pub mod list;
 pub mod spatial;
 
 use std::collections::VecDeque;

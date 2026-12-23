@@ -236,14 +236,14 @@ Names may change while building; a change is made here first, because other lane
 
 ### Task 5: List movement
 
-- [ ] Write failing tests: one row, a full grid, a short last row (Down from above the gap goes to the last item), all four edges, zero and one item; `visible` at the start, middle and end, with overscan, an empty list and a viewport of zero.
-- [ ] Implement. Commit: `feat(ui): move the focus inside long lists`
+- [x] Write failing tests: one row, a full grid, a short last row (Down from above the gap goes to the last item), all four edges, zero and one item; `visible` at the start, middle and end, with overscan, an empty list and a viewport of zero.
+- [x] Implement. Commit: `feat(ui): move the focus inside long lists`
 
 ### Task 9: Input map
 
-- [ ] Write a failing table test for every key in UI spec §6 that is not a player key, with and without modifiers, and with `editing` on and off. Backspace and `/` do nothing special while editing; Esc always goes back.
-- [ ] Write failing tests for the gamepad: A, B, D-pad; the stick below and above the dead zone; the dominant axis wins; key repeat starts after a delay and stops on release.
-- [ ] Implement. Commit: `feat(ui): map keys and gamepad to commands`
+- [x] Write a failing table test for every key in UI spec §6 that is not a player key, with and without modifiers, and with `editing` on and off. Backspace and `/` do nothing special while editing; Esc always goes back.
+- [x] Write failing tests for the gamepad: A, B, D-pad; the stick below and above the dead zone; the dominant axis wins; key repeat starts after a delay and stops on release.
+- [x] Implement. Commit: `feat(ui): map keys and gamepad to commands`
 
 ## PR 7-3
 
