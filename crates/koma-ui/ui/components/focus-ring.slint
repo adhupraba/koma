@@ -15,6 +15,7 @@ export component FocusRing inherits Rectangle {
         height: root.height + 2 * root.reach;
         border-width: Size.focus-ring-width;
         border-color: Palette.focus-ring;
-        border-radius: root.radius + root.reach;
+        // The ring of a square element is square, as in the mock-up.
+        border-radius: root.radius > 0px ? root.radius + root.reach : 0px;
     }
 }

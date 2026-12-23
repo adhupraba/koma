@@ -239,7 +239,7 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 - **Switch:** 44 × 26, brass when on; **check box:** 22 px rounded square, brass when checked.
 - **Slider:** 3 px rail, brass fill, 16 px ivory knob. **Field:** 44 px, radius 10, brass inner border when focused.
 - **Select:** pill with value and caret; opens a menu of options.
-- **Focus ring:** 2 px brass, 3 px outside every focusable element. Cards ring their artwork only; text fields
+- **Focus ring:** 2 px brass, 3 px outside every focusable element, round only where the element is. Cards ring their artwork only; text fields
   show focus on their container (the field's brass border, the search underline), never as a box around the text.
 - **Artwork:** placeholder in the title's dark colour, then the image fades in (`motion-artwork`).
 
