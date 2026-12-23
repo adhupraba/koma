@@ -1,8 +1,8 @@
 # ADR-0061: Mutants of code for other systems are left out
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
-- **Proposed by:** Claude
+- **Proposed by:** Claude · **Approval:** Claude, with the project owner's delegation, 2026-12-23
 - **Refines:** [ADR-0008](0008-testing-and-coverage.md)
 - **Related:** [ADR-0019](0019-workspace-and-crate-boundaries.md), [testing strategy](../testing/strategy.md)
 
@@ -10,7 +10,7 @@
 `koma-platform` has whole modules that only one system compiles. cargo-mutants does not understand conditional
 compilation such as `#[cfg(target_os = "linux")]` and reports the mutants of other systems' functions as missed
 ([its documentation](https://mutants.rs/limitations.html), read 2026-12-23). The gate would therefore fail on Windows for
-every change to a Linux module. Until now both variants stood in one function, which does not work for a module whose
+every change to a Linux module. Until now both variants in `koma-platform` stood in one function, which does not work for a module whose
 dependencies exist on one system only.
 
 ## Decision
@@ -29,7 +29,7 @@ dependencies exist on one system only.
 - While macOS is off in CI, a `macos.rs` is mutated nowhere. The catch-up run that turning macOS on again needs
   ([progress](../progress.md#in-flight)) must include every `macos.rs`.
 - A file with one of these names must not hold code that other systems compile too: its mutants would be tested on one
-  system only. `check-os-files` finds a declaration without the `cfg`; it does not follow `#[path]`.
+  system only. `check-os-files` finds a declaration without the `cfg`; it does not follow `#[path]`. One correct declaration of a file is enough for it, and it skips files at the repository root.
 
 ## Alternatives considered
 - **Compile the module for tests on every system:** the Windows build would need a D-Bus library for tests of code that
