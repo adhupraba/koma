@@ -154,6 +154,8 @@ struct ClickRun {
     /// What was open when the first of them began: the level of the menu, and the page.
     level: Option<MenuLevel>,
     page: Option<Scope>,
+    /// Whether the first of them was on a control for the pointer only.
+    is_on_aid: bool,
 }
 
 /// A menu and its [`turns`](Menu::turns), which together name one level that it showed.
@@ -444,8 +446,9 @@ impl Shell {
         self.overlays.hide_tooltip();
     }
 
-    /// The left button went down on a control, at this place in the window.
-    pub fn click_begins(&mut self, place: Point, now: Duration) {
+    /// The left button went down on a control, at this place in the window. An `aid` is a control for the pointer only, as
+    /// the buttons of a shelf.
+    pub fn click_begins(&mut self, place: Point, aid: bool, now: Duration) {
         let last = Press { place, at: now };
         let run = self.clicks.take().filter(|run| last.repeats(&run.last));
         self.clicks = Some(match run {
@@ -454,6 +457,7 @@ impl Shell {
                 last,
                 level: self.menu_level(),
                 page: self.current_page(),
+                is_on_aid: aid,
             },
         });
     }
@@ -461,16 +465,18 @@ impl Shell {
     /// Whether a click of the pointer on a control of this scope counts. It does not in a layer on its way out, nor in a
     /// menu that got to this level, or a page that became the current one, only after the clicks began: the second click of
     /// a double click that opened it was not meant for what is there now. The top bar takes every click, so Back can be
-    /// clicked quickly. Keys and screen readers do not ask.
+    /// clicked quickly. An `aid`, a control for the pointer only, goes when it has nothing left to do, so clicks that began
+    /// on one count only for such controls and not for what was below it. Keys and screen readers do not ask.
     #[must_use]
-    pub fn takes_click(&self, scope: Scope) -> bool {
+    pub fn takes_click(&self, scope: Scope, aid: bool) -> bool {
         let level = self.menu_level();
         let is_in_menu = level.is_some_and(|(menu, _)| menu == scope);
         let clicks = self.clicks.as_ref();
         let is_stray = is_in_menu && clicks.is_some_and(|run| run.level != level);
         let page = self.current_page();
         let is_on_new_page = page == Some(scope) && clicks.is_some_and(|run| run.page != page);
-        !is_stray && !is_on_new_page && !self.overlays.is_leaving(scope)
+        let is_below_aid = !aid && clicks.is_some_and(|run| run.is_on_aid);
+        !is_stray && !is_on_new_page && !is_below_aid && !self.overlays.is_leaving(scope)
     }
 
     fn current_page(&self) -> Option<Scope> {
@@ -1351,29 +1357,29 @@ mod tests {
         let place = |x| Point { x, y: 20.0 };
         let mut shell = shell();
         // The first click opens the menu, or a level of it, and the others of the run fall on the new one.
-        shell.click_begins(place(0.0), ms(0));
-        assert!(shell.takes_click(PAGE));
+        shell.click_begins(place(0.0), false, ms(0));
+        assert!(shell.takes_click(PAGE, false));
         let menu = shell.open_menu(items(), anchor(), ms(10));
         for time in [300, 600, 900] {
-            shell.click_begins(place(0.0), ms(time));
-            assert!(!shell.takes_click(menu), "{time}");
-            assert!(shell.takes_click(PAGE), "only the menu is new");
+            shell.click_begins(place(0.0), false, ms(time));
+            assert!(!shell.takes_click(menu, false), "{time}");
+            assert!(shell.takes_click(PAGE, false), "only the menu is new");
         }
         // After a pause, and at once at another place.
-        shell.click_begins(place(0.0), ms(1400));
-        assert!(shell.takes_click(menu));
+        shell.click_begins(place(0.0), false, ms(1400));
+        assert!(shell.takes_click(menu, false));
         shell.choose_in_menu("0/1", ms(1410));
-        shell.click_begins(place(0.0), ms(1500));
-        assert!(!shell.takes_click(menu));
-        shell.click_begins(place(40.0), ms(1510));
-        assert!(shell.takes_click(menu));
+        shell.click_begins(place(0.0), false, ms(1500));
+        assert!(!shell.takes_click(menu, false));
+        shell.click_begins(place(40.0), false, ms(1510));
+        assert!(shell.takes_click(menu, false));
         shell.choose_in_menu("1/back", ms(1520));
-        shell.click_begins(place(40.0), ms(1600));
-        assert!(!shell.takes_click(menu));
-        shell.click_begins(place(0.0), ms(1610));
-        assert!(shell.takes_click(menu));
+        shell.click_begins(place(40.0), false, ms(1600));
+        assert!(!shell.takes_click(menu, false));
+        shell.click_begins(place(0.0), false, ms(1610));
+        assert!(shell.takes_click(menu, false));
         shell.close_menu(ms(1620));
-        assert!(!shell.takes_click(menu), "it leaves");
+        assert!(!shell.takes_click(menu, false), "it leaves");
     }
 
     #[test]
@@ -1381,22 +1387,42 @@ mod tests {
         let place = Point { x: 9.0, y: 9.0 };
         let mut shell = home();
         let (first, second) = (Scope(10), Scope(11));
-        shell.click_begins(place, ms(0));
-        assert!(shell.takes_click(first));
+        shell.click_begins(place, false, ms(0));
+        assert!(shell.takes_click(first, false));
         shell.open_page(film("a"), ms(10));
         for time in [300, 600] {
-            shell.click_begins(place, ms(time));
-            assert!(!shell.takes_click(second), "{time}");
-            assert!(shell.takes_click(BAR), "Back can be clicked quickly");
+            shell.click_begins(place, false, ms(time));
+            assert!(!shell.takes_click(second, false), "{time}");
+            assert!(shell.takes_click(BAR, false), "Back can be clicked quickly");
         }
-        shell.click_begins(place, ms(1200));
-        assert!(shell.takes_click(second), "after a pause");
+        shell.click_begins(place, false, ms(1200));
+        assert!(shell.takes_click(second, false), "after a pause");
         shell.command(Command::Back, ms(1210));
-        shell.click_begins(place, ms(1300));
-        assert!(!shell.takes_click(first), "the way back is the same");
+        shell.click_begins(place, false, ms(1300));
+        assert!(!shell.takes_click(first, false), "the way back is the same");
         let elsewhere = Point { x: 90.0, y: 9.0 };
-        shell.click_begins(elsewhere, ms(1310));
-        assert!(shell.takes_click(first));
+        shell.click_begins(elsewhere, false, ms(1310));
+        assert!(shell.takes_click(first, false));
+    }
+
+    #[test]
+    fn clicks_that_began_on_a_pointer_aid_do_not_reach_what_is_below_it() {
+        let place = Point { x: 9.0, y: 9.0 };
+        let mut shell = home();
+        let page = Scope(10);
+        shell.click_begins(place, true, ms(0));
+        assert!(shell.takes_click(page, true));
+        // The aid has gone.
+        for time in [300, 600] {
+            shell.click_begins(place, false, ms(time));
+            assert!(!shell.takes_click(page, false), "{time}");
+        }
+        shell.click_begins(place, true, ms(700));
+        assert!(shell.takes_click(page, true), "it is back");
+        shell.click_begins(place, false, ms(1300));
+        assert!(shell.takes_click(page, false), "after a pause");
+        shell.click_begins(place, true, ms(1400));
+        assert!(shell.takes_click(page, true), "clicks from elsewhere");
     }
 
     #[test]
@@ -1404,8 +1430,8 @@ mod tests {
         let mut shell = shell();
         let menu = shell.open_menu(orders(0), anchor(), ms(0));
         for time in [100, 200, 300] {
-            shell.click_begins(Point { x: 9.0, y: 9.0 }, ms(time));
-            assert!(shell.takes_click(menu));
+            shell.click_begins(Point { x: 9.0, y: 9.0 }, false, ms(time));
+            assert!(shell.takes_click(menu, false));
             assert!(shell.choose_in_menu("0/1", ms(time)).is_some());
             shell.refresh_menu(menu, orders(1));
         }

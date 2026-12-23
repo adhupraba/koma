@@ -16,6 +16,8 @@ export component Control inherits Rectangle {
     // Whether using the control gives it the focus. One that leaves the focus alone also works above a layer that covers it,
     // as the window buttons do.
     in property <bool> takes-focus: true;
+    // A shortcut for the pointer to what keys reach in another way: no key goes to it, and it never has the focus.
+    in property <bool> pointer-only;
     // Whether the control can be used: it is enabled and no layer covers it.
     out property <bool> active: link.active;
     out property <bool> focused: focus-scope.has-focus;
@@ -31,7 +33,7 @@ export component Control inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => {
         // Unlike the pointer, a screen reader reaches a covered control too.
-        if (!root.takes-focus) {
+        if (!root.takes-focus || root.pointer-only) {
             if (root.enabled) {
                 root.clicked();
             }
@@ -75,7 +77,7 @@ export component Control inherits Rectangle {
         scope: root.scope;
         node: root.node;
         keys: root.keys;
-        available: root.enabled;
+        available: root.enabled && !root.pointer-only;
         reach: root.ring ? ring.reach : 0px;
         take => {
             focus-scope.focus();
@@ -92,7 +94,7 @@ export component Control inherits Rectangle {
                         focus-scope.focus();
                     }
                     if (event.button == PointerEventButton.left) {
-                        FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, root.pointer-only);
                         if (!FocusBridge.leaving(root.scope)) {
                             root.dragged(self.mouse-x);
                         }
@@ -107,7 +109,7 @@ export component Control inherits Rectangle {
             }
         }
         clicked => {
-            if (FocusBridge.takes-click(root.scope)) {
+            if (FocusBridge.takes-click(root.scope, root.pointer-only)) {
                 root.clicked();
             }
         }

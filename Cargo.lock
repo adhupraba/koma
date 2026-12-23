@@ -2750,6 +2750,7 @@ dependencies = [
  "fluent-syntax",
  "i-slint-backend-testing",
  "i-slint-common",
+ "i-slint-core",
  "koma-features",
  "koma-platform",
  "slint",

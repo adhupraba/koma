@@ -33,6 +33,8 @@ slint-build = "~1.19.1"
 fluent-syntax = "0.12.0"
 # The mock renderer only: no window, no pixels. Its version must be Slint's own (its README, checked 2026-12-23).
 i-slint-backend-testing = "~1.19.1"
+# For the phases of a trackpad's events, which Slint's public events do not have. Slint enables its features.
+i-slint-core = { version = "~1.19.1", default-features = false }
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }

@@ -154,7 +154,13 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A held Enter acts once: repeated presses are ignored.
 - Sheets and menus accept the wheel, so that the page below does not scroll.
 - A turn of the wheel over a shelf that goes both ways belongs to the shelf when more of it goes sideways, else to the page
-  (`focus::list::drifts`). With Shift, a wheel that turns only up or down still scrolls the shelf.
+  (`focus::list::drifts`). With Shift the two directions change places, so the wheel scrolls the shelf.
+- The buttons at the ends of a shelf are controls with `pointer-only`: no census, Tab or arrow key finds them, and using them
+  leaves the focus where it is. Give a shelf the `art-height` of its items, so that the buttons are centred on the pictures.
+  `focus::list::Row` says where a click leads and whether a button shows. A run of clicks that began on such a control counts
+  only for such controls (`Shell::takes_click`): the button goes at the end of the shelf, and the second click of a double
+  click would open the card below it. The buttons are created when the pointer first comes over the shelf, so a page that is
+  only looked at pays nothing for them.
 - Opacity and transforms go on `Glass` itself, never on a parent.
 - No `Glass` in the content of a page. While a sheet or menu covers the page, Slint keeps that content as one picture, and
   glass in it would no longer blur what lies outside, the page's background (read in Slint 1.19.1 on 2026-12-23:
@@ -199,6 +205,12 @@ Where the catalogue gives a range, there is one token per element with the mock-
   shows it (`i-slint-core-1.19.1/window.rs`, `publish_focus_item`), but not for an element larger than the view (headless
   test). In a page, the `FocusScope` of `Control` is therefore larger than any window (`Size.beyond`), and Koma scrolls.
 - A `Rectangle` component outside a layout is as wide as its parent unless it gets a width.
+- With Shift held, a `Flickable` swaps the two directions of the wheel, except on macOS, where the system does it
+  (`scroll_delta` in `i-slint-core-1.19.1/items/flickable.rs`); `TouchArea.scroll-event` gets them as they came (2026-12-24).
+- `flicked` tells of the wheel, a trackpad and a finger, not of `scroll-to` (same file, 2026-12-24).
+- A `TouchArea` around others has `has-hover` also while the pointer is on one of them; one below them does not (headless test).
+- The phases of a trackpad's events (`Started`, `Moved`, `Ended`) are not in Slint's public events. The tests send them with
+  the hidden `WindowEvent::internal` of `i-slint-core`, a dev-dependency for that only.
 - A `Flickable` that can scroll sideways takes every turn of the wheel with a sideways part and drops the rest of it
   (`i-slint-core-1.19.1/items/flickable.rs:591-604`); `interactive` does not change that. One whose content is as wide as
   itself leaves the turn to what is below. `Shelf` does this for the one event: a `TouchArea` above the content sets
