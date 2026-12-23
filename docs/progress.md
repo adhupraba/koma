@@ -30,7 +30,7 @@ Phase 1 step 6 (`koma-subs`) is implemented ([6a plan](superpowers/plans/2026-12
 
 ## In flight
 - **macOS CI is off** (2026-12-23, owner request) from #105 until the owner takes it up again at the end: `gate / macos`, `mutants / macos` and `package / macos` do not run and are not required, so nothing checks the macOS build, gates, mutants or installer on pull requests or pushes to `main`. CI on pull requests and `main` runs Linux and Windows only (`release.yml` still builds on macOS for tags and manual runs); this overrides the macOS and ten-check statements in AGENTS.md and CONTRIBUTING.md. To restore, uncomment the macOS matrix entries in `ci.yml` and `package.yml` and add the three checks back to the "main protection" ruleset (`.github/rulesets/main-protection.json` still lists them). #95 to #101 also had no macOS jobs, and some macOS jobs of #90, #93 and #94 were cancelled before they completed. The mutants of those changes, and of everything merged from #105 on, stay unchecked on macOS, so turning it back on needs a catch-up run.
-- Phase 1 step 7 (`koma-ui`, [plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), [README](../crates/koma-ui/README.md)): tasks 1 to 11 and the shell state of task 12 are built and tested headlessly: theme tokens, bundled fonts and icons, the string lint, focus engine, page stack, overlay state and placement, input map, button order, strings and shell state. Nothing of it has been seen in a window yet. Tasks up to 14 are built and follow in stacked pull requests; next: 7-4b (the Slint bridge, components and overlays). [ADR-0059](adr/0059-unsafe-in-generated-slint-code.md) (unsafe code in generated Slint modules) is Accepted.
+- Phase 1 step 7 (`koma-ui`, [plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), [README](../crates/koma-ui/README.md)): tasks 1 to 14 are built and tested headlessly: theme tokens, bundled fonts and icons, the string lint, focus engine, page stack, overlays, input map, button order, strings, the Slint bridge, the components, and sheets, menus, toasts and tooltips. Nothing of it has been seen in a window yet. Next: task 15 (top bar, page host, splash and the gallery), whose gallery is also where V-16, V-18, V-20 and V-73 are checked. [ADR-0059](adr/0059-unsafe-in-generated-slint-code.md) (unsafe code in generated Slint modules) is Accepted. Since the review of tasks 1 to 14, sheets and menus that are too long scroll and show the focused element, and screen reader actions leave covered and disabled controls alone.
 - Phase 1 step 6c ([plan](superpowers/plans/2026-12-22-phase1-step6c-subtitle-playback.md)) is complete: all eight pull requests are merged.
 - The mutation gate runs the mutated module's tests first ([ADR-0056](adr/0056-mutated-module-tests-first.md), 2026-12-23): 50 `koma-render` mutants went from 26 s to 9 s of test time on Linux with the same outcomes. CI has to show the effect on Windows.
 - `cargo deny` no longer reports duplicate crate versions or the unused `libfuzzer-sys` licence exception ([ADR-0058](adr/0058-duplicate-versions-listed-on-demand.md), 2026-12-23); `cargo tree -d` lists duplicates.
@@ -61,14 +61,18 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 7, pull request 7-4b (2026-12-23):
+- A double click on a menu line that opens a submenu also chooses the line that the submenu shows at that place (confirmed in the headless tests). The second click lands on a new element, and Slint 1.19.1 reports `double-clicked` only after `clicked` and gives no click count, so the line cannot tell it from a click of its own. Ignoring clicks while the level slides in (160 ms) would miss slower double clicks and all of them with reduced motion.
+
+Phase 1 step 7, tasks 12 to 14 (2026-12-23):
+- Slint's `Flickable` glides for 180 ms after a turn of the wheel and follows only the system's motion setting, not `Motion.reduced`. Decide with the page scrolling of task 15 how the in-app setting reaches it.
+- The mock-up's rule for arrow keys compares centres, so from a small control at the left, Up and Down can pass a slider or field that spans the page and reach a small control behind it. Settings sheets put such controls in one column; decide with the gallery (task 15) whether the rule should take the nearest point of a wide element instead.
+
 Step 7, pull request 7-3b (2026-12-23):
 - A window button layout with only non-button names, such as `appmenu:`, gives all three buttons although the desktop may mean none. To settle with the window buttons (plan task 17).
 
 Step 7, pull request 7-4a (2026-12-23):
 - Gamepad commands go to `Shell::command` and so skip what `Shell::key` does first: the focus ring shows only after a move outside a menu, and Left and Right leave a slider instead of changing it. To fix with the gamepad device ([plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), task 20); nothing sends gamepad commands before that.
-
-Step 7, pull request 7-3b (2026-12-23):
-- A menu can flip to the other side of its anchor when a taller submenu opens: `menu` in `overlay/place.rs` picks the side from the current height, but a submenu replaces the list in place ([step 7 design §7](superpowers/specs/2026-12-23-koma-ui-step7-design.md#7-overlays)). To fix with the Slint overlays in 7-4b.
 
 Step 7, pull request 7-3a (2026-12-23):
 - The `koma-player` test `an_interrupt_belongs_to_a_command_that_waits` covers some lines of `worker.rs` only with a certain thread timing, so the coverage gate failed once locally without a change to that file.

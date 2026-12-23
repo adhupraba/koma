@@ -12,16 +12,45 @@ pub enum Align {
     Right,
 }
 
-/// The top left corner of a menu: below its anchor, or above it when there is no room below, or where more room is
-/// when there is not enough on either side. It stays clear of the window's edges, even where it has to cover its
-/// anchor. `size` is that of the panel, which is never higher than the window has room for: a longer menu scrolls.
+/// The side of its anchor on which an overlay lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Under the anchor.
+    Below,
+    /// Over it.
+    Above,
+}
+
+/// The side for an overlay of this height: below, or above when there is no room below, or where more room is when
+/// there is not enough on either side. A menu chooses it once, when it opens, and keeps it for its submenus.
 #[must_use]
-pub fn menu(anchor: Rect, align: Align, size: Size, window: Size, margin: f32) -> Point {
+pub fn side(anchor: Rect, height: f32, window_height: f32, margin: f32) -> Side {
+    let below = window_height - anchor.bottom();
+    let needed = height + 2.0 * margin;
+    if below >= needed || below >= anchor.y {
+        Side::Below
+    } else {
+        Side::Above
+    }
+}
+
+/// The top left corner of a menu on this side of its anchor. It stays clear of the window's edges, even where it has to
+/// cover its anchor. `size` is that of the panel, which is never higher than the window has room for: a longer menu
+/// scrolls.
+#[must_use]
+pub fn menu(
+    anchor: Rect,
+    align: Align,
+    lies: Side,
+    size: Size,
+    window: Size,
+    margin: f32,
+) -> Point {
     let x = match align {
         Align::Left => anchor.x,
         Align::Right => anchor.right() - size.width,
     };
-    place(x, anchor, size, window, margin)
+    place(x, anchor, lies, size, window, margin)
 }
 
 /// The top left corner of a tooltip: centred below its button, or above it when there is no room below, and clear of
@@ -29,16 +58,14 @@ pub fn menu(anchor: Rect, align: Align, size: Size, window: Size, margin: f32) -
 #[must_use]
 pub fn tooltip(anchor: Rect, size: Size, window: Size, margin: f32) -> Point {
     let x = anchor.centre().x - size.width / 2.0;
-    place(x, anchor, size, window, margin)
+    let lies = side(anchor, size.height, window.height, margin);
+    place(x, anchor, lies, size, window, margin)
 }
 
-fn place(x: f32, anchor: Rect, size: Size, window: Size, margin: f32) -> Point {
-    let below = window.height - anchor.bottom();
-    let needed = size.height + 2.0 * margin;
-    let y = if below >= needed || below >= anchor.y {
-        anchor.bottom() + margin
-    } else {
-        anchor.y - margin - size.height
+fn place(x: f32, anchor: Rect, lies: Side, size: Size, window: Size, margin: f32) -> Point {
+    let y = match lies {
+        Side::Below => anchor.bottom() + margin,
+        Side::Above => anchor.y - margin - size.height,
     };
     Point {
         x: inside(x, size.width, window.width, margin),
@@ -82,6 +109,36 @@ mod tests {
 
     fn at(x: f32, y: f32) -> Point {
         Point { x, y }
+    }
+
+    /// A menu that opens with this size.
+    fn menu(anchor: Rect, align: Align, size: Size, window: Size, margin: f32) -> Point {
+        let lies = side(anchor, size.height, window.height, margin);
+        super::menu(anchor, align, lies, size, window, margin)
+    }
+
+    #[test]
+    fn a_submenu_of_another_height_stays_on_the_side_of_the_menu() {
+        let tall = Size {
+            width: 240.0,
+            height: 400.0,
+        };
+        let place =
+            |y, lies, size| super::menu(button(400.0, y), Align::Left, lies, size, WINDOW, MARGIN);
+        // Taller: 260 px below, 300 above.
+        assert_eq!(
+            side(button(400.0, 300.0), 200.0, 600.0, MARGIN),
+            Side::Below
+        );
+        assert_eq!(place(300.0, Side::Below, MENU), at(400.0, 348.0));
+        assert_eq!(place(300.0, Side::Below, tall), at(400.0, 192.0));
+        assert_eq!(place(500.0, Side::Above, tall), at(400.0, 92.0));
+        // Shorter: it would fit below.
+        assert_eq!(
+            side(button(400.0, 320.0), 400.0, 600.0, MARGIN),
+            Side::Above
+        );
+        assert_eq!(place(320.0, Side::Above, MENU), at(400.0, 112.0));
     }
 
     #[test]

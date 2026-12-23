@@ -1,0 +1,12 @@
+import { TextStyle } from "../theme/theme.slint";
+
+// A text in one of the styles of Type.
+export component Label inherits Text {
+    in property <TextStyle> style;
+    font-family: root.style.family;
+    font-size: root.style.size;
+    font-weight: root.style.weight;
+    font-italic: root.style.italic;
+    letter-spacing: root.style.letter-spacing;
+    line-height-factor: root.style.line-height-factor;
+}

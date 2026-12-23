@@ -1,0 +1,11 @@
+import { Palette } from "../theme/theme.slint";
+
+// A Phosphor icon in one colour. The element that shows it has the label.
+export component Icon inherits Image {
+    in property <length> size;
+    in property <color> color: Palette.text-primary;
+    width: root.size;
+    height: root.size;
+    colorize: root.color;
+    accessible-role: none;
+}

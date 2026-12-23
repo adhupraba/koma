@@ -1,0 +1,36 @@
+import { Entrance } from "../entrance.slint";
+import { Glass } from "../components/glass.slint";
+import { Label } from "../components/label.slint";
+import { Easing, Motion, Palette, Radius, Space, Type } from "../theme/theme.slint";
+import { Corner, OverlayBridge, TooltipState } from "bridge.slint";
+
+// The name of an icon-only button. The button has it as its label too, so screen readers need not find it here.
+export component Tooltip inherits Rectangle {
+    in property <TooltipState> tooltip;
+    property <Corner> corner: OverlayBridge.place-tooltip(root.tooltip.anchor, panel.width, panel.height, root.width, root.height);
+
+    entrance := Entrance { }
+    panel := Glass {
+        x: root.corner.x;
+        y: root.corner.y;
+        width: content.preferred-width;
+        height: content.preferred-height;
+        tint: Palette.glass-strong;
+        border-radius: Radius.tooltip;
+        opacity: entrance.there ? 1 : 0;
+        animate opacity { duration: Motion.menu; easing: Easing.standard; }
+
+        content := HorizontalLayout {
+            padding-left: Space.tooltip-inset-x;
+            padding-right: Space.tooltip-inset-x;
+            padding-top: Space.tooltip-inset-y;
+            padding-bottom: Space.tooltip-inset-y;
+            Label {
+                style: Type.label;
+                text: root.tooltip.text;
+                color: Palette.text-primary;
+                accessible-role: none;
+            }
+        }
+    }
+}

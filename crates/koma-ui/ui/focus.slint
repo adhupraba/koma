@@ -1,0 +1,133 @@
+// The focus engine's side in Slint (step 7 design §5): Rust asks for places and says who takes the focus.
+
+// The keys that the focused element keeps for itself; shell.rs has the same names.
+export enum KeyUse {
+    plain,
+    sideways,
+    text,
+}
+
+export global FocusBridge {
+    // Counts up when every active element is to report its place.
+    in property <int> census;
+    // The element to focus, and a number that counts up each time it is to take the focus.
+    in property <int> target-scope;
+    in property <string> target-id;
+    in property <int> target-serial;
+    // Counts up when the window itself is to take the focus: without a focused element, no key arrives.
+    in property <int> park;
+    // Whether the focused element shows its ring.
+    in property <bool> ring;
+    // Changes with the active scopes, so that `active` is asked again.
+    in property <int> revision;
+
+    pure callback active(scope: int, revision: int) -> bool;
+    // Whether the scope is that of a sheet or menu on its way out.
+    pure callback leaving(scope: int) -> bool;
+    callback report(scope: int, id: string, x: length, y: length, width: length, height: length);
+    callback resolve();
+    callback gained(scope: int, id: string, keys: KeyUse);
+    callback pressed();
+    // A page or overlay was created.
+    callback inserted(scope: int);
+    // Returns whether the key is used up.
+    callback key(text: string, control: bool, shift: bool, other: bool) -> bool;
+}
+
+// Connects an element that can take the focus. It lies over the element and reports its own place.
+export component FocusLink {
+    // Below zero in a layer.
+    in property <int> scope;
+    in property <string> node;
+    in property <KeyUse> keys;
+    in property <bool> available: true;
+    // How far the element's focus ring lies outside it.
+    in property <length> reach;
+    out property <bool> active: root.available && FocusBridge.active(root.scope, FocusBridge.revision);
+
+    // The element is to take the focus. Only asked while it is active: Slint gives the focus to another element when
+    // `focus()` is called on a disabled one.
+    callback take();
+
+    property <int> census: FocusBridge.census;
+    property <int> call: FocusBridge.target-scope == root.scope && FocusBridge.target-id == root.node ? FocusBridge.target-serial : 0;
+
+    property <bool> created;
+
+    // A layer scrolls by the least distance that shows the element with its ring. Pages do it in Rust, because they
+    // keep clear of the top bar too.
+    function show() {
+        if (root.scope < 0) {
+            outline.ensure-visible(ScrollBehavior.instant);
+        }
+    }
+
+    public function gained() {
+        FocusBridge.gained(root.scope, root.node, root.keys);
+    }
+
+    changed census => {
+        if (root.active) {
+            FocusBridge.report(root.scope, root.node, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+    changed call => {
+        if (root.call != 0 && root.active) {
+            root.take();
+            root.show();
+        }
+    }
+    // An element that is created as the target. It has its place in the next turn.
+    init => {
+        if (root.call != 0 && root.active) {
+            root.take();
+            root.created = true;
+        }
+    }
+    Timer {
+        interval: 0ms;
+        running: root.created;
+        triggered => {
+            root.created = false;
+            root.show();
+        }
+    }
+
+    outline := Rectangle {
+        x: -root.reach;
+        y: -root.reach;
+        width: root.width + 2 * root.reach;
+        height: root.height + 2 * root.reach;
+    }
+}
+
+// The bottom of a window: takes every key first, and the focus while no element has it.
+export component KeyRoot inherits FocusScope {
+    property <int> park: FocusBridge.park;
+    property <int> census: FocusBridge.census;
+    // Follows `census` one round later, when every element has reported.
+    property <int> reported;
+
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    capture-key-pressed(event) => {
+        FocusBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt || event.modifiers.meta) ? accept : reject
+    }
+    changed park => {
+        self.focus();
+    }
+    changed census => {
+        root.reported = root.census;
+    }
+    changed reported => {
+        FocusBridge.resolve();
+    }
+    TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                FocusBridge.pressed();
+            }
+        }
+    }
+    @children
+}

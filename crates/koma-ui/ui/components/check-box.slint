@@ -1,0 +1,33 @@
+import { Easing, Icons, Motion, Palette, Radius, Size } from "../theme/theme.slint";
+import { Control } from "control.slint";
+import { Icon } from "icon.slint";
+
+// Includes one thing in a list or leaves it out.
+export component CheckBox inherits Control {
+    in property <string> label;
+    in-out property <bool> checked;
+    callback toggled(checked: bool);
+
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    width: Size.check-box;
+    height: Size.check-box;
+    border-radius: Radius.check-box;
+    ring-radius: Radius.check-box;
+    border-width: root.checked ? 0px : Size.check-box-line;
+    border-color: Palette.line-strong;
+    background: root.checked ? Palette.accent : Palette.accent.with-alpha(0%);
+    animate background { duration: Motion.hover; easing: Easing.standard; }
+    clicked => {
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    if root.checked: Icon {
+        size: Size.icon-check;
+        source: Icons.check-bold;
+        color: Palette.on-accent;
+    }
+}

@@ -1,0 +1,33 @@
+import { Easing, Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
+import { Control } from "control.slint";
+
+// Turns one thing on or off at once.
+export component Switch inherits Control {
+    in property <string> label;
+    in-out property <bool> checked;
+    callback toggled(checked: bool);
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    width: Size.switch-width;
+    height: Size.switch-height;
+    border-radius: Radius.pill(root.height);
+    ring-radius: Radius.pill(root.height);
+    background: root.checked ? Palette.accent : Palette.switch-off;
+    animate background { duration: Motion.switch; easing: Easing.standard; }
+    clicked => {
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    knob := Rectangle {
+        x: root.checked ? root.width - self.width - Space.thumb-inset : Space.thumb-inset;
+        width: Size.switch-knob;
+        height: Size.switch-knob;
+        border-radius: Radius.pill(self.height);
+        background: root.checked ? Palette.on-accent : Palette.text-primary;
+        animate x { duration: Motion.switch; easing: Easing.page; }
+    }
+}

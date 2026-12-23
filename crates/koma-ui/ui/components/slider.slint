@@ -1,0 +1,88 @@
+import { KeyUse } from "../focus.slint";
+import { Elevation, Palette, Radius, Size } from "../theme/theme.slint";
+import { Control } from "control.slint";
+
+// A value between two ends. Left and Right change it by a step; the other arrows leave it.
+export component Slider inherits Control {
+    in property <string> label;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0.1;
+    in-out property <float> value;
+    // The value as the user reads it, such as "80 %".
+    in property <string> value-text: root.value;
+    callback moved(value: float);
+    property <float> share: clamp((root.value - root.minimum) / (root.maximum - root.minimum), 0, 1);
+
+    public function set(value: float) {
+        root.value = clamp(value, root.minimum, root.maximum);
+        root.moved(root.value);
+    }
+
+    // For screen readers, which reach a covered slider too.
+    function set-if-active(value: float) {
+        if (root.active) {
+            root.set(value);
+        }
+    }
+
+    keys: KeyUse.sideways;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: root.value-text;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+    accessible-action-increment => {
+        root.set-if-active(root.value + root.step);
+    }
+    accessible-action-decrement => {
+        root.set-if-active(root.value - root.step);
+    }
+    accessible-action-set-value(value) => {
+        if (value.is-float()) {
+            root.set-if-active(value.to-float());
+        }
+    }
+    height: Size.slider-height;
+    min-width: 2 * Size.slider-knob;
+    ring-radius: Radius.pill(root.height);
+    dragged(x) => {
+        root.set(root.minimum + (root.maximum - root.minimum) * clamp(x / root.width, 0, 1));
+    }
+    key(event) => {
+        if (event.text == Key.LeftArrow) {
+            root.set(root.value - root.step);
+            return accept;
+        }
+        if (event.text == Key.RightArrow) {
+            root.set(root.value + root.step);
+            return accept;
+        }
+        reject
+    }
+
+    Rectangle {
+        height: Size.slider-rail;
+        border-radius: Radius.pill(self.height);
+        background: Palette.slider-rail;
+    }
+    Rectangle {
+        x: 0px;
+        width: root.width * root.share;
+        height: Size.slider-rail;
+        border-radius: Radius.pill(self.height);
+        background: Palette.accent;
+    }
+    knob := Rectangle {
+        // Its middle is on the value, so that it reaches both ends of the rail.
+        x: root.width * root.share - self.width / 2;
+        width: Size.slider-knob;
+        height: Size.slider-knob;
+        border-radius: Radius.pill(self.height);
+        background: Palette.text-primary;
+        drop-shadow-offset-y: Elevation.knob.offset-y;
+        drop-shadow-blur: Elevation.knob.blur;
+        drop-shadow-color: Elevation.knob.color;
+    }
+}

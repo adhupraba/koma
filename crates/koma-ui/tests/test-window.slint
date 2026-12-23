@@ -1,0 +1,289 @@
+// The window of the unit tests: the shell with elements of every kind. Not part of the interface.
+import { ShellWindow } from "../ui/app.slint";
+import { FocusBridge } from "../ui/focus.slint";
+import { Button, ButtonKind, RoundButton, RoundKind } from "../ui/components/button.slint";
+import { Switch } from "../ui/components/switch.slint";
+import { CheckBox } from "../ui/components/check-box.slint";
+import { Segmented } from "../ui/components/segmented.slint";
+import { Slider } from "../ui/components/slider.slint";
+import { Field } from "../ui/components/field.slint";
+import { Artwork } from "../ui/components/artwork.slint";
+import { Bulbs, Spinner } from "../ui/components/bulbs.slint";
+import { Select } from "../ui/components/select.slint";
+import { Glass } from "../ui/components/glass.slint";
+import { Sheet } from "../ui/overlays/sheet.slint";
+import { OverlayBridge } from "../ui/overlays/bridge.slint";
+import { Icons, Palette, Size, Space } from "../ui/theme/theme.slint";
+export { FocusBridge, KeyUse } from "../ui/focus.slint";
+export { Motion, Palette, Space } from "../ui/theme/theme.slint";
+export { Strings } from "../ui/strings.slint";
+export * from "../ui/overlays/bridge.slint";
+
+component FocusPage inherits Rectangle {
+    in property <length> moved;
+    in property <length> scrolled;
+    callback used(name: string);
+
+    init => { FocusBridge.inserted(2); }
+    for name[index] in ["One", "Two", "Three"]: Button {
+        x: Space.page-inset;
+        y: (index + 2) * 2 * Size.button-height;
+        width: self.preferred-width;
+        scope: 2;
+        node: name;
+        text: name;
+        clicked => { root.used(name); }
+    }
+    // Right of the others: at the height of One, until it is moved.
+    Button {
+        x: 6 * Space.page-inset;
+        y: 4 * Size.button-height + root.moved;
+        width: self.preferred-width;
+        scope: 2;
+        node: "Moving";
+        text: "Moving";
+    }
+    // Beside it, at the height of Three until it is scrolled.
+    Flickable {
+        x: 12 * Space.page-inset;
+        y: 0px;
+        width: 4 * Space.page-inset;
+        height: root.height;
+        content-height: 2 * root.height;
+        content-y: -root.scrolled;
+        Button {
+            x: 0px;
+            y: 8 * Size.button-height;
+            width: self.preferred-width;
+            scope: 2;
+            node: "Scrolled";
+            text: "Scrolled";
+        }
+    }
+    Button {
+        x: Space.page-inset;
+        y: 10 * Size.button-height;
+        width: self.preferred-width;
+        scope: 2;
+        node: "Disabled";
+        text: "Disabled";
+        enabled: false;
+        clicked => { root.used("Disabled"); }
+    }
+}
+
+component ControlPage inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> disabled;
+    callback used(name: string);
+
+    init => { FocusBridge.inserted(3); }
+    VerticalLayout {
+        alignment: start;
+        padding: Space.page-inset;
+        padding-top: Size.topbar-height;
+        spacing: Space.button-gap;
+        HorizontalLayout {
+            alignment: start;
+            spacing: Space.page-inset;
+            Switch {
+                scope: 3;
+                node: "switch";
+                label: "A switch";
+                toggled(on) => { root.used(on ? "switch on" : "switch off"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            CheckBox {
+                scope: 3;
+                node: "check";
+                label: "A check box";
+                toggled(on) => { root.used(on ? "check on" : "check off"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Segmented {
+                scope: 3;
+                node: "segments";
+                label: "Segments";
+                options: ["All", "Synced", "Neither of them"];
+                selected(index) => { root.used("segment " + index); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Slider {
+                width: Size.poster-shelf-width;
+                scope: 3;
+                node: "slider";
+                label: "A slider";
+                enabled: !root.disabled;
+                value: 5;
+                maximum: 10;
+                step: 1;
+                moved(value) => { root.used("slider " + value); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Field {
+                width: Size.poster-shelf-width;
+                scope: 3;
+                node: "field";
+                label: "A field";
+                placeholder: "Type here";
+                icon: Icons.magnifying-glass;
+                edited(text) => { root.used("edited " + text); }
+                accepted(text) => { root.used("accepted " + text); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Select {
+                scope: 3;
+                node: "select";
+                label: "A select";
+                options: ["Small", "Medium", "Large"];
+                current: 1;
+                selected(index) => { root.used("select " + index); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: Space.page-inset;
+            Bulbs {
+                label: "Some bulbs";
+                count: 12;
+                lit: 4;
+            }
+            Spinner {
+                label: "Working";
+            }
+            Artwork {
+                width: Size.shelf-tile-width;
+                height: Size.shelf-tile-height;
+                label: "A picture";
+                source: root.artwork;
+            }
+        }
+    }
+}
+
+export component AppWindow inherits ShellWindow {
+    in property <bool> controls;
+    // Disables the slider.
+    in property <bool> disabled;
+    // Fills the sheets with more than the window has room for.
+    in property <bool> tall;
+    // Shows a button of the bar above the sheets, as the window buttons are.
+    in property <bool> button-above;
+    in property <length> moved;
+    in property <length> scrolled;
+    in property <image> artwork;
+    callback used(name: string);
+    callback open-menu(x: length, y: length, width: length, height: length);
+
+    width: Size.window-min-width;
+    height: Size.window-min-height;
+
+    // The bar has scope 1, the page scope 2 and the page of controls scope 3.
+    bar := Button {
+        x: Space.page-inset;
+        y: 0px;
+        width: self.preferred-width;
+        kind: ButtonKind.ghost;
+        small: true;
+        scope: 1;
+        node: "Bar";
+        text: "Bar";
+        icon: Icons.plus;
+        clicked => {
+            root.open-menu(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+        }
+    }
+    RoundButton {
+        x: 6 * Space.page-inset;
+        y: 0px;
+        kind: RoundKind.bar;
+        scope: 1;
+        node: "More";
+        label: "More";
+        icon: Icons.dots-three;
+    }
+    RoundButton {
+        x: 8 * Space.page-inset;
+        y: 0px;
+        kind: RoundKind.detail;
+        scope: 1;
+        node: "Like";
+        label: "Like";
+        lit: true;
+        icon: Icons.info;
+    }
+    Glass {
+        x: 12 * Space.page-inset;
+        y: 0px;
+        width: Size.button-height;
+        height: Size.button-height;
+        backdrop: root.artwork;
+        backdrop-width: root.width;
+        backdrop-height: root.height;
+    }
+    if !root.controls: FocusPage {
+        moved: root.moved;
+        scrolled: root.scrolled;
+        used(name) => { root.used(name); }
+    }
+    if root.controls: ControlPage {
+        artwork: root.artwork;
+        disabled: root.disabled;
+        used(name) => { root.used(name); }
+    }
+    for sheet in OverlayBridge.sheets: Sheet {
+        sheet: sheet;
+        title: sheet.name;
+        sheet-width: 2 * Size.poster-grid-width;
+        glass: sheet.name == "Glass sheet";
+        Button {
+            kind: ButtonKind.primary;
+            scope: sheet.scope;
+            node: "Fine";
+            text: "Fine";
+            clicked => { root.used(sheet.name); }
+        }
+        Button {
+            kind: ButtonKind.danger;
+            scope: sheet.scope;
+            node: "Remove";
+            text: "Remove";
+        }
+        if sheet.name == "Sheet of controls": Slider {
+            scope: sheet.scope;
+            node: "sheet slider";
+            label: "Sheet slider";
+            value: 5;
+            maximum: 10;
+        }
+        if sheet.name == "Sheet of controls": Field {
+            scope: sheet.scope;
+            node: "sheet field";
+            label: "Sheet field";
+        }
+        for index in root.tall ? 20 : 0: Button {
+            scope: sheet.scope;
+            node: "Row " + index;
+            text: "Row " + index;
+        }
+    }
+    if root.button-above: Button {
+        x: 20 * Space.page-inset - self.width;
+        y: 0px;
+        width: self.preferred-width;
+        scope: 1;
+        node: "Above all";
+        text: "Above all";
+        clicked => { root.used("Above all"); }
+    }
+}

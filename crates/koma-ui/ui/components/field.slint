@@ -1,0 +1,118 @@
+import { FocusBridge, FocusLink, KeyUse } from "../focus.slint";
+import { Easing, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Icon } from "icon.slint";
+import { Label } from "label.slint";
+
+// A line of text to edit. The focus shows on the field's border, not around the text.
+export component Field inherits Rectangle {
+    in property <int> scope;
+    in property <string> node;
+    in property <string> label;
+    in property <string> placeholder;
+    in property <image> icon;
+    in property <InputType> input-type;
+    in property <bool> enabled: true;
+    in-out property <string> text;
+    out property <bool> focused: input.has-focus;
+    callback edited(text: string);
+    callback accepted(text: string);
+    // The focus engine gave the focus, so it knows about it already.
+    property <bool> given;
+
+    height: Size.field-height;
+    vertical-stretch: 0;
+    border-radius: Radius.field;
+    background: Palette.surface-control;
+    border-width: input.has-focus ? Size.focus-ring-width : Size.hairline;
+    border-color: input.has-focus ? Palette.focus-ring : Palette.line;
+    animate border-color { duration: Motion.hover; easing: Easing.standard; }
+
+    link := FocusLink {
+        width: 100%;
+        height: 100%;
+        scope: root.scope;
+        node: root.node;
+        keys: KeyUse.text;
+        available: root.enabled;
+        take => {
+            root.given = !input.has-focus;
+            input.focus();
+            self.gained();
+        }
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                FocusBridge.pressed();
+                if (link.active) {
+                    input.focus();
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: Space.field-inset;
+        padding-right: Space.field-inset;
+        spacing: Space.button-gap;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                size: Size.icon-field;
+                source: root.icon;
+                color: Palette.text-secondary;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            if input.text == "": Label {
+                x: 0px;
+                width: parent.width;
+                style: Type.body;
+                text: root.placeholder;
+                color: Palette.text-tertiary;
+                overflow: elide;
+                accessible-role: none;
+            }
+            input := TextInput {
+                enabled: link.active;
+                text <=> root.text;
+                input-type: root.input-type;
+                font-family: Type.body.family;
+                font-size: Type.body.size;
+                font-weight: Type.body.weight;
+                color: Palette.text-primary;
+                selection-background-color: Palette.accent;
+                selection-foreground-color: Palette.on-accent;
+                vertical-alignment: center;
+                accessible-label: root.label;
+                accessible-placeholder-text: root.placeholder;
+                // Slint's own action also changes a field that is disabled or covered.
+                accessible-action-set-value(value) => {
+                    if (link.active) {
+                        self.text = value;
+                        root.edited(value);
+                    }
+                }
+                key-pressed(event) => {
+                    // Holding Enter accepts once.
+                    event.repeat && event.text == Key.Return ? accept : reject
+                }
+                edited => {
+                    root.edited(self.text);
+                }
+                accepted => {
+                    root.accepted(self.text);
+                }
+                changed has-focus => {
+                    if (self.has-focus && !root.given) {
+                        link.gained();
+                    }
+                    root.given = false;
+                }
+            }
+        }
+    }
+}

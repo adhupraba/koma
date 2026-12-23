@@ -1,0 +1,43 @@
+import { Elevation, Palette, Size } from "../theme/theme.slint";
+
+// A pane of tinted glass (theme tokens §3). It blurs what is behind it. Over video a blurred picture is supplied instead
+// (ADR-0025), with its place in the window. Put opacity and transforms on this element, never on one around it: a parent
+// that is not opaque hides what the glass is to blur (slint-mapping.md).
+export component Glass inherits Rectangle {
+    in property <color> tint: Palette.glass;
+    in property <length> blur: Elevation.glass-blur;
+    // Whether it has a hairline around it.
+    in property <bool> outlined: true;
+    in property <image> backdrop;
+    in property <length> backdrop-x;
+    in property <length> backdrop-y;
+    in property <length> backdrop-width;
+    in property <length> backdrop-height;
+    property <bool> supplied: root.backdrop.width > 0;
+
+    background: root.supplied ? transparent : root.tint;
+    backdrop-blur: root.supplied ? 0px : root.blur;
+    if root.supplied: Rectangle {
+        border-radius: root.border-radius;
+        clip: true;
+        picture := Image {
+            x: root.backdrop-x - root.absolute-position.x;
+            y: root.backdrop-y - root.absolute-position.y;
+            width: root.backdrop-width;
+            height: root.backdrop-height;
+            source: root.backdrop;
+            image-fit: fill;
+            accessible-role: none;
+        }
+        Rectangle {
+            background: root.tint;
+        }
+    }
+    @children
+    // The hairline lies above the picture and the content's own fills.
+    if root.outlined: hairline := Rectangle {
+        border-width: Size.hairline;
+        border-color: Palette.line;
+        border-radius: root.border-radius;
+    }
+}
