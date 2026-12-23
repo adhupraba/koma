@@ -280,21 +280,21 @@ Names may change while building; a change is made here first, because other lane
 ### Task 12: Bridge and first components
 
 - [x] Write the ADR on unsafe code in generated Slint modules (spec §3) and add it to the index.
-- [ ] Write failing headless tests with one test window: `an_arrow_key_moves_the_focus` (key event to `has-focus`), `a_moved_and_scrolled_node_reports_its_place`, `tab_stays_inside_the_active_scope` (also backwards, and past the last node), `a_node_created_as_the_target_takes_the_focus`, `enter_activates`, `a_click_hides_the_ring`, `buttons_have_role_and_label`.
-- [ ] Implement `shell.rs` (tested without Slint), `bind.rs`, `FocusBridge`, `FocusNode`, the focus ring, the buttons, `Glass` (tasks 13 and 14 need it) and the filling of `Strings`. `shell.rs` sets `Motion.reduced` when the setting or the OS asks for it (four cases tested).
-- [ ] Record a headless test for V-25: a zero duration finishes at once.
+- [x] Write failing headless tests with one test window: `an_arrow_key_moves_the_focus` (key event to `has-focus`), `a_moved_and_scrolled_node_reports_its_place`, `tab_stays_inside_the_active_scope` (also backwards, and past the last node), `a_node_created_as_the_target_takes_the_focus`, `enter_activates`, `a_click_hides_the_ring`, `buttons_have_role_and_label`.
+- [x] Implement `shell.rs` (tested without Slint), `bind.rs`, `FocusBridge`, `FocusNode`, the focus ring, the buttons, `Glass` (tasks 13 and 14 need it) and the filling of `Strings`. `shell.rs` sets `Motion.reduced` when the setting or the OS asks for it (four cases tested).
+- [x] Record a headless test for V-25: a zero duration finishes at once.
 - [ ] Measure the time per mutant (done locally; Windows with the first CI run) and set the batch limit above. Commit: `feat(ui): connect focus and buttons to slint`
 
 ### Task 13: Other components
 
-- [ ] For each of segmented control, switch, check box, slider, field, artwork placeholder, bulbs and spinner: write failing tests for geometry, state change by click and by key, role, label and value, and motion; then implement.
-- [ ] The slider changes by keys without leaving it; Left and Right in a field edit the text; the spinner stands still with reduced motion.
-- [ ] Commit: `feat(ui): add the marquee components`
+- [x] For each of segmented control, switch, check box, slider, field, artwork placeholder, bulbs and spinner: write failing tests for geometry, state change by click and by key, role, label and value, and motion; then implement.
+- [x] The slider changes by keys without leaving it; Left and Right in a field edit the text; the spinner stands still with reduced motion.
+- [x] Commit: `feat(ui): add the marquee components`
 
 ### Task 14: Overlays
 
-- [ ] Write failing tests: a sheet is at scale 0.92 when inserted, halfway at half its time and at 1 at the end; the scrim, Esc and the close button close it; focus goes in and comes back; menu keys; submenu slide; toast stay and Undo; tooltip delay; `reducing_motion_finishes_an_exit`.
-- [ ] Implement sheet, menu, toast and tooltip with `Glass`, then the select, which opens a menu (same tests as the components of task 13). Commit: `feat(ui): draw sheets, menus and toasts`
+- [x] Write failing tests: a sheet is at scale 0.92 when inserted, halfway at half its time and at 1 at the end; the scrim, Esc and the close button close it; focus goes in and comes back; menu keys; submenu slide; toast stay and Undo; tooltip delay; `reducing_motion_finishes_an_exit`.
+- [x] Implement sheet, menu, toast and tooltip with `Glass`, then the select, which opens a menu (same tests as the components of task 13). Commit: `feat(ui): draw sheets, menus and toasts`
 
 ## PR 7-5
 

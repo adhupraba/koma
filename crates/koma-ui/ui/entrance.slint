@@ -1,0 +1,12 @@
+// Says one turn after its creation that an element is there. An element that starts closed and opens then animates; one
+// that is created open does not.
+export component Entrance {
+    out property <bool> there;
+    Timer {
+        interval: 0ms;
+        running: !root.there;
+        triggered => {
+            root.there = true;
+        }
+    }
+}

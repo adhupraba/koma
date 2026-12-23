@@ -1,0 +1,72 @@
+import { Easing, Elevation, Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
+
+export enum BulbSize {
+    normal,
+    small,
+    large,
+}
+
+// A light that is on or off. Its glow fades with the lit part, not by its colour (slint-mapping.md).
+export component Bulb inherits Rectangle {
+    in property <BulbSize> size;
+    in property <bool> lit;
+    in property <duration> fade;
+
+    width: root.size == BulbSize.small ? Size.bulb-small : root.size == BulbSize.large ? Size.bulb-large : Size.bulb;
+    height: self.width;
+    border-radius: Radius.pill(root.height);
+    background: Palette.bulb-off;
+    light := Rectangle {
+        border-radius: root.border-radius;
+        background: Palette.accent;
+        drop-shadow-blur: Elevation.glow-bulb.blur;
+        drop-shadow-color: Elevation.glow-bulb.color;
+        opacity: root.lit ? 1 : 0;
+        animate opacity { duration: root.fade; easing: Easing.standard; }
+    }
+}
+
+// Progress in bulbs: the first `lit` of `count` are on.
+export component Bulbs inherits HorizontalLayout {
+    in property <int> count;
+    in property <int> lit;
+    in property <BulbSize> size;
+    // What the bulbs say, such as "31 min in, 81 min left".
+    in property <string> label;
+
+    spacing: root.size == BulbSize.small ? Space.bulb-gap-small : root.size == BulbSize.large ? Space.bulb-gap-large : Space.bulb-gap;
+    alignment: start;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: root.lit;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: root.count;
+    for index in root.count: Bulb {
+        size: root.size;
+        lit: index < root.lit;
+    }
+}
+
+// Five bulbs that light one after the other while something is going on; the sixth step is dark. With reduced motion
+// the first bulb stays lit.
+export component Spinner inherits HorizontalLayout {
+    in property <string> label;
+    property <int> step;
+    property <bool> runs: Motion.chase-step > 0ms;
+
+    spacing: Space.bulb-gap;
+    alignment: start;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    Timer {
+        interval: Motion.chase-step;
+        running: root.runs;
+        triggered => {
+            root.step = Math.mod(root.step + 1, 6);
+        }
+    }
+    for index in 5: Bulb {
+        lit: index == (root.runs ? root.step : 0);
+        fade: Motion.chase-step;
+    }
+}

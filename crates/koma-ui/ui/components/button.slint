@@ -1,0 +1,113 @@
+import { Easing, Elevation, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { OverlayBridge } from "../overlays/bridge.slint";
+import { Control } from "control.slint";
+import { Icon } from "icon.slint";
+import { Label } from "label.slint";
+
+export enum ButtonKind {
+    primary,
+    ghost,
+    danger,
+}
+
+// A pill with a text and perhaps an icon.
+export component Button inherits Control {
+    in property <ButtonKind> kind;
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> small;
+    property <color> ink: root.kind == ButtonKind.primary ? Palette.on-accent : root.kind == ButtonKind.danger ? Palette.on-negative : Palette.text-primary;
+    property <color> fill: root.kind == ButtonKind.primary ? (root.hovered ? Palette.accent-hover : Palette.accent)
+        : root.kind == ButtonKind.danger ? Palette.negative
+        : root.hovered ? Palette.surface-hover-ghost : Palette.surface-ghost;
+
+    accessible-role: button;
+    accessible-label: root.text;
+    height: root.small ? Size.button-height-small : Size.button-height;
+    min-width: content.min-width;
+    preferred-width: content.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Radius.pill(root.height);
+    ring-radius: Radius.pill(root.height);
+    border-width: root.kind == ButtonKind.ghost ? Size.hairline : 0px;
+    border-color: Palette.line;
+    background: root.fill;
+    transform-scale-x: root.pressed && root.kind == ButtonKind.primary ? Motion.press-scale : 1;
+    transform-scale-y: self.transform-scale-x;
+    animate background { duration: Motion.hover; easing: Easing.standard; }
+    animate transform-scale-x { duration: Motion.hover; easing: Easing.standard; }
+
+    content := HorizontalLayout {
+        padding-left: root.small ? Space.button-inset-small : Space.button-inset;
+        padding-right: self.padding-left;
+        spacing: root.small ? Space.button-gap-small : Space.button-gap;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                size: Size.icon-button-label;
+                source: root.icon;
+                color: root.ink;
+            }
+        }
+        Label {
+            style: root.small ? Type.button-small : Type.button;
+            text: root.text;
+            color: root.ink;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+export enum RoundKind {
+    // The actions of a detail page.
+    detail,
+    // The top bar and the player's top row.
+    bar,
+    // The close button of a sheet or panel.
+    close,
+}
+
+// A round button with only an icon; its label is also its tooltip.
+export component RoundButton inherits Control {
+    in property <RoundKind> kind;
+    in property <string> label;
+    in property <image> icon;
+    // Shows the icon in the accent colour, as for a favourite.
+    in property <bool> lit;
+    property <length> size: root.kind == RoundKind.detail ? Size.round-button : root.kind == RoundKind.bar ? Size.icon-button : Size.close-button;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    width: root.size;
+    height: root.size;
+    border-radius: Radius.pill(root.size);
+    ring-radius: Radius.pill(root.size);
+    border-width: root.kind == RoundKind.detail ? Size.hairline : 0px;
+    border-color: Palette.line;
+    background: root.hovered ? Palette.surface-hover-icon
+        : root.kind == RoundKind.detail ? Palette.surface-round
+        : root.kind == RoundKind.bar ? Palette.surface-bar-button : Palette.surface-ghost;
+    animate background { duration: Motion.hover; easing: Easing.standard; }
+
+    changed hovered => {
+        if (root.hovered) {
+            OverlayBridge.hover(root.scope, root.node, root.label, {
+                x: root.absolute-position.x,
+                y: root.absolute-position.y,
+                width: root.width,
+                height: root.height,
+            });
+        } else {
+            OverlayBridge.unhover(root.scope, root.node);
+        }
+    }
+
+    Icon {
+        size: root.kind == RoundKind.detail ? Size.icon-round : root.kind == RoundKind.bar ? Size.icon-bar : Size.icon-button-label;
+        source: root.icon;
+        color: root.lit ? Palette.accent : Palette.text-primary;
+    }
+}

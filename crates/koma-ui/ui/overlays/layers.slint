@@ -1,0 +1,17 @@
+import { Menu } from "menu.slint";
+import { Toast } from "toast.slint";
+import { Tooltip } from "tooltip.slint";
+import { OverlayBridge } from "bridge.slint";
+
+// The overlays that need no content from a screen, above the sheets and the window buttons.
+export component Layers inherits Rectangle {
+    for menu in OverlayBridge.menus: Menu {
+        menu: menu;
+    }
+    for tooltip in OverlayBridge.tooltips: Tooltip {
+        tooltip: tooltip;
+    }
+    for toast in OverlayBridge.toasts: Toast {
+        toast: toast;
+    }
+}

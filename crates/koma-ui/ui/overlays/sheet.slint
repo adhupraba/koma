@@ -1,0 +1,107 @@
+import { FocusBridge } from "../focus.slint";
+import { Button, RoundButton, RoundKind } from "../components/button.slint";
+import { Glass } from "../components/glass.slint";
+import { Label } from "../components/label.slint";
+import { ScrollArea } from "../components/scroll-area.slint";
+import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Strings } from "../strings.slint";
+import { LayerPhase, OverlayBridge, SheetState } from "bridge.slint";
+
+// A panel in the middle of the window over a scrim that covers the rest. What is too high for it scrolls below the title. The scrim and the panel are siblings, so that
+// the scrim's fade does not touch the panel's glass.
+export component Sheet inherits Rectangle {
+    in property <SheetState> sheet;
+    in property <string> title;
+    in property <length> sheet-width;
+    // Glass, for the player.
+    in property <bool> glass;
+    property <bool> open: root.sheet.phase == LayerPhase.open;
+
+    init => {
+        // An animation starts from a value that was read before; this may come before the first frame.
+        let closed = scrim.background == Palette.scrim-modal || panel.opacity == panel.transform-scale-x;
+        FocusBridge.inserted(root.sheet.scope);
+    }
+
+    scrim := Rectangle {
+        background: root.open ? Palette.scrim-modal : Palette.scrim-modal.with-alpha(0%);
+        animate background { duration: Motion.sheet; easing: Easing.standard; }
+        TouchArea {
+            // While it leaves, a press goes to what is below.
+            enabled: root.sheet.phase != LayerPhase.leaving;
+            clicked => {
+                FocusBridge.pressed();
+                OverlayBridge.close-sheet();
+            }
+            scroll-event(event) => {
+                accept
+            }
+        }
+    }
+    panel := Glass {
+        width: min(root.sheet-width, root.width - 2 * Space.sheet-margin);
+        height: min(content.preferred-height, root.height * Size.sheet-height-share);
+        tint: root.glass ? Palette.glass-strong : Palette.velvet;
+        blur: root.glass ? Elevation.glass-blur : 0px;
+        outlined: root.glass;
+        border-radius: Radius.sheet;
+        drop-shadow-offset-y: Elevation.sheet.offset-y;
+        drop-shadow-blur: Elevation.sheet.blur;
+        drop-shadow-color: Elevation.sheet.color;
+        opacity: root.open ? 1 : 0;
+        transform-scale-x: root.open ? 1 : Motion.sheet-scale;
+        transform-scale-y: self.transform-scale-x;
+        animate opacity, transform-scale-x { duration: Motion.sheet; easing: Easing.page; }
+        accessible-role: groupbox;
+        accessible-label: root.title;
+
+        // A press beside the controls is not one on the scrim.
+        TouchArea {
+            enabled: root.sheet.phase != LayerPhase.leaving;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    FocusBridge.pressed();
+                }
+            }
+            scroll-event(event) => {
+                accept
+            }
+        }
+        content := VerticalLayout {
+            HorizontalLayout {
+                padding-left: Space.sheet-inset;
+                padding-right: Space.sheet-inset;
+                padding-top: Space.sheet-head-top;
+                padding-bottom: Space.sheet-head-bottom;
+                spacing: Space.sheet-head-gap;
+                Label {
+                    style: Type.sheet-title;
+                    text: root.title;
+                    color: Palette.text-primary;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                RoundButton {
+                    kind: RoundKind.close;
+                    scope: root.sheet.scope;
+                    node: "close";
+                    label: Strings.sheet-close;
+                    icon: Icons.x-bold;
+                    clicked => {
+                        OverlayBridge.close-sheet();
+                    }
+                }
+            }
+            body := ScrollArea {
+                content-length: inner.preferred-height;
+                bar-end: Radius.sheet;
+                inner := VerticalLayout {
+                    padding: Space.sheet-inset;
+                    padding-top: Space.sheet-body-top;
+                    @children
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,86 @@
+import { FocusBridge, FocusLink, KeyUse } from "../focus.slint";
+import { FocusRing } from "focus-ring.slint";
+
+// What every control has: a node of the focus engine, a ring, the pointer and Enter.
+export component Control inherits Rectangle {
+    in property <int> scope;
+    in property <string> node;
+    in property <KeyUse> keys;
+    in property <bool> enabled: true;
+    in property <length> ring-radius;
+    in property <bool> ring: true;
+    // Whether the control can be used: it is enabled and no layer covers it.
+    out property <bool> active: link.active;
+    out property <bool> focused: focus-scope.has-focus;
+    out property <bool> hovered: touch.has-hover;
+    out property <bool> pressed: touch.pressed;
+
+    callback clicked();
+    // The pointer was pressed at this place, or moved there while it is down.
+    callback dragged(x: length);
+    // A key other than Enter.
+    callback key(event: KeyEvent) -> EventResult;
+
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        // Unlike the pointer, a screen reader reaches a covered control too.
+        if (root.active) {
+            // It has the focus first, so that a layer it opens gives the focus back.
+            focus-scope.focus();
+            root.clicked();
+        }
+    }
+
+    focus-scope := FocusScope {
+        enabled: link.active;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            link.gained();
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            root.key(event)
+        }
+    }
+    link := FocusLink {
+        width: 100%;
+        height: 100%;
+        scope: root.scope;
+        node: root.node;
+        keys: root.keys;
+        available: root.enabled;
+        reach: root.ring ? ring.reach : 0px;
+        take => {
+            focus-scope.focus();
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                FocusBridge.pressed();
+                focus-scope.focus();
+                if (event.button == PointerEventButton.left) {
+                    root.dragged(self.mouse-x);
+                }
+            }
+        }
+        moved => {
+            // Any button gets here; only the left one counts as pressed.
+            if (self.pressed) {
+                root.dragged(self.mouse-x);
+            }
+        }
+        clicked => {
+            root.clicked();
+        }
+    }
+    @children
+    ring := FocusRing {
+        shown: root.ring && root.focused && FocusBridge.ring;
+        radius: root.ring-radius;
+    }
+}

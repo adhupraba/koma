@@ -1,0 +1,26 @@
+// The root of the interface: what Rust can reach, and the window.
+import { KeyRoot } from "focus.slint";
+import { Layers } from "overlays/layers.slint";
+import { Palette, Size, Type } from "theme/theme.slint";
+
+export { FocusBridge, KeyUse } from "focus.slint";
+export { Motion, Palette, Space } from "theme/theme.slint";
+export { Strings } from "strings.slint";
+export * from "overlays/bridge.slint";
+
+// The window without its content. Everything in it receives keys through the shell; the overlays lie above the content.
+export component ShellWindow inherits Window {
+    background: Palette.house;
+    min-width: Size.window-min-width;
+    min-height: Size.window-min-height;
+    default-font-family: Type.text-family;
+    default-font-size: Type.body.size;
+    forward-focus: keys;
+
+    keys := KeyRoot {
+        @children
+        Layers { }
+    }
+}
+
+export component AppWindow inherits ShellWindow { }

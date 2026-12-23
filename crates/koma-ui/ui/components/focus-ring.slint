@@ -1,0 +1,20 @@
+import { Palette, Size, Space } from "../theme/theme.slint";
+
+// The ring around the focused element. It lies beside the element's content, never in a clipped one.
+export component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    // The corner radius of the element.
+    in property <length> radius;
+    out property <length> reach: Space.focus-ring-offset + Size.focus-ring-width;
+
+    visible: root.shown;
+    Rectangle {
+        x: -root.reach;
+        y: -root.reach;
+        width: root.width + 2 * root.reach;
+        height: root.height + 2 * root.reach;
+        border-width: Size.focus-ring-width;
+        border-color: Palette.focus-ring;
+        border-radius: root.radius + root.reach;
+    }
+}

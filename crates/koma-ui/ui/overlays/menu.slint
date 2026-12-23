@@ -1,0 +1,208 @@
+import { FocusBridge } from "../focus.slint";
+import { Entrance } from "../entrance.slint";
+import { Control } from "../components/control.slint";
+import { Glass } from "../components/glass.slint";
+import { Icon } from "../components/icon.slint";
+import { Label } from "../components/label.slint";
+import { ScrollArea } from "../components/scroll-area.slint";
+import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Strings } from "../strings.slint";
+import { Corner, LayerPhase, MenuRow, MenuRowKind, MenuState, OverlayBridge } from "bridge.slint";
+
+component Line inherits Rectangle {
+    height: Size.hairline + 2 * Space.menu-line-inset-y;
+    Rectangle {
+        x: Space.menu-line-inset-x;
+        width: parent.width - 2 * Space.menu-line-inset-x;
+        height: Size.hairline;
+        background: Palette.line;
+    }
+}
+
+// A line that can be chosen. The one with the focus is the selected one.
+component Row inherits Control {
+    in property <string> label;
+    in property <color> ink: Palette.text-primary;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    height: Size.menu-row;
+    min-width: content.min-width;
+    preferred-width: content.preferred-width;
+    border-radius: Radius.menu-row;
+    background: root.focused ? Palette.surface-hover-menu : transparent;
+    // The fill shows the selection; a ring would lie over the lines beside it.
+    ring: false;
+    clicked => {
+        OverlayBridge.choose(root.node);
+    }
+    changed hovered => {
+        if (root.hovered) {
+            OverlayBridge.point(root.node);
+        }
+    }
+
+    content := HorizontalLayout {
+        padding-left: Space.menu-row-inset;
+        padding-right: Space.menu-row-inset;
+        spacing: Space.menu-row-inset;
+        @children
+    }
+}
+
+component RowIcon inherits VerticalLayout {
+    in property <image> source;
+    in property <length> size: Size.icon-menu;
+    in property <color> color: Palette.text-secondary;
+    alignment: center;
+    Icon {
+        size: root.size;
+        source: root.source;
+        color: root.color;
+    }
+}
+
+component RowText inherits Label {
+    style: Type.menu;
+    vertical-alignment: center;
+    horizontal-stretch: 1;
+    overflow: elide;
+    accessible-role: none;
+}
+
+// One level of a menu. It slides in from the side it comes from, and scrolls when the window has no room for all lines.
+component Level inherits Rectangle {
+    in property <MenuState> menu;
+    property <bool> there: root.menu.slide == 0 || entrance.there;
+
+    min-height: 0px;
+    min-width: rows.min-width;
+    preferred-width: rows.preferred-width;
+    preferred-height: rows.preferred-height;
+
+    entrance := Entrance { }
+    ScrollArea {
+        x: root.there ? 0px : root.menu.slide * Space.menu-level-slide;
+        width: root.width;
+        height: root.height;
+        content-length: rows.preferred-height;
+        opacity: root.there ? 1 : 0;
+        animate x, opacity { duration: Motion.menu-level; easing: Easing.page; }
+
+        rows := VerticalLayout {
+            if root.menu.depth > 0: Row {
+                scope: root.menu.scope;
+                node: root.menu.back;
+                label: root.menu.title;
+                accessible-description: Strings.back;
+                RowIcon {
+                    source: Icons.caret-left;
+                }
+                RowText {
+                    text: root.menu.title;
+                    color: Palette.text-secondary;
+                }
+            }
+            if root.menu.depth > 0: Line { }
+            for row in root.menu.rows: VerticalLayout {
+                if row.kind == MenuRowKind.separator: Line { }
+                if row.kind != MenuRowKind.separator: Row {
+                    scope: root.menu.scope;
+                    node: row.id;
+                    label: row.label;
+                    ink: row.danger ? Palette.negative : Palette.text-primary;
+                    accessible-checkable: root.menu.ticks;
+                    accessible-checked: row.ticked;
+                    accessible-description: row.hint;
+                    if root.menu.ticks: Rectangle {
+                        width: Size.icon-menu;
+                        if row.ticked: Icon {
+                            size: Size.icon-tick;
+                            source: Icons.check-bold;
+                            color: Palette.accent;
+                        }
+                    }
+                    if row.icon != "": RowIcon {
+                        source: Icons.named(row.icon);
+                    }
+                    RowText {
+                        text: row.label;
+                        color: parent.ink;
+                    }
+                    if row.hint != "": Label {
+                        style: Type.card-subtitle;
+                        text: row.hint;
+                        color: Palette.text-secondary;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    if row.kind == MenuRowKind.submenu: RowIcon {
+                        source: Icons.caret-right;
+                        size: Size.icon-caret;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A menu under the element that opened it. It covers the window, so that a press beside it closes it and does nothing
+// else.
+export component Menu inherits Rectangle {
+    in property <MenuState> menu;
+    property <bool> open: root.menu.phase == LayerPhase.open;
+    property <length> drop: root.open ? 0px : Space.menu-drop;
+    property <Corner> corner: OverlayBridge.place-menu(root.menu.anchor, root.menu.at-right, panel.width, panel.height, root.width, root.height);
+
+    animate drop { duration: Motion.menu; easing: Easing.standard; }
+
+    init => {
+        // An animation starts from a value that was read before; this may come before the first frame.
+        let closed = panel.opacity == 0 && root.drop == 0px;
+        FocusBridge.inserted(root.menu.scope);
+    }
+
+    TouchArea {
+        enabled: root.menu.phase != LayerPhase.leaving;
+        // Not on the press: a TouchArea that is disabled while it handles one passes it on to what is below.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up) {
+                FocusBridge.pressed();
+                OverlayBridge.close-menu();
+            }
+        }
+        scroll-event(event) => {
+            accept
+        }
+    }
+    panel := Glass {
+        x: root.corner.x;
+        y: root.corner.y - root.drop;
+        width: clamp(levels.preferred-width, Size.menu-width-min, Size.menu-width-max);
+        height: min(levels.preferred-height, root.height - 2 * Space.overlay-gap);
+        border-radius: Radius.panel;
+        drop-shadow-offset-y: Elevation.menu.offset-y;
+        drop-shadow-blur: Elevation.menu.blur;
+        drop-shadow-color: Elevation.menu.color;
+        opacity: root.open ? 1 : 0;
+        animate opacity { duration: Motion.menu; easing: Easing.standard; }
+        accessible-role: groupbox;
+
+        TouchArea {
+            enabled: root.menu.phase != LayerPhase.leaving;
+            scroll-event(event) => {
+                accept
+            }
+        }
+        // The levels take turns, so that each one is created anew and slides in.
+        levels := VerticalLayout {
+            padding: Space.menu-inset;
+            if Math.mod(root.menu.depth, 2) == 0: Level {
+                menu: root.menu;
+            }
+            if Math.mod(root.menu.depth, 2) == 1: Level {
+                menu: root.menu;
+            }
+        }
+    }
+}

@@ -1,0 +1,98 @@
+// What Rust says about sheets, menus, the toast and the tooltip, and what they report (step 7 design §7).
+
+// shell.rs decides; Slint draws a layer closed while it enters, open, and closed again while it leaves.
+export enum LayerPhase {
+    entering,
+    open,
+    leaving,
+}
+
+export struct Place {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+}
+
+export struct Corner {
+    x: length,
+    y: length,
+}
+
+export struct SheetState {
+    scope: int,
+    // Which sheet it is.
+    name: string,
+    phase: LayerPhase,
+}
+
+export enum MenuRowKind {
+    action,
+    submenu,
+    separator,
+}
+
+export struct MenuRow {
+    id: string,
+    kind: MenuRowKind,
+    label: string,
+    icon: string,
+    hint: string,
+    ticked: bool,
+    danger: bool,
+}
+
+export struct MenuState {
+    scope: int,
+    phase: LayerPhase,
+    anchor: Place,
+    // Whether the menu ends at the anchor's right edge.
+    at-right: bool,
+    // How many submenus are open, and where the level comes from: 1 from the right, -1 from the left, 0 neither.
+    depth: int,
+    slide: int,
+    // The submenu's name, and the id of the line that goes back.
+    title: string,
+    back: string,
+    // Whether the level has a column for ticks.
+    ticks: bool,
+    rows: [MenuRow],
+}
+
+export struct ToastState {
+    scope: int,
+    phase: LayerPhase,
+    text: string,
+    undo: bool,
+}
+
+export struct TooltipState {
+    text: string,
+    anchor: Place,
+}
+
+export global OverlayBridge {
+    in property <[SheetState]> sheets;
+    in property <[MenuState]> menus;
+    in property <[ToastState]> toasts;
+    in property <[TooltipState]> tooltips;
+
+    // The latest choice in a select: its scope and id, the option and a number that counts the choices.
+    in property <int> choice-scope;
+    in property <string> choice-id;
+    in property <int> choice-index;
+    in property <int> choice-serial;
+
+    pure callback place-menu(anchor: Place, at-right: bool, width: length, height: length, window-width: length, window-height: length) -> Corner;
+    pure callback place-tooltip(anchor: Place, width: length, height: length, window-width: length, window-height: length) -> Corner;
+
+    callback close-sheet();
+    callback close-menu();
+    // The pointer came to a line of the menu.
+    callback point(id: string);
+    callback choose(id: string);
+    callback undo();
+    callback hover(scope: int, id: string, text: string, anchor: Place);
+    callback unhover(scope: int, id: string);
+    callback open-select(scope: int, id: string, options: [string], current: int, anchor: Place);
+}

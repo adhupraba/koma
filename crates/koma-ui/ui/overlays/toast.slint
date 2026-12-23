@@ -1,0 +1,80 @@
+import { FocusBridge } from "../focus.slint";
+import { Button, ButtonKind } from "../components/button.slint";
+import { Glass } from "../components/glass.slint";
+import { Icon } from "../components/icon.slint";
+import { Label } from "../components/label.slint";
+import { Easing, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Strings } from "../strings.slint";
+import { LayerPhase, OverlayBridge, ToastState } from "bridge.slint";
+
+// A message at the bottom of the window.
+export component Toast inherits Rectangle {
+    in property <ToastState> toast;
+    property <bool> open: root.toast.phase == LayerPhase.open;
+    property <length> drop: root.open ? 0px : Space.toast-drop;
+
+    animate drop { duration: Motion.toast; easing: Easing.page; }
+
+    init => {
+        // An animation starts from a value that was read before; this may come before the first frame.
+        let closed = panel.opacity == 0 && root.drop == 0px;
+        FocusBridge.inserted(root.toast.scope);
+    }
+
+    panel := Glass {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - Space.toast-bottom + root.drop;
+        width: min(content.preferred-width, root.width - 2 * Space.overlay-gap);
+        height: Size.toast-height;
+        border-radius: Radius.pill(self.height);
+        opacity: root.open ? 1 : 0;
+        animate opacity { duration: Motion.toast; easing: Easing.standard; }
+        accessible-role: groupbox;
+        accessible-label: root.toast.text;
+        accessible-live-region: polite;
+
+        TouchArea {
+            enabled: root.toast.phase != LayerPhase.leaving;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    FocusBridge.pressed();
+                }
+            }
+        }
+        content := HorizontalLayout {
+            padding-left: Space.toast-inset-start;
+            padding-right: root.toast.undo ? Space.toast-inset-end : Space.toast-inset-start;
+            spacing: Space.toast-gap;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    size: Size.icon-bar;
+                    source: Icons.check-circle-fill;
+                    color: Palette.accent;
+                }
+            }
+            Label {
+                style: Type.nav;
+                text: root.toast.text;
+                color: Palette.text-primary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-role: none;
+            }
+            if root.toast.undo: VerticalLayout {
+                alignment: center;
+                Button {
+                    small: true;
+                    kind: ButtonKind.ghost;
+                    scope: root.toast.scope;
+                    node: "undo";
+                    text: Strings.toast-undo;
+                    clicked => {
+                        OverlayBridge.undo();
+                    }
+                }
+            }
+        }
+    }
+}

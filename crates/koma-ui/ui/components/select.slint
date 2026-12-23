@@ -1,0 +1,65 @@
+import { Icons, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { OverlayBridge } from "../overlays/bridge.slint";
+import { Control } from "control.slint";
+import { Icon } from "icon.slint";
+import { Label } from "label.slint";
+
+// Shows the chosen option and opens a menu with all of them.
+export component Select inherits Control {
+    in property <string> label;
+    in property <[string]> options;
+    in-out property <int> current;
+    callback selected(index: int);
+    property <int> choice: OverlayBridge.choice-scope == root.scope && OverlayBridge.choice-id == root.node ? OverlayBridge.choice-serial : 0;
+
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.options[root.current];
+    height: Size.button-height-small;
+    min-width: content.min-width;
+    preferred-width: content.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Radius.pill(root.height);
+    ring-radius: Radius.pill(root.height);
+    border-width: Size.hairline;
+    border-color: Palette.line;
+    background: Palette.surface-control;
+    clicked => {
+        OverlayBridge.open-select(root.scope, root.node, root.options, root.current, {
+            x: root.absolute-position.x,
+            y: root.absolute-position.y,
+            width: root.width,
+            height: root.height,
+        });
+    }
+    changed choice => {
+        if (root.choice != 0) {
+            root.current = OverlayBridge.choice-index;
+            root.selected(root.current);
+        }
+    }
+
+    content := HorizontalLayout {
+        padding-left: Space.select-inset-start;
+        padding-right: Space.select-inset-end;
+        spacing: Space.button-gap-small;
+        Label {
+            style: Type.control;
+            text: root.options[root.current];
+            color: Palette.text-primary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                size: Size.icon-caret;
+                source: Icons.caret-down-bold;
+                color: Palette.text-secondary;
+            }
+        }
+    }
+}

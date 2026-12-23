@@ -1,0 +1,100 @@
+import { Easing, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { Control } from "control.slint";
+import { Label } from "label.slint";
+
+component Segment inherits Control {
+    in property <string> text;
+    in property <bool> chosen;
+    // The place in the row, for the thumb.
+    callback placed(x: length, width: length);
+    property <length> place-x: self.x;
+    property <length> place-width: self.width;
+
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    height: Size.segment-height;
+    border-radius: Radius.pill(root.height);
+    ring-radius: Radius.pill(root.height);
+    min-width: content.min-width;
+    preferred-width: content.preferred-width;
+
+    function place() {
+        if (root.chosen) {
+            root.placed(root.place-x, root.place-width);
+        }
+    }
+    init => {
+        root.place();
+    }
+    changed chosen => {
+        root.place();
+    }
+    changed place-x => {
+        root.place();
+    }
+    changed place-width => {
+        root.place();
+    }
+
+    content := HorizontalLayout {
+        padding-left: Space.segment-inset;
+        padding-right: Space.segment-inset;
+        Label {
+            style: Type.control;
+            text: root.text;
+            color: root.chosen ? Palette.on-accent : Palette.text-secondary;
+            vertical-alignment: center;
+            accessible-role: none;
+            animate color { duration: Motion.hover; easing: Easing.standard; }
+        }
+    }
+}
+
+// A few options of which one is chosen. Each option is an element of its own for the arrow keys.
+export component Segmented inherits Rectangle {
+    in property <int> scope;
+    in property <string> node;
+    in property <string> label;
+    in property <[string]> options;
+    in-out property <int> current;
+    callback selected(index: int);
+
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    height: Size.segment-height + 2 * Space.thumb-inset;
+    min-width: row.min-width;
+    preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Radius.pill(root.height);
+    border-width: Size.hairline;
+    border-color: Palette.line;
+    background: Palette.surface-control;
+
+    thumb := Rectangle {
+        y: Space.thumb-inset;
+        height: Size.segment-height;
+        border-radius: Radius.pill(self.height);
+        background: Palette.accent;
+        animate x, width { duration: Motion.thumb; easing: Easing.page; }
+    }
+    row := HorizontalLayout {
+        padding: Space.thumb-inset;
+        for option[index] in root.options: Segment {
+            scope: root.scope;
+            node: root.node + "-" + index;
+            text: option;
+            chosen: index == root.current;
+            placed(x, width) => {
+                thumb.x = x;
+                thumb.width = width;
+            }
+            clicked => {
+                root.current = index;
+                root.selected(index);
+            }
+        }
+    }
+}

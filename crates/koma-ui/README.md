@@ -1,10 +1,10 @@
 # koma-ui
 
-Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of the
-Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)) with its fonts and icons, and plain Rust
-modules that decide what the shell does: the focus engine, the key map, the overlays, the pages, the window button
-order, the texts and the shell state ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)).
-The components and overlays in Slint follow.
+Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of
+the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)), the components and overlays, and the
+plain Rust modules that decide what the shell does
+([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell's own screens (top bar, page
+host, splash) and the gallery follow.
 
 ## Public API
 Rust modules, without Slint types; times are passed in, so none reads a clock:
@@ -19,7 +19,19 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `shell` — `Shell` joins the focus engine, the overlays and the key map, and gives the owner an `Event` for what it does
   not do itself; `reduced` combines the in-app setting and the system's.
 
+With Slint types:
+- `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
+  result; `set_reduced_motion`; `show_strings` fills the `Strings` global.
+- `ui` — the generated code of `ui/app.slint`.
+
 Slint:
+- `ui/app.slint` — `ShellWindow`, a window that routes keys and draws menus, tooltips and toasts above its content.
+- `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `KeyRoot` for a window.
+- `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
+  `CheckBox`, `Slider`, `Field`, `Select`, `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
+  `ScrollArea` (clips and scrolls, for sheets and menus).
+- `ui/overlays/` — `Sheet` (its content comes from the screen that uses it), `Menu`, `Toast`, `Tooltip`, and
+  `OverlayBridge`.
 - `ui/strings.slint` — the `Strings` global, one property for each static message.
 
 `ui/theme/theme.slint` exports the globals; each token of the [catalogue](../../docs/design/theme-tokens.md) loses the
@@ -63,19 +75,43 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`). The
   gamepad's dead zone, repeat times and turn threshold are constants in `src/input.rs`: they describe the input, not the
   look.
+- An opener has the focus before its layer opens: `Control` focuses itself before `clicked`.
+- A page calls `FocusBridge.inserted(scope)` from its `init`, else arrow keys wait for its elements for ever. Elements
+  that exist before the `Bridge` need no call unless they are in the main scope.
+- Scopes below zero belong to overlays. There the element that takes the focus scrolls itself into view; pages scroll
+  from Rust, clear of the top bar.
+- A screen reader reaches covered and disabled elements, so each `accessible-action-*` checks `active` first.
+- Sheets and menus accept the wheel, so that the page below does not scroll.
+- Opacity and transforms go on `Glass` itself, never on a parent.
 - Only `Palette.room` and `Motion` change at run time. Set `Motion.reduced` and never a single duration: that would
   replace its binding, and it would no longer follow `reduced`.
 - A `Timer` on `hero-rotate` or `chase-step` runs only while that token is above zero.
 - Slint skips animations by itself when the system asks for reduced motion on Windows; `Motion.reduced` is for the
   in-app setting, macOS and Linux ([ADR-0016](../../docs/adr/0016-motion-system.md)).
-- Every module but the generated `probe` module of `tests/theme.rs` has `#![forbid(unsafe_code)]` ([ADR-0059](../../docs/adr/0059-unsafe-in-generated-slint-code.md)).
+- Every module but `ui`, and the generated `probe` module of `tests/theme.rs`, has `#![forbid(unsafe_code)]` ([ADR-0059](../../docs/adr/0059-unsafe-in-generated-slint-code.md)).
 
 ## Slint facts (1.19.1, checked 2026-12-23)
 - Easing properties are not allowed in a global that Rust can reach (`i-slint-compiler-1.19.1/langtype.rs`,
   `ok_for_public_api`), so `Easing` is a global of its own and is not exported to Rust.
 - An animation with a zero duration completes at once (headless test).
+- An animation starts only from a value that was read before the change, as a drawn property is. An overlay therefore
+  reads its closed values in `init`: its opening may come before the first frame.
+- A `TouchArea` that gets disabled while it handles a press passes the press on to what is below it
+  (`i-slint-core-1.19.1/items/input_items.rs`). The menu closes on the release for that reason.
+- After a change of an `if` or a model, the handlers of the old elements can still run once, after the `init` of the new
+  ones. An id that is used by both would focus the old one, so the ids of menu lines contain their level.
+- `TouchArea` calls `moved` while any button is down, but `pressed` is true only for the left one
+  (`i-slint-core-1.19.1/items/input_items.rs`).
+- `TextInput` has a built-in `accessible-action-set-value` that ignores `enabled`
+  (`i-slint-compiler-1.19.1/passes/lower_accessibility.rs`), so `Field` has its own.
+- A `Flickable` glides for 180 ms after a turn of the wheel unless the system asks for reduced motion
+  (`i-slint-core-1.19.1/items/flickable.rs`); `Motion.reduced` does not reach it.
+- The testing backend does not find elements that a `Flickable` clips away entirely.
+- A `Rectangle` component outside a layout is as wide as its parent unless it gets a width.
 
 ## How to test
 `cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
-`build.rs` compiles `tests/theme-probe.slint`, which only the tests use, because Rust reaches Slint globals through a
-component. The headless backend draws nothing, so the look is checked by eye in the gallery that follows.
+`build.rs` also compiles two files that only the tests use, because Rust reaches Slint globals through a component:
+`tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
+`tests/theme-probe.slint`. The headless backend draws nothing, so the look (glass, shadows, text) is checked by eye in the
+gallery.
