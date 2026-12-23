@@ -1,8 +1,8 @@
 # ADR-0060: Grids create their own cells
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
-- **Proposed by:** Claude · **Approval:** open (project owner)
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-23
 - **Related:** [ADR-0003](0003-slint-ui-with-skia-wgpu.md) (Slint, spike S2), [ADR-0013](0013-input-model-and-focus.md)
   (focus by model index); [step 7 design §5.4](../superpowers/specs/2026-12-23-koma-ui-step7-design.md#54-lists)
 

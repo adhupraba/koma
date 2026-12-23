@@ -62,7 +62,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 7, pull request 7-5b (2026-12-23):
-- `Grid` creates the visible items itself instead of using a `ListView` of rows. [ADR-0060](adr/0060-grids-create-their-own-cells.md) says why and is Proposed: the owner decides. The commit `docs: describe grids as adr-0060 does` changes AGENTS.md §4, the Slint mapping and the design doc to match; drop it if the ADR is rejected.
+- `Grid` creates the visible items itself instead of using a `ListView` of rows. [ADR-0060](adr/0060-grids-create-their-own-cells.md) says why (Accepted by the owner, 2026-12-23). Its frame cost is not measured yet.
 - The cost of a frame while a grid or shelf of 10,000 items scrolls has not been measured. The S2 figures were taken with a `ListView` and do not carry over; step 11 must measure it.
 - The shell keeps what it knows of a shelf or grid until its page goes. A list that is removed while its page stays would still be counted by Tab; no screen does that yet.
 - The settings hint on macOS, `⌘,`, needs a fallback font for `⌘`. Check on macOS that it shows.
