@@ -54,7 +54,7 @@ export component Sheet inherits Rectangle {
         height: min(content.preferred-height, root.height * Size.sheet-height-share);
         tint: root.glass ? Palette.glass-strong : Palette.velvet;
         blur: root.glass ? Elevation.glass-blur : 0px;
-        outlined: root.glass;
+        outlined: false;
         border-radius: Radius.sheet;
         drop-shadow-offset-y: Elevation.sheet.offset-y;
         drop-shadow-blur: Elevation.sheet.blur;

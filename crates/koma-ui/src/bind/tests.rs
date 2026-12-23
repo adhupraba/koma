@@ -912,7 +912,7 @@ fn glass_shows_a_supplied_picture_at_its_place_in_the_window() {
 }
 
 #[test]
-fn only_glass_has_a_hairline() {
+fn a_sheet_has_no_hairline() {
     let stage = Stage::new();
     let lines = || ElementHandle::find_by_element_id(&stage.window, "Glass::hairline").count();
     let before = lines();
@@ -920,7 +920,9 @@ fn only_glass_has_a_hairline() {
     stage.open_sheet("A sheet");
     assert_eq!(lines(), before);
     stage.open_sheet("Glass sheet");
-    assert_eq!(lines(), before + 1);
+    assert_eq!(lines(), before);
+    stage.open_menu(items());
+    assert_eq!(lines(), before + 1, "that of the menu");
 }
 
 // ----- Sheets

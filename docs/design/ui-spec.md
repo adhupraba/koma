@@ -191,7 +191,7 @@ All sheets: scrim `scrim-modal`, panel `velvet` (glass over the player), radius 
 with a round close button, fade + scale from 0.92 (`motion-sheet`), and the same animation in reverse when closing.
 Esc or a scrim click closes. Focus stays inside the open sheet. A sheet takes at most 86% of the window's height; what
 does not fit scrolls below the title, with a thin bar at the right, and the focused element scrolls into view.
-Only glass sheets have the hairline.
+No sheet has a hairline around it, a glass one neither; menus, toasts and tooltips have one.
 
 1. **Add files** (920 × 640, two panes). Left: "Add files", From a URL, Downloads, Saved shares (each source),
    **Add a source** (selected), storage bar "412 GB available on this computer". Right: "Add a source" — "Koma reads
