@@ -1547,7 +1547,6 @@ mod tests {
 
     use crate::colour::{self, Matrix};
     use crate::frame::Plane;
-    use crate::layout::Rect;
     use crate::peak::FrameStats;
     use crate::staging::Staging;
     use crate::testing::{
@@ -2517,7 +2516,7 @@ mod tests {
                 pixels: &white,
                 width: 2,
                 height: 2,
-                content: Some(Rect {
+                content: Some(crate::layout::Rect {
                     x: 0,
                     y: 0,
                     width: 2,
