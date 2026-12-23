@@ -40,7 +40,7 @@ Claude with the owner's delegation.
 | [0027](0027-data-lifecycle.md) | Data lifecycle | Accepted |
 | [0028](0028-diagnostics-without-telemetry.md) | Diagnostics without telemetry | Accepted |
 | [0029](0029-network-tls-and-credentials.md) | Network, TLS and credentials | Accepted |
-| [0030](0030-supply-chain-and-release-engineering.md) | Supply chain and release engineering | Accepted |
+| [0030](0030-supply-chain-and-release-engineering.md) | Supply chain and release engineering | Accepted (superseded in part by 0058, 2026-12-23) |
 | [0031](0031-concurrency-and-lifecycle.md) | Concurrency and lifecycle | Accepted |
 | [0032](0032-ffmpeg-build-and-shipping.md) | FFmpeg build and shipping | Superseded by 0038 (2026-12-10) |
 | [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Accepted (2026-12-06) |
@@ -68,3 +68,4 @@ Claude with the owner's delegation.
 | [0055](0055-shared-test-build.md) | Test builds share dependency features (`koma-features`) and use lighter profiles | Accepted (2026-12-23, owner approval of the merge) |
 | [0056](0056-mutated-module-tests-first.md) | The mutation gate runs the mutated module's tests first; builds on 0054 | Accepted (2026-12-23, owner approval to merge CI work) |
 | [0057](0057-one-test-device-from-open-device.md) | GPU tests take their device from `open_device`; supersedes 0045 in part | Accepted (2026-12-23, approval to merge completed work) |
+| [0058](0058-duplicate-versions-listed-on-demand.md) | Duplicate crate versions are listed on demand; supersedes 0030 in part | Accepted (2026-12-23, owner request to remove the warnings) |

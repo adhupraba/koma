@@ -192,7 +192,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::tests::{wakes_me, was_left_alone, was_woken};
+    use crate::worker::tests::{wakes_me, was_woken};
 
     fn ms(millis: i64) -> MediaTime {
         MediaTime::from_millis(millis).unwrap()
@@ -339,30 +339,31 @@ mod tests {
     #[test]
     fn replaced_canvases_return_and_wake_the_worker() {
         let (queue, mut visible) = (CanvasQueue::default(), Visible::default());
-        queue.set_wake(wakes_me());
+        let wake = wakes_me();
+        queue.set_wake(wake.clone());
         push(&queue, 1, 0, Some(8));
         assert!(queue.has_room());
         push(&queue, 1, 40, Some(16));
         assert!(!queue.has_room());
         assert!(queue.spare().is_none());
         take(&queue, &mut visible, 1, 0);
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         assert!(queue.has_room());
         take(&queue, &mut visible, 1, 39);
-        assert!(was_left_alone());
+        assert!(!was_woken(&wake));
         take(&queue, &mut visible, 1, 40);
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         assert_eq!(queue.spare().map(|canvas| canvas.width()), Some(8));
         // A canvas that returns with no change applied.
         take(&queue, &mut visible, 2, 0);
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         assert_eq!(spares(&queue), [16]);
         // Room that is freed with no canvas returned.
         push(&queue, 2, 0, None);
         take(&queue, &mut visible, 2, 0);
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         take(&queue, &mut visible, 2, 0);
-        assert!(was_left_alone());
+        assert!(!was_woken(&wake));
     }
 
     #[test]

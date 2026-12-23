@@ -287,11 +287,12 @@ mod tests {
     #[test]
     fn a_closed_queue_takes_nothing() {
         let mut file = demuxer(H264_AAC_MP4);
-        let queue = PacketQueue::new(wakes_me(), Wake::default());
+        let wake = wakes_me();
+        let queue = PacketQueue::new(wake.clone(), Wake::default());
         queue.push_item(part("first"));
         feed(&queue, &mut file, 0);
         queue.close();
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         assert_eq!(queue.load(), None);
         let mut packet = Packet::new().unwrap();
         assert!(file.read_packet(&mut packet).unwrap());
@@ -324,15 +325,17 @@ mod tests {
     #[test]
     fn a_push_wakes_the_decoder_and_a_pop_the_demux_thread() {
         let mut file = demuxer(H264_AAC_MP4);
-        let to_decoder = PacketQueue::new(Wake::default(), wakes_me());
+        let wake = wakes_me();
+        let to_decoder = PacketQueue::new(Wake::default(), wake.clone());
         feed(&to_decoder, &mut file, 0);
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         to_decoder.push_item(Item::End { until: ms(0) });
-        assert!(was_woken());
+        assert!(was_woken(&wake));
 
-        let to_demux = PacketQueue::new(wakes_me(), Wake::default());
+        let wake = wakes_me();
+        let to_demux = PacketQueue::new(wake.clone(), Wake::default());
         feed(&to_demux, &mut file, 0);
         to_demux.pop(&mut Packet::new().unwrap());
-        assert!(was_woken());
+        assert!(was_woken(&wake));
     }
 }

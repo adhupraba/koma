@@ -1,5 +1,5 @@
 # Dependency policy checked by `cargo deny check` in `cargo xtask ci`.
-# Licences: ADR-0010. Advisories, bans and sources: ADR-0030. Keys as in cargo-deny 0.19.4.
+# Licences: ADR-0010. Advisories, bans and sources: ADR-0030, ADR-0058. Keys as in cargo-deny 0.19.4.
 
 [graph]
 all-features = true
@@ -54,13 +54,16 @@ exceptions = [
     { crate = "i-slint-renderer-skia", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
 ]
 unused-allowed-license = "allow"
+# The libfuzzer-sys exception is only met in the fuzz/ workspace, so this workspace never uses it (ADR-0058).
+unused-license-exception = "allow"
 
 [licenses.private]
 # Workspace crates are not published; their licence is the workspace's MIT.
 ignore = true
 
 [bans]
-multiple-versions = "warn"
+# Every duplicate comes from other crates' requirements; list them with `cargo tree -d` (ADR-0058).
+multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
 

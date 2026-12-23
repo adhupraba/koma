@@ -469,7 +469,7 @@ mod tests {
 
     use super::*;
     use crate::test_media::{H264_AAC_MP4, demuxer};
-    use crate::worker::tests::{wakes_me, was_left_alone, was_woken};
+    use crate::worker::tests::{wakes_me, was_woken};
 
     fn ms(millis: i64) -> MediaTime {
         MediaTime::from_millis(millis).unwrap()
@@ -656,14 +656,15 @@ mod tests {
     #[test]
     fn a_taken_picture_wakes_the_video_thread() {
         let (queue, mut shown) = (FrameQueue::new(), Shown::default());
-        queue.set_producer(wakes_me());
+        let wake = wakes_me();
+        queue.set_producer(wake.clone());
         // A restart keeps the thread.
         queue.restart(1);
         push(&queue, &[0, 40]);
         take(&queue, &mut shown, Some(at(1, 0)));
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         take(&queue, &mut shown, Some(at(1, 39)));
-        assert!(was_left_alone());
+        assert!(!was_woken(&wake));
     }
 
     #[test]
@@ -748,19 +749,20 @@ mod tests {
     #[test]
     fn the_follower_is_woken_and_survives_a_restart() {
         let (queue, mut shown) = (FrameQueue::new(), Shown::default());
-        queue.set_follower(wakes_me());
+        let wake = wakes_me();
+        queue.set_follower(wake.clone());
         queue.restart(1);
         push(&queue, &[0]);
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         take(&queue, &mut shown, Some(at(1, 0)));
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         take(&queue, &mut shown, Some(at(1, 0)));
-        assert!(was_left_alone());
+        assert!(!was_woken(&wake));
         push(&queue, &[40, 80, 120, 160, 200, 240]);
-        assert!(was_woken());
+        assert!(was_woken(&wake));
         let mut frame = VideoFrame::new().unwrap();
         assert!(!queue.push(&mut frame, &mut None, ms(280)).unwrap());
-        assert!(was_left_alone());
+        assert!(!was_woken(&wake));
     }
 
     #[test]
