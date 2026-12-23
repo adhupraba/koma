@@ -61,6 +61,9 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 7, pull request 7-3b (2026-12-23):
+- A window button layout with only non-button names, such as `appmenu:`, gives all three buttons although the desktop may mean none. To settle with the window buttons (plan task 17).
+
 Step 7, pull request 7-4a (2026-12-23):
 - Gamepad commands go to `Shell::command` and so skip what `Shell::key` does first: the focus ring shows only after a move outside a menu, and Left and Right leave a slider instead of changing it. To fix with the gamepad device ([plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), task 20); nothing sends gamepad commands before that.
 
