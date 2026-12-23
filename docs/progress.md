@@ -62,8 +62,8 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 7, pull request 7-5b (2026-12-23):
-- AGENTS.md §4 and the [Slint mapping](design/slint-mapping.md) build grids as a `ListView` of rows. `Grid` creates the visible items itself, as `Shelf` must, so that both share the focus by item number and scroll with their page. Settle at the review whether the two documents change or the grid does.
-- The cost of a frame while a grid or shelf of 10,000 items scrolls has not been measured; the S2 scenario of step 11 covers it.
+- `Grid` creates the visible items itself instead of using a `ListView` of rows. [ADR-0060](adr/0060-grids-create-their-own-cells.md) says why and is Proposed: the owner decides. The commit `docs: describe grids as adr-0060 does` changes AGENTS.md §4, the Slint mapping and the design doc to match; drop it if the ADR is rejected.
+- The cost of a frame while a grid or shelf of 10,000 items scrolls has not been measured. The S2 figures were taken with a `ListView` and do not carry over; step 11 must measure it.
 
 Step 7, pull request 7-5a (2026-12-23):
 - A sheet or menu that leaves keeps presses and the wheel from what is below it only as long as its exit runs (260 and 100 ms). With reduced motion there is no exit, so the second click of a double click that closes a layer reaches the page. A guard by time would need a rule for how long; decide when the gallery is seen.
