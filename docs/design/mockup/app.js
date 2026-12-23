@@ -635,7 +635,7 @@ function appMenu(anchor) {
     {label: 'Edit Home', icon: 'ph-sliders-horizontal', act: () => editHomeSheet()},
     {label: 'Add files…', icon: 'ph-plus', act: () => addShareSheet()},
     {sep: true},
-    {label: 'Keyboard shortcuts', icon: 'ph-keyboard', hint: '?', act: () => go('settings', 'controls')},
+    {label: 'Keyboard shortcuts', icon: 'ph-keyboard', act: () => go('settings', 'controls')},
     {label: 'About Koma', icon: 'ph-info', act: () => aboutSheet()},
   ], {alignRight: true});
 }
