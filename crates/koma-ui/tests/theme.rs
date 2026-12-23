@@ -837,6 +837,8 @@ fn durations(motion: &Motion) -> Vec<i64> {
         motion.get_hero_rotate(),
         motion.get_chase_step(),
         motion.get_chase_cycle(),
+        motion.get_chase_in(),
+        motion.get_chase_out(),
     ]
 }
 
@@ -845,11 +847,11 @@ fn reduced_motion_zeroes_every_duration_and_back() {
     let probe = probe();
     let motion = probe.global::<Motion>();
     let designed = [
-        100, 100, 150, 240, 240, 260, 220, 300, 450, 700, 180, 900, 10_000, 150, 900,
+        100, 100, 150, 240, 240, 260, 220, 300, 450, 700, 180, 900, 10_000, 150, 900, 135, 225,
     ];
     assert_eq!(durations(&motion), designed);
     motion.set_reduced(true);
-    assert_eq!(durations(&motion), [0; 15]);
+    assert_eq!(durations(&motion), [0; 17]);
     assert_eq!(motion.get_idle(), 3000);
     motion.set_reduced(false);
     assert_eq!(durations(&motion), designed);

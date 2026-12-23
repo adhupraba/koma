@@ -873,6 +873,37 @@ fn the_spinner_lights_one_bulb_after_the_other() {
 }
 
 #[test]
+fn a_bulb_of_the_spinner_lights_faster_than_it_goes_out() {
+    let stage = Stage::controls();
+    let bulb = || {
+        let bulbs = ElementQuery::from_root(&stage.window)
+            .match_id("Bulb::light")
+            .find_all();
+        bulbs[12 + 1].computed_opacity()
+    };
+    for _ in 0..900 {
+        if bulb() > 0.0 {
+            break;
+        }
+        stage.pass(1);
+    }
+    // At an even speed: 135 ms from dark to lit, and from the next bulb's turn on, after 150 ms, 225 ms back.
+    let mut seen = Vec::new();
+    for _ in 0..15 {
+        for _ in 0..9 {
+            stage.pass(3);
+        }
+        seen.push(bulb());
+    }
+    let expected = [
+        0.2, 0.4, 0.6, 0.8, 1.0, 0.95, 0.83, 0.71, 0.59, 0.47, 0.35, 0.23, 0.11, 0.0, 0.0,
+    ];
+    for (seen, expected) in seen.iter().zip(expected) {
+        assert!((seen - expected).abs() < 0.03, "{seen} {expected}");
+    }
+}
+
+#[test]
 fn the_spinner_rests_with_reduced_motion() {
     let stage = Stage::controls();
     stage.bridge.set_reduced_motion(true);

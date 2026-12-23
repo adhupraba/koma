@@ -263,6 +263,7 @@ off when Windows asks for reduced motion **[Call]**.
 | `motion-hero-rotate` | every 10 s | off | Home rotation, paused on pointer or focus |
 | `motion-idle` | 3 s | 3 s | player controls hide after no input while playing |
 | `motion-chase` | 900 ms per cycle, 150 ms steps | static | bulb spinner (a 150 ms `Timer` steps it) |
+| `motion-chase-in`, `-out` | 135 ms, 225 ms `linear` | 0 | a bulb of the spinner lights, goes out; it has no glow |
 | `motion-thumb` | 200 ms `ease-out-quart` | 0 | thumb of a segmented control |
 | `motion-switch` | 180 ms `ease-out-quart` | 0 | knob of a switch; its track colour fades with `ease-out` |
 | `motion-toast` | 200 ms `ease-out` | 0 | toast fades |

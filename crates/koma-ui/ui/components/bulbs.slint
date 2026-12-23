@@ -11,6 +11,8 @@ export component Bulb inherits Rectangle {
     in property <BulbSize> size;
     in property <bool> lit;
     in property <duration> fade;
+    in property <easing> curve: Easing.standard;
+    in property <bool> glows: true;
 
     width: root.size == BulbSize.small ? Size.bulb-small : root.size == BulbSize.large ? Size.bulb-large : Size.bulb;
     height: self.width;
@@ -19,10 +21,10 @@ export component Bulb inherits Rectangle {
     light := Rectangle {
         border-radius: root.border-radius;
         background: Palette.accent;
-        drop-shadow-blur: Elevation.glow-bulb.blur;
-        drop-shadow-color: Elevation.glow-bulb.color;
+        drop-shadow-blur: root.glows ? Elevation.glow-bulb.blur : 0px;
+        drop-shadow-color: root.glows ? Elevation.glow-bulb.color : transparent;
         opacity: root.lit ? 1 : 0;
-        animate opacity { duration: root.fade; easing: Easing.standard; }
+        animate opacity { duration: root.fade; easing: root.curve; }
     }
 }
 
@@ -47,8 +49,8 @@ export component Bulbs inherits HorizontalLayout {
     }
 }
 
-// Five bulbs that light one after the other while something is going on; the sixth step is dark. With reduced motion
-// the first bulb stays lit.
+// Five bulbs without a glow that light one after the other while something is going on; in the sixth step none lights. With
+// reduced motion the first bulb stays lit.
 export component Spinner inherits HorizontalLayout {
     in property <string> label;
     property <int> step;
@@ -67,6 +69,8 @@ export component Spinner inherits HorizontalLayout {
     }
     for index in 5: Bulb {
         lit: index == (root.runs ? root.step : 0);
-        fade: Motion.chase-step;
+        fade: self.lit ? Motion.chase-in : Motion.chase-out;
+        curve: Easing.even;
+        glows: false;
     }
 }
