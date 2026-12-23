@@ -83,6 +83,7 @@ component FocusPage inherits Rectangle {
 component ControlPage inherits Rectangle {
     in property <image> artwork;
     in property <bool> disabled;
+    in property <[string]> select-options;
     callback used(name: string);
 
     init => { FocusBridge.inserted(3); }
@@ -153,7 +154,7 @@ component ControlPage inherits Rectangle {
                 scope: 3;
                 node: "select";
                 label: "A select";
-                options: ["Small", "Medium", "Large"];
+                options: root.select-options;
                 current: 1;
                 selected(index) => { root.used("select " + index); }
             }
@@ -315,6 +316,7 @@ export component AppWindow inherits ShellWindow {
     in property <length> moved;
     in property <length> scrolled;
     in property <image> artwork;
+    in property <[string]> select-options: ["Small", "Medium", "Large"];
     callback used(name: string);
     callback open-menu(x: length, y: length, width: length, height: length);
 
@@ -406,6 +408,7 @@ export component AppWindow inherits ShellWindow {
     if root.controls: ControlPage {
         artwork: root.artwork;
         disabled: root.disabled;
+        select-options: root.select-options;
         used(name) => { root.used(name); }
     }
     for page in PageBridge.pages: TestPage {

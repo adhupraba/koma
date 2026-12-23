@@ -4,8 +4,8 @@
 //! since any fixed moment.
 #![forbid(unsafe_code)]
 
-use crate::focus::{Direction, FocusEngine, List, Node, Rect, Scope, Target, WINDOW, list};
-use crate::input::{self, Command, Key, Modifiers};
+use crate::focus::{Direction, FocusEngine, List, Node, Point, Rect, Scope, Target, WINDOW, list};
+use crate::input::{self, Command, Key, Modifiers, Press};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, Menu, Overlays, Phase, Row, Timings};
 use crate::pages::{self, Pages};
@@ -147,6 +147,17 @@ struct OpenSelect {
     owner: Target,
 }
 
+/// Clicks that follow each other like those of a double click.
+#[derive(Debug)]
+struct ClickRun {
+    last: Press,
+    /// The level of the menu that was open when the first of them began.
+    level: Option<MenuLevel>,
+}
+
+/// A menu and its [`turns`](Menu::turns), which together name one level that it showed.
+type MenuLevel = (Scope, i32);
+
 /// Whether motion is reduced: when the setting or the system asks for it. The setting cannot override the system.
 #[must_use]
 pub fn reduced(setting: bool, system: bool) -> bool {
@@ -180,6 +191,7 @@ pub struct Shell {
     /// The menu of the top bar, the last time it was opened.
     main_menu: Option<Scope>,
     choice: Option<Choice>,
+    clicks: Option<ClickRun>,
 }
 
 impl Shell {
@@ -204,6 +216,7 @@ impl Shell {
             select: None,
             main_menu: None,
             choice: None,
+            clicks: None,
         }
     }
 
@@ -392,6 +405,31 @@ impl Shell {
     pub fn pointer_pressed(&mut self) {
         self.focus.pointer_pressed();
         self.overlays.hide_tooltip();
+    }
+
+    /// The left button went down on a control, at this place in the window.
+    pub fn click_begins(&mut self, place: Point, now: Duration) {
+        let last = Press { place, at: now };
+        let run = self.clicks.take().filter(|run| last.repeats(&run.last));
+        let level = run.map_or_else(|| self.menu_level(), |run| run.level);
+        self.clicks = Some(ClickRun { last, level });
+    }
+
+    /// Whether a click of the pointer on a control of this scope counts. It does not in a layer on its way out, nor in a
+    /// menu that got to this level only after the clicks began: the second click of a double click that opened a menu or
+    /// changed its level was not meant for the line that is there now. Keys and screen readers do not ask.
+    #[must_use]
+    pub fn takes_click(&self, scope: Scope) -> bool {
+        let level = self.menu_level();
+        let is_in_menu = level.is_some_and(|(menu, _)| menu == scope);
+        let clicks = self.clicks.as_ref();
+        let is_stray = is_in_menu && clicks.is_some_and(|run| run.level != level);
+        !is_stray && !self.overlays.is_leaving(scope)
+    }
+
+    fn menu_level(&self) -> Option<MenuLevel> {
+        let menu = self.overlays.current_menu();
+        menu.map(|menu| (menu.layer.scope, menu.turns()))
     }
 
     /// A list of `count` items has elements for these only. If the focus was on another one, the window takes the keys
@@ -1256,6 +1294,48 @@ mod tests {
         shell.open_menu(items(), anchor(), ms(0));
         shell.close_menu(ms(0));
         assert!(shell.is_active(PAGE));
+    }
+
+    #[test]
+    fn a_click_that_began_before_the_level_does_not_count_in_it() {
+        let place = |x| Point { x, y: 20.0 };
+        let mut shell = shell();
+        // The first click opens the menu, or a level of it, and the others of the run fall on the new one.
+        shell.click_begins(place(0.0), ms(0));
+        assert!(shell.takes_click(PAGE));
+        let menu = shell.open_menu(items(), anchor(), ms(10));
+        for time in [300, 600, 900] {
+            shell.click_begins(place(0.0), ms(time));
+            assert!(!shell.takes_click(menu), "{time}");
+            assert!(shell.takes_click(PAGE), "only the menu is new");
+        }
+        // After a pause, and at once at another place.
+        shell.click_begins(place(0.0), ms(1400));
+        assert!(shell.takes_click(menu));
+        shell.choose_in_menu("0/1", ms(1410));
+        shell.click_begins(place(0.0), ms(1500));
+        assert!(!shell.takes_click(menu));
+        shell.click_begins(place(40.0), ms(1510));
+        assert!(shell.takes_click(menu));
+        shell.choose_in_menu("1/back", ms(1520));
+        shell.click_begins(place(40.0), ms(1600));
+        assert!(!shell.takes_click(menu));
+        shell.click_begins(place(0.0), ms(1610));
+        assert!(shell.takes_click(menu));
+        shell.close_menu(ms(1620));
+        assert!(!shell.takes_click(menu), "it leaves");
+    }
+
+    #[test]
+    fn clicks_that_stay_on_a_level_all_count() {
+        let mut shell = shell();
+        let menu = shell.open_menu(orders(0), anchor(), ms(0));
+        for time in [100, 200, 300] {
+            shell.click_begins(Point { x: 9.0, y: 9.0 }, ms(time));
+            assert!(shell.takes_click(menu));
+            assert!(shell.choose_in_menu("0/1", ms(time)).is_some());
+            shell.refresh_menu(menu, orders(1));
+        }
     }
 
     #[test]

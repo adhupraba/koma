@@ -2,7 +2,7 @@
 //! keys of the player have a map of their own.
 #![forbid(unsafe_code)]
 
-use crate::focus::Direction;
+use crate::focus::{Direction, Point};
 use std::time::Duration;
 
 /// What the user asks for, whatever the device.
@@ -95,6 +95,29 @@ pub enum Button {
     Pad(Direction),
 }
 
+/// A press of the pointer's left button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Press {
+    /// Where the pointer was, in the window.
+    pub place: Point,
+    /// The time since any fixed moment.
+    pub at: Duration,
+}
+
+impl Press {
+    /// Whether the press goes on with a double click, or a longer run of clicks, that had this press before it. The
+    /// limits are those by which Slint tells a double click unless the system has a time of its own.
+    #[must_use]
+    pub fn repeats(&self, before: &Self) -> bool {
+        let (x, y) = (self.place.x - before.place.x, self.place.y - before.place.y);
+        self.at.saturating_sub(before.at) < CLICK_INTERVAL && x.hypot(y) < CLICK_DISTANCE
+    }
+}
+
+/// The time between the presses of a double click is shorter than this.
+const CLICK_INTERVAL: Duration = Duration::from_millis(500);
+/// The presses of a double click are nearer to each other than this, in logical pixels.
+const CLICK_DISTANCE: f32 = 10.0;
 /// How far the stick must move, of 1.0, to count as a direction.
 const STICK_ON: f32 = 0.5;
 /// Where a stick that counts as a direction comes to rest again: lower, so that it does not flicker at the limit.
@@ -415,5 +438,21 @@ mod tests {
         assert_eq!(gamepad.stick(-0.9, 0.0, ms(410)), Some(Command::Move(Left)));
         gamepad.released(Button::Pad(Left));
         assert_eq!(gamepad.advance(ms(810)), Some(Command::Move(Left)));
+    }
+
+    #[test]
+    fn a_press_soon_after_one_at_the_same_place_repeats_it() {
+        let press = |x, y, time| Press {
+            place: Point { x, y },
+            at: ms(time),
+        };
+        let first = press(100.0, 50.0, 1000);
+        assert!(press(100.0, 50.0, 1499).repeats(&first));
+        assert!(!press(100.0, 50.0, 1500).repeats(&first), "too late");
+        // 9.9 px and 10 px away.
+        assert!(press(109.9, 50.0, 1200).repeats(&first));
+        assert!(press(100.0, 40.1, 1200).repeats(&first));
+        assert!(!press(106.0, 58.0, 1200).repeats(&first), "too far");
+        assert!(!press(94.0, 42.0, 1200).repeats(&first), "too far");
     }
 }

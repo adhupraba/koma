@@ -34,6 +34,11 @@ export global FocusBridge {
     callback gained(scope: int, id: string, keys: KeyUse);
     // The pointer was pressed anywhere.
     callback pressed();
+    // The left button went down on a control, at this place in the window.
+    callback click-begins(x: length, y: length);
+    // Whether a click of the pointer on a control of this scope counts: not in a layer on its way out, nor when it is the rest
+    // of a double click that opened the menu or changed its level.
+    pure callback takes-click(scope: int) -> bool;
     // The desktop made the window the active one again.
     callback activated();
     // A page or overlay was created.

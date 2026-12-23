@@ -62,7 +62,8 @@ pub fn start(window: &crate::ui::AppWindow, bridge: &Bridge) -> Result<(), slint
     let weak = window.as_weak();
     window
         .window()
-        .set_rendering_notifier(move |state, _| match state {
+        .set_rendering_notifier(move |state, api| match state {
+            RenderingState::RenderingSetup => crate::give_pictures(&weak, api),
             RenderingState::BeforeRendering => frames.begun.set(Some(Instant::now())),
             RenderingState::AfterRendering => {
                 if let Some(begin) = frames.begun.take() {
