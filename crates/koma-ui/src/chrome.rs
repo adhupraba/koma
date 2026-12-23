@@ -14,29 +14,24 @@ pub enum WindowButton {
 
 /// The buttons from left to right, from the desktop's setting, such as `:minimize,maximize,close`. All are drawn at
 /// the right, also those that the setting puts left of the colon (UI spec §1). Other names, such as `appmenu`, are
-/// ignored. A setting that leaves a button out is respected, and `:` alone gives none. Without a setting, or with one
-/// that is empty or has only unknown names, there are all three.
+/// ignored. A setting that leaves buttons out is respected, also one like `appmenu:` that leaves out all. Without a
+/// setting, or with one that is empty or has neither a colon nor a known name, there are all three.
 #[must_use]
 pub fn button_order(layout: Option<&str>) -> Vec<WindowButton> {
     let layout = layout.unwrap_or_default().trim();
     let mut buttons = Vec::new();
-    let mut unreadable = layout.is_empty();
     for name in layout.split([':', ',']) {
         let button = match name.trim() {
             "minimize" => WindowButton::Minimise,
             "maximize" => WindowButton::Maximise,
             "close" => WindowButton::Close,
-            "" => continue,
-            _ => {
-                unreadable = true;
-                continue;
-            }
+            _ => continue,
         };
         if !buttons.contains(&button) {
             buttons.push(button);
         }
     }
-    if buttons.is_empty() && unreadable {
+    if buttons.is_empty() && !layout.contains(':') {
         return vec![
             WindowButton::Minimise,
             WindowButton::Maximise,
@@ -54,6 +49,7 @@ mod tests {
     #[test]
     fn the_setting_gives_the_order() {
         for (layout, expected) in [
+            ("close,maximize", vec![Close, Maximise]),
             (":minimize,maximize,close", vec![Minimise, Maximise, Close]),
             ("close,minimize:", vec![Close, Minimise]),
             ("close:maximize", vec![Close, Maximise]),
@@ -62,14 +58,16 @@ mod tests {
             ("icon:shade,close", vec![Close]),
             ("close:minimize,close", vec![Close, Minimise]),
             (" : minimize , close ", vec![Minimise, Close]),
+            ("appmenu:", vec![]),
+            (":icon, foo", vec![]),
         ] {
             assert_eq!(button_order(Some(layout)), expected, "{layout:?}");
         }
     }
 
     #[test]
-    fn a_setting_with_only_unknown_names_gives_all_three() {
-        for layout in ["foo", "appmenu:", ":icon, foo", "appmenu:,"] {
+    fn a_setting_that_is_not_a_layout_gives_all_three() {
+        for layout in ["foo", "foo, bar", ","] {
             assert_eq!(
                 button_order(Some(layout)),
                 [Minimise, Maximise, Close],

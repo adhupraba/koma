@@ -4,7 +4,7 @@
 //! since any fixed moment.
 #![forbid(unsafe_code)]
 
-use crate::focus::{Direction, FocusEngine, List, Node, Rect, Scope, Target, list};
+use crate::focus::{Direction, FocusEngine, List, Node, Rect, Scope, Target, WINDOW, list};
 use crate::input::{self, Command, Key, Modifiers};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, Menu, Overlays, Phase, Row, Timings};
@@ -460,10 +460,10 @@ impl Shell {
         self.pages.as_ref()
     }
 
-    /// The bar and the current page take the keys.
+    /// The window buttons, the bar and the current page take the keys.
     fn follow_pages(&mut self) {
         if let Some(pages) = &self.pages {
-            self.set_base(&[BAR, pages.current()]);
+            self.set_base(&[WINDOW, BAR, pages.current()]);
         }
     }
 
@@ -1444,7 +1444,9 @@ mod tests {
         shell.inserted(Scope(11), ms(0));
         assert!(shell.is_active(BAR) && shell.is_active(Scope(11)));
         assert!(!shell.is_active(Scope(10)));
+        assert!(shell.is_active(crate::focus::WINDOW));
         shell.open_sheet("s", ms(0));
+        assert!(!shell.is_active(crate::focus::WINDOW));
         assert_eq!(press(&mut shell, Key::Escape), (true, None));
         assert!(shell.is_active(Scope(11)), "it closed the sheet");
         assert_eq!(press(&mut shell, Key::Escape), (true, None));

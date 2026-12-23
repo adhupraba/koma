@@ -479,6 +479,29 @@ picture that fades in. It is then drawn into the texture again for each frame, w
 after the change: identical without a sheet or menu; with one, at most 0.1 % of the pixels differ, by one level of 255. After the
 window was made smaller under a sheet at scale 1.33, 8 pixels differ by up to 9 levels.
 
+**The window buttons cost nothing that can be measured.** The gallery before and after task 17 (window without a frame, three
+buttons, top bar that moves the window), three runs each in turn on 2026-12-23, same machine and settings as above, without the
+throwaway library, load average 1.4 at the start and 0.3 at the end. UI thread in ms, median of the runs; the longest value and the
+late frames are of all three runs:
+
+| Scene | p50 | p99 | Longest | Late frames of each run |
+|---|---|---|---|---|
+| shelf, wheel | 1.24 → 1.29 | 2.80 → 2.84 | 3.25 → 3.44 | – → – |
+| push and pop | 1.71 → 1.67 | 4.21 → 4.71 | 6.21 → 5.64 | 5, 7, 4 → 3, 8, 4 |
+| tabs | 1.78 → 1.88 | 5.27 → 5.14 | 8.81 → 7.68 | 5, 7, 7 → 5, 5, 4 |
+| sheet | 1.32 → 1.45 | 4.00 → 4.23 | 8.02 → 7.56 | 6, 5, 8 → 6, 3, 6 |
+| glass sheet | 1.33 → 1.34 | 4.19 → 4.27 | 5.08 → 6.11 | 3, 5, 2 → 3, 2, 1 |
+| menu | 1.24 → 1.22 | 4.38 → 4.37 | 5.79 → 5.12 | 11, 7, 5 → 6, 6, 5 |
+| grid, wheel | 1.82 → 1.83 | 3.29 → 3.26 | 4.72 → 4.76 | – → – |
+| grid, arrow held | 1.91 → 2.07 | 3.59 → 3.53 | 4.48 → 4.58 | 8, 1, 4 → 2, 4, 2 |
+| grid, pushed page | 1.82 → 1.85 | 5.01 → 4.68 | 6.17 → 6.21 | 3, 4, 4 → 3, 4, 6 |
+| menu over grid | 1.58 → 1.30 | 4.98 → 4.89 | 5.69 → 6.39 | 10, 4, 6 → 6, 11, 3 |
+| glass sheet over grid | 1.48 → 1.35 | 4.61 → 4.11 | 6.27 → 5.73 | 5, 7, 4 → 4, 4, 5 |
+
+Over all scenes the mean of the p50 is 1.51 to 1.60 ms before and 1.55 to 1.62 ms after, that of the p99 4.13 to 4.24 and 4.17 to
+4.23 ms, and a run has 44 to 56 late frames before and 36 to 47 after. Only the held arrow key was slower in every run, by about
+0.1 ms at the median (1.83 to 1.94 before, 1.99 to 2.12 after); its p99 and late frames did not rise. Idle still draws no frame.
+
 **Where the time goes.** One run of all scenes before the change, sampled by the UI thread's processor time (a throwaway
 library, loaded with `LD_PRELOAD`, that takes a stack at each `SIGPROF` of a `CLOCK_THREAD_CPUTIME_ID` timer and marks the end of
 each frame; symbols from `addr2line`; 8,998 samples; `perf` is not allowed on this machine). ms per frame; the sampling itself

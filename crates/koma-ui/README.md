@@ -24,7 +24,8 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
   menu does not open with its focus there.
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat.
-- `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)).
+- `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
+  desktop's setting; `bind::show_window_buttons` shows them.
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
   what it does not do itself. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
@@ -33,12 +34,12 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 
 With Slint types:
 - `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
-  result; `set_reduced_motion`; `show_strings` fills the `Strings` global.
+  result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
-- `ui/app.slint` — `ShellWindow`, a window that routes keys and draws menus, tooltips and toasts above its content, and the
-  splash above all while `PageBridge.splash` is set.
+- `ui/app.slint` — `ShellWindow`, a window without a frame (except on macOS) that routes keys and draws the window buttons
+  and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set.
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
@@ -47,7 +48,9 @@ Slint:
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`
-  and `Grid` (only the items near the visible part exist), `Splash`, and the globals `PageBridge` and `ListBridge`. While a
+  and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
+  `ListBridge` and `WindowBridge` (order and style of the window buttons, the window's state, and the space that a row at the
+  top of the window keeps free for them). While a
   sheet or menu covers it (`PageBridge.covered`), Slint keeps the page as one picture and redraws it only when it changes.
 - `ui/strings.slint` — the `Strings` global, one property for each static message.
 
@@ -95,7 +98,9 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - An opener has the focus before its layer opens: `Control` focuses itself before `clicked`.
 - A page calls `FocusBridge.inserted(scope)` from its `init`, else arrow keys wait for its elements for ever. Elements
   that exist before the `Bridge` need no call unless they are in the main scope.
-- Scope 1 is the top bar (`shell::BAR`), pages have scopes from 10 on, and those below zero belong to overlays. In an
+- Scope 1 is the top bar (`shell::BAR`), 8 the window buttons (`focus::WINDOW`), pages have scopes from 10 on, and those
+  below zero belong to overlays. Tab reaches the window buttons unless a sheet or menu is open, an arrow key only leaves them,
+  and a click on one does not move the focus (`Control.focus-on-press`). In an
   overlay the element that takes the focus scrolls itself into view. A page and a shelf scroll to it when a key moved the
   focus, clear of the top bar, by the distance that `focus::list::scrolled` gives; a click scrolls nothing. The one exception is
   `Field`: its `TextInput` takes the focus itself and cannot be made larger than the page as `Control`'s `FocusScope` is,
@@ -166,6 +171,13 @@ Where the catalogue gives a range, there is one token per element with the mock-
   itself leaves the turn to what is below. `Shelf` does this for the one event: a `TouchArea` above the content sets
   `drifting` before the `Flickable` gets the event, and one below the `Flickable` clears it (headless test with wheel
   events; not tried on a real trackpad, whose events have other phases, V-73).
+- `WindowMoveArea` takes over a press once the pointer has moved 8 px, also one on a control inside it, which then is not
+  clicked (`i-slint-core-1.19.1/items/drag_n_drop.rs`; headless test). The testing backend counts the moves only with its
+  `internal` feature, which changes its other functions, so the tests check the click alone.
+- `close()` of a window asks `on_close_requested` first, like the desktop's own close button.
+- `resize-border-width` works only while the window has no frame, and takes the press before any element
+  (`i-slint-backend-winit-1.19.1/drag_resize_window.rs`). It is 0 while the window is maximised or in full screen.
+- Physical lengths (`phx`) are not allowed in a global, which does not know the scale; hence the component `Sharp` in `ui/theme/`.
 - A `Path` with a viewbox is fitted into its element less the stroke width (`i-slint-core-1.19.1/items/path.rs:165-197`), so
   two strokes of different width over the same path need elements of different size.
 
@@ -175,7 +187,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 `tests/test-window.slint`, whose `AppWindow` takes the place of the real one in the unit tests, and
 `tests/theme-probe.slint`. The headless backend draws nothing, so the look (glass, shadows, text) is checked by eye in the
 gallery: `cargo run -p koma-ui --example gallery` opens a normal window. Its Films page has 10,000 items, and its Shows page
-has all controls and the switches for reduced motion and the pseudo-locale. It includes `src/bind.rs` as a module of its own,
+has all controls and the switches for reduced motion, the pseudo-locale and the flat window buttons of Windows. On Linux it
+follows the desktop's button order and reduced motion. It includes `src/bind.rs` as a module of its own,
 because its window is another Slint component than the interface's. It was compared with the mock-up on Linux on 2026-12-23, at
 960 × 600, 1440 × 900 and 1920 × 1080. With `-- --measure` it plays scrolling, pages, sheets and menus and prints how long the
 frames take ([results](../../docs/testing/performance.md#step-7-the-interfaces-frames-2026-12-23)); use `--release` for that.

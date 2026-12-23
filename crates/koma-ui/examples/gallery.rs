@@ -16,7 +16,7 @@ mod bind;
 mod measure;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
-use koma_ui::{focus, input, nav, overlay, pages, shell, strings};
+use koma_ui::{chrome, focus, input, nav, overlay, pages, shell, strings};
 
 use bind::{Bridge, show_strings};
 use focus::Rect;
@@ -54,6 +54,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .select()?;
     let measured = std::env::args().any(|argument| argument == "--measure");
     let (window, bridge) = open(!measured)?;
+    #[cfg(target_os = "linux")]
+    follow_desktop(&window);
     if measured {
         measure::start(&window, &bridge)?;
     }
@@ -79,6 +81,24 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     ui::PageBridge::get(&window).set_splash(splash);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
     Ok((window, bridge))
+}
+
+/// Takes the order of the window buttons and reduced motion from the desktop, now and after each change.
+#[cfg(target_os = "linux")]
+fn follow_desktop(window: &ui::AppWindow) {
+    let weak = window.as_weak();
+    let watching = koma_platform::linux::watch(move |settings| {
+        // Fails only when the event loop has ended.
+        let _ = weak.upgrade_in_event_loop(move |window| {
+            let order = chrome::button_order(settings.button_layout.as_deref());
+            bind::show_window_buttons(&window, &order);
+            let gallery = ui::Gallery::get(&window);
+            gallery.set_system_reduced(settings.reduced_motion == Some(true));
+            gallery.invoke_settings_changed();
+        });
+    });
+    // Without a thread the defaults stay.
+    drop(watching);
 }
 
 /// Does what the shell leaves to its owner.
@@ -136,7 +156,8 @@ fn connect(window: &ui::AppWindow, bridge: &Bridge) {
     gallery.on_settings_changed(move || {
         if let Some(window) = weak.upgrade() {
             let gallery = ui::Gallery::get(&window);
-            shell.set_reduced_motion(reduced(gallery.get_reduced(), false));
+            let system = gallery.get_system_reduced();
+            shell.set_reduced_motion(reduced(gallery.get_reduced(), system));
             let strings = if gallery.get_pseudo() {
                 Strings::pseudo()
             } else {

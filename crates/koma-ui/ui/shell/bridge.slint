@@ -1,5 +1,6 @@
 // What Rust says about pages and lists, and what they report (step 7 design §5.4 and §6).
 import { Place } from "../overlays/bridge.slint";
+import { Size, Space } from "../theme/theme.slint";
 
 export enum TabName {
     home,
@@ -81,4 +82,38 @@ export global ListBridge {
     // Makes `cells` hold the items of `span`, of `count` in the list.
     callback slide(scope: int, id: string, cells: [int], span: Span, count: int);
     callback report(scope: int, id: string, place: Place, columns: int, count: int);
+}
+
+export enum WindowAction {
+    minimise,
+    maximise,
+    close,
+}
+
+export enum CaptionStyle {
+    // Round buttons, as on Linux.
+    round,
+    // Flat ones as high as the top bar, as on Windows.
+    flat,
+    // The system's own, as on macOS.
+    system,
+}
+
+// The window and its buttons (step 7 design §11).
+export global WindowBridge {
+    in property <int> scope;
+    // From left to right.
+    in property <[WindowAction]> buttons: [WindowAction.minimise, WindowAction.maximise, WindowAction.close];
+    in-out property <CaptionStyle> style: Platform.os == OperatingSystemType.windows ? CaptionStyle.flat
+        : Platform.os == OperatingSystemType.macos ? CaptionStyle.system : CaptionStyle.round;
+    // The window's own properties; it follows them.
+    in-out property <bool> minimised;
+    in-out property <bool> maximised;
+    in-out property <bool> full-screen;
+
+    // Where a row at the top of the window starts, and the space it leaves at its end.
+    out property <length> inset-start: root.style == CaptionStyle.system ? Space.mac-buttons-inset : Space.page-inset;
+    out property <length> inset-end: root.style == CaptionStyle.system || root.buttons.length == 0 ? Space.page-inset
+        : root.style == CaptionStyle.flat ? root.buttons.length * Size.caption-button-width + Space.caption-clear-flat
+        : root.buttons.length * (Size.caption-round + Space.caption-round-gap) - Space.caption-round-gap + Space.caption-round-inset + Space.caption-clear-round;
 }

@@ -1,0 +1,77 @@
+import { Control } from "../components/control.slint";
+import { Icon } from "../components/icon.slint";
+import { Strings } from "../strings.slint";
+import { Easing, Icons, Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
+import { Sharp } from "../theme/sharp.slint";
+import { CaptionStyle, WindowAction, WindowBridge } from "bridge.slint";
+
+component WindowButton inherits Control {
+    in property <WindowAction> action;
+    callback closed();
+    property <bool> flat: WindowBridge.style == CaptionStyle.flat;
+    property <bool> closes: root.action == WindowAction.close;
+    property <string> label: root.closes ? Strings.window-close
+        : root.action == WindowAction.minimise ? Strings.window-minimise
+        : WindowBridge.maximised ? Strings.window-restore : Strings.window-maximise;
+    property <color> lit: root.closes ? Palette.negative : root.flat ? Palette.surface-hover-caption : Palette.caption-round-hover;
+    property <color> lit-ink: !root.closes ? Palette.text-primary : root.flat ? Palette.on-negative-caption : Palette.on-negative;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    tooltip: root.label;
+    scope: WindowBridge.scope;
+    node: root.closes ? "close" : root.action == WindowAction.minimise ? "minimise" : "maximise";
+    // As with a window that the system decorates, the page keeps the focus.
+    focus-on-press: false;
+    // Hidden then, and a focused button must not act.
+    enabled: !WindowBridge.full-screen;
+    width: root.flat ? Size.caption-button-width : Size.caption-round;
+    height: root.flat ? Size.caption-button-height : Size.caption-round;
+    border-radius: root.flat ? 0px : Radius.pill(root.height);
+    ring-radius: root.border-radius;
+    background: root.hovered ? root.lit : root.flat ? root.lit.with-alpha(0%) : Palette.caption-round;
+    animate background { duration: Motion.hover; easing: Easing.standard; }
+    clicked => {
+        if (root.closes) {
+            root.closed();
+        } else if (root.action == WindowAction.minimise) {
+            WindowBridge.minimised = true;
+        } else {
+            WindowBridge.maximised = !WindowBridge.maximised;
+        }
+    }
+
+    sharp := Sharp {
+        near: root.flat ? Size.icon-caption-flat : Size.icon-caption-round;
+    }
+    Icon {
+        size: sharp.size;
+        source: root.closes ? Icons.x : root.action == WindowAction.minimise ? Icons.minus : WindowBridge.maximised ? Icons.copy : Icons.square;
+        color: root.hovered ? root.lit-ink : root.flat ? Palette.text-secondary : Palette.text-body;
+        animate color { duration: Motion.hover; easing: Easing.standard; }
+    }
+}
+
+// The buttons at the upper right of a window without a frame, above everything but menus, so that it can always be closed.
+export component WindowButtons inherits Rectangle {
+    callback closed();
+
+    visible: WindowBridge.style != CaptionStyle.system && !WindowBridge.full-screen;
+    row := HorizontalLayout {
+        x: root.width - self.width;
+        y: 0px;
+        width: self.preferred-width;
+        height: Size.topbar-height;
+        padding-right: WindowBridge.style == CaptionStyle.flat ? 0px : Space.caption-round-inset;
+        spacing: WindowBridge.style == CaptionStyle.flat ? 0px : Space.caption-round-gap;
+        for action in WindowBridge.buttons: VerticalLayout {
+            alignment: center;
+            WindowButton {
+                action: action;
+                closed => {
+                    root.closed();
+                }
+            }
+        }
+    }
+}

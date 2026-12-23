@@ -1,5 +1,4 @@
 import { Easing, Elevation, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
-import { OverlayBridge } from "../overlays/bridge.slint";
 import { Control } from "control.slint";
 import { Icon } from "icon.slint";
 import { Label } from "label.slint";
@@ -81,6 +80,7 @@ export component RoundButton inherits Control {
 
     accessible-role: button;
     accessible-label: root.label;
+    tooltip: root.label;
     width: root.size;
     height: root.size;
     border-radius: Radius.pill(root.size);
@@ -91,19 +91,6 @@ export component RoundButton inherits Control {
         : root.kind == RoundKind.detail ? Palette.surface-round
         : root.kind == RoundKind.bar ? Palette.surface-bar-button : Palette.surface-ghost;
     animate background { duration: Motion.hover; easing: Easing.standard; }
-
-    changed hovered => {
-        if (root.hovered) {
-            OverlayBridge.hover(root.scope, root.node, root.label, {
-                x: root.absolute-position.x,
-                y: root.absolute-position.y,
-                width: root.width,
-                height: root.height,
-            });
-        } else {
-            OverlayBridge.unhover(root.scope, root.node);
-        }
-    }
 
     Icon {
         size: root.kind == RoundKind.detail ? Size.icon-round : root.kind == RoundKind.bar ? Size.icon-bar : Size.icon-button-label;

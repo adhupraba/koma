@@ -1,7 +1,8 @@
 //! Connects the shell to the generated Slint code: passes events on and shows the shell's state. It decides nothing.
 #![forbid(unsafe_code)]
 
-use crate::focus::{Direction, List, Node, Point, Rect, Scope, Size, Target, list};
+use crate::chrome::WindowButton;
+use crate::focus::{Direction, List, Node, Point, Rect, Scope, Size, Target, WINDOW, list};
 use crate::input::{Command, Key, Modifiers};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, ItemKind, Menu, Phase, Row, Timings, Toast, Tooltip, place};
@@ -56,6 +57,7 @@ impl Bridge {
             toasts: Rc::default(),
             tooltips: Rc::default(),
         }));
+        ui::WindowBridge::get(window).set_scope(WINDOW.0);
         let pages = ui::PageBridge::get(window);
         pages.set_bar_scope(BAR.0);
         pages.set_pages(ModelRc::from(bridge.0.pages.clone()));
@@ -640,6 +642,18 @@ fn main_menu(window: &ui::AppWindow) -> MainMenu {
         shortcuts: strings.get_menu_keyboard_shortcuts().into(),
         about: strings.get_menu_about().into(),
     }
+}
+
+/// Shows these window buttons, from left to right: see [`button_order`](crate::chrome::button_order). Before the first
+/// call the window has all three.
+pub fn show_window_buttons(window: &ui::AppWindow, buttons: &[WindowButton]) {
+    let actions = buttons.iter().map(|button| match button {
+        WindowButton::Minimise => ui::WindowAction::Minimise,
+        WindowButton::Maximise => ui::WindowAction::Maximise,
+        WindowButton::Close => ui::WindowAction::Close,
+    });
+    let actions: VecModel<_> = actions.collect();
+    ui::WindowBridge::get(window).set_buttons(ModelRc::new(actions));
 }
 
 /// Sets every property of the `Strings` global.

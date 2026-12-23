@@ -89,6 +89,9 @@ impl Scope {
     }
 }
 
+/// The scope of the window buttons. Tab reaches them, but no arrow key does.
+pub const WINDOW: Scope = Scope(8);
+
 /// An element that can take the focus, as a census reports it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
@@ -472,7 +475,7 @@ impl FocusEngine {
             .then_some(before)
     }
 
-    /// The elements that a move from `from` can go to. A list without any, as when it is far out of view, stands for its
+    /// The elements that a move from `from` can go to, without the window buttons. A list without any, as when it is far out of view, stands for its
     /// first item, or for its last one on the way up, at the nearest point of its near side.
     fn candidates(&self, from: Option<Rect>, direction: Direction) -> Vec<Node> {
         let lists = self.lists.iter().filter_map(|list| {
@@ -487,7 +490,8 @@ impl FocusEngine {
                 }),
             })
         });
-        self.nodes.iter().cloned().chain(lists).collect()
+        let nodes = self.nodes.iter().filter(|node| node.scope != WINDOW);
+        nodes.cloned().chain(lists).collect()
     }
 }
 
@@ -607,6 +611,23 @@ mod tests {
         assert_eq!(census(&mut engine, &window()).target, target(BAR, "menu"));
         assert!(engine.request(Direction::Down));
         assert_eq!(census(&mut engine, &window()).target, target(PAGE, "a"));
+    }
+
+    #[test]
+    fn a_move_leaves_the_window_buttons_and_never_goes_there() {
+        let mut engine = FocusEngine::new();
+        assert!(engine.set_scopes(&[WINDOW, BAR, PAGE]));
+        let mut nodes = window();
+        nodes.push(node(WINDOW, "minimise", 1, 0));
+        nodes.push(node(WINDOW, "close", 2, 0));
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "a"));
+        engine.gained(BAR, "menu");
+        assert!(engine.request(Direction::Right));
+        assert_eq!(census(&mut engine, &nodes).target, None);
+        // Tab leads there, and an arrow key away.
+        engine.gained(WINDOW, "close");
+        assert!(engine.request(Direction::Left));
+        assert_eq!(census(&mut engine, &nodes).target, target(BAR, "menu"));
     }
 
     #[test]

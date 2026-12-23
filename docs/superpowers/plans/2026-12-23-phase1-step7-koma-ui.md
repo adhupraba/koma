@@ -193,7 +193,7 @@ Names may change while building; a change is made here first, because other lane
 | 7-5a `feat/ui-shell-a` | `focus.rs`, `focus/list.rs` and `pages.rs` of 15 | lists in the focus engine, pages over time | 141 |
 | 7-5b `feat/ui-shell` | rest of 15 | shell, gallery | 100 after its review; over the 85, see above |
 | 7-6a `feat/platform-linux` | 16 | `koma-platform` on Linux, mutation gate per system | 45 after its review |
-| 7-6b `feat/ui-chrome` | 17 | window buttons | about 15 |
+| 7-6b `feat/ui-chrome` | 17 | window buttons | 24 |
 | 7-7 to 7-9 | 18, 19, 20 | Windows, macOS, gamepad | set when unblocked |
 
 7-2b, 7-3a and 7-3b need the shared types of 7-2a; 7-4a needs all of them.
@@ -327,9 +327,9 @@ The owner agreed on 2026-12-23 to create `koma-platform` now, with only the wind
 
 ### Task 17: Window buttons
 
-- [ ] Write failing tests: order from `button_order`; round and flat form; roles and labels; the maximise button's label changes when maximised; hidden in full screen; above an open sheet and usable there with the pointer; arrow keys do not reach them, and Tab does unless a menu or sheet is open.
-- [ ] Call `koma_platform::linux::watch` once in the gallery (Linux only) and hand each report to the UI thread: `button_layout` goes to `chrome::button_order`, `reduced_motion == Some(true)` is the system's side of `shell::reduced`. Until the first report, use the defaults of both.
-- [ ] Implement, with `no-frame`, resize borders, `WindowMoveArea` and double click to maximise in the gallery.
+- [x] Write failing tests: order from `button_order`; round and flat form; roles and labels; the maximise button's label changes when maximised; hidden in full screen; above an open sheet and usable there with the pointer; arrow keys do not reach them, and Tab does unless a menu or sheet is open.
+- [x] Call `koma_platform::linux::watch` once in the gallery (Linux only) and hand each report to the UI thread: `button_layout` goes to `chrome::button_order`, `reduced_motion == Some(true)` is the system's side of `shell::reduced`. Until the first report, use the defaults of both.
+- [x] Implement, with `no-frame`, resize borders, `WindowMoveArea` and double click to maximise in the gallery.
 - [ ] Check on GNOME Wayland by hand: moving, resizing, shadow and corners (V-24). Commit: `feat(ui): draw the window buttons`
 
 ## Blocked tasks

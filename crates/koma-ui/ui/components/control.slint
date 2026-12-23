@@ -1,4 +1,5 @@
 import { FocusBridge, FocusLink, KeyUse } from "../focus.slint";
+import { OverlayBridge } from "../overlays/bridge.slint";
 import { Size } from "../theme/theme.slint";
 import { FocusRing } from "focus-ring.slint";
 
@@ -10,6 +11,10 @@ export component Control inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> ring-radius;
     in property <bool> ring: true;
+    // Shown while the pointer rests on the control.
+    in property <string> tooltip;
+    // Whether a press takes the focus.
+    in property <bool> focus-on-press: true;
     // Whether the control can be used: it is enabled and no layer covers it.
     out property <bool> active: link.active;
     out property <bool> focused: focus-scope.has-focus;
@@ -21,6 +26,22 @@ export component Control inherits Rectangle {
     callback dragged(x: length);
     // A key other than Enter.
     callback key(event: KeyEvent) -> EventResult;
+
+    changed hovered => {
+        if (root.tooltip == "") {
+            return;
+        }
+        if (root.hovered) {
+            OverlayBridge.hover(root.scope, root.node, root.tooltip, {
+                x: root.absolute-position.x,
+                y: root.absolute-position.y,
+                width: root.width,
+                height: root.height,
+            });
+        } else {
+            OverlayBridge.unhover(root.scope, root.node);
+        }
+    }
 
     accessible-enabled: root.enabled;
     accessible-action-default => {
@@ -75,7 +96,7 @@ export component Control inherits Rectangle {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
                 FocusBridge.pressed();
-                if (link.active) {
+                if (link.active && root.focus-on-press) {
                     focus-scope.focus();
                 }
                 if (event.button == PointerEventButton.left && !FocusBridge.leaving(root.scope)) {

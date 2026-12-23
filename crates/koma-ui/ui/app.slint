@@ -1,17 +1,19 @@
 // The root of the interface: what Rust can reach, and the window.
 import { KeyRoot } from "focus.slint";
 import { Layers } from "overlays/layers.slint";
-import { PageBridge } from "shell/bridge.slint";
+import { CaptionStyle, PageBridge, WindowBridge } from "shell/bridge.slint";
 import { Splash } from "shell/splash.slint";
+import { WindowButtons } from "shell/window-buttons.slint";
 import { Palette, Size, Type } from "theme/theme.slint";
 
 export { FocusBridge, KeyUse } from "focus.slint";
 export { Motion, Palette, Space } from "theme/theme.slint";
 export { Strings } from "strings.slint";
 export * from "overlays/bridge.slint";
-export { ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName } from "shell/bridge.slint";
+export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, WindowAction, WindowBridge } from "shell/bridge.slint";
 
-// The window without its content. Everything in it receives keys through the shell; the overlays lie above the content.
+// The window without its content. Everything in it receives keys through the shell; the window buttons and the overlays
+// lie above the content.
 export component ShellWindow inherits Window {
     background: Palette.house;
     min-width: Size.window-min-width;
@@ -19,10 +21,20 @@ export component ShellWindow inherits Window {
     default-font-family: Type.text-family;
     default-font-size: Type.body.size;
     forward-focus: keys;
+    no-frame: WindowBridge.style != CaptionStyle.system;
+    resize-border-width: WindowBridge.maximised || WindowBridge.full-screen ? 0px : Size.resize-border;
+    minimized <=> WindowBridge.minimised;
+    maximized <=> WindowBridge.maximised;
+    full-screen <=> WindowBridge.full-screen;
 
     keys := KeyRoot {
         covered: PageBridge.splash;
         @children
+        WindowButtons {
+            closed => {
+                root.close();
+            }
+        }
         Layers { }
         if PageBridge.splash: Splash {
             finished => {

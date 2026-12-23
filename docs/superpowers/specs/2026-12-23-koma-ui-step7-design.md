@@ -197,7 +197,7 @@ The ring shows after keyboard or gamepad input and hides after a pointer press, 
 
 ## 11. Window chrome
 
-- `chrome.rs` turns a button-layout string such as `:minimize,maximize,close` into an ordered list. Unknown names are ignored. Buttons named left of the colon are drawn at the right too, because the UI spec puts Linux buttons at the right **[Call]**. An empty or unreadable setting gives minimise, maximise, close; a layout without `close` is respected.
+- `chrome.rs` turns a button-layout string such as `:minimize,maximize,close` into an ordered list. Unknown names are ignored. Buttons named left of the colon are drawn at the right too, because the UI spec puts Linux buttons at the right **[Call]**. An empty or unreadable setting (no colon and no known name) gives minimise, maximise, close; a layout without `close`, or without any button, is respected.
 - **Linux:** frameless window, resize borders from Slint, top bar inside a `WindowMoveArea`, double click maximises. `koma-platform` reads the button layout and the motion preference through the settings portal with `zbus` and watches them for changes, off the UI thread ([README](../../../crates/koma-platform/README.md)). Motion is reduced when GNOME's `enable-animations` is off or the setting that all desktops share, `org.freedesktop.appearance reduced-motion`, asks for it **[Call]**.
 - **Windows:** the buttons are drawn by the same component in the flat 46 × 68 form. Snap layouts need the native hit test in `koma-platform`.
 - **macOS:** no drawn buttons; the top bar starts at 100 px. Centring the system buttons needs native code in `koma-platform`.

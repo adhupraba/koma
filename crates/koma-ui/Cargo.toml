@@ -37,6 +37,10 @@ i-slint-backend-testing = "~1.19.1"
 koma-features = { path = "../koma-features" }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The gallery follows the desktop's button order and reduced motion.
+koma-platform = { path = "../koma-platform" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # As in koma-viewer: libfontconfig is loaded at run time.
 i-slint-common = { version = "~1.19.1", features = ["fontconfig-dlopen"] }

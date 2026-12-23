@@ -35,6 +35,7 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `accent-deep` | #B9852C | `--brass-deep` | pressed accent, accent on light areas |
 | `on-accent` | #2A1408 (ink) | `--ink` | text and icons on accent fills |
 | `on-negative` | #2A0D08 | — | text on `negative` fills |
+| `on-negative-caption` | #FFFFFF | — | the icon of the flat close button on its `negative` hover fill |
 | `bulb-off` | `accent` @ 18% | `--bulb-off` | unlit bulbs |
 | `positive` | #86BE84 | `--go` | add buttons (Edit Home) |
 | `negative` | #E2705F | `--stop` | remove, destructive actions, close caption hover |
@@ -175,8 +176,10 @@ checked 2026-12-23, V-16).
 | `scrub-preview` | 256 × 128 | scrub thumbnail |
 | `menu-width` | 240–340 | popups |
 | `window-min` | 960 × 600 | ADR-0020 |
-| `caption-button` | 46 × 68 | Windows window buttons (hover `surface-hover`; close hover `negative`) |
-| `caption-round` | 24, gap 10, right inset 16 | Linux window buttons (`ivory` @ 10%, hover 20%; close hover `negative`) |
+| `caption-button` | 46 × 68 | Windows window buttons (icon `text-secondary`; hover `surface-hover` with `ivory`; close hover `negative` with `on-negative-caption`) |
+| `caption-round` | 24, gap 10, right inset 16 | Linux window buttons (`ivory` @ 10%, hover 20%; close hover `negative` with `on-negative`) |
+| `caption-clear` | 14 flat, 22 round | between the top bar's last button and the window buttons |
+| `resize-border` | 6 | at the edges of a frameless window, where the pointer resizes it |
 | `mac-buttons-inset` | 100 | top bar left inset on macOS, clearing the system buttons (a constant: Slint reports no safe-area insets on macOS) |
 
 Shell, controls and overlays (from the mock-up, added in step 7):
@@ -209,7 +212,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
 | `tooltip-inset` | 10 × 6 | tooltips |
-| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16, tick 15, check 14, caret 13 | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
+| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16, tick 15, check 14, caret 13, window buttons 15 flat and 12 round (drawn as the next odd number of display pixels, so that their thin lines are sharp) | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
 
 ## 7. Radius and elevation
 
