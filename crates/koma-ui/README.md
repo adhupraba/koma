@@ -132,7 +132,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
   belongs to, began (`Shell::takes_click`). Clicks are a run when each is less than 500 ms after the last and less than 10 px
   from it (`input::Press`), as Slint tells a double click by default. So the second click of a double click that opens a menu,
   a submenu or the level above chooses nothing, also with reduced motion, while a click elsewhere counts at once. Keys and
-  screen readers are not asked.
+  screen readers are not asked. Two limits: the 500 ms are fixed, so where the system allows a slower double click, a second
+  click after that time still chooses; and quick clicks that go on at the same place stay ignored until a pause of 500 ms.
 - Rows of a menu are matched by their id and changed in place while `Menu::turns` stays the same; a new level gets new
   elements, which slide in.
 - A held Enter acts once: repeated presses are ignored.

@@ -558,31 +558,32 @@ create and draw a whole page, sheet or menu.
 The power profile stayed at balanced: between frames the core's speed changed by a factor of two, measured by a fixed loop
 after each frame. The next part measures its share.
 
-**Second search: half of the time is the resting processor** (branch `perf/ui-thread-budget`, 2026-12-23; same laptop and
-settings, load average 1.0 to 1.8 at the start of each series). All values are the UI thread's ms per frame, p50 / p99 unless said
+**Second search: half of the time is the resting processor** (branch `perf/ui-thread-budget`, 2026-12-23 and 24; same laptop and
+settings, load average 0.4 to 1.5 at the start of each run). Runs in which the window got no frames, probably because it was hidden, were
+left out and repeated. All values are the UI thread's ms per frame, p50 / p99 unless said
 otherwise.
 
 *Processor at rest or kept awake.* The UI thread was bound to one core; in the second case an endless loop of the lowest priority
 (`SCHED_IDLE`) ran on that core too, so that it neither slept nor slowed down. It gives way to the UI thread and is not counted. The same
-program, one run without the loop and the median of two with it:
+program, the median of three runs each:
 
 | Scene | At rest | Kept awake |
 |---|---|---|
-| shelf, wheel | 1.24 / 2.31 | 0.65 / 1.34 |
-| tabs | 1.80 / 5.63 | 0.94 / 3.24 |
-| menu | 1.35 / 4.46 | 0.54 / 2.65 |
-| grid, wheel | 1.78 / 3.01 | 0.99 / 2.00 |
-| mean of the eleven scenes' p99 | 4.28 | 2.81 |
+| shelf, wheel | 1.22 / 2.25 | 0.64 / 1.42 |
+| tabs | 2.04 / 5.00 | 0.93 / 3.81 |
+| menu | 1.44 / 4.59 | 0.55 / 3.19 |
+| grid, wheel | 1.82 / 2.96 | 1.00 / 2.15 |
+| mean of the eleven scenes | 1.58 / 4.12 | 0.76 / 2.91 |
 
 *A frame in which nothing changes.* The window was only asked to draw again (throwaway scenes, two runs; the range is of the two):
 
 | Page | Every 6 ms, p50 / p99 | Every 250 ms: median, longest of 14 |
 |---|---|---|
-| without content, only the top bar | 0.76 / 1.5 to 1.7 | 2.0 to 2.1, 3.9 to 4.3 |
-| Home | 1.2 / 2.5 to 2.6 | 2.7 to 3.4, 6.0 to 6.9 |
-| Films (grid) | 1.3 / 2.4 to 2.6 | 3.0 to 3.7, 4.5 to 4.7 |
+| without content, only the top bar | 0.78 / 2.1 | 2.1 to 2.9, 3.4 to 4.3 |
+| Home | 1.1 to 1.2 / 2.4 | 2.9 to 3.9, 5.2 to 6.3 |
+| Films (grid) | 1.3 / 2.6 | 3.4 to 4.3, 5.1 to 5.4 |
 
-So the first frame after a rest takes 2 ms even when the page is empty and nothing is created. In the scenes that open something, such frames
+So the first frame after a rest takes 2 to 3 ms even when the page is empty and nothing is created. In the scenes that open something, such frames
 are 2 to 4 % of all, so they set the p99. **No change in `koma-ui` can meet 2 ms at p99 in these scenes on this machine at this power setting.** Even with
 the processor kept awake, most scenes miss it.
 
@@ -604,31 +605,34 @@ overlap only where said):
 - **The focus ring asks first whether rings show at all** (`control.slint`). Slint draws a cached page again when a property that its
   drawing read may have changed, also when the value stays the same. The ring read `focused`, so each closing sheet or menu, which gives
   the focus back, drew the covered page once more: 1.5 ms of the 3.8 ms of that frame, 0.6 ms after the change (one profile each,
-  over four scenes). With the keyboard in use the ring really changes, and the page is still drawn again.
+  over four scenes). With the keyboard in use the ring really changes, and the page is still drawn again. In turn, every control of the page
+  now reads whether rings show: changing between keyboard and pointer under a sheet or menu draws the covered page again, once for each
+  change (from reading the code, not measured).
 - **The gallery's pictures are textures.** A picture made with `Image::from_rgb8` has no cache key, so Slint converts and uploads it
   again for each element that shows it (`i-slint-renderer-skia-1.19.1/cached_image.rs`): over 1 ms of the 4.8 ms of a tab's second frame, which
   went to 2.2 ms (Films) and 3.3 ms (Home). This makes the gallery like the app is to be, not the interface faster: **step 11 has to upload artwork as
   textures off the UI thread**.
 
-| Mean over the eleven scenes | Before | Ring | Ring and textures |
+| Three runs each | Before | Ring | Ring and textures |
 |---|---|---|---|
-| kept awake, two runs each: p99 | 2.81 | 2.71 | 2.62 |
-| kept awake: first frames, median | 1.95 | 1.51 | 1.50 |
-| normal, six runs each: p99 | 4.38 | – | 4.27 |
-| normal: first frames, median | 3.10 | – | 2.99 |
-| normal: late frames, all runs | 243 | – | 244 |
+| kept awake: p99, mean of the eleven scenes | 2.91 | 2.72 | 2.64 |
+| kept awake: first frames, median, mean of the eight scenes that have them | 2.69 | 2.28 | 2.30 |
+| normal: p99, mean of the eleven scenes | 4.11 | – | 4.24 |
+| normal: first frames, median, mean of the eight scenes | 3.67 | – | 4.17 |
+| normal: late frames, all runs | 142 | – | 141 |
 
-At the normal setting the gain is about 0.1 ms, less than runs of the same code differ, and the budget is still missed in every scene (p99 2.8 to 5.4 ms). In one of the 16
+With the processor kept awake the changes gain 0.3 to 0.4 ms. At the normal setting no gain can be shown: the first frames of single runs differ from 3.6 to 4.3 ms
+before and from 3.6 to 4.4 ms after the changes. The budget is still missed in every scene (p99 2.7 to 5.3 ms). In one of the 16
 still scenes at each of the scales 1 and 1.33 (lavapipe, Xvfb), the scrolled grid, 16 and 725 pixels differ by at most 1 and 3 levels of 255; at 1.33 two runs of the old code
 differ as much. The controls page differs only at its turning spinner, as two runs of the old code do. All others are identical, also those with the focus ring.
 
-**Dead ends:** no items beyond the view, the most that creating them later could give: p99 2.63 → 2.56 ms, grid p50 1.01 → 0.89 ms (kept awake,
-three runs each), and scrolling needs them. Asking the scheduler for a fast core (`uclampset -m 1024`, two runs): no difference; the processor picks its own speed here
+**Not kept:** no items beyond the view, the most that creating them later could give: p99 2.74 → 2.47 ms, grid p50 1.02 → 0.89 ms (kept awake,
+two runs each; not measured at the normal setting). Scrolling needs these items, and the budget would still be missed. Asking the scheduler for a fast core (`uclampset -m 1024`, two runs): no difference; the processor picks its own speed here
 (`amd-pstate-epp`).
 
 | Further option | Gain | Cost |
 |---|---|---|
-| Judge the budget with the first frame after a rest left out, or at p95 | the frames of a running animation are 1.1 to 2.0 ms at the median | a decision; the grid's p99 while scrolling, 3.3 ms, is still above |
-| Keep the processor awake while something moves (a loop of low priority) | p99 about a third lower, medians halved | power and heat, a workaround for each system; not tried in the app; not recommended |
+| Judge the budget with the first frame after a rest left out, or at p95 | the frames of a running animation are 1.2 to 2.0 ms at the median | a decision; the grid's p99 while scrolling, 3.4 ms, is still above |
+| Keep the processor awake while something moves (a loop of low priority) | p99 about 30 % lower, medians halved | power and heat, a workaround for each system; not tried in the app; not recommended |
 | Another power profile | not measured | the user's choice, not the app's |
 | Reuse one hidden sheet and menu instead of creating them | at most the 0.9 ms of creating | more state to reset, memory; does not reach the budget |
