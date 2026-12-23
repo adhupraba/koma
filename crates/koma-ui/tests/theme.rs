@@ -926,6 +926,11 @@ fn control_and_overlay_sizes_match_the_design() {
         ("sheet-foot-bottom", space.get_sheet_foot_bottom(), 22.0),
         ("icon-field", size.get_icon_field(), 17.0),
         ("icon-button-label", size.get_icon_button_label(), 16.0),
+        (
+            "icon-button-label-small",
+            size.get_icon_button_label_small(),
+            14.0,
+        ),
         ("icon-tick", size.get_icon_tick(), 15.0),
         ("icon-caption-flat", size.get_icon_caption_flat(), 15.0),
         ("icon-caption-round", size.get_icon_caption_round(), 12.0),

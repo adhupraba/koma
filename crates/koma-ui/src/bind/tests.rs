@@ -575,6 +575,17 @@ fn buttons_have_the_sizes_of_the_design() {
 }
 
 #[test]
+fn the_icon_of_a_small_button_is_smaller() {
+    let stage = Stage::new();
+    let bar = stage.find("Bar");
+    let icons = bar.query_descendants().match_type_name("Icon").find_all();
+    let [icon] = icons.as_slice() else {
+        panic!("not one icon");
+    };
+    assert!(near(icon.size().width, 14.0), "{:?}", icon.size());
+}
+
+#[test]
 fn a_screen_reader_cannot_use_a_disabled_or_covered_control() {
     let stage = Stage::new();
     stage.find("Disabled").invoke_accessible_default_action();

@@ -46,7 +46,7 @@ export component Button inherits Control {
         if root.icon.width > 0: VerticalLayout {
             alignment: center;
             Icon {
-                size: Size.icon-button-label;
+                size: root.small ? Size.icon-button-label-small : Size.icon-button-label;
                 source: root.icon;
                 color: root.ink;
             }
