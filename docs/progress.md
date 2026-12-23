@@ -71,7 +71,8 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 7, buttons of a row (`feat/ui-shelf-buttons`, 2026-12-24):
-- While the buttons of a row show, scrolling it draws about 8 % more frames on the AMD GPU at 165 Hz (the reviewer's runs, with a trial version of the fix), at about the same p99 per frame; with a software GPU a frame takes about 0.2 ms more at the median ([results](testing/performance.md#the-buttons-of-a-row-2026-12-24)). Measure the final code on a real GPU with the other frame times in step 11.
+- While the buttons of a row show, scrolling it draws about 8 % more frames on the AMD GPU at 165 Hz, at about the same time per frame ([results](testing/performance.md#the-buttons-of-a-row-2026-12-24)). Judge it with the other frame times in step 11.
+- A finger tap on a card during a button's glide stops the row, but the next click still starts from the glide's target, and a button may be hidden before the end. Needs a touch screen; not tried.
 - A button that appears under a pointer that does not move gets its hover fill and tooltip with the next movement: Slint tells an element of the pointer only then. A click works at once.
 
 Step 7, pointer and focus (`fix/ui-pointer`, 2026-12-24):

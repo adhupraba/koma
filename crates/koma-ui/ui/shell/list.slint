@@ -98,8 +98,8 @@ export component Shelf inherits CellList {
     // has nothing to scroll, so it leaves it to the page. True only while the row gets the event: it goes from the area
     // above the row's content to the row and then to the area below the row.
     property <bool> drifting;
-    // Where a button is scrolling to, so that the next click goes on from there; else where the row is. Whatever else moves
-    // the row ends `turning`, also when it only stops the glide.
+    // Where a button is scrolling to, so that the next click goes on from there; else where the row is. The wheel, a swipe, a
+    // key and a change of the items or the width end `turning`, also when they only stop the glide; a finger's tap does not.
     property <bool> turning;
     property <length> goal;
     property <length> offset: root.turning ? root.goal : -flick.content-x;

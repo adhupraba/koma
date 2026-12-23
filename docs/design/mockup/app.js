@@ -69,7 +69,7 @@ function addTurns(root) {
       // By the layout, which the lift of a card under the pointer does not change.
       const pic = $('.art,.tile,.face', strip.firstElementChild);
       let y = pic.offsetHeight / 2;
-      for (let n = pic; n !== box; n = n.offsetParent) y += n.offsetTop;
+      for (let n = pic; n && n !== box; n = n.offsetParent) y += n.offsetTop;
       $$('.turn', box).forEach(b => { const t = turned(b.classList.contains('right')); b.style.top = y - 20 + 'px'; b.classList.toggle('can', Math.abs(t.to - t.at) > .5); });
     };
     box.addEventListener('pointerenter', show);
