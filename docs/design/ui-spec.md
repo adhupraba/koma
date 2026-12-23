@@ -217,7 +217,8 @@ Only glass sheets have the hairline.
   label, optional hint or value, tick column for exclusive choices and on/off items (Loop), caret for submenus. A menu
   or submenu opens with the focus on the ticked choice, else on its first item; an on/off item that is ticked does not
   count. Choosing an action closes the menu, except in the sort menu's list of orders: there it stays open, the tick
-  moves and the focus stays. **Submenus open in
+  moves and the focus stays. The line under the pointer is filled (`surface-hover`), or the focused one once a key is
+  used: a menu opened with the pointer starts without a filled line. **Submenus open in
   place**: the list slides sideways and gains a back row with the submenu's name. Arrow keys move, → or Enter
   opens a submenu, ← or Esc goes back, with the focus on the item that opened the submenu, Esc closes. A menu that is longer than the window has room for, such as a
   select with many options, ends 8 px from the window's edges and scrolls inside, with a thin bar at the right; the

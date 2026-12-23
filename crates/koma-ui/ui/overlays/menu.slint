@@ -30,7 +30,6 @@ component Row inherits Control {
     min-width: content.min-width;
     preferred-width: content.preferred-width;
     border-radius: Radius.menu-row;
-    background: root.focused ? Palette.surface-hover-menu : transparent;
     // The fill shows the selection; a ring would lie over the lines beside it.
     ring: false;
     clicked => {
@@ -42,6 +41,11 @@ component Row inherits Control {
         }
     }
 
+    // As a ring, it shows for the keys; the pointer shows it on the line below it, which takes the focus.
+    if root.focused && (root.hovered || FocusBridge.ring): fill := Rectangle {
+        border-radius: root.border-radius;
+        background: Palette.surface-hover-menu;
+    }
     content := HorizontalLayout {
         padding-left: Space.menu-row-inset;
         padding-right: Space.menu-row-inset;

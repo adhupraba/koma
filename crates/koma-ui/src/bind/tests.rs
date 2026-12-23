@@ -1302,6 +1302,47 @@ fn a_menu_works_by_pointer() {
     assert_eq!(stage.events(), [Event::Chosen { menu, token: 10 }]);
 }
 
+/// The labels of the filled lines of the menu.
+fn filled(stage: &Stage) -> Vec<String> {
+    let rows = ElementHandle::find_by_element_type_name(&stage.window, "Row");
+    let fills = |row: &ElementHandle| {
+        row.query_descendants()
+            .match_id("Row::fill")
+            .find_all()
+            .len()
+    };
+    rows.filter(|row| fills(row) == 1)
+        .map(|row| row.accessible_label().unwrap().into())
+        .collect()
+}
+
+#[test]
+fn a_menu_fills_the_line_under_the_pointer_or_the_one_that_a_key_chose() {
+    let stage = Stage::new();
+    // The press that opens the menu.
+    stage.click("Bar");
+    stage.open_menu(items());
+    stage.pass(200);
+    assert_eq!(stage.focused(), "0/0");
+    assert_eq!(filled(&stage), [""; 0], "as long as only the press was");
+    let line = stage.find("More items").absolute_position();
+    stage.move_pointer(line.x + 40.0, line.y + 20.0);
+    assert_eq!(filled(&stage), ["More items"]);
+    stage.press(SlintKey::DownArrow);
+    assert_eq!(filled(&stage), ["Delete"], "not the one below the pointer");
+    stage.move_pointer(line.x + 41.0, line.y - 30.0);
+    assert_eq!(filled(&stage), ["New"]);
+}
+
+#[test]
+fn a_menu_opened_by_key_fills_its_first_line() {
+    let stage = Stage::new();
+    stage.press(SlintKey::DownArrow);
+    stage.open_menu(items());
+    stage.pass(200);
+    assert_eq!(filled(&stage), ["New"]);
+}
+
 #[test]
 fn a_press_beside_a_menu_only_closes_it() {
     let stage = Stage::new();
