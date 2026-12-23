@@ -70,7 +70,7 @@ export component Field inherits Rectangle {
             if input.text == "": Label {
                 x: 0px;
                 width: parent.width;
-                style: Type.body;
+                style: Type.field;
                 text: root.placeholder;
                 color: Palette.text-tertiary;
                 overflow: elide;
@@ -80,9 +80,9 @@ export component Field inherits Rectangle {
                 enabled: link.active;
                 text <=> root.text;
                 input-type: root.input-type;
-                font-family: Type.body.family;
-                font-size: Type.body.size;
-                font-weight: Type.body.weight;
+                font-family: Type.field.family;
+                font-size: Type.field.size;
+                font-weight: Type.field.weight;
                 color: Palette.text-primary;
                 selection-background-color: Palette.accent;
                 selection-foreground-color: Palette.on-accent;

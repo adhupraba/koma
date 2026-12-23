@@ -165,6 +165,7 @@ impl Bridge {
             }
         });
         lists.on_scrolled(list::scrolled);
+        lists.on_drifts(list::drifts);
         let bridge = self.clone();
         lists.on_slide(move |scope, id, cells, span, count| {
             slide(&cells, span.first..span.end);

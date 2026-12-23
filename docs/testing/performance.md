@@ -402,3 +402,45 @@ one that changes every frame. "Off" is the same clip with subtitles off. GPU col
 **Decision.** A large changed box is over the UI budget for typeset ASS as well as for bitmaps. Nothing is changed in
 step 6d; it is a deferred finding in [progress](../progress.md#deferred-findings), to be fixed as its own change. Real
 files have not been measured.
+
+### Step 7: the interface's frames (2026-12-23)
+`cargo run --release -p koma-ui --example gallery -- --measure` plays each scene for 4 s and closes the window. Linux
+development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV, `DRI_PRIME=0`), a normal Wayland window of 1440 × 900 on the
+165 Hz panel at scale 1.33, mains power, balanced power profile. Three runs; load average below 2 before two of them, not
+known before the third; a desktop file indexer used about half a core. Cells are the median of the runs as p50 / p99 in ms, the worst run in
+parentheses.
+
+- **Interval:** from one frame's start to the next, while something moves. The wheel scenes turn the wheel every 8 ms and
+  so have a frame every 8 ms.
+- **Drawing:** between Slint's notifications before and after rendering, without submitting and presenting.
+- **UI thread:** the processor time of the thread from frame to frame (`/proc/thread-self/schedstat`): events, layout,
+  drawing, submitting and presenting.
+- **Late:** intervals of more than 1.5 times the median, which stand for missed vsyncs; presentation times were not read.
+
+| Scene | Frames | Interval | Drawing | UI thread | Late |
+|---|---|---|---|---|---|
+| idle, home | none | – | – | – | – |
+| shelf, wheel | 496 | 8.02 / 8.65 | 0.63 / 1.16 | 1.42 / 2.64 (2.78) | 1 (2) |
+| push and pop | 342 | 6.06 / 12.43 | 0.95 / 2.76 | 1.59 / 2.90 (3.38) | 8 (8) |
+| tabs | 341 | 6.06 / 12.04 | 1.13 / 3.25 | 1.85 / 4.45 (4.84) | 5 (6) |
+| sheet | 363 | 6.07 / 11.90 | 0.98 / 2.51 | 1.72 / 3.00 (3.01) | 6 (12) |
+| glass sheet | 357 | 6.06 / 11.22 | 1.03 / 2.81 | 1.65 / 2.96 (3.24) | 5 (9) |
+| menu | 339 | 6.06 / 12.29 | 0.88 / 1.95 | 1.44 / 2.73 (2.87) | 7 (11) |
+| grid, wheel | 502 | 8.01 / 8.57 | 1.09 / 2.19 | 1.87 / 3.33 (3.42) | 3 (4) |
+| grid, arrow held | 645 | 6.07 / 7.19 | 1.15 / 2.18 | 2.00 / 3.42 (3.57) | 5 (9) |
+| grid, pushed page | 342 | 6.05 / 8.60 | 1.17 / 2.56 | 1.85 / 3.14 (3.16) | 3 (4) |
+| menu over grid | 333 | 6.05 / 9.74 | 1.23 / 2.60 | 1.99 / 3.10 (3.35) | 5 (6) |
+| glass sheet over grid | 359 | 6.06 / 8.37 | 1.31 / 2.68 | 2.01 / 3.20 (3.48) | 3 (4) |
+| idle, grid | none | – | – | – | – |
+
+- **Idle:** met; not one frame in 4 s, on both pages.
+- **UI thread (≤ 2 ms p99):** **missed** in every scene, at 2.6 to 4.5 ms; the median is within it or at it. S2 had 3.4 ms on this GPU
+  ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md#spike-results)). The tab change is the worst: it creates a whole page.
+- **Zero missed vsyncs:** **missed**; 1 to 8 late frames in a scene of 330 to 645. Phase 1 step 11 judges this budget.
+- **10,000 items:** a grid or shelf creates only what is near the view. Scrolling the grid costs about 0.4 ms more at the
+  median than scrolling the shelf page.
+- **Where the time goes** (sampled over all scenes): 91 % lies in Slint's renderer, which draws the whole window again for each frame:
+  17 % text, whose layout is cached, 17 % Skia's flush, 3 % backdrop blur, the rest walking the items. `koma-ui`'s own Rust code
+  takes about 1 %.
+- **Tried without effect beyond the noise:** creating the focus ring only for the focused element (one run), and link-time
+  optimisation with one codegen unit (one run). Neither is kept.

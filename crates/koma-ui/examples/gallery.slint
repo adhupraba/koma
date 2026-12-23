@@ -68,9 +68,9 @@ component Card inherits Rectangle {
     VerticalLayout {
         y: root.art-height;
         height: root.height - root.art-height;
-        padding-top: Space.button-gap;
+        padding-top: Space.card-gap;
         alignment: start;
-        spacing: Space.scroll-bar-inset;
+        spacing: Space.card-line-gap;
         Label {
             style: Type.card-title;
             text: root.title;
@@ -86,19 +86,24 @@ component Card inherits Rectangle {
     }
 }
 
-component Heading inherits VerticalLayout {
+// A heading over a shelf.
+component Row inherits VerticalLayout {
     in property <string> text;
-    padding-left: Space.page-inset;
-    Label {
-        style: Type.section;
-        text: root.text;
-        color: Palette.text-primary;
+    spacing: Space.row-head-gap;
+    HorizontalLayout {
+        padding-left: Space.page-inset;
+        Label {
+            style: Type.section;
+            text: root.text;
+            color: Palette.text-primary;
+        }
     }
+    @children
 }
 
 component PageTitle inherits VerticalLayout {
     in property <string> text;
-    padding-top: Size.topbar-height + Space.row-gap;
+    padding-top: Space.page-top;
     padding-left: Space.page-inset;
     Label {
         style: Type.page-title;
@@ -134,6 +139,7 @@ component HomePage inherits VerticalLayout {
             }
         }
         Button {
+            kind: ButtonKind.ghost;
             scope: root.scope;
             node: "sheet";
             text: "Open a sheet";
@@ -143,6 +149,7 @@ component HomePage inherits VerticalLayout {
             }
         }
         Button {
+            kind: ButtonKind.ghost;
             scope: root.scope;
             node: "glass";
             text: "Open a glass sheet";
@@ -165,52 +172,53 @@ component HomePage inherits VerticalLayout {
             }
         }
     }
-    Heading {
+    Row {
         text: "Stills";
-    }
-    stills := Shelf {
-        scope: root.scope;
-        node: "stills";
-        count: 12;
-        cell-width: Size.still-width;
-        cell-height: Size.still-height + Size.button-height;
-        for index in stills.cells: Card {
-            x: stills.cell-x(index);
-            y: stills.cell-y(index);
-            width: stills.cell-width;
-            height: stills.cell-height;
-            art-height: Size.still-height;
+        stills := Shelf {
             scope: root.scope;
-            node: stills.id(index);
-            index: index;
-            title: "Still " + (index + 1);
-            line: "47 min left";
+            node: "stills";
+            count: 12;
+            cell-width: Size.still-width;
+            cell-height: Size.still-height + Size.button-height;
+            for index in stills.cells: Card {
+                x: stills.cell-x(index);
+                y: stills.cell-y(index);
+                width: stills.cell-width;
+                height: stills.cell-height;
+                art-height: Size.still-height;
+                scope: root.scope;
+                node: stills.id(index);
+                index: index;
+                title: "Still " + (index + 1);
+                line: "47 min left";
+            }
         }
     }
-    Heading {
+    Row {
         text: "Ten thousand posters";
-    }
-    posters := Shelf {
-        scope: root.scope;
-        node: "posters";
-        count: 10000;
-        cell-width: Size.poster-shelf-width;
-        cell-height: Size.poster-shelf-height + Size.button-height;
-        for index in posters.cells: Card {
-            x: posters.cell-x(index);
-            y: posters.cell-y(index);
-            width: posters.cell-width;
-            height: posters.cell-height;
-            art-height: Size.poster-shelf-height;
+        posters := Shelf {
             scope: root.scope;
-            node: posters.id(index);
-            index: index;
-            title: "Film " + (index + 1);
-            line: "2026";
+            node: "posters";
+            count: 10000;
+            cell-width: Size.poster-shelf-width;
+            cell-height: Size.poster-shelf-height + Size.button-height;
+            for index in posters.cells: Card {
+                x: posters.cell-x(index);
+                y: posters.cell-y(index);
+                width: posters.cell-width;
+                height: posters.cell-height;
+                art-height: Size.poster-shelf-height;
+                scope: root.scope;
+                node: posters.id(index);
+                index: index;
+                title: "Film " + (index + 1);
+                line: "2026";
+            }
         }
     }
     Line {
         Button {
+            kind: ButtonKind.ghost;
             scope: root.scope;
             node: "toast";
             text: "Show a toast";
@@ -219,6 +227,7 @@ component HomePage inherits VerticalLayout {
             }
         }
         Button {
+            kind: ButtonKind.ghost;
             scope: root.scope;
             node: "undo";
             text: "Show a toast with Undo";
@@ -233,22 +242,33 @@ component FilmsPage inherits VerticalLayout {
     in property <int> scope;
     in property <length> viewport;
     padding-bottom: Space.row-gap;
-    spacing: Space.grid-row-gap;
-    PageTitle {
-        text: "Films";
-    }
-    Line {
-        Segmented {
-            scope: root.scope;
-            node: "synced";
-            label: "Which films";
-            options: ["All", "Synced"];
+    spacing: Space.grid-top;
+    HorizontalLayout {
+        padding-right: Space.page-inset;
+        spacing: Space.button-gap;
+        PageTitle {
+            text: "Films";
         }
-        Select {
-            scope: root.scope;
-            node: "sort";
-            label: "Sort by";
-            options: ["Recently added", "Title", "Year", "Rating", "Length"];
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: end;
+            HorizontalLayout {
+                spacing: Space.button-gap;
+                Segmented {
+                    scope: root.scope;
+                    node: "synced";
+                    label: "Which films";
+                    options: ["All", "Synced"];
+                }
+                Select {
+                    scope: root.scope;
+                    node: "sort";
+                    label: "Sort by";
+                    options: ["Recently added", "Title", "Year", "Rating", "Length"];
+                }
+            }
         }
     }
     films := Grid {
@@ -333,6 +353,7 @@ component ControlsPage inherits VerticalLayout {
             text: "Primary";
         }
         Button {
+            kind: ButtonKind.ghost;
             small: true;
             scope: root.scope;
             node: "ghost";
@@ -347,6 +368,7 @@ component ControlsPage inherits VerticalLayout {
             text: "Danger";
         }
         Button {
+            kind: ButtonKind.ghost;
             small: true;
             scope: root.scope;
             node: "disabled";
@@ -448,6 +470,7 @@ component ControlsPage inherits VerticalLayout {
     Setting {
         text: "Splash";
         Button {
+            kind: ButtonKind.ghost;
             small: true;
             scope: root.scope;
             node: "splash";
@@ -506,33 +529,19 @@ component GallerySheet inherits Sheet {
     title: root.state.name;
     sheet-width: 2 * Size.poster-grid-width + Size.poster-grid-height;
     glass: root.state.name == "Glass sheet";
+    actions: [{ text: "Another sheet", kind: ButtonKind.ghost }, { text: "Done", kind: ButtonKind.primary }];
+    acted(index) => {
+        if (index == 0) {
+            Gallery.open-sheet("Another sheet");
+        } else {
+            OverlayBridge.close-sheet(root.state.scope);
+        }
+    }
     Label {
         style: Type.body;
         text: "A sheet lies over the page and keeps the focus. Esc, the close button and a press beside it close it.";
         color: Palette.text-body;
         wrap: word-wrap;
-    }
-    HorizontalLayout {
-        padding-top: Space.sheet-inset;
-        alignment: end;
-        spacing: Space.button-gap;
-        Button {
-            scope: root.state.scope;
-            node: "another";
-            text: "Another sheet";
-            clicked => {
-                Gallery.open-sheet("Another sheet");
-            }
-        }
-        Button {
-            kind: ButtonKind.primary;
-            scope: root.state.scope;
-            node: "done";
-            text: "Done";
-            clicked => {
-                OverlayBridge.close-sheet(root.state.scope);
-            }
-        }
     }
 }
 

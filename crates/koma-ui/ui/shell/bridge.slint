@@ -74,6 +74,8 @@ export global ListBridge {
     pure callback span(offset: length, viewport: length, item: length, gap: length, count: int, columns: int) -> Span;
     // The offset that shows `size` from `start` on, `lead` clear of the start of the viewport.
     pure callback scrolled(offset: length, viewport: length, start: length, size: length, lead: length) -> length;
+    // Whether a turn of the wheel that goes both ways is one up or down that only drifts sideways.
+    pure callback drifts(sideways: length, down: length) -> bool;
     // Makes `cells` hold the items of `span`, of `count` in the list.
     callback slide(scope: int, id: string, cells: [int], span: Span, count: int);
     callback report(scope: int, id: string, place: Place, columns: int, count: int);

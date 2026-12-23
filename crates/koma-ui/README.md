@@ -43,7 +43,8 @@ Slint:
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
   `ScrollArea` (clips and scrolls, for pages, sheets and menus).
-- `ui/overlays/` — `Sheet` (its content comes from the screen that uses it), `Menu`, `Toast`, `Tooltip`, and
+- `ui/overlays/` — `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
+  not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`
   and `Grid` (only the items near the visible part exist), `Splash`, and the globals `PageBridge` and `ListBridge`.
@@ -120,6 +121,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
   elements, which slide in.
 - A held Enter acts once: repeated presses are ignored.
 - Sheets and menus accept the wheel, so that the page below does not scroll.
+- A turn of the wheel over a shelf that goes both ways belongs to the shelf when more of it goes sideways, else to the page
+  (`focus::list::drifts`). With Shift, a wheel that turns only up or down still scrolls the shelf.
 - Opacity and transforms go on `Glass` itself, never on a parent.
 - Only `Palette.room` and `Motion` change at run time. Set `Motion.reduced` and never a single duration: that would
   replace its binding, and it would no longer follow `reduced`.
@@ -154,6 +157,12 @@ Where the catalogue gives a range, there is one token per element with the mock-
   shows it (`i-slint-core-1.19.1/window.rs`, `publish_focus_item`), but not for an element larger than the view (headless
   test). In a page, the `FocusScope` of `Control` is therefore larger than any window (`Size.beyond`), and Koma scrolls.
 - A `Rectangle` component outside a layout is as wide as its parent unless it gets a width.
+- A `Flickable` that can scroll sideways takes every turn of the wheel with a sideways part and drops the rest of it
+  (`i-slint-core-1.19.1/items/flickable.rs:591-604`); `interactive` does not change that. One whose content is as wide as
+  itself leaves the turn to what is below. `Shelf` does this for the one event: a `TouchArea` above the content sets
+  `drifting` before the `Flickable` gets the event, and one below the `Flickable` clears it (headless test).
+- A `Path` with a viewbox is fitted into its element less the stroke width (`i-slint-core-1.19.1/items/path.rs:165-197`), so
+  two strokes of different width over the same path need elements of different size.
 
 ## How to test
 `cargo test -p koma-ui`: headless, with Slint's testing backend and mocked time; it opens no window and needs no GPU.
@@ -162,4 +171,6 @@ Where the catalogue gives a range, there is one token per element with the mock-
 `tests/theme-probe.slint`. The headless backend draws nothing, so the look (glass, shadows, text) is checked by eye in the
 gallery: `cargo run -p koma-ui --example gallery` opens a normal window. Its Films page has 10,000 items, and its Shows page
 has all controls and the switches for reduced motion and the pseudo-locale. It includes `src/bind.rs` as a module of its own,
-because its window is another Slint component than the interface's. Nobody has looked at it yet (2026-12-23).
+because its window is another Slint component than the interface's. It was compared with the mock-up on Linux on 2026-12-23, at
+960 × 600, 1440 × 900 and 1920 × 1080. With `-- --measure` it plays scrolling, pages, sheets and menus and prints how long the
+frames take ([results](../../docs/testing/performance.md#step-7-the-interfaces-frames-2026-12-23)); use `--release` for that.

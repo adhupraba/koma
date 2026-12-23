@@ -65,6 +65,10 @@ component CellList inherits Rectangle {
 // A row of items that scrolls sideways.
 export component Shelf inherits CellList {
     property <length> pitch: root.cell-width + Space.shelf-gap;
+    // A turn of the wheel that is for the page. Slint's row takes every one that goes sideways at all; for this one it
+    // has nothing to scroll, so it leaves it to the page. True only while the row gets the event: it goes from the area
+    // above the row's content to the row and then to the area below the row.
+    property <bool> drifting;
 
     columns: root.count;
     span: ListBridge.span(-flick.content-x - Space.page-inset, root.width, root.cell-width, Space.shelf-gap, root.count, 1);
@@ -85,11 +89,29 @@ export component Shelf inherits CellList {
         FocusBridge.reveal(root.scope, root.absolute-position.y + root.cell-y(index) - root.reach, root.cell-height + 2 * root.reach);
     }
 
+    TouchArea {
+        scroll-event(event) => {
+            root.drifting = false;
+            reject
+        }
+    }
     flick := Flickable {
         // A press belongs to what is below the pointer; touch still scrolls.
         mouse-drag-pan-enabled: false;
-        content-width: max(root.width, 2 * Space.page-inset + root.count * root.pitch - Space.shelf-gap);
+        content-width: root.drifting ? self.width : max(root.width, 2 * Space.page-inset + root.count * root.pitch - Space.shelf-gap);
         content-height: root.height;
+        // Below the items, which leave the wheel to it.
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    FocusBridge.pressed();
+                }
+            }
+            scroll-event(event) => {
+                root.drifting = ListBridge.drifts(event.delta-x, event.delta-y);
+                reject
+            }
+        }
         @children
     }
 }

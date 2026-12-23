@@ -487,7 +487,7 @@ fn text_styles_follow_the_type_scale() {
         (
             "section",
             styles.get_section(),
-            (DISPLAY, 30.0, 700, 1.0, 0.0, false),
+            (DISPLAY, 30.0, 700, 1.0, 0.01, false),
         ),
         (
             "player-title",
@@ -561,6 +561,16 @@ fn text_styles_follow_the_type_scale() {
             (TEXT, 13.0, 500, 1.0, 0.0, false),
         ),
         (
+            "menu-back",
+            styles.get_menu_back(),
+            (TEXT, 14.5, 600, 1.0, 0.0, false),
+        ),
+        (
+            "field",
+            styles.get_field(),
+            (TEXT, 15.0, 400, 1.0, 0.0, false),
+        ),
+        (
             "label-spec",
             styles.get_label_spec(),
             (TEXT, 12.5, 500, 1.0, 0.0, false),
@@ -612,6 +622,11 @@ fn spaces_and_radii_match_the_design() {
     for (name, actual, expected) in [
         ("page-inset", space.get_page_inset(), 48.0),
         ("row-gap", space.get_row_gap(), 52.0),
+        ("row-head-gap", space.get_row_head_gap(), 16.0),
+        ("page-top", space.get_page_top(), 104.0),
+        ("grid-top", space.get_grid_top(), 32.0),
+        ("card-gap", space.get_card_gap(), 10.0),
+        ("card-line-gap", space.get_card_line_gap(), 3.0),
         ("hero-overlap", space.get_hero_overlap(), 36.0),
         ("shelf-gap", space.get_shelf_gap(), 22.0),
         ("grid-row-gap", space.get_grid_row_gap(), 30.0),
@@ -889,6 +904,9 @@ fn control_and_overlay_sizes_match_the_design() {
         ("icon-round", size.get_icon_round(), 20.0),
         ("icon-bar", size.get_icon_bar(), 19.0),
         ("icon-menu", size.get_icon_menu(), 18.0),
+        ("icon-menu-column", size.get_icon_menu_column(), 20.0),
+        ("sheet-foot-top", space.get_sheet_foot_top(), 14.0),
+        ("sheet-foot-bottom", space.get_sheet_foot_bottom(), 22.0),
         ("icon-field", size.get_icon_field(), 17.0),
         ("icon-button-label", size.get_icon_button_label(), 16.0),
         ("icon-tick", size.get_icon_tick(), 15.0),

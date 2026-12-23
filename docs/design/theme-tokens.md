@@ -110,7 +110,8 @@ colours are clamped in lightness at import if needed **[Verify]** with real post
 Two families, both SIL Open Font License 1.1 (Google Fonts metadata, checked 2026-12-01), bundled:
 **Big Shoulders Display** (condensed display face: titles, headings, numbers) and **Instrument Sans** (UI and
 text). Line heights are Slint `line-height-factor` values, relative to the font's natural line height
-(Big Shoulders Display ≈ 1.19 em, Instrument Sans ≈ 1.22 em, measured in Chrome; **[Verify]** in Slint).
+(Big Shoulders Display 1.197 em, Instrument Sans 1.22 em, from the fonts' own metrics, which Slint and Chrome both use;
+checked 2026-12-23, V-16).
 
 | Token | Family, weight | Size | Line-height factor | Notes |
 |---|---|---|---|---|
@@ -127,7 +128,7 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `type-search` | Display 700 | 64 | 1 | search field, upper case, 0.02 em |
 | `type-pane-title` | Display 700 | 36 | 1 | Settings pane titles |
 | `type-sheet-title` | Display 700 | 32 (26 in side panes) | 1 | sheet titles |
-| `type-section` | Display 700 | 30 | 1 | row headings, player title (upper case, 0.02 em) |
+| `type-section` | Display 700 | 30 | 1 | row headings (0.01 em), player title (upper case, 0.02 em) |
 | `type-score` | Display 700 | 22 | 1 | rating numbers |
 | `type-billing` | Display 300 / 700 | 19 | 1 | billing block, upper case, 0.06 em |
 | `type-body-lg` | Sans 400 | 17 | 1.27 | hero description |
@@ -138,7 +139,8 @@ text). Line heights are Slint `line-height-factor` values, relative to the font'
 | `type-control` | Sans 500 | 14 | 1 | segmented controls and selects |
 | `type-meta` | Sans 500 | 15 | 1 | facts row |
 | `type-card-title` | Sans 600 | 15 | 1 | card titles |
-| `type-menu` | Sans 500 | 14.5 | 1 | menu items |
+| `type-menu` | Sans 500 | 14.5 | 1 | menu items; the line that goes back from a submenu is 600 (`type-menu-back`) |
+| `type-field` | Sans 400 | 15 | 1 | text and placeholder of a field |
 | `type-card-subtitle` | Sans 400 | 13 | 1 | card subtitles, hints |
 | `type-label` | Sans 500 | 13 | 1 | field labels, spec labels (12.5) |
 | `type-badge` | Sans 500 | 12 | 1 | certificate and picture badges |
@@ -186,6 +188,9 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `bar-scroll` | 24 | how far a page scrolls before the top bar turns to glass |
 | `tab-inset`, `tab-dot`, `tab-dot-drop` | 8, 6, 4 | above and below a tab's text; the dot of the active tab, and how far below the tab it ends |
 | `shelf-inset` | 6 top, 12 bottom | around the cards of a shelf, for their focus rings |
+| `page-top`, `grid-top` | 104, 32 | above a page's title; between that and a grid |
+| `row-head-gap` | 16 | between a row's heading and its shelf |
+| `card-gap`, `card-line-gap` | 10, 3 | below a card's picture; between its title and subtitle |
 | `splash-gap` | 22 | between the wordmark and the bulbs of the splash |
 | `beyond` | 20000 | larger than any window: keeps Slint from scrolling a page by itself ([README](../../crates/koma-ui/README.md#slint-facts-1191-checked-2026-12-23)) |
 | `close-button` | 36 | close button of sheets and panels |
@@ -201,10 +206,10 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
 | `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
-| `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top | inside sheets |
+| `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
 | `tooltip-inset` | 10 × 6 | tooltips |
-| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16, tick 15, check 14, caret 13 | icons by where they are |
+| `icon-*` | round 20, bar 19, menu 18, field 17, button label 16, tick 15, check 14, caret 13 | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
 
 ## 7. Radius and elevation
 

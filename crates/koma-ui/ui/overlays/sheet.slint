@@ -1,11 +1,17 @@
 import { FocusBridge } from "../focus.slint";
-import { Button, RoundButton, RoundKind } from "../components/button.slint";
+import { Button, ButtonKind, RoundButton, RoundKind } from "../components/button.slint";
 import { Glass } from "../components/glass.slint";
 import { Label } from "../components/label.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
 import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
 import { Strings } from "../strings.slint";
 import { LayerPhase, OverlayBridge, SheetState } from "bridge.slint";
+
+// A button at the foot of a sheet.
+export struct SheetAction {
+    text: string,
+    kind: ButtonKind,
+}
 
 // A panel in the middle of the window over a scrim that covers the rest. What is too high for it scrolls below the title.
 // The scrim and the panel are siblings, so that the scrim's fade does not touch the panel's glass.
@@ -15,6 +21,9 @@ export component Sheet inherits Rectangle {
     in property <length> sheet-width;
     // Glass, for the player.
     in property <bool> glass;
+    // The buttons at the right below a line, which do not scroll. Without any there is no line.
+    in property <[SheetAction]> actions;
+    callback acted(index: int);
     property <bool> open: root.sheet.phase == LayerPhase.open;
 
     init => {
@@ -97,11 +106,35 @@ export component Sheet inherits Rectangle {
             }
             body := ScrollArea {
                 content-length: inner.preferred-height;
-                bar-end: Radius.sheet;
+                bar-end: root.actions.length > 0 ? Space.scroll-bar-inset : Radius.sheet;
                 inner := VerticalLayout {
                     padding: Space.sheet-inset;
                     padding-top: Space.sheet-body-top;
                     @children
+                }
+            }
+            if root.actions.length > 0: foot := VerticalLayout {
+                Rectangle {
+                    height: Size.hairline;
+                    background: Palette.line;
+                }
+                HorizontalLayout {
+                    padding-left: Space.sheet-inset;
+                    padding-right: Space.sheet-inset;
+                    padding-top: Space.sheet-foot-top;
+                    padding-bottom: Space.sheet-foot-bottom;
+                    spacing: Space.button-gap;
+                    alignment: end;
+                    for action[index] in root.actions: Button {
+                        kind: action.kind;
+                        small: true;
+                        scope: root.sheet.scope;
+                        node: "action-" + index;
+                        text: action.text;
+                        clicked => {
+                            root.acted(index);
+                        }
+                    }
                 }
             }
         }

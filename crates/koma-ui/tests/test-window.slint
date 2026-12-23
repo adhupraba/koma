@@ -388,6 +388,8 @@ export component AppWindow inherits ShellWindow {
         title: sheet.name;
         sheet-width: 2 * Size.poster-grid-width;
         glass: sheet.name == "Glass sheet";
+        actions: sheet.name == "Sheet with actions" ? [{ text: "Cancel", kind: ButtonKind.ghost }, { text: "Take away", kind: ButtonKind.danger }] : [];
+        acted(index) => { root.used("action " + index); }
         Button {
             kind: ButtonKind.primary;
             scope: sheet.scope;
