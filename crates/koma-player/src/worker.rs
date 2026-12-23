@@ -548,7 +548,10 @@ pub(crate) mod tests {
                 }
                 mailbox.close();
             });
-            while round(&|| {}) {}
+            let mut open = true;
+            while open {
+                open = round(&|| {});
+            }
         });
         // The last commands can wait in a closed mailbox, where nobody needs them.
         assert!((1..=count).contains(&seen));
