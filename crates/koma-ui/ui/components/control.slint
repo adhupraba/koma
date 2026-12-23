@@ -10,6 +10,9 @@ export component Control inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> ring-radius;
     in property <bool> ring: true;
+    // The part of the control that the ring goes around: all of it, or in a card the picture.
+    in property <length> ring-y: 0px;
+    in property <length> ring-height: root.height;
     // Whether using the control gives it the focus. One that leaves the focus alone also works above a layer that covers it,
     // as the window buttons do.
     in property <bool> takes-focus: true;
@@ -84,14 +87,15 @@ export component Control inherits Rectangle {
         enabled: root.enabled;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
-                FocusBridge.pressed();
-                if (link.active && root.takes-focus) {
-                    focus-scope.focus();
-                }
-                if (event.button == PointerEventButton.left) {
-                    FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                    if (!FocusBridge.leaving(root.scope)) {
-                        root.dragged(self.mouse-x);
+                if (FocusBridge.pressed(event.button, false)) {
+                    if (link.active && root.takes-focus) {
+                        focus-scope.focus();
+                    }
+                    if (event.button == PointerEventButton.left) {
+                        FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        if (!FocusBridge.leaving(root.scope)) {
+                            root.dragged(self.mouse-x);
+                        }
                     }
                 }
             }
@@ -110,6 +114,8 @@ export component Control inherits Rectangle {
     }
     @children
     ring := FocusRing {
+        y: root.ring-y;
+        height: root.ring-height;
         // `focused` last: while no ring shows, a change of the focus then does not make Slint draw a covered page again.
         shown: root.ring && FocusBridge.ring && root.focused;
         radius: root.ring-radius;

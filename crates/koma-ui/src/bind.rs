@@ -7,10 +7,11 @@ use crate::input::{Command, Key, Modifiers};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, ItemKind, Menu, Phase, Row, Timings, Toast, Tooltip, place};
 use crate::pages::{self, PageView, Place};
+use crate::scroll::{self, Bar};
 use crate::shell::{Anchor, BAR, Event, KeyUse, MainMenu, Shell, row_id};
 use crate::strings::Strings;
 use crate::ui;
-use slint::platform::Key as SlintKey;
+use slint::platform::{Key as SlintKey, PointerEventButton};
 use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::ops::Range;
@@ -127,9 +128,20 @@ impl Bridge {
             bridge.update(|shell, _| shell.gained(Scope(scope), &id, key_use(keys)));
         });
         let bridge = self.clone();
-        focus.on_pressed(move || {
-            bridge.0.is_back();
-            bridge.update(|shell, _| shell.pointer_pressed());
+        focus.on_pressed(move |button, inert| {
+            if !inert {
+                bridge.0.is_back();
+                bridge.update(|shell, _| shell.pointer_pressed());
+            }
+            let command = pointer_command(button);
+            if let Some(command) = command {
+                // In the next turn: an element that this disables would pass the press on, and it would count twice.
+                let bridge = bridge.clone();
+                Timer::single_shot(Duration::ZERO, move || {
+                    bridge.change(|shell, now| shell.command(command, now).1);
+                });
+            }
+            command.is_none()
         });
         let bridge = self.clone();
         focus.on_click_begins(move |x, y| {
@@ -181,6 +193,28 @@ impl Bridge {
         });
         lists.on_scrolled(list::scrolled);
         lists.on_drifts(list::drifts);
+        lists.on_thumb(|offset, viewport, content, track, least| {
+            let bar = Bar {
+                viewport,
+                content,
+                track,
+                least,
+            };
+            ui::Thumb {
+                start: bar.start(offset),
+                length: bar.length(),
+            }
+        });
+        lists.on_grip(scroll::grip);
+        lists.on_dragged(|place, grip, viewport, content, track, least| {
+            let bar = Bar {
+                viewport,
+                content,
+                track,
+                least,
+            };
+            bar.offset(place, grip)
+        });
         let bridge = self.clone();
         lists.on_slide(move |scope, id, cells, span, count| {
             slide(&cells, span.first..span.end);
@@ -649,6 +683,11 @@ fn key(text: &str) -> Option<Key> {
         .into_iter()
         .find(|(slint, _)| char::from(*slint) == character);
     Some(named.map_or(Key::Character(character), |(_, key)| key))
+}
+
+/// What a button of the mouse asks for wherever the pointer is; the others are for the element below it.
+fn pointer_command(button: PointerEventButton) -> Option<Command> {
+    (button == PointerEventButton::Back).then_some(Command::Back)
 }
 
 /// A number from Slint, which has no unsigned ones.

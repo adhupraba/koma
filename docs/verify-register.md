@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-23.
+2026-12-24.
 
 ## Open
 
@@ -49,11 +49,9 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-72 | Text, anti-aliasing and motion smoothness of `koma-ui` match the mock-up and the private reference captures (the visual half of S2's pass criterion, which the Linux spike did not run) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision), [ADR-0024](adr/0024-marquee-visual-design.md), [mock-up](design/mockup/README.md) | Claude's side-by-side check against the mock-up and the private captures when the screens exist (owner delegated, 2026-12-06): phase 1 step 11 exit criterion, on each OS | Claude | Open |
 | V-17 | Cost of real backdrop blur per element at 1080p and 4K | [Slint mapping](design/slint-mapping.md) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) (Linux UI-thread cost measured in S2 on 2026-12-06; GPU time per element, 4K, Windows and macOS open) | Claude | Open |
 | V-20 | Look of the system font fallback for non-Latin text on Windows and macOS (Linux checked 2026-12-23: every script of the gallery shows, no missing glyphs) | [i18n](i18n.md), [Slint mapping](design/slint-mapping.md) | the gallery on each OS, with phase 1 step 7 or as soon as the machines are at hand | Claude | Open |
-| V-73 | On a real trackpad, a swipe up or down over a `Shelf` that drifts sideways scrolls the page. Slint's `Flickable` keeps such a turn and drops its vertical part (`i-slint-core-1.19.1/items/flickable.rs:591-604`); `Shelf` leaves it to the page, tested headlessly with wheel events of the phase `Cancelled`, while a trackpad sends `Started`, `Moved` and `Ended` | [Slint mapping](design/slint-mapping.md), [README](../crates/koma-ui/README.md) | the gallery with a real trackpad, before phase 1 step 11 | Owner | Open |
 | V-21 | macOS window buttons stay centred across resize, full screen and display changes | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
 | V-22 | Windows: Koma's maximise button handles hover, press and click as non-client messages | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | phase 1 step 7 (window chrome in `koma-ui`) | Claude | Open |
 | V-23 | Reading GNOME's button layout from inside Flatpak (settings portal) | [ADR-0020](adr/0020-window-chrome-and-resizing.md), [UI spec §1](design/ui-spec.md#1-global-structure) | a check in the Flatpak once `koma-app` calls [`koma-platform`](../crates/koma-platform/README.md) (step 11), or on a machine with `flatpak`; the reading is built and tested against a fake portal, and Flatpak documents that every application may talk to the portals (2026-12-23) | Claude | Open |
-| V-24 | Look of a frameless window on GNOME Wayland (shadow, corners) | [ADR-0020](adr/0020-window-chrome-and-resizing.md) | the gallery by hand on GNOME Wayland (built since 2026-12-23; steps under [Waiting on the owner](progress.md#waiting-on-the-owner)): moving, resizing, maximising, shadow and corners | Owner | Open |
 | V-25 | GNOME reduced-motion setting through the settings portal; a zero-duration Slint animation completes at once (confirmed 2026-12-23 by the headless tests of [`koma-ui`](../crates/koma-ui/README.md); the portal is open) | [ADR-0016](adr/0016-motion-system.md) | with V-23 | Claude | Open |
 | V-26 | Frame-timing tools per OS (PresentMon, Core Animation timestamps, Wayland presentation time) | [performance](testing/performance.md) | per OS in phase 1 step 11, with `cargo xtask perf` (Linux: Wayland presentation feedback works, S2, 2026-12-06) | Claude | Open |
 | V-65 | Cause of the one-frame hitch every 10 s on both GPUs in every S2 run (not the spike's statistics timer, decoding or conversion) | [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#spike-results) | phase 1 step 11 exit criterion (S2 scenario rerun on `koma-ui`, [roadmap](roadmap.md#phase-1--core-player-and-library-local--smb)) | Claude | Open |
@@ -101,9 +99,17 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
 | | **Subtitles** | | | | |
 | V-96 | `chardetng` 1.0.0 detects real-world legacy subtitle files (Windows-1252, CP1251, Shift_JIS, GBK, Big5) as reliably as the generated multi-sentence test texts; UTF-16 BOM/NUL handling is test-covered | [text](../crates/koma-subs/src/text.rs), [README](../crates/koma-subs/README.md) | resolved on the owner's real subtitle samples (not run in step 6d, which used synthetic clips only) | Claude | Open |
-| V-97 | The subtitle style tokens (`subtitle-white` #FFFFFF, `subtitle-yellow` #FFE27A, `subtitle-outline` #000000 @ 85%, `subtitle-box` #0C0609 @ 75%, 5 px outline, 24/32/42 em at the 1080-line reference) read well over real video | [style.rs](../crates/koma-subs/src/style.rs), [README](../crates/koma-subs/README.md) (values from [theme tokens §1](design/theme-tokens.md#1-palette)) | the owner's visual check in phase 1 step 6d/11; prepared in step 6d ([command and points](progress.md#waiting-on-the-owner)) | Owner | Open |
 | V-100 | GPG fingerprints of the pinned tarballs on the projects' own pages (keys checked from keyservers only; HarfBuzz/FriBidi publish no signature) | [ffmpeg.toml](../xtask/ffmpeg.toml), [pins.rs](../xtask/src/ffmpeg/pins.rs) | check each project's own key page | Claude | Open |
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
+
+## Closed on 2026-12-24
+Closed by the owner's checks by hand of the gallery and of `koma-viewer`.
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-24: look of a frameless window on GNOME Wayland (shadow, corners) | the owner ran the listed steps with the gallery and reported them working, so Linux keeps the frameless window ([ADR-0020](adr/0020-window-chrome-and-resizing.md)'s marker stays in its accepted, unchanged body) | [README](../crates/koma-ui/README.md) |
+| V-73: on a real trackpad, a swipe up or down over a `Shelf` that drifts sideways scrolls the page | the owner ran the listed steps with the gallery and reported them working | [Slint mapping](design/slint-mapping.md), [README](../crates/koma-ui/README.md) |
+| V-97: the subtitle style tokens (white, yellow, outline, box, sizes) read well over real video | the owner says that subtitles over video look good; the keys `Y` (white or yellow) and `B` (outline or box) work on a plain-text `.srt` over a synthetic clip. The owner did not report on single sizes or displays | [README](../crates/koma-subs/README.md), [style.rs](../crates/koma-subs/src/style.rs) |
 
 ## Closed on 2026-12-23
 Closed by phase 1 step 7 (tasks 2 and 11, and the comparison of the gallery with the mock-up in task 15).

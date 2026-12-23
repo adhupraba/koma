@@ -1,7 +1,10 @@
+import { FocusBridge } from "../focus.slint";
+import { ListBridge, Thumb } from "../shell/bridge.slint";
 import { Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
 
-// Clips its content and scrolls it up and down when it is higher than the area, with a thin bar at the right. In a layer,
-// the element that takes the focus scrolls into view by itself (FocusLink).
+// Clips its content and scrolls it up and down when it is higher than the area, with a thin bar at the right that can be
+// dragged. A press beside its thumb brings the thumb there. The bar takes no focus: the keys scroll by moving it. In a layer, the
+// element that takes the focus scrolls into view by itself (FocusLink).
 export component ScrollArea inherits Rectangle {
     // The height of the whole content.
     in property <length> content-length;
@@ -11,6 +14,16 @@ export component ScrollArea inherits Rectangle {
     in property <length> bar-start: Space.scroll-bar-inset;
     // How far the content is scrolled.
     out property <length> offset: -flick.content-y;
+    // Whether the pointer is on the bar or drags it.
+    out property <bool> bar-used;
+    property <bool> scrolls: root.content-length > root.height;
+
+    changed scrolls => {
+        // The bar is gone and cannot say so.
+        if (!root.scrolls) {
+            root.bar-used = false;
+        }
+    }
 
     public function scroll-to(offset: length) {
         flick.scroll-to({ x: 0px, y: offset }, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
@@ -26,13 +39,48 @@ export component ScrollArea inherits Rectangle {
         content-height: max(self.height, root.content-length);
         @children
     }
-    if root.content-length > root.height: bar := Rectangle {
-        property <length> way: root.height - root.bar-start - root.bar-end;
-        x: root.width - self.width - Space.scroll-bar-inset;
-        y: root.bar-start - flick.content-y / root.content-length * self.way;
-        width: Size.scroll-bar;
-        height: root.height / root.content-length * self.way;
-        border-radius: Radius.pill(self.width);
-        background: Palette.scroll-bar;
+    // Wider than what shows, so that it can be hit. It takes every press on it from what is below.
+    if root.scrolls: track := TouchArea {
+        property <Thumb> thumb: ListBridge.thumb(root.offset, root.height, root.content-length, self.height, Size.scroll-bar-length-min);
+        // Where in the thumb the pointer holds it.
+        property <length> grip;
+        property <bool> used: self.has-hover;
+
+        function drag() {
+            flick.scroll-to({
+                x: 0px,
+                y: ListBridge.dragged(self.mouse-y, self.grip, root.height, root.content-length, self.height, Size.scroll-bar-length-min),
+            }, ScrollBehavior.instant);
+        }
+
+        changed used => {
+            root.bar-used = self.used;
+        }
+
+        x: root.width - self.width;
+        y: root.bar-start;
+        width: Size.scroll-bar-reach;
+        height: max(0px, root.height - root.bar-start - root.bar-end);
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && FocusBridge.pressed(event.button, false) && event.button == PointerEventButton.left) {
+                self.grip = ListBridge.grip(self.mouse-y, self.thumb.start, self.thumb.length);
+                self.drag();
+            }
+        }
+        moved => {
+            // Any button gets here; only the left one counts as pressed.
+            if (self.pressed) {
+                self.drag();
+            }
+        }
+
+        bar := Rectangle {
+            x: parent.width - self.width - Space.scroll-bar-inset;
+            y: track.thumb.start;
+            width: Size.scroll-bar;
+            height: track.thumb.length;
+            border-radius: Radius.pill(self.width);
+            background: Palette.scroll-bar;
+        }
     }
 }

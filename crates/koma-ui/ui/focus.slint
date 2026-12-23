@@ -32,12 +32,13 @@ export global FocusBridge {
     callback report(scope: int, id: string, x: length, y: length, width: length, height: length);
     callback resolve();
     callback gained(scope: int, id: string, keys: KeyUse);
-    // The pointer was pressed anywhere.
-    callback pressed();
+    // The pointer was pressed anywhere; false when the button is not for the element below it, as the mouse's back button.
+    // Every element that takes a press asks this. `inert`: the press is kept from what is below and else does nothing.
+    callback pressed(button: PointerEventButton, inert: bool) -> bool;
     // The left button went down on a control, at this place in the window.
     callback click-begins(x: length, y: length);
     // Whether a click of the pointer on a control of this scope counts: not in a layer on its way out, nor when it is the rest
-    // of a double click that opened the menu or changed its level.
+    // of a double click that opened the menu or page or changed the menu's level.
     pure callback takes-click(scope: int) -> bool;
     // The desktop made the window the active one again.
     callback activated();
@@ -134,6 +135,19 @@ export component FocusLink {
     }
 }
 
+// Takes the presses that no element above it wants, and keeps them from what is below. Use it instead of a bare
+// `TouchArea`, which would swallow the mouse's back button.
+export component PressArea inherits TouchArea {
+    // What it belongs to is on its way out.
+    in property <bool> inert;
+
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.down) {
+            FocusBridge.pressed(event.button, root.inert);
+        }
+    }
+}
+
 // The bottom of a window: takes every key first, and the focus while no element has it.
 export component KeyRoot inherits FocusScope {
     // Something covers the window that takes no keys: they do nothing.
@@ -162,12 +176,6 @@ export component KeyRoot inherits FocusScope {
     changed reported => {
         FocusBridge.resolve();
     }
-    TouchArea {
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
-                FocusBridge.pressed();
-            }
-        }
-    }
+    PressArea { }
     @children
 }

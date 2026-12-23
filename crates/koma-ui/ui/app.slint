@@ -1,16 +1,16 @@
 // The root of the interface: what Rust can reach, and the window.
-import { KeyRoot } from "focus.slint";
+import { FocusBridge, KeyRoot } from "focus.slint";
 import { Layers } from "overlays/layers.slint";
 import { CaptionStyle, PageBridge, WindowBridge } from "shell/bridge.slint";
 import { Splash } from "shell/splash.slint";
 import { WindowButtons } from "shell/window-buttons.slint";
-import { Palette, Size, Type } from "theme/theme.slint";
+import { Palette, Size, Space, Type } from "theme/theme.slint";
 
 export { FocusBridge, KeyUse } from "focus.slint";
 export { Motion, Palette, Size, Space } from "theme/theme.slint";
 export { Strings } from "strings.slint";
 export * from "overlays/bridge.slint";
-export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, WindowAction, WindowBridge } from "shell/bridge.slint";
+export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "shell/bridge.slint";
 
 // The window without its content. Everything in it receives keys through the shell; the window buttons and the overlays
 // lie above the content.
@@ -22,7 +22,10 @@ export component ShellWindow inherits Window {
     default-font-size: Type.body.size;
     forward-focus: keys;
     no-frame: WindowBridge.style != CaptionStyle.system;
-    resize-border-width: WindowBridge.maximised || WindowBridge.full-screen ? 0px : Size.resize-border;
+    // Narrower while the pointer is on a page's scroll bar, which lies in it. Only while that page is active: one that goes, or
+    // that something covers, may not be told that the pointer left.
+    resize-border-width: WindowBridge.maximised || WindowBridge.full-screen ? 0px
+        : FocusBridge.active(WindowBridge.scroll-bar-scope, FocusBridge.revision) ? Space.scroll-bar-inset : Size.resize-border;
     minimized <=> WindowBridge.minimised;
     maximized <=> WindowBridge.maximised;
     full-screen <=> WindowBridge.full-screen;

@@ -1,4 +1,4 @@
-import { FocusBridge } from "../focus.slint";
+import { PressArea } from "../focus.slint";
 import { RoundButton, RoundKind } from "../components/button.slint";
 import { Control } from "../components/control.slint";
 import { Glass } from "../components/glass.slint";
@@ -73,12 +73,7 @@ export component TopBar inherits Rectangle {
             }
         }
         // A press on the bar is not one on the page; the wheel still scrolls the page.
-        TouchArea {
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down) {
-                    FocusBridge.pressed();
-                }
-            }
+        PressArea {
             double-clicked => {
                 WindowBridge.toggle-maximised();
             }

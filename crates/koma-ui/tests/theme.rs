@@ -919,6 +919,13 @@ fn control_and_overlay_sizes_match_the_design() {
         ("toast-height", size.get_toast_height(), 52.0),
         ("sheet-height-share", size.get_sheet_height_share(), 0.86),
         ("scroll-bar", size.get_scroll_bar(), 4.0),
+        ("scroll-bar-reach", size.get_scroll_bar_reach(), 14.0),
+        (
+            "scroll-bar-length-min",
+            size.get_scroll_bar_length_min(),
+            32.0,
+        ),
+        ("card-lift", space.get_card_lift(), 3.0),
         ("scroll-bar-inset", space.get_scroll_bar_inset(), 2.0),
         ("icon-round", size.get_icon_round(), 20.0),
         ("icon-bar", size.get_icon_bar(), 19.0),

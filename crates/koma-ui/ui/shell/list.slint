@@ -1,4 +1,4 @@
-import { FocusBridge } from "../focus.slint";
+import { FocusBridge, PressArea } from "../focus.slint";
 import { Motion, Size, Space } from "../theme/theme.slint";
 import { ListBridge, Span } from "bridge.slint";
 
@@ -101,12 +101,7 @@ export component Shelf inherits CellList {
         content-width: root.drifting ? self.width : max(root.width, 2 * Space.page-inset + root.count * root.pitch - Space.shelf-gap);
         content-height: root.height;
         // Below the items, which leave the wheel to it.
-        TouchArea {
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down) {
-                    FocusBridge.pressed();
-                }
-            }
+        PressArea {
             scroll-event(event) => {
                 root.drifting = ListBridge.drifts(event.delta-x, event.delta-y);
                 reject

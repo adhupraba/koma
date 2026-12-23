@@ -45,8 +45,7 @@ export component Field inherits Rectangle {
         enabled: root.enabled;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
-                FocusBridge.pressed();
-                if (link.active) {
+                if (FocusBridge.pressed(event.button, false) && link.active) {
                     input.focus();
                 }
             }

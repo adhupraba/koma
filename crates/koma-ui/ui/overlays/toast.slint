@@ -1,4 +1,4 @@
-import { FocusBridge } from "../focus.slint";
+import { FocusBridge, PressArea } from "../focus.slint";
 import { Button, ButtonKind } from "../components/button.slint";
 import { Glass } from "../components/glass.slint";
 import { Icon } from "../components/icon.slint";
@@ -33,13 +33,8 @@ export component Toast inherits Rectangle {
         accessible-label: root.toast.text;
         accessible-live-region: polite;
 
-        TouchArea {
+        PressArea {
             enabled: root.toast.phase != LayerPhase.leaving;
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down) {
-                    FocusBridge.pressed();
-                }
-            }
         }
         content := HorizontalLayout {
             padding-left: Space.toast-inset-start;

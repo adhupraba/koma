@@ -72,6 +72,12 @@ export struct Span {
     end: int,
 }
 
+// The part of a scroll bar that can be dragged, within its track.
+export struct Thumb {
+    start: length,
+    length: length,
+}
+
 export global ListBridge {
     // An empty model for the items that exist. Each list asks once and passes it to `slide`.
     pure callback cells() -> [int];
@@ -81,6 +87,11 @@ export global ListBridge {
     pure callback scrolled(offset: length, viewport: length, start: length, size: length, lead: length) -> length;
     // Whether a turn of the wheel that goes both ways is one up or down that only drifts sideways.
     pure callback drifts(sideways: length, down: length) -> bool;
+    // The scroll bar of an area (scroll.rs): its thumb, which is at least `least` long; where in the thumb a press holds it;
+    // and the offset that a press or drag at `place` in the track leads to.
+    pure callback thumb(offset: length, viewport: length, content: length, track: length, least: length) -> Thumb;
+    pure callback grip(place: length, start: length, length: length) -> length;
+    pure callback dragged(place: length, grip: length, viewport: length, content: length, track: length, least: length) -> length;
     // Makes `cells` hold the items of `span`, of `count` in the list.
     callback slide(scope: int, id: string, cells: [int], span: Span, count: int);
     callback report(scope: int, id: string, place: Place, columns: int, count: int);
@@ -110,6 +121,8 @@ export global WindowBridge {
     in-out property <bool> minimised;
     in-out property <bool> maximised;
     in-out property <bool> full-screen;
+    // The page whose scroll bar the pointer is on or drags; 0, which no scope has, for none.
+    in-out property <int> scroll-bar-scope;
 
     pure callback start-of(style: CaptionStyle) -> length;
     pure callback end-of(style: CaptionStyle, buttons: float) -> length;

@@ -9,6 +9,8 @@ use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{LogicalPosition, SharedPixelBuffer};
 use std::cell::Cell;
 
+#[path = "tests/pointer.rs"]
+mod pointer;
 #[path = "tests/shell.rs"]
 mod shell;
 #[path = "tests/window.rs"]
@@ -131,13 +133,42 @@ impl Stage {
     }
 
     fn click_at(&self, x: f32, y: f32) {
+        self.click_with(PointerEventButton::Left, x, y);
+    }
+
+    fn click_with(&self, button: PointerEventButton, x: f32, y: f32) {
         self.move_pointer(x, y);
         let position = LogicalPosition::new(x, y);
-        let button = PointerEventButton::Left;
         let window = self.window.window();
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
         window.dispatch_event(WindowEvent::PointerReleased { position, button });
         self.settle();
+    }
+
+    /// Presses the left button at a place, moves it down by `way` and releases it.
+    fn drag(&self, x: f32, y: f32, way: f32) {
+        self.move_pointer(x, y);
+        let button = PointerEventButton::Left;
+        let window = self.window.window();
+        let position = LogicalPosition::new(x, y);
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.move_pointer(x, y + way / 2.0);
+        self.move_pointer(x, y + way);
+        let position = LogicalPosition::new(x, y + way);
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.settle();
+    }
+
+    /// The middle of an element.
+    fn middle(element: &ElementHandle) -> (f32, f32) {
+        let (place, size) = (element.absolute_position(), element.size());
+        (place.x + size.width / 2.0, place.y + size.height / 2.0)
+    }
+
+    /// Clicks the mouse's back button over an element.
+    fn go_back_over(&self, element: &ElementHandle) {
+        let (x, y) = Self::middle(element);
+        self.click_with(PointerEventButton::Back, x, y);
     }
 
     /// Clicks twice at the middle of an element, also when the first click makes it go.

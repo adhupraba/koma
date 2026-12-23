@@ -47,6 +47,11 @@ pub(super) fn near_side(from: Rect, direction: Direction, to: Rect) -> Rect {
     }
 }
 
+/// Whether the two lie side by side, at least in part.
+pub(super) fn share_a_row(a: Rect, b: Rect) -> bool {
+    a.y < b.bottom() && b.y < a.bottom()
+}
+
 /// Top to bottom, then left to right.
 pub(super) fn reading_order(a: &Rect, b: &Rect) -> Ordering {
     a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))
@@ -101,6 +106,24 @@ mod tests {
         assert_eq!(nearest(from, Down, &around), Some(1));
         assert_eq!(nearest(from, Left, &around), Some(2));
         assert_eq!(nearest(from, Right, &around), Some(3));
+    }
+
+    #[test]
+    fn two_share_a_row_when_their_heights_overlap() {
+        let here = rect(0.0, 100.0, 10.0, 50.0);
+        for (y, height, shared) in [
+            (120.0, 10.0, true),
+            (0.0, 500.0, true),
+            (149.0, 50.0, true),
+            (51.0, 50.0, true),
+            (150.0, 50.0, false),
+            (50.0, 50.0, false),
+            (300.0, 50.0, false),
+        ] {
+            let there = rect(700.0, y, 10.0, height);
+            assert_eq!(share_a_row(here, there), shared, "{y}");
+            assert_eq!(share_a_row(there, here), shared, "{y}");
+        }
     }
 
     #[test]

@@ -429,6 +429,22 @@ the raw data.
   was done, some frames took longer); the wheel scenes turn the wheel every 8 ms and say nothing about 165 Hz. Not
   measured: video under the interface, 240 Hz, battery power, the compositor.
 
+### Dragging the scroll bar (2026-12-24)
+The scene "grid, bar dragged" of `cargo run --release -p koma-ui --example gallery -- --measure` pulls the thumb of the page
+with 10,000 items down by 1 px every 8 ms and back up. One pixel is about 590 px of the page, nearly two of its rows, so nearly
+every step creates about two rows of cards. Same laptop and settings as [below](#step-7-the-interfaces-frames-2026-12-23) (AMD GPU, normal window,
+balanced profile), but the display ran at 240 Hz. Two runs; in a third the window got no frames from the second scene on,
+probably because it was hidden, so it is left out. ms, p50 / p99 / longest of each run:
+
+| Scene | Interval | Drawing | UI thread |
+|---|---|---|---|
+| grid, bar dragged | 8.00 / 8.47 / 16.45; 8.00 / 8.59 / 16.30 | 1.88 / 2.65 / 3.34; 1.95 / 2.58 / 3.94 | 2.76 / 4.13 / 4.70; 2.86 / 4.20 / 5.05 |
+| grid, wheel | 4.17 / 5.25 / 12.37; 4.17 / 4.84 / 9.01 | 1.01 / 1.59 / 9.12; 1.02 / 1.42 / 2.44 | 1.56 / 2.77 / 3.20; 1.55 / 2.81 / 3.80 |
+
+- The budget of 2 ms at p99 is **missed**, as in the other scenes, and here the median misses it too.
+- Not tried: giving the elements of the cards that go to those that come, instead of creating new ones. It could save most of
+  the difference, but an element would then change its item while it may have the focus, so it is not a small change.
+
 ### Step 7: the interface's frames (2026-12-23)
 `cargo run --release -p koma-ui --example gallery -- --measure` plays each scene for 4 s and closes the window. Linux
 development laptop (AMD Ryzen 7 7840HS / Radeon 780M, RADV, `DRI_PRIME=0`), a normal Wayland window of 1440 × 900 on the

@@ -1,4 +1,4 @@
-import { FocusBridge } from "../focus.slint";
+import { FocusBridge, PressArea } from "../focus.slint";
 import { Button, ButtonKind, RoundButton, RoundKind } from "../components/button.slint";
 import { Glass } from "../components/glass.slint";
 import { Label } from "../components/label.slint";
@@ -36,12 +36,12 @@ export component Sheet inherits Rectangle {
     scrim := Rectangle {
         background: root.open ? Palette.scrim-modal : Palette.scrim-modal.with-alpha(0%);
         animate background { duration: Motion.sheet; easing: Easing.standard; }
-        TouchArea {
+        PressArea {
+            inert: root.sheet.phase == LayerPhase.leaving;
             // While it leaves, it takes a press and does nothing: the second click of a double click must not reach what
             // is below.
             clicked => {
                 if (root.sheet.phase != LayerPhase.leaving) {
-                    FocusBridge.pressed();
                     OverlayBridge.close-sheet(root.sheet.scope);
                 }
             }
@@ -68,13 +68,8 @@ export component Sheet inherits Rectangle {
         accessible-label: root.title;
 
         // A press beside the controls is not one on the scrim. While the sheet leaves, the scrim takes it.
-        TouchArea {
+        PressArea {
             enabled: root.sheet.phase != LayerPhase.leaving;
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down) {
-                    FocusBridge.pressed();
-                }
-            }
             scroll-event(event) => {
                 accept
             }
