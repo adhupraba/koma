@@ -92,7 +92,7 @@ mod tests {
     use crate::renderer::{Encoding, Glass, Scaler};
     use crate::testing::{
         OwnedFrame, OwnedSemiPlanarFrame, assert_image_near, linear_bt709_colour,
-        make_rgba8_target, read_rgba8, reference, rgb_to_yuv_codes,
+        make_rgba8_target, read_rgba8, reference, renderer, rgb_to_yuv_codes,
     };
 
     fn fake_lock_should_not_run(
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn refused_glass_keeps_the_uploaded_frame() {
         let (device, queue) = crate::testing::device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let colour = linear_bt709_colour(Matrix::Bt709, false);
         let mut planar = OwnedFrame::new(PixelFormat::Yuv420p, 16, 16, colour, 0);
         let cyan = rgb_to_yuv_codes([0.1, 0.75, 0.8], Matrix::Bt709, false, 8);
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn draw_gpu_rejects_bad_target_crop_and_mismatched_device_without_locking() {
         let (device, queue) = crate::testing::device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         let lock_calls = AtomicUsize::new(0);
         let ctx = (&raw const lock_calls).addr();
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn draw_gpu_clears_active_frame_and_test_lock_callback_runs_directly() {
         let (device, queue) = crate::testing::device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         let lock_calls = AtomicUsize::new(0);
         let ctx = (&raw const lock_calls).addr();

@@ -281,7 +281,7 @@ mod tests {
     use crate::renderer::{Encoding, Output, Renderer, Scaler};
     use crate::testing::{
         OwnedFrame, device, linear_bt709_colour, make_rgba8_target, read_rgba8, render_on,
-        rgb_to_yuv_codes,
+        renderer, rgb_to_yuv_codes,
     };
 
     fn render_staged_on(
@@ -401,8 +401,8 @@ mod tests {
     }
 
     fn assert_pixel_parity(device: &wgpu::Device, staging: &Staging) {
-        let mut direct_renderer = Renderer::new(device);
-        let mut staged_renderer = Renderer::new(device);
+        let mut direct_renderer = renderer();
+        let mut staged_renderer = renderer();
         let output = Output::new(Scaler::Bicubic, Encoding::Srgb8);
         let colour = linear_bt709_colour(Matrix::Bt709, true);
         let mut frame = OwnedFrame::new(PixelFormat::Yuv420p, 16, 16, colour, 16);

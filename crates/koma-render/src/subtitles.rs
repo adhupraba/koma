@@ -102,8 +102,15 @@ pub(crate) struct SubtitleLayer {
     shown: Option<Rect>,
 }
 
-impl SubtitleLayer {
-    /// Builds the pipeline here rather than at the first subtitle, which would stall the UI thread.
+/// The compiled subtitle pass: its pipeline and bind group layout.
+#[derive(Clone)]
+pub(crate) struct SubtitlePipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl SubtitlePipeline {
+    /// Builds the pipeline with the renderer rather than at the first subtitle, which would stall the UI thread.
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -123,6 +130,17 @@ impl SubtitleLayer {
         });
         Self {
             pipeline: blend_pipeline(device, &layout, &module),
+            layout,
+        }
+    }
+}
+
+impl SubtitleLayer {
+    /// The pass of `pipeline` with a uniform buffer of its own and nothing to show.
+    pub(crate) fn new(device: &wgpu::Device, pipeline: SubtitlePipeline) -> Self {
+        let SubtitlePipeline { pipeline, layout } = pipeline;
+        Self {
+            pipeline,
             layout,
             uniforms: uniform_buffer(device, "koma subtitles uniforms", SUBTITLE_SIZE),
             canvas: None,
@@ -364,7 +382,7 @@ mod tests {
     use crate::renderer::{Encoding, Glass, Output, Renderer, Scaler};
     use crate::testing::{
         OwnedFrame, assert_glass_near, assert_image_near, device, linear_bt709_colour, read_rgba8,
-        read_rgba16f, reference_glass, reference_with_subtitles, render_on,
+        read_rgba16f, reference_glass, reference_with_subtitles, render_on, renderer,
     };
 
     fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
@@ -558,7 +576,7 @@ mod tests {
     #[test]
     fn an_upload_erases_what_the_texture_held() {
         let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let first = Picture::new(8, 8, rect(1, 1, 2, 2), 10);
         let second = Picture::new(8, 8, rect(4, 5, 3, 2), 20);
 
@@ -666,8 +684,7 @@ mod tests {
     #[test]
     fn subtitles_match_the_reference() {
         // One renderer for every case, as an application keeps one.
-        let (device, _) = device();
-        let mut renderer = Renderer::new(device);
+        let mut renderer = renderer();
         let frame = ramp();
         let target = (24, 18);
         let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
