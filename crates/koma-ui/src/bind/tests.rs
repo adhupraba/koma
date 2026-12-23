@@ -1427,6 +1427,20 @@ fn the_labels_of_a_menu_start_behind_a_column_of_icons() {
     assert_eq!(places, [50.0, 18.0]);
 }
 
+#[test]
+fn a_tick_is_at_the_left_of_its_column() {
+    let stage = Stage::new();
+    let ticked = |on| Item {
+        tick: Some(on),
+        ..Item::action("Choice", 1)
+    };
+    stage.open_menu(vec![ticked(false), ticked(true)]);
+    stage.pass(200);
+    let start = stage.by_id("Menu::panel").absolute_position().x;
+    let tick = stage.by_id("Level::tick").absolute_position().x;
+    assert!(near(tick - start, 6.0 + 12.0), "{}", tick - start);
+}
+
 /// Lines "Line 0" to "Line 29", more than the window has room for.
 fn many() -> Vec<Item> {
     let lines = (0..30).map(|index| Item::action(&format!("Line {index}"), index));
@@ -1781,6 +1795,22 @@ fn a_toast_stays_and_leaves() {
 }
 
 #[test]
+fn a_toast_ends_behind_its_text_as_in_the_design() {
+    let stage = Stage::new();
+    for (undo, space) in [(None, 16.0 + 10.0), (Some(7), 10.0)] {
+        stage.toast("Saved", undo);
+        stage.pass(300);
+        let last = match undo {
+            Some(_) => stage.find("Undo"),
+            None => stage.by_id("Toast::message"),
+        };
+        let end = |element: &ElementHandle| element.absolute_position().x + element.size().width;
+        let panel = stage.by_id("Toast::panel");
+        assert!(near(end(&panel) - end(&last), space), "{undo:?}");
+    }
+}
+
+#[test]
 fn undo_works_by_key_and_click() {
     let stage = Stage::new();
     stage.click("Three");
@@ -1816,22 +1846,6 @@ fn a_toast_keeps_its_shape_while_it_leaves_after_undo() {
     stage.pass(300);
     stage.settle();
     assert!(!stage.exists("Removed"));
-}
-
-#[test]
-fn a_toast_ends_behind_its_text_as_in_the_design() {
-    let stage = Stage::new();
-    for (undo, space) in [(None, 16.0 + 10.0), (Some(7), 10.0)] {
-        stage.toast("Saved", undo);
-        stage.pass(300);
-        let last = match undo {
-            Some(_) => stage.find("Undo"),
-            None => stage.by_id("Toast::message"),
-        };
-        let end = |element: &ElementHandle| element.absolute_position().x + element.size().width;
-        let panel = stage.by_id("Toast::panel");
-        assert!(near(end(&panel) - end(&last), space), "{undo:?}");
-    }
 }
 
 #[test]

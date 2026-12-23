@@ -122,7 +122,10 @@ component Level inherits Rectangle {
                     accessible-description: row.hint;
                     if root.menu.ticks: Rectangle {
                         width: Size.icon-menu;
-                        if row.ticked: Icon {
+                        if row.ticked: tick := Icon {
+                            x: 0px;
+                            // Whole pixels: an odd size in the middle of an even row would be blurred.
+                            y: (parent.height - self.height - Size.hairline) / 2;
                             size: Size.icon-tick;
                             source: Icons.check-bold;
                             color: Palette.accent;
