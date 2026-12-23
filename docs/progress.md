@@ -87,6 +87,7 @@ Step 7, window buttons (`feat/ui-chrome`, 2026-12-23):
 - Fading the buttons with the player's controls comes with the player (step 11).
 
 Step 7, comparison with the mock-up (`feat/ui-parity`, 2026-12-23):
+- The splash starts when the window's owner sets `PageBridge.drawn`. `koma-app` (step 11) must set it from the video's rendering notifier, as a window has only one; without it the splash stays.
 - The interface's thread takes 2.2 to 5.0 ms per frame at p99 on the AMD 780M (9.6 ms at most, 5.6 ms p99 in the worst run), above its budget of 2 ms, and 2 to 12 frames of a scene are late (13 in the worst run) ([results](testing/performance.md#step-7-the-interfaces-frames-2026-12-23)). A covered page is now kept as one picture (branch `perf/ui-frame-time`): under a sheet or menu 6 to 12 % of the frames take more than 2 ms instead of 19 to 40 %, but the p99 is no better, because the frames that create a page, sheet or menu set it. Slint draws the whole window for each frame, and nothing in `koma-ui` alone is known to meet the budget.
 - What a page costs that changes while a sheet or menu covers it, as by a spinner or a picture that fades in, is not measured: it is drawn into its picture again for each frame. Measure it with the first screen that has such content (step 11).
 - What a card shows on hover (3 px up, play button), its corner bulb, tiles, genre signs and bulb frames are drawn by no component of `koma-ui` yet. They come with the screens in step 11.
