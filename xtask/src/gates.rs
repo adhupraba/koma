@@ -823,8 +823,8 @@ pub(crate) mod tests {
         assert!(check_budget(MUTATION_BUDGET + Duration::from_millis(1)).is_err());
     }
 
-    pub(crate) const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
-    pub(crate) const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
+    const SHARD: &str = "cargo mutants --workspace --output . --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
+    const SHARD_IN_PLACE: &str = "cargo mutants --workspace --output . --in-place --in-diff target/xtask/mutants.diff --shard 1/2 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
 
     #[test]
     fn a_diff_of_several_crates_runs_cargo_mutants_once() {
