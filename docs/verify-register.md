@@ -73,7 +73,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-75 | Record the Windows PC's display (model, resolution, refresh rate) in the hardware matrix | [hardware matrix](testing/hardware-matrix.md), [ADR-0003](adr/0003-slint-ui-with-skia-wgpu.md#decision) | before phase 1 step 11 | Owner | Open |
 | V-33 | Linux distributions' licence rules for packaging Koma | [ADR-0010](adr/0010-licensing-policy.md) | when packaging for a distribution | Claude | Open |
 | V-34 | Cost and terms of the commercial Slint licence | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 3 | Owner | Open |
-| V-35 | Licences of the Fluent crates | [i18n](i18n.md) | phase 1 (`koma-ui`) | Claude | Open |
 | V-110 | `gilrs` finds gamepads inside Flatpak, and its libudev dependency is met in each Linux package | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | the gamepad task (step 7 or 11, owner question) | Claude | Open |
 | V-111 | KDE Plasma offers the button order and the reduced-motion setting through the settings portal | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | when a KDE session is available | Claude | Open |
 | V-37 | Protocol crates per source (SMB first, via S6) | [design §9](superpowers/specs/2026-12-01-koma-design.md#9-sources) | S6, then per source | Claude | Open |
@@ -110,10 +109,11 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
 
 ## Closed on 2026-12-23
-Closed by phase 1 step 7 (task 2).
+Closed by phase 1 step 7 (tasks 2 and 11).
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
+| V-35: licences of the Fluent crates | confirmed from the crates' manifests and `cargo deny`: `fluent-bundle` 0.16.0 Apache-2.0 or MIT, `unic-langid` 0.9.6 MIT or Apache-2.0 | [i18n](i18n.md#strings) |
 | V-36: script coverage of the bundled fonts | `fc-query` on the files: Latin-script languages only, for both families; Vietnamese only in Big Shoulders Display | [i18n](i18n.md#fonts-and-fallback) |
 
 ## Closed on 2026-12-22

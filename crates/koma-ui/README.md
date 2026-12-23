@@ -2,9 +2,9 @@
 
 Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgpu.md)). It holds the theme tokens of the
 Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)) with its fonts and icons, and plain Rust
-modules that decide what the shell does: the focus engine, the key map, the overlays, the pages and the window button
-order ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The rest of the shell state
-and the components in Slint follow.
+modules that decide what the shell does: the focus engine, the key map, the overlays, the pages, the window button
+order, the texts and the shell state ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)).
+The components and overlays in Slint follow.
 
 ## Public API
 Rust modules, without Slint types; times are passed in, so none reads a clock:
@@ -15,6 +15,12 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `overlay` — `Overlays`: sheets, the menu with its submenus, toast and tooltip; `overlay::place` positions them.
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat.
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)).
+- `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
+- `shell` — `Shell` joins the focus engine, the overlays and the key map, and gives the owner an `Event` for what it does
+  not do itself; `reduced` combines the in-app setting and the system's.
+
+Slint:
+- `ui/strings.slint` — the `Strings` global, one property for each static message.
 
 `ui/theme/theme.slint` exports the globals; each token of the [catalogue](../../docs/design/theme-tokens.md) loses the
 prefix its global already says (`type-body` is `Type.body`, `motion-nav` is `Motion.nav`).
@@ -52,6 +58,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 ## Invariants
 - The last of the active focus scopes is the main one; it gets the focus when it changes. Report the focus of an opener
   (`FocusEngine::gained`) before opening its layer, so that it gets the focus back.
+- Each message of `koma.ftl` without variables has a property in `ui/strings.slint`, in the same order (tested). Those
+  with variables have none: the view-models format them with `Strings::format`.
 - In `.slint` files, colour, length and duration literals exist only in `ui/theme/` (`cargo xtask lint-tokens`). The
   gamepad's dead zone, repeat times and turn threshold are constants in `src/input.rs`: they describe the input, not the
   look.

@@ -1,6 +1,8 @@
 // Gives the tests the theme globals and one property animated with each easing token. Not part of the interface.
 import { Easing, Motion, Size } from "../ui/theme/theme.slint";
 export { Palette, Type, Space, Size, Radius, Elevation, Motion, Icons } from "../ui/theme/theme.slint";
+// Until the shell uses the texts, this compiles them.
+export { Strings } from "../ui/strings.slint";
 
 export component ThemeProbe inherits Window {
     in property <bool> moved;

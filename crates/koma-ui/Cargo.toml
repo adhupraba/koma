@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+fluent-bundle = "0.16.0"
 # The features are koma-viewer's (ADR-0003). A build of this crate alone still compiles its own wgpu and Slint until it
 # depends on koma-render, which brings the workspace's wgpu features (ADR-0055).
 slint = { version = "~1.19.1", default-features = false, features = [
@@ -22,15 +23,19 @@ slint = { version = "~1.19.1", default-features = false, features = [
     "unstable-wgpu-30",
     "unstable-winit-030",
 ] }
+tracing = "0.1.44"
 
 [build-dependencies]
 slint-build = "~1.19.1"
 
 [dev-dependencies]
+# The parser of fluent-bundle, which does not export its types: for the test that reads the keys.
+fluent-syntax = "0.12.0"
 # The mock renderer only: no window, no pixels. Its version must be Slint's own (its README, checked 2026-12-23).
 i-slint-backend-testing = "~1.19.1"
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # As in koma-viewer: libfontconfig is loaded at run time.
