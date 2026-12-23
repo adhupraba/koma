@@ -9,9 +9,9 @@ all-features = true
 # { id = "RUSTSEC-0000-0000", reason = "…; expires 2027-01-01" }
 ignore = [
     { id = "RUSTSEC-2026-0192", reason = "unmaintained ttf-parser via winit 0.30.13 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint/winit upgrade; expires 2027-06-14" },
-    { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant merged into zbus 6, via zbus 5.19 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
-    { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names merged into zbus 6, via zbus 5.19 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
-    { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive merged into zbus 6, via zbus 5.19 / i-slint-backend-winit 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant merged into zbus 6, via zbus 5.19, which koma-platform uses directly on Linux and i-slint-backend-winit 1.19.1 too (no vulnerability); revisit when Slint moves to zbus 6, then move koma-platform with it; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names merged into zbus 6, via zbus 5.19, which koma-platform uses directly on Linux and i-slint-backend-winit 1.19.1 too (no vulnerability); revisit when Slint moves to zbus 6, then move koma-platform with it; expires 2027-06-14" },
+    { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive merged into zbus 6, via zbus 5.19, which koma-platform uses directly on Linux and i-slint-backend-winit 1.19.1 too (no vulnerability); revisit when Slint moves to zbus 6, then move koma-platform with it; expires 2027-06-14" },
     { id = "RUSTSEC-2026-0441", reason = "unmaintained pin-utils via spin_on / i-slint-renderer-skia 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
     { id = "RUSTSEC-2026-0543", reason = "unmaintained chrono via i-slint-core 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
 ]

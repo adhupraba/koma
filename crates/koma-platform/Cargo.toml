@@ -16,6 +16,8 @@ workspace = true
 koma-features = { path = "../koma-features" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The timer of the runtime that `zbus` uses here.
+async-io = "2.6.0"
 futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
 tracing = "0.1.44"
 # The version and the runtime that Slint's winit backend uses, so that there is one copy.

@@ -1,6 +1,7 @@
 //! The desktop's settings, read through the settings portal, which also works inside Flatpak. The portal is described at
 //! <https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html> (checked 2026-12-23).
 
+use async_io::Timer;
 use futures_lite::{StreamExt, future};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -20,8 +21,9 @@ const APPEARANCE: &str = "org.freedesktop.appearance";
 const GNOME_INTERFACE: &str = "org.gnome.desktop.interface";
 const GNOME_WINDOWS: &str = "org.gnome.desktop.wm.preferences";
 
-/// How long the bus may take to start the portal and the portal to answer. Nothing waits for it but the watching
-/// thread, so it is long: a setting that is given up on stays unknown until it changes.
+/// How long the bus may take to connect and to accept the request for the changes, and then again to start the portal
+/// and bring its answer. Nothing waits for it but the watching thread, so it is long: a bus that is given up on is not
+/// asked again, and a setting that is given up on stays unknown until it changes.
 const PATIENCE: Duration = Duration::from_secs(25);
 
 /// What the desktop asks of its applications. `None` is "unknown": the desktop does not say.
@@ -36,7 +38,8 @@ pub struct DesktopSettings {
 /// Reads the desktop's settings on a thread of its own and calls `report` there: once when they are read or cannot be,
 /// and again after each change. Until the first call they are unknown.
 ///
-/// The thread ends when the session bus closes the connection or is not there, else with the program.
+/// The thread ends when the session bus is not there, does not answer, refuses to send the changes or closes the
+/// connection, else with the program.
 ///
 /// # Errors
 /// Fails when the system cannot start a thread.
@@ -53,10 +56,12 @@ async fn follow(
     mut report: impl FnMut(DesktopSettings),
 ) {
     let mut known = Known::default();
-    let (connection, mut changes) = match subscribe(bus, patience).await {
+    // The connection's own timeout covers only method calls, not connecting and the bus's greeting.
+    let subscribed = future::or(subscribe(bus, patience), give_up(patience)).await;
+    let (connection, mut changes) = match subscribed {
         Ok(subscribed) => subscribed,
         Err(error) => {
-            tracing::debug!(%error, "no session bus for the desktop settings");
+            tracing::debug!(%error, "cannot subscribe to the desktop settings");
             return report(known.settings());
         }
     };
@@ -92,6 +97,12 @@ async fn subscribe(
     let connection = bus?.method_timeout(patience).build().await?;
     let changes = MessageStream::for_match_rule(CHANGES, &connection, None).await?;
     Ok((connection, changes))
+}
+
+/// Fails after `patience`.
+async fn give_up<T>(patience: Duration) -> zbus::Result<T> {
+    Timer::after(patience).await;
+    Err(io::Error::from(io::ErrorKind::TimedOut).into())
 }
 
 /// The groups of settings that Koma needs, in one call. A group or a setting that the desktop lacks is missing.
@@ -150,7 +161,7 @@ mod tests {
     use std::env;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::process::Command;
-    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
     use std::thread::JoinHandle;
     use zbus::zvariant::Structure;
     use zbus::{Guid, MatchRule};
@@ -170,6 +181,7 @@ mod tests {
         Missing,
         Silent,
         NoChanges,
+        NoHello,
     }
 
     /// A private message bus with a settings portal and one client. The tests never use the session's own bus.
@@ -212,6 +224,7 @@ mod tests {
             let header = call.header();
             let body = call.body();
             match (header.member().unwrap().as_str(), &portal) {
+                ("Hello", Portal::NoHello) => {}
                 ("Hello", _) => bus.reply(&header, &":1.1").await.unwrap(),
                 ("AddMatch", Portal::NoChanges) => {
                     let name = "org.freedesktop.DBus.Error.LimitsExceeded";
@@ -245,7 +258,7 @@ mod tests {
                             let name = "org.freedesktop.DBus.Error.ServiceUnknown";
                             bus.reply_error(&header, name, &"").await.unwrap();
                         }
-                        Portal::Silent | Portal::NoChanges => {}
+                        Portal::Silent | Portal::NoChanges | Portal::NoHello => {}
                     }
                 }
             }
@@ -358,7 +371,8 @@ mod tests {
 
     #[test]
     fn a_portal_that_does_not_answer_gives_unknown_until_a_change() {
-        let desk = Desk::new(Portal::Silent, Duration::from_millis(50));
+        // Long enough for the bus to answer on a busy machine: only the portal is silent.
+        let desk = Desk::new(Portal::Silent, Duration::from_millis(500));
         assert_eq!(desk.next(), settings(None, None));
         desk.bus
             .change((APPEARANCE, "reduced-motion", Value::from(1_u32)));
@@ -378,6 +392,33 @@ mod tests {
             future::block_on(follow(bus, DEADLINE, |settings| reports.push(settings)));
             assert_eq!(reports, [settings(None, None)]);
         }
+    }
+
+    #[test]
+    fn a_bus_that_does_not_greet_gives_unknown() {
+        let desk = Desk::new(Portal::NoHello, Duration::from_millis(50));
+        assert_eq!(desk.next(), settings(None, None));
+        assert_eq!(desk.close(), []);
+    }
+
+    #[test]
+    fn a_bus_that_says_nothing_at_all_gives_unknown() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let (sender, reports) = channel();
+        thread::spawn(move || {
+            let bus = Ok(Builder::async_io_unix_stream(client));
+            let patience = Duration::from_millis(50);
+            future::block_on(follow(bus, patience, |settings| {
+                sender.send(settings).unwrap();
+            }));
+        });
+        assert_eq!(
+            reports.recv_timeout(DEADLINE).unwrap(),
+            settings(None, None)
+        );
+        // The watching has ended: nothing holds the other end of the channel.
+        let ended = Err(RecvTimeoutError::Disconnected);
+        assert_eq!(reports.recv_timeout(DEADLINE), ended);
     }
 
     #[test]

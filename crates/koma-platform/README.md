@@ -16,13 +16,17 @@ media keys come with step 10.
 ## Invariants
 - The caller never waits: the bus, the portal and `report` all run on the watching thread. `report` hands the settings to
   the UI thread, for example with `slint::Weak::upgrade_in_event_loop`. Until the first report the settings are unknown,
-  and the first report may take as long as the desktop needs to start the portal (at most 25 s for each call).
+  and the first report may take as long as the desktop needs to start the portal (at most 25 s to connect and ask for
+  the changes, then at most 25 s for the settings).
 - Whatever goes wrong (no session bus, no portal, an error, no answer in time, a value of another type) gives "unknown",
-  never an error or a guess. Changes are followed all the same, unless there is no bus or it refuses to send them.
+  never an error or a guess. Changes are followed all the same, unless there is no bus, it does not
+  answer in time or it refuses to send them; the thread then ends.
 - Motion is reduced when GNOME's `enable-animations` is off or the shared `reduced-motion` setting asks for it.
-- The thread lives as long as the connection to the bus, so `watch` is called once, at the start of the program.
-- Files that only one system compiles are named `linux.rs`, `windows.rs` or `macos.rs`, so that the mutation gate leaves
-  them out on the others ([ADR-0061](../../docs/adr/0061-mutants-of-other-systems-left-out.md)).
+- Otherwise the thread lives as long as the connection to the bus. It never connects again. `watch` is called once, at
+  the start of the program.
+- Files that only one system compiles are named `linux.rs`, `windows.rs` or `macos.rs` and declared below the matching
+  `cfg(target_os)`, so that the mutation gate leaves them out on the others (`cargo xtask check-os-files`,
+  [ADR-0061](../../docs/adr/0061-mutants-of-other-systems-left-out.md)).
 - No `unsafe` code yet; the Windows and macOS window code will need some (ADR-0019).
 
 ## Facts (checked 2026-12-23)
@@ -34,7 +38,13 @@ media keys come with step 10.
   the desktop's own.
 - Flatpak lets every application talk to `org.freedesktop.portal.*`, without a permission in the manifest
   ([Flatpak documentation](https://docs.flatpak.org/en/latest/sandbox-permissions.html)). Not tried yet (V-23, V-25).
-- `zbus` 5.19.0 (MIT) and `futures-lite` 2.7.0 (Apache-2.0 or MIT) were in the tree already through Slint's winit backend.
+- `zbus` 5.19.0 (MIT), `async-io` 2.6.0 and `futures-lite` 2.7.0 (both Apache-2.0 or MIT) are direct dependencies on
+  Linux; they were in the tree already through Slint's winit backend. `zbus` 5 brings `zvariant`, `zbus_names` and
+  `zvariant_derive`, which are reported as unmaintained because they were merged into `zbus` 6 (RUSTSEC-2026-0370, -0371
+  and -0372, no vulnerability). `deny.toml` ignores them until Slint moves to `zbus` 6; this crate must then move with it,
+  or the program holds two copies.
+- The `method_timeout` of `zbus` covers only method calls. Connecting and the greeting (`Hello`) in `Builder::build` have
+  no limit, so `linux.rs` puts one around the whole subscription (tested with a bus that stays silent).
 
 ## How to test
 `cargo test -p koma-platform`. The tests are their own message bus with a fake portal, over a socket pair. They need no
