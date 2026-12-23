@@ -1,6 +1,6 @@
 import { FocusBridge } from "../focus.slint";
 import { ListBridge, Thumb } from "../shell/bridge.slint";
-import { Easing, Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
+import { Motion, Palette, Radius, Size, Space } from "../theme/theme.slint";
 
 // Clips its content and scrolls it up and down when it is higher than the area, with a thin bar at the right that can be
 // dragged. A press beside its thumb brings the thumb there. The bar takes no focus: the keys scroll by moving it. In a layer, the
@@ -14,6 +14,16 @@ export component ScrollArea inherits Rectangle {
     in property <length> bar-start: Space.scroll-bar-inset;
     // How far the content is scrolled.
     out property <length> offset: -flick.content-y;
+    // Whether the pointer is on the bar or drags it.
+    out property <bool> bar-used;
+    property <bool> scrolls: root.content-length > root.height;
+
+    changed scrolls => {
+        // The bar is gone and cannot say so.
+        if (!root.scrolls) {
+            root.bar-used = false;
+        }
+    }
 
     public function scroll-to(offset: length) {
         flick.scroll-to({ x: 0px, y: offset }, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
@@ -29,18 +39,22 @@ export component ScrollArea inherits Rectangle {
         content-height: max(self.height, root.content-length);
         @children
     }
-    // Wider than what shows, so that it can be hit, and also beside the edge that resizes the window. It takes every press
-    // on it from what is below.
-    if root.content-length > root.height: track := TouchArea {
+    // Wider than what shows, so that it can be hit. It takes every press on it from what is below.
+    if root.scrolls: track := TouchArea {
         property <Thumb> thumb: ListBridge.thumb(root.offset, root.height, root.content-length, self.height, Size.scroll-bar-length-min);
         // Where in the thumb the pointer holds it.
         property <length> grip;
+        property <bool> used: self.has-hover || self.pressed;
 
         function drag() {
             flick.scroll-to({
                 x: 0px,
                 y: ListBridge.dragged(self.mouse-y, self.grip, root.height, root.content-length, self.height, Size.scroll-bar-length-min),
             }, ScrollBehavior.instant);
+        }
+
+        changed used => {
+            root.bar-used = self.used;
         }
 
         x: root.width - self.width;
@@ -63,11 +77,9 @@ export component ScrollArea inherits Rectangle {
         bar := Rectangle {
             x: parent.width - self.width - Space.scroll-bar-inset;
             y: track.thumb.start;
-            width: track.has-hover || track.pressed ? Size.scroll-bar-wide : Size.scroll-bar;
+            width: Size.scroll-bar;
             height: track.thumb.length;
             border-radius: Radius.pill(self.width);
-            background: Palette.scroll-bar;
-            animate width { duration: Motion.hover; easing: Easing.standard; }
-        }
+            background: Palette.scroll-bar;        }
     }
 }

@@ -136,14 +136,18 @@ Where the catalogue gives a range, there is one token per element with the mock-
   belongs to, began (`Shell::takes_click`). Clicks are a run when each is less than 500 ms after the last and less than 10 px
   from it (`input::Press`), as Slint tells a double click by default. So the second click of a double click that opens a menu,
   a submenu or the level above chooses nothing, also with reduced motion, while a click elsewhere counts at once. Keys and
-  screen readers are not asked. Two limits: the 500 ms are fixed, so where the system allows a slower double click, a second
-  click after that time still chooses; and quick clicks that go on at the same place stay ignored until a pause of 500 ms.
+  screen readers are not asked. In the same way a click on a control of the current page counts only if that page was the
+  current one when the clicks began, so the second click of a double click on a card does nothing on the page that the first
+  one opens. The top bar is not asked, so Back can be clicked quickly. Two limits: the 500 ms are fixed, so where the system
+  allows a slower double click, a second click after that time still counts; and quick clicks that go on at the same place
+  stay ignored until a pause of 500 ms.
 - Rows of a menu are matched by their id and changed in place while `Menu::turns` stays the same; a new level gets new
   elements, which slide in.
 - Every `TouchArea` that takes presses asks `FocusBridge.pressed`, or is a `PressArea`: a `TouchArea` takes every button, so a
-  bare one would swallow the mouse's back button. `bind` turns that button into `Command::Back` one turn later. At once, it
-  could disable the pressed element, which would then pass the press on to the one below, and Koma would go back twice.
-  The splash is the exception: it keeps the button to itself, as it does the keys.
+  bare one would swallow the mouse's back button. The `TextInput` of a `Field` is no `TouchArea`: it takes the left button
+  itself, without asking, and leaves the back button to the field's `TouchArea` below it.
+  `bind` turns that button into `Command::Back` one turn later. At once, it could disable the pressed element, which would then
+  pass the press on to the one below, and Koma would go back twice. The splash is the exception: it keeps the button to itself, as it does the keys.
 - A press on the track of a scroll bar brings the thumb there and does not go page by page: a grid of 10,000 films has
   hundreds of pages. In a menu that scrolls, the bar covers the last 14 px of the lines.
 - A held Enter acts once: repeated presses are ignored.
@@ -209,9 +213,12 @@ Where the catalogue gives a range, there is one token per element with the mock-
   Slint tells only the element with the focus, or when the pointer is pressed (headless tests; V-24 is the check on a real
   desktop). A mere move of the pointer does not count: on X11 it may come before the window goes and would bring it back.
 - `close()` of a window asks `on_close_requested` first, like the desktop's own close button.
-- The outer 6 px of a frameless window belong to resizing (`Size.resize-border`), and the scroll bar of a page lies there at
-  rest. It therefore grows to 8 px under the pointer and can be held up to 14 px from the edge; a press on the outermost
-  6 px still resizes the window. While the window is maximised there is no such border.
+- The outer 6 px of a frameless window belong to resizing (`Size.resize-border`), and the scroll bar of a page lies there.
+  While the pointer is on that bar (`WindowBridge.scroll-bar-scope`), the border is only the 2 px beside it. Slint reads its width
+  at each move of the pointer, before the elements get the move, and a press uses what the last move found
+  (`i-slint-backend-winit-1.19.1/winitwindowadapter.rs:1690-1745`). So the narrower border counts from the second move on
+  the bar; the bar's area is 14 px wide, so that the pointer usually is on it before it gets to the border. Sheets and menus
+  keep farther from the edge and need none of this.
 - `resize-border-width` works only while the window has no frame, and takes the press before any element
   (`i-slint-backend-winit-1.19.1/drag_resize_window.rs`). It is 0 while the window is maximised or in full screen.
 - Physical lengths (`phx`) are not allowed in a global, which does not know the scale; hence the components `Sharp` (icons) and `Hairline`

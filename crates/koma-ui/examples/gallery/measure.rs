@@ -7,7 +7,7 @@ use koma_ui::focus::Rect;
 use koma_ui::input::Command;
 use koma_ui::nav::{Route, Tab};
 use koma_ui::shell::Anchor;
-use slint::platform::{Key, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, RenderingState, SharedString, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::io::Write as _;
@@ -113,9 +113,7 @@ fn next(bridge: Bridge, record: Rc<Record>, parts: Rc<RefCell<Vec<Part>>>) {
         let timer = Timer::default();
         let acts = record.clone();
         let count = Cell::new(0);
-        // One action less than fits, and an even number.
-        let fits = u32::try_from(PART.as_millis() / part.every.as_millis()).unwrap_or(u32::MAX);
-        let last = fits.saturating_sub(1) / 2 * 2;
+        let last = actions(part.every);
         timer.start(TimerMode::Repeated, part.every, move || {
             if count.get() < last {
                 (part.act)(count.get());
@@ -129,6 +127,12 @@ fn next(bridge: Bridge, record: Rc<Record>, parts: Rc<RefCell<Vec<Part>>>) {
             next(bridge, record, parts);
         });
     });
+}
+
+/// How often a part acts: one time less than fits, and an even number.
+fn actions(every: Duration) -> u32 {
+    let fits = u32::try_from(PART.as_millis() / every.as_millis()).unwrap_or(u32::MAX);
+    fits.saturating_sub(1) / 2 * 2
 }
 
 fn parts(window: &crate::ui::AppWindow, bridge: &Bridge) -> Vec<Part> {
@@ -161,6 +165,29 @@ fn parts(window: &crate::ui::AppWindow, bridge: &Bridge) -> Vec<Part> {
                     delta_x,
                     delta_y,
                 });
+        }) as Box<dyn Fn(u32)>
+    };
+    // The thumb of the page's scroll bar, pulled down by a pixel at a time and back up.
+    let bar = {
+        let window = window.as_weak();
+        let last = actions(Duration::from_millis(WHEEL)) - 1;
+        Box::new(move |count: u32| {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let window = window.window();
+            let size = window.size().to_logical(window.scale_factor());
+            let way = u16::try_from(count.min(last - count)).unwrap_or(u16::MAX);
+            // In the bar's area and, at first, on the thumb, which starts below the top bar.
+            let position = LogicalPosition::new(size.width - 8.0, 80.0 + f32::from(way));
+            let button = PointerEventButton::Left;
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            if count == 0 {
+                window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            } else if count == last {
+                window.dispatch_event(WindowEvent::PointerReleased { position, button });
+                window.dispatch_event(WindowEvent::PointerExited);
+            }
         }) as Box<dyn Fn(u32)>
     };
     let held = |key: Key| {
@@ -200,6 +227,7 @@ fn parts(window: &crate::ui::AppWindow, bridge: &Bridge) -> Vec<Part> {
         ),
         part("menu", Tab::Home, 250, shell(menu)),
         part("grid, wheel", Tab::Films, WHEEL, wheel(false)),
+        part("grid, bar dragged", Tab::Films, WHEEL, bar),
         part("grid, arrow held", Tab::Films, 33, held(Key::DownArrow)),
         part("grid, pushed page", Tab::Films, 400, shell(push_and_pop)),
         part("menu over grid", Tab::Films, 250, shell(menu)),

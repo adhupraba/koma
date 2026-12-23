@@ -330,6 +330,7 @@ export component AppWindow inherits ShellWindow {
     property <int> bar-scope: PageBridge.pages.length == 0 ? 1 : 99;
 
     // What the tests cannot read from an element.
+    out property <length> shown-resize-border: root.resize-border-width;
     out property <brush> bar-button-fill: bar-button.background;
     out property <brush> close-button-fill: close-button.background;
     out property <bool> cuts-title: title.overflow == TextOverflow.clip;

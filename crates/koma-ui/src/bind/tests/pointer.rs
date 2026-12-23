@@ -96,6 +96,13 @@ fn only_the_left_button_moves_the_thumb() {
     for button in [PointerEventButton::Right, PointerEventButton::Middle] {
         stage.click_with(button, x, 500.0);
         assert!(near(stage.page_top(), 0.0));
+        let window = stage.window.window();
+        let position = LogicalPosition::new(x, 300.0);
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        stage.move_pointer(x, 500.0);
+        assert!(near(stage.page_top(), 0.0), "{button:?} drags");
+        let position = LogicalPosition::new(x, 500.0);
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
     }
 }
 
@@ -108,20 +115,89 @@ fn the_wheel_over_the_bar_scrolls_the_page() {
 }
 
 #[test]
-fn the_bar_is_thin_and_grows_inwards_under_the_pointer() {
+fn the_bar_stays_thin_under_the_pointer() {
     let stage = Stage::page_tab(Tab::Home);
-    let span = || {
+    for x in [500.0, 950.0] {
+        stage.move_pointer(x, 300.0);
+        stage.pass(200);
         let bar = stage.thumb();
-        let left = bar.absolute_position().x;
-        (left, left + bar.size().width)
-    };
-    assert_eq!(span(), (954.0, 958.0));
+        assert!(near(bar.absolute_position().x, 954.0));
+        assert!(near(bar.size().width, 4.0));
+    }
+}
+
+/// The edge that resizes the window lies over the bar.
+#[test]
+fn the_edge_leaves_the_bar_free_while_the_pointer_is_on_it() {
+    let stage = Stage::page_tab(Tab::Home);
+    let border = || stage.window.get_shown_resize_border();
+    let is = |expected: f32| near(border(), expected);
+    assert!(is(6.0));
     stage.move_pointer(950.0, 300.0);
-    stage.pass(200);
-    assert_eq!(span(), (950.0, 958.0));
+    assert!(is(2.0), "{}", border());
     stage.move_pointer(500.0, 300.0);
-    stage.pass(200);
-    assert_eq!(span(), (954.0, 958.0));
+    assert!(is(6.0), "{}", border());
+    // A drag may leave the bar.
+    let button = PointerEventButton::Left;
+    let window = stage.window.window();
+    stage.move_pointer(950.0, 300.0);
+    let position = LogicalPosition::new(950.0, 300.0);
+    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+    stage.move_pointer(500.0, 320.0);
+    assert!(is(2.0), "{}", border());
+    let position = LogicalPosition::new(500.0, 320.0);
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    stage.move_pointer(500.0, 321.0);
+    assert!(is(6.0), "{}", border());
+    stage.move_pointer(950.0, 300.0);
+    ui::WindowBridge::get(&stage.window).set_maximised(true);
+    stage.settle();
+    assert!(is(0.0), "{}", border());
+}
+
+#[test]
+fn the_edge_comes_back_when_the_bar_goes_under_a_resting_pointer() {
+    let stage = Stage::page_tab(Tab::Home);
+    let is = |expected: f32| near(stage.window.get_shown_resize_border(), expected);
+    // The page is popped.
+    stage.push_film("a");
+    stage.move_pointer(950.0, 300.0);
+    assert!(is(2.0));
+    stage.press(SlintKey::Escape);
+    assert!(is(6.0), "on its way out");
+    stage.pass(300);
+    stage.settle();
+    assert_eq!(stage.page_count(), 1);
+    assert!(is(6.0), "gone");
+    // A sheet covers it.
+    stage.move_pointer(951.0, 300.0);
+    assert!(is(2.0));
+    stage.open_sheet("A sheet");
+    assert!(is(6.0));
+    stage.press(SlintKey::Escape);
+    stage.pass(300);
+    stage.settle();
+    // A page covers it, and the pointer goes elsewhere meanwhile.
+    stage.move_pointer(950.0, 300.0);
+    stage.push_film("b");
+    stage.move_pointer(500.0, 300.0);
+    stage.press(SlintKey::Escape);
+    stage.pass(300);
+    stage.settle();
+    assert!(is(6.0), "not on the bar any more");
+}
+
+#[test]
+fn the_edge_comes_back_when_the_page_no_longer_scrolls() {
+    let stage = Stage::page_tab(Tab::Shows);
+    let is = |expected: f32| near(stage.window.get_shown_resize_border(), expected);
+    stage.move_pointer(950.0, 300.0);
+    assert!(is(2.0));
+    stage.window.set_count(0);
+    stage.settle();
+    let bars = ElementHandle::find_by_element_id(&stage.window, "ScrollArea::bar");
+    assert_eq!(bars.count(), 0);
+    assert!(is(6.0));
 }
 
 #[test]
@@ -380,4 +456,28 @@ fn only_a_poster_rises_under_the_pointer() {
     stage.move_pointer(x, y);
     stage.pass(200);
     assert!(near(Stage::edges(&still).0, top));
+}
+
+#[test]
+fn the_second_click_of_a_double_click_does_nothing_on_the_new_page() {
+    let stage = Stage::page_tab(Tab::Home);
+    stage.push_film("a");
+    let play = Stage::middle(&stage.find("Play a"));
+    stage.press(SlintKey::Escape);
+    stage.pass(300);
+    stage.settle();
+    // The first click opens a page, whose button then lies below the pointer.
+    let window = stage.window.window();
+    let position = LogicalPosition::new(play.0, play.1);
+    let button = PointerEventButton::Left;
+    stage.click_at(play.0, play.1);
+    stage.used();
+    stage.push_film("b");
+    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    stage.settle();
+    assert_eq!(stage.used(), [""; 0]);
+    stage.pass(600);
+    stage.click_at(play.0, play.1);
+    assert_eq!(stage.used(), ["Play"], "after a pause it counts");
 }

@@ -35,10 +35,10 @@
 - **Pages:** each tab has a navigation stack. Opening a title, folder, Library, Search or Settings **pushes** a page:
   it slides in from the right while the old page moves left and dims (`motion-nav`). Back, Esc and Backspace pop.
   Switching tabs replaces the stack with a crossfade. Pages scroll vertically; rows scroll horizontally.
-- **Scroll bar** of a page, sheet or menu that scrolls: a thin bar at the right (4 px). Under the pointer it grows inwards
-  to 8 px. Its thumb can be dragged; a press beside the thumb brings the thumb's middle there, and dragging goes on from
-  that place. The pointer gets it from 14 px off the edge, and a press on it never reaches what is below. It takes no
-  keyboard focus. The mock-up shows the browser's own bar instead, which looks the same at rest.
+- **Scroll bar** of a page, sheet or menu that scrolls: a thin bar at the right, 4 px wide and 2 px from the edge, which
+  does not change under the pointer. Its thumb can be dragged; a press beside the thumb brings the thumb's middle there, and
+  dragging goes on from that place. The pointer gets it from 14 px off the edge, and a press on it never reaches what is
+  below. It takes no keyboard focus. The mock-up shows the browser's own thin bar, which Chrome draws about 6 px wide.
 - **Layers above pages:** player, sheets (scrim + panel), menus and tooltips, toasts. Koma draws all of them inside
   the window (no OS popups), so each animates in and out as specified.
 - **Launch:** the KOMA mark on `house`, a row of ten bulbs lights left to right (70 ms apart), then the splash

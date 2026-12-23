@@ -70,8 +70,7 @@ Open owner rows of the [verify register](verify-register.md):
 
 ## Deferred findings
 Step 7, pointer (`fix/ui-pointer`, 2026-12-24):
-- The outer 6 px of the window resize it, also over the scroll bar of a page, so the bar is held from the 8 px beside them unless the window is maximised ([README](../crates/koma-ui/README.md#slint-facts-1191-checked-2026-12-23)).
-- The second click of a double click on a card can land on the page that the first one opens. Only menus ignore such a click so far (`Shell::takes_click`).
+- Dragging the scroll bar of a grid costs the interface's thread more than the wheel does: 4.1 to 4.2 ms against 2.8 ms per frame at p99 ([results](testing/performance.md#dragging-the-scroll-bar-2026-12-24)), above the budget of 2 ms, because nearly every step creates about two rows of cards. Judge it in step 11 with real cards and artwork.
 
 GPU time of the interface (2026-12-24, [results](testing/performance.md#gpu-time-of-the-interface-2026-12-24)):
 - The interface's GPU work needs no saving at 165 Hz on its own in the normal window. Measure it again with 4K video under it (step 11): video alone took much of the frame on the AMD GPU earlier.

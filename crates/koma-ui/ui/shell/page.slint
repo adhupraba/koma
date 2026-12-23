@@ -1,7 +1,7 @@
 import { FocusBridge, PressArea } from "../focus.slint";
 import { ScrollArea } from "../components/scroll-area.slint";
 import { Easing, Motion, Palette, Size, Space } from "../theme/theme.slint";
-import { ListBridge, PageBridge, PagePlace, PageState } from "bridge.slint";
+import { ListBridge, PageBridge, PagePlace, PageState, WindowBridge } from "bridge.slint";
 
 // A page of the stack, below the top bar and as large as the window. Its content comes from the screen and starts at the
 // window's upper edge. It scrolls up and down.
@@ -48,6 +48,13 @@ export component Page inherits Rectangle {
         cache-rendering-hint: PageBridge.covered;
         content-length: content.preferred-height;
         bar-start: Size.topbar-height;
+        changed bar-used => {
+            if (self.bar-used) {
+                WindowBridge.scroll-bar-scope = root.page.scope;
+            } else if (WindowBridge.scroll-bar-scope == root.page.scope) {
+                WindowBridge.scroll-bar-scope = 0;
+            }
+        }
         content := VerticalLayout {
             alignment: start;
             @children

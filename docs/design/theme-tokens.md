@@ -183,7 +183,7 @@ at every fixed size (computed; measured for page titles).
 | `caption-button` | 46 × 68 | Windows window buttons (icon `text-secondary`; hover `surface-hover` with `ivory`; close hover `negative` with `on-negative-caption`) |
 | `caption-round` | 24, gap 10, right inset 16 | Linux window buttons (`ivory` @ 10%, hover 20%; close hover `negative` with `on-negative`) |
 | `caption-clear` | 14 flat, 22 round | between the top bar's last button and the window buttons |
-| `resize-border` | 6 | at the edges of a frameless window, where the pointer resizes it |
+| `resize-border` | 6; 2 (`scroll-bar-inset`) while the pointer is on a page's scroll bar | at the edges of a frameless window, where the pointer resizes it |
 | `mac-buttons-inset` | 100 | top bar left inset on macOS, clearing the system buttons (a constant: Slint reports no safe-area insets on macOS) |
 
 Shell, controls and overlays (from the mock-up, added in step 7):
@@ -213,7 +213,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6 and, like every separator, a whole number of display pixels high (1 at scale 1.33), the panel 6 (`menu-inset`) |
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
-| `scroll-bar` | 4 wide, inset 2; 8 wide under the pointer (`scroll-bar-wide`) | thin bar of a page, sheet or menu that scrolls |
+| `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
 | `scroll-bar-reach`, `scroll-bar-length-min` | 14, 32 | how far from the edge the pointer gets the bar; the least length of its thumb |
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
@@ -253,7 +253,7 @@ off when Windows asks for reduced motion **[Call]**.
 |---|---|---|---|
 | `motion-menu` | 100 ms `ease-out` | 0 | popups fade in and drop 4 px |
 | `motion-artwork` | 100 ms `ease-out` | 0 | placeholder → artwork crossfade |
-| `motion-hover` | 150 ms `ease-out` | 0 | hover fills, play hint, tab dot, poster lift, scroll bar width |
+| `motion-hover` | 150 ms `ease-out` | 0 | hover fills, play hint, tab dot, poster lift |
 | `motion-nav` | 240 ms `ease-out-quart` | 0 | push: new page slides in from the right; old page moves 12% left and dims to 45% |
 | `motion-tab` | 240 ms `ease-out-quart` | 0 | switching tabs crossfades pages |
 | `motion-sheet` | 260 ms `ease-out-quart` | 0 | sheet fades in and scales 0.92 → 1; scrim fades |

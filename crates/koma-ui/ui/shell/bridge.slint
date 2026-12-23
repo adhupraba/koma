@@ -121,6 +121,8 @@ export global WindowBridge {
     in-out property <bool> minimised;
     in-out property <bool> maximised;
     in-out property <bool> full-screen;
+    // The page whose scroll bar the pointer is on or drags; 0, which no scope has, for none.
+    in-out property <int> scroll-bar-scope;
 
     pure callback start-of(style: CaptionStyle) -> length;
     pure callback end-of(style: CaptionStyle, buttons: float) -> length;
