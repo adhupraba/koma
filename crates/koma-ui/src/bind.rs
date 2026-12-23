@@ -150,7 +150,7 @@ impl Bridge {
         focus.on_click_begins(move |x, y, aid| {
             let now = (bridge.0.clock)();
             let mut shell = bridge.0.shell.borrow_mut();
-            shell.click_begins(Point { x, y }, aid, now);
+            shell.click_begins(Point { x, y }, aid, now)
         });
         let bridge = self.clone();
         focus.on_takes_click(move |scope, aid| {

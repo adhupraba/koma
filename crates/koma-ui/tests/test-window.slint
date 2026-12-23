@@ -318,12 +318,14 @@ export component AppWindow inherits ShellWindow {
     in property <bool> tall;
     in property <length> moved;
     in property <length> scrolled;
+    // How much wider than the least width the window is.
+    in property <length> wider;
     in property <image> artwork;
     in property <[string]> select-options: ["Small", "Medium", "Large"];
     callback used(name: string);
     callback open-menu(x: length, y: length, width: length, height: length);
 
-    width: Size.window-min-width;
+    width: Size.window-min-width + root.wider;
     height: Size.window-min-height;
 
     // Not when the real bar is there.

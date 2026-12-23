@@ -159,7 +159,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
   leaves the focus where it is. Give a shelf the `art-height` of its items, so that the buttons are centred on the pictures.
   `focus::list::Row` says where a click leads and whether a button shows. A run of clicks that began on such a control counts
   only for such controls (`Shell::takes_click`): the button goes at the end of the shelf, and the second click of a double
-  click would open the card below it. The buttons are created when the pointer first comes over the shelf, so a page that is
+  click would open the card below it. Such a press does not move the focus either (`Shell::click_begins`). On a page that a
+  sheet or menu covers, the buttons do nothing, also for a screen reader. The buttons are created when the pointer first comes over the shelf, so a page that is
   only looked at pays nothing for them.
 - Opacity and transforms go on `Glass` itself, never on a parent.
 - No `Glass` in the content of a page. While a sheet or menu covers the page, Slint keeps that content as one picture, and
@@ -207,7 +208,13 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - A `Rectangle` component outside a layout is as wide as its parent unless it gets a width.
 - With Shift held, a `Flickable` swaps the two directions of the wheel, except on macOS, where the system does it
   (`scroll_delta` in `i-slint-core-1.19.1/items/flickable.rs`); `TouchArea.scroll-event` gets them as they came (2026-12-24).
-- `flicked` tells of the wheel, a trackpad and a finger, not of `scroll-to` (same file, 2026-12-24).
+- `flicked` tells of the wheel, a trackpad and a finger, not of `scroll-to` (same file, 2026-12-24). It does not tell of a turn
+  that stops a glide without scrolling, as one up or down over a shelf (headless test).
+- When the content of a `Flickable` gets smaller during a glide, the glide jumps to the new end. `Shelf` therefore stops it
+  before it leaves a turn to the page (headless test).
+- A binding of a visible element that reads a changing value can make Slint draw an extra frame, also when its result stays the
+  same ([measured](../../docs/testing/performance.md#the-buttons-of-a-row-2026-12-24)). `ShelfButton` copies the result to a plain
+  property in a `changed` handler and binds to that.
 - A `TouchArea` around others has `has-hover` also while the pointer is on one of them; one below them does not (headless test).
 - The phases of a trackpad's events (`Started`, `Moved`, `Ended`) are not in Slint's public events. The tests send them with
   the hidden `WindowEvent::internal` of `i-slint-core`, a dev-dependency for that only.

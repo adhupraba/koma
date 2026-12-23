@@ -253,7 +253,7 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
   height of the pictures. It fades (`motion-hover`). There is none at an end that is reached, nor when all items fit. A
   click scrolls by about a page of whole items: to the right, the first item that did not show whole becomes the first
   one; to the left, the item before the first whole one becomes the last. No item is left out, and quick clicks add up. A
-  double click never opens the card below, also when the first click makes the button go. The buttons have no blur:
+  double click never opens the card below or gives it the focus, also when the first click makes the button go. The buttons have no blur:
   a page keeps its content as one picture while a sheet or menu covers it, and glass in it would be wrong. They have a
   tooltip ("Scroll left", "Scroll right"), which is also their accessible label.
 - **Artwork:** placeholder in the title's dark colour, then the image fades in (`motion-artwork`).

@@ -447,8 +447,9 @@ impl Shell {
     }
 
     /// The left button went down on a control, at this place in the window. An `aid` is a control for the pointer only, as
-    /// the buttons of a shelf.
-    pub fn click_begins(&mut self, place: Point, aid: bool, now: Duration) {
+    /// the buttons of a shelf. Returns whether the press may give the control the focus: not when it goes on with clicks that
+    /// began on an aid, as in [`takes_click`](Self::takes_click).
+    pub fn click_begins(&mut self, place: Point, aid: bool, now: Duration) -> bool {
         let last = Press { place, at: now };
         let run = self.clicks.take().filter(|run| last.repeats(&run.last));
         self.clicks = Some(match run {
@@ -460,6 +461,12 @@ impl Shell {
                 is_on_aid: aid,
             },
         });
+        !self.is_below_aid(aid)
+    }
+
+    /// Whether the clicks began on a control for the pointer only and this one is not such a control.
+    fn is_below_aid(&self, aid: bool) -> bool {
+        !aid && self.clicks.as_ref().is_some_and(|run| run.is_on_aid)
     }
 
     /// Whether a click of the pointer on a control of this scope counts. It does not in a layer on its way out, nor in a
@@ -475,7 +482,7 @@ impl Shell {
         let is_stray = is_in_menu && clicks.is_some_and(|run| run.level != level);
         let page = self.current_page();
         let is_on_new_page = page == Some(scope) && clicks.is_some_and(|run| run.page != page);
-        let is_below_aid = !aid && clicks.is_some_and(|run| run.is_on_aid);
+        let is_below_aid = self.is_below_aid(aid);
         !is_stray && !is_on_new_page && !is_below_aid && !self.overlays.is_leaving(scope)
     }
 
@@ -1410,16 +1417,16 @@ mod tests {
         let place = Point { x: 9.0, y: 9.0 };
         let mut shell = home();
         let page = Scope(10);
-        shell.click_begins(place, true, ms(0));
+        assert!(shell.click_begins(place, true, ms(0)));
         assert!(shell.takes_click(page, true));
         // The aid has gone.
         for time in [300, 600] {
-            shell.click_begins(place, false, ms(time));
+            assert!(!shell.click_begins(place, false, ms(time)), "no focus");
             assert!(!shell.takes_click(page, false), "{time}");
         }
         shell.click_begins(place, true, ms(700));
         assert!(shell.takes_click(page, true), "it is back");
-        shell.click_begins(place, false, ms(1300));
+        assert!(shell.click_begins(place, false, ms(1300)));
         assert!(shell.takes_click(page, false), "after a pause");
         shell.click_begins(place, true, ms(1400));
         assert!(shell.takes_click(page, true), "clicks from elsewhere");

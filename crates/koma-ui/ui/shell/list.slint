@@ -67,7 +67,17 @@ component CellList inherits Rectangle {
 
 // A button at an end of a shelf. For the pointer only: arrow keys and Tab go from item to item.
 component ShelfButton inherits RoundButton {
-    in property <bool> shown;
+    // Whether it leads anywhere. This is asked again for every frame while the row scrolls; `shown` is a copy that changes
+    // only with the answer, because Slint draws again for each binding that may have changed (README, Slint facts).
+    in property <bool> leads;
+    property <bool> shown;
+
+    init => {
+        root.shown = root.leads;
+    }
+    changed leads => {
+        root.shown = root.leads;
+    }
 
     kind: RoundKind.picture;
     pointer-only: true;
@@ -88,7 +98,8 @@ export component Shelf inherits CellList {
     // has nothing to scroll, so it leaves it to the page. True only while the row gets the event: it goes from the area
     // above the row's content to the row and then to the area below the row.
     property <bool> drifting;
-    // Where a button is scrolling to, so that the next click goes on from there; else where the row is.
+    // Where a button is scrolling to, so that the next click goes on from there; else where the row is. Whatever else moves
+    // the row ends `turning`, also when it only stops the glide.
     property <bool> turning;
     property <length> goal;
     property <length> offset: root.turning ? root.goal : -flick.content-x;
@@ -115,6 +126,14 @@ export component Shelf inherits CellList {
         flick.scroll-to({ x: root.goal, y: 0px }, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
     }
 
+    // The end of the row may move, and the row with it.
+    changed width => {
+        root.turning = false;
+    }
+    changed columns => {
+        root.turning = false;
+    }
+
     reveal(index) => {
         root.turning = false;
         flick.scroll-to({
@@ -126,8 +145,10 @@ export component Shelf inherits CellList {
 
     // Around the row, so that the pointer stays in it over an item or a button.
     area := PressArea {
+        // A turn that the row left to the page. It has stopped the glide all the same.
         scroll-event(event) => {
             root.drifting = false;
+            root.turning = false;
             reject
         }
         changed has-hover => {
@@ -146,7 +167,11 @@ export component Shelf inherits CellList {
             // Below the items, which leave the wheel to it.
             PressArea {
                 scroll-event(event) => {
-                    root.drifting = ListBridge.drifts(event.delta-x, event.delta-y, event.modifiers.shift);
+                    if (ListBridge.drifts(event.delta-x, event.delta-y, event.modifiers.shift)) {
+                        // A glide would take the row back to its start as soon as there is nothing to scroll.
+                        flick.scroll-to({ x: -flick.content-x, y: 0px }, ScrollBehavior.instant);
+                        root.drifting = true;
+                    }
                     reject
                 }
             }
@@ -160,7 +185,7 @@ export component Shelf inherits CellList {
             node: root.node + "-left";
             label: Strings.shelf-left;
             icon: Icons.caret-left;
-            shown: root.leads(false);
+            leads: root.leads(false);
             clicked => {
                 root.turn(false);
             }
@@ -172,7 +197,7 @@ export component Shelf inherits CellList {
             node: root.node + "-right";
             label: Strings.shelf-right;
             icon: Icons.caret-right;
-            shown: root.leads(true);
+            leads: root.leads(true);
             clicked => {
                 root.turn(true);
             }

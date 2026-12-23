@@ -404,17 +404,32 @@ step 6d; it is a deferred finding in [progress](../progress.md#deferred-findings
 files have not been measured.
 
 ### The buttons of a row (2026-12-24)
-The scene "shelf, wheel" of the gallery's `--measure`, with the pointer over the row, so that its buttons show. Three runs each
-of `main` (51af6d3) and the branch `feat/ui-shelf-buttons` in turn, in a virtual X server of 1440 × 900 with a software GPU
-(lavapipe), so only the comparison counts, not the values. UI thread per frame in ms, the three runs in order:
+The scene "shelf, wheel" of the gallery's `--measure`, with the pointer over the row, so that its buttons show. "First version" is
+58d50af, where the fill and fade of the buttons were bound to the row's offset. Now they are bound to a copy that changes only
+when a button comes or goes.
 
-| | p50 | p99 |
+On the AMD 780M at 165 Hz, measured by the reviewer of 58d50af with a trial version of that copy, not repeated with the final code:
+
+| | Frames in 4 s | UI thread p99, ms |
 |---|---|---|
-| `main` | 1.59 / 1.79 / 2.00 | 2.90 / 3.08 / 3.46 |
-| with the buttons | 1.95 / 2.02 / 2.21 | 3.21 / 3.56 / 3.53 |
+| `main` (51af6d3) | 496 to 498 | 2.43 to 2.74 |
+| first version | 648 to 658 | 2.40 to 2.68 |
+| with the copy | 534 to 538 | 2.48 to 2.60 |
 
-Scrolling a row with its buttons costs about 0.2 ms more at the median, and 0.1 to 0.5 ms at p99. At rest nothing is drawn, as before.
-The scenes that push a page and change tabs differ by no more than runs of the same code do. Not measured on a real GPU.
+A frame costs about the same in all three, but the first version drew 32 % more of them: Slint drew once more after a frame in
+which a binding of a visible element may have changed. With the copy it is 8 % more.
+
+The final code in a virtual X server of 1440 × 900 with a software GPU (lavapipe) at 60 Hz, three runs each in turn, UI thread per
+frame in ms. Only the comparison counts:
+
+| | Frames in 4 s | p50 | p99 |
+|---|---|---|---|
+| `main` (51af6d3) | 247 / 247 / 247 | 1.80 / 1.82 / 1.72 | 3.11 / 3.01 / 2.81 |
+| first version | 245 / 246 / 246 | 2.16 / 2.10 / 2.09 | 3.19 / 3.61 / 3.29 |
+| final code | 245 / 246 / 246 | 2.18 / 1.95 / 2.01 | 3.29 / 3.68 / 3.42 |
+
+At 60 Hz every refresh draws a frame anyway, so the extra frames do not show here. A frame with the buttons takes about 0.2 ms more at
+the median and 0.2 to 0.7 ms more at p99 than on `main`. At rest nothing is drawn, as before.
 
 ### GPU time of the interface (2026-12-24)
 `koma-ui`'s gallery with `--measure`, release, on the Linux development laptop: 2560 × 1600 panel at 165 Hz (6.06 ms per

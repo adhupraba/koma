@@ -184,16 +184,145 @@ fn after_another_scroll_a_button_starts_from_there() {
     stage.press(SlintKey::DownArrow);
     stage.wait();
     assert_eq!(stage.focused(), "first/2");
-    for _ in 0..5 {
+    for _ in 0..8 {
         stage.press(SlintKey::RightArrow);
     }
     stage.wait();
     let place = stage.scrolled();
-    assert!(place > 345.0, "{place}");
+    assert!(near(place, 48.0 + 10.0 * 172.0 + 150.0 + 5.0 - 960.0));
     stage.move_pointer(500.0, y);
     stage.turn(RIGHT);
     stage.wait();
-    assert!(near(stage.scrolled(), 7.0 * 172.0));
+    // From the last click it would be item 7.
+    assert!(near(stage.scrolled(), 10.0 * 172.0));
+}
+
+/// The offset that the right button leads to from this one.
+fn next_page(offset: f32) -> f32 {
+    let row = list::Row {
+        viewport: 960.0,
+        inset: START,
+        item: 150.0,
+        gap: 22.0,
+        count: 10_000,
+    };
+    row.turned(offset, true)
+}
+
+/// Stops the first glide with `stop` and checks that the next click goes on from where the row is.
+fn assert_a_click_starts_where_the_glide_stopped(stop: impl Fn(&Stage, f32, f32)) {
+    let stage = Stage::home();
+    stage.enter_shelf();
+    let y = stage.item(0).y + 100.0;
+    stage.turn(RIGHT);
+    stage.pass(30);
+    stop(&stage, 500.0, y);
+    let stopped = stage.scrolled();
+    assert!(stopped > 1.0 && stopped < PAGE_OF_ITEMS - 1.0, "{stopped}");
+    stage.move_pointer(500.0, y);
+    stage.wait();
+    stage.turn(RIGHT);
+    stage.wait();
+    let place = stage.scrolled();
+    assert!(near(place, next_page(stopped)), "{stopped}: {place}");
+}
+
+#[test]
+fn a_wheel_that_stops_the_glide_is_where_the_next_click_starts() {
+    assert_a_click_starts_where_the_glide_stopped(|stage, x, y| {
+        stage.scroll(x, y, (0.0, -30.0));
+    });
+}
+
+#[test]
+fn a_swipe_that_stops_the_glide_is_where_the_next_click_starts() {
+    assert_a_click_starts_where_the_glide_stopped(|stage, x, y| {
+        stage.swipe(x, y, (0.0, -2.0));
+    });
+}
+
+#[test]
+fn a_wheel_that_drifts_during_the_glide_stops_it_where_it_is() {
+    assert_a_click_starts_where_the_glide_stopped(|stage, x, y| {
+        stage.scroll(x, y, (-3.0, -30.0));
+    });
+}
+
+#[test]
+fn a_wheel_that_drifts_during_the_glide_does_not_take_the_row_to_its_start() {
+    let stage = Stage::home();
+    stage.enter_shelf();
+    let y = stage.item(0).y + 100.0;
+    for _ in 0..3 {
+        stage.turn(RIGHT);
+        stage.wait();
+    }
+    let page = stage.page_place();
+    stage.turn(RIGHT);
+    stage.pass(30);
+    stage.scroll(500.0, y, (3.0, -30.0));
+    let place = stage.scrolled();
+    assert!(
+        place > 3.0 * PAGE_OF_ITEMS && place < 4.0 * PAGE_OF_ITEMS,
+        "{place}"
+    );
+    assert!(near(stage.page_place(), page - 30.0));
+}
+
+#[test]
+fn a_drifting_wheel_does_not_make_the_glide_of_a_key_jump() {
+    let stage = Stage::home();
+    let y = stage.item(0).y + 100.0;
+    stage.press(SlintKey::DownArrow);
+    for _ in 0..12 {
+        stage.press(SlintKey::RightArrow);
+        stage.wait();
+    }
+    let before = stage.scrolled();
+    stage.type_key(SlintKey::RightArrow);
+    stage.pass(30);
+    stage.scroll(500.0, y, (3.0, -30.0));
+    let place = stage.scrolled();
+    assert!(
+        place >= before - 0.5 && place < before + 172.5,
+        "{before}: {place}"
+    );
+}
+
+#[test]
+fn a_click_starts_where_the_row_is_after_its_items_change() {
+    let stage = Stage::home();
+    stage.enter_shelf();
+    stage.turn(RIGHT);
+    stage.wait();
+    stage.window.set_count(6);
+    stage.wait();
+    let end = 6.0 * 172.0 - 22.0 - 864.0;
+    assert!(near(stage.scrolled(), end), "{}", stage.scrolled());
+    stage.window.set_count(10_000);
+    stage.wait();
+    stage.turn(RIGHT);
+    stage.wait();
+    assert!(near(stage.scrolled(), next_page(end)));
+}
+
+#[test]
+fn a_click_starts_where_the_row_is_after_its_width_changes() {
+    let stage = Stage::home();
+    stage.window.set_count(8);
+    stage.enter_shelf();
+    stage.turn(RIGHT);
+    stage.wait();
+    let end = 8.0 * 172.0 - 22.0 - 864.0;
+    assert!(near(stage.scrolled(), end));
+    stage.window.set_wider(300.0);
+    stage.wait();
+    assert!(near(stage.scrolled(), end - 300.0), "{}", stage.scrolled());
+    stage.window.set_wider(0.0);
+    stage.wait();
+    stage.turn(RIGHT);
+    stage.wait();
+    assert!(near(stage.scrolled(), end));
 }
 
 fn assert_clicks_at_the_end_open_nothing(stage: &Stage) {
@@ -202,6 +331,7 @@ fn assert_clicks_at_the_end_open_nothing(stage: &Stage) {
     let (x, y) = Stage::middle(&stage.find(RIGHT));
     // Inside the last item, whose edge is under the button's middle.
     let x = x - 10.0;
+    let focused = stage.focused();
     for _ in 0..4 {
         stage.click_at(x, y);
         stage.pass(150);
@@ -209,10 +339,12 @@ fn assert_clicks_at_the_end_open_nothing(stage: &Stage) {
     assert!(near(stage.scrolled(), 7.0 * 172.0 - 22.0 - 864.0));
     assert!(!stage.exists(RIGHT));
     assert_eq!(stage.used(), [""; 0]);
+    assert_eq!(stage.focused(), focused, "nor does the focus move");
     // After a pause the place belongs to the item.
     stage.wait();
     stage.click_at(x, y);
     assert_eq!(stage.used(), ["first/6"]);
+    assert_eq!(stage.focused(), "first/6");
 }
 
 #[test]
@@ -277,6 +409,20 @@ fn a_screen_reader_can_use_the_buttons_of_a_shelf() {
     stage.find(RIGHT).invoke_accessible_default_action();
     stage.wait();
     assert!(near(stage.scrolled(), PAGE_OF_ITEMS));
+}
+
+#[test]
+fn a_screen_reader_cannot_use_the_buttons_of_a_covered_shelf() {
+    let stage = Stage::home();
+    stage.enter_shelf();
+    let button = stage.find(RIGHT);
+    stage
+        .bridge
+        .update(|shell, now| shell.open_sheet("Sheet", now));
+    stage.settle();
+    button.invoke_accessible_default_action();
+    stage.wait();
+    assert!(near(stage.scrolled(), 0.0));
 }
 
 #[test]
