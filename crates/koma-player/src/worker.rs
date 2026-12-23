@@ -519,45 +519,42 @@ pub(crate) mod tests {
         let interrupt = Interrupt::new();
         let mailbox = Mailbox::new(interrupt.clone());
         let count = 100_000_u32;
-        let (go, wait_for_go) = mpsc::channel();
-        let (sent, wait_for_sent) = mpsc::channel();
+        let mut taken = Vec::new();
+        let mut seen = 0;
+        let start = Instant::now();
+        // `between` runs after the first take. `false` when the mailbox is closed.
+        let mut round = |between: &dyn Fn()| {
+            assert!(start.elapsed() < LONG);
+            let mut open = mailbox.take(&mut taken);
+            for command in taken.drain(..) {
+                assert_eq!(command, seen);
+                seen += 1;
+            }
+            between();
+            // Set again only with a command or the end, which the next take brings.
+            if interrupt.is_triggered() {
+                open = mailbox.take(&mut taken);
+                assert!(!open || !taken.is_empty());
+            }
+            open
+        };
+        // Before the other thread starts, so that a round with no command and one with a command between the takes always happen.
+        assert!(round(&|| {}));
+        assert!(round(&|| mailbox.send(0)));
         thread::scope(|scope| {
-            let mailbox = &mailbox;
-            scope.spawn(move || {
-                wait_for_go.recv_timeout(LONG).unwrap();
-                mailbox.send(0);
-                sent.send(()).unwrap();
+            scope.spawn(|| {
                 for command in 1..count {
                     mailbox.send(command);
                 }
                 mailbox.close();
             });
-            let mut taken = Vec::new();
-            let mut seen = 0;
             let mut open = true;
-            let start = Instant::now();
-            let mut first = true;
             while open {
-                assert!(start.elapsed() < LONG);
-                open = mailbox.take(&mut taken);
-                for command in taken.drain(..) {
-                    assert_eq!(command, seen);
-                    seen += 1;
-                }
-                if first {
-                    go.send(()).unwrap();
-                    wait_for_sent.recv_timeout(LONG).unwrap();
-                    first = false;
-                }
-                // Set again only with a command or the end, which the next take brings.
-                if interrupt.is_triggered() {
-                    open = mailbox.take(&mut taken);
-                    assert!(!open || !taken.is_empty());
-                }
+                open = round(&|| {});
             }
-            // The last commands can wait in a closed mailbox, where nobody needs them.
-            assert!(seen <= count);
         });
+        // The last commands can wait in a closed mailbox, where nobody needs them.
+        assert!((1..=count).contains(&seen));
         assert!(interrupt.is_triggered());
     }
 }
