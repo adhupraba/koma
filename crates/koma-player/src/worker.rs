@@ -57,16 +57,21 @@ impl Threads for OwnThreads {
             // A panic in a turn ends the turns here, so the job ends after the unwinding, and its end may call code that panics in turn
             // (ADR-0031). A panic while the worker is built is still told during the unwinding; the workers' constructors only store what they get.
             let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-                while let Some(step) = job.turn() {
-                    if let Step::Wait(time) = step {
-                        // A command that has come meanwhile has also woken the thread, so this returns at once.
-                        thread::park_timeout(time);
-                    }
-                }
+                // A command that has come since the turn has also woken the thread, so the park returns at once.
+                take_turns(&mut *job, &mut thread::park_timeout);
             }));
         };
         let thread = thread::Builder::new().name(name.to_owned());
         thread.spawn(work).map(drop)
+    }
+}
+
+/// Takes the turns of `job` until it ends, and calls `rest` with the time of each wait between them.
+fn take_turns(job: &mut dyn Job, rest: &mut dyn FnMut(Duration)) {
+    while let Some(step) = job.turn() {
+        if let Step::Wait(time) = step {
+            rest(time);
+        }
     }
 }
 
@@ -274,6 +279,7 @@ pub(crate) fn try_lock<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::cell::RefCell;
     use std::iter;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::atomic::Ordering;
@@ -393,22 +399,55 @@ pub(crate) mod tests {
         let (handle, received, _end) = probe();
         let next = || received.recv_timeout(LONG).unwrap();
         assert_eq!(next(), Report::Step);
-        // A park can end with no wake-up, so there may be steps in between, but few: the thread rests.
-        let mut early = 0;
+        // A park can end with no wake-up, so there may be any number of steps in between.
         for command in 1..4 {
             handle.send(command);
-            let first = iter::repeat_with(next).find(|report| {
-                early += usize::from(*report == Report::Step);
-                *report != Report::Step
-            });
+            let first = iter::repeat_with(next).find(|report| *report != Report::Step);
             assert_eq!(first, Some(Report::Command(command)));
             assert_eq!(next(), Report::Step);
         }
-        thread::sleep(Duration::from_millis(10));
-        early += received.try_iter().count();
-        assert!(early < 100, "{early}");
+        // The wake that the handle gives is the worker's own.
+        let wake = handle.wake();
+        assert!(was_woken(&wake));
         handle.wake().notify();
+        assert!(was_woken(&wake));
         assert_eq!(next(), Report::Step);
+    }
+
+    #[test]
+    fn a_thread_rests_once_for_each_wait_and_for_its_time() {
+        /// Takes these turns, the last one first, and notes each.
+        struct Script<'a> {
+            turns: Vec<Step>,
+            notes: &'a RefCell<Vec<Option<Step>>>,
+        }
+        impl Job for Script<'_> {
+            fn turn(&mut self) -> Option<Step> {
+                let step = self.turns.pop();
+                self.notes.borrow_mut().push(step);
+                step
+            }
+        }
+        let short = Duration::from_millis(1);
+        let notes = RefCell::new(Vec::new());
+        let mut script = Script {
+            turns: vec![
+                Step::Busy,
+                Step::Wait(short),
+                Step::Wait(REST),
+                Step::Busy,
+                Step::Busy,
+            ],
+            notes: &notes,
+        };
+        let mut rests = Vec::new();
+        take_turns(&mut script, &mut |time| {
+            rests.push((notes.borrow().len(), time));
+        });
+        // Each rest follows its own turn, here the third and the fourth, and the next turn follows the rest.
+        assert_eq!(rests, [(3, REST), (4, short)]);
+        assert_eq!(notes.borrow().len(), 6);
+        assert_eq!(notes.borrow().last(), Some(&None));
     }
 
     #[test]
@@ -434,6 +473,7 @@ pub(crate) mod tests {
             count: u32,
             goal: u32,
             steps: Sender<u32>,
+            rests: Sender<()>,
         }
         impl Worker for Counter {
             type Command = u32;
@@ -442,6 +482,7 @@ pub(crate) mod tests {
             }
             fn step(&mut self) -> Step {
                 if self.count == self.goal {
+                    let _ = self.rests.send(());
                     return Step::Wait(REST);
                 }
                 self.count += 1;
@@ -450,16 +491,25 @@ pub(crate) mod tests {
             }
         }
         let (steps, received) = mpsc::channel();
+        let (rests, rested) = mpsc::channel();
+        let (ended, end) = mpsc::channel();
         let build = move |_| Counter {
             count: 0,
             goal: 0,
             steps,
+            rests,
         };
-        let handle = spawn(&OwnThreads, "counter", Interrupt::new(), build, |_| {}).unwrap();
+        let gone = move |crashed| ended.send(crashed).unwrap();
+        let handle = spawn(&OwnThreads, "counter", Interrupt::new(), build, gone).unwrap();
+        // The worker has nothing to do before the command, however late its thread starts.
+        assert_eq!(rested.recv_timeout(LONG), Ok(()));
         handle.send(100);
         for step in 1..=100 {
             assert_eq!(received.recv_timeout(LONG), Ok(step));
         }
+        // The thread's last code runs before the test ends, and so is always covered.
+        drop(handle);
+        assert_eq!(end.recv_timeout(LONG), Ok(false));
     }
 
     #[test]
@@ -494,6 +544,7 @@ pub(crate) mod tests {
     fn an_address_reaches_the_worker_until_it_ends() {
         let (given, address) = mpsc::channel();
         let (reports, received) = mpsc::channel();
+        let (ended, end) = mpsc::channel();
         let build = move |address: Address<u32>| {
             given.send(address).unwrap();
             Probe {
@@ -501,16 +552,18 @@ pub(crate) mod tests {
                 panics: false,
             }
         };
-        let handle = spawn(&OwnThreads, "probe", Interrupt::new(), build, |_| {}).unwrap();
+        let gone = move |crashed| ended.send(crashed).unwrap();
+        let handle = spawn(&OwnThreads, "probe", Interrupt::new(), build, gone).unwrap();
         let address = address.recv_timeout(LONG).unwrap();
         address.clone().send(3);
         let next = || received.recv_timeout(LONG);
         let first = iter::from_fn(|| next().ok()).find(|report| *report != Report::Step);
         assert_eq!(first, Some(Report::Command(3)));
         drop(handle);
-        // The worker goes, and with it the sender of the reports.
-        let ended = (0..100).find_map(|_| next().err());
-        assert_eq!(ended, Some(RecvTimeoutError::Disconnected));
+        // The worker goes, and with it the sender of the reports. Parks that ended early may have left any number of steps before that.
+        let closed = iter::repeat_with(next).find_map(Result::err);
+        assert_eq!(closed, Some(RecvTimeoutError::Disconnected));
+        assert_eq!(end.recv_timeout(LONG), Ok(false));
         address.send(4);
     }
 
