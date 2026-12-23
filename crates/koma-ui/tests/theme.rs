@@ -412,62 +412,62 @@ fn text_styles_follow_the_type_scale() {
         (
             "detail-title",
             styles.get_detail_title(),
-            (DISPLAY, 104.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 104.0, 900, 0.7045, 0.0, false),
         ),
         (
             "detail-title-compact",
             styles.get_detail_title_compact(),
-            (DISPLAY, 84.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 84.0, 900, 0.7045, 0.0, false),
         ),
         (
             "page-title",
             styles.get_page_title(),
-            (DISPLAY, 96.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 96.0, 900, 0.7045, 0.0, false),
         ),
         (
             "page-title-folder",
             styles.get_page_title_folder(),
-            (DISPLAY, 80.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 80.0, 900, 0.7045, 0.0, false),
         ),
         (
             "page-title-settings",
             styles.get_page_title_settings(),
-            (DISPLAY, 64.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 64.0, 900, 0.7045, 0.0, false),
         ),
         (
             "board-title",
             styles.get_board_title(),
-            (DISPLAY, 76.0, 900, 0.75, 0.04, false),
+            (DISPLAY, 76.0, 900, 0.746, 0.04, false),
         ),
         (
             "pause-title",
             styles.get_pause_title(),
-            (DISPLAY, 72.0, 900, 0.71, 0.0, false),
+            (DISPLAY, 72.0, 900, 0.7045, 0.0, false),
         ),
         (
             "poster-title",
             styles.get_poster_title(),
-            (DISPLAY, 46.0, 900, 0.73, 0.0, false),
+            (DISPLAY, 46.0, 900, 0.726, 0.0, false),
         ),
         (
             "genre",
             styles.get_genre(),
-            (DISPLAY, 44.0, 900, 1.0, 0.06, false),
+            (DISPLAY, 44.0, 900, 0.835, 0.06, false),
         ),
         (
             "stat",
             styles.get_stat(),
-            (DISPLAY, 64.0, 900, 1.0, 0.0, false),
+            (DISPLAY, 64.0, 900, 0.835, 0.0, false),
         ),
         (
             "mark",
             styles.get_mark(),
-            (DISPLAY, 30.0, 900, 1.0, 0.04, false),
+            (DISPLAY, 30.0, 900, 0.835, 0.04, false),
         ),
         (
             "search",
             styles.get_search(),
-            (DISPLAY, 64.0, 700, 1.0, 0.02, false),
+            (DISPLAY, 64.0, 700, 0.835, 0.02, false),
         ),
         (
             "pane-title",
@@ -477,7 +477,7 @@ fn text_styles_follow_the_type_scale() {
         (
             "sheet-title",
             styles.get_sheet_title(),
-            (DISPLAY, 32.0, 700, 1.0, 0.0, false),
+            (DISPLAY, 32.0, 700, 0.835, 0.0, false),
         ),
         (
             "sheet-title-side",
@@ -487,12 +487,12 @@ fn text_styles_follow_the_type_scale() {
         (
             "section",
             styles.get_section(),
-            (DISPLAY, 30.0, 700, 1.0, 0.01, false),
+            (DISPLAY, 30.0, 700, 0.835, 0.01, false),
         ),
         (
             "player-title",
             styles.get_player_title(),
-            (DISPLAY, 30.0, 700, 1.0, 0.02, false),
+            (DISPLAY, 30.0, 700, 0.835, 0.02, false),
         ),
         (
             "score",
@@ -609,7 +609,7 @@ fn the_hero_title_follows_the_window_width_within_limits() {
         assert_style(
             "hero-title",
             &style,
-            (DISPLAY, size, 900, 0.71, -0.005, false),
+            (DISPLAY, size, 900, 0.7045, -0.005, false),
         );
     }
 }
@@ -1008,7 +1008,7 @@ fn control_colours_match_the_design() {
     assert!(close(knob.offset_y, 1.0) && close(knob.blur, 4.0));
     assert_eq!(knob.color, colour(0, 40.0));
     let splash = probe.global::<Type>().get_splash();
-    assert_style("splash", &splash, (DISPLAY, 132.0, 900, 1.0, 0.06, false));
+    assert_style("splash", &splash, (DISPLAY, 132.0, 900, 0.835, 0.06, false));
     let control = probe.global::<Type>().get_control();
     assert_style("control", &control, (TEXT, 14.0, 500, 1.0, 0.0, false));
 }

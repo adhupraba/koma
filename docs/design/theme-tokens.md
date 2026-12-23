@@ -113,23 +113,26 @@ Two families, both SIL Open Font License 1.1 (Google Fonts metadata, checked 202
 text). Line heights are Slint `line-height-factor` values, relative to the font's natural line height
 (Big Shoulders Display 1.197 em, Instrument Sans 1.22 em, from the fonts' own metrics, which Slint and Chrome both use;
 checked 2026-12-23, V-16).
+Factor 0.835 makes a line of the display face as high as the font's size, which is CSS `line-height: 1`. Titles are 0.845 em
+high in the mock-up (0.71 × 1.19, a rounded natural height). Slint rounds the height of a text up to whole pixels and Chrome
+does not, so their factor is 0.7045 and not 0.706: it gives the heights of the mock-up at every size used here.
 
 | Token | Family, weight | Size | Line-height factor | Notes |
 |---|---|---|---|---|
-| `type-hero-title` | Display 900 | clamp(84, 8.6% of window width, 132) | 0.71 | upper case, −0.005 em |
-| `type-detail-title` | Display 900 | 104 (84 below 1240 px or for shows) | 0.71 | upper case |
-| `type-page-title` | Display 900 | 96 (80 for folders, 64 for Settings) | 0.71 | upper case |
-| `type-board-title` | Display 900 | 76 | 0.75 | upper case, 0.04 em |
-| `type-pause-title` | Display 900 | 72 | 0.71 | upper case |
-| `type-poster-title` | Display 900 | 46 | 0.73 | upper case, on the one-sheet poster |
-| `type-genre` | Display 900 | 44 | 1 | upper case, 0.06 em |
-| `type-stat` | Display 900 | 64 | 1 | Library counts, in `accent` |
-| `type-mark` | Display 900 | 30 | 1 | "KOMA", 0.04 em |
-| `type-splash` | Display 900 | 132 | 1 | "KOMA" on the splash, 0.06 em |
-| `type-search` | Display 700 | 64 | 1 | search field, upper case, 0.02 em |
+| `type-hero-title` | Display 900 | clamp(84, 8.6% of window width, 132) | 0.7045 | upper case, −0.005 em |
+| `type-detail-title` | Display 900 | 104 (84 below 1240 px or for shows) | 0.7045 | upper case |
+| `type-page-title` | Display 900 | 96 (80 for folders, 64 for Settings) | 0.7045 | upper case |
+| `type-board-title` | Display 900 | 76 | 0.746 | upper case, 0.04 em |
+| `type-pause-title` | Display 900 | 72 | 0.7045 | upper case |
+| `type-poster-title` | Display 900 | 46 | 0.726 | upper case, on the one-sheet poster |
+| `type-genre` | Display 900 | 44 | 0.835 | upper case, 0.06 em |
+| `type-stat` | Display 900 | 64 | 0.835 | Library counts, in `accent` |
+| `type-mark` | Display 900 | 30 | 0.835 | "KOMA", 0.04 em |
+| `type-splash` | Display 900 | 132 | 0.835 | "KOMA" on the splash, 0.06 em |
+| `type-search` | Display 700 | 64 | 0.835 | search field, upper case, 0.02 em |
 | `type-pane-title` | Display 700 | 36 | 1 | Settings pane titles |
-| `type-sheet-title` | Display 700 | 32 (26 in side panes) | 1 | sheet titles |
-| `type-section` | Display 700 | 30 | 1 | row headings (0.01 em), player title (upper case, 0.02 em) |
+| `type-sheet-title` | Display 700 | 32 (26 in side panes) | 0.835 (1 in side panes) | sheet titles |
+| `type-section` | Display 700 | 30 | 0.835 | row headings (0.01 em), player title (upper case, 0.02 em); the title of the chapters panel and headings inside a page's text take factor 1 |
 | `type-score` | Display 700 | 22 | 1 | rating numbers |
 | `type-billing` | Display 300 / 700 | 19 | 1 | billing block, upper case, 0.06 em |
 | `type-body-lg` | Sans 400 | 17 | 1.27 | hero description |
