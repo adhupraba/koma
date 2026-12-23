@@ -71,9 +71,6 @@ Step 7, pull request 7-3b (2026-12-23):
 Step 7, pull request 7-4a (2026-12-23):
 - Gamepad commands go to `Shell::command` and so skip what `Shell::key` does first: the focus ring shows only after a move outside a menu, and Left and Right leave a slider instead of changing it. To fix with the gamepad device ([plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md), task 20); nothing sends gamepad commands before that.
 
-Step 7, pull request 7-3b (2026-12-23):
-- A menu can flip to the other side of its anchor when a taller submenu opens: `menu` in `overlay/place.rs` picks the side from the current height, but a submenu replaces the list in place ([step 7 design §7](superpowers/specs/2026-12-23-koma-ui-step7-design.md#7-overlays)). To fix with the Slint overlays in 7-4b.
-
 Step 7, pull request 7-3a (2026-12-23):
 - The `koma-player` test `an_interrupt_belongs_to_a_command_that_waits` covers some lines of `worker.rs` only with a certain thread timing, so the coverage gate failed once locally without a change to that file.
 

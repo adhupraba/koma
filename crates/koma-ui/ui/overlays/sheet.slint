@@ -7,8 +7,8 @@ import { Easing, Elevation, Icons, Motion, Palette, Radius, Size, Space, Type } 
 import { Strings } from "../strings.slint";
 import { LayerPhase, OverlayBridge, SheetState } from "bridge.slint";
 
-// A panel in the middle of the window over a scrim that covers the rest. What is too high for it scrolls below the title. The scrim and the panel are siblings, so that
-// the scrim's fade does not touch the panel's glass.
+// A panel in the middle of the window over a scrim that covers the rest. What is too high for it scrolls below the title.
+// The scrim and the panel are siblings, so that the scrim's fade does not touch the panel's glass.
 export component Sheet inherits Rectangle {
     in property <SheetState> sheet;
     in property <string> title;
@@ -31,7 +31,7 @@ export component Sheet inherits Rectangle {
             enabled: root.sheet.phase != LayerPhase.leaving;
             clicked => {
                 FocusBridge.pressed();
-                OverlayBridge.close-sheet();
+                OverlayBridge.close-sheet(root.sheet.scope);
             }
             scroll-event(event) => {
                 accept
@@ -89,7 +89,7 @@ export component Sheet inherits Rectangle {
                     label: Strings.sheet-close;
                     icon: Icons.x-bold;
                     clicked => {
-                        OverlayBridge.close-sheet();
+                        OverlayBridge.close-sheet(root.sheet.scope);
                     }
                 }
             }

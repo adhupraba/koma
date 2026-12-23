@@ -22,6 +22,8 @@ export global FocusBridge {
     in property <int> revision;
 
     pure callback active(scope: int, revision: int) -> bool;
+    // Whether the scope is that of a sheet or menu on its way out.
+    pure callback leaving(scope: int) -> bool;
     callback report(scope: int, id: string, x: length, y: length, width: length, height: length);
     callback resolve();
     callback gained(scope: int, id: string, keys: KeyUse);
@@ -43,7 +45,8 @@ export component FocusLink {
     in property <length> reach;
     out property <bool> active: root.available && FocusBridge.active(root.scope, FocusBridge.revision);
 
-    // The element is to take the focus.
+    // The element is to take the focus. Only asked while it is active: Slint gives the focus to another element when
+    // `focus()` is called on a disabled one.
     callback take();
 
     property <int> census: FocusBridge.census;
@@ -69,14 +72,14 @@ export component FocusLink {
         }
     }
     changed call => {
-        if (root.call != 0) {
+        if (root.call != 0 && root.active) {
             root.take();
             root.show();
         }
     }
     // An element that is created as the target. It has its place in the next turn.
     init => {
-        if (root.call != 0) {
+        if (root.call != 0 && root.active) {
             root.take();
             root.created = true;
         }

@@ -12,12 +12,15 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   for virtualised lists; the types `Direction`, `Rect`, `Size`, `Point`, `Scope`
   ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)).
 - `nav` — `Navigation`: the tab and its stack of pages, with their phases and what is visible.
-- `overlay` — `Overlays`: sheets, the menu with its submenus, toast and tooltip; `overlay::place` positions them.
+- `overlay` — `Overlays`: sheets, the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
+  `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
+  menu does not open with its focus there.
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat.
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)).
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the overlays and the key map, and gives the owner an `Event` for what it does
-  not do itself; `reduced` combines the in-app setting and the system's.
+  not do itself; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
+  the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
 
 With Slint types:
 - `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
@@ -81,6 +84,12 @@ Where the catalogue gives a range, there is one token per element with the mock-
 - Scopes below zero belong to overlays. There the element that takes the focus scrolls itself into view; pages scroll
   from Rust, clear of the top bar.
 - A screen reader reaches covered and disabled elements, so each `accessible-action-*` checks `active` first.
+- A control in a sheet or menu that leaves takes the press and does nothing (`FocusBridge.leaving`), so that a double click
+  acts once and does not reach the layer below. This is not `active`: Undo in a fading toast and window buttons above a
+  sheet still work.
+- Rows of a menu are matched by their id and changed in place while `Menu::turns` stays the same; a new level gets new
+  elements, which slide in.
+- A held Enter acts once: repeated presses are ignored.
 - Sheets and menus accept the wheel, so that the page below does not scroll.
 - Opacity and transforms go on `Glass` itself, never on a parent.
 - Only `Palette.room` and `Motion` change at run time. Set `Motion.reduced` and never a single duration: that would
@@ -100,6 +109,10 @@ Where the catalogue gives a range, there is one token per element with the mock-
   (`i-slint-core-1.19.1/items/input_items.rs`). The menu closes on the release for that reason.
 - After a change of an `if` or a model, the handlers of the old elements can still run once, after the `init` of the new
   ones. An id that is used by both would focus the old one, so the ids of menu lines contain their level.
+- `focus()` on a `FocusScope` that is disabled gives the focus to another element, so `Control` and `Field` ask
+  `active` first (headless test).
+- In `init`, a layout does not have the height of its `for` and `if` elements yet. A menu therefore chooses its side when it
+  opens, one turn later (headless test).
 - `TouchArea` calls `moved` while any button is down, but `pressed` is true only for the left one
   (`i-slint-core-1.19.1/items/input_items.rs`).
 - `TextInput` has a built-in `accessible-action-set-value` that ignores `enabled`

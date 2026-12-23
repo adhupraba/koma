@@ -39,7 +39,10 @@ export component Control inherits Rectangle {
         }
         key-pressed(event) => {
             if (event.text == Key.Return) {
-                root.clicked();
+                // Holding the key does not act again.
+                if (!event.repeat) {
+                    root.clicked();
+                }
                 return accept;
             }
             root.key(event)
@@ -57,25 +60,31 @@ export component Control inherits Rectangle {
             focus-scope.focus();
         }
     }
+    // In a sheet or menu that leaves, it does nothing but keep the press from what is below. It asks for that and not for
+    // `active`: Undo in a fading toast and the window buttons above a sheet work without being active.
     touch := TouchArea {
         enabled: root.enabled;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
                 FocusBridge.pressed();
-                focus-scope.focus();
-                if (event.button == PointerEventButton.left) {
+                if (link.active) {
+                    focus-scope.focus();
+                }
+                if (event.button == PointerEventButton.left && !FocusBridge.leaving(root.scope)) {
                     root.dragged(self.mouse-x);
                 }
             }
         }
         moved => {
             // Any button gets here; only the left one counts as pressed.
-            if (self.pressed) {
+            if (self.pressed && !FocusBridge.leaving(root.scope)) {
                 root.dragged(self.mouse-x);
             }
         }
         clicked => {
-            root.clicked();
+            if (!FocusBridge.leaving(root.scope)) {
+                root.clicked();
+            }
         }
     }
     @children

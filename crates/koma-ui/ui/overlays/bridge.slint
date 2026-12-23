@@ -38,6 +38,8 @@ export struct MenuRow {
     label: string,
     icon: string,
     hint: string,
+    // Whether the line can have a tick, and whether it has one.
+    checkable: bool,
     ticked: bool,
     danger: bool,
 }
@@ -51,6 +53,8 @@ export struct MenuState {
     // How many submenus are open, and where the level comes from: 1 from the right, -1 from the left, 0 neither.
     depth: int,
     slide: int,
+    // Counts the changes of the level.
+    turns: int,
     // The submenu's name, and the id of the line that goes back.
     title: string,
     back: string,
@@ -83,10 +87,13 @@ export global OverlayBridge {
     in property <int> choice-index;
     in property <int> choice-serial;
 
-    pure callback place-menu(anchor: Place, at-right: bool, width: length, height: length, window-width: length, window-height: length) -> Corner;
+    // Whether a menu that opens with this height lies above its anchor.
+    pure callback opens-above(anchor: Place, height: length, window-height: length) -> bool;
+    pure callback place-menu(anchor: Place, at-right: bool, above: bool, width: length, height: length, window-width: length, window-height: length) -> Corner;
     pure callback place-tooltip(anchor: Place, width: length, height: length, window-width: length, window-height: length) -> Corner;
 
-    callback close-sheet();
+    // Closes this sheet if it is the top one that is open.
+    callback close-sheet(scope: int);
     callback close-menu();
     // The pointer came to a line of the menu.
     callback point(id: string);

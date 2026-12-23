@@ -90,6 +90,11 @@ impl Bridge {
         let bridge = self.clone();
         focus.on_active(move |scope, _| bridge.0.shell.borrow().is_active(Scope(scope)));
         let bridge = self.clone();
+        focus.on_leaving(move |scope| {
+            let shell = bridge.0.shell.borrow();
+            shell.overlays().is_leaving(Scope(scope))
+        });
+        let bridge = self.clone();
         focus.on_report(move |scope, id, x, y, width, height| {
             let node = Node {
                 scope: Scope(scope),
@@ -142,21 +147,34 @@ impl Bridge {
     fn connect_overlays(&self, window: &ui::AppWindow) {
         let overlays = ui::OverlayBridge::get(window);
         let margin = ui::Space::get(window).get_overlay_gap();
-        overlays.on_place_menu(move |anchor, at_right, width, height, across, down| {
-            let align = if at_right {
-                place::Align::Right
-            } else {
-                place::Align::Left
-            };
-            let (size, window) = (size(width, height), size(across, down));
-            corner(place::menu(rect(&anchor), align, size, window, margin))
+        overlays.on_opens_above(move |anchor, height, down| {
+            place::side(rect(&anchor), height, down, margin) == place::Side::Above
         });
+        overlays.on_place_menu(
+            move |anchor, at_right, above, width, height, across, down| {
+                let align = if at_right {
+                    place::Align::Right
+                } else {
+                    place::Align::Left
+                };
+                let lies = if above {
+                    place::Side::Above
+                } else {
+                    place::Side::Below
+                };
+                let (anchor, size, window) =
+                    (rect(&anchor), size(width, height), size(across, down));
+                corner(place::menu(anchor, align, lies, size, window, margin))
+            },
+        );
         overlays.on_place_tooltip(move |anchor, width, height, across, down| {
             let (size, window) = (size(width, height), size(across, down));
             corner(place::tooltip(rect(&anchor), size, window, margin))
         });
         let bridge = self.clone();
-        overlays.on_close_sheet(move || bridge.update(Shell::close_sheet));
+        overlays.on_close_sheet(move |scope| {
+            bridge.update(|shell, now| shell.close_sheet(Scope(scope), now));
+        });
         let bridge = self.clone();
         overlays.on_close_menu(move || bridge.update(Shell::close_menu));
         let bridge = self.clone();
@@ -249,7 +267,7 @@ fn show_layers(inner: &Inner, shell: &Shell) {
     let menus = shell.menus().map(|(menu, anchor)| {
         let mut shown = inner.menus.iter();
         let before = shown.find(|shown| shown.scope == menu.layer.scope.0);
-        menu_state(menu, anchor, before.map(|shown| shown.rows))
+        menu_state(menu, anchor, before)
     });
     let menus = menus.collect();
     replace(&inner.menus, menus, |a, b| a.scope == b.scope);
@@ -286,13 +304,13 @@ fn replace<T: Clone + PartialEq + 'static>(
     }
 }
 
-/// `shown` are the rows that the menu shows now: kept when they are the same, so that their elements stay.
-fn menu_state(menu: &Menu, anchor: Anchor, shown: Option<ModelRc<ui::MenuRow>>) -> ui::MenuState {
+/// `shown` is what the menu shows now. While its level stays, so do the model and the elements of the rows.
+fn menu_state(menu: &Menu, anchor: Anchor, shown: Option<ui::MenuState>) -> ui::MenuState {
     let items = menu.items();
     let rows = items.iter().enumerate();
     let rows = rows.map(|(index, item)| menu_row(menu.depth(), index, item));
     let rows: Vec<ui::MenuRow> = rows.collect();
-    let shown = shown.filter(|shown| shown.iter().eq(rows.iter().cloned()));
+    let same_level = shown.filter(|shown| shown.turns == menu.turns());
     ui::MenuState {
         scope: menu.layer.scope.0,
         phase: phase(menu.layer.phase),
@@ -305,11 +323,23 @@ fn menu_state(menu: &Menu, anchor: Anchor, shown: Option<ModelRc<ui::MenuRow>>) 
         at_right: anchor.at_right,
         depth: i32::try_from(menu.depth()).unwrap_or(i32::MAX),
         slide: menu.slide(),
+        turns: menu.turns(),
         back: row_id(menu.depth(), Row::Back).into(),
         title: menu.title().unwrap_or_default().into(),
         ticks: items.iter().any(|item| item.tick.is_some()),
-        rows: shown.unwrap_or_else(|| ModelRc::new(VecModel::from(rows))),
+        rows: menu_rows(same_level.map(|shown| shown.rows), rows),
     }
+}
+
+/// Puts the rows into the model that the level has already, else into a new one.
+fn menu_rows(shown: Option<ModelRc<ui::MenuRow>>, rows: Vec<ui::MenuRow>) -> ModelRc<ui::MenuRow> {
+    if let Some(shown) = shown
+        && let Some(model) = shown.as_any().downcast_ref::<VecModel<ui::MenuRow>>()
+    {
+        replace(model, rows, |a, b| a.id == b.id);
+        return shown.clone();
+    }
+    ModelRc::new(VecModel::from(rows))
 }
 
 fn menu_row(depth: usize, index: usize, item: &Item) -> ui::MenuRow {
@@ -323,6 +353,7 @@ fn menu_row(depth: usize, index: usize, item: &Item) -> ui::MenuRow {
         label: item.label.as_str().into(),
         icon: item.icon.as_str().into(),
         hint: item.hint.as_str().into(),
+        checkable: item.tick.is_some(),
         ticked: item.tick == Some(true),
         danger: item.danger,
     }

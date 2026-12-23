@@ -46,7 +46,9 @@ export component Field inherits Rectangle {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
                 FocusBridge.pressed();
-                input.focus();
+                if (link.active) {
+                    input.focus();
+                }
             }
         }
     }
@@ -93,6 +95,10 @@ export component Field inherits Rectangle {
                         self.text = value;
                         root.edited(value);
                     }
+                }
+                key-pressed(event) => {
+                    // Holding Enter accepts once.
+                    event.repeat && event.text == Key.Return ? accept : reject
                 }
                 edited => {
                     root.edited(self.text);

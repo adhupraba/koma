@@ -279,9 +279,9 @@ impl Shell {
         scope
     }
 
-    /// Closes the top sheet.
-    pub fn close_sheet(&mut self, now: Duration) {
-        self.overlays.close_sheet(now);
+    /// Closes the sheet with this scope, as [`Overlays::close_sheet`] does: only the top one that is open.
+    pub fn close_sheet(&mut self, sheet: Scope, now: Duration) {
+        self.overlays.close_sheet(sheet, now);
         self.update_scopes();
     }
 
@@ -778,12 +778,14 @@ mod tests {
             ]
         );
         assert!(shell.is_active(second) && !shell.is_active(first));
-        shell.close_sheet(ms(100));
+        shell.close_sheet(first, ms(100));
+        assert!(shell.is_active(second), "it is not the top one");
+        shell.close_sheet(second, ms(100));
         assert!(shell.is_active(first));
         assert_eq!(shell.next_wake(), Some(ms(360)));
         shell.advance(ms(360));
         assert_eq!(shell.sheets(), [view(first, "first", Phase::Open)]);
-        shell.close_sheet(ms(400));
+        shell.close_sheet(first, ms(400));
         shell.advance(ms(660));
         assert_eq!(shell.sheets(), []);
         census(&mut shell, &WINDOW);
@@ -1108,7 +1110,7 @@ mod tests {
         let mut shell = shell();
         let sheet = shell.open_sheet("s", ms(0));
         assert!(tip(&mut shell, sheet));
-        shell.close_sheet(ms(600));
+        shell.close_sheet(sheet, ms(600));
         assert_eq!(shell.overlays().tooltip(), None);
         assert!(!tip(&mut shell, sheet), "it is leaving");
         // One that has not shown yet does not show either.
@@ -1154,8 +1156,8 @@ mod tests {
     #[test]
     fn new_timings_hold_for_what_is_open() {
         let mut shell = shell();
-        shell.open_sheet("s", ms(0));
-        shell.close_sheet(ms(100));
+        let sheet = shell.open_sheet("s", ms(0));
+        shell.close_sheet(sheet, ms(100));
         shell.set_timings(Timings {
             sheet: ms(0),
             ..TIMINGS

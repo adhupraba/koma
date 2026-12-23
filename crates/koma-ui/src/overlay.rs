@@ -172,6 +172,7 @@ pub struct Menu {
     path: Vec<usize>,
     selected: Option<Row>,
     slide: i32,
+    turns: i32,
 }
 
 impl Menu {
@@ -182,6 +183,7 @@ impl Menu {
             path: Vec::new(),
             selected: None,
             slide: 0,
+            turns: 0,
         };
         menu.select_first();
         menu
@@ -210,6 +212,12 @@ impl Menu {
     #[must_use]
     pub fn slide(&self) -> i32 {
         self.slide
+    }
+
+    /// Counts the changes of the level, by which a new level differs from one that got new items.
+    #[must_use]
+    pub fn turns(&self) -> i32 {
+        self.turns
     }
 
     /// The line that has the focus; `None` only in a menu without items.
@@ -251,9 +259,10 @@ impl Menu {
         });
         let depth = still_there.count();
         self.root = root;
-        if let Some(opened) = self.path.drain(depth..).next() {
+        let opened = self.path.drain(depth..).next();
+        if let Some(opened) = opened {
             self.selected = Some(Row::Item(opened));
-            self.slide = -1;
+            self.turn(-1);
         }
         if !self.selected.is_some_and(|row| self.rows().contains(&row)) {
             self.select_first();
@@ -286,7 +295,7 @@ impl Menu {
             && !self.items()[index].submenu().is_empty()
         {
             self.path.push(index);
-            self.slide = 1;
+            self.turn(1);
             self.select_first();
         }
     }
@@ -297,8 +306,14 @@ impl Menu {
             return false;
         };
         self.selected = Some(Row::Item(opened));
-        self.slide = -1;
+        self.turn(-1);
         true
+    }
+
+    /// Another level shows, from this side.
+    fn turn(&mut self, slide: i32) {
+        self.slide = slide;
+        self.turns += 1;
     }
 }
 
@@ -309,14 +324,16 @@ pub struct Toast {
     pub layer: Layer,
     /// The message.
     pub text: String,
+    /// The token of Undo until it is used.
     undo: Option<i32>,
+    has_undo: bool,
 }
 
 impl Toast {
-    /// Whether the toast has an Undo button that can still be used.
+    /// Whether the toast has an Undo button. It keeps the button while it leaves, also after a use.
     #[must_use]
     pub fn has_undo(&self) -> bool {
-        self.undo.is_some()
+        self.has_undo
     }
 }
 
@@ -400,6 +417,7 @@ impl Overlays {
             layer: Layer::new(scope, now),
             text: text.to_owned(),
             undo,
+            has_undo: undo.is_some(),
         });
         replaced.map(|toast| toast.layer.scope)
     }
@@ -424,13 +442,27 @@ impl Overlays {
             }
             return true;
         }
-        self.close_sheet(now)
+        let top = self.top_sheet_mut();
+        top.map(|sheet| sheet.leave(now)).is_some()
     }
 
-    /// Closes the top sheet, for its close button and a press on the scrim. `false` when none is open.
-    pub fn close_sheet(&mut self, now: Duration) -> bool {
-        let top = self.sheets.iter_mut().rfind(|sheet| sheet.stays());
-        top.map(|sheet| sheet.leave(now)).is_some()
+    /// Closes the sheet with this scope, for its close button and a press on the scrim. Ignored unless it is the top
+    /// one that is open: a second click on a sheet that leaves must not close the one below.
+    pub fn close_sheet(&mut self, scope: Scope, now: Duration) {
+        if let Some(sheet) = self.top_sheet_mut()
+            && sheet.scope == scope
+        {
+            sheet.leave(now);
+        }
+    }
+
+    /// Whether this is the scope of a sheet or menu on its way out, whose controls do nothing. A toast is none of
+    /// them: its Undo works until it is gone.
+    #[must_use]
+    pub fn is_leaving(&self, scope: Scope) -> bool {
+        let menus = self.menus.iter().map(|menu| &menu.layer);
+        let mut layers = self.sheets.iter().chain(menus);
+        layers.any(|layer| layer.scope == scope && !layer.stays())
     }
 
     /// The menu that is open; those on their way out are not.
@@ -618,6 +650,10 @@ impl Overlays {
         self.tooltip.as_ref().filter(|tooltip| tooltip.shown)
     }
 
+    fn top_sheet_mut(&mut self) -> Option<&mut Layer> {
+        self.sheets.iter_mut().rfind(|sheet| sheet.stays())
+    }
+
     fn open_menu_mut(&mut self) -> Option<&mut Menu> {
         self.menus.iter_mut().find(|menu| menu.layer.stays())
     }
@@ -706,7 +742,7 @@ mod tests {
         assert_eq!(sheet_phases(&overlays), [Open]);
         assert_eq!(overlays.next_wake(), None);
 
-        assert!(overlays.close_sheet(ms(1000)));
+        overlays.close_sheet(SHEET, ms(1000));
         assert_eq!(sheet_phases(&overlays), [Leaving]);
         overlays.opened(SHEET);
         assert_eq!(sheet_phases(&overlays), [Leaving], "a late event");
@@ -714,7 +750,40 @@ mod tests {
         assert_eq!(overlays.advance(ms(1259)), []);
         assert_eq!(overlays.advance(ms(1260)), [SHEET]);
         assert!(overlays.sheets().is_empty());
-        assert!(!overlays.close_sheet(ms(1300)));
+        assert!(!overlays.back(ms(1300)));
+    }
+
+    #[test]
+    fn only_the_top_open_sheet_closes_by_its_scope() {
+        let mut overlays = overlays();
+        overlays.open_sheet(SHEET, ms(0));
+        overlays.open_sheet(SECOND, ms(0));
+        overlays.close_sheet(SHEET, ms(10));
+        assert_eq!(sheet_phases(&overlays), [Entering, Entering]);
+        for time in [ms(20), ms(30)] {
+            overlays.close_sheet(SECOND, time);
+            assert_eq!(sheet_phases(&overlays), [Entering, Leaving]);
+        }
+        assert_eq!(overlays.next_wake(), Some(ms(280)), "not started again");
+        overlays.close_sheet(SHEET, ms(40));
+        assert_eq!(sheet_phases(&overlays), [Leaving, Leaving]);
+    }
+
+    #[test]
+    fn sheets_and_menus_are_leaving_from_close_to_removal() {
+        let mut overlays = with_menu();
+        overlays.open_sheet(SHEET, ms(0));
+        let _ = overlays.show_toast(TOAST, "Done", Some(1), ms(0));
+        let leaving = |overlays: &Overlays| [MENU, SHEET, TOAST].map(|it| overlays.is_leaving(it));
+        assert_eq!(leaving(&overlays), [false; 3]);
+        overlays.close_menu(ms(0));
+        assert_eq!(leaving(&overlays), [true, false, false]);
+        overlays.close_sheet(SHEET, ms(0));
+        assert_eq!(leaving(&overlays), [true, true, false]);
+        overlays.undo(ms(0));
+        assert_eq!(leaving(&overlays), [true, true, false], "never a toast");
+        overlays.advance(ms(260));
+        assert_eq!(leaving(&overlays), [false; 3]);
     }
 
     #[test]
@@ -852,13 +921,14 @@ mod tests {
         overlays.refresh_menu(MENU, sorts(1));
         assert_eq!(menu(&overlays).title(), Some("Show"));
         assert_eq!(menu(&overlays).slide(), 1, "as before");
+        assert_eq!(menu(&overlays).turns(), 1, "the same level");
         assert_eq!(selected(&overlays), Some(Row::Back));
 
         let mut without = sorts(1);
         without[2] = action("Reset", 3);
         overlays.refresh_menu(MENU, without);
         assert_eq!(menu(&overlays).title(), None);
-        assert_eq!(menu(&overlays).slide(), -1);
+        assert_eq!((menu(&overlays).slide(), menu(&overlays).turns()), (-1, 2));
         assert_eq!(selected(&overlays), Some(Row::Item(2)));
 
         overlays.refresh_menu(MENU, vec![action("Play", 0)]);
@@ -874,7 +944,7 @@ mod tests {
         overlays.move_in_menu(Right);
         assert_eq!(menu(&overlays).title(), Some("Best"));
         overlays.refresh_menu(MENU, vec![action("Play", 10)]);
-        assert_eq!(menu(&overlays).depth(), 0);
+        assert_eq!((menu(&overlays).depth(), menu(&overlays).turns()), (0, 3));
         assert_eq!(selected(&overlays), Some(Row::Item(0)));
     }
 
@@ -906,15 +976,18 @@ mod tests {
     #[test]
     fn a_level_knows_its_depth_and_where_it_came_from() {
         let mut overlays = with_menu();
-        let level = |overlays: &Overlays| (menu(overlays).depth(), menu(overlays).slide());
-        assert_eq!(level(&overlays), (0, 0));
+        let level = |overlays: &Overlays| {
+            let menu = menu(overlays);
+            (menu.depth(), menu.slide(), menu.turns())
+        };
+        assert_eq!(level(&overlays), (0, 0, 0));
         overlays.move_in_menu(Left);
-        assert_eq!(level(&overlays), (0, 0), "nowhere to go back to");
+        assert_eq!(level(&overlays), (0, 0, 0), "nowhere to go back to");
         overlays.move_in_menu(Down);
         overlays.move_in_menu(Right);
-        assert_eq!(level(&overlays), (1, 1));
+        assert_eq!(level(&overlays), (1, 1, 1));
         overlays.move_in_menu(Left);
-        assert_eq!(level(&overlays), (0, -1));
+        assert_eq!(level(&overlays), (0, -1, 2));
     }
 
     #[test]
@@ -1039,6 +1112,8 @@ mod tests {
         assert_eq!(overlays.advance(ms(7200)), [SECOND]);
         assert_eq!(overlays.toast(), None);
         assert_eq!(overlays.next_wake(), None);
+        let _ = overlays.show_toast(TOAST, "Third", None, ms(8000));
+        assert!(!overlays.toast().unwrap().has_undo());
     }
 
     #[test]
@@ -1048,7 +1123,7 @@ mod tests {
         let _ = overlays.show_toast(TOAST, "Marked as watched", Some(7), ms(0));
         assert!(overlays.toast().unwrap().has_undo());
         assert_eq!(overlays.undo(ms(100)), Some(7));
-        assert!(!overlays.toast().unwrap().has_undo());
+        assert!(overlays.toast().unwrap().has_undo(), "it is still drawn");
         assert_eq!(overlays.undo(ms(150)), None);
         assert_eq!(overlays.next_wake(), Some(ms(300)));
     }
@@ -1078,7 +1153,7 @@ mod tests {
         assert_eq!(overlays.scopes(&PAGE), [MENU], "the toast leaves");
         overlays.close_menu(ms(4000));
         assert_eq!(overlays.scopes(&PAGE), [SHEET]);
-        overlays.close_sheet(ms(4000));
+        overlays.close_sheet(SHEET, ms(4000));
         assert_eq!(overlays.scopes(&PAGE), PAGE);
     }
 
@@ -1122,7 +1197,7 @@ mod tests {
         overlays.open_sheet(SHEET, ms(0));
         let _ = overlays.show_toast(TOAST, "Done", None, ms(0));
         overlays.close_menu(ms(50));
-        overlays.close_sheet(ms(0));
+        overlays.close_sheet(SHEET, ms(0));
         assert_eq!(overlays.next_wake(), Some(ms(150)));
         overlays.advance(ms(150));
         assert_eq!(overlays.next_wake(), Some(ms(260)));
@@ -1132,7 +1207,7 @@ mod tests {
     fn reduced_motion_ends_an_exit_at_once() {
         let mut overlays = overlays();
         overlays.open_sheet(SHEET, ms(0));
-        overlays.close_sheet(ms(100));
+        overlays.close_sheet(SHEET, ms(100));
         overlays.set_timings(Timings {
             sheet: ms(0),
             menu: ms(0),

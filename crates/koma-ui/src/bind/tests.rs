@@ -94,6 +94,14 @@ impl Stage {
         all.next().unwrap_or_else(|| panic!("no element {label}"))
     }
 
+    /// The key repeats while it is held down.
+    fn repeat_key(&self, key: impl Into<SharedString>) {
+        let text = key.into();
+        let window = self.window.window();
+        window.dispatch_event(WindowEvent::KeyPressRepeated { text });
+        self.settle();
+    }
+
     fn exists(&self, label: &str) -> bool {
         let mut all = ElementHandle::find_by_accessible_label(&self.window, label);
         all.next().is_some()
@@ -124,6 +132,15 @@ impl Stage {
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
         window.dispatch_event(WindowEvent::PointerReleased { position, button });
         self.settle();
+    }
+
+    /// Clicks twice at the middle of an element, also when the first click makes it go.
+    fn double_click(&self, label: &str) {
+        let element = self.find(label);
+        let (place, size) = (element.absolute_position(), element.size());
+        for _ in 0..2 {
+            self.click_at(place.x + size.width / 2.0, place.y + size.height / 2.0);
+        }
     }
 
     /// Turns the wheel at a place and waits until the scrolling ends.
@@ -460,6 +477,42 @@ fn a_key_event_without_text_is_left_alone() {
     let stage = Stage::new();
     let focus = ui::FocusBridge::get(&stage.window);
     assert!(!focus.invoke_key(SharedString::new(), false, false, false));
+}
+
+#[test]
+fn a_held_enter_acts_once() {
+    let stage = Stage::new();
+    stage.press(SlintKey::Return);
+    stage.repeat_key(SlintKey::Return);
+    assert_eq!(stage.used(), ["One"]);
+    // Nor does it go on in what the first press opened.
+    stage.open_menu(items());
+    stage.repeat_key(SlintKey::Return);
+    assert_eq!(stage.events(), []);
+}
+
+#[test]
+fn a_held_enter_accepts_a_field_once() {
+    let stage = Stage::controls();
+    stage.click("A field");
+    stage.press(SlintKey::Return);
+    stage.repeat_key(SlintKey::Return);
+    assert_eq!(stage.used(), ["accepted "]);
+}
+
+#[test]
+fn a_button_above_a_sheet_works_and_leaves_the_focus() {
+    let stage = Stage::new();
+    stage.window.set_button_above(true);
+    let sheet = stage.open_sheet("A sheet");
+    stage.pass(300);
+    stage.click("Fine");
+    stage.used();
+    stage.click("Above all");
+    assert_eq!(stage.used(), ["Above all"]);
+    assert_eq!(stage.focus(), (sheet.0, "Fine".to_owned()));
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.used(), ["A sheet"], "it still has the keys");
 }
 
 // ----- Buttons
@@ -906,7 +959,9 @@ fn the_wheel_over_a_sheet_or_menu_leaves_the_page() {
     stage.wheel(700.0, 300.0, -60.0);
     stage.wheel(600.0, 300.0, -60.0);
     assert!(near(place(), start));
-    stage.bridge.update(Shell::close_sheet);
+    stage
+        .bridge
+        .update(|shell, now| shell.close_sheet(sheet, now));
     stage.pass(300);
     assert!(!stage.bridge.0.shell.borrow().is_active(sheet));
 
@@ -1005,6 +1060,37 @@ fn a_sheet_below_another_keeps_its_elements() {
     assert_eq!(stage.sheets().len(), 1);
     assert!(below.is_valid() && stage.exists("Below"));
     assert!(!stage.exists("Above"));
+}
+
+#[test]
+fn a_double_click_on_close_closes_one_sheet() {
+    let stage = Stage::new();
+    stage.open_sheet("Below");
+    stage.open_sheet("Above");
+    stage.pass(300);
+    stage.double_click("Close");
+    let phases: Vec<Phase> = stage.sheets().iter().map(|sheet| sheet.phase).collect();
+    assert_eq!(phases, [Phase::Open, Phase::Leaving]);
+    stage.pass(300);
+    stage.click("Close");
+    assert_eq!(stage.sheets()[0].phase, Phase::Leaving);
+}
+
+#[test]
+fn an_action_of_a_leaving_sheet_does_not_run_again() {
+    let stage = Stage::new();
+    stage.open_sheet("Below");
+    stage.open_sheet("Above");
+    stage.pass(300);
+    let fine = stage.find("Fine").absolute_position();
+    stage.click_at(fine.x + 20.0, fine.y + 20.0);
+    assert_eq!(stage.used(), ["Above"]);
+    stage.press(SlintKey::Escape);
+    stage.click_at(fine.x + 20.0, fine.y + 20.0);
+    assert_eq!(stage.used(), [""; 0], "nor that of the sheet below");
+    stage.pass(300);
+    stage.click_at(fine.x + 20.0, fine.y + 20.0);
+    assert_eq!(stage.used(), ["Below"]);
 }
 
 // ----- Menus
@@ -1155,6 +1241,251 @@ fn a_long_submenu_starts_at_its_top_and_gives_the_place_back() {
     assert!(stage.shows_whole("More items", &panel));
 }
 
+/// So many lines, "Line 0" and so on, and then "More items" with the lines "Deep 0" and so on.
+fn levels(first: i32, deep: i32) -> Vec<Item> {
+    let lines = |name: &str, count| -> Vec<Item> {
+        let lines = (0..count).map(|index| Item::action(&format!("{name} {index}"), index));
+        lines.collect()
+    };
+    let mut items = lines("Line", first);
+    items.push(Item::opening("More items", lines("Deep", deep)));
+    items
+}
+
+/// The upper and the lower edge of a menu opened at this height, on its first level and in its submenu.
+fn menu_edges(items: Vec<Item>, anchor_y: f32) -> [(f32, f32); 2] {
+    let stage = Stage::new();
+    let open = |shell: &mut Shell, now| shell.open_menu(items, anchor(400.0, anchor_y), now);
+    stage.bridge.update(open);
+    stage.settle();
+    stage.pass(200);
+    let edges = || Stage::edges(&stage.by_id("Menu::panel"));
+    let first = edges();
+    stage.press(SlintKey::UpArrow);
+    stage.press(SlintKey::RightArrow);
+    stage.pass(200);
+    assert!(stage.exists("Deep 0"));
+    let deep = edges();
+    stage.press(SlintKey::LeftArrow);
+    stage.pass(200);
+    assert_eq!(edges(), first);
+    [first, deep]
+}
+
+#[test]
+fn a_menu_below_its_element_stays_there_for_a_taller_submenu() {
+    // Taller: 260 px below the element are not enough, and there are 300 above.
+    let [first, deep] = menu_edges(levels(1, 8), 300.0);
+    assert!(near(first.0, 348.0), "{first:?}");
+    assert!(near(deep.1, 592.0), "{deep:?}");
+}
+
+#[test]
+fn a_menu_below_its_element_stays_there_for_a_shorter_submenu() {
+    let [first, deep] = menu_edges(levels(4, 1), 300.0);
+    assert!(near(first.0, 348.0) && near(deep.0, 348.0), "{deep:?}");
+}
+
+#[test]
+fn a_menu_above_its_element_stays_there_for_a_taller_submenu() {
+    let [first, deep] = menu_edges(levels(1, 8), 500.0);
+    assert!(near(first.1, 492.0) && near(deep.1, 492.0), "{deep:?}");
+}
+
+#[test]
+fn a_menu_above_its_element_stays_there_for_a_shorter_submenu() {
+    // The submenu would fit below.
+    let [first, deep] = menu_edges(levels(4, 1), 400.0);
+    assert!(near(first.1, 392.0) && near(deep.1, 392.0), "{deep:?}");
+}
+
+#[test]
+fn only_a_line_with_a_tick_is_checkable() {
+    let stage = Stage::new();
+    let mut lines = orders(0);
+    lines.extend(items());
+    stage.open_menu(lines);
+    for (label, checkable, checked) in [
+        ("Title", true, true),
+        ("Year", true, false),
+        ("New", false, false),
+    ] {
+        let line = stage.find(label);
+        assert_eq!(line.accessible_checkable(), Some(checkable), "{label}");
+        assert_eq!(line.accessible_checked(), Some(checked), "{label}");
+    }
+}
+
+/// Two orders that keep the menu open, with the tick on one of them.
+fn orders(ticked: i32) -> Vec<Item> {
+    let order = |label: &str, token| Item {
+        tick: Some(token == ticked),
+        keep_open: true,
+        ..Item::action(label, token)
+    };
+    vec![order("Title", 0), order("Year", 1)]
+}
+
+/// Chooses "Year" in a menu that stays open, gives it new items and goes on by keys.
+fn refresh_after(choose: impl Fn(&Stage)) {
+    let stage = Stage::new();
+    let menu = stage.open_menu(orders(0));
+    stage.pass(200);
+    let (title, year) = (stage.find("Title"), stage.find("Year"));
+    choose(&stage);
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 1 }]);
+    stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, orders(1)));
+    stage.settle();
+    assert!(title.is_valid() && year.is_valid(), "the same elements");
+    assert_eq!(title.accessible_checked(), Some(false));
+    assert_eq!(year.accessible_checked(), Some(true));
+    assert_eq!(stage.focus(), (menu.0, "0/1".to_owned()));
+    stage.press(SlintKey::UpArrow);
+    assert_eq!(stage.focused(), "0/0");
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 0 }]);
+}
+
+#[test]
+fn a_menu_that_stays_open_by_key_is_refreshed_in_place() {
+    refresh_after(|stage| {
+        stage.press(SlintKey::DownArrow);
+        stage.press(SlintKey::Return);
+    });
+}
+
+#[test]
+fn a_menu_that_stays_open_by_click_is_refreshed_in_place() {
+    refresh_after(|stage| stage.click("Year"));
+}
+
+#[test]
+fn a_refresh_shows_new_lines_and_takes_old_ones_away() {
+    let stage = Stage::new();
+    let menu = stage.open_menu(orders(0));
+    let mut more = orders(0);
+    more.push(Item::action("Added", 2));
+    stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, more));
+    stage.settle();
+    assert!(stage.exists("Added"));
+    stage.press(SlintKey::UpArrow);
+    assert_eq!(stage.focused(), "0/2");
+    stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, orders(0)));
+    stage.settle();
+    assert!(!stage.exists("Added"));
+    assert_eq!(stage.focused(), "0/0");
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 0 }]);
+}
+
+#[test]
+fn a_refresh_without_the_open_level_goes_back_to_its_line() {
+    let stage = Stage::new();
+    let menu = stage.open_menu(items());
+    stage.press(SlintKey::DownArrow);
+    stage.press(SlintKey::RightArrow);
+    assert_eq!(stage.focused(), "1/0");
+    let mut without = items();
+    without[2] = Item::action("No more items", 40);
+    stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, without));
+    stage.settle();
+    assert!(!stage.exists("Deep"));
+    assert_eq!(stage.focus(), (menu.0, "0/2".to_owned()));
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 40 }]);
+}
+
+#[test]
+fn a_refresh_that_closes_two_levels_slides_back() {
+    let stage = Stage::new();
+    let nested = Item::opening("Nested", vec![Item::action("Deepest", 1)]);
+    let menu = stage.open_menu(vec![Item::opening("Outer", vec![nested])]);
+    stage.pass(300);
+    let rest = stage.find("Outer").absolute_position().x;
+    stage.press(SlintKey::RightArrow);
+    stage.press(SlintKey::RightArrow);
+    stage.pass(200);
+    assert_eq!(stage.focused(), "2/0");
+    stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, items()));
+    stage.settle();
+    assert_eq!(stage.focused(), "0/0");
+    let new = stage.find("New");
+    assert!(new.absolute_position().x < rest - 1.0);
+    stage.pass(200);
+    assert!(near(new.absolute_position().x, rest));
+}
+
+#[test]
+fn the_window_takes_the_keys_of_a_menu_without_lines() {
+    let stage = Stage::new();
+    let menu = stage.open_menu(orders(0));
+    stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, Vec::new()));
+    stage.settle();
+    assert!(!stage.exists("Title"));
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), []);
+    stage.press(SlintKey::Escape);
+    assert_eq!(stage.focused(), "One", "the menu closed");
+    assert_eq!(stage.events(), []);
+}
+
+#[test]
+fn a_menu_does_not_start_at_a_ticked_toggle() {
+    let stage = Stage::new();
+    let looping = Item {
+        tick: Some(true),
+        toggle: true,
+        ..Item::action("Loop", 2)
+    };
+    let menu = stage.open_menu(vec![Item::action("Play", 1), looping]);
+    assert_eq!(stage.find("Loop").accessible_checked(), Some(true));
+    assert_eq!(stage.focused(), "0/0");
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.events(), [Event::Chosen { menu, token: 1 }]);
+}
+
+#[test]
+fn a_refresh_keeps_the_place_of_a_long_menu() {
+    let long = |ticked| -> Vec<Item> {
+        let lines = many().into_iter().zip(0..);
+        let lines = lines.map(|(line, index)| Item {
+            tick: Some(index == ticked),
+            keep_open: true,
+            ..line
+        });
+        lines.collect()
+    };
+    let stage = Stage::new();
+    let menu = stage.open_menu(long(0));
+    stage.pass(200);
+    for _ in 0..10 {
+        stage.press(SlintKey::UpArrow);
+    }
+    assert_eq!(stage.focused(), "0/20");
+    let line = stage.find("Line 20");
+    let place = Stage::edges(&line);
+    stage.press(SlintKey::Return);
+    stage
+        .bridge
+        .update(|shell, _| shell.refresh_menu(menu, long(20)));
+    stage.settle();
+    assert!(line.is_valid());
+    assert_eq!(line.accessible_checked(), Some(true));
+    assert_eq!(Stage::edges(&line), place);
+}
+
 #[test]
 fn a_menu_at_the_right_ends_at_its_element() {
     let stage = Stage::new();
@@ -1165,8 +1496,9 @@ fn a_menu_at_the_right_ends_at_its_element() {
         width: 40.0,
         height: 40.0,
     };
-    let place =
-        |at_right| overlays.invoke_place_menu(anchor.clone(), at_right, 240.0, 300.0, 960.0, 600.0);
+    let place = |at_right| {
+        overlays.invoke_place_menu(anchor.clone(), at_right, false, 240.0, 300.0, 960.0, 600.0)
+    };
     assert_eq!(place(false), ui::Corner { x: 500.0, y: 58.0 });
     assert_eq!(place(true), ui::Corner { x: 300.0, y: 58.0 });
 }
@@ -1216,6 +1548,37 @@ fn undo_works_by_key_and_click() {
     }
     stage.press(SlintKey::Return);
     assert_eq!(stage.events(), [Event::Undo(8)]);
+}
+
+#[test]
+fn a_toast_keeps_its_shape_while_it_leaves_after_undo() {
+    let stage = Stage::new();
+    stage.toast("Removed", Some(7));
+    stage.pass(300);
+    let panel = stage.by_id("Toast::panel");
+    let before = (panel.absolute_position().x, panel.size());
+    stage.double_click("Undo");
+    assert_eq!(stage.events(), [Event::Undo(7)]);
+    assert!(panel.computed_opacity() < 1.0);
+    assert!(stage.exists("Undo"));
+    assert_eq!((panel.absolute_position().x, panel.size()), before);
+    stage.pass(300);
+    stage.settle();
+    assert!(!stage.exists("Removed"));
+}
+
+#[test]
+fn undo_works_while_the_toast_fades() {
+    let stage = Stage::new();
+    stage.press(SlintKey::DownArrow);
+    stage.toast("Removed", Some(7));
+    stage.pass(4000);
+    stage.settle();
+    stage.click("Undo");
+    assert_eq!(stage.events(), [Event::Undo(7)]);
+    assert_eq!(stage.focused(), "Two");
+    stage.press(SlintKey::Return);
+    assert_eq!(stage.used(), ["Two"], "it still has the keys");
 }
 
 #[test]
@@ -1287,7 +1650,7 @@ fn reducing_motion_finishes_an_exit() {
 #[test]
 fn a_window_that_is_gone_ends_quietly() {
     let stage = Stage::new();
-    stage.open_sheet("A sheet");
+    let sheet = stage.open_sheet("A sheet");
     let Stage { window, bridge, .. } = stage;
     // A window that shows keeps itself alive.
     window.hide().unwrap();
@@ -1295,7 +1658,7 @@ fn a_window_that_is_gone_ends_quietly() {
     drop(window);
     assert!(weak.upgrade().is_none());
     bridge.set_reduced_motion(true);
-    bridge.update(Shell::close_sheet);
+    bridge.update(|shell, now| shell.close_sheet(sheet, now));
     assert_eq!(bridge.0.shell.borrow().sheets()[0].phase, Phase::Leaving);
     advance(&Weak::new());
 }
