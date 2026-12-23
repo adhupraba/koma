@@ -28,10 +28,9 @@ holds the local file source and its safe path joining.
 - Joining a `VPath` appends one component at a time and never leaves the root: `VPath` already excludes `..`,
   `.`, empty components, backslashes and a leading `/`. On Windows each component is also checked.
 - Symbolic links are not followed while listing: `DirEntry::file_type()` reports the link itself, so a
-  symbolic link to a folder is listed as `EntryKind::File`. The step 6d caller must therefore attempt
-  `list` on any entry whose name equals `Subs` case-insensitively, regardless of `EntryKind`, listing it
-  by the entry's own name, so a symbolic link to a `Subs` folder is still discovered; listing that path
-  directly resolves the link and returns its entries.
+  symbolic link to a folder is listed as `EntryKind::File`. Listing the link's own path resolves it and
+  returns the folder's entries. `koma-viewer` (`sidecars::discover`) therefore calls `list` on every entry whose
+  name equals `Subs` case-insensitively, whatever its `EntryKind`, so a link to a `Subs` folder is still found.
 - Known limit: a call (open, read or size) that hangs inside the operating system (a dead mount) cannot be
   interrupted, so ADR-0031's bound does not hold for it; the same applies to `list` and reading a directory.
   `koma-player` must not block stop, seek or shutdown on a local open, read, size or directory-listing call.

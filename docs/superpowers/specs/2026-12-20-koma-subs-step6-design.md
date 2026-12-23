@@ -175,8 +175,10 @@ Modules (exact layout left to the builder):
 source root, which is the film's folder in `koma-viewer`, because a `VPath` cannot name the root; names and file/folder kind; same safe join and Windows component checks as `open`; no paths in errors). Patterns (design doc §7.6):
 `<video>.srt`, `<video>.<lang>.srt`, `<video>.<lang>.forced.srt`, `<video>.<lang>.sdh.srt` / `.hi.`, `Subs/<Language>.<lang>.srt`,
 `Subs/<Language>.srt`, `Subs/Forced.<lang>.srt`, `Subs/SDH.<lang>.HI.srt`, `Subs/<lang>.srt` — and the same with
-`.ass`, `.ssa`, `.vtt`, `.ttml`/`.dfxp`, `.sub` (MicroDVD only when the first cue line matches `{n}{n}`; VobSub
-`.idx/.sub` pairs are out of scope). `<lang>` is an ISO 639-1/2 code; `<Language>` an English language name
+`.ass`, `.ssa`, `.vtt`, `.ttml`/`.dfxp`, `.sub` (MicroDVD only; VobSub `.idx/.sub` pairs are out of scope). A `.sub`
+file is judged by parsing its whole decoded head, the first 4096 bytes, as MicroDVD with a stand-in frame rate: it is
+refused when the head cannot be decoded or is blank, or when the parser calls it malformed, which it does only when no
+line gives a cue or a bad cue time and some line is not MicroDVD. One usable line anywhere in the head is enough. `<lang>` is an ISO 639-1/2 code; `<Language>` an English language name
 (table in the crate). A file that matches no pattern but sits next to the film with its stem and a subtitle extension
 is still offered, without a language.
 
@@ -245,7 +247,9 @@ multi-part titles later).
   reference image before encoding; test pictures stay small (Windows WARP budget).
 - `TIMESTAMP_COUNT` becomes 12 (pair 10–11: subtitles); `PASS_NAMES`, the measure example and the viewer's `--measure`
   follow; a `sub` measure case draws a full-width two-line cue over 4K → 2560×1600 and reports the pass cost on both
-  GPUs. Budget: under 0.1 ms p50 on the RTX 4060 and the AMD 780M **[Call]**.
+  GPUs. Budget: under 0.1 ms p50 on the RTX 4060 and the AMD 780M **[Call]**. **Outcome (2026-12-22):** met, at
+  0.043 ms (AMD) and 0.011 ms (RTX 4060) p50 with the bicubic scaler. Uploading a large box on the UI thread is over
+  the 2 ms UI budget ([results](../../testing/performance.md#step-6d-subtitle-pass-and-upload-2026-12-22)).
 
 ### 6.7 `koma-ffmpeg`, `koma-core` and `koma-player`
 - **`koma-ffmpeg`:** `SubtitleDecoder` (owner of the codec context; `decode(&Packet) -> Result<Option<Subtitle>, _>`
@@ -350,7 +354,8 @@ contents.
 2. Embedded text tracks go through FFmpeg's decoders; ASS sidecars through libass; other sidecars through Koma's parsers.
 3. Linux uses the system fontconfig, FreeType, HarfBuzz and FriBidi; Windows and macOS bundle the stack.
 4. One packet store for all subtitle streams (32 MiB) for instant switching; no re-seek on subtitle change.
-5. A subtitle thread renders ahead into a canvas ring; the UI thread only uploads.
+5. A subtitle thread renders ahead into a canvas ring; the UI thread only uploads (measured in 6d: the upload of a
+   large box is itself over the UI budget, a deferred finding in `docs/progress.md`).
 6. Subtitles stay in the video rectangle (not the letterbox bars) in phase 1; a stretched stale canvas during resize.
 7. Sidecars are discovered by the caller before `Open` and become tracks of the Playable; single-segment films only.
 8. Size scales with the video rectangle from the mock-up's reference; new token `subtitle-box` (ink at 75 %).

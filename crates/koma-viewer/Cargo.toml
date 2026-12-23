@@ -19,6 +19,7 @@ koma-ffmpeg = { path = "../koma-ffmpeg" }
 koma-player = { path = "../koma-player" }
 koma-render = { path = "../koma-render" }
 koma-sources = { path = "../koma-sources" }
+koma-subs = { path = "../koma-subs" }
 slint = { version = "~1.19.1", default-features = false, features = [
     "std",
     "compat-1-2",
@@ -50,3 +51,4 @@ slint-build = "~1.19.1"
 [dev-dependencies]
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
+tempfile = "3"

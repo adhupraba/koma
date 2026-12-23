@@ -2,10 +2,14 @@
 #![forbid(unsafe_code)]
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::mem::{Discriminant, discriminant};
 use std::time::{Duration, Instant};
 
-use koma_core::{Command, MediaTime, PlayerEvent, PlayerState};
+use koma_core::{
+    Command, MediaTime, PlayerEvent, PlayerState, SubtitleBackground, SubtitleColour, SubtitleSize,
+    TextStyle, Track, TrackId, TrackKind, TrackSource,
+};
 use koma_render::frame::RenderError;
 use koma_render::layout::{Rect, letterbox};
 
@@ -120,6 +124,11 @@ pub fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<CliArgs, C
 /// Seek step per Left/Right press or repeat (10 seconds).
 const SEEK_STEP_NANOS: i64 = 10_000_000_000;
 
+const NANOS_PER_MILLI: i64 = 1_000_000;
+
+/// Subtitle delay step per `[`/`]` press or repeat (100 ms).
+const DELAY_STEP_NANOS: i64 = 100 * NANOS_PER_MILLI;
+
 /// Fallback monitor refresh rate in millihertz (60 Hz) when winit reports none.
 const DEFAULT_REFRESH_MHZ: u32 = 60_000;
 
@@ -161,6 +170,18 @@ pub enum Key {
     DynamicPeak,
     /// `G`: show or hide the glass test panel.
     Glass,
+    /// `C`: cycle the subtitle track, including none.
+    Subtitles,
+    /// `[`: show the subtitles 100 ms earlier.
+    DelayDown,
+    /// `]`: show the subtitles 100 ms later.
+    DelayUp,
+    /// `S`: cycle the plain-text subtitle size.
+    SubtitleSize,
+    /// `Y`: switch the plain-text subtitle colour.
+    SubtitleColour,
+    /// `B`: switch the plain-text subtitle background.
+    SubtitleBackground,
     /// Any other key (ignored).
     Other,
 }
@@ -219,6 +240,12 @@ pub struct Viewer {
     ambient_level: usize,
     dynamic_peak: bool,
     glass: bool,
+    subtitle_tracks: Vec<Track>,
+    /// The chosen subtitle track: the player's last answer, or the choice not yet answered.
+    subtitle: Option<TrackId>,
+    failed_subtitle: Option<TrackId>,
+    delay_nanos: i64,
+    style: TextStyle,
 }
 
 impl Default for Viewer {
@@ -246,6 +273,11 @@ impl Viewer {
             ambient_level: glow.index(),
             dynamic_peak: true,
             glass,
+            subtitle_tracks: Vec::new(),
+            subtitle: None,
+            failed_subtitle: None,
+            delay_nanos: 0,
+            style: TextStyle::default(),
         }
     }
 
@@ -262,6 +294,91 @@ impl Viewer {
     /// Records the open film's duration for clamping seek targets.
     pub fn set_duration(&mut self, duration: Option<MediaTime>) {
         self.duration = duration;
+    }
+
+    /// Records the open film's subtitle tracks, in Playable order; tracks of other kinds are ignored.
+    pub fn set_subtitle_tracks(&mut self, tracks: &[Track]) {
+        self.subtitle_tracks = tracks
+            .iter()
+            .filter(|track| track.kind == TrackKind::Subtitle)
+            .cloned()
+            .collect();
+    }
+
+    /// The window-title part that names the subtitles, empty for a film without any.
+    pub fn subtitle_title(&self) -> String {
+        let count = self.subtitle_tracks.len();
+        if count == 0 {
+            return String::new();
+        }
+        let mut title = String::from(" (subtitles ");
+        let chosen = self.subtitle_index();
+        match chosen {
+            Some(index) => {
+                let track = &self.subtitle_tracks[index];
+                let language = track.language.as_deref().unwrap_or("und");
+                // Writing to a `String` cannot fail.
+                let _ = write!(title, "{}/{count} {language}", index + 1);
+                if track.forced {
+                    title += " forced";
+                }
+                if track.hearing_impaired {
+                    title += " SDH";
+                }
+                if matches!(track.source, TrackSource::Sidecar(_)) {
+                    title += " sidecar";
+                }
+            }
+            None => title += "off",
+        }
+        if self.delay_nanos != 0 {
+            let millis = self.delay_nanos / NANOS_PER_MILLI;
+            let _ = write!(title, ", delay {millis} ms");
+        }
+        if chosen.is_some() && self.failed_subtitle == self.subtitle {
+            title += ", failed";
+        }
+        title.push(')');
+        title
+    }
+
+    /// The position of the chosen track in the subtitle tracks, or `None` when subtitles are off.
+    fn subtitle_index(&self) -> Option<usize> {
+        self.subtitle_tracks
+            .iter()
+            .position(|track| Some(track.id) == self.subtitle)
+    }
+
+    /// Chooses the track after the current one: off, then each subtitle track, then off again.
+    fn next_subtitle_track(&mut self) -> Vec<Action> {
+        if self.subtitle_tracks.is_empty() {
+            return Vec::new();
+        }
+        let next = self.subtitle_index().map_or(0, |index| index + 1);
+        // Assumed until the player answers, so that a second press moves on.
+        self.subtitle = self.subtitle_tracks.get(next).map(|track| track.id);
+        // The player tries a failed track again when it is chosen again.
+        self.failed_subtitle = None;
+        vec![
+            Action::Send(Command::SelectTrack {
+                kind: TrackKind::Subtitle,
+                id: self.subtitle,
+            }),
+            Action::Redraw,
+        ]
+    }
+
+    fn shift_subtitles(&mut self, step_nanos: i64) -> Vec<Action> {
+        self.delay_nanos = self.delay_nanos.saturating_add(step_nanos);
+        let delay = MediaTime::from_nanos(self.delay_nanos);
+        vec![
+            Action::Send(Command::SetSubtitleDelay(delay)),
+            Action::Redraw,
+        ]
+    }
+
+    fn send_style(&self) -> Vec<Action> {
+        vec![Action::Send(Command::SetSubtitleStyle(self.style))]
     }
 
     /// Handles a key press (or auto-repeat) and returns up to two actions.
@@ -303,6 +420,31 @@ impl Viewer {
             Key::Glass if !repeat => {
                 self.glass = !self.glass;
                 vec![Action::Redraw]
+            }
+            Key::Subtitles if !repeat => self.next_subtitle_track(),
+            Key::DelayDown => self.shift_subtitles(-DELAY_STEP_NANOS),
+            Key::DelayUp => self.shift_subtitles(DELAY_STEP_NANOS),
+            Key::SubtitleSize if !repeat => {
+                self.style.size = match self.style.size {
+                    SubtitleSize::Medium => SubtitleSize::Large,
+                    SubtitleSize::Large => SubtitleSize::Small,
+                    SubtitleSize::Small => SubtitleSize::Medium,
+                };
+                self.send_style()
+            }
+            Key::SubtitleColour if !repeat => {
+                self.style.colour = match self.style.colour {
+                    SubtitleColour::White => SubtitleColour::Yellow,
+                    SubtitleColour::Yellow => SubtitleColour::White,
+                };
+                self.send_style()
+            }
+            Key::SubtitleBackground if !repeat => {
+                self.style.background = match self.style.background {
+                    SubtitleBackground::Outline => SubtitleBackground::Box,
+                    SubtitleBackground::Box => SubtitleBackground::Outline,
+                };
+                self.send_style()
             }
             _ => Vec::new(),
         }
@@ -358,6 +500,17 @@ impl Viewer {
             }
             PlayerEvent::Position(pos) => {
                 self.position = *pos;
+            }
+            PlayerEvent::Tracks { subtitle, .. } => {
+                // A failure belongs to one choice; choosing the track again retries it.
+                if self.subtitle != *subtitle {
+                    self.failed_subtitle = None;
+                }
+                self.subtitle = *subtitle;
+            }
+            // Only the chosen track counts: an audio failure says nothing about the subtitles.
+            PlayerEvent::TrackFailed { id, .. } if self.subtitle == Some(*id) => {
+                self.failed_subtitle = Some(*id);
             }
             PlayerEvent::Picture => {
                 if let ScrubState::AwaitingPicture { target, .. } = self.scrub {
@@ -440,18 +593,19 @@ impl Viewer {
     }
 }
 
-/// Whether the video texture must be drawn: a new picture, a new texture, no successful draw yet, a render-setting
-/// change, or a pending histogram readback (`Renderer::wants_redraw`).
+/// Whether the video texture must be drawn: a new picture, new subtitles, a new texture, no successful draw yet, a
+/// render-setting change, or a pending histogram readback (`Renderer::wants_redraw`).
 #[must_use]
-#[allow(clippy::fn_params_excessive_bools)] // plan-fixed interface: five independent redraw reasons
+#[allow(clippy::fn_params_excessive_bools)] // plan-fixed interface: six independent redraw reasons
 pub fn needs_draw(
     fresh: bool,
+    fresh_subtitles: bool,
     new_texture: bool,
     has_drawn: bool,
     settings_changed: bool,
     wants_redraw: bool,
 ) -> bool {
-    fresh || new_texture || !has_drawn || settings_changed || wants_redraw
+    fresh || fresh_subtitles || new_texture || !has_drawn || settings_changed || wants_redraw
 }
 
 /// Converts the logical glass blur to the physical-pixel sigma that `koma_render::Glass` takes.
@@ -537,7 +691,7 @@ pub fn tail_percentile(samples: &mut [f64], skip: usize, p: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use koma_core::PlaybackError;
+    use koma_core::{PlaybackError, SourceId, VPath};
 
     fn secs(s: i64) -> MediaTime {
         MediaTime::from_millis(s * 1_000).unwrap()
@@ -1031,10 +1185,10 @@ mod tests {
 
     #[test]
     fn the_video_texture_is_drawn_for_a_new_picture_texture_or_failed_draw() {
-        assert!(!needs_draw(false, false, true, false, false));
-        assert!(needs_draw(true, false, true, false, false));
-        assert!(needs_draw(false, true, true, false, false));
-        assert!(needs_draw(false, false, false, false, false));
+        assert!(!needs_draw(false, false, false, true, false, false));
+        assert!(needs_draw(true, false, false, true, false, false));
+        assert!(needs_draw(false, false, true, true, false, false));
+        assert!(needs_draw(false, false, false, false, false, false));
     }
 
     #[test]
@@ -1176,9 +1330,245 @@ mod tests {
 
     #[test]
     fn needs_draw_on_settings_change_or_pending_readback() {
-        assert!(!needs_draw(false, false, true, false, false));
-        assert!(needs_draw(false, false, true, true, false));
-        assert!(needs_draw(false, false, true, false, true));
-        assert!(needs_draw(false, false, true, true, true));
+        assert!(!needs_draw(false, false, false, true, false, false));
+        assert!(needs_draw(false, false, false, true, true, false));
+        assert!(needs_draw(false, false, false, true, false, true));
+        assert!(needs_draw(false, false, false, true, true, true));
+    }
+
+    #[test]
+    fn a_subtitle_change_alone_needs_a_draw() {
+        assert!(needs_draw(false, true, false, true, false, false));
+        assert!(!needs_draw(false, false, false, true, false, false));
+    }
+
+    fn track(id: u32, kind: TrackKind, language: Option<&str>) -> Track {
+        Track {
+            id: TrackId(id),
+            kind,
+            language: language.map(str::to_owned),
+            title: None,
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            source: TrackSource::Embedded(vec![Some(id)]),
+        }
+    }
+
+    fn viewer_with_tracks() -> Viewer {
+        let mut viewer = Viewer::new();
+        viewer.set_subtitle_tracks(&[
+            track(1, TrackKind::Audio, Some("en")),
+            track(3, TrackKind::Subtitle, Some("en")),
+            Track {
+                hearing_impaired: true,
+                ..track(4, TrackKind::Subtitle, Some("en"))
+            },
+            Track {
+                forced: true,
+                source: TrackSource::Sidecar(
+                    VPath::new(SourceId(1), "film.de.forced.srt").unwrap(),
+                ),
+                ..track(7, TrackKind::Subtitle, Some("de"))
+            },
+        ]);
+        viewer
+    }
+
+    fn selected(id: Option<u32>) -> Vec<Action> {
+        vec![
+            Action::Send(Command::SelectTrack {
+                kind: TrackKind::Subtitle,
+                id: id.map(TrackId),
+            }),
+            Action::Redraw,
+        ]
+    }
+
+    fn playing(subtitle: Option<u32>) -> PlayerEvent {
+        PlayerEvent::Tracks {
+            video: Some(TrackId(0)),
+            audio: Some(TrackId(1)),
+            subtitle: subtitle.map(TrackId),
+        }
+    }
+
+    fn failed(id: u32) -> PlayerEvent {
+        PlayerEvent::TrackFailed {
+            id: TrackId(id),
+            error: PlaybackError::InvalidData,
+        }
+    }
+
+    #[test]
+    fn c_cycles_off_and_every_subtitle_track() {
+        let mut viewer = viewer_with_tracks();
+        for id in [Some(3), Some(4), Some(7), None, Some(3)] {
+            assert_eq!(viewer.key_down(Key::Subtitles, false), selected(id));
+            assert!(viewer.key_up(Key::Subtitles).is_empty());
+        }
+        viewer.on_event(&playing(Some(4)));
+        assert_eq!(viewer.key_down(Key::Subtitles, false), selected(Some(7)));
+        viewer.on_event(&playing(Some(99)));
+        assert_eq!(viewer.key_down(Key::Subtitles, false), selected(Some(3)));
+    }
+
+    #[test]
+    fn c_without_subtitle_tracks_does_nothing() {
+        let mut viewer = Viewer::new();
+        viewer.set_subtitle_tracks(&[track(1, TrackKind::Audio, Some("en"))]);
+        assert!(viewer.key_down(Key::Subtitles, false).is_empty());
+        assert_eq!(viewer.subtitle_title(), "");
+    }
+
+    #[test]
+    fn brackets_shift_by_100_ms() {
+        let mut viewer = viewer_with_tracks();
+        for (key, repeat, millis) in [
+            (Key::DelayUp, false, 100),
+            (Key::DelayUp, true, 200),
+            (Key::DelayDown, false, 100),
+            (Key::DelayDown, false, 0),
+            (Key::DelayDown, true, -100),
+        ] {
+            let delay = MediaTime::from_millis(millis).unwrap();
+            assert_eq!(
+                viewer.key_down(key, repeat),
+                vec![
+                    Action::Send(Command::SetSubtitleDelay(delay)),
+                    Action::Redraw
+                ]
+            );
+            assert!(viewer.key_up(key).is_empty());
+        }
+    }
+
+    #[test]
+    fn style_keys_send_the_whole_style() {
+        use SubtitleBackground::{Box, Outline};
+        use SubtitleColour::{White, Yellow};
+        use SubtitleSize::{Large, Medium, Small};
+
+        let mut viewer = Viewer::new();
+        for (key, size, colour, background) in [
+            (Key::SubtitleSize, Large, White, Outline),
+            (Key::SubtitleSize, Small, White, Outline),
+            (Key::SubtitleSize, Medium, White, Outline),
+            (Key::SubtitleColour, Medium, Yellow, Outline),
+            (Key::SubtitleBackground, Medium, Yellow, Box),
+            (Key::SubtitleColour, Medium, White, Box),
+            (Key::SubtitleBackground, Medium, White, Outline),
+        ] {
+            let style = TextStyle {
+                size,
+                colour,
+                background,
+            };
+            assert_eq!(
+                viewer.key_down(key, false),
+                vec![Action::Send(Command::SetSubtitleStyle(style))]
+            );
+            assert!(viewer.key_up(key).is_empty());
+        }
+        let mut viewer = viewer_with_tracks();
+        for key in [
+            Key::Subtitles,
+            Key::SubtitleSize,
+            Key::SubtitleColour,
+            Key::SubtitleBackground,
+        ] {
+            assert!(viewer.key_down(key, true).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_title_names_the_subtitles() {
+        let mut viewer = viewer_with_tracks();
+        assert_eq!(viewer.subtitle_title(), " (subtitles off)");
+        for (id, title) in [
+            (3, " (subtitles 1/3 en)"),
+            (4, " (subtitles 2/3 en SDH)"),
+            (7, " (subtitles 3/3 de forced sidecar)"),
+        ] {
+            viewer.on_event(&playing(Some(id)));
+            assert_eq!(viewer.subtitle_title(), title);
+        }
+
+        viewer.on_event(&playing(Some(3)));
+        viewer.key_down(Key::DelayDown, false);
+        viewer.key_down(Key::DelayDown, true);
+        assert_eq!(
+            viewer.subtitle_title(),
+            " (subtitles 1/3 en, delay -200 ms)"
+        );
+        viewer.key_down(Key::DelayUp, false);
+        viewer.key_down(Key::DelayUp, false);
+
+        viewer.on_event(&failed(1));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en)");
+        viewer.on_event(&failed(3));
+        viewer.on_event(&failed(1));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en, failed)");
+        // Cycling back to the track retries it, so the old failure is gone.
+        for title in [
+            " (subtitles 2/3 en SDH)",
+            " (subtitles 3/3 de forced sidecar)",
+            " (subtitles off)",
+            " (subtitles 1/3 en)",
+        ] {
+            viewer.key_down(Key::Subtitles, false);
+            assert_eq!(viewer.subtitle_title(), title);
+        }
+
+        viewer.set_subtitle_tracks(&[track(3, TrackKind::Subtitle, None)]);
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/1 und)");
+    }
+
+    #[test]
+    fn the_title_shows_the_delay_when_off_later_or_failed() {
+        let mut viewer = viewer_with_tracks();
+        viewer.key_down(Key::DelayUp, false);
+        assert_eq!(viewer.subtitle_title(), " (subtitles off, delay 100 ms)");
+        viewer.on_event(&playing(Some(3)));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en, delay 100 ms)");
+        viewer.on_event(&failed(3));
+        assert_eq!(
+            viewer.subtitle_title(),
+            " (subtitles 1/3 en, delay 100 ms, failed)"
+        );
+    }
+
+    #[test]
+    fn a_failure_of_another_subtitle_track_changes_nothing() {
+        let mut viewer = viewer_with_tracks();
+        viewer.on_event(&playing(Some(3)));
+        viewer.on_event(&failed(4));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en)");
+        viewer.on_event(&playing(Some(4)));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 2/3 en SDH)");
+        viewer.on_event(&playing(Some(3)));
+        viewer.on_event(&failed(3));
+        viewer.on_event(&failed(4));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en, failed)");
+    }
+
+    #[test]
+    fn a_change_of_track_forgets_the_failure() {
+        let mut viewer = viewer_with_tracks();
+        viewer.on_event(&playing(Some(3)));
+        viewer.on_event(&failed(3));
+        viewer.on_event(&playing(Some(3)));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en, failed)");
+        viewer.on_event(&playing(None));
+        viewer.on_event(&playing(Some(3)));
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/3 en)");
+    }
+
+    #[test]
+    fn a_track_that_is_not_listed_shows_no_failure() {
+        let mut viewer = viewer_with_tracks();
+        viewer.on_event(&playing(Some(99)));
+        viewer.on_event(&failed(99));
+        assert_eq!(viewer.subtitle_title(), " (subtitles off)");
     }
 }
