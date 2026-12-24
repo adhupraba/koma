@@ -119,6 +119,10 @@ seeking) and decoding.
   `Audio(AudioInfo)`, `Subtitle`, `Attachment`, `Other`), `Disposition` (five flags), `VideoInfo`, `AudioInfo` and `Rational`: what a
   file says about itself. Every time is a `MediaTime`; a missing or invalid value is `None`, except that an invalid
   channel count is 0 and an unknown pixel format is `Other` (see Internals). `Demuxer::info` returns one.
+- `FfmpegProbe`: zero-sized adapter implementing `koma_core::MediaProbe` over `Demuxer::open` and `MediaInfo`. It skips
+  cover-art video streams (`attached_pic`), falls back from container duration to the primary video stream's duration,
+  maps `ColourTransfer::{Pq, Hlg}` to `HdrKind::{Hdr10, Hlg}` (else `Sdr`), leaves `details_json` unset, and maps errors
+  safely without paths or titles (ADR-0028).
 - `FfmpegError` (non-exhaustive; `Clone`, `Copy`, `PartialEq`, `Eq`): `VersionMismatch`, `Source(SourceError)` (the
   byte source's own error), `Interrupted`, `InvalidData`, `UnsupportedCodec`, `TooManyStreams` (over 256, ADR-0026),
   `TooManyChapters` (over 1,000), `OutOfMemory`, and `Ffmpeg { code }` for any other code, whose message adds

@@ -815,3 +815,15 @@ folders are left out, one with a seventh of the films. The median and the 95th p
 - Every budget is met in every run, and a batch makes the rows at most a few tenths of a millisecond slower at the median.
 - Looking up what is hidden takes about 5 of the milliseconds of each list at 50,000 items here, twice in a row with cards. With little hidden it takes far less.
 - The example prints the 95th percentile that the budgets name, and needs no benchmark crate **[Call]**. Rows are narrow so far: step 9 adds details and artwork to them, so measure again then.
+
+### Library scan and probe (2026-12-24)
+`cargo run --release -p koma-ffmpeg --example scan -- --bench 200` on the Linux development laptop (AMD Ryzen 7 7840HS, local SSD, release build), three runs against 200 synthetic files copied from `crates/koma-ffmpeg/tests/media/` (`h264-aac.mp4`, `hdr10-meta.mkv`, `hlg.mkv`, `hevc10-features.mkv`) into nested film and show folders inside a temporary directory:
+
+| Run | Added | Jobs completed | Deferred | Scan + parse | Jobs (fingerprint + probe) | Total | Throughput |
+|---|---|---|---|---|---|---|---|
+| 1 | 200 | 400 | 0 | 37.1 ms (5,385.8 files/s) | 354.8 ms | 391.9 ms | 510.3 files/s |
+| 2 | 200 | 400 | 0 | 32.7 ms (6,107.9 files/s) | 326.6 ms | 359.4 ms | 556.5 files/s |
+| 3 | 200 | 400 | 0 | 34.4 ms (5,808.1 files/s) | 324.7 ms | 359.1 ms | 556.9 files/s |
+
+- **Budget:** at least 20 files/s (scan, parse, fingerprint and probe on local SSD). Median total throughput is **556.5 files/s** (about 27.8× the budget), with zero deferred jobs. Note that the synthetic clips are small (under 128 KiB), so fingerprinting hashes each whole file; larger real files hash only the first and last 64 KiB (ADR-0062).
+- A separate read-only trial on a local user video folder (8 files, 3 films, 2 shows, 5 episodes, 0 other, 0 errors, counts only) completed scan, fingerprint and probe in 142.5 ms (56.1 files/s).

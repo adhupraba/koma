@@ -3,9 +3,11 @@
 What the files of a source are. It holds the file name parser
 ([design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design.md)), the matcher's scoring
 ([design](../../docs/superpowers/specs/2026-12-24-match-scoring-design.md)), content fingerprinting, the source
-scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design.md)), and the background job runner
-([design](../../docs/superpowers/specs/2026-12-24-library-jobs-design.md)). It depends on `koma-core`, `icu_normalizer`,
-`icu_properties` (Slint brings both ICU crates into the program anyway) and `sha2` (already in `Cargo.lock`).
+scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design.md)), the background job runner
+([design](../../docs/superpowers/specs/2026-12-24-library-jobs-design.md)), and local folder watching
+([design](../../docs/superpowers/specs/2026-12-24-library-watch-and-probe-design.md)). It depends on `koma-core`,
+`icu_normalizer`, `icu_properties` (Slint brings both ICU crates into the program anyway), `notify` (`CC0-1.0`,
+`xxhash-rust` `BSL-1.0` per [ADR-0064](../../docs/adr/0064-bsl-1-0-for-xxhash-rust.md)), `sha2` and `thiserror`.
 
 ## Public API
 - `name::parse(path) -> ParsedName` reads a file's path, relative to its source, with `/` between folders and with the
@@ -29,6 +31,10 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing and matching through `koma_core::JobStore`,
   `MediaSource`, `MediaProbe` and `TitleSearch`, retrying transient failures with exponential backoff up to one hour
   ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)).
+- `watch::{DEFAULT_DEBOUNCE, WatchError, WatchAction, WatchBatcher, drain_batch, FolderWatcher}`: watches a local source
+  recursively via `notify` 9.0.1, ignores non-write access events, skips ignored/excluded folders, collapses nested
+  directories into kept ancestors, escalates lost-event/error signals to `WatchAction::FullRescan`, and maps errors by
+  `ErrorKind` without leaking OS paths (ADR-0028).
 
 ## Invariants
 - `name`, `score` and `title` are pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
