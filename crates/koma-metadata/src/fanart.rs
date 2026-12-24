@@ -6,6 +6,7 @@ use std::time::Duration;
 use koma_core::Interrupt;
 use koma_net::{DiskCache, HttpClient, ProviderId};
 use serde::Deserialize;
+use url::Url;
 
 use crate::keys::ApiKeys;
 use crate::tmdb::cached_get;
@@ -88,7 +89,6 @@ impl<'a> FanartClient<'a> {
         push_bucket(&mut out, ArtworkKind::ClearArt, raw.clearart);
         push_bucket(&mut out, ArtworkKind::Poster, raw.tvposter);
         push_bucket(&mut out, ArtworkKind::Backdrop, raw.showbackground);
-        push_bucket(&mut out, ArtworkKind::Backdrop, raw.tvbackground);
         Ok(out)
     }
 
@@ -98,9 +98,12 @@ impl<'a> FanartClient<'a> {
         };
         let personal = self.keys.fanart_personal().as_str().map(str::to_owned);
         let mut auth = vec![("api_key", api_key.as_str())];
-        if let Some(ref client_key) = personal {
+        let cache_suffix = if let Some(ref client_key) = personal {
             auth.push(("client_key", client_key.as_str()));
-        }
+            ":personal"
+        } else {
+            ":public"
+        };
         cached_get(
             self.http,
             self.cache,
@@ -109,6 +112,7 @@ impl<'a> FanartClient<'a> {
             path,
             &[],
             &auth,
+            cache_suffix,
             FANART_CACHE_TTL,
             interrupt,
         )
@@ -125,13 +129,36 @@ impl fmt::Debug for FanartClient<'_> {
 }
 
 fn is_valid_movie_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    if id.is_empty() {
+        return false;
+    }
+    if id.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    let bytes = id.as_bytes();
+    bytes.len() >= 3
+        && bytes[..2].eq_ignore_ascii_case(b"tt")
+        && bytes[2..].iter().all(u8::is_ascii_digit)
 }
 
-fn push_bucket(out: &mut Vec<ArtworkCandidate>, kind: ArtworkKind, items: Vec<FanartImage>) {
-    for item in items {
+fn is_safe_https_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+}
+
+fn push_bucket(
+    out: &mut Vec<ArtworkCandidate>,
+    kind: ArtworkKind,
+    items: Option<Vec<FanartImage>>,
+) {
+    for item in items.unwrap_or_default() {
         let url = item.url.trim();
-        if !url.starts_with("https://") {
+        if !is_safe_https_url(url) {
             continue;
         }
         let language = item
@@ -160,36 +187,22 @@ fn parse_u32_field(value: Option<&serde_json::Value>) -> Option<u32> {
 
 #[derive(Deserialize)]
 struct FanartMovie {
-    #[serde(default)]
-    hdmovielogo: Vec<FanartImage>,
-    #[serde(default)]
-    movielogo: Vec<FanartImage>,
-    #[serde(default)]
-    hdmovieclearart: Vec<FanartImage>,
-    #[serde(default)]
-    movieart: Vec<FanartImage>,
-    #[serde(default)]
-    movieposter: Vec<FanartImage>,
-    #[serde(default)]
-    moviebackground: Vec<FanartImage>,
+    hdmovielogo: Option<Vec<FanartImage>>,
+    movielogo: Option<Vec<FanartImage>>,
+    hdmovieclearart: Option<Vec<FanartImage>>,
+    movieart: Option<Vec<FanartImage>>,
+    movieposter: Option<Vec<FanartImage>>,
+    moviebackground: Option<Vec<FanartImage>>,
 }
 
 #[derive(Deserialize)]
 struct FanartTv {
-    #[serde(default)]
-    hdtvlogo: Vec<FanartImage>,
-    #[serde(default)]
-    clearlogo: Vec<FanartImage>,
-    #[serde(default)]
-    hdclearart: Vec<FanartImage>,
-    #[serde(default)]
-    clearart: Vec<FanartImage>,
-    #[serde(default)]
-    tvposter: Vec<FanartImage>,
-    #[serde(default)]
-    showbackground: Vec<FanartImage>,
-    #[serde(default)]
-    tvbackground: Vec<FanartImage>,
+    hdtvlogo: Option<Vec<FanartImage>>,
+    clearlogo: Option<Vec<FanartImage>>,
+    hdclearart: Option<Vec<FanartImage>>,
+    clearart: Option<Vec<FanartImage>>,
+    tvposter: Option<Vec<FanartImage>>,
+    showbackground: Option<Vec<FanartImage>>,
 }
 
 #[derive(Deserialize)]
@@ -216,9 +229,13 @@ mod tests {
             "https://webservice.fanart.tv/v3.2/movies/tt0011223",
             br#"{
                 "hdmovielogo": [{"url": "https://assets.fanart.tv/logo.png", "lang": "en", "likes": "12", "width": 800, "height": "310"}],
-                "movielogo": [{"url": "http://insecure.example/logo.png", "lang": "en", "likes": "1"}],
+                "movielogo": [
+                    {"url": "http://insecure.example/logo.png", "lang": "en", "likes": "1"},
+                    {"url": "https://", "lang": "en", "likes": "1"},
+                    {"url": "https://user:pass@assets.fanart.tv/logo.png", "lang": "en", "likes": "1"}
+                ],
                 "hdmovieclearart": [{"url": "https://assets.fanart.tv/clear.png", "lang": "", "likes": 3}],
-                "movieart": [],
+                "movieart": null,
                 "movieposter": [{"url": "https://assets.fanart.tv/poster.jpg", "lang": "en", "likes": "5", "width": true, "height": -1}],
                 "moviebackground": [{"url": "https://assets.fanart.tv/bg.jpg", "lang": "00", "likes": "7"}]
             }"#,
@@ -228,9 +245,12 @@ mod tests {
             br#"{
                 "hdtvlogo": [{"url": "https://assets.fanart.tv/tvlogo.png", "lang": "en", "likes": "9"}],
                 "clearart": [{"url": "https://assets.fanart.tv/tvart.png", "lang": "en", "likes": "2"}],
-                "showbackground": [{"url": "https://assets.fanart.tv/tvbg.jpg", "lang": "", "likes": "4"}],
-                "tvbackground": [{"url": "https://assets.fanart.tv/tvbg2.jpg", "lang": "", "likes": "1"}]
+                "showbackground": [{"url": "https://assets.fanart.tv/tvbg.jpg", "lang": "", "likes": "4"}]
             }"#,
+        );
+        http.push_ok(
+            "https://webservice.fanart.tv/v3.2/movies/tt0011223",
+            br#"{"hdmovielogo": [{"url": "https://assets.fanart.tv/public.png", "lang": "en", "likes": "1"}]}"#,
         );
         let keys = ApiKeys::with_built_in(None, Some("PROJECT_SECRET"))
             .with_user_fanart_personal(Some("PERSONAL_SECRET"));
@@ -255,16 +275,12 @@ mod tests {
         assert_eq!(movie[2].width, None);
 
         let tv = client.fetch_tv_artwork(81189, &Interrupt::new()).unwrap();
-        assert_eq!(tv.len(), 4);
+        assert_eq!(tv.len(), 3);
         assert_eq!(tv[0].kind, ArtworkKind::ClearLogo);
         assert_eq!(tv[1].kind, ArtworkKind::ClearArt);
         assert_eq!(tv[2].kind, ArtworkKind::Backdrop);
-        assert_eq!(tv[3].kind, ArtworkKind::Backdrop);
 
-        let reqs = http.requests();
-        assert!(reqs[0].url.contains("?api_key=PROJECT_SECRET"));
-        assert!(reqs[0].url.contains("&client_key=PERSONAL_SECRET"));
-        // Cached hit skips HTTP.
+        // Personal-tier cache hit skips HTTP.
         assert_eq!(
             client
                 .fetch_movie_artwork("tt0011223", &Interrupt::new())
@@ -272,7 +288,23 @@ mod tests {
                 .len(),
             4
         );
-        assert_eq!(http.requests().len(), 2);
+        // Public-tier client uses its own cache key and omits `client_key`.
+        let public = FanartClient::new(&http, ApiKeys::with_built_in(None, Some("PROJECT_SECRET")))
+            .with_cache(&cache);
+        assert_eq!(
+            public
+                .fetch_movie_artwork("tt0011223", &Interrupt::new())
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let reqs = http.requests();
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs[0].url.contains("?api_key=PROJECT_SECRET"));
+        assert!(reqs[0].url.contains("&client_key=PERSONAL_SECRET"));
+        assert!(reqs[2].url.contains("?api_key=PROJECT_SECRET"));
+        assert!(!reqs[2].url.contains("client_key="));
         drop(cache);
         drop(dir);
     }
@@ -289,17 +321,27 @@ mod tests {
             no_key.fetch_tv_artwork(42, &Interrupt::new()),
             Err(MetadataError::MissingKey)
         );
-        assert_eq!(
-            no_key.fetch_movie_artwork("../bad", &Interrupt::new()),
-            Err(MetadataError::InvalidResponse)
-        );
-        assert_eq!(
-            no_key.fetch_movie_artwork("", &Interrupt::new()),
-            Err(MetadataError::InvalidResponse)
-        );
+        for bad in ["", "abc", "tt", "tt12a", "../bad"] {
+            assert_eq!(
+                no_key.fetch_movie_artwork(bad, &Interrupt::new()),
+                Err(MetadataError::InvalidResponse),
+                "{bad:?}"
+            );
+        }
+        assert!(is_valid_movie_id("42"));
+        assert!(is_valid_movie_id("TT123"));
+        assert!(!is_safe_https_url("https://user@assets.fanart.tv/a.png"));
+        assert!(!is_safe_https_url("https://:pass@assets.fanart.tv/a.png"));
 
         http.push_ok("https://webservice.fanart.tv/v3.2/movies/42", b"{bad");
         http.push_ok("https://webservice.fanart.tv/v3.2/tv/42", b"{bad");
+        http.push(Err(koma_net::NetError::Offline));
+        http.push(Ok(koma_net::HttpResponse {
+            status: 429,
+            headers: Vec::new(),
+            body: Vec::new(),
+            final_url: "https://webservice.fanart.tv/v3.2/movies/42".to_owned(),
+        }));
         let client = FanartClient::new(&http, ApiKeys::with_built_in(None, Some("PROJ_KEY")));
         assert_eq!(
             client.fetch_movie_artwork("42", &Interrupt::new()),
@@ -308,6 +350,20 @@ mod tests {
         assert_eq!(
             client.fetch_tv_artwork(42, &Interrupt::new()),
             Err(MetadataError::InvalidResponse)
+        );
+        assert_eq!(
+            client.fetch_movie_artwork("42", &Interrupt::new()),
+            Err(MetadataError::Network(koma_net::NetError::Offline))
+        );
+        assert_eq!(
+            client.fetch_movie_artwork("42", &Interrupt::new()),
+            Err(MetadataError::HttpStatus(429))
+        );
+        let stop = Interrupt::new();
+        stop.trigger();
+        assert_eq!(
+            client.fetch_movie_artwork("42", &stop),
+            Err(MetadataError::Network(koma_net::NetError::Interrupted))
         );
     }
 }

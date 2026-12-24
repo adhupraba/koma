@@ -23,9 +23,11 @@ parser, merge/artwork-ranking rules, and TMDB v3 and Fanart.tv v3.2 providers ov
 - `Debug` implementations on metadata records, clients, and API keys omit titles, plots, taglines, names, external
   IDs, URLs, and secret key values (ADR-0028).
 - Auth parameters (`api_key`, `client_key`) are appended only to the outgoing request URL and never stored in disk
-  cache keys. Only HTTP 200 responses are cached (24 h TTL).
-- `image_url` validates alphanumeric sizes and rejects traversal, scheme, query, fragment, backslash, whitespace,
-  and ASCII control characters in image paths; Fanart.tv image URLs must start with `https://` (ADR-0029).
+  cache keys. Fanart.tv caches use a non-secret tier suffix (`:public` vs `:personal`) so adding a personal key
+  bypasses older public-tier entries. Only HTTP 200 responses are cached (24 h TTL).
+- `image_url` validates alphanumeric sizes and allowlists safe TMDB path bytes (blocking traversal, `%`, schemes,
+  queries, fragments, backslashes, whitespace, and controls); episode stills request `"original"` (documented in
+  TMDB's `still_sizes`). Fanart.tv image URLs must parse as `https://` with a host and no userinfo (ADR-0029).
 - No API keys are committed to the repository; build-time keys come solely from `option_env!` (ADR-0009).
 
 ## How to test

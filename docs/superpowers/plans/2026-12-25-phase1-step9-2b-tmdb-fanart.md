@@ -13,7 +13,7 @@ score cleanly with `koma_library::score`.
 
 ## Changes
 
-1. Add `koma-core`, `serde`, `serde_json`, and `url` to `crates/koma-metadata/Cargo.toml` (all already present in
+1. Add `koma-core`, `serde`, `serde_json`, `tracing`, and `url` to `crates/koma-metadata/Cargo.toml` (all already present in
    `Cargo.lock`); add `koma-library`, `koma-net` (`fakes` feature), and `tempfile` as dev-dependencies.
 2. Add `crates/koma-metadata/src/tmdb.rs`: `TmdbClient`, `image_url`, `fetch_movie`, `fetch_show`, `fetch_season`,
    `TitleSearch` impl, and shared `pub(crate)` cached HTTP GET helper.

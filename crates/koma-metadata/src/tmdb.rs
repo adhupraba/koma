@@ -24,8 +24,8 @@ pub const TMDB_CACHE_TTL: Duration = Duration::from_hours(24);
 
 /// Builds a validated HTTPS TMDB image URL for `size` (for example `w500` or `original`) and `path`.
 ///
-/// Rejects empty or non-alphanumeric sizes and any path that does not start with `/` or contains traversal,
-/// scheme, query, fragment, backslash, whitespace, or ASCII control characters.
+/// Rejects empty or non-alphanumeric sizes and any path that does not start with `/`, has fewer than two bytes,
+/// contains traversal (`..`, `//`, `/.`), or contains bytes outside ASCII alphanumerics and `/`, `_`, `-`, `.`.
 #[must_use]
 pub fn image_url(size: &str, path: &str) -> Option<String> {
     if size.is_empty() || !size.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -35,9 +35,10 @@ pub fn image_url(size: &str, path: &str) -> Option<String> {
         || !path.starts_with('/')
         || path.contains("..")
         || path.contains("//")
-        || path
+        || path.contains("/.")
+        || !path
             .bytes()
-            .any(|b| matches!(b, b'\\' | b':' | b'?' | b'#') || b <= 0x20 || b == 0x7f)
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'))
     {
         return None;
     }
@@ -154,7 +155,12 @@ impl<'a> TmdbClient<'a> {
         let body = self.get_json(&path, &[("language", &self.language)], interrupt)?;
         let raw: TmdbSeason =
             serde_json::from_slice(&body).map_err(|_| MetadataError::InvalidResponse)?;
-        Ok(raw.episodes.into_iter().map(map_episode).collect())
+        Ok(raw
+            .episodes
+            .unwrap_or_default()
+            .into_iter()
+            .map(map_episode)
+            .collect())
     }
 
     fn get_json(
@@ -175,6 +181,7 @@ impl<'a> TmdbClient<'a> {
             path,
             params,
             &auth,
+            "",
             TMDB_CACHE_TTL,
             interrupt,
         )
@@ -199,6 +206,8 @@ impl TitleSearch for TmdbClient<'_> {
         kind: SearchKind,
         interrupt: &Interrupt,
     ) -> Result<Vec<SearchCandidate>, SearchError> {
+        // Uses `year` rather than `primary_release_year` so festival-vs-theatrical year differences (±1) remain
+        // visible to `koma_library::score`.
         let (path, year_key) = match kind {
             SearchKind::Film => ("/search/movie", "year"),
             SearchKind::Show => ("/search/tv", "first_air_date_year"),
@@ -215,6 +224,7 @@ impl TitleSearch for TmdbClient<'_> {
             .map_err(|_| SearchError::Failed(MetadataError::InvalidResponse.to_string()))?;
         Ok(raw
             .results
+            .unwrap_or_default()
             .into_iter()
             .filter_map(|item| map_search_item(item, kind))
             .collect())
@@ -233,20 +243,26 @@ pub(crate) fn cached_get(
     path: &str,
     public_params: &[(&str, &str)],
     auth_params: &[(&str, &str)],
+    cache_suffix: &str,
     ttl: Duration,
     interrupt: &Interrupt,
 ) -> Result<Vec<u8>, MetadataError> {
     if interrupt.is_triggered() {
         return Err(MetadataError::Network(NetError::Interrupted));
     }
-    let cache_key = build_url(base, path, public_params);
+    let public_url = build_url(base, path, public_params);
+    let cache_key = if cache_suffix.is_empty() {
+        public_url.clone()
+    } else {
+        format!("{public_url}{cache_suffix}")
+    };
     let now = SystemTime::now();
     if let Some(disk) = cache
         && let Some(entry) = disk.get(&cache_key, now)
     {
         return Ok(entry.body);
     }
-    let full_url = append_params(&cache_key, !public_params.is_empty(), auth_params);
+    let full_url = append_params(&public_url, !public_params.is_empty(), auth_params);
     let request = HttpRequest::get(provider, full_url).with_max_bytes(MAX_JSON_BYTES);
     let response = http.send(&request, interrupt)?;
     if response.status != 200 {
@@ -283,7 +299,9 @@ fn map_search_error(err: MetadataError) -> SearchError {
         MetadataError::Network(NetError::Offline) | MetadataError::MissingKey => {
             SearchError::Unavailable
         }
-        MetadataError::HttpStatus(429) => SearchError::RateLimited,
+        MetadataError::HttpStatus(429) | MetadataError::Network(NetError::RateLimited { .. }) => {
+            SearchError::RateLimited
+        }
         other => SearchError::Failed(other.to_string()),
     }
 }
@@ -317,20 +335,17 @@ fn non_empty(value: Option<String>) -> Option<String> {
 }
 
 fn map_search_item(item: TmdbSearchItem, kind: SearchKind) -> Option<SearchCandidate> {
-    let title = non_empty(item.title.or(item.name))?;
+    let title = non_empty(item.title).or_else(|| non_empty(item.name))?;
     let key = match kind {
         SearchKind::Film => ItemKey::movie(item.id),
         SearchKind::Show => ItemKey::show(item.id),
     };
-    let year = parse_year(
-        item.release_date
-            .as_deref()
-            .or(item.first_air_date.as_deref()),
-    );
+    let year = parse_year(item.release_date.as_deref())
+        .or_else(|| parse_year(item.first_air_date.as_deref()));
     Some(SearchCandidate {
         key,
         title,
-        original_title: non_empty(item.original_title.or(item.original_name)),
+        original_title: non_empty(item.original_title).or_else(|| non_empty(item.original_name)),
         year,
         kind,
     })
@@ -340,11 +355,11 @@ fn map_movie(raw: TmdbMovie) -> FilmMetadata {
     let ext = raw.external_ids.unwrap_or_default();
     let certification = raw
         .release_dates
-        .and_then(|rd| pick_movie_certification(&rd.results));
+        .and_then(|rd| pick_movie_certification(&rd.results.unwrap_or_default()));
     FilmMetadata {
         ids: ExternalIds {
             tmdb: Some(raw.id),
-            imdb: non_empty(raw.imdb_id.or(ext.imdb_id)),
+            imdb: non_empty(raw.imdb_id).or_else(|| non_empty(ext.imdb_id)),
             tvdb: ext.tvdb_id,
         },
         title: non_empty(raw.title),
@@ -353,7 +368,12 @@ fn map_movie(raw: TmdbMovie) -> FilmMetadata {
         tagline: non_empty(raw.tagline),
         year: parse_year(raw.release_date.as_deref()),
         runtime_secs: raw.runtime.filter(|&m| m > 0).map(|m| m.saturating_mul(60)),
-        genres: raw.genres.into_iter().map(|g| g.name).collect(),
+        genres: raw
+            .genres
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| g.name)
+            .collect(),
         rating_tenths: scale_vote(raw.vote_average),
         certification,
         credits: raw.credits.map(map_credits).unwrap_or_default(),
@@ -369,7 +389,7 @@ fn map_show(raw: TmdbShow) -> ShowMetadata {
     let ext = raw.external_ids.unwrap_or_default();
     let certification = raw
         .content_ratings
-        .and_then(|cr| pick_show_certification(&cr.results));
+        .and_then(|cr| pick_show_certification(&cr.results.unwrap_or_default()));
     ShowMetadata {
         ids: ExternalIds {
             tmdb: Some(raw.id),
@@ -380,7 +400,12 @@ fn map_show(raw: TmdbShow) -> ShowMetadata {
         original_title: non_empty(raw.original_name),
         overview: non_empty(raw.overview),
         year: parse_year(raw.first_air_date.as_deref()),
-        genres: raw.genres.into_iter().map(|g| g.name).collect(),
+        genres: raw
+            .genres
+            .unwrap_or_default()
+            .into_iter()
+            .map(|g| g.name)
+            .collect(),
         rating_tenths: scale_vote(raw.vote_average),
         certification,
         credits: raw.credits.map(map_credits).unwrap_or_default(),
@@ -394,7 +419,13 @@ fn map_show(raw: TmdbShow) -> ShowMetadata {
 
 fn map_episode(raw: TmdbEpisode) -> EpisodeMetadata {
     let mut artwork = Vec::new();
-    if let Some(url) = raw.still_path.as_deref().and_then(|p| image_url("w780", p)) {
+    // Use `"original"` because TMDB's documented `still_sizes` are `w92`, `w185`, `w300`, and `original`;
+    // `koma-artwork` downscales safely within ADR-0026 limits.
+    if let Some(url) = raw
+        .still_path
+        .as_deref()
+        .and_then(|p| image_url("original", p))
+    {
         artwork.push(ArtworkCandidate {
             kind: ArtworkKind::Still,
             url,
@@ -425,7 +456,7 @@ fn map_episode(raw: TmdbEpisode) -> EpisodeMetadata {
 
 fn map_credits(credits: TmdbCredits) -> Vec<PersonCredit> {
     let mut out = Vec::new();
-    for member in credits.crew {
+    for member in credits.crew.unwrap_or_default() {
         let role = match member.job.as_deref() {
             Some("Director") => PersonRole::Director,
             Some("Writer" | "Screenplay") => PersonRole::Writer,
@@ -439,7 +470,7 @@ fn map_credits(credits: TmdbCredits) -> Vec<PersonCredit> {
             });
         }
     }
-    for member in credits.cast {
+    for member in credits.cast.unwrap_or_default() {
         if let Some(name) = non_empty(member.name) {
             out.push(PersonCredit {
                 name,
@@ -464,9 +495,24 @@ fn map_images(
         out.push(simple_artwork(ArtworkKind::Backdrop, url));
     }
     if let Some(bucket) = images {
-        push_tmdb_images(&mut out, ArtworkKind::Poster, "w780", bucket.posters);
-        push_tmdb_images(&mut out, ArtworkKind::Backdrop, "w1280", bucket.backdrops);
-        push_tmdb_images(&mut out, ArtworkKind::ClearLogo, "original", bucket.logos);
+        push_tmdb_images(
+            &mut out,
+            ArtworkKind::Poster,
+            "w780",
+            bucket.posters.unwrap_or_default(),
+        );
+        push_tmdb_images(
+            &mut out,
+            ArtworkKind::Backdrop,
+            "w1280",
+            bucket.backdrops.unwrap_or_default(),
+        );
+        push_tmdb_images(
+            &mut out,
+            ArtworkKind::ClearLogo,
+            "original",
+            bucket.logos.unwrap_or_default(),
+        );
     }
     out
 }
@@ -510,7 +556,7 @@ fn pick_movie_certification(results: &[TmdbReleaseDateCountry]) -> Option<String
         results
             .iter()
             .filter(|c| iso.is_none_or(|code| c.iso_3166_1.eq_ignore_ascii_case(code)))
-            .flat_map(|c| c.release_dates.iter())
+            .flat_map(|c| c.release_dates.as_deref().unwrap_or_default().iter())
             .find_map(|entry| non_empty(entry.certification.clone()))
     };
     find(Some("US")).or_else(|| find(None))
@@ -528,8 +574,7 @@ fn pick_show_certification(results: &[TmdbContentRating]) -> Option<String> {
 
 #[derive(Deserialize)]
 struct TmdbSearchResponse {
-    #[serde(default)]
-    results: Vec<TmdbSearchItem>,
+    results: Option<Vec<TmdbSearchItem>>,
 }
 
 #[derive(Deserialize)]
@@ -553,8 +598,7 @@ struct TmdbMovie {
     tagline: Option<String>,
     release_date: Option<String>,
     runtime: Option<u32>,
-    #[serde(default)]
-    genres: Vec<TmdbGenre>,
+    genres: Option<Vec<TmdbGenre>>,
     vote_average: Option<f64>,
     poster_path: Option<String>,
     backdrop_path: Option<String>,
@@ -571,8 +615,7 @@ struct TmdbShow {
     original_name: Option<String>,
     overview: Option<String>,
     first_air_date: Option<String>,
-    #[serde(default)]
-    genres: Vec<TmdbGenre>,
+    genres: Option<Vec<TmdbGenre>>,
     vote_average: Option<f64>,
     poster_path: Option<String>,
     backdrop_path: Option<String>,
@@ -584,8 +627,7 @@ struct TmdbShow {
 
 #[derive(Deserialize)]
 struct TmdbSeason {
-    #[serde(default)]
-    episodes: Vec<TmdbEpisode>,
+    episodes: Option<Vec<TmdbEpisode>>,
 }
 
 #[derive(Deserialize)]
@@ -614,10 +656,8 @@ struct TmdbExternalIds {
 
 #[derive(Deserialize)]
 struct TmdbCredits {
-    #[serde(default)]
-    cast: Vec<TmdbCast>,
-    #[serde(default)]
-    crew: Vec<TmdbCrew>,
+    cast: Option<Vec<TmdbCast>>,
+    crew: Option<Vec<TmdbCrew>>,
 }
 
 #[derive(Deserialize)]
@@ -634,12 +674,9 @@ struct TmdbCrew {
 
 #[derive(Deserialize)]
 struct TmdbImages {
-    #[serde(default)]
-    posters: Vec<TmdbImage>,
-    #[serde(default)]
-    backdrops: Vec<TmdbImage>,
-    #[serde(default)]
-    logos: Vec<TmdbImage>,
+    posters: Option<Vec<TmdbImage>>,
+    backdrops: Option<Vec<TmdbImage>>,
+    logos: Option<Vec<TmdbImage>>,
 }
 
 #[derive(Deserialize)]
@@ -652,15 +689,13 @@ struct TmdbImage {
 
 #[derive(Deserialize)]
 struct TmdbReleaseDates {
-    #[serde(default)]
-    results: Vec<TmdbReleaseDateCountry>,
+    results: Option<Vec<TmdbReleaseDateCountry>>,
 }
 
 #[derive(Deserialize)]
 struct TmdbReleaseDateCountry {
     iso_3166_1: String,
-    #[serde(default)]
-    release_dates: Vec<TmdbReleaseDateEntry>,
+    release_dates: Option<Vec<TmdbReleaseDateEntry>>,
 }
 
 #[derive(Deserialize)]
@@ -670,8 +705,7 @@ struct TmdbReleaseDateEntry {
 
 #[derive(Deserialize)]
 struct TmdbContentRatings {
-    #[serde(default)]
-    results: Vec<TmdbContentRating>,
+    results: Option<Vec<TmdbContentRating>>,
 }
 
 #[derive(Deserialize)]
@@ -731,6 +765,8 @@ mod tests {
             ("w500", "/a b.jpg"),
             ("w500", "/a\nb.jpg"),
             ("w500", "/a\x7fb.jpg"),
+            ("w500", "/%2e%2e/a.jpg"),
+            ("w500", "/.hidden.jpg"),
         ] {
             assert_eq!(image_url(size, path), None, "({size:?}, {path:?})");
         }
@@ -744,7 +780,7 @@ mod tests {
             br#"{
                 "results": [
                     {"id": 10, "title": "Glass Harbour", "release_date": "1961-04-01"},
-                    {"id": 42, "title": "Glass Harbour", "original_title": "Port de Verre", "release_date": "1994-11-05"},
+                    {"id": 42, "title": "Glass Harbour", "original_title": "   ", "original_name": "Port de Verre", "release_date": "1994-11-05"},
                     {"id": 99, "title": "   "}
                 ]
             }"#,
@@ -931,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn caches_responses_without_key_and_maps_errors() {
+    fn caches_responses_without_key() {
         let dir = TempDir::new().unwrap();
         let cache = DiskCache::open(dir.path(), 1024 * 1024).unwrap();
         let http = FakeHttpClient::new();
@@ -957,6 +993,14 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(http.requests().len(), 1);
+        drop(cache);
+        drop(dir);
+    }
+
+    #[test]
+    fn maps_provider_and_search_errors() {
+        let http = FakeHttpClient::new();
+        let client = TmdbClient::new(&http, keys());
 
         // Missing key.
         let no_key = TmdbClient::new(&http, ApiKeys::default());
@@ -993,16 +1037,25 @@ mod tests {
         let http2 = FakeHttpClient::new();
         http2.push(Ok(status_response(404)));
         http2.push(Ok(status_response(429)));
+        http2.push(Err(NetError::RateLimited { retry_after: None }));
         http2.push(Ok(status_response(500)));
         http2.push(Err(NetError::Offline));
         http2.push_ok("https://api.themoviedb.org/3/movie/1", b"{bad");
         http2.push_ok("https://api.themoviedb.org/3/tv/1", b"{bad");
         http2.push_ok("https://api.themoviedb.org/3/tv/1/season/1", b"{bad");
         http2.push_ok("https://api.themoviedb.org/3/search/movie", b"{bad");
+        http2.push_ok(
+            "https://api.themoviedb.org/3/movie/2",
+            br#"{"id": 2, "imdb_id": "   ", "external_ids": {"imdb_id": "tt999"}, "genres": null}"#,
+        );
         let c2 = TmdbClient::new(&http2, keys());
         assert_eq!(
             c2.fetch_movie(1, &Interrupt::new()),
             Err(MetadataError::HttpStatus(404))
+        );
+        assert_eq!(
+            c2.search("x", None, SearchKind::Film, &Interrupt::new()),
+            Err(SearchError::RateLimited)
         );
         assert_eq!(
             c2.search("x", None, SearchKind::Film, &Interrupt::new()),
@@ -1032,9 +1085,9 @@ mod tests {
             c2.search("x", None, SearchKind::Film, &Interrupt::new()),
             Err(SearchError::Failed("invalid provider response".to_owned()))
         );
-
-        drop(cache);
-        drop(dir);
+        let null_genres = c2.fetch_movie(2, &Interrupt::new()).unwrap();
+        assert_eq!(null_genres.ids.imdb.as_deref(), Some("tt999"));
+        assert!(null_genres.genres.is_empty());
     }
 
     #[test]
