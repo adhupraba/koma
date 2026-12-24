@@ -601,8 +601,8 @@ impl Renderer {
     /// then the image waits, and newer subtitles replace it. Its buffer returns to the ring once that draw's submission
     /// has finished and a later submit or poll has run wgpu's callbacks.
     ///
-    /// The encoder of that draw must be submitted. If it is dropped, its buffer is lost to the ring and the texture does
-    /// not hold these subtitles, so give them again. [`Renderer::draw_gpu`] hides the subtitles when it fails after it
+    /// The encoder of that draw must be submitted. If it is dropped, its buffer returns to the ring but the texture
+    /// does not hold these subtitles, so give them again. [`Renderer::draw_gpu`] hides the subtitles when it fails after it
     /// recorded the copy.
     pub fn set_subtitles_staged(&mut self, device: &wgpu::Device, slot: SubtitleSlot) {
         self.subtitles.set_staged(device, slot);
@@ -669,7 +669,8 @@ impl Renderer {
     /// - [`RenderError::PlaneMismatch`] when the surface's visible crop does not fit inside its coded dimensions.
     /// - [`RenderError::HardwareImport`] when the surface cannot be imported or synchronised on `device`.
     ///
-    /// Staged subtitles that the failed draw had already taken are lost, and none are shown until they are given again.
+    /// When the failed draw had already taken staged subtitles, their buffer returns to the ring and none are shown until
+    /// they are given again.
     pub fn draw_gpu(
         &mut self,
         device: &wgpu::Device,
@@ -730,12 +731,21 @@ impl Renderer {
         };
         let curve = self.draw_curve(tone, output.dynamic_peak);
         let bytes = uniforms::with_tone(bytes, curve.as_ref());
+        self.submit_gpu_draw(|renderer| {
+            interop::draw_gpu_surface(
+                renderer, device, queue, frame, target, output, &bytes, work, timestamps,
+            )
+        })
+    }
+
+    /// Runs `draw`, which records and submits a hardware frame's passes. An error means nothing was submitted, so
+    /// neither the ambient copy nor the staged subtitles were written.
+    pub(crate) fn submit_gpu_draw(
+        &mut self,
+        draw: impl FnOnce(&mut Self) -> Result<wgpu::SubmissionIndex, RenderError>,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
         let had_pending = self.subtitles.has_pending();
-        // An error means nothing was submitted, so neither the ambient copy nor the staged subtitles were written.
-        interop::draw_gpu_surface(
-            self, device, queue, frame, target, output, &bytes, work, timestamps,
-        )
-        .inspect_err(|_| {
+        draw(self).inspect_err(|_| {
             self.ambient_stale = true;
             self.subtitles.draw_failed(had_pending);
         })

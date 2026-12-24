@@ -101,7 +101,7 @@ pub enum RenderError {
     /// The target texture has zero width or height.
     #[error("render target is empty")]
     EmptyTarget,
-    /// All pre-allocated staging buffers are currently in use.
+    /// All pre-allocated staging buffers are currently in use, or none can be mapped because the device is lost.
     #[error("staging ring is full")]
     StagingFull,
     /// No compatible GPU adapter (hardware or software) was found.

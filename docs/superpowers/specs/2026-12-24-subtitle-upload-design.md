@@ -7,8 +7,9 @@ built; `koma-player` and `koma-viewer` do not use it yet, so the player still up
 It changes [step 6 design, section 6.6](2026-12-20-koma-subs-step6-design.md#66-koma-render-the-subtitle-pass).
 
 ## 1. Answer
-The proposed approach (the subtitle thread fills a staging buffer, the frame's encoder copies it) meets the 2 ms budget. The time goes into
-the **memory copy** inside `Queue::write_texture`, not into composition or allocation. In a copy-only benchmark the UI thread's part of a
+The proposed approach (the subtitle thread fills a staging buffer, the frame's encoder copies it) meets the 2 ms budget in a
+copy-only benchmark, except on the RTX 4060 with no other GPU load (2.40 ms p99, [section 2](#2-where-the-time-goes)). The time goes into
+the **memory copy** inside `Queue::write_texture`, not into composition or allocation. In that benchmark the UI thread's part of a
 3072 × 1728 box fell from 2.5 to 0.7 ms p99 (AMD 780M) and from 7.9 to 0.7 ms p99 (RTX 4060) under GPU load. The real viewer has not been
 measured with it. Expected there: at most about 1.3 ms p99 (today's 0.80 / 0.53 ms without subtitles, plus at most about 0.5 ms) **[Verify]** (V-112).
 
@@ -98,7 +99,8 @@ pub struct Picture<'a> { /* … */ pub staged_subtitles: Option<SubtitleSlot> } 
 | A direct upload between a draw that recorded a copy and the submit of its encoder | not allowed: wgpu runs `write_texture` before the encoders of the next submit, so the old image would overwrite the new one. The caller submits first, as the viewer does |
 | No active frame, or a draw refused before its passes | the slot stays pending for the next draw |
 | `draw_gpu` fails after recording | the texture's content is unknown: the renderer hides the subtitles, and the viewer gives the canvas again at the next draw |
-| The caller never submits a `draw` encoder | the buffer is lost and the ring shrinks until it is remade; same contract as `upload_staged` |
+| The caller drops a `draw` encoder unsubmitted, or `draw_gpu` fails after recording | the buffer is mapped again and returns to the ring, as for `upload_staged`; the image has to be given again |
+| The device is lost | its buffers cannot be mapped: `write` drops the buffer and returns `StagingFull`, without a panic, also after the ring is remade and for staged video. The UI thread's direct upload then meets the lost device as it does today |
 
 Out of memory while making the ring is wgpu's uncaptured error, as for video staging. Changing that is not part of this.
 
@@ -137,7 +139,7 @@ The hiding after a failed `draw_gpu` needs its decision in a tested method, beca
 "subtitles off" and the GPU figures are unchanged within noise. The light clip is reported, not a gate **[Call]**.
 
 ## 10. Pull requests
-1. **koma-render** (built, branch `perf/render-subtitle-staging`): pooled buffer, `SubtitleStaging`, `set_subtitles_staged`, the 2-pixel border, `measure`, README. 66 mutants (30 to 40 were estimated).
+1. **koma-render** (built, branch `perf/render-subtitle-staging`): pooled buffer, `SubtitleStaging`, `set_subtitles_staged`, the 2-pixel border, `measure`, README. 67 mutants (30 to 40 were estimated).
 2. **koma-player and koma-viewer:** the worker's ring, slots in the queue and in `Picture`, the exit wait, viewer wiring and counters, measurements, and docs:
    performance, both READMEs, and the progress finding closed. About 25 to 35 mutants (estimate).
 

@@ -942,6 +942,23 @@ mod tests {
         assert_eq!(renderer.subtitles.shown(), None);
     }
 
+    #[test]
+    fn a_hardware_draw_that_fails_after_the_copy_hides_the_subtitles() {
+        let (device, _) = device();
+        let mut renderer = renderer();
+        let mut staging = SubtitleStaging::new(device.clone());
+        let picture = Picture::new(8, 8, rect(1, 1, 2, 2), 10);
+        stage_picture(&mut renderer, &mut staging, &picture);
+        let failed = renderer.submit_gpu_draw(|renderer| {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.subtitles.copy_pending(&mut encoder);
+            Err(RenderError::HardwareImport)
+        });
+        assert_eq!(failed.err(), Some(RenderError::HardwareImport));
+        assert_eq!(renderer.subtitles.shown(), None);
+    }
+
     /// The glass is made from the picture with its subtitles.
     fn assert_glass_shows_subtitles(
         renderer: &mut Renderer,

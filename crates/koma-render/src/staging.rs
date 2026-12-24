@@ -146,7 +146,7 @@ impl Staging {
     /// Copies `frame`'s planes into a free mapped buffer from the ring, unmaps it, and returns the [`Slot`].
     ///
     /// # Errors
-    /// Returns [`RenderError::StagingFull`] when every slot is in use (without allocating), or
+    /// Returns [`RenderError::StagingFull`] when every slot is in use or the device is lost (without allocating), or
     /// [`RenderError::UnsupportedFormat`] / [`RenderError::PlaneMismatch`] when `frame` is invalid or does not match
     /// this ring's format and size.
     pub fn write(&self, frame: &SourceFrame<'_>) -> Result<Slot, RenderError> {

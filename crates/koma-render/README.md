@@ -119,7 +119,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - `SubtitleStaging` and `SubtitleSlot` (re-exported at the crate root) — a ring of five mapped upload buffers for the
   subtitle thread ([design](../../docs/superpowers/specs/2026-12-24-subtitle-upload-design.md)).
   `SubtitleStaging::new(device)` allocates no buffer; `write(&image)` copies the content box and its border into a free one. It
-  returns `RenderError::StagingFull` when every buffer is in use or the device allows none that large (use
+  returns `RenderError::StagingFull` when every buffer is in use, the device is lost or it allows none that large (use
   `set_subtitles` then), and `RenderError::SubtitleImage` for an image that `set_subtitles` would refuse or one without
   content. `koma-player` does not use it yet.
 
@@ -175,7 +175,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   512-byte inter-plane offset alignment for DX12); `Staging::write` refuses writes with `RenderError::StagingFull` when all
   slots are checked out, and dropping an unsubmitted `Slot` re-maps and returns it to the ring.
 - `Staging` and `SubtitleStaging` share the buffers' life cycle (`pool.rs`): filled while mapped, unmapped, then returned by
-  `map_buffer_on_submit` or on drop. An encoder that is dropped with a copy recorded loses that buffer to its ring.
+  `map_buffer_on_submit` or on drop. An encoder that is dropped with a copy recorded, as a failed
+  `draw_gpu` does, returns the buffer too. A buffer that cannot be mapped, because the device is lost, is dropped and
+  `write` returns `StagingFull`; it does not panic.
 - `SubtitleStaging` makes its buffers for the first image, a power of two of at least 1 MiB but at most the whole canvas
   (or exactly the box, when the device allows no more), and makes a larger ring for a box that does not fit. Otherwise
   `write` allocates no buffer.
@@ -312,8 +314,8 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   black glass with no frame, refused glass textures of the wrong size, format or usage that leave the picture, the
   glass texture and the readback ring untouched (and `draw_gpu` keeping the uploaded frame), and the picture unchanged
   by glass; the subtitle upload box, the pass's scissor box against a brute-force search, the shader's `f32` taps staying
-  inside the uploaded box, the subtitle ring (growth, a full ring, buffers coming back, refused images), and on the GPU the
-  picture with subtitles, uploaded directly and staged, against `testing::reference_with_subtitles` (same size, stretched,
+  inside the uploaded box, the subtitle ring (growth, a full ring, buffers coming back, also from a dropped encoder,
+  unmapped buffers, refused images), and on the GPU the picture with subtitles, uploaded directly and staged, against `testing::reference_with_subtitles` (same size, stretched,
   shrunk, small boxes after large ones, corners), the last subtitles given being the ones drawn, the picture
   unchanged once they are cleared, and the glass made from the subtitled picture.
 - Tests on the shared device take their renderer from `testing::renderer()`, which compiles the pipelines once per test

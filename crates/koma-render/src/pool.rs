@@ -13,8 +13,8 @@ pub(crate) struct BufferPool {
 pub(crate) struct PooledBuffer {
     buffer: wgpu::Buffer,
     pool: BufferPool,
-    /// Whether a submission returns the buffer, so that dropping this must not.
-    submitted: bool,
+    /// Whether a submission has mapped the buffer or failed to, so that dropping this must not map it.
+    settled: bool,
 }
 
 impl BufferPool {
@@ -35,7 +35,8 @@ impl BufferPool {
         }
     }
 
-    /// Lets `fill` write into a free buffer and unmaps it; `None`, without allocating, when every buffer is in use.
+    /// Lets `fill` write into a free buffer and unmaps it; `None`, without allocating, when every buffer is in use. A
+    /// buffer that is not mapped is dropped, also with `None`: a lost device creates such buffers.
     pub(crate) fn write(
         &self,
         fill: impl FnOnce(&mut wgpu::BufferViewMut),
@@ -47,19 +48,14 @@ impl BufferPool {
             .expect("invariant: staging pool mutex is not poisoned")
             .pop()?;
         {
-            #[allow(clippy::expect_used)]
-            // invariant: buffers in the free pool are mapped for writing
-            let mut mapped = buffer
-                .slice(..)
-                .get_mapped_range_mut()
-                .expect("invariant: free staging buffer is mapped");
+            let mut mapped = buffer.slice(..).get_mapped_range_mut().ok()?;
             fill(&mut mapped);
         }
         buffer.unmap();
         Some(PooledBuffer {
             buffer,
             pool: self.clone(),
-            submitted: false,
+            settled: false,
         })
     }
 
@@ -102,24 +98,24 @@ impl PooledBuffer {
     }
 
     /// Returns the buffer to its pool once the submission of `encoder`, which copies from it, has finished. An encoder
-    /// that is dropped instead loses the buffer.
+    /// that is dropped instead drops the callback, and `self` with it, which returns the buffer too.
     pub(crate) fn return_on_submit(mut self, encoder: &wgpu::CommandEncoder) {
-        self.submitted = true;
-        encoder.map_buffer_on_submit(&self.buffer, wgpu::MapMode::Write, .., self.on_mapped());
-    }
-
-    /// What to do once the buffer is mapped again.
-    fn on_mapped(&self) -> impl FnOnce(Result<(), wgpu::BufferAsyncError>) + Send + 'static {
-        let (buffer, pool) = (self.buffer.clone(), self.pool.clone());
-        move |result| pool.take_back(buffer, result.is_ok())
+        let buffer = self.buffer.clone();
+        encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Write, .., move |result| {
+            self.settled = true;
+            self.pool.take_back(self.buffer.clone(), result.is_ok());
+        });
     }
 }
 
 impl Drop for PooledBuffer {
     fn drop(&mut self) {
-        if !self.submitted {
+        if !self.settled {
+            let (buffer, pool) = (self.buffer.clone(), self.pool.clone());
             self.buffer
-                .map_async(wgpu::MapMode::Write, .., self.on_mapped());
+                .map_async(wgpu::MapMode::Write, .., move |result| {
+                    pool.take_back(buffer, result.is_ok());
+                });
         }
     }
 }
@@ -130,15 +126,41 @@ mod tests {
 
     use crate::testing::device;
 
+    fn nothing(_: &mut wgpu::BufferViewMut) {}
+
     #[test]
     fn a_buffer_that_did_not_map_is_dropped() {
         let (device, _) = device();
         let pool = BufferPool::new(device, "test pool", 256, 1);
-        let buffer = pool.write(|_| ()).unwrap();
-        assert!(pool.write(|_| ()).is_none());
+        let buffer = pool.write(nothing).unwrap();
+        assert!(pool.write(nothing).is_none());
         pool.take_back(buffer.buffer().clone(), false);
         assert_eq!(pool.free(), 0);
         drop(buffer);
         pool.wait_for_free(device, 1);
+    }
+
+    #[test]
+    fn a_free_buffer_that_is_not_mapped_is_dropped_without_a_panic() {
+        // A lost device gives such buffers: none it creates can be mapped.
+        let (device, _) = device();
+        let pool = BufferPool::new(device, "test pool", 256, 1);
+        let unmapped = pool.write(nothing).unwrap();
+        pool.take_back(unmapped.buffer().clone(), true);
+        assert!(pool.write(nothing).is_none());
+        assert_eq!(pool.free(), 0);
+    }
+
+    #[test]
+    fn a_dropped_encoder_gives_its_buffer_back() {
+        let (device, _) = device();
+        let pool = BufferPool::new(device, "test pool", 256, 1);
+        let buffer = pool.write(nothing).unwrap();
+        let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        buffer.return_on_submit(&encoder);
+        assert_eq!(pool.free(), 0);
+        drop(encoder);
+        pool.wait_for_free(device, 1);
+        assert!(pool.write(nothing).is_some());
     }
 }

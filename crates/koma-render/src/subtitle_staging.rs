@@ -78,7 +78,7 @@ impl SubtitleStaging {
     /// # Errors
     /// - [`RenderError::SubtitleImage`] when [`crate::Renderer::set_subtitles`] would refuse `image`, or when it has no
     ///   content: there is nothing to stage then.
-    /// - [`RenderError::StagingFull`] when every buffer is in use, or when the device allows no buffer that large. The
+    /// - [`RenderError::StagingFull`] when every buffer is in use, the device is lost, or it allows no buffer that large. The
     ///   caller then gives the image to `set_subtitles`.
     pub fn write(&mut self, image: &SubtitleImage<'_>) -> Result<SubtitleSlot, RenderError> {
         image.check(self.max_side)?;
