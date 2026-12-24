@@ -111,7 +111,7 @@ Settings that keep the mutation gate inside its budget on the slower runners:
 | GPU reference | wgpu shaders and the Rust that drives them, run on a real adapter (lavapipe, WARP, Metal, or the GPU), read back and compared with an `f64` CPU reference ([ADR-0045](../adr/0045-gpu-code-tested-against-a-reference.md)) | yes | every commit |
 | Integration | real FFmpeg + [sample media](sample-media.md); real SQLite files, including migrations from a fixture of every released schema; wiremock HTTP | no | every commit in CI; gates releases |
 | End-to-end | launch → open → play → seek → stop → quit, with software decoding on hosted runners | no | every commit in CI; gates releases |
-| Performance | criterion benches; S2 scenario; frame-time traces (Tracy); [budgets](performance.md) | no | scheduled and per release |
+| Performance | benchmark programs (`examples/measure.rs`); S2 scenario; frame-time traces (Tracy); [budgets](performance.md) | no | scheduled and per release |
 | Soak | hours of playback and a 10,000-file scan, watching memory and handles | no | per release |
 | A/V sync | measured offset between audio and video on the hardware matrix | no | per release |
 | Installer | install, upgrade and uninstall on each OS | no | per release |

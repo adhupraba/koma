@@ -17,7 +17,7 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 | Start-up | first interactive frame ≤ 1.5 s cold, ≤ 0.8 s warm **[Call]** | timestamp from process start to first presented frame |
 | Open to first video frame | ≤ 500 ms local, ≤ 1.5 s SMB on wired LAN **[Call]** | command to first presented frame |
 | Seek | keyframe seek ≤ 150 ms; accurate seek on release ≤ 500 ms for local 4K HEVC **[Call]** | command to first presented frame at the target |
-| Library queries | shelf query p95 ≤ 10 ms at 10,000 items and ≤ 30 ms at 50,000; search results ≤ 50 ms p95 at 50,000 **[Call]** | criterion benchmarks on generated databases |
+| Library queries | shelf query p95 ≤ 10 ms at 10,000 items and ≤ 30 ms at 50,000; search results ≤ 50 ms p95 at 50,000 **[Call]** | the example `measure` of `koma-db` on generated databases ([results](#library-queries-2026-12-24)) |
 | Scanning | ≥ 20 files/s parse and probe on a local SSD **[Call]** | scan of a generated folder tree |
 | Memory | RSS ≤ 400 MB browsing a 10,000-item library **[Call]** | OS memory sampling |
 | VRAM | artwork texture cache ≤ 256 MiB **[Call]** | cache byte counter |
@@ -787,3 +787,30 @@ two runs each; not measured at the normal setting). Scrolling needs these items,
 | Keep the processor awake while something moves (a loop of low priority) | p99 about 30 % lower, medians halved | power and heat, a workaround for each system; not tried in the app; not recommended |
 | Another power profile | not measured | the user's choice, not the app's |
 | Reuse one hidden sheet and menu instead of creating them | at most the 0.9 ms of creating | more state to reset, memory; does not reach the budget |
+
+### Library queries (2026-12-24)
+`cargo run --release -p koma-db --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS, mains power, balanced power profile, load average about 2.6), three runs with 200 questions each. Made-up
+libraries: half films, nearly half episodes (24 a show), 2 % other videos; two thirds of the items have a state, 1 % of the files are missing, and three folders are left out, one with a seventh of the
+films. The median and the 95th percentile are the median of the three runs, the longest is that of all. A row of 60 includes its cards; a grid is the ids of all titles. ms:
+
+| Question | 10,000 items: p50 / p95 / longest | 50,000 items: p50 / p95 / longest |
+|---|---|---|
+| Row: recently added | 4.1 / 4.3 / 5.9 | 15.9 / 17.9 / 19.1 |
+| Row: unwatched | 3.4 / 3.6 / 7.1 | 18.5 / 20.3 / 23.4 |
+| Row: continue watching | 1.5 / 1.5 / 3.3 | 6.9 / 8.7 / 9.9 |
+| Films by title, all | 2.1 / 2.2 / 4.0 | 12.7 / 14.5 / 15.6 |
+| Films by year, unwatched | 3.1 / 3.3 / 5.0 | 19.1 / 21.3 / 23.4 |
+| Shows by title, in progress (the slowest list) | 3.7 / 4.1 / 7.8 | 23.3 / 25.6 / 30.0 |
+| Episodes of a show, with cards | 1.1 / 1.1 / 2.8 | 5.3 / 6.1 / 7.5 |
+| Counts of the Library page | 2.6 / 2.7 / 4.4 | 16.6 / 18.5 / 21.7 |
+| **Budget for a list, p95** | **10** | **30** |
+| Search "s" (12,700 hits at 50,000) | 3.5 / 3.7 / 5.4 | 18.9 / 20.7 / 22.3 |
+| Search "glass harbour" | 1.0 / 1.0 / 2.7 | 6.7 / 8.3 / 8.8 |
+| Search with a Chinese letter | 1.1 / 1.2 / 2.9 | 7.4 / 9.1 / 9.7 |
+| **Budget for a search, p95** | – | **50** |
+| While another thread writes one long batch: row, recently added | 4.3 / 4.5 / 6.2 | 16.3 / 18.2 / 20.6 |
+| The same: row, unwatched | 3.7 / 3.9 / 5.7 | 18.7 / 20.8 / 27.3 |
+
+- Every budget is met in every run, and a batch makes the rows at most a few tenths of a millisecond slower at the median.
+- Looking up what is hidden takes about 5 of the milliseconds of each list at 50,000 items here, twice in a row with cards. With little hidden it takes far less.
+- The example prints the 95th percentile that the budgets name, and needs no benchmark crate **[Call]**. Rows are narrow so far: step 9 adds details and artwork to them, so measure again then.
