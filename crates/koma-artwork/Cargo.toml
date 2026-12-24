@@ -1,0 +1,26 @@
+[package]
+name = "koma-artwork"
+description = "Koma's artwork pipeline: recognised local filenames, bounded decode and resize, BlurHash, wash colour, VRAM LRU and cached fetch (ADR-0026, ADR-0029)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blurhash = "0.2.3"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+koma-core = { path = "../koma-core" }
+koma-net = { path = "../koma-net" }
+thiserror = "2.0.21"
+tracing = "0.1.44"
+url = "2.5.9"
+
+[dev-dependencies]
+koma-features = { path = "../koma-features" }
+koma-net = { path = "../koma-net", features = ["fakes"] }
+tempfile = "3"

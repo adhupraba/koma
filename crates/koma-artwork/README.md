@@ -1,0 +1,30 @@
+# koma-artwork
+
+Koma's artwork pipeline ([design](../../docs/superpowers/specs/2026-12-25-koma-artwork-design.md),
+[design doc §8.4](../../docs/superpowers/specs/2026-12-01-koma-design.md#84-artwork)). Handles recognised local
+artwork filenames, header-first bounded decoding and resizing, `BlurHash` placeholders, contrast-clamped room wash
+colours, 256 MiB VRAM LRU budget tracking, and cached HTTPS artwork retrieval over `koma-net`.
+
+## Public API
+- `LocalArtworkRole`, `classify_local_artwork`, `find_local_artwork` (`local`).
+- `SizeBucket`, `DecodedImage`, `MAX_IMAGE_DIM`, `MAX_DECODED_BYTES`, `target_pixels`, `decode_and_resize`
+  (`decode`).
+- `DEFAULT_COMPONENTS_X`, `DEFAULT_COMPONENTS_Y`, `encode_blurhash`, `decode_blurhash` (`blurhash`).
+- `HOUSE_RGB`, `MAX_WASH_LUMINANCE`, `extract_wash_rgb`, `mix_room_rgb`, `wcag_contrast` (`colour`).
+- `DEFAULT_VRAM_BUDGET_BYTES`, `TextureBudget` (`budget`).
+- `ARTWORK_CACHE_TTL`, `ArtworkAsset`, `ArtworkPipeline` (`fetch`).
+- `ArtworkError` (root).
+
+## Invariants
+- `#![forbid(unsafe_code)]`; blocking by design, no Tokio runtime (ADR-0031).
+- Only recognised artwork filenames with `jpg`, `jpeg`, `png`, or `webp` extensions are matched; arbitrary image
+  files are never treated as artwork (design doc §8.4).
+- Header dimensions and decoded RGBA8 size are checked against `MAX_IMAGE_DIM` (8,192 px) and `MAX_DECODED_BYTES`
+  (32 MiB) before pixel allocation, and `image::Limits` is enforced during decode (ADR-0026).
+- `ArtworkPipeline::fetch_remote` accepts only `https://` URLs with a host and no userinfo (ADR-0029), and
+  `ArtworkError` messages omit URLs, paths, and image contents (ADR-0028).
+- Extracted wash colours scale in linear light to `MAX_WASH_LUMINANCE` (`<= 0.10`) so `room = artwork.mix(house, 0.4)`
+  keeps dark-background text contrast; V-28 stays open for visual confirmation with real posters.
+
+## How to test
+`cargo test -p koma-artwork`.
