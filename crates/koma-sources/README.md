@@ -21,7 +21,7 @@ holds the local file source and its safe path joining.
   unsafe Windows name is `InvalidPath`, and a missing or non-directory path (including a path below a file) is
   `NotFound`. Errors carry no paths.
 - `LocalSource::list_with_stat(dir) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError>` — the same listing with
-  links followed and `FileStat { size, modified }` of every `File`, for detecting changes. It is `None` for other kinds
+  links followed and the `koma_core::FileStat { size, modified }` of every `File`, for detecting changes. It is `None` for other kinds
   and for a file whose metadata cannot be read. It is separate from `list` because it costs a system call per entry on
   Unix and touches the targets of links, which looking for sidecars does not need. Both block, so call them off the UI
   thread.

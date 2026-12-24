@@ -58,8 +58,6 @@ All return a `Result` with `DbError`.
   for the offline mode, where it counts as on, so that nothing is sent against the user's wish **[Call]**.
 
 ## 5. Known limits
-- `UserDb` is reached through `Databases`, which one thread uses at a time. Saving a position must not wait for a scan, so the two files
-  have to be usable from two threads before the scanner writes. That comes with the tables of `library.db`.
 - Roots are compared as text. Two spellings of one folder, such as with and without a `/` at the end or, on Windows, in another case, are two
   sources.
 - A folder whose path is not valid Unicode cannot be a source.

@@ -57,6 +57,16 @@ impl VPath {
     pub fn path(&self) -> &str {
         &self.path
     }
+
+    /// Whether this is `folder` or lies inside it. Whole names are compared: `Noir 2/a.mkv` is not in `Noir`.
+    #[must_use]
+    pub fn is_in(&self, folder: &VPath) -> bool {
+        self.source == folder.source
+            && self
+                .path
+                .strip_prefix(&folder.path)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
 }
 
 /// A place where Koma looks for videos, as the user added it. Its `Debug` shows only the id (ADR-0028).
@@ -87,6 +97,14 @@ pub struct SourceFolder {
     pub included: bool,
     /// Whether it is a favourite.
     pub favourite: bool,
+}
+
+impl SourceFolder {
+    /// Whether the library leaves `path` out because of what was chosen for this folder.
+    #[must_use]
+    pub fn leaves_out(&self, path: &VPath) -> bool {
+        !self.included && path.is_in(&self.path)
+    }
 }
 
 impl fmt::Debug for SourceFolder {
@@ -154,6 +172,32 @@ mod tests {
         for (path, error) in cases {
             assert_eq!(VPath::new(SourceId(1), path), Err(error), "{path:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_is_compared_by_whole_names() {
+        let path = |path: &str| VPath::new(SourceId(1), path).unwrap();
+        let folder = |included| SourceFolder {
+            path: path("Films/Noir"),
+            included,
+            favourite: false,
+        };
+        for (inside, is_in) in [
+            ("Films/Noir", true),
+            ("Films/Noir/a.mkv", true),
+            ("Films/Noir/Old/a.mkv", true),
+            ("Films/Noir 2/a.mkv", false),
+            ("Films/noir/a.mkv", false),
+            ("Films/a.mkv", false),
+            ("Noir/a.mkv", false),
+            ("Films", false),
+        ] {
+            assert_eq!(path(inside).is_in(&path("Films/Noir")), is_in, "{inside}");
+            assert_eq!(folder(false).leaves_out(&path(inside)), is_in, "{inside}");
+            assert!(!folder(true).leaves_out(&path(inside)), "{inside}");
+        }
+        let elsewhere = VPath::new(SourceId(2), "Films/Noir/a.mkv").unwrap();
+        assert!(!elsewhere.is_in(&path("Films/Noir")));
     }
 
     #[test]

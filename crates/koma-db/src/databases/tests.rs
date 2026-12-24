@@ -36,11 +36,11 @@ impl Folder {
     }
 
     fn mark(&self) -> Option<String> {
-        sqlite::meta(&self.open().user.0, DbFile::User, "mark").unwrap()
+        sqlite::meta(&self.open().user.connection(), DbFile::User, "mark").unwrap()
     }
 
     fn set_mark(&self, value: &str) {
-        sqlite::set_meta(&self.open().user.0, DbFile::User, "mark", value).unwrap();
+        sqlite::set_meta(&self.open().user.connection(), DbFile::User, "mark", value).unwrap();
     }
 
     fn overwrite(&self, name: &str) {
@@ -86,8 +86,8 @@ fn the_folder_and_both_files_are_created_and_kept() {
 }
 
 #[test]
-fn the_databases_can_go_to_another_thread() {
-    fn check<T: Send>() {}
+fn any_thread_can_use_the_databases() {
+    fn check<T: Send + Sync>() {}
     check::<Databases>();
 }
 
@@ -185,12 +185,18 @@ fn a_file_without_its_table_is_an_error() {
 fn the_library_of_another_user_file_is_made_anew() {
     let folder = Folder::new();
     let databases = folder.open();
-    sqlite::set_meta(&databases.library, DbFile::Library, "mark", "old").unwrap();
+    sqlite::set_meta(
+        &sqlite::lock(&databases.library),
+        DbFile::Library,
+        "mark",
+        "old",
+    )
+    .unwrap();
     drop(databases);
     fs::remove_file(folder.path("user.db")).unwrap();
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::OtherUser);
-    let mark = sqlite::meta(&databases.library, DbFile::Library, "mark");
+    let mark = sqlite::meta(&sqlite::lock(&databases.library), DbFile::Library, "mark");
     assert_eq!(mark, Ok(None));
     drop(databases);
     assert_eq!(folder.state(), LibraryState::Kept);
@@ -331,7 +337,7 @@ fn the_newest_usable_backup_is_restored() {
     assert_eq!(restored.number, 3);
     let databases = Databases::open_with(&folder.data(), LATER).ok().unwrap();
     assert_eq!(databases.library_state(), LibraryState::OtherUser);
-    let mark = sqlite::meta(&databases.user.0, DbFile::User, "mark").unwrap();
+    let mark = sqlite::meta(&databases.user.connection(), DbFile::User, "mark").unwrap();
     assert_eq!(mark.as_deref(), Some("later"));
 }
 
@@ -511,7 +517,7 @@ fn a_log_that_was_set_aside_alone_is_kept() {
 /// The log of a `user.db` whose mark was changed to "log" and not yet written into the file.
 fn log_of(folder: &Folder) -> Vec<u8> {
     let databases = folder.open();
-    sqlite::set_meta(&databases.user.0, DbFile::User, "mark", "log").unwrap();
+    sqlite::set_meta(&databases.user.connection(), DbFile::User, "mark", "log").unwrap();
     fs::read(folder.path("user.db-wal")).unwrap()
 }
 

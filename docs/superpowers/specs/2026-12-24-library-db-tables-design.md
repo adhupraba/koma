@@ -1,0 +1,90 @@
+# Tables of library.db: design
+
+Status: built on `feat/db-library-tables` under the owner's delegation, 2026-12-24. Part 8-4 of phase 1 step 8. **[Call]** marks a
+judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md), [ADR-0027](../../adr/0027-data-lifecycle.md),
+[ADR-0062](../../adr/0062-item-keys-and-file-identity.md) and the [tables of user.db](2026-12-24-user-db-tables-design.md).
+
+## 1. Scope
+`library.db` gets its tables for files, items, versions and parts, and `koma-db` the calls that change them, move the state of an item to a new
+key and forget what has been missing for 30 days. Both files can be used from any thread. Nothing calls it yet.
+
+| Not here | Where |
+|---|---|
+| Listing folders, finding out what changed, which files are parts of one film | the scanner (8-6) |
+| Reading files for the fingerprint, probe results and their columns, the job queue | jobs (8-7) |
+| Lists for the screens, search, sort titles, connections of their own for reading | queries (8-5) |
+| Taking a match back, splitting versions, making an "other" video a film | Fix match (steps 9 and 11) |
+
+## 2. Tables
+They are part of version 1, which may change until a released Koma opens the file. `user.db` keeps its tables.
+
+| Table | Columns |
+|---|---|
+| `files` | id, source, path, size, modified (ns since 1970), hash (of the fingerprint; empty until it is known), gone (when a listing first missed the file) |
+| `items` | id, kind (film, show, episode, other), key, title, year, show, season, episode, added, match state (none, review, found, chosen) |
+| `item_files` | item, file, version, part |
+| `listings` | source, when its last complete listing started |
+| `old_keys` | a key that an item of this library had, and since when it does not |
+
+A season is a number of its episodes and no item, because nothing is stored for it **[Call]**. Ids are never used again, so that one that a job or a
+screen still holds never means something else.
+
+## 3. Interface
+```rust
+Databases::files(source) -> Vec<LibraryFile>
+Databases::write(now, |batch| ...) -> T      // one transaction of library.db
+Databases::clean_up(now)
+
+save_file(&VPath, FileStat) -> FileId    file_gone(FileId)    listed(SourceId, started)
+add_show(&ItemKey, title, year) -> ItemId    add_item(ItemKind, title, year) -> ItemId    add_part(ItemId, FileId, part)
+set_fingerprint(FileId, FileStat, &hash) -> bool    set_match(ItemId, &ItemKey, by_user) -> Option<ItemId>    needs_review(ItemId)
+```
+
+## 4. Rules
+**Threads.** Each file has one connection behind a lock of its own. A batch holds that of `library.db` and takes that of `user.db` only for the moment of
+one change, never the other way round, so saving a position never waits for a scan and nothing can block itself.
+
+**Batches.** Everything in one `write` happens or nothing does, also when the commit fails. The caller puts a file and its items into one batch.
+
+**Two steps.** When a key changes, the state is committed in `user.db` before the batch commits in `library.db` (ADR-0062). A crash or an error in between
+leaves the old key in `library.db`, and doing it again has the same result.
+
+**Files.**
+- A file that a listing misses is marked as gone and hidden, not deleted: its row, match and history stay 30 days. If it comes back, nothing is lost.
+- A changed size or time clears the hash. The item keeps its old key until the new fingerprint is known, and then its state is copied.
+- A fingerprint counts only if the file still has the size and time it was read with.
+- **Moved:** a new file with the fingerprint of a gone one takes the place of its row. A match stays. Without a match the name is all Koma knows, so
+  the title comes from the new name, and the state follows through the fingerprint **[Call]**.
+- **Names that were exchanged:** if a changed file has a fingerprint that the library knows from another file, it is that file under this name. The state is then
+  not copied, or renumbering the episodes of a show would mix up what was watched **[Call]**.
+
+**Items.**
+- The key of a film without a match in several parts is the fingerprint of its first part **[Call]** (left open by ADR-0062).
+- Items without a match can share a key: copies of one file, or the two episodes of one file. Shows without a match share the item too.
+- `set_match` makes files of one title versions of one item: if another item has the key already, the files go there as the next version and the other item goes.
+- An item without files and a show without episodes go at once.
+
+**Thirty days.** `clean_up` deletes what has been missing for more than 30 days, first the state in `user.db`, then the rows in `library.db`.
+- Every source must have been listed completely, starting after the item went missing. A source that is offline stops the clock.
+- Nothing is deleted while a file waits for its fingerprint, because it may be the missing one. Files in folders that are left out do not count, since
+  nothing reads them.
+- The state of a TMDB key also stays while a film, show or episode has no match, because it may be a new copy of that title **[Call]**.
+- A state whose position was saved in the last 30 days stays; a file that is left out can be played too **[Call]**.
+- The clocks are in `library.db`, so a rebuilt one starts without any and deletes nothing.
+- Files of a source that the user removed leave the library, but their state stays without a limit: taking a folder out of Koma does not delete
+  videos **[Call]**.
+
+**Left-out folders** keep the rows of their files, so their history stays. The scanner neither lists them nor marks their files as gone, and queries hide
+them. A folder is compared by its whole names: leaving out `Noir` leaves `Noir 2` in.
+
+## 5. Known limits
+- The scanner has to mark what is gone before it stores fingerprints. Otherwise a moved file counts as a copy, and a match that the user chose is lost.
+- A player that holds the old key of an item while a match changes it saves the position where nobody looks. The caller has to change no key of an item
+  that is playing, or ask for its key again.
+- When a film without a match gets its first part after its second, the position of the second part counts for the whole.
+- A file that can never be read for its fingerprint keeps everything that is missing. That costs a few rows, not history.
+- If the computer's clock jumps ahead by 30 days and every source is listed then, what is missing is forgotten too early.
+
+## 6. Tests
+Real files in temporary folders. One test makes every statement of every call fail once, on both files, and checks that `library.db` did not change and that
+doing it again gives the same result as without a failure. No coverage exclusion.

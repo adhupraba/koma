@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use rusqlite::Connection;
@@ -53,9 +54,12 @@ pub struct Backup {
 }
 
 /// The two open databases. No `Debug`, because a `Connection` prints its path.
+///
+/// Any thread can use them. Each file has a lock of its own, so what is saved in `user.db` never waits for a scan that writes
+/// `library.db`.
 pub struct Databases {
-    library: Connection,
-    user: UserDb,
+    pub(crate) library: Mutex<Connection>,
+    pub(crate) user: UserDb,
     library_state: LibraryState,
     user_state: UserState,
 }
@@ -96,8 +100,8 @@ impl Databases {
             other => other,
         }?;
         Ok(Databases {
-            library,
-            user: UserDb(user),
+            library: Mutex::new(library),
+            user: UserDb(Mutex::new(user)),
             library_state,
             user_state,
         })
@@ -127,8 +131,11 @@ impl Databases {
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`], after both files were tried.
     pub fn close(self) -> Result<(), DbError> {
-        let user = sqlite::checkpoint(&self.user.0, DbFile::User);
-        user.and(sqlite::checkpoint(&self.library, DbFile::Library))
+        let user = sqlite::checkpoint(&self.user.connection(), DbFile::User);
+        user.and(sqlite::checkpoint(
+            &sqlite::lock(&self.library),
+            DbFile::Library,
+        ))
     }
 }
 

@@ -9,6 +9,7 @@ pub mod fakes;
 #[allow(unsafe_code)]
 pub mod hw;
 pub mod item;
+pub mod library;
 pub mod location;
 pub mod media;
 pub mod playable;
@@ -18,6 +19,7 @@ pub mod subtitle;
 pub mod time;
 
 pub use item::{ItemKey, ItemState};
+pub use library::{FileId, FileStat, ItemId, ItemKind, LibraryFile};
 pub use location::{Source, SourceFolder, SourceId, VPath, VPathError};
 pub use media::{
     ChannelPosition, ChromaLocation, Chromaticity, ColourDescription, ColourMatrix,

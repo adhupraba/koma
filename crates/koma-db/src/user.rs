@@ -1,20 +1,29 @@
-//! What `user.db` holds: sources, their folders, the state of items, and settings. Every change is one statement, so it
-//! happens completely or not at all, and is on the disk when the call returns.
+//! What `user.db` holds: sources, their folders, the state of items, and settings. Every change happens completely or
+//! not at all, and is on the disk when the call returns.
 
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use koma_core::{
     ItemKey, ItemState, MediaTime, Source, SourceFolder, SourceId, SubtitleBackground,
     SubtitleColour, SubtitleSize, TextStyle, VPath,
 };
-use rusqlite::{Connection, OptionalExtension, Params};
+use rusqlite::{Connection, OptionalExtension, Params, TransactionBehavior};
 
 use crate::error::{DbError, DbFile};
+use crate::sqlite;
 
 /// The open `user.db`. No `Debug`, because a `Connection` prints its path.
 ///
 /// Every call fails with [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read or written.
-pub struct UserDb(pub(crate) Connection);
+pub struct UserDb(pub(crate) Mutex<Connection>);
+
+impl UserDb {
+    /// The connection, for one change or one answer at a time.
+    pub(crate) fn connection(&self) -> MutexGuard<'_, Connection> {
+        sqlite::lock(&self.0)
+    }
+}
 
 /// Sources and folders.
 impl UserDb {
@@ -28,7 +37,7 @@ impl UserDb {
             ON CONFLICT (root) DO UPDATE SET name = excluded.name RETURNING id";
         // Not `query_row`: it stops at the row and loses the error of a commit that fails after it.
         DbFile::User.sqlite(
-            self.0
+            self.connection()
                 .query_one(sql, [name, root], |row| row.get(0).map(SourceId)),
         )
     }
@@ -39,7 +48,7 @@ impl UserDb {
     /// See [`UserDb`].
     pub fn sources(&self) -> Result<Vec<Source>, DbError> {
         let sql = "SELECT id, name, root FROM sources ORDER BY id";
-        let rows = self.0.prepare(sql).and_then(|mut statement| {
+        let rows = self.connection().prepare(sql).and_then(|mut statement| {
             statement
                 .query_map([], |row| <(i64, String, String)>::try_from(row))
                 .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -69,7 +78,7 @@ impl UserDb {
     pub fn source_folders(&self, source: SourceId) -> Result<Vec<SourceFolder>, DbError> {
         let sql =
             "SELECT path, included, favourite FROM source_folders WHERE source = ?1 ORDER BY path";
-        let rows = self.0.prepare(sql).and_then(|mut statement| {
+        let rows = self.connection().prepare(sql).and_then(|mut statement| {
             statement
                 .query_map([source.0], |row| <(String, bool, bool)>::try_from(row))
                 .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -122,7 +131,7 @@ impl UserDb {
     pub fn item_state(&self, key: &ItemKey) -> Result<ItemState, DbError> {
         let sql = "SELECT position, watched, favourite FROM user_state WHERE key = ?1";
         let row = self
-            .0
+            .connection()
             .query_row(sql, [key.as_str()], |row| {
                 <(i64, bool, bool)>::try_from(row)
             })
@@ -180,6 +189,39 @@ impl UserDb {
     }
 }
 
+/// What the library needs when the key of an item changes or an item is gone (ADR-0062).
+impl UserDb {
+    /// Gives the item `to` what is stored for `from`, too. Watched and favourite win over not, and of two positions the one
+    /// that was saved last. Doing it again changes nothing.
+    pub(crate) fn copy_state(&self, from: &str, to: &str) -> Result<(), DbError> {
+        self.execute(
+            "INSERT INTO user_state (key, position, played, watched, favourite)
+            SELECT ?2, position, played, watched, favourite FROM user_state WHERE key = ?1
+            ON CONFLICT DO UPDATE SET
+                position = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.position ELSE position END,
+                played = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.played ELSE played END,
+                watched = max(watched, excluded.watched),
+                favourite = max(favourite, excluded.favourite)",
+            [from, to],
+        )
+    }
+
+    /// Deletes the state of these items, except of those whose position was saved at `before` (milliseconds since 1970)
+    /// or later.
+    pub(crate) fn forget(&self, keys: &[String], before: i64) -> Result<(), DbError> {
+        let mut connection = self.connection();
+        let forgotten = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .and_then(|transaction| {
+                let sql = "DELETE FROM user_state WHERE key = ?1 AND ifnull(played, 0) < ?2";
+                keys.iter()
+                    .try_for_each(|key| transaction.execute(sql, (key, before)).map(drop))
+                    .and_then(|()| transaction.commit())
+            });
+        DbFile::User.sqlite(forgotten)
+    }
+}
+
 /// Settings. One that was never set, or holds a value that this Koma does not know, has its default.
 impl UserDb {
     /// Whether every request to online services is stopped; off by default. A value that Koma does not know counts as on,
@@ -189,7 +231,9 @@ impl UserDb {
     /// See [`UserDb`].
     pub fn offline_mode(&self) -> Result<bool, DbError> {
         let sql = "SELECT value FROM settings WHERE name = 'offline-mode'";
-        let value = self.0.query_row(sql, [], |row| row.get::<_, String>(0));
+        let value = self
+            .connection()
+            .query_row(sql, [], |row| row.get::<_, String>(0));
         DbFile::User
             .sqlite(value.optional())
             .map(|value| value.is_some_and(|value| value != "off"))
@@ -217,7 +261,7 @@ impl UserDb {
             (SELECT value FROM settings WHERE name = 'subtitle-colour'),
             (SELECT value FROM settings WHERE name = 'subtitle-background')";
         let stored = self
-            .0
+            .connection()
             .query_row(sql, [], |row| <(Stored, Stored, Stored)>::try_from(row));
         let default = TextStyle::default();
         DbFile::User
@@ -253,12 +297,12 @@ impl UserDb {
     }
 
     fn execute(&self, sql: &str, params: impl Params) -> Result<(), DbError> {
-        DbFile::User.sqlite(self.0.execute(sql, params).map(drop))
+        DbFile::User.sqlite(self.connection().execute(sql, params).map(drop))
     }
 }
 
 /// Milliseconds since 1970; a clock set to an earlier time gives 0.
-fn millis(time: SystemTime) -> i64 {
+pub(crate) fn millis(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH).map_or(0, |since| {
         i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
     })

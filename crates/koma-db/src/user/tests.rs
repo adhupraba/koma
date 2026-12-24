@@ -28,7 +28,7 @@ type Step<'a> = (&'a dyn Fn(&UserDb), ItemState);
 /// When the position of an item was saved.
 fn played(user: &UserDb, key: &ItemKey) -> Option<i64> {
     let sql = "SELECT played FROM user_state WHERE key = ?1";
-    user.0
+    user.connection()
         .query_row(sql, [key.as_str()], |row| row.get(0))
         .unwrap()
 }
@@ -71,7 +71,7 @@ fn a_source_that_cannot_be_committed_is_an_error() {
     let databases = folder.open();
     let user = databases.user();
     // SQLite checks a deferred reference when it commits, after the new id was returned.
-    user.0
+    user.connection()
         .execute_batch(
             "CREATE TABLE late (source INTEGER REFERENCES sources DEFERRABLE INITIALLY DEFERRED);
             CREATE TRIGGER break_commit AFTER INSERT ON sources
@@ -206,7 +206,7 @@ fn a_path_that_koma_does_not_write_is_an_error_of_its_own() {
     let databases = folder.open();
     let user = databases.user();
     let id = user.add_source("Films", "/films").unwrap();
-    user.0
+    user.connection()
         .execute_batch("INSERT INTO source_folders (source, path) VALUES (1, '../up');")
         .unwrap();
     let unknown = Err(DbError::UnknownValue(DbFile::User));
@@ -291,6 +291,89 @@ fn only_a_position_sets_when_an_item_was_played() {
 }
 
 #[test]
+fn the_state_that_is_copied_adds_to_the_one_that_is_there() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let (from, to, fresh) = (ItemKey::movie(1), ItemKey::movie(2), ItemKey::movie(3));
+    let copy = |to: &ItemKey| user.copy_state(from.as_str(), to.as_str()).unwrap();
+    // Nothing stored: nothing copied.
+    copy(&to);
+    assert_eq!(count(user), 0);
+
+    let second = Duration::from_secs(1);
+    let save = |key, nanos, seconds| {
+        let position = MediaTime::from_nanos(nanos);
+        user.set_position(key, position, UNIX_EPOCH + second * seconds)
+            .unwrap();
+    };
+    let state = |key| {
+        let state = user.item_state(key).unwrap();
+        (state.position.as_nanos(), state.watched, state.favourite)
+    };
+    // The mark of one and the position of the other, which was never played before.
+    user.set_watched(&from, true).unwrap();
+    save(&to, 5, 0);
+    copy(&to);
+    assert_eq!((state(&to), played(user, &to)), ((5, true, false), Some(0)));
+    // A position that was saved later wins, one that was saved earlier or at the same time does not.
+    for (nanos, seconds, expected) in [
+        (7, 2, (7, 2)),
+        (8, 2, (7, 2)),
+        (9, 1, (7, 2)),
+        (6, 3, (6, 3)),
+    ] {
+        save(&from, nanos, seconds);
+        copy(&to);
+        let stored = (state(&to).0, played(user, &to).unwrap() / 1_000);
+        assert_eq!(stored, expected);
+    }
+    user.set_watched(&from, false).unwrap();
+    user.set_favourite(&from, true).unwrap();
+    for _ in 0..2 {
+        copy(&to);
+        copy(&fresh);
+        copy(&from);
+        assert_eq!(state(&to), (6, true, true));
+        assert_eq!(state(&fresh), (6, false, true));
+        assert_eq!(state(&from), (6, false, true));
+    }
+    // Never played at all, onto a mark.
+    let marked = ItemKey::movie(4);
+    user.set_favourite(&marked, true).unwrap();
+    user.copy_state(marked.as_str(), "other").unwrap();
+    user.copy_state(marked.as_str(), "other").unwrap();
+    assert_eq!(played(user, &marked), None);
+}
+
+fn count(user: &UserDb) -> i64 {
+    let sql = "SELECT count(*) FROM user_state";
+    let connection = user.connection();
+    connection.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn a_forgotten_state_is_gone_unless_it_was_played_since() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let keys = [1, 2, 3, 4].map(ItemKey::movie);
+    user.set_watched(&keys[0], true).unwrap();
+    for (key, millis) in keys[1..].iter().zip([999, 1_000, 5]) {
+        let time = UNIX_EPOCH + Duration::from_millis(millis);
+        user.set_position(key, MediaTime::from_nanos(1), time)
+            .unwrap();
+    }
+    let forget: Vec<_> = keys[..3]
+        .iter()
+        .map(|key| key.as_str().to_owned())
+        .collect();
+    user.forget(&forget, 1_000).unwrap();
+    let left = keys.map(|key| user.item_state(&key).unwrap() != ItemState::default());
+    assert_eq!(left, [false, false, true, true]);
+}
+
+#[test]
 fn offline_mode_is_off_until_it_is_turned_on() {
     let folder = Folder::new();
     assert_eq!(folder.open().user().offline_mode(), Ok(false));
@@ -300,7 +383,7 @@ fn offline_mode_is_off_until_it_is_turned_on() {
     }
     let databases = folder.open();
     let user = databases.user();
-    user.0
+    user.connection()
         .execute_batch("UPDATE settings SET value = 'later';")
         .unwrap();
     assert_eq!(user.offline_mode(), Ok(true));
@@ -329,7 +412,7 @@ fn every_subtitle_style_is_kept() {
             }
         }
     }
-    user.0
+    user.connection()
         .execute_batch("UPDATE settings SET value = 'huge' WHERE name = 'subtitle-size';")
         .unwrap();
     let expected = TextStyle {
@@ -345,8 +428,7 @@ fn every_call_reports_a_table_that_is_missing() {
     let folder = Folder::new();
     let databases = folder.open();
     let user = databases.user();
-    user.0
-        .execute_batch(
+    user.connection().execute_batch(
             "DROP TABLE source_folders; DROP TABLE sources; DROP TABLE user_state; DROP TABLE settings;",
         )
         .unwrap();

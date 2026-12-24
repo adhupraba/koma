@@ -14,7 +14,49 @@ pub(crate) struct Schemas {
 /// even in a file that is too new.
 pub(crate) const CURRENT: Schemas = Schemas {
     library: &[
-        "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
+        "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+        -- modified in nanoseconds since 1970, every other time in milliseconds. hash is that of the fingerprint (ADR-0062),
+        -- gone when a listing first missed the file.
+        CREATE TABLE files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source INTEGER NOT NULL,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            modified INTEGER NOT NULL,
+            hash BLOB CHECK (length(hash) = 32),
+            gone INTEGER,
+            UNIQUE (source, path)
+        ) STRICT;
+        CREATE INDEX files_by_hash ON files (hash);
+        -- Items without a match can share a key.
+        CREATE TABLE items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK (kind IN ('film', 'show', 'episode', 'other')),
+            key TEXT,
+            title TEXT NOT NULL,
+            year INTEGER,
+            show INTEGER REFERENCES items,
+            season INTEGER,
+            episode INTEGER,
+            added INTEGER NOT NULL,
+            state TEXT NOT NULL DEFAULT 'none' CHECK (state IN ('none', 'review', 'found', 'chosen')),
+            CHECK ((kind = 'episode') = (show IS NOT NULL) AND (kind = 'episode') = (episode IS NOT NULL))
+        ) STRICT;
+        CREATE INDEX items_by_key ON items (key);
+        CREATE INDEX items_by_show ON items (show);
+        CREATE TABLE item_files (
+            item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+            file INTEGER NOT NULL REFERENCES files ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            part INTEGER NOT NULL,
+            PRIMARY KEY (item, file),
+            UNIQUE (item, version, part)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX item_files_by_file ON item_files (file);
+        -- When the last complete listing of a source started.
+        CREATE TABLE listings (source INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
+        -- Keys that items of this library had, and since when they do not.
+        CREATE TABLE old_keys (key TEXT PRIMARY KEY, since INTEGER NOT NULL) STRICT, WITHOUT ROWID;",
     ],
     user: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
