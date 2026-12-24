@@ -1,6 +1,6 @@
 [package]
 name = "koma-fuzz"
-description = "Fuzz targets for koma-ffmpeg and koma-subs (ADR-0026), built with cargo-fuzz on a nightly toolchain"
+description = "Fuzz targets for koma-ffmpeg, koma-library and koma-subs (ADR-0026), built with cargo-fuzz on a nightly toolchain"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -17,6 +17,7 @@ members = ["."]
 libfuzzer-sys = "0.4.13"
 koma-core = { path = "../crates/koma-core", features = ["fakes"] }
 koma-ffmpeg = { path = "../crates/koma-ffmpeg", features = ["fuzz"] }
+koma-library = { path = "../crates/koma-library" }
 koma-subs = { path = "../crates/koma-subs" }
 
 [[bin]]
@@ -78,6 +79,13 @@ bench = false
 [[bin]]
 name = "libass_chunk"
 path = "fuzz_targets/libass_chunk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file_name"
+path = "fuzz_targets/file_name.rs"
 test = false
 doc = false
 bench = false

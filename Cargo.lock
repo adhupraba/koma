@@ -2683,6 +2683,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "koma-library"
+version = "0.1.0"
+dependencies = [
+ "koma-features",
+ "proptest",
+]
+
+[[package]]
 name = "koma-platform"
 version = "0.1.0"
 dependencies = [

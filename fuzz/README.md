@@ -1,6 +1,6 @@
 # koma-fuzz
 
-Fuzz targets for `koma-ffmpeg` and `koma-subs` ([ADR-0026](../docs/adr/0026-security-model.md)), built with
+Fuzz targets for `koma-ffmpeg`, `koma-library` and `koma-subs` ([ADR-0026](../docs/adr/0026-security-model.md)), built with
 `cargo-fuzz` on a dated nightly toolchain. `fuzz/` is a workspace of its own, excluded from the gated one (root
 `Cargo.toml`), so the gates of `cargo xtask ci` (clippy, coverage, mutants, `cargo deny`) do not see it; its
 `Cargo.lock` is committed. `libfuzzer-sys` 0.4.13 is licensed `(MIT OR Apache-2.0) AND NCSA`; NCSA, for the vendored
@@ -33,6 +33,8 @@ FFmpeg/libass build and its environment: `cargo xtask ffmpeg build` followed by 
 - `libass_chunk`: reuses one `koma_subs::Session` per fuzz process, resets the track with a minimal ASS header per
   input, splits the input at NUL bytes (or into up to four slices) into a `codec_private` prefix and up to four
   1,000 ms chunks, renders at fixed and input-derived timestamps, and ignores typed errors.
+- `file_name`: reads valid UTF-8 inputs as a file's path with `koma_library::name::parse` and checks that a file name
+  always gives a title. Its corpus starts from a few made-up names.
 
 Only Koma's Rust code is instrumented: FFmpeg's C code and libass itself are built without sanitizers or coverage,
 since FFmpeg is fuzzed upstream ([step 3 design](../docs/superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md#fuzzing-adr-0026)).
@@ -48,7 +50,7 @@ eval "$(cargo xtask ffmpeg env)"
 cargo +nightly-2026-12-10 check --manifest-path fuzz/Cargo.toml
 mkdir -p fuzz/corpus/demux
 find crates/koma-ffmpeg/tests/media -type f ! -name 'generate*' -exec cp {} fuzz/corpus/demux/ \;
-for target in subtitle_text srt webvtt ttml microdvd libass_script libass_chunk; do
+for target in subtitle_text srt webvtt ttml microdvd libass_script libass_chunk file_name; do
   mkdir -p "fuzz/corpus/$target"
 done
 cp crates/koma-subs/tests/fixtures/formats/* fuzz/corpus/subtitle_text/
@@ -59,6 +61,8 @@ cp crates/koma-subs/tests/fixtures/formats/sample.sub fuzz/corpus/microdvd/
 cp crates/koma-ffmpeg/tests/media/subs-ass.ass fuzz/corpus/libass_script/
 cp crates/koma-ffmpeg/tests/media/subs-ass.ass fuzz/corpus/libass_chunk/
 printf '%s\0%s' "$(cat crates/koma-ffmpeg/tests/media/subs-ass.ass)" "0,0,Default,,0,0,0,,Hello" > fuzz/corpus/libass_chunk/chunk.bin
+printf '%s' 'Tin Comet (2005)/Season 1/[Group] Tin Comet - S01E01-E02 - Dusk [1080p][1A2B3C4D].mkv' > fuzz/corpus/file_name/episode
+printf '%s' 'Glass.Harbour.1994.Extended.Cut.CD1.1080p.WEB-DL.AAC5.1.H.264-GROUP.mkv' > fuzz/corpus/file_name/film
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu demux -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu subtitle_text -- -max_total_time=60
@@ -68,6 +72,7 @@ cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu ttml -- -ma
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu microdvd -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu libass_script -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu libass_chunk -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu file_name -- -max_total_time=60
 ```
 
 The `subtitle_text` corpus is seeded from all four fixture files under
@@ -78,7 +83,7 @@ Matroska-style event line after a NUL separator. The explicit target is needed b
 musl binary and would otherwise build for its own target.
 
 `fuzz/target/`, `fuzz/corpus/` and `fuzz/artifacts/` are git-ignored. The weekly `fuzz` job of
-[`scheduled.yml`](../.github/workflows/scheduled.yml) runs all nine targets for 10 minutes each the same way and
+[`scheduled.yml`](../.github/workflows/scheduled.yml) runs all ten targets for 10 minutes each the same way and
 uploads `fuzz/artifacts/` when it fails.
 
 A 60-second run on the Linux development machine (2026-12-12, seeded with the test clips for `demux`) found no crash:
@@ -86,10 +91,11 @@ A 60-second run on the Linux development machine (2026-12-12, seeded with the te
 `cov` 499). On 2026-12-21, smoke runs of the five subtitle targets with `-runs=1000` each and their seeded fixtures
 found no crash (`cov` at the end: `subtitle_text` 1,901, `srt` 2,461, `webvtt` 2,727, `ttml` 3,691, `microdvd`
 2,369). On 2026-12-22, smoke runs of the two libass targets with `-runs=1000` each found no crash (`cov` at the end:
-`libass_script` 87, `libass_chunk` 129).
+`libass_script` 87, `libass_chunk` 129). On 2026-12-24 a 60-second run of `file_name` found no crash (218,014 runs,
+`cov` 1,792).
 
 ## A crash
 Reproduce it with
 `cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu <target> fuzz/artifacts/<target>/<file>`, fix it,
-and add a regression test to `koma-ffmpeg` or `koma-subs` that feeds the same input (from memory, as the other tests
+and add a regression test to the crate it is in that feeds the same input (from memory, as the other tests
 do). Never commit an input that holds personal data or third-party media.
