@@ -33,13 +33,14 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw] [--
 - `--glass` shows the glass test panel at start-up (default hidden); `G` then toggles from that state.
 - `--measure <seconds>` records UI-thread wall time and per-pass GPU timestamps (when supported by the adapter) for the
   given duration and logs p50/p99 summaries via `tracing` for the convert, scale, output, ambient sum, glass and
-  subtitle passes.
+  subtitle passes. It also logs the longest UI frame, the UI times of only the frames in which the subtitles changed, and how many
+  canvases were staged or uploaded directly (`late`: after the first second).
 - `--no-hw` disables hardware video decoding so staged software playback can be exercised and measured directly.
 
 ## Structure
 - `src/viewer.rs` — pure view-model (`Viewer`, `CliArgs`, `CliError`, `GlowLevel`, `parse_args`, `Key`, `Action`,
   `RenderSettings`, `glass_sigma_px`, `glass_panel_clip`, `title_suffix`, `needs_draw`, `warmup_skip`,
-  `tail_percentile`): CLI flag parsing, key-to-command, audio and subtitle track choice and render setting logic, seek
+  `tail_percentile`, `SubtitleUploads`): CLI flag parsing, key-to-command, audio and subtitle track choice and render setting logic, seek
   target accumulation and clamping, initial window sizing (80 % of work area at display aspect ratio), monitor refresh
   timing, redraw decision, render-error deduplication, glass clip arithmetic, and measurement percentile maths.
   Unit-tested with 100 % coverage and mutation testing.
@@ -67,8 +68,10 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw] [--
   device so FFmpeg hardware frames and staging buffers finish tearing down while the Vulkan device is still alive.
 - Uses `anyhow` as the temporary binary stand-in for `koma-app` until step 11 removes `koma-viewer` ([ADR-0046](../../docs/adr/0046-development-viewer-crate.md)).
 - Logs never contain file paths or user data beyond the window title ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)).
-- The renderer keeps the subtitles between draws: the window gives them to it only when they change or the renderer is
-  new, and takes them off when an image is refused. The player is told the window's physical size for drawing them.
+- The renderer keeps the subtitles between draws: the window gives them to it only when they change, the renderer is
+  new, or a hardware draw failed (which can lose staged ones), and takes them off when an image is refused. They come from
+  `Picture.staged_subtitles` via `Renderer::set_subtitles_staged`, or else from the canvas via `Renderer::set_subtitles`. Every draw is submitted in
+  the same callback, before the next direct upload. The player is told the window's physical size for drawing them.
 - The picture texture and its quarter-size glass texture (`glass_size`, both `Rgba8Unorm`) are created and recreated
   together when the window's physical size changes, whether or not the glass panel is shown, and imported into Slint
   once per texture; `G` only controls whether the renderer draws and Slint shows the glass panel. A zero-sized or

@@ -6,8 +6,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 
 ## Public API
 - `Player::new(opener, backend, on_event)` and `Player::with_video(opener, backend, video, on_event)` — start the engine,
-  optionally with a [`HardwareDevice`](../koma-ffmpeg/README.md) and a shared `wgpu::Device` (`VideoConfig`) for off-UI-thread
-  staged software uploads. `Player::command(Command)` asks for something and returns at once; the answers are `PlayerEvent`s,
+  optionally with a [`HardwareDevice`](../koma-ffmpeg/README.md) and a shared `wgpu::Device` (`VideoConfig`) for staging
+  software pictures and subtitles off the UI thread. `Player::command(Command)` asks for something and returns at once; the answers are `PlayerEvent`s,
   given to `on_event` on the engine's thread, which must not wait. `Command`, `PlayerState` and `PlayerEvent` are `koma-core`'s.
   Draw again also after `PlayerEvent::Subtitles`.
 - `Player::frame_at(Instant) -> Picture` — the picture for the moment at which the display shows it. It never waits. `fresh` says whether it is another one,
@@ -15,7 +15,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   and `skipped` how many of this film came too late. `discontinuity` marks the first picture of another epoch than the picture before (a new film, a seek or a restart),
   and `elapsed` is the media time since the picture before within one epoch (zero at a discontinuity, for the first picture and when the picture is not another one). After `Stop`, and when another film opens, there is none until the next one arrives; after a seek the old one stays.
   `media` is the picture's `Playable` time. `subtitles` is the `SubtitleCanvas` to draw over it, `None` when nothing
-  shows, and `fresh_subtitles` says that it is another thing than the last time, also when it is gone. Subtitles of
+  shows, and `fresh_subtitles` says that it is another thing than the last time, also when it is gone. `staged_subtitles` carries them in a pre-filled
+  [`SubtitleSlot`](../koma-render/README.md) on the first call that sees them; without one (no staging device, no free buffer, or a new
+  renderer) the caller uploads `subtitles` itself. Subtitles of
   another epoch than the picture are never given; `busy` is also set while their queue is in use.
 - `Player::set_subtitle_output((width, height))` — the size in physical pixels of the surface the picture is shown in,
   which subtitles are drawn for; the video's display size until called. Giving the same size again changes nothing. `SubtitleCanvas` and `Rect` are `koma-subs`'s,
@@ -40,7 +42,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - `gpu_frame(frame, sample_aspect) -> Option<GpuFrame<'_>>` — borrows a hardware-decoded [`VideoFrame`](../koma-ffmpeg/README.md)'s zero-copy
   surface together with its colour and HDR metadata as a [`GpuFrame`](../koma-render/README.md), returning `None` for software or empty frames.
 - `subtitle_image(canvas) -> SubtitleImage<'_>` — borrows a `SubtitleCanvas`'s pixels and size for
-  [`Renderer::set_subtitles`](../koma-render/README.md) without copying; the content box is the canvas's dirty box.
+  [`Renderer::set_subtitles`](../koma-render/README.md) and `SubtitleStaging::write` without copying; the content box is the canvas's dirty box.
 
 ## Internals
 - `Player` is a handle: the engine thread runs `engine::Engine`, which gives the `Core` every message and the time, and performs its actions on the demux,
@@ -71,7 +73,8 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   thread moves it, but never by a picture from before that `Go`.
 - `subtitles::queue::CanvasQueue` carries at most two subtitle changes, each with its epoch and first picture time, to the thread that shows the
   pictures, and canvases back to be drawn in again: at most four canvases exist, 33 MB at 1920 × 1080 and
-  133 MB at 3840 × 2160 ([render times](../../docs/testing/performance.md#step-6c-subtitle-render-time-2026-12-22)). That thread only tries the lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
+  133 MB at 3840 × 2160 ([render times](../../docs/testing/performance.md#step-6c-subtitle-render-time-2026-12-22)). That thread only tries the lock. Each change can also hold
+  its canvas in an upload buffer (`SubtitleSlot`). Dropping one calls into `wgpu`, so the queue drops them after it has released its lock. `FrameQueue::upcoming` names the pictures to draw ahead for, and
   `set_follower` wakes the drawing thread when one comes or is taken. Switching off, closing a film, a track
   that fails and a crash of the thread clear the queue instead (`CanvasQueue::clear`): the next take removes what
   shows whatever the epoch of the picture, because the queue of pictures can be in another one by then. `subtitles::layout` gives the canvas size (the output, else the display size
@@ -80,7 +83,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   time (picture time minus the delay), and publishes a canvas only when it differs or has to be seen. It draws all of
   them again after a new epoch, track, delay, style, output size or video size, and after a line arrives that starts at
   or before the last picture drawn. ASS packets of the first part go to `libass` as they are, and those of later parts get
-  a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. A canvas or renderer that cannot be made is told once, and a new output size tries
+  a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. With a staging device it copies each
+  canvas into a buffer of a `koma_render::SubtitleStaging` ring before it publishes it; with every buffer in use the canvas goes without. The ring
+  goes when no track is selected and when the canvas size changes. A canvas or renderer that cannot be made is told once, and a new output size tries
   again; a track that cannot be decoded is told once. A decoded line without a
   duration shows for 5 s.
   PGS, VobSub and DVB tracks are drawn without `libass` (`subtitles::bitmap`): each picture is scaled from the size the
@@ -128,8 +133,9 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
 - A thread that panics, or cannot start, is an `Error`. The next play, seek or open starts it again; the others go on living. What a replaced demux thread
   still says or how it ends counts for nothing. A panic is caught at the thread's entry, and its end is told after the unwinding.
 - A panic of the engine thread gives `on_event` an `Error(Failed)`; the player then takes no more commands, and a new one has to be made.
-- Dropping the `Player` closes every mailbox and waits at most 100 ms for the threads, then up to 2 s for the video thread to release GPU resources
-  (`Staging` buffers and hardware decoders). A thread that hangs in a call of the system is left to the end of the process.
+- Dropping the `Player` closes every mailbox and waits at most 100 ms for the threads, then up to 2 s for the video thread, and with a staging device
+  the subtitle thread, to release GPU resources (`Staging` and `SubtitleStaging` buffers and hardware decoders). A sidecar read that hangs in the system
+  therefore delays closing by 2 s when subtitles are staged. A thread that hangs in a call of the system is left to the end of the process.
 - The sound device is suspended after 5 s in `Paused`, `Ended` or `Error`, but never while playback waits for data: nothing would wake it then.
 - A command and the interrupt that ends a read change under one lock, and the thread clears the interrupt when it takes the commands. So no interrupt is
   lost, and none hits the work that follows.
@@ -177,5 +183,6 @@ documents, and a test that timed it failed on Windows in CI (2026-12-23). Nor do
 default, because mutation testing repeats them, so run it with `PROPTEST_CASES=300000` and `--release` (12 s) after a change to `core`.
 
 The tests that need a GPU take it from `test_media::shared_gpu()`, which opens one device for the whole test binary and lends it to one test at a time.
+They wait with `poll(wait_indefinitely)` and set no deadline of their own, because a software GPU can take seconds for one wait.
 They must not call `open_device()` themselves: a second Vulkan instance can crash the loader
 ([ADR-0057](../../docs/adr/0057-one-test-device-from-open-device.md)).

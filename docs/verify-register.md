@@ -100,20 +100,20 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | | **Subtitles** | | | | |
 | V-96 | `chardetng` 1.0.0 detects real-world legacy subtitle files (Windows-1252, CP1251, Shift_JIS, GBK, Big5) as reliably as the generated multi-sentence test texts; UTF-16 BOM/NUL handling is test-covered | [text](../crates/koma-subs/src/text.rs), [README](../crates/koma-subs/README.md) | resolved on the owner's real subtitle samples (not run in step 6d, which used synthetic clips only) | Claude | Open |
 | V-100 | GPG fingerprints of the pinned tarballs on the projects' own pages (keys checked from keyservers only; HarfBuzz/FriBidi publish no signature) | [ffmpeg.toml](../xtask/ffmpeg.toml), [pins.rs](../xtask/src/ffmpeg/pins.rs) | check each project's own key page | Claude | Open |
-| V-112 | With staged subtitles the viewer's UI thread stays at or under 2 ms p99 (about 1.3 ms expected) on both GPUs | [subtitle upload design §1, §9](superpowers/specs/2026-12-24-subtitle-upload-design.md#1-answer) | `koma-viewer --measure` when the player uses the staging ring | Claude | Open |
-| V-113 | The RTX 4060's slow subtitle uploads with little load come from its low power state and link, and the subtitle thread's copy may compete with the submit | [subtitle upload design §2](superpowers/specs/2026-12-24-subtitle-upload-design.md#2-where-the-time-goes) | the light-clip run with power state and link logged | Claude | Open |
 | V-114 | Mapped upload memory is slow to read, so the canvas is composed in normal memory | [subtitle upload design §3](superpowers/specs/2026-12-24-subtitle-upload-design.md#3-approach) | only if composing straight into the buffer is considered | Claude | Open |
-| V-115 | Drawing and staging a typeset picture at 3072 × 1728 fits a 24 fps frame (about 21 to 26 ms to draw if it scales with the pixels) | [subtitle upload design §11](superpowers/specs/2026-12-24-subtitle-upload-design.md#11-risks) | measured together when the player uses the staging ring | Claude | Open |
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
 
 ## Closed on 2026-12-24
-Closed by the owner's checks by hand of the gallery and of `koma-viewer`.
+Closed by the owner's checks by hand of the gallery and of `koma-viewer`, and by the measurements of the staged subtitle upload.
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-24: look of a frameless window on GNOME Wayland (shadow, corners) | the owner ran the listed steps with the gallery and reported them working, so Linux keeps the frameless window ([ADR-0020](adr/0020-window-chrome-and-resizing.md)'s marker stays in its accepted, unchanged body) | [README](../crates/koma-ui/README.md) |
 | V-73: on a real trackpad, a swipe up or down over a `Shelf` that drifts sideways scrolls the page | the owner ran the listed steps with the gallery and reported them working | [Slint mapping](design/slint-mapping.md), [README](../crates/koma-ui/README.md) |
 | V-97: the subtitle style tokens (white, yellow, outline, box, sizes) read well over real video | the owner says that subtitles over video look good; the keys `Y` (white or yellow) and `B` (outline or box) work on a plain-text `.srt` over a synthetic clip. The owner did not report on single sizes or displays | [README](../crates/koma-subs/README.md), [style.rs](../crates/koma-subs/src/style.rs) |
+| V-112: with staged subtitles the viewer's UI thread stays at or under 2 ms p99 (about 1.3 ms expected) on both GPUs | yes, with synthetic clips on Linux: at most 1.154 ms (AMD 780M) and 0.715 ms (RTX 4060) in any run | [performance](testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24) |
+| V-113: the RTX 4060's slow subtitle uploads with little load come from its low power state and link, and the subtitle thread's copy may compete with the submit | not reproduced, cause not proven: during playback the viewer's redraws keep the card in P0 or P3 with the full link, and a light 1080p clip uploads as fast as a 4K one. A change while the card sleeps has not been measured | [performance](testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24) |
+| V-115: drawing and staging a typeset picture at 3072 × 1728 fits a 24 fps frame | yes, with little room: 25 to 30 ms mean, up to 36 ms p95; one change of about 1,510 took 41.98 ms, over the 41.7 ms of a picture | [performance](testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24) |
 
 ## Closed on 2026-12-23
 Closed by phase 1 step 7 (tasks 2 and 11, and the comparison of the gallery with the mock-up in task 15).

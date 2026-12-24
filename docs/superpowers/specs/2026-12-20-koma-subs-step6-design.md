@@ -242,7 +242,8 @@ multi-part titles later).
 - The box reaches the texture in one of two ways ([subtitle upload design](2026-12-24-subtitle-upload-design.md), 2026-12-24):
   `set_subtitles` copies it on the calling thread with `queue.write_texture`; or the subtitle thread copies it into a
   buffer of a `SubtitleStaging` ring, `Renderer::set_subtitles_staged` takes the slot, and the next draw's encoder
-  copies it to the texture just before the pass. The player uses the first way until the second pull request of that design.
+  copies it to the texture just before the pass. `koma-player` uses the second way when it has a
+  staging device, and the viewer falls back to the first for a canvas without a buffer.
 - **Resize [Call]:** while a canvas for the new output size is not ready (one or two frames during a live resize), the
   pass draws the newest canvas stretched to the new size with bilinear filtering, so subtitles neither vanish nor jump;
   the f64 reference covers the 1:1 and the stretched case.
@@ -254,7 +255,7 @@ multi-part titles later).
   GPUs. Budget: under 0.1 ms p50 on the RTX 4060 and the AMD 780M **[Call]**. **Outcome (2026-12-22):** met, at
   0.043 ms (AMD) and 0.011 ms (RTX 4060) p50 with the bicubic scaler. Uploading a large box on the UI thread is over
   the 2 ms UI budget ([results](../../testing/performance.md#step-6d-subtitle-pass-and-upload-2026-12-22)); the staged way
-  is meant to fix that and is not yet measured in the viewer.
+  meets it: at most 1.15 ms p99 with synthetic clips ([results](../../testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24)).
 
 ### 6.7 `koma-ffmpeg`, `koma-core` and `koma-player`
 - **`koma-ffmpeg`:** `SubtitleDecoder` (owner of the codec context; `decode(&Packet) -> Result<Option<Subtitle>, _>`
@@ -360,7 +361,7 @@ contents.
 3. Linux uses the system fontconfig, FreeType, HarfBuzz and FriBidi; Windows and macOS bundle the stack.
 4. One packet store for all subtitle streams (32 MiB) for instant switching; no re-seek on subtitle change.
 5. A subtitle thread renders ahead into a canvas ring; the UI thread only uploads (measured in 6d: the upload of a
-   large box is itself over the UI budget, a deferred finding in `docs/progress.md`).
+   large box is itself over the UI budget, so since 2026-12-24 the subtitle thread also makes that copy).
 6. Subtitles stay in the video rectangle (not the letterbox bars) in phase 1; a stretched stale canvas during resize.
 7. Sidecars are discovered by the caller before `Open` and become tracks of the Playable; single-segment films only.
 8. Size scales with the video rectangle from the mock-up's reference; new token `subtitle-box` (ink at 75 %).

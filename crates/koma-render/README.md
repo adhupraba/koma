@@ -121,7 +121,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `SubtitleStaging::new(device)` allocates no buffer; `write(&image)` copies the content box and its border into a free one. It
   returns `RenderError::StagingFull` when every buffer is in use, the device is lost or it allows none that large (use
   `set_subtitles` then), and `RenderError::SubtitleImage` for an image that `set_subtitles` would refuse or one without
-  content. `koma-player` does not use it yet.
+  content. The subtitle thread of `koma-player` uses it.
 
 - `glass::glass_size(target) -> (u32, u32)` (re-exported at the crate root) — the size of the glass texture for a
   `target`-sized picture: a quarter of each side, rounded up, at least 1. The caller recreates the picture and glass
