@@ -81,10 +81,15 @@ fn connect(folder: &Path, file: DbFile, migrations: &[&str]) -> Result<(Connecti
     let version = version(&connection, file, migrations)?;
     let settings = match file {
         // May lose the last changes at a power loss, never its consistency; a scan finds them again.
-        DbFile::Library => "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+        DbFile::Library => {
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;"
+        }
         // Every change is on the disk when it returns, and so is a backup made with this connection.
         DbFile::User => {
-            concat!("PRAGMA journal_mode = WAL;", durable!())
+            concat!(
+                "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;",
+                durable!()
+            )
         }
     };
     file.sqlite(connection.execute_batch(settings))

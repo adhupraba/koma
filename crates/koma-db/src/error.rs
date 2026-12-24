@@ -65,6 +65,9 @@ pub enum DbError {
     /// The file is a database, but not this one of Koma's.
     #[error("{0} is a database of something else")]
     Foreign(DbFile),
+    /// The file is sound, but a row holds a value that Koma does not write.
+    #[error("{0} holds a value that Koma does not know")]
+    UnknownValue(DbFile),
     /// Another error of `SQLite`.
     #[error("SQLite error {code} in {file}")]
     Sqlite {

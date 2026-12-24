@@ -56,6 +56,7 @@ fn a_new_file_gets_its_mark_version_and_settings() {
         assert_eq!(number(&connection, "PRAGMA user_version"), 2);
         assert_eq!(number(&connection, "PRAGMA synchronous"), synchronous);
         assert_eq!(number(&connection, "PRAGMA fullfsync"), fullfsync);
+        assert_eq!(number(&connection, "PRAGMA foreign_keys"), 1);
         assert_eq!(text(&connection, "PRAGMA journal_mode"), "wal");
         assert_eq!(
             text(&connection, "SELECT title FROM films"),
@@ -108,7 +109,8 @@ fn a_failed_migration_changes_nothing() {
     );
     let connection = user(&folder, &[V1]).unwrap();
     assert_eq!(number(&connection, "PRAGMA user_version"), 1);
-    assert_eq!(number(&connection, "SELECT count(*) FROM sqlite_schema"), 1);
+    let half = "SELECT count(*) FROM sqlite_schema WHERE name = 'half'";
+    assert_eq!(number(&connection, half), 0);
 }
 
 #[test]
