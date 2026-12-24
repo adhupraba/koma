@@ -18,8 +18,11 @@ pub mod source;
 pub mod subtitle;
 pub mod time;
 
-pub use item::{ItemKey, ItemState};
-pub use library::{FileId, FileStat, ItemId, ItemKind, LibraryFile};
+pub use item::{ItemKey, ItemState, Progress};
+pub use library::{
+    Card, CardKind, FileId, FileStat, ItemFile, ItemId, ItemKind, LibraryCounts, LibraryFile,
+    SearchHits, TitleKind, TitleOrder, TitleQuery,
+};
 pub use location::{Source, SourceFolder, SourceId, VPath, VPathError};
 pub use media::{
     ChannelPosition, ChromaLocation, Chromaticity, ColourDescription, ColourMatrix,

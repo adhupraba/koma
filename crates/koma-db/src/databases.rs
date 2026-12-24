@@ -10,6 +10,7 @@ use rusqlite::Connection;
 
 use crate::error::{DbError, DbFile};
 use crate::files::{self, Numbered};
+use crate::queries;
 use crate::schema::{CURRENT, Schemas};
 use crate::sqlite;
 use crate::user::UserDb;
@@ -56,8 +57,11 @@ pub struct Backup {
 /// The two open databases. No `Debug`, because a `Connection` prints its path.
 ///
 /// Any thread can use them. Each file has a lock of its own, so what is saved in `user.db` never waits for a scan that writes
-/// `library.db`.
+/// `library.db`. What the screens read has a connection of its own and waits for neither.
 pub struct Databases {
+    /// Reads both files for the screens. The first to close, because the last connection to a file removes its log, and
+    /// one that only reads cannot.
+    pub(crate) reader: Mutex<Connection>,
     pub(crate) library: Mutex<Connection>,
     pub(crate) user: UserDb,
     library_state: LibraryState,
@@ -99,7 +103,8 @@ impl Databases {
             }
             other => other,
         }?;
-        Ok(Databases {
+        queries::open(folder).map(|reader| Databases {
+            reader: Mutex::new(reader),
             library: Mutex::new(library),
             user: UserDb(Mutex::new(user)),
             library_state,

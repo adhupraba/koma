@@ -4,8 +4,8 @@ Koma's two SQLite files ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)): `li
 `user.db`, which nothing can. So far it opens, migrates, backs up, checks and replaces them
 ([design](../../docs/superpowers/specs/2026-12-24-koma-db-foundation-design.md)), and `user.db` holds sources, their folders, the state of
 items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tables-design.md)). `library.db` holds files and the items they
-belong to, with versions and parts ([design](../../docs/superpowers/specs/2026-12-24-library-db-tables-design.md)). Queries for the screens,
-search and the job queue follow.
+belong to, with versions and parts ([design](../../docs/superpowers/specs/2026-12-24-library-db-tables-design.md)). It answers what the screens
+ask and searches ([design](../../docs/superpowers/specs/2026-12-24-library-queries-design.md)). The job queue follows.
 
 ## Public API
 - `Databases::open(folder)`: opens both files, creates what is missing, migrates, and replaces a `library.db` that is damaged or belongs
@@ -24,6 +24,8 @@ search and the job queue follow.
     What the user chose is stored there too and applied again when the content or the show is new, but not to other
     content under the same name ([ADR-0063](../../docs/adr/0063-watch-history-follows-the-content.md)). Both can make items one: use the returned id, and no
     id of an item that was read before `set_fingerprint`.
+- What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
+  show of them; `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards`, which answers for any id it is given.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
@@ -44,9 +46,12 @@ search and the job queue follow.
   `files::rename` refuses a name that is taken.
 - The version is read before any table (`version`): a schema that a newer SQLite wrote looks damaged to this one.
 - A database moves together with its `-wal`, `-shm` and `-journal` files (`files::rename`).
-- Any thread can use `Databases`. Each file has one connection behind its own lock. A batch holds the lock of `library.db` and takes that of
+- What the screens read has a third connection, which only reads both files and waits for no batch; it sees what was committed. It must close first (`Databases::reader`).
+- `items.sort_title` is written wherever a title is (`title::sort_title`). Triggers keep the table `search` as `items` is.
+- Every question starts with `hidden!`, or it shows files that are gone or left out.
+- Any thread can use `Databases`. Each file has one connection behind its own lock for changes. A batch holds the lock of `library.db` and takes that of
   `user.db` for one change at a time, never the other way round; so saving a position never waits for a scan, and the two cannot block each other.
-  Inside `write` only `Databases::user` may be used, because the lock is not reentrant.
+  Inside `write` neither `write`, `files` nor `clean_up` may be used, because the lock is not reentrant.
 - When a key changes or state is deleted, `user.db` is committed before `library.db` (ADR-0062). What fails in between is done again.
 - The 30 days are counted in `library.db` (`files.gone`, `old_keys`), so a new one deletes nothing.
 - The scanner puts a file and its items into one batch, marks missing files before it stores fingerprints, neither lists nor marks files
@@ -66,4 +71,7 @@ search and the job queue follow.
 ## How to test
 `cargo test -p koma-db`. The tests write real files to temporary folders. The first build compiles SQLite and needs a C
 compiler. A test lets every statement of every change fail once, through the authorizer of SQLite (feature `hooks` of `rusqlite`, in tests only). A new
-change gets a line there. The mutation gate does not change SQL text, so check by hand that a test fails for each condition in a statement. From the first release that opens these files, a new migration needs a test with a file of every released version.
+change gets a line there, and a new question one in `QUESTIONS`. The mutation gate does not change SQL text, so check by hand that a test fails for each condition in a statement. From the first release that opens these files, a new migration needs a test with a file of every released version.
+
+`cargo run --release -p koma-db --example measure` measures the questions on made-up libraries of 10,000 and 50,000 items
+([results](../../docs/testing/performance.md#library-queries-2026-12-24)).

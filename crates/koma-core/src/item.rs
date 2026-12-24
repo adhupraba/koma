@@ -48,6 +48,12 @@ impl ItemKey {
         )
     }
 
+    /// A key that was stored before, as [`ItemKey::as_str`] gave it.
+    #[must_use]
+    pub fn stored(text: String) -> ItemKey {
+        ItemKey(text)
+    }
+
     /// The key as it is stored.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -59,6 +65,17 @@ impl fmt::Debug for ItemKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ItemKey(..)")
     }
+}
+
+/// How far the user is with an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Never started, and not marked as watched. A show: none of its episodes is.
+    Unwatched,
+    /// Has a position to go on from. A show: one of its episodes has, or only some are watched.
+    InProgress,
+    /// Marked as watched. A show: all its episodes are.
+    Watched,
 }
 
 /// What the user did with an item. The default is that of an item nobody has touched.
@@ -90,6 +107,7 @@ mod tests {
         ];
         for (key, text) in cases {
             assert_eq!(key.as_str(), text);
+            assert!(ItemKey::stored(text.to_owned()) == key, "{text}");
         }
     }
 

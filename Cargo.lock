@@ -2640,6 +2640,7 @@ dependencies = [
 name = "koma-db"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "koma-core",
  "koma-features",
  "rusqlite",

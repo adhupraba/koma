@@ -10,8 +10,10 @@ mod databases;
 mod error;
 mod files;
 mod library;
+mod queries;
 mod schema;
 mod sqlite;
+mod title;
 mod user;
 
 pub use databases::{

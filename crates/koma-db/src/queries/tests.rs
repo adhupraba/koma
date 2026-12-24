@@ -1,0 +1,1025 @@
+use std::time::SystemTime;
+
+use koma_core::{FileId, FileStat, ItemKind};
+use rusqlite::hooks::{AuthAction, Authorization};
+use tempfile::TempDir;
+
+use super::*;
+use crate::LibraryBatch;
+
+struct Library {
+    // Before the folder, because Windows deletes no open file.
+    databases: Databases,
+    folder: TempDir,
+    source: SourceId,
+}
+
+fn day(number: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs((20_000 + number) * 86_400)
+}
+
+const ALL: TitleQuery = TitleQuery {
+    kind: None,
+    progress: None,
+    order: TitleOrder::Added,
+    limit: None,
+};
+
+impl Library {
+    fn new() -> Library {
+        let folder = tempfile::tempdir().unwrap();
+        let databases = Databases::open(folder.path()).ok().unwrap();
+        let source = databases.user().add_source("Films", "/films").unwrap();
+        Library {
+            databases,
+            folder,
+            source,
+        }
+    }
+
+    fn write<T>(&self, now: u64, change: impl FnOnce(&LibraryBatch<'_>) -> T) -> T {
+        let write = self.databases.write(day(now), |batch| Ok(change(batch)));
+        write.unwrap()
+    }
+
+    fn path(&self, path: &str) -> VPath {
+        VPath::new(self.source, path).unwrap()
+    }
+
+    /// Adds a file whose fingerprint comes from its path.
+    fn file(&self, path: &str) -> FileId {
+        let stat = stat(path);
+        self.write(0, |batch| {
+            let file = batch.save_file(&self.path(path), stat).unwrap();
+            assert!(batch.set_fingerprint(file, stat, &hash(path)).unwrap());
+            file
+        })
+    }
+
+    fn item(&self, kind: ItemKind, title: &str, year: Option<u16>, path: &str, now: u64) -> ItemId {
+        let file = self.file(path);
+        self.write(now, |batch| {
+            let item = batch.add_item(kind, title, year).unwrap();
+            batch.add_part(item, file, 1).unwrap();
+            item
+        })
+    }
+
+    fn film(&self, title: &str, year: u16, now: u64) -> ItemId {
+        let path = format!("{title} {year}.mkv");
+        self.item(ItemKind::Film, title, Some(year), &path, now)
+    }
+
+    /// A show with an episode for each season and number, in the folder of its title.
+    fn show(
+        &self,
+        title: &str,
+        episodes: &[(Option<u16>, u16)],
+        now: u64,
+    ) -> (ItemId, Vec<ItemId>) {
+        let key = ItemKey::unmatched_show(title, None).unwrap();
+        let show = self.write(now, |batch| batch.add_show(&key, title, None).unwrap());
+        let episode = |&(season, episode): &(Option<u16>, u16)| {
+            let kind = ItemKind::Episode {
+                show,
+                season,
+                episode,
+            };
+            let name = format!("Part {episode}");
+            let path = format!("{title}/{season:?} {episode}.mkv");
+            self.item(kind, &name, None, &path, now)
+        };
+        (show, episodes.iter().map(episode).collect())
+    }
+
+    fn card(&self, item: ItemId) -> Card {
+        self.databases.cards(&[item]).unwrap().remove(0)
+    }
+
+    fn position(&self, item: ItemId, seconds: i64, now: u64) {
+        let key = self.card(item).key.unwrap();
+        let position = MediaTime::from_nanos(seconds * 1_000_000_000);
+        let user = self.databases.user();
+        user.set_position(&key, position, day(now)).unwrap();
+    }
+
+    fn watch(&self, item: ItemId) {
+        let key = self.card(item).key.unwrap();
+        self.databases.user().set_watched(&key, true).unwrap();
+    }
+
+    fn leave_out(&self, folder: &str) {
+        let user = self.databases.user();
+        user.set_folder_included(&self.path(folder), false).unwrap();
+    }
+
+    fn gone(&self, path: &str) {
+        let files = self.databases.files(self.source).unwrap();
+        let file = files.iter().find(|file| file.path.path() == path).unwrap();
+        self.write(1, |batch| batch.file_gone(file.id).unwrap());
+    }
+
+    fn titles(&self, query: TitleQuery) -> Vec<String> {
+        self.names(&self.databases.titles(query).unwrap())
+    }
+
+    fn names(&self, items: &[ItemId]) -> Vec<String> {
+        let cards = self.databases.cards(items).unwrap();
+        cards.into_iter().map(|card| card.title).collect()
+    }
+
+    /// The films, shows and episodes that a search finds, each group after a `|`.
+    fn search(&self, text: &str) -> String {
+        let hits = self.databases.search(text).unwrap();
+        let group = |items: &[ItemId]| self.names(items).join(", ");
+        format!(
+            "{}|{}|{}",
+            group(&hits.films),
+            group(&hits.shows),
+            group(&hits.episodes)
+        )
+    }
+}
+
+fn stat(path: &str) -> FileStat {
+    FileStat {
+        size: 1000 + path.len() as u64,
+        modified: day(0),
+    }
+}
+
+fn hash(path: &str) -> [u8; 32] {
+    let mut hash = [0_u8; 32];
+    for (at, byte) in path.bytes().enumerate() {
+        hash[at % 32] = byte.wrapping_add(hash[at % 32].wrapping_mul(31));
+    }
+    hash
+}
+
+#[test]
+fn films_and_shows_come_in_every_order() {
+    let library = Library::new();
+    library.film("The Lantern", 1994, 1);
+    library.film("Glass Harbour", 2001, 2);
+    library.film("Élan", 2001, 3);
+    library.film("Lantern", 1950, 5);
+    library.show("Static Bloom", &[(Some(1), 1)], 4);
+    library.item(ItemKind::Other, "clip", None, "clip.mp4", 6);
+    let titles = |kind, order, limit| {
+        library.titles(TitleQuery {
+            kind,
+            order,
+            limit,
+            progress: None,
+        })
+    };
+    assert_eq!(
+        titles(None, TitleOrder::Added, None),
+        [
+            "Lantern",
+            "Static Bloom",
+            "Élan",
+            "Glass Harbour",
+            "The Lantern"
+        ]
+    );
+    assert_eq!(
+        titles(None, TitleOrder::Title, None),
+        [
+            "Élan",
+            "Glass Harbour",
+            "Lantern",
+            "The Lantern",
+            "Static Bloom"
+        ]
+    );
+    assert_eq!(
+        titles(None, TitleOrder::Year, None),
+        [
+            "Élan",
+            "Glass Harbour",
+            "The Lantern",
+            "Lantern",
+            "Static Bloom"
+        ]
+    );
+    assert_eq!(
+        titles(Some(TitleKind::Film), TitleOrder::Added, Some(2)),
+        ["Lantern", "Élan"]
+    );
+    assert_eq!(
+        titles(Some(TitleKind::Show), TitleOrder::Title, None),
+        ["Static Bloom"]
+    );
+}
+
+#[test]
+fn a_filter_tells_how_far_the_user_is() {
+    let library = Library::new();
+    let films = ["New", "Begun", "Seen", "Again"].map(|title| library.film(title, 2000, 1));
+    library.position(films[1], 60, 1);
+    library.watch(films[2]);
+    library.watch(films[3]);
+    library.position(films[3], 60, 1);
+    let episodes = [(Some(1), 1), (Some(1), 2)];
+    let show = |title: &str| library.show(title, &episodes, 1).1;
+    show("Untouched");
+    library.position(show("Started")[1], 60, 1);
+    library.watch(show("Half")[0]);
+    let whole = show("Whole");
+    library.watch(whole[0]);
+    library.watch(whole[1]);
+    let twice = show("Twice");
+    library.watch(twice[0]);
+    library.watch(twice[1]);
+    library.position(twice[0], 60, 1);
+
+    for (progress, films, shows) in [
+        (Progress::Unwatched, vec!["New"], vec!["Untouched"]),
+        (
+            Progress::InProgress,
+            vec!["Again", "Begun"],
+            vec!["Half", "Started", "Twice"],
+        ),
+        (Progress::Watched, vec!["Seen"], vec!["Whole"]),
+    ] {
+        for (kind, expected) in [(TitleKind::Film, films), (TitleKind::Show, shows)] {
+            let query = TitleQuery {
+                kind: Some(kind),
+                progress: Some(progress),
+                order: TitleOrder::Title,
+                limit: None,
+            };
+            let found = library.databases.titles(query).unwrap();
+            assert_eq!(library.names(&found), expected, "{progress:?}");
+            let cards = library.databases.cards(&found).unwrap();
+            assert!(cards.iter().all(|card| card.progress == progress));
+        }
+    }
+}
+
+#[test]
+fn a_mark_on_the_key_of_a_show_does_not_watch_it() {
+    let library = Library::new();
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.watch(show);
+    let card = library.card(show);
+    assert_eq!(card.progress, Progress::Unwatched);
+    assert!(card.state.watched);
+}
+
+#[test]
+fn a_card_holds_what_is_stored() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    library.position(film, 75, 1);
+    let key = library.card(film).key.unwrap();
+    library.databases.user().set_favourite(&key, true).unwrap();
+    let path = "Glass Harbour 1994.mkv";
+    let expected = Card {
+        id: film,
+        kind: CardKind::Film,
+        key: Some(ItemKey::file(stat(path).size, &hash(path))),
+        title: "Glass Harbour".to_owned(),
+        show_title: None,
+        year: Some(1994),
+        state: ItemState {
+            position: MediaTime::from_nanos(75_000_000_000),
+            watched: false,
+            favourite: true,
+        },
+        progress: Progress::InProgress,
+    };
+    assert_eq!(library.card(film), expected);
+
+    let numbers = [(Some(1), 1), (Some(1), 2), (Some(2), 1), (Some(0), 4)];
+    let (show, episodes) = library.show("Static Bloom", &numbers, 1);
+    library.watch(episodes[1]);
+    let card = library.card(show);
+    let kind = CardKind::Show {
+        seasons: 2,
+        episodes: 4,
+        watched: 1,
+    };
+    assert_eq!((card.kind, card.progress), (kind, Progress::InProgress));
+    let card = library.card(episodes[3]);
+    let kind = CardKind::Episode {
+        show,
+        season: Some(0),
+        episode: 4,
+    };
+    assert_eq!(card.kind, kind);
+    assert_eq!(card.show_title.as_deref(), Some("Static Bloom"));
+    assert_eq!((card.year, card.state), (None, ItemState::default()));
+
+    let other = library.write(1, |batch| {
+        let clip = batch.save_file(&library.path("clip.mp4"), stat("clip.mp4"));
+        let item = batch.add_item(ItemKind::Other, "clip", None).unwrap();
+        batch.add_part(item, clip.unwrap(), 1).unwrap();
+        item
+    });
+    let card = library.card(other);
+    // Without a fingerprint there is no key yet.
+    assert!(card.kind == CardKind::Other && card.key.is_none());
+    assert_eq!(card.progress, Progress::Unwatched);
+
+    let wanted = [show, ItemId(999), film, show];
+    assert_eq!(
+        library.names(&wanted),
+        ["Static Bloom", "Glass Harbour", "Static Bloom"]
+    );
+    assert_eq!(library.databases.cards(&[]), Ok(vec![]));
+}
+
+#[test]
+fn episodes_come_by_number_and_specials_last() {
+    let library = Library::new();
+    let numbers = [
+        (Some(0), 1),
+        (Some(2), 1),
+        (Some(1), 10),
+        (Some(1), 9),
+        (None, 3),
+    ];
+    let (show, episodes) = library.show("Static Bloom", &numbers, 1);
+    library.show("Glass Harbour", &[(Some(1), 1)], 1);
+    let order = [4, 3, 2, 1, 0].map(|at: usize| episodes[at]);
+    assert_eq!(library.databases.episodes(show), Ok(order.to_vec()));
+}
+
+#[test]
+fn what_was_played_last_comes_first() {
+    let library = Library::new();
+    let films = ["One", "Two", "Three", "Four"].map(|title| library.film(title, 2000, 1));
+    let (_, episodes) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.position(films[0], 60, 3);
+    library.position(films[1], 60, 5);
+    library.position(films[2], 0, 6);
+    library.watch(films[3]);
+    library.position(episodes[0], 60, 4);
+    let watching = |limit| library.databases.continue_watching(limit).unwrap();
+    assert_eq!(watching(9), [films[1], episodes[0], films[0]]);
+    assert_eq!(watching(2), [films[1], episodes[0]]);
+    // The state of something that is not in the library stands for nothing.
+    let user = library.databases.user();
+    user.set_position(&ItemKey::movie(7), MediaTime::from_nanos(9), day(9))
+        .unwrap();
+    assert_eq!(watching(1), [films[1]]);
+}
+
+#[test]
+fn two_episodes_of_one_file_are_watched_as_one() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    let file = library.databases.files(library.source).unwrap()[0].id;
+    let kind = ItemKind::Episode {
+        show,
+        season: Some(1),
+        episode: 2,
+    };
+    library.write(1, |batch| {
+        let second = batch.add_item(kind, "Part 2", None).unwrap();
+        batch.add_part(second, file, 1).unwrap();
+    });
+    library.position(episodes[0], 60, 2);
+    let watching = library.databases.continue_watching(9);
+    assert_eq!(watching, Ok(vec![episodes[0]]));
+}
+
+#[test]
+fn what_is_gone_or_left_out_is_not_seen() {
+    let library = Library::new();
+    let film = |title: &str, path: &str| library.item(ItemKind::Film, title, None, path, 1);
+    let shown = film("Shown", "Noir 2/a.mkv");
+    let gone = film("Gone", "gone.mkv");
+    let left_out = film("Left out", "Noir/Old/b.mkv");
+    // Seen as long as one version is.
+    let versions = film("Versions", "Noir/c.mkv");
+    let second = library.file("c.mkv");
+    library.write(1, |batch| {
+        batch.add_part(versions, second, 2).unwrap();
+        batch.needs_review(versions).unwrap();
+        batch.needs_review(gone).unwrap();
+    });
+    let (bloom, episodes) = library.show("Bloom", &[(Some(1), 1), (Some(2), 1)], 1);
+    let (tide, lost) = library.show("Tide", &[(Some(1), 1)], 1);
+    for item in [
+        shown,
+        gone,
+        left_out,
+        versions,
+        episodes[0],
+        episodes[1],
+        lost[0],
+    ] {
+        library.position(item, 60, 2);
+    }
+    library.watch(episodes[0]);
+    library.leave_out("Noir");
+    // One inside a folder that is left out changes nothing.
+    let inside = library.path("Noir/Old");
+    let user = library.databases.user();
+    user.set_folder_included(&inside, true).unwrap();
+    library.gone("gone.mkv");
+    library.gone("Bloom/Some(1) 1.mkv");
+    library.gone("Tide/Some(1) 1.mkv");
+
+    let databases = &library.databases;
+    assert_eq!(library.titles(ALL), ["Bloom", "Versions", "Shown"]);
+    let watched = databases.continue_watching(9).unwrap();
+    assert!(watched.contains(&shown) && watched.contains(&episodes[1]));
+    assert_eq!(watched.len(), 3);
+    assert_eq!(databases.episodes(bloom), Ok(vec![episodes[1]]));
+    assert_eq!(databases.episodes(tide), Ok(vec![]));
+    let kind = CardKind::Show {
+        seasons: 1,
+        episodes: 1,
+        watched: 0,
+    };
+    assert_eq!(library.card(bloom).kind, kind);
+    let paths = |item| -> Vec<String> {
+        let files = databases.item_files(item).unwrap();
+        files
+            .iter()
+            .map(|file| file.path.path().to_owned())
+            .collect()
+    };
+    assert_eq!(paths(versions), ["c.mkv"]);
+    assert_eq!(paths(gone), [""; 0]);
+    assert_eq!(databases.source_files(), Ok(vec![(library.source, 3)]));
+    let counts = databases.library_counts().unwrap();
+    assert_eq!((counts.films, counts.episodes, counts.review), (2, 1, 1));
+    let review = databases.to_review().unwrap();
+    assert_eq!(review, [(versions, library.path("c.mkv"))]);
+    let folder = |path: &str| databases.folder_items(library.source, Some(&library.path(path)));
+    assert_eq!(folder("Noir"), Ok(vec![]));
+    assert_eq!(folder("Bloom").unwrap().len(), 1);
+    for (text, found) in [
+        ("shown", "Shown||"),
+        ("gone", "||"),
+        ("left", "||"),
+        ("bloom", "|Bloom|"),
+        ("tide", "||"),
+        ("part", "||Part 1"),
+    ] {
+        assert_eq!(library.search(text), found, "{text}");
+    }
+    // Choosing the folder again brings its films back.
+    user.set_folder_included(&library.path("Noir"), true)
+        .unwrap();
+    assert!(library.titles(ALL).contains(&"Left out".to_owned()));
+}
+
+#[test]
+fn a_hidden_item_still_has_a_card() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.watch(film);
+    library.watch(episodes[0]);
+    library.gone("Glass Harbour 1994.mkv");
+    library.gone("Static Bloom/Some(1) 1.mkv");
+    let cards = library.databases.cards(&[show, film, episodes[0]]).unwrap();
+    let progress: Vec<_> = cards.iter().map(|card| card.progress).collect();
+    let expected = [Progress::Unwatched, Progress::Watched, Progress::Watched];
+    assert_eq!(progress, expected);
+    let kind = CardKind::Show {
+        seasons: 0,
+        episodes: 0,
+        watched: 0,
+    };
+    assert_eq!(cards[0].kind, kind);
+    let unwatched = TitleQuery {
+        progress: Some(Progress::Unwatched),
+        ..ALL
+    };
+    assert_eq!(library.titles(unwatched), [""; 0]);
+}
+
+#[test]
+fn only_real_seasons_are_counted() {
+    let library = Library::new();
+    let seasons = |title: &str, numbers: &[(Option<u16>, u16)]| {
+        let (show, _) = library.show(title, numbers, 1);
+        match library.card(show).kind {
+            CardKind::Show {
+                seasons, episodes, ..
+            } => (seasons, episodes),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(seasons("Specials", &[(Some(0), 1), (Some(0), 2)]), (0, 2));
+    assert_eq!(seasons("Through", &[(None, 1), (None, 2)]), (0, 2));
+}
+
+#[test]
+fn as_many_titles_are_counted_for_review_as_listed() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let gone = library.film("Lantern", 1994, 1);
+    let (seen, _) = library.show("Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    let (hidden, _) = library.show("Tide", &[(Some(1), 1)], 1);
+    library.write(1, |batch| {
+        for item in [film, gone, seen, hidden] {
+            batch.needs_review(item).unwrap();
+        }
+    });
+    let review = || {
+        let listed = library.databases.to_review().unwrap().len();
+        let counted = library.databases.library_counts().unwrap().review;
+        assert_eq!(usize::try_from(counted), Ok(listed));
+        listed
+    };
+    assert_eq!(review(), 4);
+    library.gone("Lantern 1994.mkv");
+    library.gone("Bloom/Some(1) 1.mkv");
+    library.gone("Tide/Some(1) 1.mkv");
+    assert_eq!(review(), 2);
+}
+
+#[test]
+fn the_files_of_a_removed_source_are_not_seen() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let others = ["/b", "/c", "/d"].map(|root| user.add_source("More", root).unwrap());
+    let kept = library.film("Kept", 1994, 1);
+    for (at, source) in others.into_iter().enumerate() {
+        let path = VPath::new(source, "a.mkv").unwrap();
+        library.write(1, |batch| {
+            let title = format!("More {at}");
+            let file = batch.save_file(&path, stat("a.mkv")).unwrap();
+            let item = batch.add_item(ItemKind::Film, &title, None).unwrap();
+            batch.add_part(item, file, 1).unwrap();
+        });
+    }
+    user.remove_source(others[0]).unwrap();
+    user.remove_source(others[2]).unwrap();
+    assert_eq!(library.titles(ALL), ["More 1", "Kept"]);
+    let files = vec![(library.source, 1), (others[1], 1)];
+    assert_eq!(library.databases.source_files(), Ok(files));
+    let folder = library.databases.folder_items(others[0], None);
+    assert_eq!(folder, Ok(vec![]));
+    user.remove_source(library.source).unwrap();
+    assert_eq!(library.titles(ALL), ["More 1"]);
+    assert_eq!(library.card(kept).title, "Kept");
+}
+
+#[test]
+fn a_show_whose_seen_episodes_are_watched_is_watched() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    library.watch(episodes[0]);
+    library.gone("Static Bloom/Some(1) 2.mkv");
+    assert_eq!(library.card(show).progress, Progress::Watched);
+    let watched = TitleQuery {
+        progress: Some(Progress::Watched),
+        ..ALL
+    };
+    assert_eq!(library.titles(watched), ["Static Bloom"]);
+}
+
+#[test]
+fn the_files_of_an_item_come_by_version_and_part() {
+    let library = Library::new();
+    let second = library.file("cd2.mkv");
+    let film = library.film("Glass Harbour", 1994, 1);
+    let copy = library.film("Glass Harbour", 1995, 1);
+    library.write(1, |batch| {
+        batch.add_part(film, second, 2).unwrap();
+        for item in [film, copy] {
+            batch.set_match(item, &ItemKey::movie(7), false).unwrap();
+        }
+    });
+    let part_of = |version, part, path: &str| ItemFile {
+        version,
+        part,
+        path: library.path(path),
+        size: stat(path).size,
+    };
+    let expected = vec![
+        part_of(1, 1, "Glass Harbour 1994.mkv"),
+        part_of(1, 2, "cd2.mkv"),
+        part_of(2, 1, "Glass Harbour 1995.mkv"),
+    ];
+    assert_eq!(library.databases.item_files(film), Ok(expected));
+}
+
+#[test]
+fn a_folder_shows_only_its_own_files() {
+    let library = Library::new();
+    let film = |path: &str| library.item(ItemKind::Film, path, None, path, 1);
+    let root = film("A.mkv");
+    let inside = film("Noir/b.mkv");
+    film("Noir/Old/c.mkv");
+    film("Noir 2/d.mkv");
+    film("Noir0/e.mkv");
+    let (show, _) = library.show("Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    // A file with two episodes comes once.
+    let double = library.file("Bloom/Some(1) 2.mkv");
+    let kind = ItemKind::Episode {
+        show,
+        season: Some(1),
+        episode: 3,
+    };
+    library.write(1, |batch| {
+        let third = batch.add_item(kind, "Part 3", None).unwrap();
+        batch.add_part(third, double, 1).unwrap();
+    });
+    let other = library
+        .databases
+        .user()
+        .add_source("More", "/more")
+        .unwrap();
+    let databases = &library.databases;
+    assert_eq!(
+        databases.folder_items(library.source, None),
+        Ok(vec![(library.path("A.mkv"), root)])
+    );
+    assert_eq!(databases.folder_items(other, None), Ok(vec![]));
+    let folder = |path: &str| databases.folder_items(library.source, Some(&library.path(path)));
+    assert_eq!(
+        folder("Noir"),
+        Ok(vec![(library.path("Noir/b.mkv"), inside)])
+    );
+    assert_eq!(
+        folder("Bloom"),
+        Ok(vec![
+            (library.path("Bloom/Some(1) 1.mkv"), show),
+            (library.path("Bloom/Some(1) 2.mkv"), show)
+        ])
+    );
+}
+
+#[test]
+fn the_library_is_counted() {
+    let library = Library::new();
+    let databases = &library.databases;
+    let empty = LibraryCounts {
+        films: 0,
+        episodes: 0,
+        other: 0,
+        review: 0,
+        listed: None,
+    };
+    assert_eq!(databases.library_counts(), Ok(empty));
+    assert_eq!(databases.source_files(), Ok(vec![]));
+
+    let film = library.film("Glass Harbour", 1994, 1);
+    library.film("The Lantern", 1994, 1);
+    library.show(
+        "Static Bloom",
+        &[(Some(1), 1), (Some(1), 2), (Some(1), 3)],
+        1,
+    );
+    library.item(ItemKind::Other, "clip", None, "clip.mp4", 1);
+    let more = databases.user().add_source("More", "/more").unwrap();
+    library.write(1, |batch| {
+        batch.needs_review(film).unwrap();
+        batch.listed(library.source, day(9)).unwrap();
+        batch.listed(more, day(8)).unwrap();
+        let path = VPath::new(more, "a.mkv").unwrap();
+        let part = batch.save_file(&path, stat("a.mkv")).unwrap();
+        batch.add_part(film, part, 2).unwrap();
+    });
+    let counts = LibraryCounts {
+        films: 2,
+        episodes: 3,
+        other: 1,
+        review: 1,
+        listed: Some(day(9)),
+    };
+    assert_eq!(databases.library_counts(), Ok(counts));
+    let files = vec![(library.source, 6), (more, 1)];
+    assert_eq!(databases.source_files(), Ok(files));
+}
+
+#[test]
+fn titles_to_review_come_with_their_first_file() {
+    let library = Library::new();
+    let second = library.file("cd2.mkv");
+    let lantern = library.film("The Lantern", 1994, 1);
+    let harbours = [2001, 1950, 1970].map(|year| library.film("Glass Harbour", year, 1));
+    library.film("Sure", 1994, 1);
+    let (show, _) = library.show(
+        "Bloom",
+        &[(Some(0), 1), (Some(2), 1), (Some(1), 2), (Some(1), 1)],
+        1,
+    );
+    library.write(1, |batch| {
+        batch.add_part(lantern, second, 2).unwrap();
+        batch.needs_review(lantern).unwrap();
+        batch.needs_review(show).unwrap();
+        for item in harbours {
+            batch.needs_review(item).unwrap();
+        }
+    });
+    let expected = vec![
+        (show, library.path("Bloom/Some(1) 1.mkv")),
+        (harbours[1], library.path("Glass Harbour 1950.mkv")),
+        (harbours[2], library.path("Glass Harbour 1970.mkv")),
+        (harbours[0], library.path("Glass Harbour 2001.mkv")),
+        (lantern, library.path("The Lantern 1994.mkv")),
+    ];
+    assert_eq!(library.databases.to_review(), Ok(expected));
+}
+
+#[test]
+fn a_search_finds_the_beginnings_of_words() {
+    let library = Library::new();
+    library.film("The Glass Harbour", 1994, 1);
+    library.film("Harbour Lights", 2001, 1);
+    library.film("Amélie's Lantern", 1950, 1);
+    library.film("1994", 1951, 1);
+    library.film("Say \"Bloom\" OR Not", 2002, 1);
+    library.show("Harbour Watch", &[(Some(1), 2), (Some(1), 1)], 1);
+    library.show("A Bloom", &[(Some(1), 1)], 1);
+    library.item(ItemKind::Other, "harbour clip", None, "clip.mp4", 1);
+    for (text, found) in [
+        // What begins with the text comes first, whatever its article, then by title.
+        (
+            "harbour",
+            "Harbour Lights, The Glass Harbour|Harbour Watch|",
+        ),
+        ("HARB", "Harbour Lights, The Glass Harbour|Harbour Watch|"),
+        ("the glass", "The Glass Harbour||"),
+        ("harbour gla", "The Glass Harbour||"),
+        ("arbour", "||"),
+        ("amelie", "Amélie's Lantern||"),
+        ("AMÉLIE'S", "Amélie's Lantern||"),
+        ("1994", "1994, The Glass Harbour||"),
+        ("harbour 1994", "The Glass Harbour||"),
+        // Episodes by show, then by number.
+        ("part", "||Part 1, Part 1, Part 2"),
+        // Nothing in the text is an operator.
+        ("harbour OR lantern", "||"),
+        ("bloom or", "Say \"Bloom\" OR Not||"),
+        ("\"bloom\"", "Say \"Bloom\" OR Not|A Bloom|"),
+        ("bloom\"or", "Say \"Bloom\" OR Not||"),
+        ("title:harbour", "||"),
+        ("harbour - & lights", "Harbour Lights||"),
+        (" lights ", "Harbour Lights||"),
+        ("", "||"),
+        ("  ", "||"),
+        ("?!", "||"),
+    ] {
+        assert_eq!(library.search(text), found, "{text}");
+    }
+    let episodes = library.databases.search("part").unwrap().episodes;
+    let cards = library.databases.cards(&episodes).unwrap();
+    let shows: Vec<_> = cards
+        .iter()
+        .map(|card| card.show_title.as_deref())
+        .collect();
+    let expected = ["A Bloom", "Harbour Watch", "Harbour Watch"].map(Some);
+    assert_eq!(shows, expected);
+}
+
+#[test]
+fn films_with_one_title_are_found_by_year() {
+    let library = Library::new();
+    let films = [2001, 1950, 1970].map(|year| library.film("Glass Harbour", year, 1));
+    let hits = library.databases.search("glass").unwrap();
+    assert_eq!(hits.films, [films[1], films[2], films[0]]);
+}
+
+#[test]
+fn chinese_and_japanese_words_are_found_anywhere() {
+    let library = Library::new();
+    library.film("ガラスの港", 1994, 1);
+    library.film("港の灯", 2001, 1);
+    library.film("Glass 港", 2001, 2);
+    library.item(ItemKind::Other, "港", None, "clip.mp4", 1);
+    for (text, found) in [
+        ("港", "港の灯, Glass 港, ガラスの港||"),
+        ("ガラス", "ガラスの港||"),
+        ("カラス", "||"),
+        ("港 ガラス", "ガラスの港||"),
+        ("港 1994", "ガラスの港||"),
+        ("港 GLASS", "Glass 港||"),
+        ("灯台", "||"),
+    ] {
+        assert_eq!(library.search(text), found, "{text}");
+    }
+}
+
+#[test]
+fn every_title_is_found_by_its_own_text() {
+    let titles = [
+        "「港の灯」",
+        "The 港",
+        "“The 「灯」 & 港”",
+        "...ガラス ?",
+        "The Glass Harbour",
+        "(The) Élan",
+        "“Bloom” - Again",
+        // Korean in decomposed form, as macOS gives file names, and in composed form.
+        "\u{1112}\u{1161}\u{11BC}\u{1100}\u{116E}",
+        "\u{BC14}\u{B2E4}",
+        "Paper\0Tide\u{1}",
+    ];
+    let library = Library::new();
+    for (title, year) in titles.into_iter().zip(1950..) {
+        let path = format!("{year}.mkv");
+        let film = library.item(ItemKind::Film, title, Some(year), &path, 1);
+        let films = library.databases.search(title).unwrap().films;
+        assert!(films.contains(&film), "{title:?}");
+    }
+    for (text, found) in [
+        ("\u{D56D}\u{AD6C}", "\u{D56D}\u{AD6C}||"),
+        ("\u{1107}\u{1161}\u{1103}\u{1161}", "\u{BC14}\u{B2E4}||"),
+        ("harbour\0glass", "The Glass Harbour||"),
+        ("\0", "||"),
+    ] {
+        assert_eq!(library.search(text), found, "{text:?}");
+    }
+}
+
+#[test]
+fn scripts_without_spaces_are_known_by_their_letters() {
+    for (letters, unspaced) in [
+        (
+            "\u{3040}あア\u{30FF}\u{3400}\u{4DBF}\u{4E00}港\u{9FFF}\u{F900}\u{FAFF}\u{20000}\u{3FFFF}",
+            true,
+        ),
+        (
+            "aé1 д한\u{303F}\u{3100}\u{33FF}\u{4DC0}\u{A000}\u{F8FF}\u{FB00}\u{1FFFF}\u{40000}",
+            false,
+        ),
+    ] {
+        for letter in letters.chars() {
+            assert_eq!(is_unspaced(letter), unspaced, "{letter:?}");
+        }
+    }
+}
+
+#[test]
+fn only_the_first_words_of_a_long_text_count() {
+    let library = Library::new();
+    library.film("Glass 港", 1994, 1);
+    for first in ["glass", "港"] {
+        let text = |count: usize| format!("{}none", format!("{first} ").repeat(count));
+        assert_eq!(library.search(&text(16)), "Glass 港||");
+        assert_eq!(library.search(&text(15)), "||");
+        // More than SQLite would take.
+        assert_eq!(library.search(&text(5000)), "Glass 港||");
+    }
+}
+
+#[test]
+fn the_search_follows_the_items() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let change = |sql: &str| {
+        let connection = sqlite::lock(&library.databases.library);
+        connection.execute(sql, [film.0]).unwrap();
+    };
+    change("UPDATE items SET title = 'Lantern' WHERE id = ?1");
+    for (text, found) in [
+        ("glass", "||"),
+        ("2001", "||"),
+        ("lantern 1994", "Lantern||"),
+    ] {
+        assert_eq!(library.search(text), found, "{text}");
+    }
+    change("UPDATE items SET year = 1970 WHERE id = ?1");
+    for (text, found) in [("1994", "||"), ("lantern 1970", "Lantern||")] {
+        assert_eq!(library.search(text), found, "{text}");
+    }
+    change("DELETE FROM items WHERE id = ?1");
+    let left = sqlite::lock(&library.databases.library).query_row(
+        "SELECT count(*) FROM search('lantern')",
+        [],
+        |row| row.get(0),
+    );
+    assert_eq!(left, Ok(0));
+}
+
+#[test]
+fn reading_does_not_wait_for_a_batch() {
+    let library = Library::new();
+    library.film("Glass Harbour", 1994, 1);
+    library.write(1, |batch| {
+        batch.add_show(&ItemKey::show(1), "Bloom", None).unwrap();
+        batch.listed(library.source, day(1)).unwrap();
+        // This thread holds the batch, so a read that waited for it would never end.
+        assert_eq!(library.titles(ALL), ["Glass Harbour"]);
+        assert_eq!(library.databases.library_counts().unwrap().listed, None);
+    });
+    let counts = library.databases.library_counts().unwrap();
+    assert_eq!(counts.listed, Some(day(1)));
+}
+
+type Question = fn(&Library) -> Result<(), DbError>;
+
+/// Every question once.
+const QUESTIONS: [Question; 10] = [
+    |library| library.databases.titles(ALL).map(drop),
+    |library| library.databases.continue_watching(9).map(drop),
+    |library| library.databases.episodes(ItemId(1)).map(drop),
+    |library| library.databases.cards(&[ItemId(1)]).map(drop),
+    |library| library.databases.item_files(ItemId(1)).map(drop),
+    |library| {
+        library
+            .databases
+            .folder_items(library.source, None)
+            .map(drop)
+    },
+    |library| library.databases.source_files().map(drop),
+    |library| library.databases.library_counts().map(drop),
+    |library| library.databases.to_review().map(drop),
+    |library| library.databases.search("a").map(drop),
+];
+
+#[test]
+fn a_file_that_cannot_be_read_is_an_error() {
+    let library = Library::new();
+    for question in QUESTIONS {
+        assert_eq!(question(&library), Ok(()));
+    }
+    let deny = |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+        AuthAction::Select => Authorization::Deny,
+        _ => Authorization::Allow,
+    };
+    let mut reader = sqlite::lock(&library.databases.reader);
+    reader.authorizer(Some(deny)).unwrap();
+    drop(reader);
+    for (number, question) in QUESTIONS.iter().enumerate() {
+        let error = DbError::Sqlite {
+            file: DbFile::Library,
+            code: 23,
+        };
+        assert_eq!(question(&library), Err(error), "question {number}");
+    }
+}
+
+#[test]
+fn a_path_that_koma_does_not_write_is_an_unknown_value() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    library.write(1, |batch| batch.needs_review(film).unwrap());
+    let connection = sqlite::lock(&library.databases.library);
+    let changed = connection.execute("UPDATE files SET path = 'a\\b'", []);
+    assert_eq!(changed, Ok(1));
+    drop(connection);
+    let databases = &library.databases;
+    let error = DbError::UnknownValue(DbFile::Library);
+    assert_eq!(databases.item_files(film), Err(error.clone()));
+    assert_eq!(databases.to_review(), Err(error.clone()));
+    let folder = databases.folder_items(library.source, None);
+    assert_eq!(folder, Err(error));
+}
+
+#[test]
+fn both_files_must_be_there() {
+    let library = Library::new();
+    let other = tempfile::tempdir().unwrap();
+    let missing = |folder: &TempDir, file| {
+        let error = DbError::Sqlite { file, code: 14 };
+        assert_eq!(open(folder.path()).err(), Some(error));
+    };
+    missing(&other, DbFile::Library);
+    let folder = library.folder;
+    drop(library.databases);
+    std::fs::copy(
+        folder.path().join("library.db"),
+        other.path().join("library.db"),
+    )
+    .unwrap();
+    missing(&other, DbFile::User);
+}
+
+/// How `SQLite` answers a statement, a line for each step.
+fn plan(library: &Library, sql: &str) -> String {
+    let reader = sqlite::lock(&library.databases.reader);
+    // The plan is made before the values are known.
+    let mut statement = reader
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    let values = vec![0; statement.parameter_count()];
+    let steps = statement
+        .query_map(params_from_iter(values), |row| row.get::<_, String>(3))
+        .unwrap();
+    steps.map(|step| step.unwrap() + "\n").collect()
+}
+
+#[test]
+fn lists_come_from_indexes() {
+    let library = Library::new();
+    // No order of titles is sorted anew, and no table is read whole.
+    for (sql, index) in [
+        (titles!("i.added DESC, i.id DESC"), "titles_by_added"),
+        (titles!("i.sort_title, i.year, i.id"), "titles_by_title"),
+        (titles!("i.year DESC, i.sort_title, i.id"), "titles_by_year"),
+    ] {
+        let plan = plan(&library, sql);
+        let scan = format!("SCAN i USING COVERING INDEX {index}\n");
+        assert!(plan.starts_with(&scan), "{plan}");
+        assert!(!plan.contains("ORDER BY"), "{plan}");
+        assert!(plan.contains("USING COVERING INDEX files_gone"), "{plan}");
+        assert!(
+            !plan.contains("SCAN files") && !plan.contains("SCAN e"),
+            "{plan}"
+        );
+        assert!(!plan.contains("SCAN user_state"), "{plan}");
+    }
+}

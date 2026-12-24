@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, Transact
 use crate::Databases;
 use crate::error::{DbError, DbFile};
 use crate::sqlite;
+use crate::title::{clean, sort_title};
 use crate::user::{UserDb, millis};
 
 const FILE: DbFile = DbFile::Library;
@@ -55,7 +56,8 @@ impl Databases {
     /// `Ok`, and nothing when it returns an error or panics. Keep batches short, because others wait for the library
     /// meanwhile.
     ///
-    /// `change` must not use these `Databases` itself, except for [`Databases::user`]: it would wait for its own end.
+    /// `change` must not call this, [`Databases::files`] or [`Databases::clean_up`]: it would wait for its own end. What the
+    /// screens read can be used, and does not see the changes yet.
     ///
     /// # Errors
     /// The error of `change`, and [`DbError::Sqlite`] or [`DbError::Damaged`] when the changes cannot be saved.
@@ -233,8 +235,8 @@ impl LibraryBatch<'_> {
             <(i64, i64)>::try_from(row)
         })?;
         for (item, version) in places {
-            let sql = "INSERT INTO items (kind, title, year, show, season, episode, added, state)
-                SELECT kind, title, year, show, season, episode, added, 'review' FROM items WHERE id = ?1
+            let sql = "INSERT INTO items (kind, title, sort_title, year, show, season, episode, added, state)
+                SELECT kind, title, sort_title, year, show, season, episode, added, 'review' FROM items WHERE id = ?1
                 RETURNING id";
             let new: i64 = self.value(sql, [item])?;
             let sql =
@@ -393,9 +395,11 @@ impl LibraryBatch<'_> {
             return Ok(ItemId(show));
         }
         let sql =
-            "INSERT INTO items (kind, key, title, year, added) VALUES ('show', ?1, ?2, ?3, ?4)
+            "INSERT INTO items (kind, key, title, sort_title, year, added) VALUES ('show', ?1, ?2, ?3, ?4, ?5)
             RETURNING id";
-        let show = self.value(sql, (key, title, year, self.now))?;
+        let title = clean(title);
+        let params = (key, &title, sort_title(&title), year, self.now);
+        let show = self.value(sql, params)?;
         self.run("INSERT INTO show_names VALUES (?1, ?2)", (key, show))?;
         match self.user.choice(key, ":")? {
             Some(chosen) => self.match_item(show, &chosen, true),
@@ -423,9 +427,11 @@ impl LibraryBatch<'_> {
             } => ("episode", Some(show.0), season, Some(episode)),
             ItemKind::Other => ("other", None, None, None),
         };
-        let sql = "INSERT INTO items (kind, show, season, episode, title, year, added)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id";
-        let params = (kind, show, season, episode, title, year, self.now);
+        let sql = "INSERT INTO items (kind, show, season, episode, title, sort_title, year, added)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id";
+        let title = clean(title);
+        let sorted = sort_title(&title);
+        let params = (kind, show, season, episode, title, sorted, year, self.now);
         self.value(sql, params).map(ItemId)
     }
 
@@ -698,7 +704,7 @@ impl LibraryBatch<'_> {
     }
 }
 
-fn all<T>(
+pub(crate) fn all<T>(
     library: &Connection,
     sql: &str,
     params: impl Params,
@@ -712,7 +718,7 @@ fn all<T>(
     FILE.sqlite(rows)
 }
 
-fn stored_path(source: i64, path: String) -> Result<VPath, DbError> {
+pub(crate) fn stored_path(source: i64, path: String) -> Result<VPath, DbError> {
     VPath::new(SourceId(source), path).map_err(|_| DbError::UnknownValue(FILE))
 }
 
