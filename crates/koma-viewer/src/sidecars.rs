@@ -348,8 +348,8 @@ mod tests {
     fn discover_leaves_out_links_to_folders() {
         let target = folder(&[]);
         let dir = folder(&[("film.srt", b""), ("Subs/English.srt", b"")]);
-        for link in ["film.fr.srt", "Subs/French.srt"] {
-            link_folder(target.path(), &dir.path().join(link));
+        for link in [["", "film.fr.srt"], ["Subs", "French.srt"]] {
+            link_folder(target.path(), &dir.path().join(link[0]).join(link[1]));
         }
         assert_eq!(
             found(dir.path()),
