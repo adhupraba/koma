@@ -513,7 +513,8 @@ impl Renderer {
     /// Records the buffer-to-texture copies for a pre-staged frame into `encoder` and schedules the staging buffer to
     /// re-map and return to its [`crate::Staging`] ring once the submission finishes.
     ///
-    /// The caller must submit `encoder` (and poll or submit subsequent work) for the slot to return to its ring.
+    /// The caller must submit `encoder` for the picture to be uploaded. The slot returns to its ring after that
+    /// submission finishes (poll or submit later work), or when the encoder is dropped.
     pub fn upload_staged(
         &mut self,
         device: &wgpu::Device,
