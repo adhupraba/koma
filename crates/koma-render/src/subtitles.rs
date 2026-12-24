@@ -933,6 +933,7 @@ mod tests {
         renderer.subtitles.draw_failed(true);
         assert!(renderer.subtitles.has_pending());
         assert_eq!(renderer.subtitles.shown(), picture.content);
+        assert!(renderer.has_subtitles());
 
         // It failed afterwards: the encoder is dropped and the copy with it.
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -940,6 +941,7 @@ mod tests {
         drop(encoder);
         renderer.subtitles.draw_failed(true);
         assert_eq!(renderer.subtitles.shown(), None);
+        assert!(!renderer.has_subtitles());
     }
 
     #[test]

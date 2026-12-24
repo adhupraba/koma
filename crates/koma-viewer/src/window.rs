@@ -763,8 +763,8 @@ pub fn run(
                                 Err(err) => {
                                     log_render_error(&mut viewer_ref, err);
                                     *has_drawn = false;
-                                    // The renderer may have hidden staged subtitles that were not copied.
-                                    *lost_subtitles = true;
+                                    // Staged subtitles that still wait for a draw are not lost.
+                                    *lost_subtitles = !renderer.has_subtitles();
                                 }
                             }
                         }

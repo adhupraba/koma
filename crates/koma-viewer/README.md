@@ -69,7 +69,7 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw] [--
 - Uses `anyhow` as the temporary binary stand-in for `koma-app` until step 11 removes `koma-viewer` ([ADR-0046](../../docs/adr/0046-development-viewer-crate.md)).
 - Logs never contain file paths or user data beyond the window title ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)).
 - The renderer keeps the subtitles between draws: the window gives them to it only when they change, the renderer is
-  new, or a hardware draw failed (which can lose staged ones), and takes them off when an image is refused. They come from
+  new, or a failed hardware draw lost them (`Renderer::has_subtitles`), and takes them off when an image is refused. They come from
   `Picture.staged_subtitles` via `Renderer::set_subtitles_staged`, or else from the canvas via `Renderer::set_subtitles`. Every draw is submitted in
   the same callback, before the next direct upload. The player is told the window's physical size for drawing them.
 - The picture texture and its quarter-size glass texture (`glass_size`, both `Rgba8Unorm`) are created and recreated

@@ -81,7 +81,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Renderer::set_subtitles_staged(device, slot)` takes a `SubtitleSlot` instead: the next draw that shows a picture
     copies it into the subtitle texture before the subtitle pass, and its buffer returns to the ring after that
     submission. Whichever of the two calls came last decides what is shown. When `draw_gpu` fails after it recorded the
-    copy, the subtitles are hidden until they are given again.
+    copy, the subtitles are hidden until they are given again; `Renderer::has_subtitles` tells.
   - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
     Catmull-Rom `Scaler::Bicubic`), the subtitle pass when subtitles are shown, and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The convert pass is a
     compute shader (16 × 16 invocations convert a 64 × 64 tile) that writes the `Rgba16Float` intermediate as a storage
