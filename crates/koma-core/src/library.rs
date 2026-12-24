@@ -102,7 +102,8 @@ pub enum CardKind {
     Film,
     /// A show, with what the library has of it.
     Show {
-        /// How many seasons, without the specials.
+        /// How many seasons, without the specials: 0 when there are only specials, or when the episodes are counted through
+        /// all seasons.
         seasons: u32,
         /// How many episodes, with the specials.
         episodes: u32,

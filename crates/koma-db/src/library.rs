@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, Transact
 use crate::Databases;
 use crate::error::{DbError, DbFile};
 use crate::sqlite;
-use crate::title::sort_title;
+use crate::title::{clean, sort_title};
 use crate::user::{UserDb, millis};
 
 const FILE: DbFile = DbFile::Library;
@@ -397,7 +397,9 @@ impl LibraryBatch<'_> {
         let sql =
             "INSERT INTO items (kind, key, title, sort_title, year, added) VALUES ('show', ?1, ?2, ?3, ?4, ?5)
             RETURNING id";
-        let show = self.value(sql, (key, title, sort_title(title), year, self.now))?;
+        let title = clean(title);
+        let params = (key, &title, sort_title(&title), year, self.now);
+        let show = self.value(sql, params)?;
         self.run("INSERT INTO show_names VALUES (?1, ?2)", (key, show))?;
         match self.user.choice(key, ":")? {
             Some(chosen) => self.match_item(show, &chosen, true),
@@ -427,7 +429,8 @@ impl LibraryBatch<'_> {
         };
         let sql = "INSERT INTO items (kind, show, season, episode, title, sort_title, year, added)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id";
-        let sorted = sort_title(title);
+        let title = clean(title);
+        let sorted = sort_title(&title);
         let params = (kind, show, season, episode, title, sorted, year, self.now);
         self.value(sql, params).map(ItemId)
     }

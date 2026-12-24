@@ -1,11 +1,19 @@
 //! Titles as they are sorted and compared with a search text.
 
-use icu_normalizer::DecomposingNormalizerBorrowed;
+use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 
 const ARTICLES: [&str; 3] = ["the", "a", "an"];
 
+/// `text` in composed form (NFC), with a space for each control character. A title is stored and a search text read like
+/// this: FTS5 takes composed and decomposed Korean for different words, and `SQLite` ends a text at a NUL.
+pub(crate) fn clean(text: &str) -> String {
+    ComposingNormalizerBorrowed::new_nfc()
+        .normalize(text)
+        .replace(char::is_control, " ")
+}
+
 /// `text` in lower case and without accents.
-pub(crate) fn fold(text: &str) -> String {
+fn fold(text: &str) -> String {
     DecomposingNormalizerBorrowed::new_nfkd()
         .normalize(&text.to_lowercase())
         .chars()
@@ -31,6 +39,18 @@ pub(crate) fn sort_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clean_title_is_composed_and_has_no_control_characters() {
+        for (text, cleaned) in [
+            ("Glass Harbour", "Glass Harbour"),
+            ("E\u{301}lan", "\u{C9}lan"),
+            ("\u{1112}\u{1161}\u{11BC}", "\u{D56D}"),
+            ("Glass\0Harbour\n\u{85}", "Glass Harbour  "),
+        ] {
+            assert_eq!(clean(text), cleaned, "{text:?}");
+        }
+    }
 
     #[test]
     fn titles_sort_without_case_accents_and_article() {

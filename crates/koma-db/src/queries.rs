@@ -18,7 +18,7 @@ use crate::Databases;
 use crate::error::{DbError, DbFile};
 use crate::library::stored_path;
 use crate::sqlite;
-use crate::title::{fold, sort_title};
+use crate::title::{clean, sort_title};
 
 /// An answer needs both files; this one names the errors, because most of what is read comes from it.
 const FILE: DbFile = DbFile::Library;
@@ -26,17 +26,24 @@ const FILE: DbFile = DbFile::Library;
 /// How many words of a search text count. `SQLite` refuses expressions that are too deep.
 const WORDS: usize = 16;
 
-/// The start of every statement: the files that are not to be seen, and the items without any other file. What is
+/// The start of every statement: the files that are not to be seen, and the items without any other file. Files of a source
+/// that the user removed stay in the library until `clean_up`; `known` steps through the sources in the index. What is
 /// hidden is little, so looking it up first costs less than asking for each item. The character after `/` is `0`, so the
 /// range is what lies in the folder.
 macro_rules! hidden {
     ($select:literal) => {
         concat!(
-            "WITH hidden_files AS MATERIALIZED (
+            "WITH known (source) AS (
+                SELECT min(source) FROM files
+                UNION ALL SELECT (SELECT min(files.source) FROM files WHERE files.source > known.source)
+                FROM known WHERE known.source IS NOT NULL),
+            hidden_files AS MATERIALIZED (
                 SELECT id FROM files WHERE gone IS NOT NULL
                 UNION ALL SELECT files.id FROM source_folders f CROSS JOIN files ON files.source = f.source
                     AND files.path > f.path || '/' AND files.path < f.path || '0'
-                WHERE NOT included),
+                WHERE NOT included
+                UNION ALL SELECT files.id FROM known CROSS JOIN files ON files.source = known.source
+                WHERE known.source NOT IN (SELECT id FROM sources)),
             hidden AS MATERIALIZED (
                 SELECT item AS id FROM hidden_files CROSS JOIN item_files l ON l.file = hidden_files.id
                 WHERE NOT EXISTS (
@@ -54,15 +61,27 @@ macro_rules! seen {
     };
 }
 
-/// How far the user is with the item `i`: 0 for unwatched, 1 for in progress, 2 for watched.
+/// How far the user is with the item `i`: 0 for unwatched, 1 for in progress, 2 for watched. Without a state, or a show
+/// without an episode to be seen, it is unwatched.
 macro_rules! progress {
     () => {
-        "CASE i.kind WHEN 'show' THEN (
+        "ifnull(CASE i.kind WHEN 'show' THEN (
             SELECT CASE WHEN max(ifnull(position, 0)) > 0 OR min(ifnull(watched, 0)) < max(ifnull(watched, 0)) THEN 1
                 ELSE 2 * min(ifnull(watched, 0)) END
             FROM items e LEFT JOIN user_state USING (key) WHERE e.show = i.id AND e.id NOT IN hidden)
-        ELSE ifnull((
-            SELECT CASE WHEN position > 0 THEN 1 ELSE 2 * watched END FROM user_state WHERE key = i.key), 0) END"
+        ELSE (
+            SELECT CASE WHEN position > 0 THEN 1 ELSE 2 * watched END FROM user_state WHERE key = i.key) END, 0)"
+    };
+}
+
+/// The titles to review with their first file; the specials of a show come last. One without a file to be seen is no row.
+macro_rules! review {
+    () => {
+        "FROM items i JOIN files ON files.id = (
+            SELECT file FROM items e JOIN item_files ON item = e.id
+            WHERE (e.id = i.id OR e.show = i.id) AND file NOT IN hidden_files
+            ORDER BY season = 0, season, episode, e.id, version, part LIMIT 1)
+        WHERE i.state = 'review'"
     };
 }
 
@@ -158,7 +177,9 @@ impl Databases {
         self.read(sql, [show.0], id)
     }
 
-    /// What to show of these items, in this order. One that is not in the library any more is left out.
+    /// What to show of these items, in this order. One that is not in the library any more is left out. One that is hidden
+    /// has a card, because a page can be open while its files go: its state is as before, and a show counts only the
+    /// episodes that are to be seen, so it can have none and is unwatched then.
     ///
     /// # Errors
     /// When a file cannot be read.
@@ -204,8 +225,9 @@ impl Databases {
             .collect()
     }
 
-    /// The items whose files lie directly in a folder, or in the root of the source, by path. For an episode it is its show, so a
-    /// show can come several times.
+    /// The files that lie directly in a folder, or in the root of the source, by path, each with its item, for an episode its
+    /// show. An item comes once for each of its files there, so a show or a film in parts comes several times: draw one
+    /// poster. A file with several items comes once for each.
     ///
     /// # Errors
     /// When a file cannot be read.
@@ -254,11 +276,13 @@ impl Databases {
     /// # Errors
     /// When a file cannot be read.
     pub fn library_counts(&self) -> Result<LibraryCounts, DbError> {
-        let sql = hidden!(
-            "SELECT count(*) FILTER (WHERE kind = 'film'), count(*) FILTER (WHERE kind = 'episode'),
-                count(*) FILTER (WHERE kind = 'other'), count(*) FILTER (WHERE state = 'review'),
-                (SELECT max(started) FROM listings)
-            FROM items WHERE id NOT IN hidden"
+        let sql = concat!(
+            hidden!(
+                "SELECT count(*) FILTER (WHERE kind = 'film'), count(*) FILTER (WHERE kind = 'episode'),
+                    count(*) FILTER (WHERE kind = 'other'), (SELECT count(*) "
+            ),
+            review!(),
+            "), (SELECT max(started) FROM listings) FROM items WHERE id NOT IN hidden"
         );
         let row = sqlite::lock(&self.reader).query_one(sql, [], |row| {
             <(u32, u32, u32, u32, Option<i64>)>::try_from(row)
@@ -280,12 +304,10 @@ impl Databases {
     /// # Errors
     /// When a file cannot be read.
     pub fn to_review(&self) -> Result<Vec<(ItemId, VPath)>, DbError> {
-        let sql = hidden!(
-            "SELECT i.id, source, path FROM items i JOIN files ON files.id = (
-                SELECT file FROM items e JOIN item_files ON item = e.id
-                WHERE (e.id = i.id OR e.show = i.id) AND file NOT IN hidden_files
-                ORDER BY season, episode, e.id, version, part LIMIT 1)
-            WHERE i.state = 'review' ORDER BY i.sort_title, i.year, i.id"
+        let sql = concat!(
+            hidden!("SELECT i.id, source, path "),
+            review!(),
+            " ORDER BY i.sort_title, i.year, i.id"
         );
         let rows = self.read(sql, [], |row| <(i64, i64, String)>::try_from(row))?;
         rows.into_iter()
@@ -300,7 +322,11 @@ impl Databases {
     /// # Errors
     /// When a file cannot be read.
     pub fn search(&self, text: &str) -> Result<SearchHits, DbError> {
-        let words: Vec<_> = text
+        let text = clean(text);
+        let sorted = sort_title(text.trim());
+        let unspaced = text.contains(is_unspaced);
+        // Inside a title the words are looked up in the sort title, so they lose the same signs and article in front.
+        let words: Vec<_> = if unspaced { &sorted } else { &text }
             .split_whitespace()
             .filter(|word| word.contains(char::is_alphanumeric))
             .take(WORDS)
@@ -308,13 +334,13 @@ impl Databases {
         if words.is_empty() {
             return Ok(SearchHits::default());
         }
-        let mut params = vec![sort_title(text.trim())];
+        let mut params = vec![sorted.clone()];
         let mut sql = String::new();
-        if text.contains(is_unspaced) {
+        if unspaced {
             sql.push_str(search!("items i"));
             for word in words {
                 sql.push_str(" AND instr(i.sort_title || ' ' || ifnull(i.year, ''), ?)");
-                params.push(fold(word));
+                params.push(word.to_owned());
             }
         } else {
             sql.push_str(search!("search JOIN items i ON i.id = search.rowid"));

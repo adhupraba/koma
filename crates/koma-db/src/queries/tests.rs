@@ -471,6 +471,100 @@ fn what_is_gone_or_left_out_is_not_seen() {
 }
 
 #[test]
+fn a_hidden_item_still_has_a_card() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.watch(film);
+    library.watch(episodes[0]);
+    library.gone("Glass Harbour 1994.mkv");
+    library.gone("Static Bloom/Some(1) 1.mkv");
+    let cards = library.databases.cards(&[show, film, episodes[0]]).unwrap();
+    let progress: Vec<_> = cards.iter().map(|card| card.progress).collect();
+    let expected = [Progress::Unwatched, Progress::Watched, Progress::Watched];
+    assert_eq!(progress, expected);
+    let kind = CardKind::Show {
+        seasons: 0,
+        episodes: 0,
+        watched: 0,
+    };
+    assert_eq!(cards[0].kind, kind);
+    let unwatched = TitleQuery {
+        progress: Some(Progress::Unwatched),
+        ..ALL
+    };
+    assert_eq!(library.titles(unwatched), [""; 0]);
+}
+
+#[test]
+fn only_real_seasons_are_counted() {
+    let library = Library::new();
+    let seasons = |title: &str, numbers: &[(Option<u16>, u16)]| {
+        let (show, _) = library.show(title, numbers, 1);
+        match library.card(show).kind {
+            CardKind::Show {
+                seasons, episodes, ..
+            } => (seasons, episodes),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(seasons("Specials", &[(Some(0), 1), (Some(0), 2)]), (0, 2));
+    assert_eq!(seasons("Through", &[(None, 1), (None, 2)]), (0, 2));
+}
+
+#[test]
+fn as_many_titles_are_counted_for_review_as_listed() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let gone = library.film("Lantern", 1994, 1);
+    let (seen, _) = library.show("Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    let (hidden, _) = library.show("Tide", &[(Some(1), 1)], 1);
+    library.write(1, |batch| {
+        for item in [film, gone, seen, hidden] {
+            batch.needs_review(item).unwrap();
+        }
+    });
+    let review = || {
+        let listed = library.databases.to_review().unwrap().len();
+        let counted = library.databases.library_counts().unwrap().review;
+        assert_eq!(usize::try_from(counted), Ok(listed));
+        listed
+    };
+    assert_eq!(review(), 4);
+    library.gone("Lantern 1994.mkv");
+    library.gone("Bloom/Some(1) 1.mkv");
+    library.gone("Tide/Some(1) 1.mkv");
+    assert_eq!(review(), 2);
+}
+
+#[test]
+fn the_files_of_a_removed_source_are_not_seen() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let others = ["/b", "/c", "/d"].map(|root| user.add_source("More", root).unwrap());
+    let kept = library.film("Kept", 1994, 1);
+    for (at, source) in others.into_iter().enumerate() {
+        let path = VPath::new(source, "a.mkv").unwrap();
+        library.write(1, |batch| {
+            let title = format!("More {at}");
+            let file = batch.save_file(&path, stat("a.mkv")).unwrap();
+            let item = batch.add_item(ItemKind::Film, &title, None).unwrap();
+            batch.add_part(item, file, 1).unwrap();
+        });
+    }
+    user.remove_source(others[0]).unwrap();
+    user.remove_source(others[2]).unwrap();
+    assert_eq!(library.titles(ALL), ["More 1", "Kept"]);
+    let files = vec![(library.source, 1), (others[1], 1)];
+    assert_eq!(library.databases.source_files(), Ok(files));
+    let folder = library.databases.folder_items(others[0], None);
+    assert_eq!(folder, Ok(vec![]));
+    user.remove_source(library.source).unwrap();
+    assert_eq!(library.titles(ALL), ["More 1"]);
+    assert_eq!(library.card(kept).title, "Kept");
+}
+
+#[test]
 fn a_show_whose_seen_episodes_are_watched_is_watched() {
     let library = Library::new();
     let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
@@ -606,7 +700,11 @@ fn titles_to_review_come_with_their_first_file() {
     let lantern = library.film("The Lantern", 1994, 1);
     let harbours = [2001, 1950, 1970].map(|year| library.film("Glass Harbour", year, 1));
     library.film("Sure", 1994, 1);
-    let (show, _) = library.show("Bloom", &[(Some(2), 1), (Some(1), 2), (Some(1), 1)], 1);
+    let (show, _) = library.show(
+        "Bloom",
+        &[(Some(0), 1), (Some(2), 1), (Some(1), 2), (Some(1), 1)],
+        1,
+    );
     library.write(1, |batch| {
         batch.add_part(lantern, second, 2).unwrap();
         batch.needs_review(lantern).unwrap();
@@ -705,6 +803,38 @@ fn chinese_and_japanese_words_are_found_anywhere() {
 }
 
 #[test]
+fn every_title_is_found_by_its_own_text() {
+    let titles = [
+        "「港の灯」",
+        "The 港",
+        "“The 「灯」 & 港”",
+        "...ガラス ?",
+        "The Glass Harbour",
+        "(The) Élan",
+        "“Bloom” - Again",
+        // Korean in decomposed form, as macOS gives file names, and in composed form.
+        "\u{1112}\u{1161}\u{11BC}\u{1100}\u{116E}",
+        "\u{BC14}\u{B2E4}",
+        "Paper\0Tide\u{1}",
+    ];
+    let library = Library::new();
+    for (title, year) in titles.into_iter().zip(1950..) {
+        let path = format!("{year}.mkv");
+        let film = library.item(ItemKind::Film, title, Some(year), &path, 1);
+        let films = library.databases.search(title).unwrap().films;
+        assert!(films.contains(&film), "{title:?}");
+    }
+    for (text, found) in [
+        ("\u{D56D}\u{AD6C}", "\u{D56D}\u{AD6C}||"),
+        ("\u{1107}\u{1161}\u{1103}\u{1161}", "\u{BC14}\u{B2E4}||"),
+        ("harbour\0glass", "The Glass Harbour||"),
+        ("\0", "||"),
+    ] {
+        assert_eq!(library.search(text), found, "{text:?}");
+    }
+}
+
+#[test]
 fn scripts_without_spaces_are_known_by_their_letters() {
     for (letters, unspaced) in [
         (
@@ -743,12 +873,16 @@ fn the_search_follows_the_items() {
         let connection = sqlite::lock(&library.databases.library);
         connection.execute(sql, [film.0]).unwrap();
     };
-    change("UPDATE items SET title = 'Lantern', year = 2001 WHERE id = ?1");
+    change("UPDATE items SET title = 'Lantern' WHERE id = ?1");
     for (text, found) in [
         ("glass", "||"),
-        ("1994", "||"),
-        ("lantern 2001", "Lantern||"),
+        ("2001", "||"),
+        ("lantern 1994", "Lantern||"),
     ] {
+        assert_eq!(library.search(text), found, "{text}");
+    }
+    change("UPDATE items SET year = 1970 WHERE id = ?1");
+    for (text, found) in [("1994", "||"), ("lantern 1970", "Lantern||")] {
         assert_eq!(library.search(text), found, "{text}");
     }
     change("DELETE FROM items WHERE id = ?1");

@@ -23,6 +23,7 @@ the [tables of library.db](2026-12-24-library-db-tables-design.md) and [of user.
 | Genres, people, ratings, sort by rating, artwork, "More like this", "Try one of these" | their data comes in step 9 |
 | Length, "47 min left", sort by length | the probe's results come with the jobs (8-7) |
 | Favourite folders | `UserDb::source_folders` has them |
+| A list of all other videos | the UI spec shows none: only a tile "Other" on Home, which opens the Files page in the mock-up, the rows in a folder, and the count |
 | Recent searches | nothing stores them yet; a setting for step 11 |
 | Which titles the hero shows, which episode a show goes on with | the UI spec does not say how they are chosen; step 11 can decide from the cards |
 
@@ -32,24 +33,27 @@ An item that went away in between has no card.
 
 - **Progress.** Of an item with files: in progress when it has a position, else watched or unwatched. Of a show, from its episodes only: in progress
   when one has a position or only some are watched, watched when all are. So "Mark as watched" on a show has to mark its episodes; its own
-  key only holds the favourite mark **[Call]**.
-- **What is hidden:** files that are gone or in a folder that is left out; items without another file; shows without another
-  episode. No answer counts or shows them. The files of a source that is not connected stay.
+  key only holds the favourite mark **[Call]**. A position counts more than the mark, so marking as watched also has to set the position to zero.
+- **What is hidden:** files that are gone, in a folder that is left out, or of a source that was removed (until `clean_up` deletes them); items without another file; shows without another
+  episode. No list, count or search has them. `cards` still gives a card for one, because its page can be open
+  while the files go; a show then has no episodes and is unwatched **[Call]**. The files of a source that is not connected stay.
 - **Continue watching** has the last played first. Files with the same content share a state, as do the episodes of one file, so the first item stands for all of them.
-- **Seasons** are counted without the specials, and specials come last among the episodes.
-- **A folder** gives the items of the files directly in it, an episode as its show. `koma-app` lists the folder itself and shows files that are not among them by name.
+- **Seasons** are counted without the specials, so there are 0 when a show has only specials or counts its episodes through all seasons. The specials come last among the episodes. A show to review comes with the file of its first real episode.
+- **A folder** gives the items of the files directly in it, an episode as its show. An item comes once for each of its files there. `koma-app` lists the folder itself and shows files that are not among them by name.
 - **Recently added** goes by when the title was added. A new episode does not bring its show to the front **[Call]**.
 
 ## 3. Sort titles
 `items.sort_title` is written with the title: lower case, compatibility decomposition (NFKD) without the accents of Latin, Greek and Cyrillic letters, without
 signs in front and without a leading "the", "a" or "an", unless nothing would be left. Only English articles are dropped **[Call]**. Numbers sort as text, so "10" comes before "2".
 
+Titles are stored in composed form (NFC), with a space for each control character, and a search text is read the same way: macOS can give decomposed names, and FTS5 takes decomposed Korean for other words.
+
 ## 4. Search
 An FTS5 table holds the words of titles and years, without a copy of the text (`content=''`, `contentless_delete=1`). Triggers on `items` keep it right, so no
 later change of a title can forget it. The build script of `libsqlite3-sys` 0.41.0 (SQLite 3.55.0) enables FTS5 (checked 2026-12-24), and the tests search.
 
 - Every word of the text must begin a word of the title or be the beginning of the year, whatever case and accents. The text is quoted, so it holds no operators.
-- With a Chinese or Japanese letter in the text, each word can be anywhere in the title, because FTS5 takes a run of these letters for one word. This reads all titles.
+- With a Chinese or Japanese letter in the text, each word can be anywhere in the title, because FTS5 takes a run of these letters for one word. The text then loses signs and an article in front as the sort title does. This reads all titles.
 - Groups: films, shows, episodes. In each, titles that begin with the text come first, then by title, episodes by show and number **[Call]**. Other videos are
   not found, as the UI spec has no group for them. All hits are returned, for the count.
 - Only the first 16 words count **[Call]**: SQLite refuses expressions that are too deep.

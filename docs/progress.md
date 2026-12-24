@@ -99,7 +99,7 @@ Step 8, database foundation (`feat/db-foundation`, 2026-12-24):
 
 Step 8, queries and search (`feat/db-queries`, 2026-12-24, [known limits](superpowers/specs/2026-12-24-library-queries-design.md#6-known-limits)):
 - The UI spec does not say which titles the hero shows, which episode a show goes on with, or whether a new episode brings its show to the front of Recently added (now it does not). Decide with the screens (step 11).
-- Marking a show as watched has to mark its episodes: the progress of a show comes from them. Recent searches are stored nowhere yet (step 11).
+- "Mark as watched" has to set the position to zero too, because an item with a position counts as in progress (`set_watched` keeps it), and on a show it has to mark its episodes: the progress of a show comes from them. The tile "Other" on Home opens the Files page in the mock-up; a list of all other videos is in neither the UI spec nor `koma-db`. Recent searches are stored nowhere yet (step 11).
 - The times were measured with narrow rows on one Linux laptop; measure again when step 9 adds details and artwork.
 
 Step 8, tables of `library.db` (`feat/db-library-tables`, 2026-12-24, [known limits](superpowers/specs/2026-12-24-library-db-tables-design.md#5-known-limits)):

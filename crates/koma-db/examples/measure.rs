@@ -146,7 +146,7 @@ fn questions(databases: &Databases, source: SourceId) -> Result<(), DbError> {
             .map(|items| items.len())
     })?;
     let folder = path(source, "Films/1970");
-    time("folder: one with a folder for each film", || {
+    time("folder: a decade of films", || {
         databases
             .folder_items(source, Some(&folder))
             .map(|items| items.len())
@@ -224,8 +224,9 @@ fn time(name: &str, ask: impl Fn() -> Result<usize, DbError>) -> Result<(), DbEr
     Ok(())
 }
 
-/// Half films, nearly half episodes, and a few other videos. Two in three have a state, one in a hundred is gone, and three
-/// folders are left out, one of them with a seventh of the films.
+/// Half films, nearly half episodes, and a few other videos. Of the shows a quarter was never watched and a quarter is watched; of
+/// everything else two in three have a state. One file in a hundred is gone, and three folders are left out, one of them with a
+/// seventh of the films.
 fn fill(databases: &Databases, folder: &Path, count: usize) -> Result<SourceId, Box<dyn Error>> {
     let source = databases.user().add_source("Films", "/films")?;
     for number in 0..count.div_ceil(500) {
@@ -253,9 +254,13 @@ fn fill(databases: &Databases, folder: &Path, count: usize) -> Result<SourceId, 
     // At once, because each call of its own waits for the disk.
     let states = Connection::open(folder.join("user.db"))?;
     states.execute_batch("BEGIN")?;
-    for number in (0..count).filter(|number| number % 3 != 0) {
+    for number in 0..count {
+        let show = is_episode(number, count).then_some(number / EPISODES % 4);
+        if show == Some(0) || (show != Some(1) && number.is_multiple_of(3)) {
+            continue;
+        }
         let key = ItemKey::file(size(number), &hash(number));
-        let position = if number % 50 == 1 {
+        let position = if number % 50 == 1 && show != Some(1) {
             600_000_000_000_i64
         } else {
             0
@@ -277,16 +282,23 @@ fn add(
     count: usize,
 ) -> Result<koma_core::FileId, DbError> {
     let year = 1950 + (number * 7 % 75) as u16;
-    let (kind, title, file) = if number * 2 < count {
+    let (kind, title, file) = if number < count / 2 {
         let title = title(number);
         let decade = year / 10 * 10;
-        let file = format!("Films/{decade}/{title} ({year})/{title} ({year}) [1080p].mkv");
+        // Most films have a folder of their own.
+        let own = if number.is_multiple_of(40) {
+            String::new()
+        } else {
+            format!("{title} ({year})/")
+        };
+        let file = format!("Films/{decade}/{own}{title} ({year}) [1080p].mkv");
         (ItemKind::Film, title, file)
-    } else if number % 50 == 49 {
+    } else if !is_episode(number, count) {
+        let folder = if number % 500 == 49 { "" } else { "Clips/" };
         (
             ItemKind::Other,
             format!("clip {number}"),
-            format!("Clips/clip_{number}.mp4"),
+            format!("{folder}clip_{number}.mp4"),
         )
     } else {
         let show = title(number / EPISODES);
@@ -332,7 +344,14 @@ fn write_until(
     })
 }
 
+fn is_episode(number: usize, count: usize) -> bool {
+    number >= count / 2 && number % 50 != 49
+}
+
 fn title(number: usize) -> String {
+    if number % 97 == 96 {
+        return format!("東の港 {number}");
+    }
     let (first, second) = (FIRST[number % 24], SECOND[number / 24 % 24]);
     let article = if number.is_multiple_of(5) { "The " } else { "" };
     format!("{article}{first} {second} {}", number / 576 + 1)

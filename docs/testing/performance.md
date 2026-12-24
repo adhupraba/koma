@@ -790,26 +790,27 @@ two runs each; not measured at the normal setting). Scrolling needs these items,
 
 ### Library queries (2026-12-24)
 `cargo run --release -p koma-db --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS, mains power, balanced power profile, load average about 2.6), three runs with 200 questions each. Made-up
-libraries: half films, nearly half episodes (24 a show), 2 % other videos; two thirds of the items have a state, 1 % of the files are missing, and three folders are left out, one with a seventh of the
-films. The median and the 95th percentile are the median of the three runs, the longest is that of all. A row of 60 includes its cards; a grid is the ids of all titles. ms:
+libraries: half films, nearly half episodes (24 a show), 2 % other videos; a quarter of the shows is watched, a quarter was never started, and two thirds of everything else have a state; 1 % of the files are missing, and three
+folders are left out, one with a seventh of the films. The median and the 95th percentile are the median of the three runs, the longest is that of all. A row of 60 includes its cards; a grid is the ids of all titles. ms:
 
 | Question | 10,000 items: p50 / p95 / longest | 50,000 items: p50 / p95 / longest |
 |---|---|---|
-| Row: recently added | 4.1 / 4.3 / 5.9 | 15.9 / 17.9 / 19.1 |
-| Row: unwatched | 3.4 / 3.6 / 7.1 | 18.5 / 20.3 / 23.4 |
-| Row: continue watching | 1.5 / 1.5 / 3.3 | 6.9 / 8.7 / 9.9 |
-| Films by title, all | 2.1 / 2.2 / 4.0 | 12.7 / 14.5 / 15.6 |
-| Films by year, unwatched | 3.1 / 3.3 / 5.0 | 19.1 / 21.3 / 23.4 |
-| Shows by title, in progress (the slowest list) | 3.7 / 4.1 / 7.8 | 23.3 / 25.6 / 30.0 |
-| Episodes of a show, with cards | 1.1 / 1.1 / 2.8 | 5.3 / 6.1 / 7.5 |
-| Counts of the Library page | 2.6 / 2.7 / 4.4 | 16.6 / 18.5 / 21.7 |
+| Row: recently added | 4.1 / 4.3 / 6.3 | 15.1 / 16.6 / 18.5 |
+| Row: unwatched | 5.8 / 6.2 / 8.5 | 18.9 / 20.5 / 23.5 |
+| Row: continue watching | 1.7 / 1.8 / 3.8 | 6.7 / 7.1 / 9.7 |
+| Films by title, all | 2.2 / 2.3 / 4.0 | 12.4 / 13.1 / 15.1 |
+| Films by year, unwatched | 3.0 / 3.3 / 6.3 | 18.7 / 20.8 / 23.8 |
+| Shows by title, unwatched (the slowest list) | 3.5 / 3.9 / 8.4 | 22.1 / 24.4 / 30.5 |
+| Episodes of a show, with cards | 1.2 / 1.2 / 3.0 | 5.2 / 5.5 / 7.5 |
+| Folder: the root of the source | 1.1 / 1.2 / 2.9 | 6.6 / 7.1 / 9.6 |
+| Counts of the Library page | 2.9 / 3.1 / 5.2 | 16.2 / 18.1 / 19.3 |
 | **Budget for a list, p95** | **10** | **30** |
-| Search "s" (12,700 hits at 50,000) | 3.5 / 3.7 / 5.4 | 18.9 / 20.7 / 22.3 |
-| Search "glass harbour" | 1.0 / 1.0 / 2.7 | 6.7 / 8.3 / 8.8 |
-| Search with a Chinese letter | 1.1 / 1.2 / 2.9 | 7.4 / 9.1 / 9.7 |
+| Search "s" (12,600 hits at 50,000) | 3.4 / 3.6 / 5.7 | 19.0 / 20.8 / 25.8 |
+| Search "glass harbour" | 1.0 / 1.0 / 1.1 | 6.4 / 6.8 / 8.8 |
+| Search with a Chinese letter (232 hits at 50,000) | 2.1 / 2.1 / 2.7 | 13.7 / 15.0 / 16.9 |
 | **Budget for a search, p95** | – | **50** |
-| While another thread writes one long batch: row, recently added | 4.3 / 4.5 / 6.2 | 16.3 / 18.2 / 20.6 |
-| The same: row, unwatched | 3.7 / 3.9 / 5.7 | 18.7 / 20.8 / 27.3 |
+| While another thread writes one long batch: row, recently added | 4.4 / 4.7 / 9.9 | 15.5 / 17.3 / 18.9 |
+| The same: row, unwatched | 6.1 / 6.5 / 9.4 | 19.1 / 20.8 / 22.3 |
 
 - Every budget is met in every run, and a batch makes the rows at most a few tenths of a millisecond slower at the median.
 - Looking up what is hidden takes about 5 of the milliseconds of each list at 50,000 items here, twice in a row with cards. With little hidden it takes far less.
