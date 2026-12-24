@@ -68,6 +68,8 @@ export enum RoundKind {
     bar,
     // The close button of a sheet or panel. It looks the same under the pointer.
     close,
+    // The buttons at the ends of a shelf. They lie over pictures, so their fill hides more than that of the others.
+    picture,
 }
 
 // A round button with only an icon; its label is also its tooltip.
@@ -77,7 +79,7 @@ export component RoundButton inherits Control {
     in property <image> icon;
     // Shows the icon in the accent colour, as for a favourite.
     in property <bool> lit;
-    property <length> size: root.kind == RoundKind.detail ? Size.round-button : root.kind == RoundKind.bar ? Size.icon-button : Size.close-button;
+    property <length> size: root.kind == RoundKind.detail ? Size.round-button : root.kind == RoundKind.close ? Size.close-button : Size.icon-button;
 
     accessible-role: button;
     accessible-label: root.label;
@@ -85,9 +87,10 @@ export component RoundButton inherits Control {
     height: root.size;
     border-radius: Radius.pill(root.size);
     ring-radius: Radius.pill(root.size);
-    border-width: root.kind == RoundKind.detail ? Size.hairline : 0px;
+    border-width: root.kind == RoundKind.detail || root.kind == RoundKind.picture ? Size.hairline : 0px;
     border-color: Palette.line;
     background: root.kind == RoundKind.close ? Palette.surface-ghost
+        : root.kind == RoundKind.picture ? (root.hovered ? Palette.surface-picture-button-hover : Palette.surface-picture-button)
         : root.hovered ? Palette.surface-hover-icon
         : root.kind == RoundKind.detail ? Palette.surface-round
         : Palette.surface-bar-button;
@@ -100,7 +103,7 @@ export component RoundButton inherits Control {
         hovered: root.hovered;
     }
     Icon {
-        size: root.kind == RoundKind.detail ? Size.icon-round : root.kind == RoundKind.bar ? Size.icon-bar : Size.icon-button-label;
+        size: root.kind == RoundKind.detail ? Size.icon-round : root.kind == RoundKind.close ? Size.icon-button-label : Size.icon-bar;
         source: root.icon;
         color: root.lit ? Palette.accent : Palette.text-primary;
     }

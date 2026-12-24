@@ -16,8 +16,10 @@ export component Control inherits Rectangle {
     // Whether using the control gives it the focus. One that leaves the focus alone also works above a layer that covers it,
     // as the window buttons do.
     in property <bool> takes-focus: true;
+    // A shortcut for the pointer to what keys reach in another way: no key goes to it, and it never has the focus.
+    in property <bool> pointer-only;
     // Whether the control can be used: it is enabled and no layer covers it.
-    out property <bool> active: link.active;
+    out property <bool> active: root.pointer-only ? root.enabled && FocusBridge.active(root.scope, FocusBridge.revision) : link.active;
     out property <bool> focused: focus-scope.has-focus;
     out property <bool> hovered: touch.has-hover;
     out property <bool> pressed: touch.pressed;
@@ -37,7 +39,9 @@ export component Control inherits Rectangle {
             }
         } else if (root.active) {
             // It has the focus first, so that a layer it opens gives the focus back.
-            focus-scope.focus();
+            if (!root.pointer-only) {
+                focus-scope.focus();
+            }
             root.clicked();
         }
     }
@@ -75,7 +79,7 @@ export component Control inherits Rectangle {
         scope: root.scope;
         node: root.node;
         keys: root.keys;
-        available: root.enabled;
+        available: root.enabled && !root.pointer-only;
         reach: root.ring ? ring.reach : 0px;
         take => {
             focus-scope.focus();
@@ -88,11 +92,10 @@ export component Control inherits Rectangle {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
                 if (FocusBridge.pressed(event.button, false)) {
-                    if (link.active && root.takes-focus) {
+                    if ((event.button != PointerEventButton.left || FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, root.pointer-only)) && link.active && root.takes-focus) {
                         focus-scope.focus();
                     }
                     if (event.button == PointerEventButton.left) {
-                        FocusBridge.click-begins(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         if (!FocusBridge.leaving(root.scope)) {
                             root.dragged(self.mouse-x);
                         }
@@ -107,7 +110,7 @@ export component Control inherits Rectangle {
             }
         }
         clicked => {
-            if (FocusBridge.takes-click(root.scope)) {
+            if (FocusBridge.takes-click(root.scope, root.pointer-only)) {
                 root.clicked();
             }
         }

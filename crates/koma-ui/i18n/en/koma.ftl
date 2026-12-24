@@ -31,6 +31,11 @@ window-maximise = Maximise
 window-restore = Restore
 window-close = Close
 
+## The buttons at the ends of a shelf
+
+shelf-left = Scroll left
+shelf-right = Scroll right
+
 ## Sheets and toasts
 
 sheet-close = Close

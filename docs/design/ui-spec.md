@@ -248,6 +248,14 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
   show focus on their container (the field's brass border, the search underline), never as a box around the text.
 - **Card:** the picture and the lines below it are one button: a click anywhere on it opens the title. While the pointer is
   on a poster card, also on its lines, the picture rises by 3 px (`motion-hover`).
+- **Row buttons:** while the pointer is over the items of a row that has more of them on a side, a round button (40 px, a
+  caret, `surface-picture-button` with a hairline) shows at that end of the row, centred on the page margin and on the
+  height of the pictures. It fades (`motion-hover`). There is none at an end that is reached, nor when all items fit. A
+  click scrolls by about a page of whole items: to the right, the first item that did not show whole becomes the first
+  one; to the left, the item before the first whole one becomes the last. No item is left out, and quick clicks add up. A
+  double click never opens the card below or gives it the focus, also when the first click makes the button go. The buttons have no blur:
+  a page keeps its content as one picture while a sheet or menu covers it, and glass in it would be wrong. They have a
+  tooltip ("Scroll left", "Scroll right"), which is also their accessible label.
 - **Artwork:** placeholder in the title's dark colour, then the image fades in (`motion-artwork`).
 
 ## 6. Input
@@ -259,8 +267,14 @@ opens the focused card's menu. The mouse's back button does what Esc does, where
 one level of a menu, or closes the top layer. Its forward button does nothing. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,
 I playback stats. Gamepad: stick or D-pad moves focus, A selects, B goes back.
 
+**Rows with the pointer:** a sideways swipe on a trackpad, the wheel with Shift held, and the row buttons (§5) scroll a
+row. The wheel without Shift, or a swipe that goes more up or down than sideways, scrolls the page, also over a row and
+over its buttons. **Exception:** every other control can be reached by keyboard and gamepad, but the row buttons are for the
+pointer only. They never take the focus: the arrow keys and Tab already go through the items and scroll the row, and two
+more stops in every row would only be in the way.
+
 ## 7. Responsive behaviour
-Rows scroll horizontally; grids wrap to the window width; the hero title scales with the window width (84–132)
+Rows scroll horizontally (§6); grids wrap to the window width; the hero title scales with the window width (84–132)
 and the hero height with the window height; the detail page uses the smaller poster and title below 1240 px.
 The minimum window is 960 × 600.
 

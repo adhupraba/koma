@@ -403,6 +403,37 @@ one that changes every frame. "Off" is the same clip with subtitles off. GPU col
 step 6d; it is a deferred finding in [progress](../progress.md#deferred-findings), to be fixed as its own change. Real
 files have not been measured.
 
+### The buttons of a row (2026-12-24)
+The scene "shelf, wheel" of the gallery's `--measure`, with the pointer over the row, so that its buttons show. "First version" is
+58d50af, where the fill and fade of the buttons were bound to the row's offset. Now they are bound to a copy that changes only
+when a button comes or goes.
+
+On the AMD 780M at 165 Hz (`DRI_PRIME=0`, normal window, mains power, balanced profile), six runs each in rotating order, lowest to
+highest run:
+
+| | Frames in 4 s | UI thread p50, ms | UI thread p99, ms |
+|---|---|---|---|
+| `main` (51af6d3) | 495 to 498 | 1.23 to 1.26 | 2.32 to 2.89 |
+| first version (58d50af) | 654 to 658 | 1.24 to 1.41 | 2.54 to 2.76 |
+| final code (fab405c) | 534 to 540 | 1.26 to 1.31 | 2.43 to 2.86 |
+
+The first version drew 32 % more frames than `main`, the final code 8 % more: Slint draws once more after a frame in which a binding
+of a visible element may have changed, and the copy removes most of those. A frame of the final code takes about 0.03 ms more at the
+median than on `main`; at p99 the runs overlap. The budget of 2 ms at p99 is missed, as on `main`.
+
+The final code in a virtual X server of 1440 × 900 with a software GPU (lavapipe) at 60 Hz, three runs each in turn, UI thread per
+frame in ms. Only the comparison counts:
+
+| | Frames in 4 s | p50 | p99 |
+|---|---|---|---|
+| `main` (51af6d3) | 247 / 247 / 247 | 1.80 / 1.82 / 1.72 | 3.11 / 3.01 / 2.81 |
+| first version | 245 / 246 / 246 | 2.16 / 2.10 / 2.09 | 3.19 / 3.61 / 3.29 |
+| final code | 245 / 246 / 246 | 2.18 / 1.95 / 2.01 | 3.29 / 3.68 / 3.42 |
+
+At 60 Hz every refresh draws a frame anyway, so the extra frames do not show here. With the software GPU a frame with the buttons takes
+about 0.2 ms more at the median and 0.2 to 0.7 ms more at p99 than on `main`; the AMD GPU does not show this. At rest nothing is drawn,
+as before.
+
 ### GPU time of the interface (2026-12-24)
 `koma-ui`'s gallery with `--measure`, release, on the Linux development laptop: 2560 × 1600 panel at 165 Hz (6.06 ms per
 frame) driven by the AMD 780M, mains power, balanced profile, the code of `9ff6ecc`. A throwaway Vulkan layer put a timestamp

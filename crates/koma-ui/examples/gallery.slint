@@ -143,6 +143,7 @@ component HomePage inherits VerticalLayout {
             count: 12;
             cell-width: Size.still-width;
             cell-height: Size.still-height + Size.button-height;
+            art-height: Size.still-height;
             for index in stills.cells: FilmCard {
                 x: stills.cell-x(index);
                 y: stills.cell-y(index);
@@ -165,6 +166,7 @@ component HomePage inherits VerticalLayout {
             count: 10000;
             cell-width: Size.poster-shelf-width;
             cell-height: Size.poster-shelf-height + Size.button-height;
+            art-height: Size.poster-shelf-height;
             for index in posters.cells: FilmCard {
                 x: posters.cell-x(index);
                 y: posters.cell-y(index);
@@ -485,6 +487,7 @@ component PlainPage inherits VerticalLayout {
         count: 30;
         cell-width: Size.poster-shelf-width;
         cell-height: Size.poster-shelf-height + Size.button-height;
+        art-height: Size.poster-shelf-height;
         for index in related.cells: FilmCard {
             x: related.cell-x(index);
             y: related.cell-y(index);

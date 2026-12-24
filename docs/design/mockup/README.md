@@ -40,6 +40,10 @@ Arrow keys move focus between controls; Enter activates; Esc or Backspace goes b
 Search; Shift+F10 or the Menu key opens a card's menu; Ctrl+, opens Settings. In the player: Space plays or
 pauses, ← → skip, ↑ ↓ change volume, F full screen, C subtitles, I playback stats, M mute.
 
+## Rows
+A row scrolls by a sideways swipe on a trackpad, by the wheel with Shift, and by the round left and right buttons that show
+at its ends while the pointer is over it.
+
 ## URL parameters
 `screen=<name>` opens a screen directly (the names are in the Mock-up menu, for example `film:lantern`,
 `player-menu`, `sheet:add-share`); `bg=app|art`; `reduced` (reduced motion); `t=<seconds>` (player start);

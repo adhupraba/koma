@@ -78,10 +78,74 @@ pub fn scrolled(offset: f32, viewport: f32, start: f32, length: f32, lead: f32) 
     offset.max(earliest).min(latest).max(0.0)
 }
 
-/// Whether a turn of the wheel that goes both ways is one up or down that only drifts sideways.
+/// Whether a turn of the wheel that goes both ways is one up or down that only drifts sideways. With `swapped`, as while
+/// Shift is held, the list takes what goes up or down as sideways and the other way round.
 #[must_use]
-pub fn drifts(sideways: f32, down: f32) -> bool {
+pub fn drifts(sideways: f32, down: f32, swapped: bool) -> bool {
+    let (sideways, down) = if swapped {
+        (down, sideways)
+    } else {
+        (sideways, down)
+    };
     sideways != 0.0 && sideways.abs() <= down.abs()
+}
+
+/// A shelf as its left and right buttons see it. The items lie between two margins of `inset`; what is between them is a
+/// page.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    /// The width of the shelf.
+    pub viewport: f32,
+    /// The space before the first item and after the last one.
+    pub inset: f32,
+    /// The width of an item.
+    pub item: f32,
+    /// The space between two items.
+    pub gap: f32,
+    /// How many items there are.
+    pub count: usize,
+}
+
+/// Offsets that differ by no more than this, in pixels, are the same place.
+const CLOSE: f32 = 0.5;
+
+impl Row {
+    /// The offset that a click on the button at one end leads to from `offset`. Forward, the first item that did not show
+    /// whole becomes the first one of the page; back, the item before the first one that did becomes the last. So no item
+    /// is left out, and at least one new item comes, however narrow the page is.
+    #[must_use]
+    pub fn turned(&self, offset: f32, forward: bool) -> f32 {
+        let (pitch, page) = (self.item + self.gap, self.page());
+        let offset = offset.clamp(0.0, self.end());
+        let first = if forward {
+            let cut = ((offset + page - self.item + CLOSE) / pitch).floor();
+            let start = ((offset + CLOSE) / pitch).floor();
+            cut.max(start) + 1.0
+        } else {
+            let before = ((offset - CLOSE) / pitch).ceil() - 1.0;
+            let whole = ((page + self.gap + CLOSE) / pitch).floor().max(1.0);
+            before + 1.0 - whole
+        };
+        (first * pitch).clamp(0.0, self.end())
+    }
+
+    /// Whether the button leads anywhere: not at its end of the shelf, nor when all items show.
+    #[must_use]
+    pub fn turns(&self, offset: f32, forward: bool) -> bool {
+        let offset = offset.clamp(0.0, self.end());
+        (self.turned(offset, forward) - offset).abs() > CLOSE
+    }
+
+    fn page(&self) -> f32 {
+        self.viewport - 2.0 * self.inset
+    }
+
+    /// The offset at which the last item ends at the margin.
+    fn end(&self) -> f32 {
+        #[allow(clippy::cast_precision_loss)] // exact up to 16 million items
+        let count = self.count as f32;
+        (count * (self.item + self.gap) - self.gap - self.page()).max(0.0)
+    }
 }
 
 /// The id of an item's element in the list `list`.
@@ -110,13 +174,92 @@ mod tests {
 
     #[test]
     fn a_swipe_drifts_when_more_of_it_goes_up_or_down() {
-        assert!(drifts(3.0, -10.0));
-        assert!(drifts(-3.0, 10.0));
-        assert!(drifts(5.0, 5.0));
-        assert!(!drifts(-10.0, 3.0));
-        assert!(!drifts(10.0, 0.0));
-        // With Shift, a wheel that turns only up or down scrolls sideways.
-        assert!(!drifts(0.0, 10.0));
+        assert!(drifts(3.0, -10.0, false));
+        assert!(drifts(-3.0, 10.0, false));
+        assert!(drifts(5.0, 5.0, false));
+        assert!(!drifts(-10.0, 3.0, false));
+        assert!(!drifts(10.0, 0.0, false));
+        assert!(!drifts(0.0, 10.0, false));
+    }
+
+    #[test]
+    fn with_shift_a_turn_up_or_down_is_one_sideways() {
+        assert!(!drifts(3.0, -10.0, true));
+        assert!(!drifts(0.0, 10.0, true));
+        assert!(drifts(-10.0, 3.0, true));
+    }
+
+    /// Ten items of 90 with gaps of 10 between margins of 50. A page shows `page` pixels of them.
+    fn row(page: f32) -> Row {
+        Row {
+            viewport: page + 100.0,
+            inset: 50.0,
+            item: 90.0,
+            gap: 10.0,
+            count: 10,
+        }
+    }
+
+    fn assert_turns(row: Row, forward: bool, places: &[f32]) {
+        for pair in places.windows(2) {
+            let next = row.turned(pair[0], forward);
+            assert!((next - pair[1]).abs() < 0.01, "{pair:?}: {next}");
+            assert!(row.turns(pair[0], forward), "{pair:?}");
+        }
+        let last = places[places.len() - 1];
+        assert!((row.turned(last, forward) - last).abs() < 0.01);
+        assert!(!row.turns(last, forward), "{last}");
+    }
+
+    #[test]
+    fn a_button_turns_a_shelf_by_a_page_of_whole_items() {
+        // Items 0 to 2 show whole, and 60 pixels of the next one.
+        assert_turns(row(350.0), true, &[0.0, 300.0, 600.0, 640.0]);
+        assert_turns(row(350.0), false, &[640.0, 400.0, 100.0, 0.0]);
+        // The items fill the page to the pixel.
+        assert_turns(row(290.0), true, &[0.0, 300.0, 600.0, 700.0]);
+        assert_turns(row(290.0), false, &[700.0, 400.0, 100.0, 0.0]);
+    }
+
+    #[test]
+    fn a_button_starts_from_between_two_items_too() {
+        // Item 0 is cut and item 3 ends at 390, in view; item 4 is cut.
+        assert!((row(350.0).turned(50.0, true) - 400.0).abs() < 0.01);
+        // Item 2 is cut: it becomes the last of three.
+        assert!((row(350.0).turned(250.0, false) - 0.0).abs() < 0.01);
+        assert!((row(350.0).turned(450.0, false) - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_part_of_a_pixel_does_not_count() {
+        assert!((row(350.0).turned(299.7, true) - 600.0).abs() < 0.01);
+        assert!((row(350.0).turned(300.3, false) - 0.0).abs() < 0.01);
+        assert!((row(289.75).turned(0.0, true) - 300.0).abs() < 0.01);
+        assert!((row(289.75).turned(600.0, false) - 300.0).abs() < 0.01);
+        assert!(!row(350.0).turns(0.5, false));
+        assert!(row(350.0).turns(0.75, false));
+    }
+
+    #[test]
+    fn a_button_moves_a_shelf_that_is_too_narrow_for_an_item() {
+        assert_turns(row(40.0), true, &[700.0, 800.0, 900.0, 950.0]);
+        assert_turns(row(40.0), false, &[200.0, 100.0, 0.0]);
+    }
+
+    #[test]
+    fn no_button_leads_anywhere_when_all_items_show() {
+        for count in [0, 1, 3] {
+            let row = Row {
+                count,
+                ..row(290.0)
+            };
+            for forward in [false, true] {
+                assert!(!row.turns(0.0, forward), "{count}");
+            }
+        }
+        // Pulled past an end by a finger.
+        assert!(!row(350.0).turns(-30.0, false));
+        assert!(!row(350.0).turns(700.0, true));
     }
 
     #[test]

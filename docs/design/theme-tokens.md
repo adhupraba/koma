@@ -21,6 +21,7 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `surface-hover` | `ivory` @ 5–14% | — | hover fills on rows, icon buttons and menu items |
 | `surface-round` | `ivory` @ 5% | — | round buttons of detail pages |
 | `surface-bar-button` | `house` @ 45% | — | round buttons of the top bar |
+| `surface-picture-button` | #22131A @ 82%; hover #403235 @ 84% (`surface-picture-button-hover`: `ivory` @ 12% over it) | `--glass-strong` | the left and right buttons over a row's pictures; the tint of `glass-strong`, without blur |
 | `switch-off` | `ivory` @ 16% | — | track of a switch that is off |
 | `slider-rail` | `ivory` @ 20% | — | rail of a slider |
 | `scroll-bar` | `ivory` @ 18% | — | scroll bar of pages, sheets and menus |
@@ -173,7 +174,7 @@ at every fixed size (computed; measured for page titles).
 | `one-sheet-poster` | 380 × 570 (300 × 450 below 1240 px) | detail poster |
 | `button` | 48 high (38 small) | pill buttons |
 | `round-button` | 48 | detail actions |
-| `icon-button` | 40 | top bar and player top bar |
+| `icon-button` | 40 | top bar, player top bar and the buttons of a row |
 | `player-inset` | 40 | player margins |
 | `play-button` | 64 | player play/pause |
 | `chapters-panel` | 380 wide | player chapters |

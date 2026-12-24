@@ -1018,6 +1018,18 @@ fn control_colours_match_the_design() {
             0x1A_0F14,
             45.0,
         ),
+        (
+            "surface-picture-button",
+            palette.get_surface_picture_button(),
+            0x22_131A,
+            82.0,
+        ),
+        (
+            "surface-picture-button-hover",
+            palette.get_surface_picture_button_hover(),
+            0x40_3235,
+            84.0,
+        ),
         ("switch-off", palette.get_switch_off(), ivory, 16.0),
         ("slider-rail", palette.get_slider_rail(), ivory, 20.0),
         ("scroll-bar", palette.get_scroll_bar(), ivory, 18.0),

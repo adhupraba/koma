@@ -1,5 +1,8 @@
+import { RoundButton, RoundKind } from "../components/button.slint";
+import { Entrance } from "../entrance.slint";
 import { FocusBridge, PressArea } from "../focus.slint";
-import { Motion, Size, Space } from "../theme/theme.slint";
+import { Strings } from "../strings.slint";
+import { Easing, Icons, Motion, Size, Space } from "../theme/theme.slint";
 import { ListBridge, Span } from "bridge.slint";
 
 // What a shelf and a grid share: only the items near the visible part exist. The screen creates them, one for each number
@@ -62,13 +65,46 @@ component CellList inherits Rectangle {
     }
 }
 
+// A button at an end of a shelf. For the pointer only: arrow keys and Tab go from item to item.
+component ShelfButton inherits RoundButton {
+    // Whether it leads anywhere. This is asked again for every frame while the row scrolls; `shown` is a copy that changes
+    // only with the answer, because Slint draws again for each binding that may have changed (README, Slint facts).
+    in property <bool> leads;
+    property <bool> shown;
+
+    init => {
+        root.shown = root.leads;
+    }
+    changed leads => {
+        root.shown = root.leads;
+    }
+
+    kind: RoundKind.picture;
+    pointer-only: true;
+    enabled: root.shown;
+    opacity: root.shown && entrance.there ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Motion.hover; easing: Easing.standard; }
+
+    entrance := Entrance { }
+}
+
 // A row of items that scrolls sideways.
 export component Shelf inherits CellList {
+    // The height of an item's picture, at the item's upper edge.
+    in property <length> art-height: root.cell-height;
     property <length> pitch: root.cell-width + Space.shelf-gap;
     // A turn of the wheel that is for the page. Slint's row takes every one that goes sideways at all; for this one it
     // has nothing to scroll, so it leaves it to the page. True only while the row gets the event: it goes from the area
     // above the row's content to the row and then to the area below the row.
     property <bool> drifting;
+    // Where a button is scrolling to, so that the next click goes on from there; else where the row is. The wheel, a swipe, a
+    // key and a change of the items or the width end `turning`, also when they only stop the glide; a finger's tap does not.
+    property <bool> turning;
+    property <length> goal;
+    property <length> offset: root.turning ? root.goal : -flick.content-x;
+    // The buttons exist once the pointer has been over the row, and then keep their place in it while they fade.
+    property <bool> visited;
 
     columns: root.count;
     span: ListBridge.span(-flick.content-x - Space.page-inset, root.width, root.cell-width, Space.shelf-gap, root.count, 1);
@@ -81,7 +117,25 @@ export component Shelf inherits CellList {
         Space.shelf-inset-top
     }
 
+    pure function leads(forward: bool) -> bool {
+        area.has-hover && ListBridge.turns(root.offset, root.width, Space.page-inset, root.cell-width, Space.shelf-gap, root.count, forward)
+    }
+    function turn(forward: bool) {
+        root.goal = ListBridge.turned(root.offset, root.width, Space.page-inset, root.cell-width, Space.shelf-gap, root.count, forward);
+        root.turning = true;
+        flick.scroll-to({ x: root.goal, y: 0px }, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
+    }
+
+    // The end of the row may move, and the row with it.
+    changed width => {
+        root.turning = false;
+    }
+    changed columns => {
+        root.turning = false;
+    }
+
     reveal(index) => {
+        root.turning = false;
         flick.scroll-to({
             x: ListBridge.scrolled(-flick.content-x, root.width, root.cell-x(index) - root.reach, root.cell-width + 2 * root.reach, 0px),
             y: 0px,
@@ -89,25 +143,65 @@ export component Shelf inherits CellList {
         FocusBridge.reveal(root.scope, root.absolute-position.y + root.cell-y(index) - root.reach, root.cell-height + 2 * root.reach);
     }
 
-    TouchArea {
+    // Around the row, so that the pointer stays in it over an item or a button.
+    area := PressArea {
+        // A turn that the row left to the page. It has stopped the glide all the same.
         scroll-event(event) => {
             root.drifting = false;
+            root.turning = false;
             reject
         }
-    }
-    flick := Flickable {
-        // A press belongs to what is below the pointer; touch still scrolls.
-        mouse-drag-pan-enabled: false;
-        content-width: root.drifting ? self.width : max(root.width, 2 * Space.page-inset + root.count * root.pitch - Space.shelf-gap);
-        content-height: root.height;
-        // Below the items, which leave the wheel to it.
-        PressArea {
-            scroll-event(event) => {
-                root.drifting = ListBridge.drifts(event.delta-x, event.delta-y);
-                reject
+        changed has-hover => {
+            root.visited = true;
+        }
+
+        flick := Flickable {
+            // A press belongs to what is below the pointer; touch still scrolls.
+            mouse-drag-pan-enabled: false;
+            content-width: root.drifting ? self.width : max(root.width, 2 * Space.page-inset + root.count * root.pitch - Space.shelf-gap);
+            content-height: root.height;
+            // The wheel, a trackpad or a finger.
+            flicked => {
+                root.turning = false;
+            }
+            // Below the items, which leave the wheel to it.
+            PressArea {
+                scroll-event(event) => {
+                    if (ListBridge.drifts(event.delta-x, event.delta-y, event.modifiers.shift)) {
+                        // A glide would take the row back to its start as soon as there is nothing to scroll.
+                        flick.scroll-to({ x: -flick.content-x, y: 0px }, ScrollBehavior.instant);
+                        root.drifting = true;
+                    }
+                    reject
+                }
+            }
+            @children
+        }
+        // Beside the row's content, so that the wheel over a button goes on to the row.
+        if root.visited: ShelfButton {
+            x: Space.page-inset - self.width / 2;
+            y: Space.shelf-inset-top + (root.art-height - self.height) / 2;
+            scope: root.scope;
+            node: root.node + "-left";
+            label: Strings.shelf-left;
+            icon: Icons.caret-left;
+            leads: root.leads(false);
+            clicked => {
+                root.turn(false);
             }
         }
-        @children
+        if root.visited: ShelfButton {
+            x: root.width - Space.page-inset - self.width / 2;
+            y: Space.shelf-inset-top + (root.art-height - self.height) / 2;
+            scope: root.scope;
+            node: root.node + "-right";
+            label: Strings.shelf-right;
+            icon: Icons.caret-right;
+            leads: root.leads(true);
+            clicked => {
+                root.turn(true);
+            }
+        }
     }
 }
 

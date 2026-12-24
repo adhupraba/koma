@@ -35,11 +35,12 @@ export global FocusBridge {
     // The pointer was pressed anywhere; false when the button is not for the element below it, as the mouse's back button.
     // Every element that takes a press asks this. `inert`: the press is kept from what is below and else does nothing.
     callback pressed(button: PointerEventButton, inert: bool) -> bool;
-    // The left button went down on a control, at this place in the window.
-    callback click-begins(x: length, y: length);
+    // The left button went down on a control, at this place in the window. `aid`: a control for the pointer only. False when
+    // it is the rest of a double click that began on an aid which has gone: the control does not take the focus then.
+    callback click-begins(x: length, y: length, aid: bool) -> bool;
     // Whether a click of the pointer on a control of this scope counts: not in a layer on its way out, nor when it is the rest
-    // of a double click that opened the menu or page or changed the menu's level.
-    pure callback takes-click(scope: int) -> bool;
+    // of a double click that opened the menu or page or changed the menu's level, or that began on an `aid` which has gone.
+    pure callback takes-click(scope: int, aid: bool) -> bool;
     // The desktop made the window the active one again.
     callback activated();
     // A page or overlay was created.

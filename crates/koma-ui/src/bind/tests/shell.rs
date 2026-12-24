@@ -474,8 +474,8 @@ fn the_wheel_over_a_shelf_scrolls_the_page() {
     assert!(near(stage.find("Top").absolute_position().y, place - 30.0));
 }
 
-/// A turn of the wheel up or down can drift a little sideways. Slint's row would keep all of it (V-73). This does not
-/// show that a swipe on a real trackpad works: its events have other phases (see `wheel_both`).
+/// A turn of the wheel up or down can drift a little sideways. Slint's row would keep all of it (V-73). The
+/// events of a trackpad have other phases (see `wheel_both`); shelf.rs sends those.
 #[test]
 fn a_turn_over_a_shelf_goes_where_most_of_it_goes() {
     let stage = Stage::tab(Tab::Home);

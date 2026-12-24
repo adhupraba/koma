@@ -47,7 +47,53 @@ function artBox(x, w, h, o = {}, cls = '', extra = '') {
   return '<div class="art ' + cls + '" style="background:' + x.pal[2] + '" data-art="' + x.id + '|' + w + '|' + h + '|' + (o.k || '') + '|' + (o.cx ?? '') + '|' + (o.dx ?? '') + '">' + extra + '</div>';
 }
 let artSeq = 0;
+// The left and right buttons at the ends of a strip (UI spec §5): for the pointer only, so no key reaches them.
+function addTurns(root) {
+  $$('.strip', root).forEach(strip => {
+    if (strip.parentNode.classList.contains('strip-row')) return;
+    const box = document.createElement('div');
+    box.className = 'strip-row';
+    strip.replaceWith(box);
+    box.innerHTML = '<button class="turn left" tabindex="-1" aria-label="Scroll left"><i class="ph ph-caret-left"></i></button><button class="turn right" tabindex="-1" aria-label="Scroll right"><i class="ph ph-caret-right"></i></button>';
+    box.prepend(strip);
+    let goal = null; // where a click scrolls to, so that the next one goes on from there
+    const turned = forward => {
+      const item = strip.firstElementChild.offsetWidth, pitch = item + 22, page = strip.clientWidth - 96;
+      const end = Math.max(0, strip.scrollWidth - strip.clientWidth), at = Math.min(goal ?? strip.scrollLeft, end);
+      const whole = Math.max(1, Math.floor((page + 22 + .5) / pitch));
+      const first = forward ? Math.max(Math.floor((at + page - item + .5) / pitch), Math.floor((at + .5) / pitch)) + 1 : Math.ceil((at - .5) / pitch) - whole;
+      return {at, to: Math.max(0, Math.min(first * pitch, end))};
+    };
+    const show = () => {
+      if (!strip.firstElementChild) return;
+      // By the layout, which the lift of a card under the pointer does not change.
+      const pic = $('.art,.tile,.face', strip.firstElementChild);
+      let y = pic.offsetHeight / 2;
+      for (let n = pic; n && n !== box; n = n.offsetParent) y += n.offsetTop;
+      $$('.turn', box).forEach(b => { const t = turned(b.classList.contains('right')); b.style.top = y - 20 + 'px'; b.classList.toggle('can', Math.abs(t.to - t.at) > .5); });
+    };
+    box.addEventListener('pointerenter', show);
+    strip.addEventListener('scroll', () => { if (goal !== null && Math.abs(strip.scrollLeft - goal) < 1) goal = null; show(); }, {passive: true});
+    strip.addEventListener('wheel', () => { goal = null; }, {passive: true});
+    // Over a button, which lies beside the strip, a sideways turn still scrolls the strip; the page gets the others.
+    $$('.turn', box).forEach(b => b.addEventListener('wheel', e => { if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { goal = null; strip.scrollLeft += e.deltaX; e.preventDefault(); } }));
+    $$('.turn', box).forEach(b => b.addEventListener('click', () => {
+      goal = turned(b.classList.contains('right')).to;
+      strip.scrollTo({left: goal, behavior: prefs.reduced ? 'auto' : 'smooth'});
+      show();
+    }));
+  });
+}
+// The clicks of a double click that began on such a button do not reach the card below it when the button goes.
+let turning = false;
+document.addEventListener('mousedown', e => {
+  const turn = e.target.closest('.turn');
+  if (e.detail < 2) turning = !!turn;
+  if (turn || turning) e.preventDefault();
+}, true);
+document.addEventListener('click', e => { if (turning && e.detail > 1 && !e.target.closest('.turn')) e.stopPropagation(); }, true);
 function hydrateArt(root) {
+  addTurns(root);
   $$('[data-art]', root).forEach((el, i) => {
     const [id, w, h, k, cx, dx] = el.dataset.art.split('|');
     el.removeAttribute('data-art');
@@ -262,7 +308,7 @@ function toast(text, undo) {
 }
 let tipTimer, tipEl = $('#tooltip');
 document.addEventListener('pointerover', e => {
-  const b = e.target.closest('.ico,.round,.cbtn,.cap,.x,[data-tip]');
+  const b = e.target.closest('.ico,.round,.cbtn,.cap,.x,.turn,[data-tip]');
   clearTimeout(tipTimer); tipEl.classList.remove('in');
   if (!b) return;
   const label = b.dataset.tip || b.getAttribute('aria-label'); if (!label) return;
@@ -288,7 +334,7 @@ function layerEl() {
 function candidates() {
   const L = layerEl();
   const list = L ? $$(FOCUSABLE, L) : [...$$(FOCUSABLE, topbar), ...$$(FOCUSABLE, topPage().el)];
-  return list.filter(b => b.offsetParent !== null && !b.closest('.gone,[hidden]'));
+  return list.filter(b => b.offsetParent !== null && !b.closest('.gone,[hidden],.turn'));
 }
 function focusFirst(root) { if (Q.has('shot')) return; const b = $(FOCUSABLE, root); if (b) b.focus({preventScroll: true}); }
 function spatial(dir) {

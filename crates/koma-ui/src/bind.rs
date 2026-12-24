@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 
 use crate::chrome::{self, CaptionStyle, WindowButton};
-use crate::focus::{Direction, List, Node, Point, Rect, Scope, Size, Target, WINDOW, list};
+use crate::focus::{
+    Direction, List, Node, Point, Rect, Scope, Size, Target, WINDOW,
+    list::{self, Row as Shelf},
+};
 use crate::input::{Command, Key, Modifiers};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, ItemKind, Menu, Phase, Row, Timings, Toast, Tooltip, place};
@@ -144,13 +147,16 @@ impl Bridge {
             command.is_none()
         });
         let bridge = self.clone();
-        focus.on_click_begins(move |x, y| {
+        focus.on_click_begins(move |x, y, aid| {
             let now = (bridge.0.clock)();
             let mut shell = bridge.0.shell.borrow_mut();
-            shell.click_begins(Point { x, y }, now);
+            shell.click_begins(Point { x, y }, aid, now)
         });
         let bridge = self.clone();
-        focus.on_takes_click(move |scope| bridge.0.shell.borrow().takes_click(Scope(scope)));
+        focus.on_takes_click(move |scope, aid| {
+            let shell = bridge.0.shell.borrow();
+            shell.takes_click(Scope(scope), aid)
+        });
         let bridge = self.clone();
         focus.on_activated(move || bridge.0.is_back());
         let bridge = self.clone();
@@ -192,7 +198,23 @@ impl Bridge {
             }
         });
         lists.on_scrolled(list::scrolled);
-        lists.on_drifts(list::drifts);
+        lists.on_drifts(|sideways, down, shift| {
+            // On macOS the system has swapped the two already, and Slint leaves them.
+            list::drifts(sideways, down, shift && !cfg!(target_os = "macos"))
+        });
+        let row = |viewport, inset, item, gap, count| Shelf {
+            viewport,
+            inset,
+            item,
+            gap,
+            count: whole(count),
+        };
+        lists.on_turned(move |offset, viewport, inset, item, gap, count, forward| {
+            row(viewport, inset, item, gap, count).turned(offset, forward)
+        });
+        lists.on_turns(move |offset, viewport, inset, item, gap, count, forward| {
+            row(viewport, inset, item, gap, count).turns(offset, forward)
+        });
         lists.on_thumb(|offset, viewport, content, track, least| {
             let bar = Bar {
                 viewport,
@@ -778,6 +800,8 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_window_maximise(text("window-maximise"));
     global.set_window_restore(text("window-restore"));
     global.set_window_close(text("window-close"));
+    global.set_shelf_left(text("shelf-left"));
+    global.set_shelf_right(text("shelf-right"));
     global.set_sheet_close(text("sheet-close"));
     global.set_toast_undo(text("toast-undo"));
 }
