@@ -81,12 +81,14 @@ impl BufferPool {
     #[cfg(test)]
     pub(crate) fn wait_for_free(&self, device: &wgpu::Device, count: usize) {
         let started = std::time::Instant::now();
+        // The result of a poll counts however long it took: it waits for every submission of the shared device, which on
+        // a software adapter can be long. `|` keeps both sides running, for the coverage gate.
         let returned = std::iter::repeat_with(|| {
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            self.free() == count
+            (self.free() == count, started.elapsed().as_secs() >= 5)
         })
-        .take_while(|_| started.elapsed().as_secs() < 5)
-        .any(|returned| returned);
+        .find(|&(returned, late)| returned | late)
+        .is_some_and(|(returned, _)| returned);
         assert!(returned, "buffers did not return");
     }
 }
