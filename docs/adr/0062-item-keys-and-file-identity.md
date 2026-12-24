@@ -47,7 +47,8 @@ over not, and the position that was saved last wins.
 
 The state under the **old key is copied, not moved**: it stays as it is. Another file or show may have the same key, and a wrong match that is
 undone finds its state again. When no item has the old key any more, its state counts as that of a missing item and goes after the 30 days
-below. Until then nobody sees it. The price: undoing a match can bring back a mark that was removed in the meantime.
+below. Until then nobody sees it. The price: a mark that was removed in the meantime can come back, when a match is
+undone, and also when `library.db` is rebuilt, because its files then start without a match and get the state of the old key merged in again.
 
 **Files.**
 - A file with a known fingerprint at a new path, whose old path is gone, was moved: it keeps its row and is not probed again.

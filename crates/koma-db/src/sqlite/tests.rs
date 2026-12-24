@@ -112,7 +112,7 @@ fn a_failed_migration_changes_nothing() {
 }
 
 #[test]
-fn migrations_that_fail_push_no_backup_out() {
+fn migrations_that_fail_delete_no_backup() {
     let folder = folder();
     let step = "INSERT INTO meta VALUES (hex(randomblob(8)), '');";
     let broken = "INSERT INTO missing VALUES (1);";
@@ -125,19 +125,14 @@ fn migrations_that_fail_push_no_backup_out() {
         user(&folder, migrations).unwrap();
     }
     assert_eq!(copies(&folder), [1, 2, 3]);
-    for _ in 0..3 {
+    for newest in 4..=6 {
         user(&folder, &[V1, step, step, step, broken])
             .err()
             .unwrap();
-        assert_eq!(copies(&folder), [1, 2, 3]);
+        assert_eq!(copies(&folder), (1..=newest).collect::<Vec<_>>());
     }
-    // One step worked before the next failed, so the copy from before it stays, and nothing is deleted yet.
-    user(&folder, &[V1, step, step, step, step, broken])
-        .err()
-        .unwrap();
-    assert_eq!(copies(&folder), [1, 2, 3, 4]);
-    user(&folder, &[V1, step, step, step, step, step]).unwrap();
-    assert_eq!(copies(&folder), [3, 4, 5]);
+    user(&folder, &[V1, step, step, step, step]).unwrap();
+    assert_eq!(copies(&folder), [5, 6, 7]);
 }
 
 #[test]
@@ -337,4 +332,34 @@ fn only_a_whole_backup_is_copied() {
     fs::create_dir(&target).unwrap();
     let error = copy_backup(&path("user.db"), &target, &[V1, V2]).unwrap_err();
     assert!(matches!(error, DbError::Io(_)), "{error:?}");
+}
+
+#[test]
+fn a_migration_that_finds_damage_keeps_its_backup() {
+    let folder = folder();
+    let connection = user(&folder, &[V1]).unwrap();
+    set_meta(&connection, DbFile::User, "mark", "mine").unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE gone (a); INSERT INTO gone VALUES (zeroblob(50000)); DROP TABLE gone;
+            PRAGMA wal_checkpoint(TRUNCATE);",
+        )
+        .unwrap();
+    drop(connection);
+    // Break the list of free pages. A copy does not need it, but a new table takes its page from there.
+    let path = folder.path().join("user.db");
+    let mut bytes = fs::read(&path).unwrap();
+    let list = u32::from_be_bytes(bytes[32..36].try_into().unwrap()) as usize;
+    assert!(list > 1);
+    bytes[(list - 1) * 4096..list * 4096].fill(0xFF);
+    fs::write(&path, bytes).unwrap();
+
+    let error = user(&folder, &[V1, V2]).err().unwrap();
+    assert_eq!(error, DbError::Damaged(DbFile::User));
+    assert_eq!(copies(&folder), [1]);
+    let backup = &backups(folder.path()).list().unwrap()[0].1;
+    let backup = open_read_only(backup, DbFile::User).unwrap();
+    assert_eq!(check(&backup, DbFile::User), Ok(()));
+    let mark = meta(&backup, DbFile::User, "mark").unwrap();
+    assert_eq!(mark.as_deref(), Some("mine"));
 }

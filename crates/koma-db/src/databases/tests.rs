@@ -513,8 +513,10 @@ fn a_restored_file_does_not_get_the_log_of_the_old_one() {
     sqlite::set_meta(&restored, DbFile::User, "mark", "backup").unwrap();
     drop(restored);
     fs::remove_file(folder.path("user.db")).unwrap();
-    fs::write(folder.path("user.db-wal"), log).unwrap();
+    fs::write(folder.path("user.db-wal"), &log).unwrap();
     assert_eq!(folder.mark().as_deref(), Some("backup"));
+    // It may hold the last changes of the lost file.
+    assert_eq!(fs::read(folder.path("user-1.corrupt-wal")).unwrap(), log);
 }
 
 #[test]
@@ -544,4 +546,14 @@ fn a_backup_that_cannot_be_read_now_does_not_bring_back_an_older_one() {
     assert!(matches!(error, DbError::Sqlite { .. }), "{error:?}");
     assert!(folder.path("user.db").exists());
     assert!(!folder.path("user-1.corrupt").exists());
+}
+
+#[test]
+fn a_restored_copy_that_is_not_needed_is_deleted() {
+    let folder = Folder::new();
+    folder.set_mark("mine");
+    fs::copy(folder.path("user.db"), folder.path(RESTORED)).unwrap();
+    assert_eq!(folder.mark().as_deref(), Some("mine"));
+    // Otherwise it would come back when `user.db` is missing one day.
+    assert!(!folder.path(RESTORED).exists());
 }

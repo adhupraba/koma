@@ -77,6 +77,8 @@ impl Databases {
             .and_then(|()| files::lock(folder))
             .and_then(|lock| finish_restore(folder).map(|()| lock))?;
         let (user, version) = sqlite::open(folder, DbFile::User, schemas.user)?;
+        // A restored copy that is still there was made for a `user.db` that is in use after all.
+        files::remove(&folder.join(RESTORED)).ok();
         let user_state = match version {
             0 => UserState::Created {
                 backups: sqlite::backups(folder).list()?.len(),
@@ -166,7 +168,8 @@ pub fn check_files(folder: &Path) -> [(DbFile, Result<(), DbError>); 2] {
 /// The last one of `library.db` and the last three of `user.db` are kept. The file must be closed.
 ///
 /// # Errors
-/// [`DbError::Io`] when the file cannot be moved, on Windows also while it is open. It is then still in its place.
+/// [`DbError::Io`] when the file cannot be moved, on Windows also while it is open. What was already moved then goes
+/// back, unless that fails too; the next call or [`Databases::open`] never replaces what lies aside.
 pub fn set_aside(folder: &Path, file: DbFile) -> Result<(), DbError> {
     let _lock = files::lock(folder)?;
     let forgotten = match file {
@@ -177,16 +180,24 @@ pub fn set_aside(folder: &Path, file: DbFile) -> Result<(), DbError> {
     Ok(forgotten.and_then(|()| move_aside(folder, file))?)
 }
 
-fn move_aside(folder: &Path, file: DbFile) -> io::Result<()> {
-    let (prefix, keep) = match file {
-        DbFile::Library => ("library-", 1),
-        DbFile::User => ("user-", 3),
-    };
-    let aside = Numbered {
+/// The files of this kind that were set aside.
+fn damaged(folder: &Path, file: DbFile) -> Numbered {
+    Numbered {
         folder: folder.to_path_buf(),
-        prefix,
+        prefix: match file {
+            DbFile::Library => "library-",
+            DbFile::User => "user-",
+        },
         suffix: ".corrupt",
+    }
+}
+
+fn move_aside(folder: &Path, file: DbFile) -> io::Result<()> {
+    let keep = match file {
+        DbFile::Library => 1,
+        DbFile::User => 3,
     };
+    let aside = damaged(folder, file);
     aside
         .next()
         .and_then(|target| files::rename(&folder.join(file.name()), &target))
@@ -251,7 +262,7 @@ fn copy_newest_backup(
 }
 
 /// Puts a restored `user.db` in its place when that is empty. A log that lies there belongs to a file that is gone, and
-/// would be applied to the restored one.
+/// would be applied to the restored one. It is set aside, because it may hold the last changes.
 fn finish_restore(folder: &Path) -> io::Result<()> {
     let user = folder.join(DbFile::User.name());
     let restored = folder.join(RESTORED);
@@ -259,7 +270,10 @@ fn finish_restore(folder: &Path) -> io::Result<()> {
         .and_then(|there| files::exists(&restored).map(|pending| pending && !there));
     due.and_then(|due| {
         if due {
-            files::remove(&user).and_then(|()| files::rename(&restored, &user))
+            damaged(folder, DbFile::User)
+                .next()
+                .and_then(|aside| files::rename_siblings(&user, &aside))
+                .and_then(|()| files::rename(&restored, &user))
         } else {
             Ok(())
         }

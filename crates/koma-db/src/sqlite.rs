@@ -1,7 +1,7 @@
 //! One database file: its version, migrations, backup and check.
 
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -59,23 +59,19 @@ pub(crate) fn open(
 ) -> Result<(Connection, u32), DbError> {
     let (mut connection, version) = connect(folder, file, migrations)?;
     let due = file == DbFile::User && version > 0 && (version as usize) < migrations.len();
-    let backup = if due {
-        Some(back_up(&connection, folder)?)
-    } else {
-        None
-    };
-    let migrated = migrate(&mut connection, file, migrations);
-    if let Some(backup) = backup {
-        if migrated.is_ok() {
-            // Only now, so that a migration that fails again and again does not push the older ones out.
-            backups(folder).prune(BACKUPS);
-            unfinished_backups(folder).prune(0);
-        } else if user_version(&connection).is_ok_and(|now| now == version) {
-            // The file is as it was, so its copy is of no use, and the next start would add one more.
-            files::remove(&backup).ok();
-        }
+    if due {
+        back_up(&connection, folder)?;
     }
-    file.sqlite(migrated).map(|()| (connection, version))
+    file.sqlite(migrate(&mut connection, file, migrations))
+        .map(|()| {
+            // Only after a migration that worked. One that fails may have found damage, and then the new backup can be
+            // the only good copy, so nothing is deleted.
+            if due {
+                backups(folder).prune(BACKUPS);
+                unfinished_backups(folder).prune(0);
+            }
+            (connection, version)
+        })
 }
 
 /// Opens or creates a file that this Koma may use, with its settings, and tells its version.
@@ -178,17 +174,16 @@ pub(crate) fn checkpoint(connection: &Connection, file: DbFile) -> Result<(), Db
     file.sqlite(connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);"))
 }
 
-/// Copies `user.db` into the folder of backups and returns where. The copy gets its name when it is complete, and never
+/// Copies `user.db` into the folder of backups. The copy gets its name when it is complete, and never
 /// that of another file.
-fn back_up(connection: &Connection, folder: &Path) -> Result<PathBuf, DbError> {
+fn back_up(connection: &Connection, folder: &Path) -> Result<(), DbError> {
     let backups = unfinished_backups(folder);
     let unfinished = fs::create_dir_all(&backups.folder)
         .and_then(|()| backups.next())
         .and_then(|path| File::create_new(&path).map(|_| path))?;
     let target = unfinished.with_extension("db");
     let written = vacuum_into(connection, &unfinished)
-        .and_then(|()| files::rename(&unfinished, &target).map_err(DbError::from))
-        .map(|()| target);
+        .and_then(|()| files::rename(&unfinished, &target).map_err(DbError::from));
     if written.is_err() {
         files::remove(&unfinished).ok();
     }

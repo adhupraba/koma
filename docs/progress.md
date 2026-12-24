@@ -75,7 +75,7 @@ Open owner rows of the [verify register](verify-register.md):
 ## Deferred findings
 Step 8, database foundation (`feat/db-foundation`, 2026-12-24):
 - An empty (0 bytes) `user.db` is taken for a new one, and only that one `open` tells that there are backups; see [section 5 of the design](superpowers/specs/2026-12-24-koma-db-foundation-design.md#5-known-limits).
-- `koma-app` (step 11) has to ask before `restore_backup` or `set_aside` replaces a damaged `user.db`, and to say which backup was restored. The date is known only after restoring.
+- `koma-app` (step 11) has to ask before `restore_backup` or `set_aside` replaces a damaged `user.db`, and to say which backup was restored. The date is known only after restoring. It also needs its single-instance guard before it opens the databases: the lock of `koma-db` covers only the calls that open, set aside and restore.
 - Tested on Linux only so far; CI runs the tests on Windows, where open files cannot be moved. `fullfsync` for macOS is set but has not run there.
 
 Step 8, file name parser (`feat/library-name-parser`, 2026-12-24):

@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 /// applied to it and damages it, so they always go where the database goes, and go first.
 const PARTS: [&str; 4] = ["-wal", "-shm", "-journal", ""];
 
+/// The parts without the database itself.
+const SIBLINGS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
 fn part(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);
@@ -45,6 +48,15 @@ pub(crate) fn lock(folder: &Path) -> io::Result<File> {
 /// Moves a database with its siblings, and leaves out what does not exist. It never replaces anything: the caller holds
 /// the lock, so nothing appears at `to` after the check. When one part cannot be moved, the others go back.
 pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    rename_parts(&PARTS, from, to)
+}
+
+/// Moves what lies beside a database that is gone, as `rename` does. A database at `from` stays.
+pub(crate) fn rename_siblings(from: &Path, to: &Path) -> io::Result<()> {
+    rename_parts(&SIBLINGS, from, to)
+}
+
+fn rename_parts(parts: &[&str], from: &Path, to: &Path) -> io::Result<()> {
     let free = PARTS.iter().try_for_each(|suffix| {
         exists(&part(to, suffix)).and_then(|taken| {
             if taken {
@@ -55,9 +67,9 @@ pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
         })
     });
     free.and_then(|()| {
-        (0..).zip(PARTS).try_for_each(|(moved, suffix)| {
+        (0..).zip(parts).try_for_each(|(moved, suffix)| {
             missing_is_fine(fs::rename(part(from, suffix), part(to, suffix))).inspect_err(|_| {
-                for suffix in PARTS.iter().take(moved) {
+                for suffix in parts.iter().take(moved) {
                     fs::rename(part(to, suffix), part(from, suffix)).ok();
                 }
             })
@@ -195,6 +207,17 @@ mod tests {
         rename(&path("a"), &path("a").join("b")).unwrap_err();
         assert_eq!(names(folder.path()), ["a", "a-wal"]);
         assert_eq!(names(&path("a")), [""; 0]);
+    }
+
+    #[test]
+    fn a_log_can_move_without_its_database() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name);
+        for name in ["a", "a-wal", "a-shm", "a-journal"] {
+            fs::write(path(name), "").unwrap();
+        }
+        rename_siblings(&path("a"), &path("b")).unwrap();
+        assert_eq!(names(folder.path()), ["a", "b-journal", "b-shm", "b-wal"]);
     }
 
     #[test]

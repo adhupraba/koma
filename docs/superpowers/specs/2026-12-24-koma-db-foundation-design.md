@@ -44,12 +44,14 @@ that applied it. That last one lets an older Koma say which version wrote a file
 No released Koma opens these files yet, so version 1 may change until one does.
 
 **One at a time.** `open`, `set_aside` and `restore_backup` hold a lock on the file `koma-db.lock` in the folder from start to
-end (`std::fs::File::lock`), so two of them, in one process or two, never work on the files together **[Call]**. A crash releases it.
+end (`std::fs::File::lock`), so two of these calls, in one process or two, never overlap **[Call]**. A crash releases it. The lock does not
+cover the time after `open`: while one Koma uses the databases, another could still set them aside or restore a backup under it. `koma-app` therefore needs
+its single-instance guard before it opens the databases (step 11).
 
 **Backups.** `backups/user-<n>.db`. Numbers and not dates, because a clock can be set back **[Call]**. A migration does not start
 without its backup, which is written as `user-<n>.tmp` and gets its name when it is complete. The older ones are deleted, down to
-three, only after the migration has worked. If it fails and has changed nothing, its backup is deleted again, so failing at every
-start neither piles up copies nor pushes older ones out. When the folder cannot be listed, nothing is written.
+three, only after the migration has worked. After a failure nothing is deleted: the migration may have failed because the file is
+damaged, and then the new backup can be the only good copy. When the folder cannot be listed, nothing is written.
 
 **Damaged files** become `library-<n>.corrupt` and `user-<n>.corrupt` in the same folder, with their logs. The last one of
 `library.db` and the last three of `user.db` are kept **[Call]**: a second damaged file must not replace the first, which may still hold the older history.
@@ -57,11 +59,12 @@ start neither piles up copies nor pushes older ones out. When the folder cannot 
 **Restoring** takes the newest backup that passes `quick_check` and is not too new. Only a damaged, newer or foreign backup is
 passed over; with any other error the search stops, because the newest one may be readable at the next try. The backup gets a new id (ADR-0062) and is written to
 `user.db.restored`. Only then is the damaged file moved away and the new one put in its place; if a crash comes between the two, the next `open` finishes it,
-after deleting a log that still lies in the place of `user.db`. If the damaged file cannot be moved, the copy is deleted.
+after setting aside a log that still lies in the place of `user.db` (`user-<n>.corrupt-wal`). If the damaged file cannot be moved, the copy is
+deleted, and so is one that is left over when `user.db` opens.
 
 **Moving files.** A log beside the wrong database damages it, so `-wal`, `-shm` and `-journal` move with their database and before
 it. If one of them cannot be moved, the others go back. A move never replaces a file, and a new number is higher than that of
-any other file, also of a log alone. Windows does not move open files: the caller closes them first, and otherwise gets an error with the file still in place.
+any other file, also of a log alone. Windows does not move open files: the caller closes them first, and otherwise gets an error.
 
 **Errors** name the file, SQLite's result code or the kind of IO error, never SQLite's message, which can hold the path. The
 crate logs nothing.
@@ -76,6 +79,9 @@ searches with FTS5, so an upgrade that drops it fails.
 - An empty (0 bytes) `user.db` is taken for a new one, although it may be what a failing disk left. `user_state` tells how many backups there are.
 - `quick_check` finds a broken structure, not changed values in an intact one.
 - A folder on a file system without file locks cannot be used: `open` fails.
+- Waiting for the lock has no time limit: if another Koma hangs while it holds the lock, `open`, `set_aside` and `restore_backup` wait until it ends.
+- A migration that fails at every start adds a backup each time. The first one that works leaves the newest three, which are then copies of the same version.
+- A log that was set aside without its database is never deleted.
 - A migration that has to rebuild a table which others refer to needs foreign keys switched off outside its transaction. The first such migration adds that.
 
 ## 6. Tests

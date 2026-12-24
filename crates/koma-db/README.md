@@ -16,13 +16,14 @@ today each file only has `meta` (names and values).
 
 ## Invariants
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.
-- `user.db` is never replaced or deleted without a call that says so, and never migrated without a backup.
+- `user.db` is never replaced or deleted without a call that says so, and never migrated without a backup. No backup is
+  deleted after a migration that failed.
 - Close all connections before `set_aside` and `restore_backup`: Windows refuses to move an open file, and elsewhere the open
   connection would go on writing to the file that was moved.
 - Errors hold no path and no message of SQLite, which can contain one; use `DbFile::sqlite` for every result of `rusqlite`.
   `Databases` has no `Debug`, because a `rusqlite::Connection` prints its path (rusqlite 0.44.0, 2026-12-24).
 - Whoever creates, migrates, moves or deletes a database holds `files::lock`. `open`, `set_aside` and `restore_backup` take it, so they
-  must not call each other.
+  must not call each other. The lock ends with the call: `koma-app` must have its single-instance guard before it opens the databases.
 - Nothing is replaced or deleted because a folder could not be read: `Numbered::list` and `next` return the error, and
   `files::rename` refuses a name that is taken.
 - The version is read before any table (`version`): a schema that a newer SQLite wrote looks damaged to this one.
