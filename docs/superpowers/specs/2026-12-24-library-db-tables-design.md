@@ -2,7 +2,7 @@
 
 Status: built on `feat/db-library-tables` under the owner's delegation, 2026-12-24. Part 8-4 of phase 1 step 8. **[Call]** marks a
 judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md), [ADR-0027](../../adr/0027-data-lifecycle.md),
-[ADR-0062](../../adr/0062-item-keys-and-file-identity.md) and the [tables of user.db](2026-12-24-user-db-tables-design.md).
+[ADR-0062](../../adr/0062-item-keys-and-file-identity.md), [ADR-0063](../../adr/0063-watch-history-follows-the-content.md) and the [tables of user.db](2026-12-24-user-db-tables-design.md).
 
 ## 1. Scope
 `library.db` gets its tables for files, items, versions and parts, and `koma-db` the calls that change them, move the state of an item to a new
@@ -20,9 +20,9 @@ They are part of version 1, which may change until a released Koma opens the fil
 
 | Table | Columns |
 |---|---|
-| `files` | id, source, path, size, modified (ns since 1970), hash (of the fingerprint; empty until it is known), known (whether it ever had one), gone (when a listing first missed the file) |
+| `files` | id, source, path, size, modified (ns since 1970), hash (of the fingerprint; empty until it is known), content (the key of the last fingerprint), gone (when a listing first missed the file) |
 | `items` | id, kind (film, show, episode, other), key, title, year, show, season, episode, added, match state (none, review, found, chosen) |
-| `item_files` | item, file, version, part |
+| `item_files` | item, file, version, part, chosen (whether the user chose the match for this file) |
 | `show_names` | the key that a name of a show gives, show; also after the show has a match |
 | `listings` | source, when its last complete listing started |
 | `old_keys` | a key that an item of this library had, and since when it does not |
@@ -58,9 +58,9 @@ leaves the old key in `library.db`, and doing it again has the same result.
 - **Moved:** a new file with the fingerprint of a gone one takes the place of its row. A match stays. Without a match the name is all Koma knows, so
   the title comes from the new name, and the state follows through the fingerprint **[Call]**.
 - **Copies:** a file with the content of a file whose item has a match joins that item as another version, whether the copy or the match came first. So a film
-  that is copied to another drive and then deleted keeps its match and its progress. Copies of the parts of a film make one version again.
+  that is copied to another drive and then deleted keeps its match and its progress, and what was watched as a copy counts for the film. Copies of the parts of a film make one version again.
 - **Names that were exchanged:** if a changed file has a fingerprint that the library knows from another file, it is that file under this name. The state is then
-  not copied, or renumbering the episodes of a show would mix up what was watched **[Call]**.
+  not copied, or renumbering the episodes of a show would mix up what was watched (ADR-0063).
 
 **Items.**
 - The key of a film without a match in several parts is the fingerprint of its first part **[Call]** (left open by ADR-0062).
@@ -69,8 +69,10 @@ leaves the old key in `library.db`, and doing it again has the same result.
 - `set_match` makes files of one title versions of one item: if another item has the key already, the files go there as the next version and the other item goes.
 - **What the user chose** cannot be found again by a scan, so `user.db` keeps it (ADR-0027): under the fingerprint of every file of the item, or
   the names of a show. A file or show without a match that has a choice gets it at once, also in a new `library.db`. The number of the episode in
-  the name tells the episodes of one file apart. When the content of such a file changes, the choice is kept for the new content too. A match that was only
-  found never replaces a chosen one. Choices are not deleted; one takes about 200 bytes **[Call]**.
+  the name tells the episodes of one file apart. When the content of such a file changes, it can be another film under
+  the same name: it leaves the chosen item and needs review, and the choice stays with the old content (ADR-0063). In a film in several parts the first
+  part decides. A guess that joins a chosen item is not stored as a choice. A match that was only
+  found never replaces a chosen one. Choices are not deleted; one takes about 200 bytes **[Call]**. A choice is used at the end of a batch that adds files, so no item goes while the caller still adds parts to it.
 - A show is found by its names also after it has a match, so new episodes join it.
 - An item without files and a show without episodes go at once.
 
@@ -83,13 +85,16 @@ leaves the old key in `library.db`, and doing it again has the same result.
 - If the computer's clock is behind, the start of the last listing counts as the time when something went missing.
 - The clocks are in `library.db`, so a rebuilt one starts without any and deletes nothing.
 - Files of a source that the user removed leave the library, but their state stays without a limit: taking a folder out of Koma does not delete
-  videos **[Call]**.
+  videos (ADR-0063).
 
 **Left-out folders** keep the rows of their files, so their history stays. The scanner neither lists them nor marks their files as gone, and queries hide
 them. A folder is compared by its whole names: leaving out `Noir` leaves `Noir 2` in.
 
 ## 5. Known limits
-- The scanner has to mark what is gone before it stores fingerprints. Otherwise a moved file counts as a copy, and a match that the user chose is lost.
+- The scanner should mark what is gone before it stores fingerprints. Otherwise a moved file counts as a copy: nothing is lost, but the film shows the old
+  file as a second version until that is marked.
+- If only one part of a film in several parts is a copy, that part joins the film with the match and the other parts stay behind as an item of their own.
+- A better copy in the place of a file with a chosen match has to be matched again. A change before the first fingerprint is not noticed.
 - A file that moves into a folder that is left out counts as missing, and its history goes after 30 days unless it was played there.
 - The folder of a drive that is not mounted can look empty. The scanner has to treat a source whose root is missing, or empty although files are
   known in it, as unavailable, and must not call `listed`.

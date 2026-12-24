@@ -2,6 +2,7 @@
 //! batches, each in one transaction. Where the key of an item changes or an item is gone, `user.db` is changed first
 //! (ADR-0062).
 
+use std::cell::RefCell;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
@@ -70,12 +71,16 @@ impl Databases {
             user: &self.user,
             now: millis(now),
             missing_since: 0,
+            added: RefCell::default(),
         };
         // If the clock was set back, the time of the last listing is the better guess, or what goes missing now would
         // count as missing for long once the clock is right.
         let sql = "SELECT max(?1, ifnull((SELECT max(started) FROM listings), 0))";
         batch.missing_since = batch.value(sql, [batch.now])?;
         let done = change(&batch)?;
+        for item in batch.added.take() {
+            batch.use_choice(item)?;
+        }
         FILE.sqlite(batch.library.commit()).map(|()| done)
     }
 
@@ -108,6 +113,9 @@ pub struct LibraryBatch<'a> {
     now: i64,
     /// The time from which on something counts as missing that goes now.
     missing_since: i64,
+    /// Items that got a file. What the user chose for their content before is used at the end, because an item can become part of
+    /// another one then, while the caller still adds files to it.
+    added: RefCell<Vec<i64>>,
 }
 
 /// The number of an episode in the table `choices`; `:` for anything else.
@@ -170,34 +178,77 @@ impl LibraryBatch<'_> {
         hash: &[u8; 32],
     ) -> Result<bool, DbError> {
         let (size, modified) = stored(stat);
-        let sql = "SELECT known FROM files
+        let sql = "SELECT content FROM files
             WHERE id = ?1 AND size = ?2 AND modified = ?3 AND gone IS NULL";
-        let known = self.one(sql, (file.0, size, modified), |row| row.get::<_, bool>(0))?;
-        let Some(known) = known else {
+        let before = self.one(sql, (file.0, size, modified), |row| {
+            row.get::<_, Option<String>>(0)
+        })?;
+        let Some(before) = before else {
             return Ok(false);
         };
-        let sql = "UPDATE files SET hash = ?2, known = 1 WHERE id = ?1";
-        self.run(sql, (file.0, hash))?;
+        let content = ItemKey::file(stat.size, hash);
+        let content = content.as_str();
+        let sql = "UPDATE files SET hash = ?2, content = ?3 WHERE id = ?1";
+        self.run(sql, (file.0, hash, content))?;
         let sql =
             "SELECT id FROM files WHERE hash = ?1 AND size = ?2 AND gone IS NOT NULL AND NOT ?3
             ORDER BY gone DESC, id LIMIT 1";
-        let file = match self.one(sql, (hash, size, known), |row| row.get(0))? {
+        let gone = self.one(sql, (hash, size, before.is_some()), |row| row.get(0))?;
+        let file = match gone {
             Some(gone) => self.move_file(gone, file.0)?,
             None => file.0,
         };
+        if before.is_some_and(|before| before != content) {
+            self.leave_chosen(file)?;
+        }
         self.join_copy(file)?;
         for item in self.items_of(file)? {
             self.set_content_key(item)?;
+            self.use_choice(item)?;
         }
-        // The user's choice counts for the new content too.
-        let sql = "SELECT item, key FROM item_files JOIN items ON items.id = item
-            WHERE file = ?1 AND state = 'chosen'";
-        for (item, key) in all(&self.library, sql, [file], |row| {
-            <(i64, String)>::try_from(row)
+        let sql = concat!(
+            "SELECT ",
+            episode!(),
+            ", key FROM item_files JOIN items ON items.id = item WHERE file = ?1 AND chosen"
+        );
+        for (episode, key) in all(&self.library, sql, [file], |row| {
+            <(String, String)>::try_from(row)
         })? {
-            self.remember_choice(item, &key)?;
+            self.user.choose(content, &episode, &key)?;
+        }
+        for item in self.items_of(file)? {
+            self.join_copies(item)?;
         }
         Ok(true)
+    }
+
+    /// Takes a file with new content out of the items that the user chose for its old content. It can be another film under the same
+    /// name, so the user is asked again. In a film in several parts the first one decides.
+    fn leave_chosen(&self, file: i64) -> Result<(), DbError> {
+        let sql =
+            "SELECT item, version FROM item_files f WHERE file = ?1 AND chosen AND NOT EXISTS (
+                SELECT 1 FROM item_files o
+                WHERE o.item = f.item AND o.version = f.version AND o.part < f.part)";
+        let places = all(&self.library, sql, [file], |row| {
+            <(i64, i64)>::try_from(row)
+        })?;
+        for (item, version) in places {
+            let sql = "INSERT INTO items (kind, title, year, show, season, episode, added, state)
+                SELECT kind, title, year, show, season, episode, added, 'review' FROM items WHERE id = ?1
+                RETURNING id";
+            let new: i64 = self.value(sql, [item])?;
+            let sql =
+                "UPDATE item_files SET item = ?3, version = 1 WHERE item = ?1 AND version = ?2";
+            self.run(sql, [item, version, new])?;
+            self.run("UPDATE item_files SET chosen = 0 WHERE item = ?1", [new])?;
+            // What is left may only have been found.
+            let sql = "UPDATE items SET state = 'found' WHERE id = ?1
+                AND NOT EXISTS (SELECT 1 FROM item_files WHERE item = ?1 AND chosen)";
+            self.run(sql, [item])?;
+            self.drop_empty(&[item], Some(self.missing_since))?;
+        }
+        let sql = "UPDATE item_files SET chosen = 0 WHERE file = ?1";
+        self.run(sql, [file]).map(drop)
     }
 
     fn items_of(&self, file: i64) -> Result<Vec<i64>, DbError> {
@@ -231,7 +282,7 @@ impl LibraryBatch<'_> {
     }
 
     /// If no item of this file has a match, but one of another file with the same content has: moves it to the items of that
-    /// file.
+    /// file, with the state of the content.
     fn join_copy(&self, file: i64) -> Result<(), DbError> {
         let sql = "SELECT other.id FROM files JOIN files other USING (hash, size)
             WHERE files.id = ?1 AND EXISTS (
@@ -240,47 +291,52 @@ impl LibraryBatch<'_> {
             AND NOT EXISTS (
                 SELECT 1 FROM item_files JOIN items ON items.id = item
                 WHERE file = files.id AND state IN ('found', 'chosen'))
-            LIMIT 1";
+            ORDER BY (SELECT max(chosen) FROM item_files WHERE file = other.id) DESC LIMIT 1";
         let Some(other) = self.one(sql, [file], |row| row.get::<_, i64>(0))? else {
             return Ok(());
         };
         let left = self.items_of(file)?;
+        let sql = "SELECT content FROM files WHERE id = ?1
+            AND EXISTS (SELECT 1 FROM item_files JOIN items ON items.id = item WHERE file = ?1 AND key = content)";
+        let old = self.one(sql, [file], |row| row.get::<_, String>(0))?;
         self.run("DELETE FROM item_files WHERE file = ?1", [file])?;
-        let sql = "SELECT item, version, part FROM item_files WHERE file = ?1";
+        let sql = "SELECT item, version, part, chosen, key, NOT EXISTS (
+                SELECT 1 FROM item_files o
+                WHERE o.item = f.item AND o.version = f.version AND o.part < f.part)
+            FROM item_files f JOIN items ON items.id = item WHERE file = ?1";
         let places = all(&self.library, sql, [other], |row| {
-            <(i64, i64, i64)>::try_from(row)
+            <(i64, i64, i64, bool, Option<String>, bool)>::try_from(row)
         })?;
-        for (item, version, part) in places {
+        for (item, version, part, chosen, key, first) in places {
+            // The state of a later part is not that of the film.
+            if let (Some(old), Some(key), true) = (&old, &key, first) {
+                self.user.copy_state(old, key)?;
+            }
             // The copies of the parts of one version make one version again: the first whose files are all copies of other
             // parts of that version. Otherwise a new one.
             let sql = "INSERT INTO item_files SELECT ?1, ?2, ifnull(min(version),
-                    (SELECT max(version) + 1 FROM item_files WHERE item = ?1)), ?4
+                    (SELECT max(version) + 1 FROM item_files WHERE item = ?1)), ?4, ?5
                 FROM item_files candidate WHERE item = ?1 AND NOT EXISTS (
                     SELECT 1 FROM item_files f JOIN files ON files.id = f.file
                     WHERE f.item = ?1 AND f.version = candidate.version AND NOT EXISTS (
                         SELECT 1 FROM item_files o JOIN files original ON original.id = o.file
                         WHERE o.item = ?1 AND o.version = ?3 AND o.part <> ?4
                             AND original.hash = files.hash))";
-            self.run(sql, (item, file, version, part))?;
+            self.run(sql, (item, file, version, part, chosen))?;
         }
         self.drop_empty(&left, Some(self.missing_since))
     }
 
-    /// Gives an item without a match the key of the content of its first file, if that is known. If the user has chosen
-    /// a match for that content before, the item gets it.
+    /// Gives an item without a match the key of the content of its first file, if that is known.
     fn set_content_key(&self, item: i64) -> Result<(), DbError> {
-        let sql = concat!(
-            "SELECT key, size, hash, ",
-            episode!(),
-            " FROM item_files f JOIN files ON files.id = file JOIN items ON items.id = item
+        let sql = "SELECT key, size, hash FROM item_files f JOIN files ON files.id = file JOIN items ON items.id = item
             WHERE item = ?1 AND state IN ('none', 'review') AND hash IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM item_files o
-                    WHERE o.item = f.item AND (o.version, o.part) < (f.version, f.part))"
-        );
+                    WHERE o.item = f.item AND (o.version, o.part) < (f.version, f.part))";
         let first = self.one(sql, [item], |row| {
-            <(Option<String>, i64, [u8; 32], String)>::try_from(row)
+            <(Option<String>, i64, [u8; 32])>::try_from(row)
         })?;
-        let Some((old, size, hash, episode)) = first else {
+        let Some((old, size, hash)) = first else {
             return Ok(());
         };
         let key = ItemKey::file(size.cast_unsigned(), &hash);
@@ -294,11 +350,27 @@ impl LibraryBatch<'_> {
             }
             self.retire(Some(&old), Some(self.missing_since))?;
         }
-        self.run("UPDATE items SET key = ?2 WHERE id = ?1", (item, key))?;
-        if let Some(chosen) = self.user.choice(key, &episode)? {
-            self.match_item(item, &chosen, true)?;
-        }
-        Ok(())
+        let sql = "UPDATE items SET key = ?2 WHERE id = ?1";
+        self.run(sql, (item, key)).map(drop)
+    }
+
+    /// Gives an item without a match the one that the user chose for its content before, if there is one, and returns the item that
+    /// has it.
+    fn use_choice(&self, item: i64) -> Result<Option<i64>, DbError> {
+        let sql = concat!(
+            "SELECT key, ",
+            episode!(),
+            " FROM items WHERE id = ?1 AND key IS NOT NULL"
+        );
+        let Some((key, episode)) =
+            self.one(sql, [item], |row| <(String, String)>::try_from(row))?
+        else {
+            return Ok(None);
+        };
+        self.user
+            .choice(&key, &episode)?
+            .map(|chosen| self.match_item(item, &chosen, true))
+            .transpose()
     }
 }
 
@@ -375,6 +447,7 @@ impl LibraryBatch<'_> {
         // Without an item it would be known but shown nowhere if it came back.
         let sql = "DELETE FROM files WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM item_files WHERE file = ?1)";
         self.run(sql, [gone])?;
+        self.added.borrow_mut().push(item.0);
         self.set_content_key(item.0)
     }
 
@@ -403,6 +476,8 @@ impl LibraryBatch<'_> {
             self.remember_choice(item.0, key.as_str())?;
         } else if chosen {
             return Ok(Some(item));
+        } else if let Some(item) = self.use_choice(item.0)? {
+            return Ok(Some(ItemId(item)));
         }
         self.match_item(item.0, key.as_str(), by_user)
             .map(|item| Some(ItemId(item)))
@@ -436,6 +511,9 @@ impl LibraryBatch<'_> {
         if let Some(old) = &old {
             self.user.copy_state(old, key)?;
         }
+        if chosen {
+            self.run("UPDATE item_files SET chosen = 1 WHERE item = ?1", [item])?;
+        }
         let sql = "SELECT id FROM items WHERE key = ?1 AND id <> ?2 LIMIT 1";
         let matched = if let Some(other) = self.one(sql, (key, item), |row| row.get(0))? {
             self.merge(item, other)?;
@@ -448,12 +526,17 @@ impl LibraryBatch<'_> {
         let sql =
             "UPDATE items SET state = iif(?2 OR state = 'chosen', 'chosen', 'found') WHERE id = ?1";
         self.run(sql, (matched, chosen))?;
+        self.join_copies(matched).map(|()| matched)
+    }
+
+    /// Lets the copies of the files of an item join it, if it has a match and they have none.
+    fn join_copies(&self, item: i64) -> Result<(), DbError> {
         let sql = "SELECT other.id FROM item_files JOIN files ON files.id = file JOIN files other USING (hash, size)
             WHERE item = ?1";
-        for copy in self.column(sql, [matched])? {
+        for copy in self.column(sql, [item])? {
             self.join_copy(copy)?;
         }
-        Ok(matched)
+        Ok(())
     }
 
     /// Notes that Koma is not sure what an item is. One that has a match keeps it.

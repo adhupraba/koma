@@ -16,7 +16,7 @@ pub(crate) const CURRENT: Schemas = Schemas {
     library: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
         -- modified in nanoseconds since 1970, every other time in milliseconds. hash is that of the fingerprint (ADR-0062),
-        -- known whether it ever had one, gone when a listing first missed the file.
+        -- content the key of the last fingerprint, also while the file waits for a new one, gone when a listing first missed the file.
         CREATE TABLE files (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             source INTEGER NOT NULL,
@@ -24,7 +24,7 @@ pub(crate) const CURRENT: Schemas = Schemas {
             size INTEGER NOT NULL,
             modified INTEGER NOT NULL,
             hash BLOB CHECK (length(hash) = 32),
-            known INTEGER NOT NULL DEFAULT 0,
+            content TEXT,
             gone INTEGER,
             UNIQUE (source, path)
         ) STRICT;
@@ -45,11 +45,13 @@ pub(crate) const CURRENT: Schemas = Schemas {
         ) STRICT;
         CREATE INDEX items_by_key ON items (key);
         CREATE INDEX items_by_show ON items (show);
+        -- chosen when the user chose the match for this file, and not only for another version.
         CREATE TABLE item_files (
             item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
             file INTEGER NOT NULL REFERENCES files ON DELETE CASCADE,
             version INTEGER NOT NULL,
             part INTEGER NOT NULL,
+            chosen INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (item, file),
             UNIQUE (item, version, part)
         ) STRICT, WITHOUT ROWID;

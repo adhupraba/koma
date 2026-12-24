@@ -1263,8 +1263,8 @@ fn what_the_user_chose_survives_a_lost_library() {
     choose(&library, first, &episodes[0]);
     choose(&library, second, &episodes[1]);
     choose(&library, ItemId(1), &ItemKey::show(7));
-    let (file, changed) = library.film("a", 2, day(1));
-    choose(&library, changed, &film(8));
+    let (file, a) = library.film("a", 2, day(1));
+    choose(&library, a, &film(8));
     library.change("a", 3, day(2));
     library.fingerprint(file, 3, day(2));
     let (_, found) = library.film("b", 4, day(1));
@@ -1275,13 +1275,14 @@ fn what_the_user_chose_survives_a_lost_library() {
     library.film("a", 3, day(3));
     library.film("b", 4, day(3));
     library.film("old", 2, day(3));
-    let unmatched = key(4);
+    let (changed, unmatched) = (key(3), key(4));
     let expected = [
         ("Bloom", "chosen", "tmdb:show:7"),
         ("e12", "chosen", "tmdb:episode:7:2:5"),
         ("second", "chosen", "tmdb:episode:7:2:6"),
-        ("a", "chosen", "tmdb:movie:8"),
+        ("a", "none", changed.as_str()),
         ("b", "none", unmatched.as_str()),
+        ("old", "chosen", "tmdb:movie:8"),
     ];
     let expected = expected.map(|(title, state, key)| format!("{title}|{state}|{key}"));
     assert_eq!(
@@ -1291,6 +1292,295 @@ fn what_the_user_chose_survives_a_lost_library() {
     // A show of another name with the same match.
     let sql = "SELECT count(*) FROM items WHERE kind = 'show'";
     assert_eq!(library.rows(sql), ["1"]);
+}
+
+#[test]
+fn another_film_under_the_name_of_a_chosen_one_is_not_that_film() {
+    // The chosen film has another name now, or is gone, or is there as a version whose match was only found.
+    for case in 0..3 {
+        let library = Library::new();
+        let (file, item) = library.film("movie", 1, day(1));
+        library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        library.watch(&film(7));
+        if case == 2 {
+            let (_, guess) = library.film("guess", 2, day(1));
+            library.matched(guess, &film(7), day(1));
+        }
+        library.change("movie", 5, day(2));
+        library.fingerprint(file, 5, day(2));
+        if case == 0 {
+            library.film("renamed", 1, day(2));
+        }
+        let expected: &[_] = match case {
+            0 => &["movie|review|movie 1.1", "renamed|chosen|renamed 1.1"],
+            1 => &["movie|review|movie 1.1"],
+            _ => &["movie|found|guess 2.1", "movie|review|movie 1.1"],
+        };
+        assert_eq!(library.items(), expected);
+        let user = library.databases.user();
+        assert_eq!(user.choice(key(5).as_str(), ":"), Ok(None));
+        assert!(!library.watched(&key(5)) && library.watched(&film(7)));
+        // The old content is still the chosen film.
+        library.change("movie", 1, day(3));
+        library.fingerprint(file, 1, day(3));
+        let last = library.items().pop().unwrap();
+        assert!(last.contains("|chosen|") || case == 2, "{last}");
+        let chosen = library.rows("SELECT count(*) FROM items WHERE state = 'chosen'");
+        assert_eq!(chosen, ["1"], "case {case}");
+    }
+}
+
+#[test]
+fn a_chosen_file_whose_time_changes_stays_chosen() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let touched = FileStat {
+        modified: day(3),
+        ..stat(1)
+    };
+    library.write(day(3), |batch| {
+        batch.save_file(&library.path("a"), touched)?;
+        batch.set_fingerprint(file, touched, &[1; 32])
+    });
+    assert_eq!(library.items(), ["a|chosen|a 1.1"]);
+    assert_eq!(library.key_of(item), Some("tmdb:movie:7".to_owned()));
+}
+
+#[test]
+fn a_version_that_starts_with_a_later_part_has_its_own_first_part() {
+    let library = Library::new();
+    let (_, item) = library.film("whole", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let file = library.change("cd2", 2, day(1));
+    let second = library.write(day(1), |batch| {
+        let second = batch.add_item(ItemKind::Film, "cd2", None)?;
+        batch.add_part(second, file, 2)?;
+        Ok(second)
+    });
+    library.fingerprint(file, 2, day(1));
+    library.film("copy", 2, day(1));
+    library.write(day(1), |batch| batch.set_match(second, &film(7), true));
+    library.change("cd2", 5, day(2));
+    library.fingerprint(file, 5, day(2));
+    assert_eq!(
+        library.items(),
+        ["whole|chosen|whole 1.1, copy 3.2", "whole|review|cd2 1.2"]
+    );
+}
+
+#[test]
+fn a_copy_of_a_later_part_that_starts_its_version_brings_its_state() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let (_, item) = library.film("whole", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    let file = library.change("cd2", 2, day(1));
+    let second = library.write(day(1), |batch| {
+        let second = batch.add_item(ItemKind::Film, "cd2", None)?;
+        batch.add_part(second, file, 2)?;
+        Ok(second)
+    });
+    library.fingerprint(file, 2, day(1));
+    library.matched(second, &film(7), day(1));
+    library.film("copy", 6, day(1));
+    let position = MediaTime::from_nanos(40);
+    user.set_position(&key(6), position, day(1)).unwrap();
+    library.change("cd2", 6, day(2));
+    library.fingerprint(file, 6, day(2));
+    assert_eq!(
+        library.items(),
+        ["whole|found|whole 1.1, cd2 2.2, copy 3.2"]
+    );
+    assert_eq!(user.item_state(&film(7)).unwrap().position, position);
+}
+
+#[test]
+fn a_new_copy_does_not_bring_back_a_mark_that_was_removed() {
+    let library = Library::new();
+    let (_, item) = library.film("a", 1, day(1));
+    library.watch(&key(1));
+    library.matched(item, &film(7), day(1));
+    library
+        .databases
+        .user()
+        .set_watched(&film(7), false)
+        .unwrap();
+    library.film("b", 1, day(2));
+    assert_eq!(library.items(), ["a|found|a 1.1, b 2.1"]);
+    assert!(!library.watched(&film(7)));
+}
+
+#[test]
+fn the_first_part_decides_whether_a_chosen_film_is_another() {
+    for changed in [0, 1] {
+        let library = Library::new();
+        let (files, item) = two_parts(&library, ["cd1", "cd2"], [1, 2], day(1));
+        // Chosen before the fingerprints are known, and as the second version.
+        let (_, whole) = library.film("whole", 9, day(1));
+        library.matched(whole, &film(7), day(1));
+        library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        for (file, content) in files.into_iter().zip([1, 2]) {
+            library.fingerprint(file, content, day(1));
+        }
+        library.change(["cd1", "cd2"][changed], 5, day(2));
+        library.fingerprint(files[changed], 5, day(2));
+        let expected: &[_] = if changed == 0 {
+            &["whole|found|whole 1.1", "whole|review|cd1 1.1, cd2 1.2"]
+        } else {
+            &["whole|chosen|whole 1.1, cd1 2.1, cd2 2.2"]
+        };
+        assert_eq!(library.items(), expected);
+        let choice = |content| library.databases.user().choice(key(content).as_str(), ":");
+        assert_eq!(choice(1), Ok(Some("tmdb:movie:7".to_owned())));
+        assert_eq!(choice(2), Ok(Some("tmdb:movie:7".to_owned())));
+        assert_eq!((choice(5), choice(9)), (Ok(None), Ok(None)));
+        if changed == 0 {
+            // A match that is found for it now is not a choice, for no part.
+            let left = library.databases.write(day(3), |batch| {
+                batch.column::<i64>("SELECT item FROM item_files WHERE file = ?1", [files[1].0])
+            });
+            library.matched(ItemId(left.unwrap()[0]), &film(8), day(3));
+            let touched = FileStat {
+                modified: day(4),
+                ..stat(2)
+            };
+            library.write(day(4), |batch| {
+                batch.save_file(&library.path("cd2"), touched)?;
+                batch.set_fingerprint(files[1], touched, &[2; 32])
+            });
+            assert_eq!(choice(2), Ok(Some("tmdb:movie:7".to_owned())));
+        }
+    }
+}
+
+#[test]
+fn a_guess_is_never_saved_as_the_choice_of_the_user() {
+    let library = Library::new();
+    let (_, item) = library.film("a", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let (file, guess) = library.film("b", 2, day(1));
+    library.matched(guess, &film(7), day(1));
+    let choice = || library.databases.user().choice(key(2).as_str(), ":");
+    let touched = FileStat {
+        modified: day(3),
+        ..stat(2)
+    };
+    library.write(day(3), |batch| {
+        batch.save_file(&library.path("b"), touched)?;
+        batch.set_fingerprint(file, touched, &[2; 32])
+    });
+    assert_eq!(choice(), Ok(None));
+    // Neither is a copy of it.
+    let (_, copy) = library.film("c", 2, day(4));
+    assert_eq!(library.key_of(copy), None);
+    assert_eq!(choice(), Ok(None));
+    assert_eq!(library.items(), ["a|chosen|a 1.1, b 2.1, c 3.1"]);
+}
+
+#[test]
+fn a_copy_joins_the_chosen_film_before_a_found_one() {
+    let library = Library::new();
+    let (file, found) = library.film("a", 1, day(1));
+    library.matched(found, &film(7), day(1));
+    let (_, chosen) = library.film("b", 2, day(1));
+    library.write(day(1), |batch| batch.set_match(chosen, &film(8), true));
+    library.change("a", 2, day(2));
+    library.fingerprint(file, 2, day(2));
+    library.film("c", 2, day(3));
+    assert_eq!(library.items(), ["a|found|a 1.1", "b|chosen|b 1.1, c 2.1"]);
+}
+
+#[test]
+fn a_matched_file_that_becomes_a_copy_takes_its_state() {
+    // The other file is there at once, or it still waits for its fingerprint.
+    for waits in [false, true] {
+        let library = Library::new();
+        let user = library.databases.user();
+        let (file, item) = library.film("a", 1, day(1));
+        library.matched(item, &film(7), day(1));
+        let (other, _) = library.film("b", 2, day(1));
+        let position = MediaTime::from_nanos(40);
+        user.set_position(&key(2), position, day(2)).unwrap();
+        let touched = FileStat {
+            modified: day(3),
+            ..stat(2)
+        };
+        let save = || library.write(day(3), |batch| batch.save_file(&library.path("b"), touched));
+        let read = || {
+            library.write(day(3), |batch| {
+                batch.set_fingerprint(other, touched, &[2; 32])
+            })
+        };
+        if waits {
+            save();
+        }
+        library.change("a", 2, day(3));
+        library.fingerprint(file, 2, day(3));
+        if waits {
+            assert!(read());
+        }
+        assert_eq!(library.items(), ["a|found|a 1.1, b 2.1"]);
+        library.gone(other, day(4));
+        library.clean_up(day(90));
+        assert_eq!(user.item_state(&film(7)).unwrap().position, position);
+    }
+}
+
+#[test]
+fn the_state_of_a_later_part_is_not_that_of_the_film() {
+    let library = Library::new();
+    library.film("alone", 2, day(1));
+    library.watch(&key(2));
+    let (files, item) = two_parts(&library, ["cd1", "cd2"], [1, 2], day(1));
+    library.fingerprint(files[0], 1, day(1));
+    library.fingerprint(files[1], 2, day(1));
+    library.matched(item, &film(7), day(2));
+    assert_eq!(library.items(), ["cd1|found|cd1 1.1, cd2 1.2, alone 2.2"]);
+    assert!(!library.watched(&film(7)));
+}
+
+#[test]
+fn an_item_stays_until_the_end_of_its_batch() {
+    let library = Library::new();
+    let (first, item) = library.film("cd1", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let second = library.change("cd2", 2, day(2));
+    // The first file alone would make the new item the chosen film.
+    library.write(day(2), |batch| {
+        let item = batch.add_item(ItemKind::Film, "new", None)?;
+        batch.add_part(item, first, 1)?;
+        batch.add_part(item, second, 2)
+    });
+    assert_eq!(library.items().len(), 1);
+    assert!(library.items()[0].contains("cd2 "));
+}
+
+#[test]
+fn a_match_in_the_batch_that_adds_a_file_keeps_state_and_choice() {
+    for chosen in [false, true] {
+        let library = Library::new();
+        let (_, item) = library.film("a", 1, day(1));
+        library.watch(&key(1));
+        if chosen {
+            library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        }
+        // The library is lost, and everything is known before the item is made.
+        let library = without_library(library);
+        let matched = library.write(day(2), |batch| {
+            let file = batch.save_file(&library.path("a"), stat(1))?;
+            batch.set_fingerprint(file, stat(1), &[1; 32])?;
+            let item = batch.add_item(ItemKind::Film, "a", None)?;
+            batch.add_part(item, file, 1)?;
+            batch.set_match(item, &film(8), false)
+        });
+        let expected = film(if chosen { 7 } else { 8 });
+        assert_eq!(
+            library.key_of(matched.unwrap()),
+            Some(expected.as_str().to_owned())
+        );
+        assert!(library.watched(&expected));
+    }
 }
 
 #[test]
@@ -1491,6 +1781,23 @@ const CHANGES: &[Change] = &[
             .write(day(80), |batch| batch.listed(library.source, day(80)))
     },
     |library| library.databases.clean_up(day(80)),
+    // Another film under the name of a chosen one.
+    |library| {
+        library.databases.write(day(200), |batch| {
+            batch.save_file(&library.path("d"), stat(6)).map(drop)
+        })
+    },
+    |library| fingerprint(library, "d", 6, 200),
+    // Its copy joins the match that is found for it, and brings its state.
+    |library| add_film(library, "h", 6),
+    |library| fingerprint(library, "h", 6, 6),
+    |library| {
+        let file = file_id(library, "d")?;
+        library.databases.write(day(201), |batch| {
+            let item = batch.items_of(file.0)?[0];
+            batch.set_match(ItemId(item), &film(10), false).map(drop)
+        })
+    },
 ];
 
 fn file_id(library: &Library, path: &str) -> Result<FileId, DbError> {
@@ -1582,8 +1889,9 @@ fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
         smooth.items(),
         [
             "Bloom|chosen|-",
-            "a|chosen|a 1.1, d 2.1, e 3.1",
-            "c|chosen|f 1.1"
+            "a|chosen|a 1.1, e 3.1",
+            "c|chosen|f 1.1",
+            "a|found|d 1.1, h 2.1"
         ]
     );
     assert!(smooth.watched(&film(9)) && !smooth.watched(&key(3)));

@@ -73,3 +73,4 @@ Claude with the owner's delegation.
 | [0060](0060-grids-create-their-own-cells.md) | Grids create their own cells instead of a `ListView` of rows | Accepted (2026-12-23) |
 | [0061](0061-mutants-of-other-systems-left-out.md) | Mutants of code for other systems are left out; refines 0008 | Accepted (2026-12-23) |
 | [0062](0062-item-keys-and-file-identity.md) | Item keys and file identity; refines 0027 | Accepted (2026-12-24) |
+| [0063](0063-watch-history-follows-the-content.md) | Watch history follows the content and stays with removed sources; refines 0027 and 0062 | Accepted (2026-12-24) |
