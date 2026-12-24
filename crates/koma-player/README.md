@@ -85,7 +85,7 @@ show. It is being built in phase 1 step 4b; the engine itself follows.
   or before the last picture drawn. ASS packets of the first part go to `libass` as they are, and those of later parts get
   a new `ReadOrder` (`part_order`); decoded text gets a `ReadOrder` of its own, and a line read again is fed once. With a staging device it copies each
   canvas into a buffer of a `koma_render::SubtitleStaging` ring before it publishes it; with every buffer in use the canvas goes without. The ring
-  goes when no track is selected and when the canvas size changes. A canvas or renderer that cannot be made is told once, and a new output size tries
+  goes when no track is selected; it stays when the canvas size changes, and is remade only for a box that does not fit. A canvas or renderer that cannot be made is told once, and a new output size tries
   again; a track that cannot be decoded is told once. A decoded line without a
   duration shows for 5 s.
   PGS, VobSub and DVB tracks are drawn without `libass` (`subtitles::bitmap`): each picture is scaled from the size the

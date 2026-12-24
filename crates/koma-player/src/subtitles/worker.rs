@@ -76,8 +76,8 @@ pub(crate) struct SubtitleWorker {
     screen: Screen,
     /// The device to stage canvases on, if any.
     staging_device: Option<wgpu::Device>,
-    /// The upload buffers, and the size of the canvases they are for. Made for the first canvas.
-    ring: Option<((u32, u32), SubtitleStaging)>,
+    /// The upload buffers, for canvases of any size. Made for the first canvas.
+    ring: Option<SubtitleStaging>,
 }
 
 struct Film {
@@ -447,11 +447,9 @@ impl SubtitleWorker {
     /// device, for a canvas without content, and when no buffer is free: that thread then uploads the canvas itself.
     fn stage(&mut self, canvas: &SubtitleCanvas) -> Option<SubtitleSlot> {
         let device = self.staging_device.as_ref()?;
-        let size = (canvas.width(), canvas.height());
-        self.ring.take_if(|(made_for, _)| *made_for != size);
-        let new = || (size, SubtitleStaging::new(device.clone()));
-        let (_, staging) = self.ring.get_or_insert_with(new);
-        staging.write(&subtitle_image(canvas)).ok()
+        let new = || SubtitleStaging::new(device.clone());
+        let ring = self.ring.get_or_insert_with(new);
+        ring.write(&subtitle_image(canvas)).ok()
     }
 
     /// Says what shows from the picture at `target` on.

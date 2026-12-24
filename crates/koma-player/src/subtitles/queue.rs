@@ -1,8 +1,8 @@
 //! The subtitle canvases between the worker that draws them and the thread that shows them.
 
 use std::collections::VecDeque;
-use std::mem;
 use std::sync::Mutex;
+use std::{array, mem};
 
 use koma_core::MediaTime;
 use koma_render::SubtitleSlot;
@@ -15,6 +15,9 @@ pub(crate) const READY: usize = 2;
 
 /// How many canvases can be spare: all there are, with those that wait, the visible one and the one being drawn.
 const SPARES: usize = 4;
+
+/// How many upload buffers one take can leave unused: that of the visible canvas and those of the changes that wait.
+const UNUSED: usize = READY + 1;
 
 /// From `from` on, in `epoch`, this is what shows.
 pub(crate) struct CanvasChange {
@@ -29,7 +32,6 @@ pub(crate) struct CanvasChange {
 }
 
 /// The subtitles on the screen.
-#[derive(Default)]
 pub(crate) struct Visible {
     /// The canvas, when something shows.
     pub(crate) canvas: Option<SubtitleCanvas>,
@@ -39,8 +41,21 @@ pub(crate) struct Visible {
     pub(crate) epoch: u32,
     /// Whether the last [`CanvasQueue::take`] changed what shows.
     pub(crate) fresh: bool,
-    /// Upload buffers nobody needs, until the queue is no longer locked. Empty between two takes; it keeps its room.
+    /// Upload buffers nobody needs, until the queue is no longer locked. Empty between two takes. It has room for
+    /// [`UNUSED`] from the start.
     unused: Vec<SubtitleSlot>,
+}
+
+impl Default for Visible {
+    fn default() -> Self {
+        Self {
+            canvas: None,
+            staged: None,
+            epoch: 0,
+            fresh: false,
+            unused: Vec::with_capacity(UNUSED),
+        }
+    }
 }
 
 impl Visible {
@@ -60,6 +75,7 @@ pub(crate) struct CanvasQueue {
 }
 
 struct State {
+    /// It has room for [`READY`] from the start.
     waiting: VecDeque<CanvasChange>,
     /// What shows goes with the next take, before any change that waits.
     cleared: bool,
@@ -72,7 +88,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            waiting: VecDeque::new(),
+            waiting: VecDeque::with_capacity(READY),
             cleared: false,
             spare: Vec::with_capacity(SPARES),
             wake: Wake::default(),
@@ -195,11 +211,11 @@ impl CanvasQueue {
 
 impl State {
     /// Removes the changes that wait, and keeps their canvases as spares. The caller drops the rest without the lock.
-    fn drop_waiting(&mut self) -> VecDeque<CanvasChange> {
+    fn drop_waiting(&mut self) -> [Option<CanvasChange>; READY] {
         for change in &mut self.waiting {
             self.spare.extend(change.canvas.take());
         }
-        mem::take(&mut self.waiting)
+        array::from_fn(|_| self.waiting.pop_front())
     }
 
     /// Removes the first change when the one after it is over too, and keeps its canvas as a spare one.
@@ -439,6 +455,21 @@ mod tests {
         queue.reset();
         queue.free();
         assert!(room() >= SPARES);
+    }
+
+    #[test]
+    fn the_changes_and_the_unused_upload_buffers_keep_their_room() {
+        let (queue, visible) = (CanvasQueue::default(), Visible::default());
+        let room = || lock(&queue.state).waiting.capacity();
+        assert!(room() >= READY);
+        assert!(visible.unused.capacity() >= UNUSED);
+        for empty in [CanvasQueue::reset, CanvasQueue::clear] {
+            push(&queue, 1, 0, Some(8));
+            push(&queue, 1, 40, None);
+            empty(&queue);
+            assert_eq!(waiting(&queue), 0);
+            assert!(room() >= READY);
+        }
     }
 
     #[test]

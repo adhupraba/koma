@@ -878,26 +878,36 @@ fn without_a_free_upload_buffer_the_canvas_still_shows() {
 }
 
 #[test]
-fn switching_off_or_another_size_lets_the_upload_buffers_go() {
+fn switching_off_lets_the_upload_buffers_go() {
     let gpu = shared_gpu();
-    let changes: [fn(&mut Bench); 2] = [
-        |bench| {
-            bench.send(SubtitleCommand::Select(None));
-            bench.run();
-            bench.send(SubtitleCommand::Select(Some(ASS)));
-        },
-        |bench| output(bench, 640, 480),
-    ];
-    for change in changes {
-        let mut bench = staging(&gpu.device);
-        bench.push(400);
-        let held = staged_cues(&mut bench);
-        assert_eq!(held.len(), 5);
-        change(&mut bench);
-        // Every buffer of the old ring is still in use, so this one is of a new ring.
-        assert!(staged_cue(&mut bench).is_some());
-        drop(held);
-    }
+    let mut bench = staging(&gpu.device);
+    bench.push(400);
+    let held = staged_cues(&mut bench);
+    assert_eq!(held.len(), 5);
+    bench.send(SubtitleCommand::Select(None));
+    bench.run();
+    bench.send(SubtitleCommand::Select(Some(ASS)));
+    // Every buffer of the old ring is still in use, so this one is of a new ring.
+    assert!(staged_cue(&mut bench).is_some());
+    drop(held);
+}
+
+#[test]
+fn another_size_keeps_the_upload_buffers_that_are_large_enough() {
+    let gpu = shared_gpu();
+    let mut bench = staging(&gpu.device);
+    output(&mut bench, 640, 480);
+    bench.push(400);
+    let held = staged_cues(&mut bench);
+    assert_eq!(held.len(), 5);
+    output(&mut bench, 320, 240);
+    // A new ring would have a free buffer.
+    assert!(staged_cue(&mut bench).is_none());
+    assert_eq!(
+        bench.visible.canvas.as_ref().map(SubtitleCanvas::width),
+        Some(320)
+    );
+    drop(held);
 }
 
 #[test]

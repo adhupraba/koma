@@ -32,7 +32,8 @@ const CLOSING: Duration = Duration::from_millis(100);
 const GPU_CLOSING: Duration = Duration::from_secs(2);
 
 /// Plays one film at a time. Its work happens on threads of its own, so no call waits; dropping it waits up to
-/// 100 ms for the threads, plus up to 2 s for the video and subtitle threads to release GPU resources.
+/// 100 ms for the threads, plus up to 2 s for the video thread to release GPU resources, and for the subtitle thread too
+/// when there is a staging device.
 pub struct Player {
     // Dropped first: it ends the engine, and the engine the others.
     engine: Handle<Message>,
