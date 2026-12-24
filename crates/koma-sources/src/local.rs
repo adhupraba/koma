@@ -305,10 +305,22 @@ fn sorted(items: Vec<DirEntry>) -> Vec<Found> {
 
 /// The kind for a file type, or for one that cannot be read.
 fn kind_of(file_type: Option<FileType>) -> EntryKind {
-    match file_type {
-        Some(file_type) if file_type.is_file() => EntryKind::File,
-        Some(file_type) if file_type.is_dir() => EntryKind::Folder,
-        Some(file_type) if file_type.is_symlink() => EntryKind::Link,
+    file_type.map_or(EntryKind::Other, |file_type| {
+        kind_from(
+            file_type.is_file(),
+            file_type.is_dir(),
+            file_type.is_symlink(),
+        )
+    })
+}
+
+/// The kind for the answers of a `FileType`. A function of its own because on Windows one of the three is always
+/// true, so no real entry can show there what happens to a socket.
+fn kind_from(is_file: bool, is_dir: bool, is_symlink: bool) -> EntryKind {
+    match (is_file, is_dir, is_symlink) {
+        (true, _, _) => EntryKind::File,
+        (_, true, _) => EntryKind::Folder,
+        (_, _, true) => EntryKind::Link,
         _ => EntryKind::Other,
     }
 }
@@ -712,6 +724,14 @@ mod tests {
             source.list_with_stat(None),
             Ok(vec![(entry("link.mkv", EntryKind::File), Some(stat))])
         );
+    }
+
+    #[test]
+    fn every_answer_of_a_file_type_has_a_kind() {
+        assert_eq!(kind_from(true, false, false), EntryKind::File);
+        assert_eq!(kind_from(false, true, false), EntryKind::Folder);
+        assert_eq!(kind_from(false, false, true), EntryKind::Link);
+        assert_eq!(kind_from(false, false, false), EntryKind::Other);
     }
 
     #[cfg(unix)]

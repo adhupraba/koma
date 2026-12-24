@@ -360,6 +360,30 @@ mod tests {
         );
     }
 
+    /// Only links have to open to be offered; a file that cannot be read now fails when it is loaded.
+    #[test]
+    fn discover_offers_a_file_that_cannot_be_opened() {
+        let dir = folder(&[("film.srt", b"")]);
+        let path = dir.path().join("film.srt");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        // Without sharing, every other open is refused while this one lasts.
+        #[cfg(windows)]
+        let _locked = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap()
+        };
+        assert!(fs::File::open(&path).is_err());
+        assert_eq!(found(dir.path()), [sidecar("film.srt", None)]);
+    }
+
     #[test]
     fn is_link_looks_in_the_folder_of_the_path() {
         let entry = |name: &str, kind| Entry {
