@@ -12,9 +12,17 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+koma-core = { path = "../koma-core" }
 koma-net = { path = "../koma-net" }
 roxmltree = "0.21.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2.0.21"
+tracing = "0.1.44"
+url = "2.5.9"
 
 [dev-dependencies]
 koma-features = { path = "../koma-features" }
+koma-library = { path = "../koma-library" }
+koma-net = { path = "../koma-net", features = ["fakes"] }
+tempfile = "3"
