@@ -1,12 +1,11 @@
 //! Pre-allocated ring of mapped GPU staging buffers so frame copies run on the video thread instead of the UI thread
 //! (step 5 design, section 5.5).
 
-use std::sync::{Arc, Mutex};
-
 use koma_core::PixelFormat;
 
 use crate::colour::Transfer;
 use crate::frame::{RenderError, SourceFrame};
+use crate::pool::{BufferPool, PooledBuffer};
 use crate::renderer::pack_convert_uniforms;
 use crate::textures::PlaneFormat;
 use crate::uniforms::CONVERT_SIZE;
@@ -68,13 +67,12 @@ pub struct Staging {
     row_bytes: [usize; 3],
     padded_strides: [u32; 3],
     offsets: [usize; 3],
-    pool: Arc<Mutex<Vec<wgpu::Buffer>>>,
+    pool: BufferPool,
 }
 
 /// One filled staging buffer ready to be copied into [`crate::Renderer`]'s plane textures.
 pub struct Slot {
-    pub(crate) buffer: Option<wgpu::Buffer>,
-    pub(crate) pool: Arc<Mutex<Vec<wgpu::Buffer>>>,
+    pub(crate) buffer: PooledBuffer,
     pub(crate) meta: SlotMeta,
 }
 
@@ -120,16 +118,6 @@ impl Staging {
         let layout = compute_staging_layout(plane_sizes, info.bytes_per_sample())
             .ok_or(RenderError::PlaneMismatch { plane: 0 })?;
 
-        let mut buffers = Vec::with_capacity(slots);
-        for _ in 0..slots {
-            buffers.push(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("koma staging slot"),
-                size: layout.total_size,
-                usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: true,
-            }));
-        }
-
         Ok(Self {
             format,
             info,
@@ -139,7 +127,7 @@ impl Staging {
             row_bytes: layout.row_bytes,
             padded_strides: layout.padded_strides,
             offsets: layout.offsets,
-            pool: Arc::new(Mutex::new(buffers)),
+            pool: BufferPool::new(device, "koma staging slot", layout.total_size, slots),
         })
     }
 
@@ -158,7 +146,7 @@ impl Staging {
     /// Copies `frame`'s planes into a free mapped buffer from the ring, unmaps it, and returns the [`Slot`].
     ///
     /// # Errors
-    /// Returns [`RenderError::StagingFull`] when every slot is in use (without allocating), or
+    /// Returns [`RenderError::StagingFull`] when every slot is in use or the device is lost (without allocating), or
     /// [`RenderError::UnsupportedFormat`] / [`RenderError::PlaneMismatch`] when `frame` is invalid or does not match
     /// this ring's format and size.
     pub fn write(&self, frame: &SourceFrame<'_>) -> Result<Slot, RenderError> {
@@ -170,21 +158,23 @@ impl Staging {
         }
         frame.check()?;
 
-        let buffer = pop_slot(&self.pool).ok_or(RenderError::StagingFull)?;
-        copy_planes_into_mapped(
-            &buffer,
-            frame,
-            self.plane_sizes,
-            self.row_bytes,
-            self.padded_strides,
-            self.offsets,
-        );
-        buffer.unmap();
+        let buffer = self
+            .pool
+            .write(|mapped| {
+                copy_planes_into_mapped(
+                    mapped,
+                    frame,
+                    self.plane_sizes,
+                    self.row_bytes,
+                    self.padded_strides,
+                    self.offsets,
+                );
+            })
+            .ok_or(RenderError::StagingFull)?;
 
         let (uniforms, tone) = pack_convert_uniforms(frame, self.info);
         Ok(Slot {
-            buffer: Some(buffer),
-            pool: Arc::clone(&self.pool),
+            buffer,
             meta: SlotMeta {
                 format: self.format,
                 info: self.info,
@@ -202,26 +192,14 @@ impl Staging {
     }
 }
 
-fn pop_slot(pool: &Mutex<Vec<wgpu::Buffer>>) -> Option<wgpu::Buffer> {
-    #[allow(clippy::expect_used)] // invariant: staging pool mutex is never poisoned
-    pool.lock()
-        .expect("invariant: staging pool mutex is not poisoned")
-        .pop()
-}
-
 fn copy_planes_into_mapped(
-    buffer: &wgpu::Buffer,
+    mapped: &mut wgpu::BufferViewMut,
     frame: &SourceFrame<'_>,
     plane_sizes: [(u32, u32); 3],
     row_bytes: [usize; 3],
     padded_strides: [u32; 3],
     offsets: [usize; 3],
 ) {
-    #[allow(clippy::expect_used)] // invariant: buffers in the free pool are mapped for writing
-    let mut mapped = buffer
-        .slice(..)
-        .get_mapped_range_mut()
-        .expect("invariant: free staging buffer is mapped");
     for (index, plane) in frame.planes.iter().enumerate() {
         let rows = plane_sizes[index].1 as usize;
         let width_bytes = row_bytes[index];
@@ -233,37 +211,6 @@ fn copy_planes_into_mapped(
             mapped
                 .slice(dst_start..dst_start + width_bytes)
                 .copy_from_slice(&plane.data[src_start..src_start + width_bytes]);
-        }
-    }
-}
-
-pub(crate) fn return_slot(pool: &Mutex<Vec<wgpu::Buffer>>, buffer: wgpu::Buffer, ok: bool) {
-    if ok {
-        #[allow(clippy::expect_used)] // invariant: staging pool mutex is never poisoned
-        pool.lock()
-            .expect("invariant: staging pool mutex is not poisoned")
-            .push(buffer);
-    }
-}
-
-impl Slot {
-    pub(crate) fn into_parts(mut self) -> (wgpu::Buffer, Arc<Mutex<Vec<wgpu::Buffer>>>, SlotMeta) {
-        #[allow(clippy::expect_used)]
-        // invariant: Slot owns its buffer until consumed by upload_staged or Drop
-        let buffer = self.buffer.take().expect("invariant: slot holds buffer");
-        let pool = Arc::clone(&self.pool);
-        (buffer, pool, self.meta)
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        if let Some(buffer) = self.buffer.take() {
-            let pool = Arc::clone(&self.pool);
-            let returned = buffer.clone();
-            buffer.map_async(wgpu::MapMode::Write, .., move |result| {
-                return_slot(&pool, returned, result.is_ok());
-            });
         }
     }
 }
@@ -386,16 +333,6 @@ mod tests {
         drop(slot2);
         drop(slot3);
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-
-        let pool = Mutex::new(Vec::new());
-        let dummy_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("test error return"),
-            size: 256,
-            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        return_slot(&pool, dummy_buf, false);
-        assert!(pool.lock().unwrap().is_empty());
 
         staging
     }

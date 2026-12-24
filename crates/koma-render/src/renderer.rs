@@ -15,8 +15,9 @@ use crate::glass::{self, GlassPasses, GlassPipelines};
 use crate::interop::{self, GpuImportCache};
 #[cfg(test)]
 use crate::peak::{FrameStats, HISTOGRAM_BINS};
-use crate::staging::{Slot, return_slot};
+use crate::staging::Slot;
 use crate::stats::Stats;
+use crate::subtitle_staging::SubtitleSlot;
 use crate::subtitles::{SubtitleImage, SubtitleLayer, SubtitlePipeline};
 use crate::textures::{
     ActiveFrame, ConvertTargets, ConvertedTexture, PlanarTextures, PlaneFormat, ScalePasses,
@@ -512,7 +513,8 @@ impl Renderer {
     /// Records the buffer-to-texture copies for a pre-staged frame into `encoder` and schedules the staging buffer to
     /// re-map and return to its [`crate::Staging`] ring once the submission finishes.
     ///
-    /// The caller must submit `encoder` (and poll or submit subsequent work) for the slot to return to its ring.
+    /// The caller must submit `encoder` for the picture to be uploaded. The slot returns to its ring after that
+    /// submission finishes (poll or submit later work), or when the encoder is dropped.
     pub fn upload_staged(
         &mut self,
         device: &wgpu::Device,
@@ -520,7 +522,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         slot: Slot,
     ) {
-        let (buffer, pool, meta) = slot.into_parts();
+        let Slot { buffer, meta } = slot;
         let key = SourceKey {
             width: meta.width,
             height: meta.height,
@@ -540,7 +542,7 @@ impl Renderer {
             let (width, height) = meta.plane_sizes[index];
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
-                    buffer: &buffer,
+                    buffer: buffer.buffer(),
                     layout: wgpu::TexelCopyBufferLayout {
                         offset: meta.offsets[index] as u64,
                         bytes_per_row: Some(meta.padded_strides[index]),
@@ -556,10 +558,7 @@ impl Renderer {
             );
         }
         queue.write_buffer(&self.convert_uniforms, 0, &meta.uniforms);
-        let returned = buffer.clone();
-        encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Write, .., move |result| {
-            return_slot(&pool, returned, result.is_ok());
-        });
+        buffer.return_on_submit(encoder);
         let tone = Tone {
             transfer: meta.transfer,
             static_peak: meta.static_peak,
@@ -576,8 +575,12 @@ impl Renderer {
     }
 
     /// Takes the subtitles to show over the picture until the next call; `None`, or an image without content, shows
-    /// none. The next draw blends them over the picture. The upload is the box around the
-    /// old and new content, so call this when the subtitles change rather than on every draw.
+    /// none. The next draw blends them over the picture. The upload is the content box and a border of two pixels, copied
+    /// on this thread, so call this when the subtitles change rather than on every draw. For a large box, stage the image
+    /// on another thread and use [`Renderer::set_subtitles_staged`].
+    ///
+    /// Submit the encoder of an earlier draw first: the upload runs before any encoder submitted after this call, so the
+    /// copy of a staged image recorded in one would overwrite it.
     ///
     /// # Errors
     /// Returns [`RenderError::SubtitleImage`] when the image has a zero side or one above the device's
@@ -590,6 +593,20 @@ impl Renderer {
         image: Option<&SubtitleImage<'_>>,
     ) -> Result<(), RenderError> {
         self.subtitles.set(device, queue, image)
+    }
+
+    /// Takes the staged subtitles to show over the picture until the next call of this or of
+    /// [`Renderer::set_subtitles`]. `slot` comes from a [`crate::SubtitleStaging`] on `device`.
+    ///
+    /// The next draw that shows a picture copies the image into the subtitle texture, just before the subtitle pass; until
+    /// then the image waits, and newer subtitles replace it. Its buffer returns to the ring once that draw's submission
+    /// has finished and a later submit or poll has run wgpu's callbacks.
+    ///
+    /// The encoder of that draw must be submitted. If it is dropped, its buffer returns to the ring but the texture
+    /// does not hold these subtitles, so give them again. [`Renderer::draw_gpu`] hides the subtitles when it fails after it
+    /// recorded the copy.
+    pub fn set_subtitles_staged(&mut self, device: &wgpu::Device, slot: SubtitleSlot) {
+        self.subtitles.set_staged(device, slot);
     }
 
     /// Records the rendering passes for the last uploaded frame into `encoder`, targeting `target`.
@@ -652,6 +669,9 @@ impl Renderer {
     ///   renderer is left as it was.
     /// - [`RenderError::PlaneMismatch`] when the surface's visible crop does not fit inside its coded dimensions.
     /// - [`RenderError::HardwareImport`] when the surface cannot be imported or synchronised on `device`.
+    ///
+    /// When the failed draw had already taken staged subtitles, their buffer returns to the ring and none are shown until
+    /// they are given again.
     pub fn draw_gpu(
         &mut self,
         device: &wgpu::Device,
@@ -712,11 +732,24 @@ impl Renderer {
         };
         let curve = self.draw_curve(tone, output.dynamic_peak);
         let bytes = uniforms::with_tone(bytes, curve.as_ref());
-        // An error means nothing was submitted, so the ambient copy was not remade either.
-        interop::draw_gpu_surface(
-            self, device, queue, frame, target, output, &bytes, work, timestamps,
-        )
-        .inspect_err(|_| self.ambient_stale = true)
+        self.submit_gpu_draw(|renderer| {
+            interop::draw_gpu_surface(
+                renderer, device, queue, frame, target, output, &bytes, work, timestamps,
+            )
+        })
+    }
+
+    /// Runs `draw`, which records and submits a hardware frame's passes. An error means nothing was submitted, so
+    /// neither the ambient copy nor the staged subtitles were written.
+    pub(crate) fn submit_gpu_draw(
+        &mut self,
+        draw: impl FnOnce(&mut Self) -> Result<wgpu::SubmissionIndex, RenderError>,
+    ) -> Result<wgpu::SubmissionIndex, RenderError> {
+        let had_pending = self.subtitles.has_pending();
+        draw(self).inspect_err(|_| {
+            self.ambient_stale = true;
+            self.subtitles.draw_failed(had_pending);
+        })
     }
 
     fn draw_inner(
@@ -843,6 +876,7 @@ impl Renderer {
             timestamps,
         );
         let size = (target.width(), target.height());
+        self.subtitles.copy_pending(encoder);
         if let Some(drawable) = self.subtitles.drawable(size) {
             self.subtitles.record(
                 drawable,

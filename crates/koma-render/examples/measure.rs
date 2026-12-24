@@ -6,7 +6,8 @@
 //! pair plus convert + scale (step 5c, V-89).
 //!
 //! The `sub` case draws the PQ frame with nothing counted under a two-line subtitle cue, and also reports the UI-thread
-//! time of uploading that cue's box and a full 3840 x 2160 canvas (step 6d). Run it with `measure sub`.
+//! time of uploading that cue's box and a full 3840 x 2160 canvas (step 6d), directly and staged. "ui" is the time to
+//! set, draw and submit; "fill" is the copy that the subtitle thread makes, taken here on the same thread in turn. Run it with `measure sub`.
 //!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
@@ -30,7 +31,7 @@ use koma_render::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use koma_render::layout::Rect;
 use koma_render::{
     Encoding, FrameTiming, Glass, Output, Renderer, Scaler, Staging, SubtitleImage,
-    TIMESTAMP_COUNT, glass_size,
+    SubtitleStaging, TIMESTAMP_COUNT, glass_size,
 };
 
 const SRC_W: u32 = 3840;
@@ -386,9 +387,9 @@ fn print_summary(label: &str, samples: &mut [f64], show_max: bool) {
     let p99 = percentile(samples, 0.99);
     if show_max {
         let max = percentile(samples, 1.00);
-        println!("  {label:<17} p50 = {p50:.3} ms, p99 = {p99:.3} ms, max = {max:.3} ms");
+        println!("  {label:<24} p50 = {p50:.3} ms, p99 = {p99:.3} ms, max = {max:.3} ms");
     } else {
-        println!("  {label:<17} p50 = {p50:.3} ms, p99 = {p99:.3} ms");
+        println!("  {label:<24} p50 = {p50:.3} ms, p99 = {p99:.3} ms");
     }
 }
 
@@ -453,6 +454,60 @@ fn measure_subtitle_upload(
         }
     }
     print_summary(label, &mut samples, true);
+    Ok(())
+}
+
+/// Prints the UI-thread time to set a changed `content` box, draw and submit, directly and staged, and the time to fill
+/// the staging buffer. `renderer` has a frame; the waits for the GPU are not timed.
+fn measure_subtitle_draw(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut Renderer,
+    (target, output): (&wgpu::Texture, Output<'_>),
+    label: &str,
+    size: (u32, u32),
+    content: Rect,
+) -> Result<(), Box<dyn Error>> {
+    let canvases = [0, 4].map(|shift| subtitle_pixels(size, content, shift));
+    let mut staging = SubtitleStaging::new(device.clone());
+    for staged in [false, true] {
+        let mut fill_ms = Vec::with_capacity(UPLOADS);
+        let mut ui_ms = Vec::with_capacity(UPLOADS);
+        // The first round creates the texture and the ring, so it is not counted.
+        for (step, pixels) in canvases.iter().cycle().take(UPLOADS + 1).enumerate() {
+            let image = SubtitleImage {
+                pixels,
+                width: size.0,
+                height: size.1,
+                content: Some(content),
+            };
+            let t0 = Instant::now();
+            let slot = staged.then(|| staging.write(&image)).transpose()?;
+            let fill = t0.elapsed().as_secs_f64() * 1000.0;
+
+            let t0 = Instant::now();
+            match slot {
+                Some(slot) => renderer.set_subtitles_staged(device, slot),
+                None => renderer.set_subtitles(device, queue, Some(&image))?,
+            }
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.draw(device, &mut encoder, target, output)?;
+            queue.submit([encoder.finish()]);
+            let ui = t0.elapsed().as_secs_f64() * 1000.0;
+            device.poll(wgpu::PollType::wait_indefinitely())?;
+            if step > 0 {
+                fill_ms.push(fill);
+                ui_ms.push(ui);
+            }
+        }
+        if staged {
+            print_summary(&format!("{label} staged ui:"), &mut ui_ms, true);
+            print_summary(&format!("{label} staged fill:"), &mut fill_ms, true);
+        } else {
+            print_summary(&format!("{label} direct ui:"), &mut ui_ms, true);
+        }
+    }
     Ok(())
 }
 
@@ -547,6 +602,13 @@ fn measure_scaler(
             height: FULL_CANVAS.1,
         };
         measure_subtitle_upload(device, queue, "set full 4K box:", FULL_CANVAS, full)?;
+        for (label, size, content) in [
+            ("cue box", SUB_CANVAS, SUB_CUE),
+            ("full 4K box", FULL_CANVAS, full),
+        ] {
+            let to = (target, output);
+            measure_subtitle_draw(device, queue, renderer, to, label, size, content)?;
+        }
     }
     Ok(())
 }
