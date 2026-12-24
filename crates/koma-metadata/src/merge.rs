@@ -1,0 +1,352 @@
+//! Metadata merge rules and artwork ranking.
+//!
+//! Local NFO fields take precedence over TMDB where present. Fanart.tv supplements clear logos, clearart, extra
+//! backdrops and posters. Artwork candidates are deduplicated by URL and ranked by preferred language match, likes
+//! descending, and pixel area descending.
+
+use std::collections::HashSet;
+
+use crate::types::{ArtworkCandidate, EpisodeMetadata, ExternalIds, FilmMetadata, ShowMetadata};
+
+/// Merges optional local NFO metadata, TMDB film metadata and Fanart.tv artwork into one [`FilmMetadata`].
+#[must_use]
+pub fn merge_film(
+    nfo: Option<FilmMetadata>,
+    tmdb: Option<FilmMetadata>,
+    fanart: Vec<ArtworkCandidate>,
+    preferred_lang: &str,
+) -> FilmMetadata {
+    let nfo = nfo.unwrap_or_default();
+    let tmdb = tmdb.unwrap_or_default();
+    let mut artwork = nfo.artwork;
+    artwork.extend(tmdb.artwork);
+    artwork.extend(fanart);
+    FilmMetadata {
+        ids: merge_ids(nfo.ids, tmdb.ids),
+        title: nfo.title.or(tmdb.title),
+        original_title: nfo.original_title.or(tmdb.original_title),
+        overview: nfo.overview.or(tmdb.overview),
+        tagline: nfo.tagline.or(tmdb.tagline),
+        year: nfo.year.or(tmdb.year),
+        runtime_secs: nfo.runtime_secs.or(tmdb.runtime_secs),
+        genres: if nfo.genres.is_empty() {
+            tmdb.genres
+        } else {
+            nfo.genres
+        },
+        rating_tenths: nfo.rating_tenths.or(tmdb.rating_tenths),
+        certification: nfo.certification.or(tmdb.certification),
+        credits: if nfo.credits.is_empty() {
+            tmdb.credits
+        } else {
+            nfo.credits
+        },
+        artwork: rank_artwork(artwork, preferred_lang),
+    }
+}
+
+/// Merges optional local NFO metadata, TMDB show metadata and Fanart.tv artwork into one [`ShowMetadata`].
+#[must_use]
+pub fn merge_show(
+    nfo: Option<ShowMetadata>,
+    tmdb: Option<ShowMetadata>,
+    fanart: Vec<ArtworkCandidate>,
+    preferred_lang: &str,
+) -> ShowMetadata {
+    let nfo = nfo.unwrap_or_default();
+    let tmdb = tmdb.unwrap_or_default();
+    let mut artwork = nfo.artwork;
+    artwork.extend(tmdb.artwork);
+    artwork.extend(fanart);
+    ShowMetadata {
+        ids: merge_ids(nfo.ids, tmdb.ids),
+        title: nfo.title.or(tmdb.title),
+        original_title: nfo.original_title.or(tmdb.original_title),
+        overview: nfo.overview.or(tmdb.overview),
+        year: nfo.year.or(tmdb.year),
+        genres: if nfo.genres.is_empty() {
+            tmdb.genres
+        } else {
+            nfo.genres
+        },
+        rating_tenths: nfo.rating_tenths.or(tmdb.rating_tenths),
+        certification: nfo.certification.or(tmdb.certification),
+        credits: if nfo.credits.is_empty() {
+            tmdb.credits
+        } else {
+            nfo.credits
+        },
+        artwork: rank_artwork(artwork, preferred_lang),
+    }
+}
+
+/// Merges optional local NFO metadata and TMDB episode metadata into one [`EpisodeMetadata`].
+#[must_use]
+pub fn merge_episode(
+    nfo: Option<EpisodeMetadata>,
+    tmdb: Option<EpisodeMetadata>,
+    preferred_lang: &str,
+) -> EpisodeMetadata {
+    let nfo = nfo.unwrap_or_default();
+    let tmdb = tmdb.unwrap_or_default();
+    let mut artwork = nfo.artwork;
+    artwork.extend(tmdb.artwork);
+    EpisodeMetadata {
+        ids: merge_ids(nfo.ids, tmdb.ids),
+        season: nfo.season.or(tmdb.season),
+        episode: nfo.episode.or(tmdb.episode),
+        title: nfo.title.or(tmdb.title),
+        overview: nfo.overview.or(tmdb.overview),
+        year: nfo.year.or(tmdb.year),
+        runtime_secs: nfo.runtime_secs.or(tmdb.runtime_secs),
+        rating_tenths: nfo.rating_tenths.or(tmdb.rating_tenths),
+        credits: if nfo.credits.is_empty() {
+            tmdb.credits
+        } else {
+            nfo.credits
+        },
+        artwork: rank_artwork(artwork, preferred_lang),
+    }
+}
+
+/// Deduplicates artwork candidates by URL and sorts by language preference, likes descending and pixel area
+/// descending.
+#[must_use]
+pub fn rank_artwork(
+    mut candidates: Vec<ArtworkCandidate>,
+    preferred_lang: &str,
+) -> Vec<ArtworkCandidate> {
+    let pref = preferred_lang
+        .split('-')
+        .next()
+        .unwrap_or(preferred_lang)
+        .to_ascii_lowercase();
+    let mut seen = HashSet::new();
+    candidates.retain(|item| seen.insert(item.url.clone()));
+    candidates.sort_by(|a, b| {
+        language_rank(a.language.as_deref(), &pref)
+            .cmp(&language_rank(b.language.as_deref(), &pref))
+            .then_with(|| b.likes.cmp(&a.likes))
+            .then_with(|| pixel_area(b).cmp(&pixel_area(a)))
+            .then_with(|| a.url.cmp(&b.url))
+    });
+    candidates
+}
+
+fn merge_ids(primary: ExternalIds, fallback: ExternalIds) -> ExternalIds {
+    ExternalIds {
+        tmdb: primary.tmdb.or(fallback.tmdb),
+        imdb: primary.imdb.or(fallback.imdb),
+        tvdb: primary.tvdb.or(fallback.tvdb),
+    }
+}
+
+fn language_rank(candidate_lang: Option<&str>, preferred_prefix: &str) -> u8 {
+    match candidate_lang {
+        Some(lang)
+            if lang
+                .split('-')
+                .next()
+                .is_some_and(|p| p.eq_ignore_ascii_case(preferred_prefix)) =>
+        {
+            0
+        }
+        None => 1,
+        Some(_) => 2,
+    }
+}
+
+fn pixel_area(candidate: &ArtworkCandidate) -> u64 {
+    u64::from(candidate.width.unwrap_or(0)).saturating_mul(u64::from(candidate.height.unwrap_or(0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{ArtworkKind, ArtworkSource, PersonCredit, PersonRole};
+
+    fn art(url: &str, lang: Option<&str>, w: u32, h: u32, likes: u32) -> ArtworkCandidate {
+        ArtworkCandidate {
+            kind: ArtworkKind::Poster,
+            url: url.to_owned(),
+            language: lang.map(str::to_owned),
+            width: Some(w),
+            height: Some(h),
+            likes,
+            source: ArtworkSource::Fanart,
+        }
+    }
+
+    #[test]
+    fn merge_film_prefers_nfo_and_fills_gaps_from_tmdb() {
+        let nfo = FilmMetadata {
+            title: Some("Local Title".to_owned()),
+            genres: vec!["Sci-Fi".to_owned()],
+            ids: ExternalIds {
+                tmdb: Some(10),
+                ..ExternalIds::default()
+            },
+            ..FilmMetadata::default()
+        };
+        let tmdb = FilmMetadata {
+            title: Some("Remote Title".to_owned()),
+            overview: Some("Remote plot".to_owned()),
+            genres: vec!["Drama".to_owned()],
+            credits: vec![PersonCredit {
+                name: "Actor".to_owned(),
+                role: PersonRole::Cast,
+                character: None,
+            }],
+            ids: ExternalIds {
+                tmdb: Some(99),
+                imdb: Some("tt1".to_owned()),
+                tvdb: Some(55),
+            },
+            ..FilmMetadata::default()
+        };
+        let merged = merge_film(
+            Some(nfo),
+            Some(tmdb.clone()),
+            vec![art("https://f.test/logo.png", Some("en"), 800, 300, 2)],
+            "en-US",
+        );
+        assert_eq!(merged.title.as_deref(), Some("Local Title"));
+        assert_eq!(merged.overview.as_deref(), Some("Remote plot"));
+        assert_eq!(merged.genres, vec!["Sci-Fi"]);
+        assert_eq!(merged.credits.len(), 1);
+        assert_eq!(merged.ids.tmdb, Some(10));
+        assert_eq!(merged.ids.imdb.as_deref(), Some("tt1"));
+        assert_eq!(merged.ids.tvdb, Some(55));
+        assert_eq!(merged.artwork.len(), 1);
+
+        let fallback_only = merge_film(None, Some(tmdb), Vec::new(), "en");
+        assert_eq!(fallback_only.title.as_deref(), Some("Remote Title"));
+        assert_eq!(fallback_only.genres, vec!["Drama"]);
+
+        let nfo_credits = FilmMetadata {
+            credits: vec![PersonCredit {
+                name: "Nfo Actor".to_owned(),
+                role: PersonRole::Director,
+                character: None,
+            }],
+            ..FilmMetadata::default()
+        };
+        assert_eq!(
+            merge_film(Some(nfo_credits), None, Vec::new(), "en").credits[0].name,
+            "Nfo Actor"
+        );
+    }
+
+    #[test]
+    fn merge_show_and_episode_apply_same_precedence() {
+        let show = merge_show(
+            Some(ShowMetadata {
+                title: Some("Local Show".to_owned()),
+                ..ShowMetadata::default()
+            }),
+            Some(ShowMetadata {
+                title: Some("Remote Show".to_owned()),
+                overview: Some("Show plot".to_owned()),
+                genres: vec!["Drama".to_owned()],
+                credits: vec![PersonCredit {
+                    name: "Creator".to_owned(),
+                    role: PersonRole::Writer,
+                    character: None,
+                }],
+                ..ShowMetadata::default()
+            }),
+            vec![art("https://f.test/show.png", None, 500, 500, 1)],
+            "en",
+        );
+        assert_eq!(show.title.as_deref(), Some("Local Show"));
+        assert_eq!(show.overview.as_deref(), Some("Show plot"));
+        assert_eq!(show.genres, vec!["Drama"]);
+        assert_eq!(show.credits.len(), 1);
+        assert_eq!(show.artwork.len(), 1);
+
+        let show_nfo = merge_show(
+            Some(ShowMetadata {
+                genres: vec!["Comedy".to_owned()],
+                credits: vec![PersonCredit {
+                    name: "Local".to_owned(),
+                    role: PersonRole::Director,
+                    character: None,
+                }],
+                ..ShowMetadata::default()
+            }),
+            None,
+            Vec::new(),
+            "en",
+        );
+        assert_eq!(show_nfo.genres, vec!["Comedy"]);
+        assert_eq!(show_nfo.credits.len(), 1);
+
+        let ep = merge_episode(
+            Some(EpisodeMetadata {
+                title: Some("Local Ep".to_owned()),
+                credits: vec![PersonCredit {
+                    name: "Guest".to_owned(),
+                    role: PersonRole::Cast,
+                    character: None,
+                }],
+                ..EpisodeMetadata::default()
+            }),
+            Some(EpisodeMetadata {
+                title: Some("Remote Ep".to_owned()),
+                overview: Some("Ep plot".to_owned()),
+                ..EpisodeMetadata::default()
+            }),
+            "en",
+        );
+        assert_eq!(ep.title.as_deref(), Some("Local Ep"));
+        assert_eq!(ep.overview.as_deref(), Some("Ep plot"));
+        assert_eq!(ep.credits.len(), 1);
+        let ep_fallback = merge_episode(
+            None,
+            Some(EpisodeMetadata {
+                credits: vec![PersonCredit {
+                    name: "Remote Guest".to_owned(),
+                    role: PersonRole::Cast,
+                    character: None,
+                }],
+                ..EpisodeMetadata::default()
+            }),
+            "en",
+        );
+        assert_eq!(ep_fallback.credits.len(), 1);
+    }
+
+    #[test]
+    fn rank_artwork_deduplicates_and_orders_by_language_likes_and_area() {
+        let ranked = rank_artwork(
+            vec![
+                art("https://a.test/fr.jpg", Some("fr"), 2000, 3000, 99),
+                art("https://a.test/neutral.jpg", None, 1000, 1500, 10),
+                art("https://a.test/en-b-small.jpg", Some("en"), 500, 750, 5),
+                art("https://a.test/en-a-small.jpg", Some("en"), 500, 750, 5),
+                art(
+                    "https://a.test/en-z-large.jpg",
+                    Some("en-US"),
+                    1000,
+                    1500,
+                    5,
+                ),
+                art("https://a.test/en-liked.jpg", Some("en"), 500, 750, 20),
+                art("https://a.test/en-liked.jpg", Some("en"), 500, 750, 20),
+            ],
+            "en-GB",
+        );
+        let urls: Vec<&str> = ranked.iter().map(|c| c.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://a.test/en-liked.jpg",
+                "https://a.test/en-z-large.jpg",
+                "https://a.test/en-a-small.jpg",
+                "https://a.test/en-b-small.jpg",
+                "https://a.test/neutral.jpg",
+                "https://a.test/fr.jpg",
+            ]
+        );
+    }
+}
