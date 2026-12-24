@@ -84,10 +84,7 @@ impl TextureBudget {
             return Vec::new();
         }
         let mut evicted = Vec::new();
-        let overflow = self
-            .used_bytes
-            .saturating_add(bytes)
-            .saturating_sub(self.limit_bytes);
+        let overflow = bytes.saturating_sub(self.limit_bytes.saturating_sub(self.used_bytes));
         if overflow != 0 {
             let mut order: Vec<(String, u64, u64)> = self
                 .entries
@@ -169,5 +166,11 @@ mod tests {
         assert!(budget.contains("y"));
         assert!(budget.contains("z"));
         assert!(budget.contains("w"));
+
+        // `u64::MAX` boundary does not saturate overflow to zero.
+        let mut huge = TextureBudget::new(u64::MAX);
+        assert!(huge.insert("a".to_owned(), u64::MAX - 5).is_empty());
+        assert_eq!(huge.insert("b".to_owned(), 10), vec!["a".to_owned()]);
+        assert_eq!(huge.used_bytes(), 10);
     }
 }

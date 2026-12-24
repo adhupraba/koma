@@ -19,7 +19,8 @@ pub enum LocalArtworkRole {
 
 /// Classifies a single filename against Koma's recognised artwork names (design doc §8.4).
 ///
-/// Rejects paths containing separators, unsupported extensions, and arbitrary image names.
+/// Matches using ASCII case-folding and rejects paths containing separators, unsupported extensions, and arbitrary
+/// image names.
 #[must_use]
 pub fn classify_local_artwork(
     filename: &str,

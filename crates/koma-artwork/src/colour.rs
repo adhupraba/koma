@@ -1,4 +1,4 @@
-//! Dominant artwork colour extraction, luminance-clamped room wash colours (V-28), and WCAG 2.x contrast helpers.
+//! Mean artwork colour extraction, luminance-clamped room wash colours (V-28), and WCAG 2.x contrast helpers.
 
 use crate::decode::DecodedImage;
 
@@ -9,8 +9,8 @@ pub const HOUSE_RGB: [u8; 3] = [0x1A, 0x0F, 0x14];
 /// dark enough for light ivory text (`docs/design/theme-tokens.md` §4, V-28).
 pub const MAX_WASH_LUMINANCE: f64 = 0.10;
 
-/// Extracts a luminance-clamped dominant artwork colour from pixels with alpha `>= 128`, falling back to
-/// [`HOUSE_RGB`] when no opaque pixels exist.
+/// Extracts the sRGB mean of pixels with alpha `>= 128`, scaled in linear light to [`MAX_WASH_LUMINANCE`] (`u8`
+/// rounding can overshoot by ~0.002), falling back to [`HOUSE_RGB`] when no opaque pixels exist.
 #[must_use]
 pub fn extract_wash_rgb(image: &DecodedImage) -> [u8; 3] {
     let mut sum_r = 0u64;
@@ -141,7 +141,7 @@ mod tests {
         let room = mix_room_rgb(wash);
         assert_eq!(room, [51, 45, 48]);
         assert_eq!(mix_room_rgb([0, 0, 0]), [16, 9, 12]);
-        let ivory = [0xF5, 0xEE, 0xE6];
+        let ivory = [0xF4, 0xE9, 0xD8];
         assert!(wcag_contrast(ivory, room) >= 7.0, "room={room:?}");
         assert!(wcag_contrast(room, ivory) >= 7.0);
 

@@ -47,6 +47,8 @@ impl<'a> ArtworkPipeline<'a> {
 
     /// Processes raw image bytes (local file or cached download) into an [`ArtworkAsset`].
     ///
+    /// Downscales to at most `32 × 32` before computing the `BlurHash` placeholder so large backdrops stay cheap.
+    ///
     /// # Errors
     /// Returns [`ArtworkError`] when decoding fails or exceeds ADR-0026 limits.
     ///
@@ -59,11 +61,12 @@ impl<'a> ArtworkPipeline<'a> {
         scale: f32,
     ) -> Result<ArtworkAsset, ArtworkError> {
         let image = decode_and_resize(bytes, bucket, scale)?;
-        #[allow(clippy::expect_used)]
-        // Invariant: `decode_and_resize` returns non-empty RGBA8 matching `width * height * 4` and components are 4x3.
-        let blurhash =
-            encode_blurhash(&image).expect("invariant: decoded RGBA8 encodes to blurhash");
         let wash_rgb = extract_wash_rgb(&image);
+        let thumb = blurhash_thumbnail(&image);
+        #[allow(clippy::expect_used)]
+        // Invariant: `decode_and_resize` and `blurhash_thumbnail` yield non-empty RGBA8 matching `width * height * 4`.
+        let blurhash =
+            encode_blurhash(&thumb).expect("invariant: decoded RGBA8 encodes to blurhash");
         Ok(ArtworkAsset {
             image,
             blurhash,
@@ -102,12 +105,51 @@ impl<'a> ArtworkPipeline<'a> {
         if response.status != 200 {
             return Err(ArtworkError::HttpStatus(response.status));
         }
+        let asset = Self::process_bytes(&response.body, bucket, scale)?;
         if let Some(disk) = self.cache
             && let Err(err) = disk.put(url, response.status, &response.body, ARTWORK_CACHE_TTL, now)
         {
             tracing::warn!(error = ?err, "failed to write artwork cache entry");
         }
-        Self::process_bytes(&response.body, bucket, scale)
+        Ok(asset)
+    }
+}
+
+const BLURHASH_MAX_DIM: u32 = 32;
+
+fn blurhash_thumbnail(image: &DecodedImage) -> DecodedImage {
+    if image.width.saturating_sub(BLURHASH_MAX_DIM) == 0
+        && image.height.saturating_sub(BLURHASH_MAX_DIM) == 0
+    {
+        return image.clone();
+    }
+    let scale = f64::from(BLURHASH_MAX_DIM) / f64::from(image.width.max(image.height));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // Guarded: `scale` lies in `(0.0, 1.0]` and max dimension is at most `MAX_IMAGE_DIM`.
+    let tw = ((f64::from(image.width) * scale).round() as u32).clamp(1, BLURHASH_MAX_DIM);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    // Guarded: `scale` lies in `(0.0, 1.0]` and max dimension is at most `MAX_IMAGE_DIM`.
+    let th = ((f64::from(image.height) * scale).round() as u32).clamp(1, BLURHASH_MAX_DIM);
+    let total = usize::try_from(tw)
+        .ok()
+        .and_then(|w| usize::try_from(th).ok().and_then(|h| w.checked_mul(h)))
+        .and_then(|px| px.checked_mul(4))
+        .unwrap_or(0);
+    let mut rgba = vec![0u8; total];
+    for ty in 0..th {
+        let sy = (u64::from(ty) * u64::from(image.height)) / u64::from(th);
+        for tx in 0..tw {
+            let sx = (u64::from(tx) * u64::from(image.width)) / u64::from(tw);
+            let src = usize::try_from((sy * u64::from(image.width) + sx) * 4).unwrap_or(0);
+            let dst =
+                usize::try_from((u64::from(ty) * u64::from(tw) + u64::from(tx)) * 4).unwrap_or(0);
+            rgba[dst..dst + 4].copy_from_slice(&image.rgba[src..src + 4]);
+        }
+    }
+    DecodedImage {
+        width: tw,
+        height: th,
+        rgba,
     }
 }
 
@@ -174,6 +216,92 @@ mod tests {
         assert_eq!(http.requests().len(), 1);
         assert_eq!(http.requests()[0].max_bytes, MAX_IMAGE_BYTES);
 
+        // Invalid HTTP 200 body must NOT be cached; next fetch retries and succeeds.
+        let poison = "https://image.tmdb.org/t/p/w780/retry.png";
+        http.push_ok(poison, b"<html>error</html>");
+        http.push_ok(poison, png);
+        assert_eq!(
+            pipe.fetch_remote(
+                ProviderId::Tmdb,
+                poison,
+                SizeBucket::Shelf,
+                1.0,
+                &Interrupt::new()
+            ),
+            Err(ArtworkError::InvalidImage)
+        );
+        assert!(
+            pipe.fetch_remote(
+                ProviderId::Tmdb,
+                poison,
+                SizeBucket::Shelf,
+                1.0,
+                &Interrupt::new()
+            )
+            .is_ok()
+        );
+        assert_eq!(http.requests().len(), 3);
+        drop(cache);
+        drop(dir);
+    }
+
+    #[test]
+    fn blurhash_thumbnail_downscales_cleanly() {
+        // Small image (<= 32x32) skips thumbnail downscaling; wide 64x32 image samples cleanly to 32x16.
+        let mut small_png = Cursor::new(Vec::new());
+        ImageBuffer::from_pixel(16, 16, Rgba([10u8, 20, 30, 255]))
+            .write_to(&mut small_png, ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            ArtworkPipeline::process_bytes(&small_png.into_inner(), SizeBucket::Shelf, 1.0)
+                .unwrap()
+                .image
+                .width,
+            16
+        );
+        let wide_img = DecodedImage {
+            width: 64,
+            height: 32,
+            rgba: (0..32)
+                .flat_map(|y| {
+                    (0..64).flat_map(move |x| {
+                        let v = if x < 32 { 0 } else { 200 };
+                        let g = if y < 16 { 0 } else { 150 };
+                        [v, g, 50, 255]
+                    })
+                })
+                .collect(),
+        };
+        let thumb = blurhash_thumbnail(&wide_img);
+        assert_eq!((thumb.width, thumb.height), (32, 16));
+        assert_eq!(&thumb.rgba[0..4], &[0, 0, 50, 255]);
+        assert_eq!(&thumb.rgba[31 * 4..32 * 4], &[200, 0, 50, 255]);
+        let row_end = 15 * 32 * 4;
+        assert_eq!(&thumb.rgba[row_end..row_end + 4], &[0, 150, 50, 255]);
+        let tall_img = DecodedImage {
+            width: 16,
+            height: 64,
+            rgba: vec![40; 16 * 64 * 4],
+        };
+        let tall_thumb = blurhash_thumbnail(&tall_img);
+        assert_eq!((tall_thumb.width, tall_thumb.height), (8, 32));
+        assert_eq!(
+            blurhash_thumbnail(&DecodedImage {
+                width: 32,
+                height: 16,
+                rgba: vec![0; 32 * 16 * 4]
+            })
+            .width,
+            32
+        );
+    }
+
+    #[test]
+    fn validates_urls_interrupts_and_http_errors() {
+        let http = FakeHttpClient::new();
+        let pipe = ArtworkPipeline::new(&http);
+        let url = "https://image.tmdb.org/t/p/w780/poster.png";
+
         // Unsafe URLs rejected before network.
         for bad in [
             "not-a-url",
@@ -236,8 +364,6 @@ mod tests {
             ArtworkPipeline::process_bytes(b"corrupt", SizeBucket::Shelf, 1.0),
             Err(ArtworkError::InvalidImage)
         );
-        drop(cache);
-        drop(dir);
     }
 
     #[test]

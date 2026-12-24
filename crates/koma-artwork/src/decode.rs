@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use image::imageops::FilterType;
-use image::{ImageFormat, ImageReader, Limits};
+use image::{ImageError, ImageFormat, ImageReader, Limits};
 
 use crate::ArtworkError;
 
@@ -97,6 +97,21 @@ pub(crate) fn check_dimensions(width: u32, height: u32) -> Result<(), ArtworkErr
     Ok(())
 }
 
+fn strict_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_DECODED_BYTES as u64);
+    limits
+}
+
+fn map_image_error(err: &ImageError) -> ArtworkError {
+    match err {
+        ImageError::Limits(_) => ArtworkError::Limit,
+        _ => ArtworkError::InvalidImage,
+    }
+}
+
 /// Decodes JPEG, PNG, or WebP bytes with header-first ADR-0026 limits and downscales to fit `bucket` at `scale`.
 ///
 /// Never upscales smaller images.
@@ -109,7 +124,7 @@ pub fn decode_and_resize(
     bucket: SizeBucket,
     scale: f32,
 ) -> Result<DecodedImage, ArtworkError> {
-    let Some((reader, format)) = ImageReader::new(Cursor::new(bytes))
+    let Some((mut reader, format)) = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()
         .and_then(|r| r.format().map(|f| (r, f)))
@@ -122,20 +137,17 @@ pub fn decode_and_resize(
     ) {
         return Err(ArtworkError::InvalidImage);
     }
+    reader.limits(strict_limits());
     let (width, height) = reader
         .into_dimensions()
-        .map_err(|_| ArtworkError::InvalidImage)?;
+        .map_err(|err| map_image_error(&err))?;
     check_dimensions(width, height)?;
 
     let mut decoder = ImageReader::new(Cursor::new(bytes));
     decoder.set_format(format);
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_DIM);
-    limits.max_image_height = Some(MAX_IMAGE_DIM);
-    limits.max_alloc = Some(MAX_DECODED_BYTES as u64);
-    decoder.limits(limits);
+    decoder.limits(strict_limits());
 
-    let img = decoder.decode().map_err(|_| ArtworkError::InvalidImage)?;
+    let img = decoder.decode().map_err(|err| map_image_error(&err))?;
     let (tw, th) = target_pixels(bucket, scale);
     let resized = if img.width().saturating_sub(tw) != 0 || img.height().saturating_sub(th) != 0 {
         img.resize(tw, th, FilterType::Triangle)
@@ -251,7 +263,20 @@ mod tests {
             decode_and_resize(&bad_body, SizeBucket::Shelf, 1.0),
             Err(ArtworkError::InvalidImage)
         );
+    }
 
+    #[test]
+    fn decodes_jpeg_webp_exact_and_limit_edges() {
+        let crc32 = |data: &[u8]| {
+            let mut crc = u32::MAX;
+            for &byte in data {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
+                }
+            }
+            (!crc).to_be_bytes()
+        };
         let exact = make_png(200, 300, [10, 20, 30, 255]);
         let kept = decode_and_resize(&exact, SizeBucket::Shelf, 1.0).unwrap();
         assert_eq!((kept.width, kept.height), (200, 300));
@@ -263,6 +288,38 @@ mod tests {
         let too_tall = make_png(100, 301, [10, 20, 30, 255]);
         let fit_tall = decode_and_resize(&too_tall, SizeBucket::Shelf, 1.0).unwrap();
         assert_eq!(fit_tall.height, 300);
+
+        // Valid-dimension 16-bit RGBA PNG (4096x2048 -> 64 MiB > 32 MiB limit) maps Limits error to ArtworkError::Limit.
+        let mut rgba16_ihdr = Vec::from(&b"IHDR"[..]);
+        rgba16_ihdr.extend_from_slice(&4096u32.to_be_bytes());
+        rgba16_ihdr.extend_from_slice(&2048u32.to_be_bytes());
+        rgba16_ihdr.extend_from_slice(&[16, 6, 0, 0, 0]);
+        let mut rgba16 = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        rgba16.extend_from_slice(&13u32.to_be_bytes());
+        rgba16.extend_from_slice(&rgba16_ihdr);
+        rgba16.extend_from_slice(&crc32(&rgba16_ihdr));
+        rgba16.extend_from_slice(&0u32.to_be_bytes());
+        rgba16.extend_from_slice(b"IDAT");
+        rgba16.extend_from_slice(&crc32(b"IDAT"));
+        assert_eq!(
+            decode_and_resize(&rgba16, SizeBucket::Backdrop, 1.0),
+            Err(ArtworkError::Limit)
+        );
+
+        // JPEG and WebP codecs both decode cleanly within limits.
+        let mut jpeg = Cursor::new(Vec::new());
+        ImageBuffer::from_pixel(16, 16, image::Rgb([30u8, 60, 90]))
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg_img = decode_and_resize(&jpeg.into_inner(), SizeBucket::Shelf, 1.0).unwrap();
+        assert_eq!((jpeg_img.width, jpeg_img.height), (16, 16));
+
+        let mut webp = Cursor::new(Vec::new());
+        ImageBuffer::from_pixel(16, 16, Rgba([30u8, 60, 90, 255]))
+            .write_to(&mut webp, ImageFormat::WebP)
+            .unwrap();
+        let webp_img = decode_and_resize(&webp.into_inner(), SizeBucket::Shelf, 1.0).unwrap();
+        assert_eq!((webp_img.width, webp_img.height), (16, 16));
 
         assert_eq!(check_dimensions(0, 10), Err(ArtworkError::Limit));
         assert_eq!(check_dimensions(10, 0), Err(ArtworkError::Limit));

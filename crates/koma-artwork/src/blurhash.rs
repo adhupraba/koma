@@ -14,6 +14,7 @@ pub const DEFAULT_COMPONENTS_Y: u32 = 3;
 /// # Errors
 /// Returns [`ArtworkError::InvalidBlurHash`] if encoding fails.
 pub fn encode_blurhash(image: &DecodedImage) -> Result<String, ArtworkError> {
+    check_dimensions(image.width, image.height)?;
     let expected = usize::try_from(image.width)
         .ok()
         .and_then(|w| {
@@ -22,7 +23,7 @@ pub fn encode_blurhash(image: &DecodedImage) -> Result<String, ArtworkError> {
                 .and_then(|h| w.checked_mul(h))
         })
         .and_then(|px| px.checked_mul(4));
-    if image.width == 0 || image.height == 0 || expected != Some(image.rgba.len()) {
+    if expected != Some(image.rgba.len()) {
         return Err(ArtworkError::InvalidBlurHash);
     }
     blurhash::encode(
@@ -81,7 +82,7 @@ mod tests {
                 height: 1,
                 rgba: Vec::new(),
             }),
-            Err(ArtworkError::InvalidBlurHash)
+            Err(ArtworkError::Limit)
         );
         assert_eq!(
             encode_blurhash(&DecodedImage {
@@ -89,7 +90,15 @@ mod tests {
                 height: 0,
                 rgba: Vec::new(),
             }),
-            Err(ArtworkError::InvalidBlurHash)
+            Err(ArtworkError::Limit)
+        );
+        assert_eq!(
+            encode_blurhash(&DecodedImage {
+                width: crate::decode::MAX_IMAGE_DIM + 1,
+                height: 1,
+                rgba: Vec::new(),
+            }),
+            Err(ArtworkError::Limit)
         );
         assert_eq!(
             decode_blurhash("bad", 16, 16),

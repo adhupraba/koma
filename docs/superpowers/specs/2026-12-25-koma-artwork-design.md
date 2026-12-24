@@ -28,13 +28,14 @@ placeholders, contrast-clamped room wash colours, VRAM LRU accounting, and cache
   targets scaled by display scale factor (`[1.0, 4.0]`).
 - `blurhash`: encodes `DecodedImage` into compact `4x3` BlurHash strings and decodes them with the same dimension
   and byte-size limits.
-- `colour`: extracts a dominant artwork colour from opaque pixels, scales it in linear light to
-  `MAX_WASH_LUMINANCE = 0.10` so `room = artwork.mix(house, 0.4)` preserves dark-background text contrast (V-28
+- `colour`: extracts the sRGB mean of opaque pixels, scales it in linear light to `MAX_WASH_LUMINANCE = 0.10`
+  (`u8` rounding within ~0.002) so `room = artwork.mix(house, 0.4)` preserves dark-background text contrast (V-28
   remains open for visual verification with real posters), and provides exact WCAG 2.x contrast computation.
 - `budget`: `TextureBudget` tracks uploaded artwork textures against the `256 MiB` VRAM LRU budget
   (`docs/testing/performance.md`) and reports evicted keys.
-- `fetch`: `ArtworkPipeline` combines HTTPS validation (ADR-0029), `koma-net::DiskCache` (7-day TTL, SHA-256
-  filenames), `koma-net::HttpClient` (`MAX_IMAGE_BYTES`), decoding, BlurHash encoding, and wash colour extraction.
+- `fetch`: `ArtworkPipeline` combines HTTPS validation (ADR-0029), `koma-net::HttpClient` (`MAX_IMAGE_BYTES`),
+  decoding, `32 × 32` BlurHash thumbnail encoding, wash colour extraction, and `koma-net::DiskCache` (7-day TTL,
+  SHA-256 filenames; populated only after successful decode).
 
 ## 4. Security and redaction
 

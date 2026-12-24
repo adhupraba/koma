@@ -19,12 +19,15 @@ colours, 256 MiB VRAM LRU budget tracking, and cached HTTPS artwork retrieval ov
 - `#![forbid(unsafe_code)]`; blocking by design, no Tokio runtime (ADR-0031).
 - Only recognised artwork filenames with `jpg`, `jpeg`, `png`, or `webp` extensions are matched; arbitrary image
   files are never treated as artwork (design doc §8.4).
-- Header dimensions and decoded RGBA8 size are checked against `MAX_IMAGE_DIM` (8,192 px) and `MAX_DECODED_BYTES`
-  (32 MiB) before pixel allocation, and `image::Limits` is enforced during decode (ADR-0026).
-- `ArtworkPipeline::fetch_remote` accepts only `https://` URLs with a host and no userinfo (ADR-0029), and
-  `ArtworkError` messages omit URLs, paths, and image contents (ADR-0028).
-- Extracted wash colours scale in linear light to `MAX_WASH_LUMINANCE` (`<= 0.10`) so `room = artwork.mix(house, 0.4)`
-  keeps dark-background text contrast; V-28 stays open for visual confirmation with real posters.
+- Header dimensions, PNG ancillary chunks, and decoded RGBA8 size are checked against `MAX_IMAGE_DIM` (8,192 px)
+  and `MAX_DECODED_BYTES` (32 MiB) via `image::Limits` before pixel allocation (ADR-0026). `ImageError::Limits`
+  maps to `ArtworkError::Limit`.
+- `ArtworkPipeline::fetch_remote` accepts only `https://` URLs with a host and no userinfo (ADR-0029), validates
+  and decodes HTTP 200 bodies before writing them to the 7-day disk cache, downscales to at most `32 × 32` before
+  computing `BlurHash`, and omits URLs, paths, and image contents from `ArtworkError` (ADR-0028).
+- Extracted wash colours take the sRGB mean of opaque pixels and scale in linear light to `MAX_WASH_LUMINANCE`
+  (`0.10`, `u8` rounding within ~0.002) so `room = artwork.mix(house, 0.4)` keeps dark-background text contrast;
+  V-28 stays open for visual confirmation with real posters.
 
 ## How to test
 `cargo test -p koma-artwork`.
