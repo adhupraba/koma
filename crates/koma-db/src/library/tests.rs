@@ -1331,6 +1331,22 @@ fn another_film_under_the_name_of_a_chosen_one_is_not_that_film() {
 }
 
 #[test]
+fn the_state_of_a_chosen_match_waits_while_its_file_needs_review() {
+    for kind in [ItemKind::Film, ItemKind::Other] {
+        let library = Library::new();
+        let (file, item) = library.add("vid", 1, kind, day(1));
+        library.fingerprint(file, 1, day(1));
+        library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        library.watch(&film(7));
+        library.change("vid", 2, day(3));
+        library.fingerprint(file, 2, day(3));
+        assert_eq!(library.items(), ["vid|review|vid 1.1"]);
+        library.clean_up(day(90));
+        assert!(library.watched(&film(7)));
+    }
+}
+
+#[test]
 fn a_chosen_file_whose_time_changes_stays_chosen() {
     let library = Library::new();
     let (file, item) = library.film("a", 1, day(1));

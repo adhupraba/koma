@@ -618,11 +618,11 @@ impl LibraryBatch<'_> {
         let before = listed.min(self.now - KEPT);
         let sql = "SELECT id FROM files WHERE gone < ?1";
         self.drop_files(&self.column(sql, [before])?, Some(0))?;
-        // A title without a match may be a new copy of one that is missing.
+        // A title without a match may be a new copy of one that is missing, and so may any item that needs review.
         let sql = "SELECT key FROM old_keys WHERE since < ?1
             AND NOT EXISTS (SELECT 1 FROM items WHERE items.key = old_keys.key)
             AND NOT (key GLOB 'tmdb:*' AND EXISTS (
-                SELECT 1 FROM items WHERE state IN ('none', 'review') AND kind <> 'other'))";
+                SELECT 1 FROM items WHERE state = 'review' OR (state = 'none' AND kind <> 'other')))";
         let keys = self.column::<String>(sql, [before])?;
         self.user.forget(&keys, before)?;
         for key in keys {

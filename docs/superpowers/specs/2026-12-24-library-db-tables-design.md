@@ -60,7 +60,8 @@ leaves the old key in `library.db`, and doing it again has the same result.
 - **Copies:** a file with the content of a file whose item has a match joins that item as another version, whether the copy or the match came first. So a film
   that is copied to another drive and then deleted keeps its match and its progress, and what was watched as a copy counts for the film. Copies of the parts of a film make one version again.
 - **Names that were exchanged:** if a changed file has a fingerprint that the library knows from another file, it is that file under this name. The state is then
-  not copied, or renumbering the episodes of a show would mix up what was watched (ADR-0063).
+  not copied, or renumbering the episodes of a show would mix up what was watched (ADR-0063). A match
+  that Koma found stays with the name instead, with its state.
 
 **Items.**
 - The key of a film without a match in several parts is the fingerprint of its first part **[Call]** (left open by ADR-0062).
@@ -80,7 +81,8 @@ leaves the old key in `library.db`, and doing it again has the same result.
 - Every source must have been listed completely, starting after the item went missing. A source that is offline stops the clock.
 - Nothing is deleted while a file waits for its fingerprint, because it may be the missing one. Files in folders that are left out do not count, since
   nothing reads them.
-- The state of a TMDB key also stays while a film, show or episode has no match, because it may be a new copy of that title **[Call]**.
+- The state of a TMDB key also stays while a film, show or episode has no match, because it may be a new copy of that title,
+  and while any item needs review **[Call]**.
 - A state whose position was saved in the last 30 days stays; a file that is left out can be played too **[Call]**.
 - If the computer's clock is behind, the start of the last listing counts as the time when something went missing.
 - The clocks are in `library.db`, so a rebuilt one starts without any and deletes nothing.
