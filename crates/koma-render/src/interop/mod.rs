@@ -223,6 +223,21 @@ mod tests {
         let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
         let lock_calls = AtomicUsize::new(0);
         let ctx = (&raw const lock_calls).addr();
+        let subtitles = crate::SubtitleImage {
+            pixels: &[255; 16],
+            width: 2,
+            height: 2,
+            content: Some(crate::layout::Rect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            }),
+        };
+        let slot = crate::SubtitleStaging::new(device.clone())
+            .write(&subtitles)
+            .unwrap();
+        renderer.set_subtitles_staged(device, slot);
 
         let bad_crop_frame = make_dummy_gpu_frame(1, CropRect::full(0, 16), ctx);
         let rgba8_target = make_rgba8_target(device, 16, 16);
@@ -298,6 +313,10 @@ mod tests {
             lock_calls.load(Ordering::Relaxed),
             0,
             "rejected surfaces must never invoke lock_fn"
+        );
+        assert!(
+            renderer.subtitles.has_pending() && renderer.subtitles.shown().is_some(),
+            "a draw refused before its passes leaves the staged subtitles for the next one"
         );
     }
 

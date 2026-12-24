@@ -74,9 +74,14 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Renderer::set_subtitles(device, queue, image)` takes the subtitles to show over the picture until the next call.
     `SubtitleImage { pixels, width, height, content }` (re-exported at the crate root) is a premultiplied, sRGB-encoded
     RGBA8 canvas over the whole target; `content` is the box holding every non-zero pixel. `None`, or an image without
-    content, shows none. Only the box around the old and the new content is uploaded, so call it when the subtitles
-    change, not on every draw. A zero side or one above `max_texture_dimension_2d`, a wrong byte length, or a content
-    box that is empty or leaves the image returns `RenderError::SubtitleImage` and changes nothing.
+    content, shows none. Only the content box and a border of two pixels are uploaded, on the calling thread, so call it
+    when the subtitles change, not on every draw, and only after an earlier draw's encoder is submitted. A zero side or
+    one above `max_texture_dimension_2d`, a wrong byte length, or a content box that is empty or leaves the image returns
+    `RenderError::SubtitleImage` and changes nothing.
+  - `Renderer::set_subtitles_staged(device, slot)` takes a `SubtitleSlot` instead: the next draw that shows a picture
+    copies it into the subtitle texture before the subtitle pass, and its buffer returns to the ring after that
+    submission. Whichever of the two calls came last decides what is shown. When `draw_gpu` fails after it recorded the
+    copy, the subtitles are hidden until they are given again.
   - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
     Catmull-Rom `Scaler::Bicubic`), the subtitle pass when subtitles are shown, and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The convert pass is a
     compute shader (16 × 16 invocations convert a 64 × 64 tile) that writes the `Rgba16Float` intermediate as a storage
@@ -111,6 +116,12 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
     barriers for VA-API DMA-BUF), convert, scale, dither and submit a zero-copy hardware `GpuFrame`.
 - `staging::{Staging, Slot}` (re-exported at the crate root) — a pre-allocated ring of mapped GPU buffers so 4K frame copies run
   on the video thread without stalling the UI thread; a full ring returns `RenderError::StagingFull` instead of allocating.
+- `SubtitleStaging` and `SubtitleSlot` (re-exported at the crate root) — a ring of five mapped upload buffers for the
+  subtitle thread ([design](../../docs/superpowers/specs/2026-12-24-subtitle-upload-design.md)).
+  `SubtitleStaging::new(device)` allocates no buffer; `write(&image)` copies the content box and its border into a free one. It
+  returns `RenderError::StagingFull` when every buffer is in use or the device allows none that large (use
+  `set_subtitles` then), and `RenderError::SubtitleImage` for an image that `set_subtitles` would refuse or one without
+  content. `koma-player` does not use it yet.
 
 - `glass::glass_size(target) -> (u32, u32)` (re-exported at the crate root) — the size of the glass texture for a
   `target`-sized picture: a quarter of each side, rounded up, at least 1. The caller recreates the picture and glass
@@ -163,6 +174,11 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - `Staging` allocates its ring buffers once when the stream shape is known (`MAP_WRITE | COPY_SRC`, 256-byte row alignment,
   512-byte inter-plane offset alignment for DX12); `Staging::write` refuses writes with `RenderError::StagingFull` when all
   slots are checked out, and dropping an unsubmitted `Slot` re-maps and returns it to the ring.
+- `Staging` and `SubtitleStaging` share the buffers' life cycle (`pool.rs`): filled while mapped, unmapped, then returned by
+  `map_buffer_on_submit` or on drop. An encoder that is dropped with a copy recorded loses that buffer to its ring.
+- `SubtitleStaging` makes its buffers for the first image, a power of two of at least 1 MiB but at most the whole canvas
+  (or exactly the box, when the device allows no more), and makes a larger ring for a box that does not fit. Otherwise
+  `write` allocates no buffer.
 - `#![deny(unsafe_code)]` at crate root with `#[allow(unsafe_code)]` solely on `interop` for `wgpu-hal`/Vulkan setup
   and zero-copy import ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md),
   [ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)); all policy decisions live in pure
@@ -239,7 +255,9 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   again, and alpha 0 gives nothing. At the canvas's own size each pixel reads exactly its texel; a canvas of another size
   is stretched over the whole target. The pass is scissored to the pixels that can read the content box. Before the first
   frame nothing is drawn. The texture and its bind group are made together and replaced only when the canvas size
-  changes, and a draw with unchanged subtitles uploads nothing.
+  changes, and a draw with unchanged subtitles uploads nothing. Only the content box and two pixels around it are written: the
+  pass reads at most one pixel beyond the content, the second covers the rounding of the shader's `f32` arithmetic, and
+  the rest of the texture may hold what earlier subtitles left.
 - Glass backdrop (step 5 design, section 7.6): each quarter-size texel is the average of the 4 × 4 target pixels under
   it in linear light, where pixels past the last row or column are read as that row or column (`textureLoad` with
   clamped coordinates), then sRGB-encoded; the blur works on these encoded values, as Slint's Skia `backdrop-blur` does
@@ -293,8 +311,10 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   slack of the sampler's 8-bit sub-texel precision, and the dither spreading a flat picture over two codes), opaque
   black glass with no frame, refused glass textures of the wrong size, format or usage that leave the picture, the
   glass texture and the readback ring untouched (and `draw_gpu` keeping the uploaded frame), and the picture unchanged
-  by glass; the subtitle upload box, the pass's scissor box against a brute-force search, and on the GPU the picture with
-  subtitles against `testing::reference_with_subtitles` (same size, stretched, shrunk, a small box), the picture
+  by glass; the subtitle upload box, the pass's scissor box against a brute-force search, the shader's `f32` taps staying
+  inside the uploaded box, the subtitle ring (growth, a full ring, buffers coming back, refused images), and on the GPU the
+  picture with subtitles, uploaded directly and staged, against `testing::reference_with_subtitles` (same size, stretched,
+  shrunk, small boxes after large ones, corners), the last subtitles given being the ones drawn, the picture
   unchanged once they are cleared, and the glass made from the subtitled picture.
 - Tests on the shared device take their renderer from `testing::renderer()`, which compiles the pipelines once per test
   process and gives every renderer buffers, textures and state of its own (`Renderer::with_pipelines`); the
@@ -311,4 +331,5 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   `semi-pq-glow`, `semi10-sdr`, `semi10-sdr-glow` or `sub`, runs one case alone, so that every case starts from the same
   GPU clock state; compare cases this way ([performance](../../docs/testing/performance.md)). `sub` is the `pq` case with
   a full-width box as high as two lines of text on a 2560 × 1600 subtitle canvas; it also prints the UI-thread time of
-  `set_subtitles` for that box and for a full 3840 × 2160 canvas.
+  `set_subtitles` for that box and for a full 3840 × 2160 canvas, and for both boxes the UI-thread time to set, draw and
+  submit, directly and staged, with the time to fill the staging buffer.

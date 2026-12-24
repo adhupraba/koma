@@ -237,8 +237,12 @@ multi-part titles later).
   the video they sit on (ADR-0025: subtitles are part of the picture).
 - Subtitles are set on the renderer with `Renderer::set_subtitles`, not carried in `Output`: it takes the canvas as a
   `SubtitleImage` (pixels, size and content box) and shows it until the next call. The pass is skipped (and its
-  timestamps written as zero length) when there is none. The renderer owns the `Rgba8Unorm` canvas texture and updates
-  it with `queue.write_texture` of the box around the old and the new content only.
+  timestamps written as zero length) when there is none. The renderer owns the `Rgba8Unorm` canvas texture and writes
+  only the content box and a border of 2 pixels, which is all the pass can read.
+- The box reaches the texture in one of two ways ([subtitle upload design](2026-12-24-subtitle-upload-design.md), 2026-12-24):
+  `set_subtitles` copies it on the calling thread with `queue.write_texture`; or the subtitle thread copies it into a
+  buffer of a `SubtitleStaging` ring, `Renderer::set_subtitles_staged` takes the slot, and the next draw's encoder
+  copies it to the texture just before the pass. The player uses the first way until the second pull request of that design.
 - **Resize [Call]:** while a canvas for the new output size is not ready (one or two frames during a live resize), the
   pass draws the newest canvas stretched to the new size with bilinear filtering, so subtitles neither vanish nor jump;
   the f64 reference covers the 1:1 and the stretched case.
@@ -249,7 +253,8 @@ multi-part titles later).
   follow; a `sub` measure case draws a full-width two-line cue over 4K → 2560×1600 and reports the pass cost on both
   GPUs. Budget: under 0.1 ms p50 on the RTX 4060 and the AMD 780M **[Call]**. **Outcome (2026-12-22):** met, at
   0.043 ms (AMD) and 0.011 ms (RTX 4060) p50 with the bicubic scaler. Uploading a large box on the UI thread is over
-  the 2 ms UI budget ([results](../../testing/performance.md#step-6d-subtitle-pass-and-upload-2026-12-22)).
+  the 2 ms UI budget ([results](../../testing/performance.md#step-6d-subtitle-pass-and-upload-2026-12-22)); the staged way
+  is meant to fix that and is not yet measured in the viewer.
 
 ### 6.7 `koma-ffmpeg`, `koma-core` and `koma-player`
 - **`koma-ffmpeg`:** `SubtitleDecoder` (owner of the codec context; `decode(&Packet) -> Result<Option<Subtitle>, _>`

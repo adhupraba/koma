@@ -5,6 +5,7 @@ use std::num::NonZeroU64;
 use crate::frame::RenderError;
 use crate::layout::Rect;
 use crate::renderer::{pass_timestamps, stage, texture_entry, uniform_buffer, uniform_entry};
+use crate::subtitle_staging::SubtitleSlot;
 use crate::textures::create_2d;
 
 /// Byte size of the subtitle uniform block: the canvas-to-target ratio per axis and padding.
@@ -26,7 +27,7 @@ pub struct SubtitleImage<'a> {
 impl SubtitleImage<'_> {
     /// Refuses a zero side or one above `max_side`, a byte length other than the size needs, and a content box that
     /// is empty or leaves the image.
-    fn check(&self, max_side: u32) -> Result<(), RenderError> {
+    pub(crate) fn check(&self, max_side: u32) -> Result<(), RenderError> {
         let bytes = (self.width as usize)
             .checked_mul(self.height as usize)
             .and_then(|pixels| pixels.checked_mul(4));
@@ -45,14 +46,23 @@ impl SubtitleImage<'_> {
     }
 }
 
-/// The smallest box holding both `a` and `b`, which lie inside one image.
-fn union(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+/// The pixels written around the content. The pass reads at most one pixel beyond it ([`touched`]); the second covers the
+/// rounding of the shader's `f32` arithmetic. Both are zero in the image, so they also erase what the texture held there.
+const BORDER: u32 = 2;
+
+/// `content` with [`BORDER`] pixels on every side, as far as a `canvas` of that size has them.
+pub(crate) fn with_border(content: Rect, canvas: (u32, u32)) -> Rect {
+    let axis = |start: u32, length: u32, side: u32| {
+        let first = start.saturating_sub(BORDER);
+        (first, (start + length + BORDER).min(side) - first)
+    };
+    let (x, width) = axis(content.x, content.width, canvas.0);
+    let (y, height) = axis(content.y, content.height, canvas.1);
     Rect {
         x,
         y,
-        width: (a.x + a.width).max(b.x + b.width) - x,
-        height: (a.y + a.height).max(b.y + b.height) - y,
+        width,
+        height,
     }
 }
 
@@ -96,9 +106,10 @@ pub(crate) struct SubtitleLayer {
     layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     canvas: Option<Canvas>,
-    /// The box of the texture that may be non-zero; it stays while the subtitles are hidden.
-    held: Option<Rect>,
-    /// `held` while an image with content is set.
+    /// A staged image of the canvas's size that the next draw copies into the texture.
+    pending: Option<SubtitleSlot>,
+    /// The content box of the image that is set. The texture is right inside it and its border; elsewhere it may hold
+    /// what an earlier image left, which the pass does not read.
     shown: Option<Rect>,
 }
 
@@ -144,12 +155,12 @@ impl SubtitleLayer {
             layout,
             uniforms: uniform_buffer(device, "koma subtitles uniforms", SUBTITLE_SIZE),
             canvas: None,
-            held: None,
+            pending: None,
             shown: None,
         }
     }
 
-    /// Uploads the box that differs from what the texture holds; see [`crate::Renderer::set_subtitles`].
+    /// Uploads the content box of `image` and its border; see [`crate::Renderer::set_subtitles`].
     pub(crate) fn set(
         &mut self,
         device: &wgpu::Device,
@@ -160,48 +171,73 @@ impl SubtitleLayer {
             image.check(device.limits().max_texture_dimension_2d)?;
         }
         let Some((image, content)) = image.and_then(|image| Some((image, image.content?))) else {
+            self.pending = None;
             self.shown = None;
             return Ok(());
         };
         let size = (image.width, image.height);
-        if self
-            .canvas
-            .as_ref()
-            .is_some_and(|canvas| canvas.size() != size)
-        {
-            self.canvas = None;
-            self.held = None;
-        }
-        let canvas = self
-            .canvas
-            .get_or_insert_with(|| Canvas::new(device, &self.layout, &self.uniforms, size));
-        // Every pixel outside `content` is zero in the image, so this box also erases the old content.
-        let dirty = self.held.map_or(content, |held| union(held, content));
-        let first = u64::from(dirty.y) * u64::from(image.width) + u64::from(dirty.x);
+        let upload = with_border(content, size);
+        let first = u64::from(upload.y) * u64::from(image.width) + u64::from(upload.x);
         queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d {
-                    x: dirty.x,
-                    y: dirty.y,
-                    z: 0,
-                },
-                ..canvas.texture.as_image_copy()
-            },
+            self.canvas_of(device, size).part(upload),
             image.pixels,
             wgpu::TexelCopyBufferLayout {
                 offset: first * 4,
                 bytes_per_row: Some(image.width * 4),
                 rows_per_image: None,
             },
-            wgpu::Extent3d {
-                width: dirty.width,
-                height: dirty.height,
-                depth_or_array_layers: 1,
-            },
+            extent(upload),
         );
-        self.held = Some(content);
+        self.pending = None;
         self.shown = Some(content);
         Ok(())
+    }
+
+    /// Takes a staged image for the next draw to copy; see [`crate::Renderer::set_subtitles_staged`].
+    pub(crate) fn set_staged(&mut self, device: &wgpu::Device, slot: SubtitleSlot) {
+        self.canvas_of(device, slot.canvas);
+        self.shown = Some(slot.content);
+        self.pending = Some(slot);
+    }
+
+    /// The canvas, made anew when it is not of `size`.
+    fn canvas_of(&mut self, device: &wgpu::Device, size: (u32, u32)) -> &Canvas {
+        self.canvas.take_if(|canvas| canvas.size() != size);
+        self.canvas
+            .get_or_insert_with(|| Canvas::new(device, &self.layout, &self.uniforms, size))
+    }
+
+    /// Whether a staged image waits for a draw.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Records the copy of the staged image into the texture, if one waits.
+    pub(crate) fn copy_pending(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let Some((canvas, slot)) = self.canvas.as_ref().zip(self.pending.take()) else {
+            return;
+        };
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: slot.buffer.buffer(),
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(slot.stride),
+                    rows_per_image: None,
+                },
+            },
+            canvas.part(slot.upload),
+            extent(slot.upload),
+        );
+        slot.buffer.return_on_submit(encoder);
+    }
+
+    /// Hides the subtitles when a failed draw took the staged image that `had_pending` says was waiting before it: the
+    /// commands never ran, so the texture does not hold that image.
+    pub(crate) fn draw_failed(&mut self, had_pending: bool) {
+        if had_pending && !self.has_pending() {
+            self.shown = None;
+        }
     }
 
     /// The canvas and the pixels of `target` its shown content can change; `None` when the pass has nothing to draw.
@@ -266,9 +302,30 @@ impl SubtitleLayer {
     }
 }
 
+/// The size of `area` for a texture copy.
+fn extent(area: Rect) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: area.width,
+        height: area.height,
+        depth_or_array_layers: 1,
+    }
+}
+
 impl Canvas {
     fn size(&self) -> (u32, u32) {
         (self.texture.width(), self.texture.height())
+    }
+
+    /// The texture from the corner of `area` on, as the target of a copy.
+    fn part(&self, area: Rect) -> wgpu::TexelCopyTextureInfo<'_> {
+        wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d {
+                x: area.x,
+                y: area.y,
+                z: 0,
+            },
+            ..self.texture.as_image_copy()
+        }
     }
 
     fn new(
@@ -380,10 +437,14 @@ mod tests {
     use crate::colour::Matrix;
     use crate::glass::glass_size;
     use crate::renderer::{Encoding, Glass, Output, Renderer, Scaler};
+    use crate::subtitle_staging::SubtitleStaging;
     use crate::testing::{
-        OwnedFrame, assert_glass_near, assert_image_near, device, linear_bt709_colour, read_rgba8,
-        read_rgba16f, reference_glass, reference_with_subtitles, render_on, renderer,
+        OwnedFrame, assert_glass_near, assert_image_near, device, linear_bt709_colour,
+        make_rgba8_target, read_rgba8, read_rgba16f, reference_glass, reference_with_subtitles,
+        render_on, renderer,
     };
+
+    const SRGB: Output<'static> = Output::new(Scaler::Bilinear, Encoding::Srgb8);
 
     fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
         Rect {
@@ -395,11 +456,16 @@ mod tests {
     }
 
     #[test]
-    fn union_covers_both_boxes() {
-        let (a, b) = (rect(2, 3, 4, 5), rect(1, 6, 2, 7));
-        assert_eq!(union(a, b), rect(1, 3, 5, 10));
-        assert_eq!(union(b, a), rect(1, 3, 5, 10));
-        assert_eq!(union(a, a), a);
+    fn the_border_stops_at_the_canvas() {
+        let canvas = (20, 10);
+        assert_eq!(
+            with_border(rect(5, 4, 6, 3), canvas),
+            rect(3, 2, 10, 7),
+            "two pixels on every side"
+        );
+        assert_eq!(with_border(rect(1, 0, 2, 1), canvas), rect(0, 0, 5, 3));
+        assert_eq!(with_border(rect(17, 7, 2, 3), canvas), rect(15, 5, 5, 5));
+        assert_eq!(with_border(rect(0, 0, 20, 10), canvas), rect(0, 0, 20, 10));
     }
 
     /// The span of `touched` along one axis, with the other axis whole and at its own size.
@@ -457,6 +523,53 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Repeats the shader's `f32` arithmetic, with and without a fused multiply-add, for every pixel the pass draws.
+    fn assert_taps_in_the_border((x, w): (u32, u32), canvas: u32, target: u32) {
+        // Every side and every whole number here is far below 2^24.
+        #[allow(clippy::cast_precision_loss)]
+        let float = |n: u32| n as f32;
+        let held = with_border(rect(x, 0, w, 1), (canvas, 1));
+        let ratio = float(canvas) / float(target);
+        let [Some((start, end)), _] = spans(x, w, canvas, target) else {
+            return;
+        };
+        for t in start..end {
+            let centre = float(t) + 0.5;
+            for p in [centre * ratio - 0.5, centre.mul_add(ratio, -0.5)] {
+                for tap in [p.floor(), p.floor() + 1.0] {
+                    let tap = tap.clamp(0.0, float(canvas - 1));
+                    assert!(
+                        tap >= float(held.x) && tap < float(held.x + held.width),
+                        "x={x} w={w} canvas={canvas} target={target} t={t}: {tap} outside {held:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_pass_reads_only_the_content_and_its_border() {
+        for (canvas, target) in (1..=9).flat_map(|c| (1..=9).map(move |t| (c, t))) {
+            for (x, w) in (0..canvas).flat_map(|x| (1..=canvas - x).map(move |w| (x, w))) {
+                assert_taps_in_the_border((x, w), canvas, target);
+            }
+        }
+        for (canvas, target) in [
+            (3072, 3840),
+            (3840, 2160),
+            (2560, 2559),
+            (16_383, 16_384),
+            (16_384, 16_383),
+            (16_384, 5),
+            (5, 16_384),
+        ] {
+            for x in [0, 1, canvas / 3, canvas / 2, canvas - 2, canvas - 1] {
+                assert_taps_in_the_border((x, 1), canvas, target);
+                assert_taps_in_the_border((x, canvas - x), canvas, target);
             }
         }
     }
@@ -566,6 +679,13 @@ mod tests {
         renderer.set_subtitles(device, queue, image.as_ref())
     }
 
+    /// Gives `picture` to `renderer` through `staging`, as the player does.
+    fn stage_picture(renderer: &mut Renderer, staging: &mut SubtitleStaging, picture: &Picture) {
+        let (device, _) = device();
+        let slot = staging.write(&picture.image()).expect("a staged image");
+        renderer.set_subtitles_staged(device, slot);
+    }
+
     fn held(renderer: &Renderer) -> (wgpu::Texture, Vec<u8>) {
         let (device, queue) = device();
         let texture = renderer.subtitles.texture().expect("a subtitle texture");
@@ -573,74 +693,89 @@ mod tests {
         (texture.clone(), pixels.into_flattened())
     }
 
+    /// Submits the copy of a staged image alone, without the passes of a draw.
+    fn copy_staged(renderer: &mut Renderer) {
+        let (device, queue) = device();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.subtitles.copy_pending(&mut encoder);
+        queue.submit([encoder.finish()]);
+    }
+
     #[test]
-    fn an_upload_erases_what_the_texture_held() {
+    fn an_upload_writes_the_content_and_its_border() {
+        let (device, _) = device();
+        let mut staging = SubtitleStaging::new(device.clone());
+        for staged in [false, true] {
+            let mut renderer = renderer();
+            let mut give = |renderer: &mut Renderer, picture: &Picture| {
+                if staged {
+                    stage_picture(renderer, &mut staging, picture);
+                    copy_staged(renderer);
+                } else {
+                    set(renderer, Some(picture)).unwrap();
+                }
+                assert_eq!(renderer.subtitles.shown(), picture.content);
+            };
+            let full = Picture::new(9, 8, rect(0, 0, 9, 8), 10);
+            give(&mut renderer, &full);
+            let (texture, pixels) = held(&renderer);
+            assert_eq!(pixels, full.bytes, "staged={staged}");
+
+            // Zeros reach two pixels past the content; what lies beyond stays as it was.
+            let mut small = Picture::new(9, 8, rect(3, 4, 2, 1), 20);
+            small.put(8, 0, 99);
+            give(&mut renderer, &small);
+            let mut expected = full;
+            for (y, x) in (2..7).flat_map(|y| (1..7).map(move |x| (y, x))) {
+                expected.put(x, y, 0);
+            }
+            expected.put(3, 4, 20);
+            expected.put(4, 4, 20);
+            let (reused, pixels) = held(&renderer);
+            assert_eq!(pixels, expected.bytes, "staged={staged}");
+            assert_eq!(reused, texture, "the same size keeps its texture");
+
+            // Another size gets a new texture, clear outside what is written.
+            let other = Picture::new(12, 5, rect(9, 1, 3, 2), 40);
+            give(&mut renderer, &other);
+            let (texture, pixels) = held(&renderer);
+            assert_eq!((texture.width(), texture.height()), (12, 5));
+            assert_eq!(pixels, other.bytes, "staged={staged}");
+        }
+    }
+
+    #[test]
+    fn nothing_to_show_or_a_refused_image_uploads_nothing() {
         let (device, _) = device();
         let mut renderer = renderer();
         let first = Picture::new(8, 8, rect(1, 1, 2, 2), 10);
-        let second = Picture::new(8, 8, rect(4, 5, 3, 2), 20);
-
         set(&mut renderer, Some(&first)).unwrap();
-        assert_eq!(renderer.subtitles.shown(), first.content);
         let (texture, _) = held(&renderer);
-        set(&mut renderer, Some(&second)).unwrap();
-        assert_eq!(renderer.subtitles.shown(), second.content);
-        let (reused, pixels) = held(&renderer);
-        assert_eq!(pixels, second.bytes);
-        assert_eq!(reused, texture, "the same size keeps its texture");
-
-        // Hidden subtitles leave the texture's content, which the next upload must still erase.
-        set(&mut renderer, Some(&first)).unwrap();
-        set(&mut renderer, None).unwrap();
-        assert_eq!(renderer.subtitles.shown(), None);
-        set(&mut renderer, Some(&second)).unwrap();
-        assert_eq!(held(&renderer).1, second.bytes);
 
         let mut nothing = Picture::new(8, 8, rect(0, 0, 8, 8), 50);
         nothing.content = None;
-        set(&mut renderer, Some(&nothing)).unwrap();
-        assert_eq!(renderer.subtitles.shown(), None);
-        assert_eq!(held(&renderer).1, second.bytes, "nothing is uploaded");
+        for hidden in [None, Some(&nothing)] {
+            set(&mut renderer, Some(&first)).unwrap();
+            set(&mut renderer, hidden).unwrap();
+            assert_eq!(renderer.subtitles.shown(), None);
+            assert_eq!(held(&renderer).1, first.bytes);
+        }
 
-        // Only the box around the old and new content is written: (7, 0) lies outside it.
-        let mut corner = Picture::new(8, 8, rect(0, 0, 1, 1), 30);
-        corner.put(7, 0, 99);
-        set(&mut renderer, Some(&corner)).unwrap();
-        assert_eq!(
-            held(&renderer).1,
-            Picture::new(8, 8, rect(0, 0, 1, 1), 30).bytes
-        );
-
-        // The box of the old size does not fit the smaller texture and must be forgotten with it.
-        set(&mut renderer, Some(&second)).unwrap();
-        let small = Picture::new(6, 4, rect(1, 1, 4, 2), 40);
-        set(&mut renderer, Some(&small)).unwrap();
-        let (texture, pixels) = held(&renderer);
-        assert_eq!((texture.width(), texture.height()), (6, 4));
-        assert_eq!(pixels, small.bytes);
-
+        set(&mut renderer, Some(&first)).unwrap();
         let mut broken = Picture::new(8, 8, rect(0, 0, 8, 8), 60);
         broken.bytes.pop();
-        assert_eq!(
-            set(&mut renderer, Some(&broken)),
-            Err(RenderError::SubtitleImage)
-        );
-        assert_eq!(renderer.subtitles.shown(), small.content);
-        let (kept, pixels) = held(&renderer);
-        assert_eq!(kept, texture);
-        assert_eq!(pixels, small.bytes);
-
         // A side beyond the device's limit is refused: creating that texture would be fatal.
         let side = device.limits().max_texture_dimension_2d + 1;
-        for (width, height) in [(side, 1), (1, side)] {
-            let oversized = Picture::new(width, height, rect(0, 0, 1, 1), 70);
+        let wide = Picture::new(side, 1, rect(0, 0, 1, 1), 70);
+        let tall = Picture::new(1, side, rect(0, 0, 1, 1), 70);
+        for refused in [&broken, &wide, &tall] {
             assert_eq!(
-                set(&mut renderer, Some(&oversized)),
+                set(&mut renderer, Some(refused)),
                 Err(RenderError::SubtitleImage)
             );
         }
-        assert_eq!(renderer.subtitles.shown(), small.content);
-        assert_eq!(held(&renderer).0, texture);
+        assert_eq!(renderer.subtitles.shown(), first.content);
+        assert_eq!(held(&renderer), (texture, first.bytes));
     }
 
     /// Opaque white, yellow (#FFE27A) at alpha 128, black at alpha 217, a pixel of alpha 1, a clear pixel, and a
@@ -681,35 +816,130 @@ mod tests {
         frame
     }
 
+    /// Draws `frame` with the subtitles `renderer` has and compares it with the reference under `shown`.
+    fn assert_shows(renderer: &mut Renderer, frame: &OwnedFrame, shown: &Picture, case: &str) {
+        let target = (24, 18);
+        let actual = render_on(renderer, &frame.as_source(), target, SRGB);
+        let expected = reference_with_subtitles(&frame.as_source(), target, SRGB, &shown.image());
+        assert_image_near(&actual, &expected, case);
+    }
+
     #[test]
     fn subtitles_match_the_reference() {
-        // One renderer for every case, as an application keeps one.
+        // One renderer for every case, as an application keeps one, so each image must also cover the one before.
+        let (device, _) = device();
         let mut renderer = renderer();
+        let mut staging = SubtitleStaging::new(device.clone());
         let frame = ramp();
         let target = (24, 18);
-        let output = Output::new(Scaler::Bilinear, Encoding::Srgb8);
-        let plain = render_on(&mut renderer, &frame.as_source(), target, output);
+        let plain = render_on(&mut renderer, &frame.as_source(), target, SRGB);
 
         for (case, size, content) in [
             ("same size", (24, 18), rect(0, 0, 24, 18)),
-            ("stretched", (16, 12), rect(0, 0, 16, 12)),
-            ("shrunk", (30, 20), rect(0, 0, 30, 20)),
             ("small box", (24, 18), rect(5, 4, 6, 3)),
+            ("stretched", (16, 12), rect(0, 0, 16, 12)),
             ("small box stretched", (16, 12), rect(3, 2, 5, 4)),
+            ("top left corner stretched", (16, 12), rect(0, 0, 2, 3)),
+            ("shrunk", (31, 21), rect(0, 0, 31, 21)),
+            ("small box shrunk", (31, 21), rect(8, 9, 7, 2)),
+            ("bottom right corner shrunk", (31, 21), rect(28, 20, 3, 1)),
         ] {
             let picture = canvas(size, content);
             set(&mut renderer, Some(&picture)).unwrap();
-            let actual = render_on(&mut renderer, &frame.as_source(), target, output);
-            let expected =
-                reference_with_subtitles(&frame.as_source(), target, output, &picture.image());
-            assert_image_near(&actual, &expected, case);
+            assert_shows(&mut renderer, &frame, &picture, case);
+        }
+        for (case, size, content) in [
+            ("staged, same size", (24, 18), rect(0, 0, 24, 18)),
+            ("staged, small box", (24, 18), rect(5, 4, 6, 3)),
+            ("staged, bottom right", (24, 18), rect(20, 17, 4, 1)),
+            ("staged, stretched", (16, 12), rect(0, 0, 16, 12)),
+            ("staged, small box stretched", (16, 12), rect(3, 2, 5, 4)),
+            ("staged, top left stretched", (16, 12), rect(0, 0, 2, 3)),
+            ("staged, shrunk", (31, 21), rect(0, 0, 31, 21)),
+            ("staged, small box shrunk", (31, 21), rect(8, 9, 7, 2)),
+        ] {
+            let picture = canvas(size, content);
+            stage_picture(&mut renderer, &mut staging, &picture);
+            assert_shows(&mut renderer, &frame, &picture, case);
         }
 
         set(&mut renderer, None).unwrap();
-        let cleared = render_on(&mut renderer, &frame.as_source(), target, output);
+        let cleared = render_on(&mut renderer, &frame.as_source(), target, SRGB);
         assert_eq!(cleared, plain, "cleared");
 
-        assert_glass_shows_subtitles(&mut renderer, &frame, target, output);
+        assert_glass_shows_subtitles(&mut renderer, &frame, target, SRGB);
+    }
+
+    #[test]
+    fn the_last_subtitles_given_are_the_ones_drawn() {
+        let (device, queue) = device();
+        let mut renderer = renderer();
+        let mut staging = SubtitleStaging::new(device.clone());
+        let frame = ramp();
+        let old = canvas((24, 18), rect(2, 2, 20, 14));
+        let new = canvas((24, 18), rect(5, 4, 6, 3));
+
+        // Without a frame the draw only clears, and the image waits for the first one that shows a picture.
+        stage_picture(&mut renderer, &mut staging, &old);
+        let target = make_rgba8_target(device, 24, 18);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.draw(device, &mut encoder, &target, SRGB).unwrap();
+        queue.submit([encoder.finish()]);
+        assert!(renderer.subtitles.has_pending());
+        assert_shows(&mut renderer, &frame, &old, "staged before the first frame");
+        assert!(!renderer.subtitles.has_pending());
+        assert_shows(&mut renderer, &frame, &old, "drawn again");
+
+        stage_picture(&mut renderer, &mut staging, &old);
+        stage_picture(&mut renderer, &mut staging, &new);
+        assert_shows(&mut renderer, &frame, &new, "staged twice");
+
+        stage_picture(&mut renderer, &mut staging, &old);
+        set(&mut renderer, Some(&new)).unwrap();
+        assert!(!renderer.subtitles.has_pending());
+        assert_shows(&mut renderer, &frame, &new, "staged, then direct");
+
+        set(&mut renderer, Some(&old)).unwrap();
+        stage_picture(&mut renderer, &mut staging, &new);
+        assert_shows(&mut renderer, &frame, &new, "direct, then staged");
+
+        stage_picture(&mut renderer, &mut staging, &old);
+        set(&mut renderer, None).unwrap();
+        assert!(!renderer.subtitles.has_pending());
+        assert_eq!(renderer.subtitles.shown(), None);
+
+        // A refused image changes nothing, so the staged one still waits.
+        stage_picture(&mut renderer, &mut staging, &old);
+        let mut broken = canvas((24, 18), rect(0, 0, 24, 18));
+        broken.bytes.pop();
+        assert!(set(&mut renderer, Some(&broken)).is_err());
+        assert_shows(&mut renderer, &frame, &old, "staged, then refused");
+    }
+
+    #[test]
+    fn a_copy_that_never_ran_hides_the_subtitles() {
+        let (device, _) = device();
+        let mut renderer = renderer();
+        let mut staging = SubtitleStaging::new(device.clone());
+        let picture = Picture::new(8, 8, rect(1, 1, 2, 2), 10);
+
+        // Nothing was waiting before the failed draw, so the texture holds what is shown.
+        set(&mut renderer, Some(&picture)).unwrap();
+        renderer.subtitles.draw_failed(false);
+        assert_eq!(renderer.subtitles.shown(), picture.content);
+
+        // The draw failed before it recorded the copy: the image still waits.
+        stage_picture(&mut renderer, &mut staging, &picture);
+        renderer.subtitles.draw_failed(true);
+        assert!(renderer.subtitles.has_pending());
+        assert_eq!(renderer.subtitles.shown(), picture.content);
+
+        // It failed afterwards: the encoder is dropped and the copy with it.
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.subtitles.copy_pending(&mut encoder);
+        drop(encoder);
+        renderer.subtitles.draw_failed(true);
+        assert_eq!(renderer.subtitles.shown(), None);
     }
 
     /// The glass is made from the picture with its subtitles.
