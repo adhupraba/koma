@@ -147,7 +147,7 @@ impl MediaSource for MemorySource {
     }
 }
 
-/// An in-memory [`MediaProbe`] for tests.
+/// An in-memory [`MediaProbe`] for tests. Keys entries by [`VPath::path`] only, ignoring [`VPath::source`].
 #[derive(Clone, Debug, Default)]
 pub struct FakeProbe {
     results: BTreeMap<String, Result<ProbeInfo, ProbeError>>,

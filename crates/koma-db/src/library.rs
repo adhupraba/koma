@@ -57,8 +57,10 @@ impl Databases {
     /// `Ok`, and nothing when it returns an error or panics. Keep batches short, because others wait for the library
     /// meanwhile.
     ///
-    /// `change` must not call this, [`Databases::files`] or [`Databases::clean_up`]: it would wait for its own end. What the
-    /// screens read can be used, and does not see the changes yet.
+    /// `change` must not call this, [`Databases::files`], [`Databases::clean_up`], [`Databases::file`],
+    /// [`Databases::file_probe`], [`Databases::match_item`], [`Databases::show_episodes_to_match`],
+    /// [`Databases::next_job`] or [`JobStore::write_jobs`](koma_core::JobStore::write_jobs): it would wait for its own
+    /// end. What the screens read can be used, and does not see the changes yet.
     ///
     /// # Errors
     /// The error of `change`, and [`DbError::Sqlite`] or [`DbError::Damaged`] when the changes cannot be saved.
@@ -267,11 +269,7 @@ impl LibraryBatch<'_> {
             let sql = "UPDATE item_files SET file = ?1 WHERE file = ?2";
             self.run(sql, [gone, new])?;
         }
-        // Preserve any probe job attached to the new path when the moved file has not been probed yet.
-        let sql = "UPDATE OR IGNORE jobs SET target = ?1
-            WHERE kind = 'probe' AND target = ?2
-              AND EXISTS (SELECT 1 FROM files WHERE id = ?1 AND hdr IS NULL AND probe_error IS NULL)";
-        self.run(sql, [gone, new])?;
+        let saved_probe_job = self.reconcile_moved_probe_job(gone, new)?;
         let sql = "DELETE FROM files WHERE id = ?1
             RETURNING source, path, modified, duration, width, height, codec, hdr, probe_json, probe_error";
         let (source, path, modified, duration, width, height, codec, hdr, probe_json, probe_error) =
@@ -314,8 +312,54 @@ impl LibraryBatch<'_> {
                 probe_error,
             ),
         )?;
+        if let Some((attempts, not_before)) = saved_probe_job {
+            let sql = "UPDATE jobs SET attempts = ?2, not_before = ?3
+                WHERE kind = 'probe' AND target = ?1";
+            self.run(sql, [gone, attempts, not_before])?;
+        }
         self.drop_empty(&items, Some(self.missing_since))?;
         Ok(gone)
+    }
+
+    /// Reconciles pending `probe` jobs before `move_file` deletes `new`, returning `(attempts, not_before)` so the
+    /// surviving job's backoff is preserved when `gone`'s modification time changes.
+    fn reconcile_moved_probe_job(
+        &self,
+        gone: i64,
+        new: i64,
+    ) -> Result<Option<(i64, i64)>, DbError> {
+        let is_probed = |id| {
+            self.value::<bool>(
+                "SELECT hdr IS NOT NULL OR probe_error IS NOT NULL FROM files WHERE id = ?1",
+                [id],
+            )
+        };
+        if !is_probed(gone)? {
+            if is_probed(new)? {
+                let sql = "DELETE FROM jobs WHERE kind = 'probe' AND target = ?1";
+                self.run(sql, [gone])?;
+            } else if let Some((priority, attempts, not_before)) = self.one(
+                "SELECT priority, attempts, not_before FROM jobs
+                 WHERE kind = 'probe' AND target = ?1",
+                [new],
+                |row| <(i64, i64, i64)>::try_from(row),
+            )? {
+                self.run(
+                    "INSERT INTO jobs (kind, target, priority, attempts, not_before)
+                     VALUES ('probe', ?1, ?2, ?3, ?4)
+                     ON CONFLICT (kind, target) DO UPDATE SET
+                         priority = max(priority, excluded.priority),
+                         attempts = min(attempts, excluded.attempts),
+                         not_before = min(not_before, excluded.not_before)",
+                    [gone, priority, attempts, not_before],
+                )?;
+            }
+        }
+        self.one(
+            "SELECT attempts, not_before FROM jobs WHERE kind = 'probe' AND target = ?1",
+            [gone],
+            |row| <(i64, i64)>::try_from(row),
+        )
     }
 
     /// If no item of this file has a match, but one of another file with the same content has: moves it to the items of that

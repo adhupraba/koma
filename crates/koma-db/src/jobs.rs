@@ -421,7 +421,8 @@ fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
                 target,
                 priority,
                 attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
-                not_before: UNIX_EPOCH + Duration::from_millis(not_before.unsigned_abs()),
+                not_before: UNIX_EPOCH
+                    + Duration::from_millis(u64::try_from(not_before).unwrap_or(0)),
             }
         },
     )

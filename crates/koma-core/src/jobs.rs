@@ -439,16 +439,15 @@ mod tests {
                 season: Some(1),
                 episode: 3,
             },
-            title: "Signal Noise".to_owned(),
+            title: "Glass Harbour".to_owned(),
             year: Some(2020),
-            key: Some(ItemKey::unmatched_show("signal noise", Some(2020)).unwrap()),
+            key: Some(ItemKey::movie(777)),
             state: MatchState::None,
         };
-        let item_debug = format!("{item:?}");
-        assert!(!item_debug.contains("Signal"), "{item_debug}");
-        assert!(!item_debug.contains("signal"), "{item_debug}");
-        assert!(item_debug.contains("ItemId(9)"), "{item_debug}");
-        assert!(item_debug.contains("MatchState") || item_debug.contains("state: None"));
+        assert_eq!(
+            format!("{item:?}"),
+            "MatchItem { id: ItemId(9), kind: Episode { show: ItemId(2), season: Some(1), episode: 3 }, year: Some(2020), state: None, .. }"
+        );
     }
 
     #[test]

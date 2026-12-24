@@ -81,7 +81,10 @@ recorded with a probe failure when `probe_error` is non-`NULL`.
 - `save_file` clears all probe columns together with `hash` when `size` or `modified` changes, keeping them when
   neither changed.
 - `move_file` preserves `gone`'s probe columns when `gone` is already probed; otherwise it copies `new`'s probe
-  columns and transfers any pending `probe` job from `new` to `gone` using `UPDATE OR IGNORE`.
+  columns and reconciles pending `probe` jobs before deleting `new`: if `new` is already probed, any pending
+  `probe` job on `gone` is removed; if both are unprobed and both have pending `probe` jobs, they merge with
+  `max(priority)` and `min(attempts)` / `min(not_before)`; if only `new` has one, it moves to `gone`. Moving a
+  file onto a different modification time does not wipe backoff on the surviving `probe` job.
 
 ### 3.2 Persistent priority job queue (`jobs`)
 

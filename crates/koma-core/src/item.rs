@@ -24,10 +24,17 @@ impl ItemKey {
         ItemKey(format!("tmdb:show:{id}"))
     }
 
-    /// The TMDB show id when this key has the form `tmdb:show:<id>`.
+    /// The TMDB show id when this key has the canonical form `tmdb:show:<id>`.
     #[must_use]
     pub fn tmdb_show_id(&self) -> Option<u64> {
-        self.0.strip_prefix("tmdb:show:")?.parse().ok()
+        let rest = self.0.strip_prefix("tmdb:show:")?;
+        if rest.is_empty()
+            || !rest.bytes().all(|byte| byte.is_ascii_digit())
+            || (rest.len() > 1 && rest.starts_with('0'))
+        {
+            return None;
+        }
+        rest.parse().ok()
     }
 
     /// An episode of a show found at TMDB.
@@ -119,7 +126,9 @@ mod tests {
 
     #[test]
     fn tmdb_show_id_parses_only_show_keys() {
+        assert_eq!(ItemKey::show(0).tmdb_show_id(), Some(0));
         assert_eq!(ItemKey::show(42).tmdb_show_id(), Some(42));
+        assert_eq!(ItemKey::show(u64::MAX).tmdb_show_id(), Some(u64::MAX));
         assert_eq!(ItemKey::movie(42).tmdb_show_id(), None);
         assert_eq!(
             ItemKey::unmatched_show("static bloom", Some(2019))
@@ -127,10 +136,22 @@ mod tests {
                 .tmdb_show_id(),
             None
         );
-        assert_eq!(
-            ItemKey::stored("tmdb:show:abc".to_owned()).tmdb_show_id(),
-            None
-        );
+        for bad in [
+            "tmdb:show:",
+            "tmdb:show:abc",
+            "tmdb:show:+42",
+            "tmdb:show:0042",
+            "tmdb:show: 42",
+            "tmdb:show:42 ",
+            "tmdb:show:42:1",
+            "tmdb:show:18446744073709551616",
+        ] {
+            assert_eq!(
+                ItemKey::stored(bad.to_owned()).tmdb_show_id(),
+                None,
+                "{bad}"
+            );
+        }
     }
 
     #[test]
