@@ -159,14 +159,14 @@ fn a_name_without_a_title_still_gets_one() {
 fn the_year_is_the_bracketed_one_or_the_last_before_the_tags() {
     check(&[
         (
-            "2001.A.Paper.Moon.1968.1080p.mkv",
-            "2001 A Paper Moon | 1968 | 1080p",
+            "2003.A.Paper.Moth.1971.1080p.mkv",
+            "2003 A Paper Moth | 1971 | 1080p",
         ),
         ("Harbour.2049.2017.1080p.mkv", "Harbour 2049 | 2017 | 1080p"),
         ("Harbour 2049.mkv", "Harbour 2049"),
-        ("1984.1080p.mkv", "1984 | 1080p"),
-        ("2012 (2009).mkv", "2012 | 2009"),
-        ("Harbour 2012 (2009) 2015.mkv", "Harbour 2012 | 2009"),
+        ("1985.1080p.mkv", "1985 | 1080p"),
+        ("2013 (2008).mkv", "2013 | 2008"),
+        ("Harbour 2013 (2008) 2015.mkv", "Harbour 2013 | 2008"),
         ("Harbour.1080p.1994.mkv", "Harbour | 1080p"),
         ("Harbour 1080p (1994).mkv", "Harbour | 1994 | 1080p"),
         ("(1994) Harbour.mkv", "Harbour | 1994"),
@@ -254,8 +254,8 @@ fn several_episodes_in_one_file() {
         ("Tin Comet 1x01-02.mkv", "Tin Comet | s1e1-2"),
         // Without an E, only the next number with two digits right after a hyphen is an episode.
         (
-            "Tin Comet S01E01-24 Hours.mkv",
-            "Tin Comet | s1e1-1 | '24 Hours'",
+            "Tin Comet S01E01-24 Moths.mkv",
+            "Tin Comet | s1e1-1 | '24 Moths'",
         ),
         (
             "Tin Comet S01E01-2 Hours.mkv",
@@ -297,10 +297,10 @@ fn words_that_only_look_like_episodes() {
         ("Glass Harbour S01E12345.mkv", "Glass Harbour S01E12345"),
         ("Glass Harbour S01E02va.mkv", "Glass Harbour S01E02va"),
         (
-            "Glass Harbour Episode 4 (1977).mkv",
-            "Glass Harbour Episode 4 | 1977",
+            "Glass Harbour Episode 4 (1979).mkv",
+            "Glass Harbour Episode 4 | 1979",
         ),
-        ("Glass Harbour - 12 (1977).mkv", "Glass Harbour - 12 | 1977"),
+        ("Glass Harbour - 12 (1979).mkv", "Glass Harbour - 12 | 1979"),
     ]);
 }
 
@@ -405,15 +405,15 @@ fn folders_name_the_film() {
         ("Tin Comet Season 1 (1994)/Harbour.mkv", "Harbour"),
         // The file's own year and tags win.
         (
-            "Glass Harbour (1994)/Paper Moon (1968).mkv",
-            "Paper Moon | 1968",
+            "Glass Harbour (1994)/Paper Moth (1971).mkv",
+            "Paper Moth | 1971",
         ),
         (
             "Glass Harbour (1994) [720p] [x265] [GROUP]/Glass Harbour (1994) [1080p].mkv",
             "Glass Harbour | 1994 | 1080p | Hevc | by GROUP",
         ),
         (
-            "Paper Moon [720p]/Glass Harbour (1994).mkv",
+            "Paper Moth [720p]/Glass Harbour (1994).mkv",
             "Glass Harbour | 1994",
         ),
         // Only the nearest four folders are read.
@@ -513,14 +513,14 @@ fn samples_trailers_and_other_bonus_files() {
             "Tin Comet | s1e2-2 | 'Dusk' | extra",
         ),
         // Not bonus files.
-        ("The Interview.mkv", "The Interview"),
-        ("The Sample (2019).mkv", "The Sample | 2019"),
-        ("Sample Size (2019).mkv", "Sample Size | 2019"),
+        ("The Long Interview.mkv", "The Long Interview"),
+        ("The Moth Sample (2019).mkv", "The Moth Sample | 2019"),
+        ("Sample Moths (2019).mkv", "Sample Moths | 2019"),
         (
             "Tin Comet S01E02-Trailer.mkv",
             "Tin Comet | s1e2-2 | 'Trailer'",
         ),
-        ("Extras/Season 1/S01E02.mkv", "Extras | s1e2-2"),
+        ("Samples/Season 1/S01E02.mkv", "Samples | s1e2-2"),
     ]);
 }
 
@@ -758,5 +758,279 @@ fn only_the_start_of_a_very_long_name_is_read() {
         (&format!("{long}.1994.mkv"), &format!("{long} | 1994")),
         (&format!("{long}b.1994.mkv"), &format!("{long}b 199")),
         (&format!("{long}é 1994 é.mkv"), &format!("{long}é 19")),
+    ]);
+}
+
+#[test]
+fn a_file_in_a_season_folder_is_no_film_named_like_the_show() {
+    check(&[
+        (
+            "Tin Comet (2005)/Season 1/Tin Comet - Dusk.mkv",
+            "Tin Comet - Dusk",
+        ),
+        ("Tin Comet (2005)/Season 1/dusk.mkv", "dusk"),
+        ("Tin Comet (2005)/Season 1/Disc 1/dusk.mkv", "dusk | part 1"),
+    ]);
+}
+
+#[test]
+fn a_season_folder_makes_a_number_at_the_end_an_episode() {
+    check(&[
+        (
+            "Glass Harbour/Season 01/Glass Harbour 01.mkv",
+            "Glass Harbour | s1e1-1",
+        ),
+        (
+            "Tin Comet/Season 1/[Group] Tin Comet 05 [1080p].mkv",
+            "Tin Comet | s1e5-5 | 1080p | by Group",
+        ),
+        (
+            "Tin Comet/Season 1/Tin Comet 05 - Dusk (1999).mkv",
+            "Tin Comet | s1e5-5 | 'Dusk'",
+        ),
+        (
+            "Tin Comet/Season 1/Tin Comet 05-06.mkv",
+            "Tin Comet | s1e5-6",
+        ),
+        (
+            "Tin Comet 22/Season 1/Tin Comet 22 - 05.mkv",
+            "Tin Comet 22 | s1e5-5",
+        ),
+        ("Tin Comet/Season 1/Tin Comet 5.mkv", "Tin Comet 5"),
+        (
+            "Tin Comet/Season 1/Tin Comet 05 Moths.mkv",
+            "Tin Comet 05 Moths",
+        ),
+        // The disc of a season is no part of an episode.
+        (
+            "Tin Comet/Season 1/Disc 2/01 - Dusk.mkv",
+            "Tin Comet | s1e1-1 | 'Dusk'",
+        ),
+    ]);
+}
+
+#[test]
+fn a_clear_episode_number_wins_over_a_number_at_the_start() {
+    check(&[
+        ("77/Season 1/77 - 05 - Dusk.mkv", "77 | s1e5-5 | 'Dusk'"),
+        ("77/Season 1/77 E05.mkv", "77 | s1e5-5"),
+        (
+            "Tin Comet/Season 1/05 - 24 Moths.mkv",
+            "Tin Comet | s1e5-5 | '24 Moths'",
+        ),
+    ]);
+}
+
+#[test]
+fn a_year_after_the_episode_number_is_not_the_year_of_the_show() {
+    check(&[
+        (
+            "Tin Comet (2005) S01E02 Dusk (1999).mkv",
+            "Tin Comet | 2005 | s1e2-2 | 'Dusk'",
+        ),
+        (
+            "Tin Comet (2005)/Season 1/Tin Comet S01E02 Dusk (1999).mkv",
+            "Tin Comet | 2005 | s1e2-2 | 'Dusk'",
+        ),
+        ("Tin Comet S01E02 (1999).mkv", "Tin Comet | s1e2-2"),
+    ]);
+}
+
+#[test]
+fn a_number_after_a_season_must_stand_alone() {
+    check(&[
+        (
+            "Tin Comet S01 - 2005 [1080p].mkv",
+            "Tin Comet S01 | 2005 | 1080p",
+        ),
+        (
+            "Tin Comet S01 - 2005 [1080p]/E02.mkv",
+            "Tin Comet | 2005 | s1e2-2 | 1080p",
+        ),
+        (
+            "Tin Comet S01 - 10 bit/E02.mkv",
+            "Tin Comet | s1e2-2 | 10bit",
+        ),
+        (
+            "Tin Comet S1 - 05-06 [720p].mkv",
+            "Tin Comet | s1e5-6 | 720p",
+        ),
+        ("Tin Comet S1 - 05v2.mkv", "Tin Comet | s1e5-5"),
+    ]);
+}
+
+#[test]
+fn every_episode_of_a_chain_counts() {
+    check(&[
+        (
+            "Tin Comet S01E01-E02-E03 Dusk.mkv",
+            "Tin Comet | s1e1-3 | 'Dusk'",
+        ),
+        ("Tin Comet S01E01-02-03.mkv", "Tin Comet | s1e1-3"),
+        ("Tin Comet 1x01-1x02.mkv", "Tin Comet | s1e1-2"),
+        ("Tin Comet 1x01-2x02.mkv", "Tin Comet | s1e1-1 | '2x02'"),
+    ]);
+}
+
+#[test]
+fn a_bracket_at_the_start_can_be_the_title() {
+    check(&[
+        (
+            "(700) Moths of Winter (2011).mkv",
+            "(700) Moths of Winter | 2011",
+        ),
+        ("(700).2011.mkv", "(700) | 2011"),
+        (
+            "[Moth].2007.1080p.BluRay-GROUP.mkv",
+            "Moth | 2007 | 1080p | BluRay | by GROUP",
+        ),
+        ("[Moth] 1080p.mkv", "Moth | 1080p"),
+        ("[Group] 2013 (2008).mkv", "2013 | 2008 | by Group"),
+        ("[1080p] 2013 BluRay.mkv", "2013 | 1080p | BluRay"),
+        (
+            "Tin Comet S01E02 (Dusk) Falls.mkv",
+            "Tin Comet | s1e2-2 | '(Dusk) Falls'",
+        ),
+    ]);
+}
+
+#[test]
+fn the_year_of_a_new_version_is_not_the_year_of_the_film() {
+    check(&[
+        (
+            "Harbour.1982.Remastered.2007.1080p.mkv",
+            "Harbour | 1982 | 1080p | Remastered",
+        ),
+        (
+            "Harbour.1982.2007.Remaster.1080p.mkv",
+            "Harbour | 1982 | 1080p | Remastered",
+        ),
+        (
+            "Harbour 1982 (2007 Remaster).mkv",
+            "Harbour | 1982 | Remastered",
+        ),
+        (
+            "Harbour (1982) (2007 Remaster).mkv",
+            "Harbour | 1982 | Remastered",
+        ),
+        (
+            "Harbour.1982.Remastered.1080p.mkv",
+            "Harbour | 1982 | 1080p | Remastered",
+        ),
+        (
+            "Harbour (1982 Remastered).mkv",
+            "Harbour | 1982 | Remastered",
+        ),
+        (
+            "Harbour.Uncut.1982.1080p.mkv",
+            "Harbour Uncut | 1982 | 1080p",
+        ),
+    ]);
+}
+
+#[test]
+fn a_folder_with_the_same_episode_has_the_better_title() {
+    check(&[
+        (
+            "Glass.Harbour.S01E03.1080p-GRP/grp-gh.s01e03.mkv",
+            "Glass Harbour | s1e3-3 | 1080p | by GRP",
+        ),
+        (
+            "Glass Harbour (2005) S01E03 Dusk/gh.s01e03.mkv",
+            "Glass Harbour | 2005 | s1e3-3 | 'Dusk'",
+        ),
+        (
+            "Glass Harbour S01E03/Tin Comet S01E04.mkv",
+            "Tin Comet | s1e4-4",
+        ),
+        (
+            "Glass Harbour S01E03 Dusk/gh.s01e03.dawn.mkv",
+            "Glass Harbour | s1e3-3 | 'dawn'",
+        ),
+        ("S01E03/Tin Comet S01E03.mkv", "Tin Comet | s1e3-3"),
+        ("Glass Harbour/Tin Comet E03.mkv", "Tin Comet | e3-3"),
+    ]);
+}
+
+#[test]
+fn a_film_folder_names_only_files_with_short_names() {
+    check(&[
+        ("Movies/Watched (2024)/Glass Harbour.mkv", "Glass Harbour"),
+        (
+            "Glass Harbour (1994)/grp-gh-1080p.mkv",
+            "Glass Harbour | 1994 | 1080p",
+        ),
+        (
+            "Glass Harbour (1994)/Glass.Harbour.mkv",
+            "Glass Harbour | 1994",
+        ),
+    ]);
+}
+
+#[test]
+fn no_part_of_a_very_long_name_escapes_the_limit() {
+    let long = "_".repeat(3 * MAX_NAME_BYTES);
+    assert_eq!(parse(&long).title.len(), MAX_NAME_BYTES);
+    assert_eq!(parse(&format!("[{long}].mkv")).title.len(), 1);
+    let brackets = "[a]".repeat(MAX_NAME_BYTES);
+    assert_eq!(
+        parse(&format!("{brackets}.mkv")).title.len(),
+        MAX_NAME_BYTES
+    );
+}
+
+#[test]
+fn notes_that_are_no_checksum_and_no_group() {
+    check(&[
+        (
+            "Harbour (1994) [+1A2B3C4].mkv",
+            "Harbour | 1994 | by +1A2B3C4",
+        ),
+        ("Harbour (1994) [20240131].mkv", "Harbour | 1994"),
+        ("Harbour (1994) [20241301].mkv", "Harbour | 1994 | 20241301"),
+        ("Harbour (1994) [20240132].mkv", "Harbour | 1994 | 20240132"),
+        ("Harbour (1994) [20240001].mkv", "Harbour | 1994 | 20240001"),
+        ("Harbour (1994) [20241200].mkv", "Harbour | 1994 | 20241200"),
+        ("Harbour (1994) [30240131].mkv", "Harbour | 1994 | 30240131"),
+        ("Harbour (1994) [2024AB31].mkv", "Harbour | 1994 | 2024AB31"),
+        ("Harbour (1994) [tmdbid-123].mkv", "Harbour | 1994"),
+        (
+            "Harbour (1994) [imdbid-tt0000001] [GROUP].mkv",
+            "Harbour | 1994 | by GROUP",
+        ),
+        ("Harbour [tvdb-123].mkv", "Harbour"),
+    ]);
+}
+
+#[test]
+fn a_hyphenated_title_is_no_bonus_file() {
+    check(&[
+        ("Long-Interview.mkv", "Long-Interview"),
+        ("Glass Harbour-Interview.mkv", "Glass Harbour | extra"),
+        ("harbour-trailer.mkv", "harbour | extra"),
+    ]);
+}
+
+#[test]
+fn a_size_before_the_year_is_a_title() {
+    check(&[
+        ("12x34 (2012).mkv", "12x34 | 2012"),
+        ("12x34.2012.1080p.mkv", "12x34 | 2012 | 1080p"),
+        (
+            "1x02 Dusk 1999.mkv",
+            "1x02 Dusk 1999 | s1e2-2 | 'Dusk 1999'",
+        ),
+        ("Tin Comet 1x02 (1999).mkv", "Tin Comet | s1e2-2"),
+    ]);
+}
+
+#[test]
+fn an_en_dash_is_a_hyphen() {
+    check(&[
+        ("Tin Comet – 05 – Dusk.mkv", "Tin Comet | e5-5 | 'Dusk'"),
+        ("Tin Comet–05.mkv", "Tin Comet–05"),
+        ("Tin Comet S01E01–E02.mkv", "Tin Comet | s1e1-2"),
+        ("Tin Comet S01E01–02.mkv", "Tin Comet | s1e1-2"),
+        ("Glass Harbour–trailer.mkv", "Glass Harbour | extra"),
     ]);
 }

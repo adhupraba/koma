@@ -193,10 +193,12 @@ pub fn parse(path: &str) -> ParsedName {
         Some((stem, _)) if !stem.is_empty() => stem,
         _ => file,
     };
+    let (stem, file) = (read::limited(stem), read::limited(file));
     let folders: Vec<&str> = folders
         .rsplit('/')
         .filter(|folder| !folder.is_empty())
         .take(MAX_FOLDERS)
+        .map(read::limited)
         .collect();
     let in_extras = folders
         .first()
@@ -205,10 +207,9 @@ pub fn parse(path: &str) -> ParsedName {
         .into_iter()
         .map(|folder| read::read(folder, Place::Folder))
         .collect();
-    let place = if folders
-        .first()
-        .is_some_and(|parent| parent.season.is_some())
-    {
+    // "Season 1/Disc 1/01 - Dusk" lies in a season too.
+    let nearest = folders.iter().find(|folder| !folder.is_part());
+    let place = if nearest.is_some_and(|folder| folder.season.is_some()) {
         Place::SeasonFile
     } else {
         Place::File
@@ -229,9 +230,23 @@ pub fn parse(path: &str) -> ParsedName {
 
 /// Completes what the file's own name says with its folders, nearest first.
 fn add_folders(file: &mut ParsedName, folders: &[Name]) {
-    if file.year.is_none() && file.episodes.is_none() {
+    let parent = folders.first().map(|parent| &parent.parsed);
+    // "Glass.Harbour.S01E03-GROUP/gh.s01e03": the folder of a single episode has the better title.
+    if let Some(parent) = parent.filter(|parent| {
+        file.episodes.is_some() && parent.episodes == file.episodes && !parent.title.is_empty()
+    }) {
+        file.title.clone_from(&parent.title);
+        if file.episode_title.is_none() {
+            file.episode_title.clone_from(&parent.episode_title);
+        }
+    }
+    // A longer title is more likely another film, or a bonus file, than a short form of the folder's.
+    let short = !file.title.contains(' ');
+    if file.year.is_none() && file.episodes.is_none() && short {
+        // Above the folder of a season stands the show, not a film.
         let named = folders
             .iter()
+            .take_while(|folder| folder.season.is_none() || folder.parsed.episodes.is_some())
             .find(|folder| !folder.parsed.title.is_empty() || folder.parsed.episodes.is_some());
         if let Some(folder) = named.filter(|folder| folder.is_clear()) {
             file.title.clone_from(&folder.parsed.title);
@@ -252,9 +267,10 @@ fn add_folders(file: &mut ParsedName, folders: &[Name]) {
         let season = || folders.iter().find_map(|folder| folder.season);
         episodes.season = episodes.season.or_else(season);
     }
-    file.part = file
-        .part
-        .or_else(|| folders.first().and_then(|parent| parent.parsed.part));
+    // The disc of a season is no part of its episodes.
+    if file.episodes.is_none() {
+        file.part = file.part.or(parent.and_then(|parent| parent.part));
+    }
     for folder in folders {
         let same = same_title(&folder.parsed.title, &file.title);
         if same {

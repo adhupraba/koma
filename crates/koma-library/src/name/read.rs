@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::tags::tag_at;
+use super::tags::{Found, tag_at};
 use super::token::{Bracket, Token, tokenize};
 use super::{Episodes, MAX_NAME_BYTES, ParsedName};
 
@@ -19,12 +19,15 @@ const EXTRA_WORDS: &[&str] = &[
     "interview",
 ];
 
+/// Those of them that a title with hyphens between all its words may end with.
+const TITLE_WORDS: &[&str] = &["deleted", "interview"];
+
 /// What the name belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
     /// A file.
     File,
-    /// A file directly in the folder of a season, where a number at the start is an episode.
+    /// A file in the folder of a season, where a number at the start or end of the title is an episode.
     SeasonFile,
     /// A folder, which may name a season without an episode.
     Folder,
@@ -46,21 +49,25 @@ impl Name {
     pub(super) fn is_clear(&self) -> bool {
         self.parsed.episodes.is_some() || (self.season.is_none() && self.clear_year)
     }
+
+    /// Whether a folder with this name only holds a part, as `CD1` does.
+    pub(super) fn is_part(&self) -> bool {
+        self.parsed.title.is_empty() && self.parsed.part.is_some()
+    }
 }
 
-/// Reads `name`, a file name without its extension or a folder name.
+/// Reads `name`, a file name without its extension or a folder name, shortened with [`limited`].
 pub(super) fn read(name: &str, place: Place) -> Name {
-    let name = &name[..name.floor_char_boundary(MAX_NAME_BYTES)];
     let tokens = &tokenize(name)[..];
     let count = tokens.len();
-    let start = tokens
-        .iter()
-        .position(|token| token.bracket.is_none())
-        .unwrap_or(count);
+    let start = title_start(tokens);
 
     let marker = find_marker(tokens, start, place);
     let marker_words = marker.as_ref().map_or(count..count, |m| m.words.clone());
-    let year = find_year(tokens, start, marker_words.start);
+    let episodes = marker.as_ref().and_then(|m| m.episodes);
+    // A year after the episode number is not the year of the show.
+    let year_limit = episodes.map_or(count, |_| marker_words.start);
+    let year = find_year(tokens, start, year_limit);
     let least = if part_at(&tokens[start..]).is_some() {
         start
     } else {
@@ -70,7 +77,6 @@ pub(super) fn read(name: &str, place: Place) -> Name {
     if let Some(year) = year.as_ref().filter(|year| year.at >= start) {
         title.end = title.end.min(year.at);
     }
-    let episodes = marker.as_ref().and_then(|m| m.episodes);
     let mut episode_title = count..count;
     if episodes.is_some() {
         episode_title = marker_words.end..run_end(tokens, marker_words.end);
@@ -118,7 +124,10 @@ pub(super) fn read(name: &str, place: Place) -> Name {
             parsed.tags.add(found);
             found.words
         } else if let Some(crc) = crc_at(tokens, at) {
-            parsed.crc.get_or_insert(crc);
+            // A date is no checksum, and no release group either.
+            if !is_date(rest[0].text) {
+                parsed.crc.get_or_insert(crc);
+            }
             1
         } else {
             0
@@ -134,13 +143,40 @@ pub(super) fn read(name: &str, place: Place) -> Name {
     }
 }
 
+/// The start of `name`, at most [`MAX_NAME_BYTES`] long.
+pub(super) fn limited(name: &str) -> &str {
+    &name[..name.floor_char_boundary(MAX_NAME_BYTES)]
+}
+
+/// The first word that may belong to the title: the first one outside brackets, or the first of all when its bracket
+/// is a round one like "(700) Moths", or when only a tag or a single year follows it, as in "[Moth].2007.1080p".
+fn title_start(tokens: &[Token<'_>]) -> usize {
+    let count = tokens.len();
+    let outside = tokens
+        .iter()
+        .position(|token| token.bracket.is_none())
+        .unwrap_or(count);
+    let Some(next) = tokens.get(outside) else {
+        return count;
+    };
+    let note = tag_at(tokens).is_some() || year(tokens[0].text).is_some();
+    let round = tokens[0].bracket.is_some_and(Bracket::is_round);
+    let bare = tag_at(&tokens[outside..]).is_some_and(|found| found.strong)
+        || (year(next.text).is_some()
+            && tokens[outside + 1..]
+                .iter()
+                .all(|token| year(token.text).is_none()));
+    if !note && (round || bare) { 0 } else { outside }
+}
+
 /// The text of `words` as a person would write it.
 fn text(name: &str, tokens: &[Token<'_>], words: Range<usize>) -> String {
-    match tokens.get(words) {
-        Some([only]) => clean(only.text),
-        Some([first, .., last]) => clean(&name[first.start..last.end()]),
-        _ => String::new(),
-    }
+    let Some(words @ [first, ..]) = tokens.get(words) else {
+        return String::new();
+    };
+    let start = first.start - usize::from(first.gap.ends_with('('));
+    let last = words.last().unwrap_or(first);
+    clean(&name[start..last.end()])
 }
 
 /// `name` without the separators around it, with single spaces, and with dots kept when it has spaces already.
@@ -210,22 +246,38 @@ struct Year {
     clear: bool,
 }
 
-/// The first year that opens a bracket, or else the last one between the first word and the first strong tag or
-/// `marker`.
-fn find_year(tokens: &[Token<'_>], start: usize, marker: usize) -> Option<Year> {
+/// The year among the words before `limit`: the first one that opens a bracket, or else the last one after the first
+/// word and before the tags. The year of a remaster counts only when there is no other.
+fn find_year(tokens: &[Token<'_>], start: usize, limit: usize) -> Option<Year> {
     let year_at = |at: usize| year(tokens.get(at)?.text);
-    let bracketed =
-        (0..tokens.len()).find(|&at| opened_at(tokens, at).is_some() && year_at(at).is_some());
-    if let Some(at) = bracketed {
-        // Two years are the span of a series.
-        let clear = year_at(at + 1).is_none();
-        return year_at(at).map(|value| Year { at, value, clear });
+    let tag_after = |at: usize| tokens.get(at + 1..).and_then(tag_at);
+    let remaster = |at: usize| tag_after(at).is_some_and(Found::is_remaster);
+    let bracketed: Vec<usize> = (0..limit)
+        .filter(|&at| opened_at(tokens, at).is_some() && year_at(at).is_some())
+        .collect();
+    let mut loose = Vec::new();
+    for at in start + 1..limit {
+        // A weak tag ends the search once there is a year; before that it may be a word of the title.
+        if tag_at(&tokens[at..]).is_some_and(|found| found.strong || !loose.is_empty()) {
+            break;
+        }
+        if tokens[at].bracket.is_none() && year_at(at).is_some() {
+            loose.push(at);
+        }
     }
-    let at = (start + 1..marker)
-        .take_while(|&at| tag_at(&tokens[at..]).is_none_or(|found| !found.strong))
-        .filter(|&at| tokens[at].bracket.is_none() && year_at(at).is_some())
-        .last()?;
-    let clear = tokens.get(at + 1..).and_then(tag_at).is_some();
+    let original = |at: &&usize| !remaster(**at);
+    let at = *bracketed
+        .iter()
+        .find(original)
+        .or_else(|| loose.iter().rfind(original))
+        .or_else(|| bracketed.first())
+        .or_else(|| loose.first())?;
+    let clear = if bracketed.contains(&at) {
+        // Two years are the span of a series.
+        year_at(at + 1).is_none()
+    } else {
+        tag_after(at).is_some()
+    };
     year_at(at).map(|value| Year { at, value, clear })
 }
 
@@ -267,46 +319,66 @@ fn find_marker(tokens: &[Token<'_>], start: usize, place: Place) -> Option<Marke
             })
         });
     }
-    if place == Place::SeasonFile {
-        let first = tokens.get(start).and_then(|token| digits(token.text, 3));
-        if let Some(first) = first {
-            return Some(numbered(start, None, first, first, 1));
+    let in_season = place == Place::SeasonFile;
+    // "Some Saga Episode 4 (1979)" is a film, but not in the folder of a season.
+    let no_film = |marker: &Marker| {
+        in_season
+            || tokens[marker.words.end..]
+                .iter()
+                .all(|token| year(token.text).is_none())
+    };
+    let plain = |at: usize| {
+        let number = plain_number(tokens, at)?;
+        Some(numbered(at, None, number, number, 1))
+    };
+    let explicit = (start..count).find_map(|at| {
+        if let Some(((first, last), words)) = episode_alone(&tokens[at..]) {
+            return Some(numbered(at, None, first, last, words)).filter(no_film);
         }
+        // "Show - 012 [1080p]"
+        (at > start && is_dashed(&tokens[at]))
+            .then(|| plain(at))
+            .flatten()
+            .filter(no_film)
+    });
+    if explicit.is_some() || !in_season {
+        return explicit;
     }
-    (start..count).find_map(|at| {
-        let rest = &tokens[at..];
-        let marker = if let Some(((first, last), words)) = episode_alone(rest) {
-            numbered(at, None, first, last, words)
-        } else {
-            // "Show - 012 [1080p]": nothing but a tag, a bracket or another " - " may follow.
-            let token = &tokens[at];
-            if at == start || token.bracket.is_some() || !is_dashed(token) || token.text.len() < 2 {
-                return None;
-            }
-            let number = digits(without_version(token.text), 4)?;
-            let marker = numbered(at, None, number, number, 1);
-            let next = &tokens[marker.words.end..];
-            let ends = next.first().is_none_or(|token| {
-                token.bracket.is_some()
-                    || is_dashed(token)
-                    || tag_at(next).is_some_and(|found| found.strong)
-            });
-            if !ends || year(token.text).is_some() {
-                return None;
-            }
-            marker
-        };
-        // "Some Saga Episode 4 (1977)" is a film.
-        let film = tokens[marker.words.end..]
-            .iter()
-            .any(|token| year(token.text).is_some());
-        (!film).then_some(marker)
-    })
+    let first = tokens.get(start).and_then(|token| digits(token.text, 3));
+    if let Some(first) = first {
+        return Some(numbered(start, None, first, first, 1));
+    }
+    (start..count).find_map(plain)
+}
+
+/// Whether a hyphen stands before the word and nothing else.
+fn is_joined(token: &Token<'_>) -> bool {
+    matches!(token.gap, "-" | "–")
 }
 
 /// Whether a hyphen with something around it, as in " - ", stands before the word.
 fn is_dashed(token: &Token<'_>) -> bool {
-    token.gap.contains('-') && token.gap.len() > 1
+    token.gap.contains(['-', '–']) && !is_joined(token)
+}
+
+/// The episode in "- 012 [1080p]": a number of two to four digits outside brackets that is no year, with nothing but a
+/// strong tag, a bracket or " - " after it and the numbers joined to it.
+fn plain_number(tokens: &[Token<'_>], at: usize) -> Option<u16> {
+    let token = &tokens[at];
+    let text = without_version(token.text);
+    if token.bracket.is_some() || text.len() < 2 || year(text).is_some() {
+        return None;
+    }
+    let number = digits(text, 4)?;
+    let (_, end) = extend(tokens, at + 1, None, number);
+    let rest = &tokens[end..];
+    rest.first()
+        .is_none_or(|next| {
+            next.bracket.is_some()
+                || is_dashed(next)
+                || tag_at(rest).is_some_and(|found| found.strong)
+        })
+        .then_some(number)
 }
 
 /// `05` for `05v2`, the second try at an episode.
@@ -325,7 +397,7 @@ fn season_and_episode(tokens: &[Token<'_>], at: usize) -> Option<(u16, (u16, u16
         return if episodes.is_empty() {
             let next = tokens.get(at + 1)?;
             let dashed = || {
-                let number = digits(next.text, 4).filter(|_| is_dashed(next))?;
+                let number = plain_number(tokens, at + 1).filter(|_| is_dashed(next))?;
                 Some((number, number))
             };
             Some((season, episode_list(next.text).or_else(dashed)?, 2))
@@ -333,16 +405,24 @@ fn season_and_episode(tokens: &[Token<'_>], at: usize) -> Option<(u16, (u16, u16
             Some((season, episode_list(episodes)?, 1))
         };
     }
-    if let Some((season, episodes)) = text.split_once(['x', 'X']) {
-        let two_digits = episodes
-            .split(['x', 'X'])
-            .all(|number| (2..=3).contains(&number.len()));
-        let season = digits(season, 2).filter(|_| two_digits)?;
-        return Some((season, number_range(episodes, ['x', 'X'])?, 1));
+    if let Some((season, episodes)) = crossed(text) {
+        // "12x34 (2012)" is a film.
+        let film = at == 0 && tokens.get(1).is_some_and(|next| year(next.text).is_some());
+        return (!film).then_some((season, episodes, 1));
     }
     let (season, words) = season_word(&tokens[at..])?;
     let (episodes, more) = episode_alone(&tokens[at + words..])?;
     Some((season, episodes, words + more))
+}
+
+/// The season and the first and last episode of `1x02` or `1x02x03`.
+fn crossed(text: &str) -> Option<(u16, (u16, u16))> {
+    let (season, episodes) = text.split_once(['x', 'X'])?;
+    let two_digits = episodes
+        .split(['x', 'X'])
+        .all(|number| (2..=3).contains(&number.len()));
+    let season = digits(season, 2).filter(|_| two_digits)?;
+    Some((season, number_range(episodes, ['x', 'X'])?))
 }
 
 /// The season and the number of words of a folder's `S01` or `Season 1` at `at`, or of `Specials` as the whole name.
@@ -412,22 +492,33 @@ fn number_range(text: &str, separators: [char; 2]) -> Option<(u16, u16)> {
     }
 }
 
-/// The last episode and the end of the marker when the word at `at` goes on with it: `-E03`, `-S01E03`, or `-02` right
-/// after episode 1.
-fn extend(tokens: &[Token<'_>], at: usize, season: Option<u16>, last: u16) -> (u16, usize) {
-    let further = tokens.get(at).and_then(|token| {
-        if token.gap == "-" && token.text.len() > 1 && digits(token.text, 4) == Some(last + 1) {
-            return Some(last + 1);
-        }
-        let episodes = match after_s(token.text) {
-            Some((again, episodes)) if Some(again) == season => episodes,
-            _ => token.text,
+/// The last episode and the end of the marker when the words from `start` on go on with it: `-E03`, `-S01E03`, `-1x03`,
+/// or `-02` right after episode 1.
+fn extend(tokens: &[Token<'_>], start: usize, season: Option<u16>, last: u16) -> (u16, usize) {
+    let mut reached = (last, start);
+    for token in tokens.iter().skip(start) {
+        let Some(further) = further(token, season, reached.0) else {
+            break;
         };
-        episode_list(episodes)
-            .map(|(_, further)| further)
-            .filter(|&further| further > last)
-    });
-    further.map_or((last, at), |further| (further, at + 1))
+        reached = (further, reached.1 + 1);
+    }
+    reached
+}
+
+/// The episode after `last` that the word goes on to.
+fn further(token: &Token<'_>, season: Option<u16>, last: u16) -> Option<u16> {
+    let text = token.text;
+    if is_joined(token) && text.len() > 1 && digits(text, 4) == Some(last + 1) {
+        return Some(last + 1);
+    }
+    let episodes = match (after_s(text), crossed(text)) {
+        (Some((again, episodes)), _) if Some(again) == season => episode_list(episodes),
+        (_, Some((again, episodes))) if Some(again) == season => Some(episodes),
+        _ => episode_list(text),
+    };
+    episodes
+        .map(|(_, further)| further)
+        .filter(|&further| further > last)
 }
 
 /// The part and the number of words of `CD1` or `Disc 1`.
@@ -460,16 +551,20 @@ fn numbered_word(tokens: &[Token<'_>], words: &[&str]) -> Option<(u8, usize)> {
 fn extra_word(tokens: &[Token<'_>], marker_end: usize, body_end: usize) -> Option<usize> {
     let last = tokens.last()?;
     let at = tokens.len() - 1;
-    let marks = at == 0 || at >= body_end || (last.gap == "-" && at != marker_end);
-    let word = EXTRA_WORDS
-        .iter()
-        .any(|word| last.text.eq_ignore_ascii_case(word));
-    (marks && word).then_some(at)
+    let is_one_of = |words: &[&str]| {
+        words
+            .iter()
+            .any(|word| last.text.eq_ignore_ascii_case(word))
+    };
+    // In "Long-Interview" the hyphen is the space between the words.
+    let title = tokens[1..].iter().all(is_joined) && is_one_of(TITLE_WORDS);
+    let marks = at == 0 || at >= body_end || (is_joined(last) && at != marker_end && !title);
+    (marks && is_one_of(EXTRA_WORDS)).then_some(at)
 }
 
 /// Whether the name is like `sample-abc`.
 fn starts_as_sample(tokens: &[Token<'_>]) -> bool {
-    matches!(tokens, [first, second, ..] if first.text.eq_ignore_ascii_case("sample") && second.gap == "-")
+    matches!(tokens, [first, second, ..] if first.text.eq_ignore_ascii_case("sample") && is_joined(second))
 }
 
 /// The checksum of `[1A2B3C4D]`: eight hexadecimal digits alone in square brackets.
@@ -477,10 +572,18 @@ fn crc_at(tokens: &[Token<'_>], at: usize) -> Option<u32> {
     let token = &tokens[at];
     let alone = opened_at(tokens, at).is_some_and(Bracket::is_square)
         && tokens.get(at + 1).and_then(|next| next.bracket) != token.bracket;
-    if !alone || token.text.len() != 8 {
+    if !alone || token.text.len() != 8 || token.text.starts_with('+') {
         return None;
     }
     u32::from_str_radix(token.text, 16).ok()
+}
+
+/// Whether eight digits are a day, as in `20240131`.
+fn is_date(text: &str) -> bool {
+    let part = |range: Range<usize>| text.get(range).and_then(|digit| digits(digit, 4));
+    part(0..4).is_some_and(|value| YEARS.contains(&value))
+        && part(4..6).is_some_and(|month| (1..=12).contains(&month))
+        && part(6..8).is_some_and(|day| (1..=31).contains(&day))
 }
 
 /// The release group: a last word joined with a hyphen, or else the last square bracket of which nothing is `known`.

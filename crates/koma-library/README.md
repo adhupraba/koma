@@ -13,7 +13,8 @@ parser ([design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design
 ## Invariants
 - Pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
 - Never panics. `title` is empty only when the path names nothing.
-- The file's own name wins over its folders; a bonus file takes nothing from them.
+- The file's own name wins over its folders, except for a short form of a film or episode that its folder names in full;
+  a bonus file takes nothing from them.
 - The tags are what the name claims. Probing the file gives the real values.
 
 What names it does not understand is listed in

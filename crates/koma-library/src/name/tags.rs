@@ -111,6 +111,7 @@ const WEAK: &[Row] = &[
     (&["uncut"], Tag::Edition(Edition::Uncut)),
     (&["unrated"], Tag::Edition(Edition::Unrated)),
     (&["remastered"], Tag::Edition(Edition::Remastered)),
+    (&["remaster"], Tag::Edition(Edition::Remastered)),
     (&["imax"], Tag::Edition(Edition::Imax)),
     (&["special", "edition"], Tag::Edition(Edition::Special)),
     (&["ultimate", "edition"], Tag::Edition(Edition::Ultimate)),
@@ -133,6 +134,12 @@ const WEAK: &[Row] = &[
     (&["multi"], Tag::Other),
     (&["subbed"], Tag::Other),
     (&["dubbed"], Tag::Other),
+    (&["tmdb"], Tag::Other),
+    (&["tmdbid"], Tag::Other),
+    (&["imdb"], Tag::Other),
+    (&["imdbid"], Tag::Other),
+    (&["tvdb"], Tag::Other),
+    (&["tvdbid"], Tag::Other),
     (&["2.0"], Tag::Other),
     (&["5.1"], Tag::Other),
     (&["7.1"], Tag::Other),
@@ -149,6 +156,13 @@ pub(super) struct Found {
     pub(super) words: usize,
     /// Whether it ends a title wherever it stands.
     pub(super) strong: bool,
+}
+
+impl Found {
+    /// Whether it says that the film was restored, which the year next to it then belongs to.
+    pub(super) fn is_remaster(self) -> bool {
+        matches!(self.tag, Tag::Edition(Edition::Remastered))
+    }
 }
 
 /// The longest tag that starts with the first of `tokens`.
