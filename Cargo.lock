@@ -489,6 +489,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "blurhash"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e79769241dcd44edf79a732545e8b5cec84c247ac060f5252cd51885d093a8fc"
+
+[[package]]
 name = "borsh"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2431,6 +2437,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -2671,6 +2678,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "koma-artwork"
+version = "0.1.0"
+dependencies = [
+ "blurhash",
+ "image",
+ "koma-core",
+ "koma-features",
+ "koma-net",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "koma-audio"
 version = "0.1.0"
 dependencies = [
@@ -2799,10 +2821,17 @@ dependencies = [
 name = "koma-metadata"
 version = "0.1.0"
 dependencies = [
+ "koma-core",
  "koma-features",
+ "koma-library",
  "koma-net",
  "roxmltree",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+ "url",
 ]
 
 [[package]]
