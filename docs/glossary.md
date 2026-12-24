@@ -62,6 +62,8 @@
 | WAL | SQLite's write-ahead log mode, used by both database files |
 | FTS5 | SQLite's full-text search module, used for Search |
 | Stable item key | The key user state is stored under (for example `tmdb:movie:<id>`), so rescans and Fix match keep watch history ([ADR-0027](adr/0027-data-lifecycle.md)) |
+| Fingerprint | Size plus a hash of the first and last 64 KiB of a file: the key of a file without a match ([ADR-0062](adr/0062-item-keys-and-file-identity.md)) |
+| Set aside | A damaged database file renamed to `*.corrupt`, so that a new one can take its place (`koma-db`) |
 | Unavailable | A source that cannot be reached; its items stay in the library and are not treated as deleted |
 | Offline mode | A setting that stops all requests to third-party services ([privacy](privacy.md)) |
 | Diagnostics bundle | A `.zip` with redacted logs and system details that the user exports for a bug report ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)) |

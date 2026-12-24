@@ -14,7 +14,7 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `subtitle` — the shared subtitle style setting `TextStyle { size, colour, background }`: `SubtitleSize::{Small,
   Medium, Large}`, `SubtitleColour::{White, Yellow}` and `SubtitleBackground::{Outline, Box}` (all `Copy`, `Hash`);
   default is Medium, White, Outline.
-- `SourceId(i64)` — a source's id in the library database.
+- `SourceId(i64)` — a source's id in `user.db`.
 - `VPath` — a file inside a source: `new(source, path)` (`Err(VPathError)` for an empty path, NUL, a backslash, a
   leading `/`, or an empty, `.` or `..` component), `source()`, `path()`.
 - `Playable` (ADR-0012) — `new(segments, chapters, tracks)` checks them (`Err(PlayableError)`); `segments()`,

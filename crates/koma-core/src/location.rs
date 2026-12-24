@@ -1,6 +1,6 @@
 //! Where bytes live: a source and a path inside it.
 
-/// The id of a configured source (a local folder, a share, a server), as stored in the library database.
+/// The id of a configured source (a local folder, a share, a server), as stored in `user.db`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourceId(pub i64);
 

@@ -30,5 +30,8 @@ A third-party crate in the second output means one of two differences. Add it he
 - the workspace uses it both in the program and in build scripts, and this build only in build scripts: list it under
   `[dependencies]`. Cargo passes `-C lto=off` to the shared build only, so the two are not interchangeable.
 
+`cargo remove` also deletes `[profile.dev.package.…]` entries from the root `Cargo.toml` when it finds no workspace member that
+depends on the crate directly, such as those of `naga` and `wgpu-core` (Cargo 1.95.0, seen 2026-12-24). Check the diff after using it.
+
 Entries for one operating system go in its `[target.'cfg(…)'.…]` table. After a major version bump of a dependency,
 update or remove the old entry, or both versions are built.
