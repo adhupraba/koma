@@ -209,10 +209,17 @@ pub fn parse(path: &str) -> ParsedName {
         .collect();
     // "Season 1/Disc 1/01 - Dusk" lies in a season too.
     let nearest = folders.iter().find(|folder| !folder.is_part());
+    let titled = folders
+        .iter()
+        .find(|folder| !folder.parsed.title.is_empty());
     let place = if nearest.is_some_and(|folder| folder.season.is_some()) {
-        Place::SeasonFile
+        let show = titled.map_or("", |folder| &folder.parsed.title);
+        Place::SeasonFile { show }
     } else {
-        Place::File
+        let clear = titled.filter(|folder| folder.is_clear());
+        Place::File {
+            film: clear.map(|folder| folder.parsed.title.as_str()),
+        }
     };
     let mut parsed = read::read(stem, place).parsed;
     parsed.extra |= in_extras;

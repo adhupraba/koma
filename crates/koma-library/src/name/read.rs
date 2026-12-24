@@ -24,11 +24,12 @@ const TITLE_WORDS: &[&str] = &["deleted", "interview"];
 
 /// What the name belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Place {
-    /// A file.
-    File,
-    /// A file in the folder of a season, where a number at the start or end of the title is an episode.
-    SeasonFile,
+pub(super) enum Place<'a> {
+    /// A file, with the title of the film that its folder is clearly about.
+    File { film: Option<&'a str> },
+    /// A file in the folder of a season, where a number at the start or end of the title is an episode, with the title
+    /// of the show, which is empty when no folder names it.
+    SeasonFile { show: &'a str },
     /// A folder, which may name a season without an episode.
     Folder,
 }
@@ -57,7 +58,7 @@ impl Name {
 }
 
 /// Reads `name`, a file name without its extension or a folder name, shortened with [`limited`].
-pub(super) fn read(name: &str, place: Place) -> Name {
+pub(super) fn read(name: &str, place: Place<'_>) -> Name {
     let tokens = &tokenize(name)[..];
     let count = tokens.len();
     let start = title_start(tokens);
@@ -91,6 +92,21 @@ pub(super) fn read(name: &str, place: Place) -> Name {
     if let Some(at) = extra_word {
         title.end = title.end.min(at.max(least));
         episode_title.end = episode_title.end.min(at);
+    }
+
+    // "Glass Harbour - Uncut" in "Glass Harbour (1994)" is a version of that film.
+    if let Place::File { film: Some(film) } = place
+        && year.is_none()
+    {
+        let own = tokens.get(title.clone()).unwrap_or_default();
+        let words = words_of(own, film);
+        let note = |rest: &[Token<'_>]| {
+            let part = part_at(rest).or_else(|| weak_part_at(rest));
+            part.map_or_else(|| tag_words(rest), |(_, words)| words)
+        };
+        if words > 0 && all_taken(&own[words..], note) {
+            title.end = start + words;
+        }
     }
 
     let mut parsed = ParsedName {
@@ -149,7 +165,8 @@ pub(super) fn limited(name: &str) -> &str {
 }
 
 /// The first word that may belong to the title: the first one outside brackets, or the first of all when its bracket
-/// is a round one like "(700) Moths", or when only a tag or a single year follows it, as in "[Moth].2007.1080p".
+/// is a round one like "(700) Moths", or when a strong tag follows it, or a year with a strong tag or nothing after it, as in
+/// "[Moth].2007.1080p".
 fn title_start(tokens: &[Token<'_>]) -> usize {
     let count = tokens.len();
     let outside = tokens
@@ -161,11 +178,10 @@ fn title_start(tokens: &[Token<'_>]) -> usize {
     };
     let note = tag_at(tokens).is_some() || year(tokens[0].text).is_some();
     let round = tokens[0].bracket.is_some_and(Bracket::is_round);
-    let bare = tag_at(&tokens[outside..]).is_some_and(|found| found.strong)
-        || (year(next.text).is_some()
-            && tokens[outside + 1..]
-                .iter()
-                .all(|token| year(token.text).is_none()));
+    let strong = |rest: &[Token<'_>]| tag_at(rest).is_some_and(|found| found.strong);
+    let after = &tokens[outside + 1..];
+    let bare = strong(&tokens[outside..])
+        || (year(next.text).is_some() && (after.is_empty() || strong(after)));
     if !note && (round || bare) { 0 } else { outside }
 }
 
@@ -201,17 +217,36 @@ fn run_end(tokens: &[Token<'_>], least: usize) -> usize {
     if end == tokens.len() || !strong(end) {
         return end;
     }
-    let weak = |&at: &usize| {
-        // Every word from here to the strong tag is part of a weak one.
-        let mut next = at;
-        (at..end).all(|word| {
-            if word == next {
-                next += tag_at(&tokens[word..]).map_or(0, |found| found.words);
-            }
-            next > word
-        })
-    };
-    (least..end).find(weak).unwrap_or(end)
+    (least..end)
+        .find(|&at| all_taken(&tokens[at..end], tag_words))
+        .unwrap_or(end)
+}
+
+/// How many words the tag at the start of `tokens` takes.
+fn tag_words(tokens: &[Token<'_>]) -> usize {
+    tag_at(tokens).map_or(0, |found| found.words)
+}
+
+/// Whether notes take all of `tokens`, when `words` gives the number of words of the note at the start of its tokens.
+fn all_taken(tokens: &[Token<'_>], words: impl Fn(&[Token<'_>]) -> usize) -> bool {
+    let mut next = 0;
+    (0..tokens.len()).all(|at| {
+        if at == next {
+            next += words(&tokens[at..]);
+        }
+        next > at
+    })
+}
+
+/// How many words `title` takes at the start of `tokens`, or 0 when they start with something else.
+fn words_of(tokens: &[Token<'_>], title: &str) -> usize {
+    let title = tokenize(title);
+    let same = tokens.len() >= title.len()
+        && tokens
+            .iter()
+            .zip(&title)
+            .all(|(own, word)| own.text.to_lowercase() == word.text.to_lowercase());
+    if same { title.len() } else { 0 }
 }
 
 /// Whether the word at `at` opens a bracket that is no part of a title: any but a round one, or a tag or year in it.
@@ -247,11 +282,16 @@ struct Year {
 }
 
 /// The year among the words before `limit`: the first one that opens a bracket, or else the last one after the first
-/// word and before the tags. The year of a remaster counts only when there is no other.
+/// word and before the tags. The year of a remaster, as in "(2007 Remaster)", counts only when there is no other.
 fn find_year(tokens: &[Token<'_>], start: usize, limit: usize) -> Option<Year> {
     let year_at = |at: usize| year(tokens.get(at)?.text);
     let tag_after = |at: usize| tokens.get(at + 1..).and_then(tag_at);
-    let remaster = |at: usize| tag_after(at).is_some_and(Found::is_remaster);
+    let remaster = |at: usize| {
+        tokens
+            .get(at + 1)
+            .is_some_and(|next| next.bracket == tokens[at].bracket)
+            && tag_after(at).is_some_and(Found::is_remaster)
+    };
     let bracketed: Vec<usize> = (0..limit)
         .filter(|&at| opened_at(tokens, at).is_some() && year_at(at).is_some())
         .collect();
@@ -288,7 +328,7 @@ struct Marker {
     episodes: Option<Episodes>,
 }
 
-fn find_marker(tokens: &[Token<'_>], start: usize, place: Place) -> Option<Marker> {
+fn find_marker(tokens: &[Token<'_>], start: usize, place: Place<'_>) -> Option<Marker> {
     let count = tokens.len();
     let numbered = |at: usize, season: Option<u16>, first: u16, last: u16, words: usize| {
         let (last, words) = extend(tokens, at + words, season, last);
@@ -302,7 +342,16 @@ fn find_marker(tokens: &[Token<'_>], start: usize, place: Place) -> Option<Marke
             }),
         }
     };
+    let show = match place {
+        Place::SeasonFile { show } => Some(show),
+        _ => None,
+    };
     let with_season = (0..count).find_map(|at| {
+        // "12x34 (2012)" is a film, but not in the folder of a season.
+        let film = at == 0 && tokens.get(1).is_some_and(|next| year(next.text).is_some());
+        if show.is_none() && film && crossed(tokens[0].text).is_some() {
+            return None;
+        }
         let (season, (first, last), words) = season_and_episode(tokens, at)?;
         Some(numbered(at, Some(season), first, last, words))
     });
@@ -319,10 +368,17 @@ fn find_marker(tokens: &[Token<'_>], start: usize, place: Place) -> Option<Marke
             })
         });
     }
-    let in_season = place == Place::SeasonFile;
+    let show_words = show.map_or(0, |show| words_of(&tokens[start..], show));
+    // In the folder of a season a number at the start is the episode, unless the show itself starts with it.
+    if show.is_some()
+        && show_words == 0
+        && let Some(first) = tokens.get(start).and_then(|token| digits(token.text, 3))
+    {
+        return Some(numbered(start, None, first, first, 1));
+    }
     // "Some Saga Episode 4 (1979)" is a film, but not in the folder of a season.
     let no_film = |marker: &Marker| {
-        in_season
+        show.is_some()
             || tokens[marker.words.end..]
                 .iter()
                 .all(|token| year(token.text).is_none())
@@ -341,14 +397,10 @@ fn find_marker(tokens: &[Token<'_>], start: usize, place: Place) -> Option<Marke
             .flatten()
             .filter(no_film)
     });
-    if explicit.is_some() || !in_season {
+    if explicit.is_some() || show.is_none() {
         return explicit;
     }
-    let first = tokens.get(start).and_then(|token| digits(token.text, 3));
-    if let Some(first) = first {
-        return Some(numbered(start, None, first, first, 1));
-    }
-    (start..count).find_map(plain)
+    (start + show_words..count).find_map(plain)
 }
 
 /// Whether a hyphen stands before the word and nothing else.
@@ -397,8 +449,10 @@ fn season_and_episode(tokens: &[Token<'_>], at: usize) -> Option<(u16, (u16, u16
         return if episodes.is_empty() {
             let next = tokens.get(at + 1)?;
             let dashed = || {
-                let number = plain_number(tokens, at + 1).filter(|_| is_dashed(next))?;
-                Some((number, number))
+                // Not "S01 - 2005" or "S01 - 10 bit".
+                let number = digits(without_version(next.text), 4)?;
+                let other = year(next.text).is_some() || tag_at(&tokens[at + 1..]).is_some();
+                (is_dashed(next) && next.bracket.is_none() && !other).then_some((number, number))
             };
             Some((season, episode_list(next.text).or_else(dashed)?, 2))
         } else {
@@ -406,9 +460,7 @@ fn season_and_episode(tokens: &[Token<'_>], at: usize) -> Option<(u16, (u16, u16
         };
     }
     if let Some((season, episodes)) = crossed(text) {
-        // "12x34 (2012)" is a film.
-        let film = at == 0 && tokens.get(1).is_some_and(|next| year(next.text).is_some());
-        return (!film).then_some((season, episodes, 1));
+        return Some((season, episodes, 1));
     }
     let (season, words) = season_word(&tokens[at..])?;
     let (episodes, more) = episode_alone(&tokens[at + words..])?;

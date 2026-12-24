@@ -33,24 +33,24 @@ pub fn parse(path: &str) -> ParsedName   // koma_library::name
 ## 3. Rules
 **Words.** A name is split at spaces, `.`, `_`, `-`, `,` and brackets. Titles are cut from the original text: dots
 become spaces only when the title has no space, so `Dr. Example` stays as it is. A round bracket at the start belongs to
-the title (`(700) Moths of Winter`), and a square one only when nothing but a tag or a single year follows
-(`[Moth].2007.1080p`) **[Call]**.
+the title (`(700) Moths of Winter`), and a square one only when a strong tag follows, or a year with a strong tag or
+nothing after it (`[Moth].2007.1080p`) **[Call]**.
 
 **Tags** come from one table. *Strong* ones (`1080p`, `BluRay`, `x265`) end a title wherever they stand. *Weak* ones
 could be words of a title (`Extended`, `Web`, `HDR`) and count only after the title, in brackets, or directly before a
 strong one.
 
 **Year.** The first year that opens a bracket; otherwise the last year before the tags. Years after an episode number
-are not the show's. The year next to `Remastered` counts only when there is no other. The first word is never the year,
+are not the show's. The year right before `Remastered`, in the same bracket if it is in one, counts only when there is no other. The first word is never the year,
 so `1985.1080p.mkv` is called 1985. **[Call]** Numbers above 2039 belong to the title.
 
 **Episodes**
 | Form | Read as |
 |---|---|
-| `S01E02`, `S01.E02`, `S1 - 02`, `1x02`, `Season 1 Episode 2` | season and episode; `12x34 (2012)` is a film |
+| `S01E02`, `S01.E02`, `S1 - 02`, `1x02`, `Season 1 Episode 2` | season and episode; a title may follow, but `S01 - 2005` and `S01 - 10 bit` are none; `12x34 (2012)` is a film outside a season folder |
 | `S01E01E02`, `S01E01-E03`, `S01E01-E02-E03`, `1x01x02`, `1x01-1x02`, `S01E01-02` | several episodes; without an `E` only the next number counts, because `S01E01-24 Moths` starts a title **[Call]** |
 | `E05`, `Episode 5`, `Show - 012 [1080p]`, `05v2` | season from the folder, else an absolute number; not when a year follows (`Some Saga Episode 4 (1979)` is a film) **[Call]** |
-| `05 - Title`, `Show 05`, `Show 05 - Title` | only inside a season folder, also below its `Disc 1`, and only when no form above is found |
+| `05 - Title`, `Show 05`, `Show 05 - Title` | only inside a season folder, also below its `Disc 1`; a number at the start wins over the form above, unless the file starts with the show's title (`77/Season 1/77 - 05.mkv`) |
 
 **Parts.** `CD1` and `Disc 1` anywhere; `Part 1` and `pt1` only after the year or tags, since `Some Film Part 2` is
 usually a title **[Call]**. A folder `CD1` counts too, but not for
@@ -68,6 +68,7 @@ An extra takes nothing from its folders.
   clearly names them: a year in brackets or before a tag, or an episode number. This reads
   `Some Film (1994)/sf-1080p.mkv`; a longer title such as `Watched (2024)/Glass Harbour.mkv` stays **[Call]**. A show
   above a season folder is never taken for a film.
+- `Some Film (1994)/Some Film - Uncut.mkv` is a version of that film: only weak tags or a part follow the folder's title.
 - The folder of a single episode has the better title when the file has the same number
   (`Glass.Harbour.S01E03-GROUP/gh.s01e03.mkv`).
 - A folder with the same title adds a missing year. Folders with the same title, or none, add missing tags.
@@ -82,15 +83,18 @@ Not read:
 - `Show 05.mkv` outside a season folder (it could be a sequel), and one digit as in `Show 5.mkv` inside one.
 
 Read wrongly:
-- a film named like `12x34` without a year right after it is an episode;
+- a film with a word like `12x34` in its name is an episode, unless the name starts with it and the year follows;
 - an episode directly in the source's top folder, such as `Shows/S01E01.mkv`, gets that folder's name as its title;
 - a file with a title of one word in a folder that is no film but looks like one, as in `Watched (2024)/Harbour.mkv`, gets
   the folder's title and year. The path alone cannot tell it from `Some Film (1994)/sf.mkv`;
 - a short file name of several words, as in `Some Film (1994)/grp.sf.mkv`, keeps its own title and gets no year;
 - a year alone after a release group, as in `[Group] 1985.mkv`, takes the group for the title, and a group in round
   brackets at the start becomes part of the title;
-- in a season folder, a show named with a number and no hyphen before the episode, as in `77 05.mkv`, is episode 77;
-- a last word like `Web` right before `1080p` is read as the source, not as part of the title.
+- in a season folder, a show that starts with a number, as in `77 - 05.mkv`, is episode 77 when no folder has its title;
+- a last word like `Web` right before `1080p` is read as the source, not as part of the title;
+- a title that holds a strong tag, as in `The 8-Bit Harbour (2021)`, is cut before it;
+- `1. Glass Harbour (1994)` keeps the `1.` in its title, `[Group] Tin Comet S2 05` is no episode, and `S01E01+E02` is read
+  as a film title.
 
 ## 5. Tests
 Tables of made-up names for every rule, each folder rule and each table row; property tests (no panic, a title for every
