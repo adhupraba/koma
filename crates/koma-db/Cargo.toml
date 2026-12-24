@@ -19,6 +19,8 @@ rusqlite = { version = "0.44.0", default-features = false, features = ["hooks"] 
 tempfile = "3"
 
 [dependencies]
+# Titles without accents for sorting and search; `koma-library` and Slint use it already.
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 koma-core = { path = "../koma-core" }
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 thiserror = "2.0.21"

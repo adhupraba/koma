@@ -29,12 +29,14 @@ pub(crate) const CURRENT: Schemas = Schemas {
             UNIQUE (source, path)
         ) STRICT;
         CREATE INDEX files_by_hash ON files (hash);
-        -- Items without a match can share a key.
+        CREATE INDEX files_gone ON files (gone) WHERE gone IS NOT NULL;
+        -- Items without a match can share a key. sort_title is the title as it is sorted (title.rs).
         CREATE TABLE items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             kind TEXT NOT NULL CHECK (kind IN ('film', 'show', 'episode', 'other')),
             key TEXT,
             title TEXT NOT NULL,
+            sort_title TEXT NOT NULL,
             year INTEGER,
             show INTEGER REFERENCES items,
             season INTEGER,
@@ -45,6 +47,22 @@ pub(crate) const CURRENT: Schemas = Schemas {
         ) STRICT;
         CREATE INDEX items_by_key ON items (key);
         CREATE INDEX items_by_show ON items (show);
+        -- The orders of films and shows.
+        CREATE INDEX titles_by_added ON items (added, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX titles_by_title ON items (sort_title, year, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX titles_by_year ON items (year DESC, sort_title, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX items_to_review ON items (sort_title, year) WHERE state = 'review';
+        -- The words of titles and years, without accents. It holds no text of its own, and the triggers keep it as the items are.
+        CREATE VIRTUAL TABLE search USING fts5 (title, year, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
+        CREATE TRIGGER search_added AFTER INSERT ON items BEGIN
+            INSERT INTO search (rowid, title, year) VALUES (new.id, new.title, new.year);
+        END;
+        CREATE TRIGGER search_changed AFTER UPDATE OF title, year ON items BEGIN
+            INSERT OR REPLACE INTO search (rowid, title, year) VALUES (new.id, new.title, new.year);
+        END;
+        CREATE TRIGGER search_dropped AFTER DELETE ON items BEGIN
+            DELETE FROM search WHERE rowid = old.id;
+        END;
         -- chosen when the user chose the match for this file, and not only for another version.
         CREATE TABLE item_files (
             item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
@@ -89,6 +107,7 @@ pub(crate) const CURRENT: Schemas = Schemas {
             watched INTEGER NOT NULL DEFAULT 0,
             favourite INTEGER NOT NULL DEFAULT 0
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX user_state_in_progress ON user_state (played) WHERE position > 0;
         -- The matches that the user chose, for the fingerprint key of a file or the name key of a show. A file can hold
         -- several episodes: season and number as in its name, with ':' between them.
         CREATE TABLE choices (

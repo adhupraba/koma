@@ -17,10 +17,12 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `SourceId(i64)` — a source's id in `user.db`. `Source { id, name, root }` is a source, `SourceFolder { path, included, favourite }`
   what the user chose for one of its folders; `leaves_out(path)` compares whole names. The `Debug` of both leaves names and paths out.
 - `ItemKey` ([ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)) — the key of an item's state: `movie(id)`, `show(id)`,
-  `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()`. Its
+  `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()` and `stored(text)` back from it. Its
   `Debug` leaves the key out, because it can hold a title.
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.
+- `Card` with `CardKind::{Film, Show, Episode, Other}` and `Progress::{Unwatched, InProgress, Watched}` — what the screens show of an item; `TitleQuery { kind, progress, order, limit }`,
+  `SearchHits`, `LibraryCounts` and `ItemFile` — what they ask and get. The `Debug` of `Card` and `ItemFile` leaves titles and paths out.
 - `ItemState { position, watched, favourite }` — what the user did with an item; the default for one nobody has touched.
 - `VPath` — a file inside a source: `new(source, path)` (`Err(VPathError)` for an empty path, NUL, a backslash, a
   leading `/`, or an empty, `.` or `..` component), `source()`, `path()`, `is_in(folder)`.
