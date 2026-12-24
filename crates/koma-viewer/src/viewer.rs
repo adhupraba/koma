@@ -726,6 +726,31 @@ pub fn warmup_skip(sample_count: usize) -> usize {
     if sample_count > 20 { 10 } else { 0 }
 }
 
+/// How the subtitles of a `--measure` run reached the renderer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubtitleUploads {
+    /// Copied by the subtitle thread into an upload buffer.
+    pub staged: u32,
+    /// Copied by the UI thread, for want of an upload buffer.
+    pub direct: u32,
+    /// Those of `direct` after the first second of the run.
+    pub late_direct: u32,
+}
+
+impl SubtitleUploads {
+    /// Counts one upload, `since` the start of the run.
+    pub fn count(&mut self, staged: bool, since: Duration) {
+        if staged {
+            self.staged += 1;
+            return;
+        }
+        self.direct += 1;
+        if since > Duration::from_secs(1) {
+            self.late_direct += 1;
+        }
+    }
+}
+
 /// Computes percentile `p` in `[0.0, 1.0]` over `samples[skip..]`, returning `0.0` when empty.
 #[must_use]
 pub fn tail_percentile(samples: &mut [f64], skip: usize, p: f64) -> f64 {
@@ -1112,6 +1137,28 @@ mod tests {
         assert!((tail_percentile(&mut samples, 2, 0.75) - 4.0).abs() < f64::EPSILON);
         assert!((tail_percentile(&mut samples, 2, 1.0) - 5.0).abs() < f64::EPSILON);
         assert!((tail_percentile(&mut samples, 2, 1.5) - 5.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn subtitle_uploads_are_counted_by_their_way_and_time() {
+        let mut uploads = SubtitleUploads::default();
+        for (staged, millis) in [
+            (true, 0),
+            (false, 10),
+            (false, 1_000),
+            (false, 1_001),
+            (false, 5_000),
+            (true, 2_000),
+            (true, 3_000),
+        ] {
+            uploads.count(staged, Duration::from_millis(millis));
+        }
+        let expected = SubtitleUploads {
+            staged: 3,
+            direct: 4,
+            late_direct: 2,
+        };
+        assert_eq!(uploads, expected);
     }
 
     #[test]

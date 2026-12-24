@@ -19,8 +19,8 @@ use slint::{ComponentHandle, GraphicsAPI, Image, LogicalSize, RenderingState, Ti
 use crate::gpu::GpuContext;
 use crate::ui::ViewerWindow;
 use crate::viewer::{
-    Action, GlowLevel, Key, RenderSettings, Viewer, glass_panel_clip, needs_draw, tail_percentile,
-    title_suffix, warmup_skip,
+    Action, GlowLevel, Key, RenderSettings, SubtitleUploads, Viewer, glass_panel_clip, needs_draw,
+    tail_percentile, title_suffix, warmup_skip,
 };
 
 /// Timestamp pairs written per `--measure` draw: convert, scale, output, ambient sum, glass and subtitles.
@@ -120,6 +120,9 @@ struct MeasureState {
     started: Instant,
     limit: Duration,
     ui_ms: Vec<f64>,
+    /// Those of `ui_ms` in which the subtitles changed.
+    ui_change_ms: Vec<f64>,
+    uploads: SubtitleUploads,
     convert_ms: Vec<f64>,
     scale_ms: Vec<f64>,
     output_ms: Vec<f64>,
@@ -137,6 +140,8 @@ impl MeasureState {
             started: Instant::now(),
             limit: Duration::from_secs(secs),
             ui_ms: Vec::new(),
+            ui_change_ms: Vec::new(),
+            uploads: SubtitleUploads::default(),
             convert_ms: Vec::new(),
             scale_ms: Vec::new(),
             output_ms: Vec::new(),
@@ -157,6 +162,7 @@ impl MeasureState {
         // Drop initial warm-up frames when enough samples exist.
         let ui_skip = warmup_skip(self.ui_ms.len());
         let gpu_skip = warmup_skip(self.convert_ms.len());
+        let change_skip = warmup_skip(self.ui_change_ms.len());
         let frames = self.ui_ms.len().saturating_sub(ui_skip);
         tracing::info!(
             adapter = adapter_label,
@@ -164,6 +170,14 @@ impl MeasureState {
             frames,
             ui_p50_ms = tail_percentile(&mut self.ui_ms, ui_skip, 0.50),
             ui_p99_ms = tail_percentile(&mut self.ui_ms, ui_skip, 0.99),
+            ui_max_ms = tail_percentile(&mut self.ui_ms, ui_skip, 1.0),
+            subtitle_changes = self.ui_change_ms.len(),
+            ui_change_p50_ms = tail_percentile(&mut self.ui_change_ms, change_skip, 0.50),
+            ui_change_p99_ms = tail_percentile(&mut self.ui_change_ms, change_skip, 0.99),
+            ui_change_max_ms = tail_percentile(&mut self.ui_change_ms, change_skip, 1.0),
+            subtitles_staged = self.uploads.staged,
+            subtitles_direct = self.uploads.direct,
+            subtitles_direct_late = self.uploads.late_direct,
             gpu_convert_p50_ms = tail_percentile(&mut self.convert_ms, gpu_skip, 0.50),
             gpu_convert_p99_ms = tail_percentile(&mut self.convert_ms, gpu_skip, 0.99),
             gpu_scale_p50_ms = tail_percentile(&mut self.scale_ms, gpu_skip, 0.50),
@@ -190,8 +204,8 @@ struct RenderState {
     glass_texture: Option<wgpu::Texture>,
     has_drawn: bool,
     settings_changed: bool,
-    /// The renderer is new and has not been given the current subtitles.
-    new_renderer: bool,
+    /// The renderer is new or has lost the current subtitles, so they are given again.
+    lost_subtitles: bool,
     sized_from_monitor: bool,
     measure: Option<MeasureState>,
 }
@@ -380,7 +394,7 @@ pub fn run(
         glass_texture: None,
         has_drawn: false,
         settings_changed: false,
-        new_renderer: false,
+        lost_subtitles: false,
         sized_from_monitor: false,
         measure: None,
     }));
@@ -546,7 +560,7 @@ pub fn run(
                         }
                     }
                     rs.renderer = Some(Renderer::new(device));
-                    rs.new_renderer = true;
+                    rs.lost_subtitles = true;
                     if let Some(secs) = measure_secs {
                         rs.measure = Some(MeasureState::new(secs, device, queue));
                     }
@@ -608,7 +622,7 @@ pub fn run(
                         glass_texture,
                         has_drawn,
                         settings_changed,
-                        new_renderer,
+                        lost_subtitles,
                         measure,
                         ..
                     } = &mut *rs;
@@ -653,10 +667,20 @@ pub fn run(
                     let mut viewer_ref = viewer_cb.borrow_mut();
                     let settings = viewer_ref.render_settings();
                     // The renderer keeps the subtitles, so they are given only when they change.
-                    let fresh_subtitles = std::mem::take(new_renderer) || picture.fresh_subtitles;
+                    let fresh_subtitles = std::mem::take(lost_subtitles) || picture.fresh_subtitles;
                     if fresh_subtitles {
+                        let staged = picture.staged_subtitles.take();
                         let image = picture.subtitles.map(subtitle_image);
-                        if let Err(err) = renderer.set_subtitles(device, queue, image.as_ref()) {
+                        if let Some(m) = measure.as_mut()
+                            && image.is_some_and(|image| image.content.is_some())
+                        {
+                            m.uploads.count(staged.is_some(), m.started.elapsed());
+                        }
+                        if let Some(slot) = staged {
+                            renderer.set_subtitles_staged(device, slot);
+                        } else if let Err(err) =
+                            renderer.set_subtitles(device, queue, image.as_ref())
+                        {
                             log_render_error(&mut viewer_ref, err);
                             // A refused image leaves the old text; take it off. `None` cannot fail.
                             let _ = renderer.set_subtitles(device, queue, None);
@@ -739,6 +763,8 @@ pub fn run(
                                 Err(err) => {
                                     log_render_error(&mut viewer_ref, err);
                                     *has_drawn = false;
+                                    // The renderer may have hidden staged subtitles that were not copied.
+                                    *lost_subtitles = true;
                                 }
                             }
                         }
@@ -826,6 +852,9 @@ pub fn run(
 
                     if let Some(m) = measure.as_mut() {
                         m.ui_ms.push(ui_ms);
+                        if fresh_subtitles {
+                            m.ui_change_ms.push(ui_ms);
+                        }
                         if timed
                             && let Some(ts) = m.timestamps.as_ref()
                             && let Some([c, sc, o, a, g, s]) = ts.read_passes(device)
