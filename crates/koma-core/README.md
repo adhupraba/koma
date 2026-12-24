@@ -27,8 +27,8 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `jobs` — media probe summary (`HdrKind`, `ProbeInfo`, `FileProbe`, `ProbeError`, `MediaProbe`), title search
   (`SearchKind`, `SearchCandidate`, `SearchError`, `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
   `job_priority`, `Job`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
-  `JobStore` / `JobWrite` contracts. `ProbeInfo`, `SearchCandidate` and `MatchItem` redact titles, keys and
-  `details_json` from `Debug` (ADR-0028).
+  `JobStore` / `JobWrite` contracts (including `item_key` and `enqueue_matches_for_file`). `ProbeInfo`,
+  `SearchCandidate` and `MatchItem` redact titles, keys and `details_json` from `Debug` (ADR-0028).
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.
 - `Card` with `CardKind::{Film, Show, Episode, Other}` and `Progress::{Unwatched, InProgress, Watched}` — what the screens show of an item; `TitleQuery { kind, progress, order, limit }`,

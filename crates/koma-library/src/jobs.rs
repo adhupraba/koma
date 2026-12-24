@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
 use koma_core::{
-    FileId, Interrupt, ItemId, ItemKey, Job, JobKind, JobStore, JobTarget, LibraryFile,
+    FileId, FileStat, Interrupt, ItemId, ItemKey, Job, JobKind, JobStore, JobTarget, LibraryFile,
     MatchItemKind, MatchState, MediaProbe, MediaSource, ProbeError, SearchError, SearchKind,
     SourceError, SourceId, StoreError, TitleSearch, job_priority,
 };
@@ -107,14 +107,19 @@ pub fn run_next_job(
     };
     match job.target {
         JobTarget::Fingerprint(file_id) => {
+            if policy.playing_item.is_some() {
+                return Ok(StepOutcome::Idle);
+            }
             run_fingerprint(store, services.source, job, file_id, now, interrupt)
         }
         JobTarget::Probe(file_id) => match services.probe {
-            Some(probe) => run_probe(store, services.source, probe, job, file_id, now, interrupt),
-            None => Ok(StepOutcome::Idle),
+            Some(probe) if policy.playing_item.is_none() => {
+                run_probe(store, services.source, probe, job, file_id, now, interrupt)
+            }
+            _ => Ok(StepOutcome::Idle),
         },
         JobTarget::Match(item_id) => match services.search {
-            Some(search) => run_match(
+            Some(search) if policy.playing_item != Some(item_id) => run_match(
                 store,
                 search,
                 job,
@@ -123,7 +128,7 @@ pub fn run_next_job(
                 now,
                 interrupt,
             ),
-            None => Ok(StepOutcome::Idle),
+            _ => Ok(StepOutcome::Idle),
         },
     }
 }
@@ -142,6 +147,10 @@ pub fn run_ready_jobs(
 ) -> Result<RunReport, StoreError> {
     let mut report = RunReport::default();
     for _ in 0..max_jobs {
+        if interrupt.is_triggered() {
+            report.interrupted = true;
+            break;
+        }
         match run_next_job(store, services, policy, now, interrupt)? {
             StepOutcome::Idle => break,
             StepOutcome::Completed(_) => report.completed += 1,
@@ -186,11 +195,14 @@ fn run_fingerprint<'a>(
     store.write_jobs(now, &mut |batch| {
         applied = batch.set_fingerprint(file.id, file.stat, &hash)?;
         if applied {
+            batch.enqueue_matches_for_file(&file.path)?;
             batch.complete_job(job.id)?;
         }
         Ok(())
     })?;
-    finish_file_write(store, job, file_id, now, applied, needs_fingerprint)
+    finish_file_write(store, job, file_id, file.stat, now, applied, |current| {
+        Ok(needs_fingerprint(current))
+    })
 }
 
 fn needs_fingerprint(file: &LibraryFile) -> bool {
@@ -240,7 +252,9 @@ fn run_probe<'a>(
         }
         Err(_) => return defer_job(store, job, now),
     }
-    finish_file_write(store, job, file_id, now, applied, |current| !current.gone)
+    finish_file_write(store, job, file_id, file.stat, now, applied, |current| {
+        Ok(!current.gone && store.file_probe(file_id)?.is_none())
+    })
 }
 
 fn run_match(
@@ -303,14 +317,19 @@ fn run_match(
     match score::decide(&parsed, &score_candidates) {
         Decision::Accepted(index) => {
             let key = &deduped[index].key;
-            let show_tmdb = is_show.then(|| key.tmdb_show_id()).flatten();
-            let episodes = match show_tmdb {
-                Some(_) => store.show_episodes_to_match(item.id)?,
-                None => Vec::new(),
+            let episodes = if is_show {
+                store.show_episodes_to_match(item.id)?
+            } else {
+                Vec::new()
             };
             store.write_jobs(now, &mut |batch| {
-                batch.set_match(item.id, key, false)?;
-                if let Some(show_id) = show_tmdb {
+                let matched = batch.set_match(item.id, key, false)?;
+                if is_show
+                    && let Some(matched_id) = matched
+                    && let Some(show_id) = batch
+                        .item_key(matched_id)?
+                        .and_then(|stored| stored.tmdb_show_id())
+                {
                     for &(ep_id, season, episode) in &episodes {
                         if Some(ep_id) == playing_item {
                             batch.enqueue_job(JobTarget::Match(ep_id), job_priority::NORMAL)?;
@@ -372,15 +391,23 @@ fn finish_file_write(
     store: &dyn JobStore,
     job: Job,
     file_id: FileId,
+    original_stat: FileStat,
     now: SystemTime,
     applied: bool,
-    still_needed: impl FnOnce(&LibraryFile) -> bool,
+    still_needed: impl FnOnce(&LibraryFile) -> Result<bool, StoreError>,
 ) -> Result<StepOutcome, StoreError> {
     if applied {
         return Ok(StepOutcome::Completed(job.target));
     }
     match store.file(file_id)? {
-        Some(file) if still_needed(&file) => defer_job(store, job, now),
+        Some(current) if still_needed(&current)? => {
+            // A changed stat already fired `jobs_file_changed` to reset attempts and backoff; preserve that reset.
+            if current.stat == original_stat {
+                defer_job(store, job, now)
+            } else {
+                Ok(StepOutcome::Deferred(job.target))
+            }
+        }
         _ => complete_job(store, job, now),
     }
 }
@@ -395,7 +422,7 @@ fn complete_job(
 }
 
 fn defer_job(store: &dyn JobStore, job: Job, now: SystemTime) -> Result<StepOutcome, StoreError> {
-    let not_before = now + backoff_delay(job.attempts);
+    let not_before = now.checked_add(backoff_delay(job.attempts)).unwrap_or(now);
     store.write_jobs(now, &mut |batch| batch.fail_job(job.id, not_before))?;
     Ok(StepOutcome::Deferred(job.target))
 }

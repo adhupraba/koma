@@ -35,4 +35,5 @@ Branch: `feat/library-workers` from `main`.
    - Stage new `.rs` files, format, check mutant count stays well under 350.
    - Run `cargo xtask ci --base origin/main` under the build lock and memory scope.
    - Run independent whole-branch review (ADR-0036) with adversarial probes, fix findings, re-verify gate, open
-     PR and squash-merge once all 7 CI checks pass.
+     PR and squash-merge once all 10 required CI checks pass (`gate`, `mutants`, `package` on Linux, Windows and
+     macOS, plus `flatpak`; macOS CI is currently paused by owner request per `docs/progress.md`).

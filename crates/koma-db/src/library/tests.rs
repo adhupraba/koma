@@ -1856,6 +1856,13 @@ const CHANGES: &[Change] = &[
             .databases
             .write(day(204), |batch| batch.complete_job(job.id))
     },
+    |library| {
+        let path = library.path("d");
+        library.databases.write(day(205), |batch| {
+            let _ = batch.item_key(ItemId(1))?;
+            batch.enqueue_matches_for_file(&path)
+        })
+    },
 ];
 
 fn file_id(library: &Library, path: &str) -> Result<FileId, DbError> {

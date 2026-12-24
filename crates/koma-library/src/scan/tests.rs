@@ -1179,19 +1179,30 @@ fn store_errors_propagate() {
 
 #[test]
 fn enqueue_job_errors_propagate() {
-    let source = MemorySource::new().with_dir(None, vec![file_entry("Film (1994).mkv", 10, 1)]);
-    let ep_src = MemorySource::new().with_dir(None, vec![file_entry("Show.S01E01.mkv", 10, 1)]);
-    for at in 1..=4 {
+    let source = MemorySource::new().with_dir(None, vec![file_entry("Film (1994).mkv", 0, 1)]);
+    let ep_src = MemorySource::new().with_dir(None, vec![file_entry("Show.S01E01.mkv", 0, 1)]);
+    for at in 1..=3 {
         let store = RecordingStore::default();
         store.inner.lock().unwrap().fail_enqueue_at = at;
         assert!(
             scan_source(SRC, &ep_src, &store, t(10), &Interrupt::new()).is_err(),
-            "ep enqueue {at}"
+            "zero-byte ep enqueue {at}"
         );
     }
     let film_store = RecordingStore::default();
-    film_store.inner.lock().unwrap().fail_enqueue_at = 3;
+    film_store.inner.lock().unwrap().fail_enqueue_at = 2;
     assert!(scan_source(SRC, &source, &film_store, t(10), &Interrupt::new()).is_err());
+
+    let nonempty_ep =
+        MemorySource::new().with_dir(None, vec![file_entry("Show.S01E01.mkv", 10, 1)]);
+    for at in 1..=2 {
+        let store = RecordingStore::default();
+        store.inner.lock().unwrap().fail_enqueue_at = at;
+        assert!(
+            scan_source(SRC, &nonempty_ep, &store, t(10), &Interrupt::new()).is_err(),
+            "nonempty ep enqueue {at}"
+        );
+    }
 
     let changed_src = MemorySource::new().with_dir(
         None,
@@ -1787,20 +1798,20 @@ fn scanner_enqueues_expected_jobs_for_new_changed_and_returned_files() {
     assert!(!jobs.contains(&(JobTarget::Fingerprint(FileId(6)), job_priority::FINGERPRINT)));
     assert!(jobs.contains(&(JobTarget::Probe(FileId(6)), job_priority::NORMAL)));
     assert!(jobs.contains(&(JobTarget::Match(ItemId(1)), job_priority::NORMAL)));
-    // New Film (file 7, item 2): Fingerprint, Probe, Match.
+    // New non-empty Film (file 7, item 2): Fingerprint, Probe only (Match is queued after fingerprinting).
     assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(7)), job_priority::FINGERPRINT)));
     assert!(jobs.contains(&(JobTarget::Probe(FileId(7)), job_priority::NORMAL)));
-    assert!(jobs.contains(&(JobTarget::Match(ItemId(2)), job_priority::NORMAL)));
-    // New absolute episode (file 8, show 3, ep 4): Fingerprint, Probe, Match(show 3), no Match(ep 4).
+    assert!(!jobs.contains(&(JobTarget::Match(ItemId(2)), job_priority::NORMAL)));
+    // New non-empty absolute episode (file 8, show 3, ep 4): Fingerprint, Probe only.
     assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(8)), job_priority::FINGERPRINT)));
     assert!(jobs.contains(&(JobTarget::Probe(FileId(8)), job_priority::NORMAL)));
-    assert!(jobs.contains(&(JobTarget::Match(ItemId(3)), job_priority::NORMAL)));
+    assert!(!jobs.contains(&(JobTarget::Match(ItemId(3)), job_priority::NORMAL)));
     assert!(!jobs.contains(&(JobTarget::Match(ItemId(4)), job_priority::NORMAL)));
-    // New seasonal episode (file 9, show 5, ep 6): Fingerprint, Probe, Match(show 5), Match(ep 6).
+    // New non-empty seasonal episode (file 9, show 5, ep 6): Fingerprint, Probe only.
     assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(9)), job_priority::FINGERPRINT)));
     assert!(jobs.contains(&(JobTarget::Probe(FileId(9)), job_priority::NORMAL)));
-    assert!(jobs.contains(&(JobTarget::Match(ItemId(5)), job_priority::NORMAL)));
-    assert!(jobs.contains(&(JobTarget::Match(ItemId(6)), job_priority::NORMAL)));
+    assert!(!jobs.contains(&(JobTarget::Match(ItemId(5)), job_priority::NORMAL)));
+    assert!(!jobs.contains(&(JobTarget::Match(ItemId(6)), job_priority::NORMAL)));
     // New Other clip (file 10, item 7): Fingerprint, Probe (no Match).
     assert!(jobs.contains(&(
         JobTarget::Fingerprint(FileId(10)),
@@ -1808,4 +1819,85 @@ fn scanner_enqueues_expected_jobs_for_new_changed_and_returned_files() {
     )));
     assert!(jobs.contains(&(JobTarget::Probe(FileId(10)), job_priority::NORMAL)));
     assert!(!jobs.contains(&(JobTarget::Match(ItemId(7)), job_priority::NORMAL)));
+}
+
+#[test]
+fn scanner_enqueues_jobs_for_returned_changed_and_zero_byte_items() {
+    let store = RecordingStore::with_files(vec![
+        LibraryFile {
+            id: FileId(1),
+            path: vpath("RetDoneChanged.mkv"),
+            stat: stat(100, 1),
+            gone: true,
+            fingerprinted: true,
+        },
+        LibraryFile {
+            id: FileId(2),
+            path: vpath("RetZeroToFull.mkv"),
+            stat: stat(0, 1),
+            gone: true,
+            fingerprinted: false,
+        },
+        LibraryFile {
+            id: FileId(3),
+            path: vpath("RetFullToZero.mkv"),
+            stat: stat(50, 1),
+            gone: true,
+            fingerprinted: false,
+        },
+    ]);
+    let source = MemorySource::new().with_dir(
+        None,
+        vec![
+            file_entry("RetDoneChanged.mkv", 200, 2),
+            file_entry("RetZeroToFull.mkv", 80, 2),
+            file_entry("RetFullToZero.mkv", 0, 2),
+            file_entry("ZeroShow S01E01.mkv", 0, 2),
+            file_entry("ZeroShow - 05.mkv", 0, 2),
+            file_entry("Multi (2020) CD1.mkv", 0, 2),
+        ],
+    );
+    let report = scan_source(SRC, &source, &store, t(10), &Interrupt::new()).unwrap();
+    assert_eq!(report.returned, 3);
+    assert_eq!(report.changed, 0);
+    assert_eq!(report.added, 3);
+
+    let jobs = store.inner.lock().unwrap().jobs.clone();
+    // Returned + changed (previously fingerprinted -> non-empty): Fingerprint + Probe.
+    assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(1)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(1)), job_priority::NORMAL)));
+    // Returned + changed (previously 0-byte -> non-empty): Fingerprint + Probe.
+    assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(2)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(2)), job_priority::NORMAL)));
+    // Returned + changed (previously non-empty un-fingerprinted -> 0-byte): Probe only.
+    assert!(!jobs.contains(&(JobTarget::Fingerprint(FileId(3)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(3)), job_priority::NORMAL)));
+    // Alphabetical order: Multi CD1 (item 1), ZeroShow - 05.mkv (show 2, ep 3), ZeroShow S01E01.mkv (show 4, ep 5).
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(1)), job_priority::NORMAL)));
+    // Zero-byte absolute episode (show 2, ep 3): Match(show 2), no Match(ep 3).
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(2)), job_priority::NORMAL)));
+    assert!(!jobs.contains(&(JobTarget::Match(ItemId(3)), job_priority::NORMAL)));
+    // Zero-byte seasonal episode (show 4, ep 5): Match(show 4) and Match(ep 5).
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(4)), job_priority::NORMAL)));
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(5)), job_priority::NORMAL)));
+
+    // Zero-byte second part joining an existing film does not enqueue another Match job.
+    let part_store = RecordingStore::with_files(vec![LibraryFile {
+        id: FileId(1),
+        path: vpath("Multi (2020) CD1.mkv"),
+        stat: stat(0, 1),
+        gone: false,
+        fingerprinted: false,
+    }]);
+    part_store.inner.lock().unwrap().film_for_part = Some(ItemId(42));
+    let part_source = MemorySource::new().with_dir(
+        None,
+        vec![
+            file_entry("Multi (2020) CD1.mkv", 0, 1),
+            file_entry("Multi (2020) CD2.mkv", 0, 2),
+        ],
+    );
+    scan_source(SRC, &part_source, &part_store, t(10), &Interrupt::new()).unwrap();
+    let part_jobs = part_store.inner.lock().unwrap().jobs.clone();
+    assert!(!part_jobs.contains(&(JobTarget::Match(ItemId(42)), job_priority::NORMAL)));
 }

@@ -580,17 +580,52 @@ fn show_episodes_to_match_orders_and_filters_episodes() {
         let ep_found = add_episode(batch, &lib, show, "s1e3.mkv", Some(1), 3)?;
         let _ep_abs = add_episode(batch, &lib, show, "abs5.mkv", None, 5)?;
         let ep_chosen = add_episode(batch, &lib, show, "s1e4.mkv", Some(1), 4)?;
+        let ep_zero = batch.save_file(&lib.path("s1e5_zero.mkv"), stat(0, day(1)))?;
+        let ep_zero_id = batch.add_item(
+            ItemKind::Episode {
+                show,
+                season: Some(1),
+                episode: 5,
+            },
+            "s1e5_zero.mkv",
+            None,
+        )?;
+        batch.add_part(ep_zero_id, ep_zero, 1)?;
+        let gone_file = batch.save_file(&lib.path("s1e6_gone.mkv"), stat(5, day(1)))?;
+        let ep_gone_id = batch.add_item(
+            ItemKind::Episode {
+                show,
+                season: Some(1),
+                episode: 6,
+            },
+            "s1e6_gone.mkv",
+            None,
+        )?;
+        batch.add_part(ep_gone_id, gone_file, 1)?;
+        batch.file_gone(gone_file)?;
         let other_show = batch.add_show(
             &ItemKey::unmatched_show("other", Some(2021)).unwrap(),
             "Other",
             Some(2021),
         )?;
         let _other_ep = add_episode(batch, &lib, other_show, "o_s1e1.mkv", Some(1), 1)?;
+        // Fingerprint the live non-empty episodes so they become eligible; leave s1e2 un-fingerprinted.
+        for name in ["s0e1.mkv", "s1e1.mkv", "s1e1b.mkv"] {
+            let file = batch.save_file(&lib.path(name), stat(5, day(1)))?;
+            batch.set_fingerprint(file, stat(5, day(1)), &[name.as_bytes()[3]; 32])?;
+        }
         batch.needs_review(ep_s1e2)?;
         batch.set_match(ep_found, &ItemKey::episode(50, 1, 3), false)?;
         batch.set_match(ep_chosen, &ItemKey::episode(50, 1, 4), true)?;
-        Ok((show, ep_s0e1, ep_s1e1, ep_s1e1_dup, ep_s1e2))
+        Ok((
+            show,
+            ep_s0e1,
+            ep_s1e1,
+            ep_s1e1_dup,
+            (ep_zero_id, ep_gone_id),
+        ))
     });
+    let (ep_zero_id, ep_gone_id) = ep_s1e2;
 
     assert_eq!(
         lib.databases.show_episodes_to_match(show_id),
@@ -598,9 +633,173 @@ fn show_episodes_to_match_orders_and_filters_episodes() {
             (ep_s0e1, 0, 1),
             (ep_s1e1, 1, 1),
             (ep_s1e1_dup, 1, 1),
-            (ep_s1e2, 1, 2),
+            (ep_zero_id, 1, 5),
+            (ep_gone_id, 1, 6),
         ])
     );
+
+    // Once s1e2 is fingerprinted, it becomes eligible (review state still included).
+    let s1e2_file = lib.write(day(1), |batch| {
+        let file = batch.save_file(&lib.path("s1e2.mkv"), stat(5, day(1)))?;
+        batch.set_fingerprint(file, stat(5, day(1)), &[99; 32])?;
+        Ok(file)
+    });
+    let _ = s1e2_file;
+    let after = lib.databases.show_episodes_to_match(show_id).unwrap();
+    assert!(after.iter().any(|&(_, season, ep)| (season, ep) == (1, 2)));
+}
+
+#[test]
+fn item_key_reads_stored_unkeyed_and_missing_items() {
+    let lib = Library::new();
+    let (file_id, keyed_film) = lib.add_film("keyed.mkv", stat(10, day(1)));
+    let (_, unkeyed_film) = lib.add_film("unkeyed.mkv", stat(10, day(1)));
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(file_id, stat(10, day(1)), &[1; 32])?;
+        assert_eq!(batch.item_key(ItemId(999))?, None);
+        assert_eq!(batch.item_key(unkeyed_film)?, None);
+        assert_eq!(
+            batch.item_key(keyed_film)?,
+            Some(ItemKey::file(10, &[1; 32]))
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn enqueue_matches_for_file_filters_kinds_states_keys_and_gone() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let (film_file, film_keyed) = lib.add_film("film.mkv", s1);
+    let (part1_file, part2_file, film_multi) = lib.write(day(1), |batch| {
+        let p1 = batch.save_file(&lib.path("m_cd1.mkv"), s1)?;
+        let p2 = batch.save_file(&lib.path("m_cd2.mkv"), s1)?;
+        let item = batch.add_item(ItemKind::Film, "Multi", Some(2020))?;
+        batch.add_part(item, p1, 1)?;
+        batch.add_part(item, p2, 2)?;
+        Ok((p1, p2, item))
+    });
+    let (_, film_review) = lib.add_film("review.mkv", s1);
+    let (_, film_found) = lib.add_film("found.mkv", s1);
+    let (_, film_chosen) = lib.add_film("chosen.mkv", s1);
+    let (gone_file, film_gone) = lib.add_film("gone.mkv", s1);
+    let (show_none, ep_s1e1, ep_abs, show_rev, ep_rev_show, other_file) =
+        lib.write(day(1), |batch| {
+            let show = batch.add_show(
+                &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                "Beacon",
+                Some(2021),
+            )?;
+            let ep_s1e1 = add_episode(batch, &lib, show, "b_s1e1.mkv", Some(1), 1)?;
+            let ep_abs = add_episode(batch, &lib, show, "b_05.mkv", None, 5)?;
+            let show_rev = batch.add_show(
+                &ItemKey::unmatched_show("fog", Some(2022)).unwrap(),
+                "Fog",
+                Some(2022),
+            )?;
+            batch.needs_review(show_rev)?;
+            let ep_rev_show = add_episode(batch, &lib, show_rev, "f_s1e1.mkv", Some(1), 1)?;
+            let other_file = batch.save_file(&lib.path("clip.mkv"), s1)?;
+            let other = batch.add_item(ItemKind::Other, "clip.mkv", None)?;
+            batch.add_part(other, other_file, 1)?;
+            batch.set_fingerprint(film_file, s1, &[1; 32])?;
+            batch.set_fingerprint(part2_file, s1, &[2; 32])?;
+            batch.set_fingerprint(gone_file, s1, &[3; 32])?;
+            batch.file_gone(gone_file)?;
+            batch.needs_review(film_review)?;
+            batch.set_match(film_found, &ItemKey::movie(10), false)?;
+            batch.set_match(film_chosen, &ItemKey::movie(11), true)?;
+            Ok((show, ep_s1e1, ep_abs, show_rev, ep_rev_show, other_file))
+        });
+    let _ = (part1_file, film_gone, other_file);
+
+    let queued = |lib: &Library| -> Vec<JobTarget> {
+        let mut out = Vec::new();
+        while let Some(job) = lib
+            .databases
+            .next_job(day(1), &[JobKind::Match], None)
+            .unwrap()
+        {
+            out.push(job.target);
+            lib.write(day(1), |batch| batch.complete_job(job.id));
+        }
+        out
+    };
+
+    lib.write(day(1), |batch| {
+        for name in [
+            "film.mkv",
+            "m_cd2.mkv",
+            "review.mkv",
+            "found.mkv",
+            "chosen.mkv",
+            "gone.mkv",
+            "missing.mkv",
+            "b_s1e1.mkv",
+            "b_05.mkv",
+            "f_s1e1.mkv",
+            "clip.mkv",
+        ] {
+            batch.enqueue_matches_for_file(&lib.path(name))?;
+        }
+        Ok(())
+    });
+    let targets = queued(&lib);
+    assert!(targets.contains(&JobTarget::Match(film_keyed)));
+    assert!(!targets.contains(&JobTarget::Match(film_multi)));
+    assert!(!targets.contains(&JobTarget::Match(film_review)));
+    assert!(!targets.contains(&JobTarget::Match(film_found)));
+    assert!(!targets.contains(&JobTarget::Match(film_chosen)));
+    assert!(!targets.contains(&JobTarget::Match(film_gone)));
+    assert!(targets.contains(&JobTarget::Match(show_none)));
+    assert!(targets.contains(&JobTarget::Match(ep_s1e1)));
+    assert!(!targets.contains(&JobTarget::Match(ep_abs)));
+    assert!(!targets.contains(&JobTarget::Match(show_rev)));
+    assert!(targets.contains(&JobTarget::Match(ep_rev_show)));
+
+    // Fingerprinting part 1 sets the multi-part film's key so it becomes eligible.
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(part1_file, s1, &[4; 32])?;
+        batch.enqueue_matches_for_file(&lib.path("m_cd1.mkv"))
+    });
+    assert_eq!(queued(&lib), vec![JobTarget::Match(film_multi)]);
+}
+
+#[test]
+fn enqueue_matches_for_file_propagates_sqlite_errors() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let (film_file, _) = lib.add_film("film.mkv", s1);
+    lib.write(day(1), |batch| {
+        let show = batch.add_show(
+            &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+            "Beacon",
+            Some(2021),
+        )?;
+        let _ = add_episode(batch, &lib, show, "b_s1e1.mkv", Some(1), 1)?;
+        batch.set_fingerprint(film_file, s1, &[1; 32]).map(drop)
+    });
+    let left = Arc::new(AtomicUsize::new(0));
+    fail_first(&lib.databases, &left);
+    for path in ["film.mkv", "b_s1e1.mkv"] {
+        let mut saw_err = false;
+        let mut saw_ok = false;
+        for step in 1..20 {
+            left.store(step, Ordering::SeqCst);
+            let res = lib.databases.write(day(1), |batch| {
+                batch.enqueue_matches_for_file(&lib.path(path))
+            });
+            left.store(0, Ordering::SeqCst);
+            match res {
+                Ok(()) => {
+                    saw_ok = true;
+                    break;
+                }
+                Err(_) => saw_err = true,
+            }
+        }
+        assert!(saw_err && saw_ok, "{path}");
+    }
 }
 
 #[test]
@@ -690,6 +889,7 @@ fn job_queue_orders_prioritizes_skips_and_retries() {
         .unwrap();
     assert_eq!(retried.target, JobTarget::Match(item_a));
     assert_eq!(retried.attempts, 1);
+    assert_eq!(retried.priority, job_priority::VISIBLE);
     assert_eq!(retried.not_before, retry_at);
 
     // Re-enqueueing does not reset backoff.
@@ -896,8 +1096,9 @@ fn databases_work_through_the_job_store_trait() {
     store
         .write_jobs(day(1), &mut |batch| {
             batch.set_fingerprint(file_id, s1, &[5; 32])?;
+            assert_eq!(batch.item_key(item_id)?, Some(ItemKey::file(10, &[5; 32])));
+            batch.enqueue_matches_for_file(&lib.path("trait.mkv"))?;
             batch.set_probe(file_id, s1, &probe(HdrKind::Hdr10))?;
-            batch.enqueue_job(JobTarget::Match(item_id), job_priority::NORMAL)?;
             batch.needs_review(item_id)?;
             Ok(())
         })
@@ -917,8 +1118,10 @@ fn databases_work_through_the_job_store_trait() {
         .next_job(day(1), &[JobKind::Match], None)
         .unwrap()
         .unwrap();
+    assert_eq!(job.priority, job_priority::NORMAL);
     store
         .write_jobs(day(1), &mut |batch| {
+            batch.enqueue_job(JobTarget::Match(item_id), job_priority::VISIBLE)?;
             batch.set_probe_error(file_id, s1, "err")?;
             assert_eq!(
                 batch.set_match(item_id, &ItemKey::movie(99), false)?,
@@ -944,6 +1147,7 @@ fn databases_work_through_the_job_store_trait() {
         .unwrap()
         .unwrap();
     assert_eq!(retried.attempts, 1);
+    assert_eq!(retried.priority, job_priority::VISIBLE);
     store
         .write_jobs(day(2), &mut |batch| batch.complete_job(retried.id))
         .unwrap();

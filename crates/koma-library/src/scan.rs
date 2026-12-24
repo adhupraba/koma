@@ -393,10 +393,17 @@ fn is_excluded(folders: &[SourceFolder], path: &VPath) -> bool {
     folders.iter().any(|folder| folder.leaves_out(path))
 }
 
+struct SavedFile {
+    path: VPath,
+    stat: FileStat,
+    returned: bool,
+    stat_changed: bool,
+    fingerprinted: bool,
+}
+
 struct FileDiff {
     to_mark_gone: Vec<FileId>,
-    /// `(path, stat, returned, fingerprinted)` — `returned` is true for previously gone files, false for stat changes.
-    to_save: Vec<(VPath, FileStat, bool, bool)>,
+    to_save: Vec<SavedFile>,
     new_files: Vec<(VPath, FileStat)>,
 }
 
@@ -421,10 +428,15 @@ fn diff_files(
     for file in in_scope {
         if let Some((_, stat)) = walked.seen_files.get(file.path.path()) {
             known_seen.insert(file.path.path());
-            if file.gone {
-                to_save.push((file.path.clone(), *stat, true, file.fingerprinted));
-            } else if *stat != file.stat {
-                to_save.push((file.path.clone(), *stat, false, file.fingerprinted));
+            let stat_changed = *stat != file.stat;
+            if file.gone || stat_changed {
+                to_save.push(SavedFile {
+                    path: file.path.clone(),
+                    stat: *stat,
+                    returned: file.gone,
+                    stat_changed,
+                    fingerprinted: file.fingerprinted,
+                });
             }
         } else {
             match check_absence(start, &file.path, &walked.listed_dirs) {
@@ -643,25 +655,25 @@ fn apply_diff(
             return Ok(());
         }
         store.write(now, &mut |batch| {
-            for (path, stat, is_returned, fingerprinted) in chunk {
-                let file_id = batch.save_file(path, *stat)?;
-                if !*is_returned {
-                    if stat.size > 0 {
+            for entry in chunk {
+                let file_id = batch.save_file(&entry.path, entry.stat)?;
+                if entry.stat_changed {
+                    if entry.stat.size > 0 {
                         batch.enqueue_job(
                             JobTarget::Fingerprint(file_id),
                             job_priority::FINGERPRINT,
                         )?;
                     }
                     batch.enqueue_job(JobTarget::Probe(file_id), job_priority::NORMAL)?;
-                } else if !*fingerprinted && stat.size > 0 {
+                } else if !entry.fingerprinted && entry.stat.size > 0 {
                     batch
                         .enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
                 }
             }
             Ok(())
         })?;
-        for &(_, _, is_returned, _) in chunk {
-            if is_returned {
+        for entry in chunk {
+            if entry.returned {
                 report.returned += 1;
             } else {
                 report.changed += 1;
@@ -749,7 +761,10 @@ fn write_new_item(
             };
             let part_number = part.as_ref().map_or(1, |(number, _)| *number);
             batch.add_part(item_id, file_id, part_number)?;
-            batch.enqueue_job(JobTarget::Match(item_id), job_priority::NORMAL)?;
+            // Non-empty files queue Match after fingerprinting so watch history on the content key is preserved.
+            if stat.size == 0 && existing.is_none() {
+                batch.enqueue_job(JobTarget::Match(item_id), job_priority::NORMAL)?;
+            }
             if let Some((_, key)) = part {
                 part_groups.entry(key.clone()).or_default().push(file_id);
             }
@@ -764,7 +779,9 @@ fn write_new_item(
             episode_title,
         } => {
             let show = batch.add_show(show_key, show_title, *show_year)?;
-            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            if stat.size == 0 {
+                batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            }
             for episode in *first..=*last {
                 let item = batch.add_item(
                     ItemKind::Episode {
@@ -776,7 +793,7 @@ fn write_new_item(
                     None,
                 )?;
                 batch.add_part(item, file_id, 1)?;
-                if season.is_some() {
+                if stat.size == 0 && season.is_some() {
                     batch.enqueue_job(JobTarget::Match(item), job_priority::NORMAL)?;
                 }
             }

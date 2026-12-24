@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn small_and_boundary_files_hash_whole_without_overlap() {
         let w = usize::try_from(WINDOW).unwrap();
-        for len in [1, 100, w, w + 36 * 1024, 2 * w] {
+        for len in [1, 100, w - 1, w, w + 1, w + 36 * 1024, 2 * w - 1, 2 * w] {
             let data = pattern(len);
             let mut stream = MemoryRandomAccess::new(data.clone(), Interrupt::new());
             assert_eq!(
@@ -164,6 +164,7 @@ mod tests {
         let mut stream = MemoryRandomAccess::new(data.clone(), Interrupt::new());
         assert_eq!(compute(&mut stream, 1023), Ok(None));
         assert_eq!(compute(&mut stream, 1025), Ok(None));
+        assert_eq!(compute(&mut stream, u64::MAX), Ok(None));
 
         let mut truncated =
             UnknownSizeStream(MemoryRandomAccess::new(data.clone(), Interrupt::new()));

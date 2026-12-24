@@ -33,11 +33,14 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 ## Invariants
 - `name`, `score` and `title` are pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
 - `scan` reaches files and the database only through `koma_core::{MediaSource, LibraryStore}` (`StoreError`,
-  ADR-0019) and emits no logs or paths (ADR-0028). It enqueues `Fingerprint` (skipping 0-byte files), `Probe` (new and
-  changed files) and `Match` (films, shows and seasonal episodes; never `Other` videos) in the same batch.
+  ADR-0019) and emits no logs or paths (ADR-0028). It enqueues `Fingerprint` (skipping 0-byte files) for new,
+  stat-changed and returned un-fingerprinted files, `Probe` for new and stat-changed files, and `Match` immediately
+  only for 0-byte new films (not extra parts) and episodes; non-empty files enqueue `Match` after fingerprinting so
+  watch history on the content key is preserved (ADR-0063).
 - `jobs` pauses fingerprinting and probing while `RunPolicy::playing_item` is set, never rekeys the playing item (it
-  re-enqueues its `Match` job when its parent show matches), deduplicates search candidates by `ItemKey`, and leaves
-  interrupted jobs ready without bumping retry attempts.
+  re-enqueues its `Match` job when its parent show matches), propagates the show's actual stored TMDB key inside the
+  match transaction, preserves `jobs_file_changed` backoff resets on concurrent stat changes, deduplicates search
+  candidates by `ItemKey`, and leaves interrupted jobs ready without bumping retry attempts.
 - An empty root listing on a source with known files, or a failed root listing, is treated as unavailable and writes
   nothing. Links and `Other` entries are never followed and never treated as deleted. Missing files are marked gone
   before returned, changed or new files are saved.
