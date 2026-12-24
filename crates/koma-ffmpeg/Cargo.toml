@@ -27,3 +27,8 @@ thiserror = "2.0.21"
 koma-features = { path = "../koma-features" }
 # The in-memory RandomAccess fake for the tests.
 koma-core = { path = "../koma-core", features = ["fakes"] }
+# Used by the scan example and benchmark (`examples/scan.rs`).
+koma-db = { path = "../koma-db" }
+koma-library = { path = "../koma-library" }
+koma-sources = { path = "../koma-sources" }
+tempfile = "3"

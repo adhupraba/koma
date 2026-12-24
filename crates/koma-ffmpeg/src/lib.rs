@@ -16,6 +16,7 @@ mod info;
 mod io;
 mod live;
 mod log;
+mod media_probe;
 mod probe;
 mod samples;
 mod subtitle;
@@ -48,6 +49,7 @@ pub use info::{
     Attachment, AudioInfo, ChapterInfo, Disposition, MediaInfo, Rational, StreamInfo, StreamKind,
     VideoInfo,
 };
+pub use media_probe::FfmpegProbe;
 pub use version::{Versions, check_versions};
 
 /// Checks that the FFmpeg libraries loaded at run time have the major versions Koma was built for, and returns
