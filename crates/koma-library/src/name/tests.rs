@@ -1,0 +1,758 @@
+//! Tables of made-up names. Each row is a path and what `parse` reads, written by `show`.
+
+use super::*;
+
+/// Everything `name` holds, in one line: title, year, episodes, episode title, part, extra, tags, group, checksum.
+fn show(name: &ParsedName) -> String {
+    let mut line = name.title.clone();
+    let mut add = |text: String| {
+        line.push_str(" | ");
+        line.push_str(&text);
+    };
+    if let Some(year) = name.year {
+        add(year.to_string());
+    }
+    if let Some(Episodes {
+        season,
+        first,
+        last,
+    }) = name.episodes
+    {
+        let season = season.map_or(String::new(), |season| format!("s{season}"));
+        add(format!("{season}e{first}-{last}"));
+    }
+    if let Some(title) = &name.episode_title {
+        add(format!("'{title}'"));
+    }
+    if let Some(part) = name.part {
+        add(format!("part {part}"));
+    }
+    if name.extra {
+        add("extra".to_owned());
+    }
+    let tags = &name.tags;
+    if let Some(resolution) = tags.resolution {
+        add(format!("{resolution}p"));
+    }
+    if let Some(source) = tags.source {
+        add(format!("{source:?}"));
+    }
+    if let Some(video) = tags.video {
+        add(format!("{video:?}"));
+    }
+    if let Some(depth) = tags.bit_depth {
+        add(format!("{depth}bit"));
+    }
+    if let Some(audio) = tags.audio {
+        add(format!("{audio:?}"));
+    }
+    if let Some(edition) = tags.edition {
+        add(format!("{edition:?}"));
+    }
+    if let Some(group) = &tags.group {
+        add(format!("by {group}"));
+    }
+    if let Some(crc) = name.crc {
+        add(format!("{crc:08X}"));
+    }
+    line
+}
+
+#[track_caller]
+fn check(rows: &[(&str, &str)]) {
+    let wrong: Vec<String> = rows
+        .iter()
+        .map(|(path, expected)| (path, expected, show(&parse(path))))
+        .filter(|(_, expected, read)| *expected != read)
+        .map(|(path, expected, read)| format!("{path}\n  expected {expected}\n  read     {read}"))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn films_in_the_shapes_of_the_sample_media() {
+    check(&[
+        (
+            "Paper.Lantern.2026.1080p.BluRay.x264.AAC5.1-[GROUP].mp4",
+            "Paper Lantern | 2026 | 1080p | BluRay | H264 | Aac | by GROUP",
+        ),
+        (
+            "Paper Lantern (2026) [1080p] [WEBRip] [x265] [10bit] [GROUP - GROUP2]/Paper.Lantern.2026.1080p.WEBRip.x265.10bit.AAC-[GROUP - GROUP2].mp4",
+            "Paper Lantern | 2026 | 1080p | WebRip | Hevc | 10bit | Aac | by GROUP - GROUP2",
+        ),
+        (
+            "Glass Harbour (1981) [REPACK] [1080p] [BluRay] [GROUP].mkv",
+            "Glass Harbour | 1981 | 1080p | BluRay | by GROUP",
+        ),
+        (
+            "Glass Harbour (1994) [1080p].mkv",
+            "Glass Harbour | 1994 | 1080p",
+        ),
+        (
+            "Glass.Harbour.1994.2160p.WEB-DL.DDP5.1.H.265-GROUP.mkv",
+            "Glass Harbour | 1994 | 2160p | Web | Hevc | Eac3 | by GROUP",
+        ),
+    ]);
+}
+
+#[test]
+fn episodes_in_the_shapes_of_the_sample_media() {
+    let folders = "Tin Comet 1080p Dual Audio BDRip x265-GROUP/Tin Comet S02 1080p Dual Audio BDRip 10 bits DD+ x265-GROUP";
+    let tags = "1080p | BluRay | Hevc | 10bit | Eac3 | by GROUP | 1A2B3C4D";
+    check(&[
+        (
+            &format!("{folders}/S02E01-First Light [1A2B3C4D].mkv"),
+            &format!("Tin Comet | s2e1-1 | 'First Light' | {tags}"),
+        ),
+        (
+            &format!("{folders}/S02E02-First Light, First Light 2 [1A2B3C4D].mkv"),
+            &format!("Tin Comet | s2e2-2 | 'First Light, First Light 2' | {tags}"),
+        ),
+    ]);
+}
+
+#[test]
+fn titles_keep_their_own_dots_and_hyphens() {
+    check(&[
+        ("Dr. Example (1994).mkv", "Dr. Example | 1994"),
+        ("Dr._Example_(1994).mkv", "Dr Example | 1994"),
+        ("Moth-Man.Returns.1994.mkv", "Moth-Man Returns | 1994"),
+        ("Glass   Harbour - (1994).mkv", "Glass Harbour | 1994"),
+        (
+            "Glass Harbour, Again! (1994).mkv",
+            "Glass Harbour, Again! | 1994",
+        ),
+        (
+            "Glass Harbour (Second Tide) (1994).mkv",
+            "Glass Harbour (Second Tide) | 1994",
+        ),
+        (
+            "Glass Harbour (Second Tide.mkv",
+            "Glass Harbour (Second Tide)",
+        ),
+        ("Été à Paris (1994).mkv", "Été à Paris | 1994"),
+        ("玻璃港.1994.1080p.mkv", "玻璃港 | 1994 | 1080p"),
+        ("Glass Harbour.mkv", "Glass Harbour"),
+        ("Glass Harbour {id-7}.mkv", "Glass Harbour"),
+        (
+            "Glass Harbour [Some Note].mkv",
+            "Glass Harbour | by Some Note",
+        ),
+        ("Glass Harbour", "Glass Harbour"),
+    ]);
+}
+
+#[test]
+fn a_name_without_a_title_still_gets_one() {
+    check(&[
+        ("[Glass Harbour].mkv", "[Glass Harbour] | by Glass Harbour"),
+        ("___.mkv", "___.mkv"),
+        (".mkv", "mkv"),
+        ("1080p.mkv", "1080p"),
+        ("Glass Harbour/[1080p].mkv", "Glass Harbour | 1080p"),
+        ("Glass Harbour/", "Glass Harbour"),
+        ("", ""),
+    ]);
+}
+
+#[test]
+fn the_year_is_the_bracketed_one_or_the_last_before_the_tags() {
+    check(&[
+        (
+            "2001.A.Paper.Moon.1968.1080p.mkv",
+            "2001 A Paper Moon | 1968 | 1080p",
+        ),
+        ("Harbour.2049.2017.1080p.mkv", "Harbour 2049 | 2017 | 1080p"),
+        ("Harbour 2049.mkv", "Harbour 2049"),
+        ("1984.1080p.mkv", "1984 | 1080p"),
+        ("2012 (2009).mkv", "2012 | 2009"),
+        ("Harbour 2012 (2009) 2015.mkv", "Harbour 2012 | 2009"),
+        ("Harbour.1080p.1994.mkv", "Harbour | 1080p"),
+        ("Harbour 1080p (1994).mkv", "Harbour | 1994 | 1080p"),
+        ("(1994) Harbour.mkv", "Harbour | 1994"),
+        (
+            "Harbour (1994 1080p BluRay).mkv",
+            "Harbour | 1994 | 1080p | BluRay",
+        ),
+        ("Harbour.1888.mkv", "Harbour | 1888"),
+        ("Harbour.1887.mkv", "Harbour 1887"),
+        ("Harbour.2039.mkv", "Harbour | 2039"),
+        ("Harbour.2040.mkv", "Harbour 2040"),
+        ("Harbour.01994.mkv", "Harbour 01994"),
+    ]);
+}
+
+#[test]
+fn seasons_and_episodes() {
+    check(&[
+        ("Tin.Comet.S01E02.mkv", "Tin Comet | s1e2-2"),
+        ("tin comet s1e2.mkv", "tin comet | s1e2-2"),
+        ("Tin Comet S01.E02.mkv", "Tin Comet | s1e2-2"),
+        ("Tin Comet S01EP02.mkv", "Tin Comet | s1e2-2"),
+        ("Tin Comet S2005E1015.mkv", "Tin Comet | s2005e1015-1015"),
+        ("Tin Comet S00E03.mkv", "Tin Comet | s0e3-3"),
+        (
+            "[Group] Tin Comet S2 - 05 [720p].mkv",
+            "Tin Comet | s2e5-5 | 720p | by Group",
+        ),
+        ("Tin Comet S2 05.mkv", "Tin Comet S2 05"),
+        ("Tin Comet S2 - Dusk.mkv", "Tin Comet S2 - Dusk"),
+        ("Tin Comet S01E02v2.mkv", "Tin Comet | s1e2-2"),
+        ("Tin Comet 1x02.mkv", "Tin Comet | s1e2-2"),
+        ("Tin Comet 1x02x03.mkv", "Tin Comet | s1e2-3"),
+        ("Tin Comet Season 1 Episode 2.mkv", "Tin Comet | s1e2-2"),
+        (
+            "Tin Comet - Season 1, Ep. 2 - Dusk.mkv",
+            "Tin Comet | s1e2-2 | 'Dusk'",
+        ),
+        ("Tin Comet Season 1 E02.mkv", "Tin Comet | s1e2-2"),
+        ("Tin Comet (2005) S01E02.mkv", "Tin Comet | 2005 | s1e2-2"),
+        (
+            "Tin Comet 2005 S01E02 1999.mkv",
+            "Tin Comet | 2005 | s1e2-2 | '1999'",
+        ),
+        ("Tin Comet (US) S01E02.mkv", "Tin Comet (US) | s1e2-2"),
+        ("[S01E02] Dusk.mkv", "[S01E02] Dusk | s1e2-2 | 'Dusk'"),
+        (
+            "Tin Comet S01E02 Dusk S01E03.mkv",
+            "Tin Comet | s1e2-2 | 'Dusk S01E03'",
+        ),
+        (
+            "Tin.Comet.S01E02.Dusk.Falls.1080p.WEB.h264-GROUP.mkv",
+            "Tin Comet | s1e2-2 | 'Dusk Falls' | 1080p | Web | H264 | by GROUP",
+        ),
+        (
+            "Tin.Comet.S01E02.PROPER.720p.HDTV.mkv",
+            "Tin Comet | s1e2-2 | 720p | Tv",
+        ),
+    ]);
+}
+
+#[test]
+fn several_episodes_in_one_file() {
+    check(&[
+        ("Tin Comet S01E01E02.mkv", "Tin Comet | s1e1-2"),
+        ("Tin Comet S01E01E02E03.mkv", "Tin Comet | s1e1-3"),
+        ("Tin Comet S01E01-E03.mkv", "Tin Comet | s1e1-3"),
+        (
+            "Tin Comet S01E01-S01E03 Dusk.mkv",
+            "Tin Comet | s1e1-3 | 'Dusk'",
+        ),
+        (
+            "Tin Comet S01E01-S02E03.mkv",
+            "Tin Comet | s1e1-1 | 'S02E03'",
+        ),
+        ("Tin Comet S01E01.E02.mkv", "Tin Comet | s1e1-2"),
+        (
+            "Tin Comet S01E01-02 Dusk.mkv",
+            "Tin Comet | s1e1-2 | 'Dusk'",
+        ),
+        ("Tin Comet 1x01-02.mkv", "Tin Comet | s1e1-2"),
+        // Without an E, only the next number with two digits right after a hyphen is an episode.
+        (
+            "Tin Comet S01E01-24 Hours.mkv",
+            "Tin Comet | s1e1-1 | '24 Hours'",
+        ),
+        (
+            "Tin Comet S01E01-2 Hours.mkv",
+            "Tin Comet | s1e1-1 | '2 Hours'",
+        ),
+        (
+            "Tin Comet S01E01 02 Hours.mkv",
+            "Tin Comet | s1e1-1 | '02 Hours'",
+        ),
+        // Numbers that go backwards or stand still are no range.
+        ("Tin Comet S01E03-E02.mkv", "Tin Comet | s1e3-3 | 'E02'"),
+        ("Tin Comet S01E03-E03.mkv", "Tin Comet | s1e3-3 | 'E03'"),
+        ("Tin Comet S01E03E02.mkv", "Tin Comet S01E03E02"),
+    ]);
+}
+
+#[test]
+fn words_that_only_look_like_episodes() {
+    check(&[
+        ("Glass Harbour 1920x1080.mkv", "Glass Harbour | 1080p"),
+        ("Glass Harbour 4x4.mkv", "Glass Harbour 4x4"),
+        ("Glass Harbour 123x45.mkv", "Glass Harbour 123x45"),
+        ("Glass Harbour 1x0234.mkv", "Glass Harbour 1x0234"),
+        ("Glass Harbour x02.mkv", "Glass Harbour x02"),
+        ("Glass Harbour 1x03x02.mkv", "Glass Harbour 1x03x02"),
+        ("Glass Harbour S01.mkv", "Glass Harbour S01"),
+        (
+            "Glass Harbour Season 2 (2008).mkv",
+            "Glass Harbour Season 2 | 2008",
+        ),
+        ("Glass Harbour Season Two.mkv", "Glass Harbour Season Two"),
+        (
+            "Glass Harbour S01 Extended.mkv",
+            "Glass Harbour S01 Extended",
+        ),
+        ("Glass Harbour E5.mkv", "Glass Harbour E5"),
+        ("Glass Harbour Episode.mkv", "Glass Harbour Episode"),
+        ("Glass Harbour S01E02a.mkv", "Glass Harbour S01E02a"),
+        ("Glass Harbour S01E12345.mkv", "Glass Harbour S01E12345"),
+        ("Glass Harbour S01E02va.mkv", "Glass Harbour S01E02va"),
+        (
+            "Glass Harbour Episode 4 (1977).mkv",
+            "Glass Harbour Episode 4 | 1977",
+        ),
+        ("Glass Harbour - 12 (1977).mkv", "Glass Harbour - 12 | 1977"),
+    ]);
+}
+
+#[test]
+fn episodes_counted_through_all_seasons() {
+    check(&[
+        (
+            "[Group] Tin Comet - 012 [1080p][1A2B3C4D].mkv",
+            "Tin Comet | e12-12 | 1080p | by Group | 1A2B3C4D",
+        ),
+        (
+            "[Group]_Tin_Comet_-_05v2_(720p).mkv",
+            "Tin Comet | e5-5 | 720p | by Group",
+        ),
+        ("Tin Comet - 05.mkv", "Tin Comet | e5-5"),
+        ("Tin Comet - 05 - Dusk.mkv", "Tin Comet | e5-5 | 'Dusk'"),
+        ("Tin Comet - 05 1080p.mkv", "Tin Comet | e5-5 | 1080p"),
+        ("Tin Comet - 05-06 [1080p].mkv", "Tin Comet | e5-6 | 1080p"),
+        ("Tin Comet - 1015.mkv", "Tin Comet | e1015-1015"),
+        ("Tin Comet E05.mkv", "Tin Comet | e5-5"),
+        ("Tin Comet Episode 5.mkv", "Tin Comet | e5-5"),
+        // No episodes: more words follow, one digit, no hyphen with spaces, a year.
+        ("Tin Comet - 05 Dusk.mkv", "Tin Comet - 05 Dusk"),
+        ("Tin Comet - 5.mkv", "Tin Comet - 5"),
+        ("Tin Comet-05.mkv", "Tin Comet-05"),
+        ("Tin Comet 05.mkv", "Tin Comet 05"),
+        ("Tin Comet - 1994.mkv", "Tin Comet | 1994"),
+        ("Tin Comet - [05].mkv", "Tin Comet | by 05"),
+        ("05 - Dusk.mkv", "05 - Dusk"),
+    ]);
+}
+
+#[test]
+fn folders_name_the_show_and_the_season() {
+    check(&[
+        (
+            "Tin Comet (2005)/Season 1/S01E02.mkv",
+            "Tin Comet | 2005 | s1e2-2",
+        ),
+        (
+            "Tin Comet (2005)/Season 01/Tin Comet S01E02.mkv",
+            "Tin Comet | 2005 | s1e2-2",
+        ),
+        (
+            "Other Show (2005)/Tin Comet S01E02.mkv",
+            "Tin Comet | s1e2-2",
+        ),
+        (
+            "Tin Comet/Season 2/05 - Dusk.mkv",
+            "Tin Comet | s2e5-5 | 'Dusk'",
+        ),
+        ("Tin Comet/S02/05.mkv", "Tin Comet | s2e5-5"),
+        (
+            "Tin Comet Two Moons Season 2 1080p BluRay/E05.mkv",
+            "Tin Comet Two Moons | s2e5-5 | 1080p | BluRay",
+        ),
+        (
+            "Tin Comet/Season 2/05-06 Dusk.mkv",
+            "Tin Comet | s2e5-6 | 'Dusk'",
+        ),
+        ("Tin Comet/Season 2/1005 Nights.mkv", "1005 Nights"),
+        ("Tin Comet/05 - Dusk.mkv", "05 - Dusk"),
+        (
+            "Tin Comet/Season 2/Tin Comet - 05.mkv",
+            "Tin Comet | s2e5-5",
+        ),
+        ("Tin Comet/Season 2/S03E05.mkv", "Tin Comet | s3e5-5"),
+        (
+            "Tin Comet/Specials/05 - Dusk.mkv",
+            "Tin Comet | s0e5-5 | 'Dusk'",
+        ),
+        (
+            "Tin Comet S02 (2005) 1080p/E05.mkv",
+            "Tin Comet | 2005 | s2e5-5 | 1080p",
+        ),
+        (
+            "Tin Comet S02E05 1080p/abc.mkv",
+            "Tin Comet | s2e5-5 | 1080p",
+        ),
+        (
+            "Tin Comet/S02E05-Dusk/abc.mkv",
+            "Tin Comet | s2e5-5 | 'Dusk'",
+        ),
+    ]);
+}
+
+#[test]
+fn folders_name_the_film() {
+    check(&[
+        ("Glass Harbour (1994)/gh-cd.mkv", "Glass Harbour | 1994"),
+        (
+            "Glass.Harbour.1994.1080p.BluRay-GROUP/gh.mkv",
+            "Glass Harbour | 1994 | 1080p | BluRay | by GROUP",
+        ),
+        (
+            "Glass Harbour 1994/glass_harbour.mkv",
+            "glass harbour | 1994",
+        ),
+        // Not clearly one film: a loose year, a range, a season.
+        ("Films 1994/Harbour.mkv", "Harbour"),
+        ("Harbour Trilogy (1994-1999)/Harbour.mkv", "Harbour"),
+        ("Tin Comet Season 1 (1994)/Harbour.mkv", "Harbour"),
+        // The file's own year and tags win.
+        (
+            "Glass Harbour (1994)/Paper Moon (1968).mkv",
+            "Paper Moon | 1968",
+        ),
+        (
+            "Glass Harbour (1994) [720p] [x265] [GROUP]/Glass Harbour (1994) [1080p].mkv",
+            "Glass Harbour | 1994 | 1080p | Hevc | by GROUP",
+        ),
+        (
+            "Paper Moon [720p]/Glass Harbour (1994).mkv",
+            "Glass Harbour | 1994",
+        ),
+        // Only the nearest four folders are read.
+        (
+            "Glass Harbour (1994)/CD1/CD1/CD1/a.mkv",
+            "Glass Harbour | 1994 | part 1",
+        ),
+        ("Glass Harbour (1994)/CD1/CD1/CD1/CD1/a.mkv", "a | part 1"),
+        ("Glass Harbour (1994)//a.mkv", "Glass Harbour | 1994"),
+    ]);
+}
+
+#[test]
+fn parts_of_a_film() {
+    check(&[
+        ("Glass Harbour CD1.avi", "Glass Harbour | part 1"),
+        (
+            "Glass.Harbour.1994.CD2.avi",
+            "Glass Harbour | 1994 | part 2",
+        ),
+        (
+            "Glass Harbour (1994) Disc 3.avi",
+            "Glass Harbour | 1994 | part 3",
+        ),
+        ("Glass Harbour disk2.avi", "Glass Harbour | part 2"),
+        (
+            "Glass Harbour (1994) - part1.avi",
+            "Glass Harbour | 1994 | part 1",
+        ),
+        (
+            "Glass Harbour (1994) pt 2.avi",
+            "Glass Harbour | 1994 | part 2",
+        ),
+        ("Glass Harbour Part 2.avi", "Glass Harbour Part 2"),
+        (
+            "Glass Harbour Part 2 (1994).avi",
+            "Glass Harbour Part 2 | 1994",
+        ),
+        ("Glass Harbour (Part 2).avi", "Glass Harbour (Part 2)"),
+        ("Glass Harbour CD0.avi", "Glass Harbour CD0"),
+        ("Glass Harbour CD10.avi", "Glass Harbour CD10"),
+        ("Glass Harbour CD.avi", "Glass Harbour CD"),
+        ("Glass Harbour Disc Two.avi", "Glass Harbour Disc Two"),
+        (
+            "Glass Harbour (1994)/CD2/gh.avi",
+            "Glass Harbour | 1994 | part 2",
+        ),
+        (
+            "Glass Harbour (1994)/CD1.avi",
+            "Glass Harbour | 1994 | part 1",
+        ),
+        ("Glass Harbour/CD1.avi", "Glass Harbour | part 1"),
+        (
+            "Glass Harbour (1994) CD1 CD2.avi",
+            "Glass Harbour | 1994 | part 1",
+        ),
+        (
+            "Tin Comet S01E02 Dusk Part 1.mkv",
+            "Tin Comet | s1e2-2 | 'Dusk Part 1'",
+        ),
+    ]);
+}
+
+#[test]
+fn samples_trailers_and_other_bonus_files() {
+    check(&[
+        (
+            "Glass Harbour (1994)/Extras/Making Of.mkv",
+            "Making Of | extra",
+        ),
+        (
+            "Glass Harbour (1994)/Behind.The.Scenes/Making Of.mkv",
+            "Making Of | extra",
+        ),
+        ("Glass Harbour (1994)/Sample/gh.mkv", "gh | extra"),
+        ("Glass Harbour (1994)/sample.mkv", "sample | extra"),
+        ("sample-gh.mkv", "sample-gh | extra"),
+        (
+            "Glass Harbour (1994)-trailer.mkv",
+            "Glass Harbour | 1994 | extra",
+        ),
+        ("Glass Harbour-Trailer.mkv", "Glass Harbour | extra"),
+        (
+            "Glass.Harbour.1994.Trailer.mkv",
+            "Glass Harbour | 1994 | extra",
+        ),
+        (
+            "Glass.Harbour.1080p.x264-GROUP-sample.mkv",
+            "Glass Harbour | extra | 1080p | H264",
+        ),
+        (
+            "Tin Comet S01E02 1080p sample.mkv",
+            "Tin Comet | s1e2-2 | extra | 1080p",
+        ),
+        (
+            "Tin Comet S01E02 Dusk-trailer.mkv",
+            "Tin Comet | s1e2-2 | 'Dusk' | extra",
+        ),
+        // Not bonus files.
+        ("The Interview.mkv", "The Interview"),
+        ("The Sample (2019).mkv", "The Sample | 2019"),
+        ("Sample Size (2019).mkv", "Sample Size | 2019"),
+        (
+            "Tin Comet S01E02-Trailer.mkv",
+            "Tin Comet | s1e2-2 | 'Trailer'",
+        ),
+        ("Extras/Season 1/S01E02.mkv", "Extras | s1e2-2"),
+    ]);
+}
+
+#[test]
+fn weak_tags_count_only_where_they_cannot_be_the_title() {
+    check(&[
+        ("Extended Web.mkv", "Extended Web"),
+        ("The Extended Web (1994).mkv", "The Extended Web | 1994"),
+        (
+            "Glass.Harbour.Extended.Cut.1080p.mkv",
+            "Glass Harbour | 1080p | Extended",
+        ),
+        (
+            "Glass.Harbour.PROPER.Uncut.1080p.mkv",
+            "Glass Harbour | 1080p | Uncut",
+        ),
+        ("Uncut.1080p.mkv", "Uncut | 1080p"),
+        ("Glass Harbour (Uncut).mkv", "Glass Harbour | Uncut"),
+        (
+            "Glass Harbour (1994) Uncut.mkv",
+            "Glass Harbour | 1994 | Uncut",
+        ),
+        (
+            "Glass Harbour [Web] [Uncut Edges].mkv",
+            "Glass Harbour | Web | Uncut",
+        ),
+        (
+            "Glass Harbour 1994 [Dolby] Vision.mkv",
+            "Glass Harbour | 1994 | by Dolby",
+        ),
+    ]);
+}
+
+#[test]
+fn release_groups_and_checksums() {
+    check(&[
+        (
+            "Glass.Harbour.1994-GROUP.mkv",
+            "Glass Harbour | 1994 | by GROUP",
+        ),
+        (
+            "Glass.Harbour.1994.x264-GROUP [1A2B3C4D].mkv",
+            "Glass Harbour | 1994 | H264 | by GROUP | 1A2B3C4D",
+        ),
+        (
+            "Glass.Harbour.1994.x264.GROUP.mkv",
+            "Glass Harbour | 1994 | H264",
+        ),
+        (
+            "Glass Harbour (1994) [1080p]-GROUP.mkv",
+            "Glass Harbour | 1994 | 1080p | by GROUP",
+        ),
+        ("Glass Harbour (1994) - Tide.mkv", "Glass Harbour | 1994"),
+        (
+            "Glass.Harbour.1994.WEB-DL.mkv",
+            "Glass Harbour | 1994 | Web",
+        ),
+        (
+            "Glass.Harbour.1994.DTS-HD.mkv",
+            "Glass Harbour | 1994 | DtsHd",
+        ),
+        (
+            "[First] Glass Harbour (1994) [Last].mkv",
+            "Glass Harbour | 1994 | by Last",
+        ),
+        (
+            "[First] Glass Harbour (1994) [1080p].mkv",
+            "Glass Harbour | 1994 | 1080p | by First",
+        ),
+        ("Glass Harbour (1994) (Note).mkv", "Glass Harbour | 1994"),
+        ("Glass Harbour (1994) [].mkv", "Glass Harbour | 1994"),
+        (
+            "Glass Harbour (1994) [1a2b3c4d].mkv",
+            "Glass Harbour | 1994 | 1A2B3C4D",
+        ),
+        (
+            "Glass Harbour (1994) [1A2B3C4G].mkv",
+            "Glass Harbour | 1994 | by 1A2B3C4G",
+        ),
+        (
+            "Glass Harbour (1994) [1A2B3C].mkv",
+            "Glass Harbour | 1994 | by 1A2B3C",
+        ),
+        (
+            "Glass Harbour (1994) [1A2B3C4D Note].mkv",
+            "Glass Harbour | 1994 | by 1A2B3C4D Note",
+        ),
+        (
+            "Glass Harbour (1994) [Mixed (Up] Note.mkv",
+            "Glass Harbour | 1994 | by Mixed (Up",
+        ),
+    ]);
+}
+
+#[test]
+fn every_tag_is_read_after_a_year() {
+    for (tags, expected) in [
+        ("480p", "480p"),
+        ("576i", "576p"),
+        ("576p", "576p"),
+        ("480i", "480p"),
+        ("720p", "720p"),
+        ("1280x720", "720p"),
+        ("1080i", "1080p"),
+        ("1440p", "1440p"),
+        ("4K", "2160p"),
+        ("UHD", "2160p"),
+        ("3840x2160", "2160p"),
+        ("4320p", "4320p"),
+        ("Blu-ray", "BluRay"),
+        ("BRRip", "BluRay"),
+        ("BD", "BluRay"),
+        ("BDRemux", "BluRay"),
+        ("WEBDL", "Web"),
+        ("WEB-Rip", "WebRip"),
+        ("PDTV", "Tv"),
+        ("DVDRip", "Dvd"),
+        ("DVD-Rip", "Dvd"),
+        ("DVD", "Dvd"),
+        ("AVC", "H264"),
+        ("H264", "H264"),
+        ("HEVC", "Hevc"),
+        ("H265", "Hevc"),
+        ("AV1", "Av1"),
+        ("VP9", "Vp9"),
+        ("VC-1", "Vc1"),
+        ("VC1", "Vc1"),
+        ("MPEG2", "Mpeg2"),
+        ("MPEG-2", "Mpeg2"),
+        ("XviD", "Mpeg4"),
+        ("DivX", "Mpeg4"),
+        ("8bit", "8bit"),
+        ("8-bit", "8bit"),
+        ("10-bit", "10bit"),
+        ("10bits", "10bit"),
+        ("Hi10P", "10bit"),
+        ("12bit", "12bit"),
+        ("AC3", "Ac3"),
+        ("AC-3", "Ac3"),
+        ("DD2.0", "Ac3"),
+        ("EAC3", "Eac3"),
+        ("E-AC-3", "Eac3"),
+        ("E-AC3", "Eac3"),
+        ("DDP", "Eac3"),
+        ("DD+5.1", "Eac3"),
+        ("TrueHD.7.1.Atmos", "TrueHd"),
+        ("DTS", "Dts"),
+        ("DTS-HD.MA.5.1", "DtsHd"),
+        ("DTS-X", "DtsHd"),
+        ("DTSHD", "DtsHd"),
+        ("FLAC", "Flac"),
+        ("Opus", "Opus"),
+        ("MP3", "Mp3"),
+        ("LPCM", "Pcm"),
+        ("PCM", "Pcm"),
+        ("Extended.Edition", "Extended"),
+        ("Extended.Cut", "Extended"),
+        ("Extended", "Extended"),
+        ("Director's.Cut", "DirectorsCut"),
+        ("Director’s.Cut", "DirectorsCut"),
+        ("Directors.Cut", "DirectorsCut"),
+        ("Theatrical.Cut", "Theatrical"),
+        ("Theatrical", "Theatrical"),
+        ("Final.Cut", "FinalCut"),
+        ("Uncut", "Uncut"),
+        ("Unrated", "Unrated"),
+        ("Remastered", "Remastered"),
+        ("IMAX", "Imax"),
+        ("Special.Edition", "Special"),
+        ("Ultimate.Edition", "Ultimate"),
+    ] {
+        // The group shows that the whole tag was understood: a word left over would be the group instead.
+        check(&[
+            (
+                &format!("Harbour.1994.{tags}-GROUP.mkv"),
+                &format!("Harbour | 1994 | {expected} | by GROUP"),
+            ),
+            (
+                &format!("Harbour (1994) [{tags}].mkv"),
+                &format!("Harbour | 1994 | {expected}"),
+            ),
+        ]);
+    }
+}
+
+#[test]
+fn tags_that_are_known_but_not_reported() {
+    for tag in [
+        "REPACK",
+        "PROPER",
+        "INTERNAL",
+        "LIMITED",
+        "COMPLETE",
+        "REMUX",
+        "HDR",
+        "HDR10",
+        "HDR10+",
+        "DV",
+        "DoVi",
+        "Dolby Vision",
+        "HLG",
+        "SDR",
+        "Atmos",
+        "Dual Audio",
+        "Multi",
+        "Subbed",
+        "Dubbed",
+        "5.1",
+        "7.1",
+        "2.0",
+    ] {
+        check(&[(&format!("Harbour (1994) [{tag}].mkv"), "Harbour | 1994")]);
+    }
+}
+
+#[test]
+fn only_a_channel_layout_keeps_its_dot() {
+    check(&[
+        (
+            "Harbour.1994.AAC.5.1-GROUP.mkv",
+            "Harbour | 1994 | Aac | by GROUP",
+        ),
+        ("Harbour.1994 [AAC5.1].mkv", "Harbour | 1994 | Aac"),
+        ("Harbour.1994 [AAC5.4].mkv", "Harbour | 1994 | by AAC5.4"),
+        ("Harbour.1994 [AAC15.1].mkv", "Harbour | 1994 | by AAC15.1"),
+        ("Harbour.1994 [AAC5.10].mkv", "Harbour | 1994 | by AAC5.10"),
+        ("Harbour.5.10.mkv", "Harbour 5 10"),
+    ]);
+}
+
+#[test]
+fn only_the_start_of_a_very_long_name_is_read() {
+    let long = "a".repeat(MAX_NAME_BYTES - 5);
+    check(&[
+        (&format!("{long}.1994.mkv"), &format!("{long} | 1994")),
+        (&format!("{long}b.1994.mkv"), &format!("{long}b 199")),
+        (&format!("{long}é 1994 é.mkv"), &format!("{long}é 19")),
+    ]);
+}
