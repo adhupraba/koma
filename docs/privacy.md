@@ -26,7 +26,8 @@ sources keep working ([ADR-0029](adr/0029-network-tls-and-credentials.md)). Whet
 first-run notice is an open owner question ([design doc §19](superpowers/specs/2026-12-01-koma-design.md#19-pending-owner-decisions)).
 
 ## What is stored on the computer
-- `user.db`: watch history, ratings, favourites, playlists, collections, Home rows, settings, source definitions.
+- `user.db`: watch history, ratings, favourites, playlists, collections, Home rows, settings, source definitions. Up to three
+  older copies are in `backups/` (made before an update changes the file) and up to three damaged ones beside it (`user-<n>.corrupt`).
 - `library.db` and caches: scan results, metadata, artwork and thumbnails (rebuildable).
 - Logs and crash reports, with file names, titles, addresses and secrets redacted
   ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).

@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask", "crates/koma-app", "crates/koma-audio", "crates/koma-core", "crates/koma-features", "crates/koma-ffmpeg", "crates/koma-library", "crates/koma-platform", "crates/koma-player", "crates/koma-render", "crates/koma-sources", "crates/koma-subs", "crates/koma-ui", "crates/koma-viewer"]
+members = ["xtask", "crates/koma-app", "crates/koma-audio", "crates/koma-core", "crates/koma-db", "crates/koma-features", "crates/koma-ffmpeg", "crates/koma-library", "crates/koma-platform", "crates/koma-player", "crates/koma-render", "crates/koma-sources", "crates/koma-subs", "crates/koma-ui", "crates/koma-viewer"]
 # Throwaway spikes stay outside the workspace and the gates (ADR-0022); the fuzz targets build on a nightly
 # toolchain in a workspace of their own (docs/testing/strategy.md).
 exclude = ["spikes", "fuzz"]
@@ -46,19 +46,6 @@ lto = "off"
 debug = false
 
 [profile.dev.package.koma-audio]
-opt-level = 1
-
-# The GPU tests are CPU-bound in shader translation, wgpu's validation and the `f64` reference loops. With these four
-# optimised, koma-render's suite on lavapipe (4 cores, 2026-12-23) took 1.4 s instead of 2.6 s, instrumented for
-# coverage 1.75 s instead of 2.9 s, with the same coverage and the same mutants caught; a cold test build took about
-# 6 s longer. Overflow checks stay on.
-[profile.dev.package.naga]
-opt-level = 1
-
-[profile.dev.package.wgpu-core]
-opt-level = 1
-
-[profile.dev.package.wgpu-hal]
 opt-level = 1
 
 [profile.dev.package.koma-render]

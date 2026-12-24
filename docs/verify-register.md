@@ -104,7 +104,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
 
 ## Closed on 2026-12-24
-Closed by the owner's checks by hand of the gallery and of `koma-viewer`, and by the measurements of the staged subtitle upload.
+Closed by the owner's checks by hand of the gallery and of `koma-viewer`, by the measurements of the staged subtitle upload, and by building `koma-db`.
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
@@ -114,6 +114,8 @@ Closed by the owner's checks by hand of the gallery and of `koma-viewer`, and by
 | V-112: with staged subtitles the viewer's UI thread stays at or under 2 ms p99 (about 1.3 ms expected) on both GPUs | yes, with synthetic clips on Linux: at most 1.154 ms (AMD 780M) and 0.715 ms (RTX 4060) in any run | [performance](testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24) |
 | V-113: the RTX 4060's slow subtitle uploads with little load come from its low power state and link, and the subtitle thread's copy may compete with the submit | not reproduced, cause not proven: during playback the viewer's redraws keep the card in P0 or P3 with the full link, and a light 1080p clip uploads as fast as a 4K one. A change while the card sleeps has not been measured | [performance](testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24) |
 | V-115: drawing and staging a typeset picture at 3072 × 1728 fits a 24 fps frame | in the steady state only, with little room: 25 to 30 ms mean, up to 36 ms p95; one change of about 1,510 took 41.98 ms, over the 41.7 ms of a picture. Not at the start: 24 of the first 60 changes (5 a run; typeset, light and full-frame clips) took longer, up to 106.5 ms | [performance](testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24) |
+| FTS5 is still enabled in the bundled SQLite of the version used | yes: the build script of `libsqlite3-sys` 0.41.0 (SQLite 3.55.0) passes `-DSQLITE_ENABLE_FTS5`, and a test of `koma-db` searches with it | [database foundation design](superpowers/specs/2026-12-24-koma-db-foundation-design.md#4-dependencies) |
+| Which `synchronous` setting each database file needs | in WAL mode `FULL` is durable at a power loss, while `NORMAL` may lose the last transactions and stays consistent (SQLite's "PRAGMA" documentation); `user.db` uses `FULL`, `library.db` `NORMAL` | [database foundation design](superpowers/specs/2026-12-24-koma-db-foundation-design.md#3-rules) |
 
 ## Closed on 2026-12-23
 Closed by phase 1 step 7 (tasks 2 and 11, and the comparison of the gallery with the mock-up in task 15).

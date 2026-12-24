@@ -1,0 +1,21 @@
+[package]
+name = "koma-db"
+description = "Koma's databases: the two SQLite files, their versions, backups and checks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
+koma-features = { path = "../koma-features" }
+tempfile = "3"
+
+[dependencies]
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
+thiserror = "2.0.21"
