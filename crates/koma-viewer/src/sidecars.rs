@@ -15,8 +15,9 @@ const HEAD_BYTES: usize = 4096;
 /// The subtitle files next to `film`, which lies in the root of `source`, and in its `Subs` folder. A folder that cannot
 /// be listed gives none.
 ///
-/// A symbolic link is listed as a file, so one that leads nowhere or to a folder fails only when it is loaded. The
-/// film's stem must match exactly, case included.
+/// Only links that are named like a sidecar or `Subs` are followed, so any other link to a dead network mount cannot
+/// hang this. A sidecar link is offered only when it leads to a file that can be opened. The film's stem must match
+/// exactly, case included.
 pub fn discover(source: &LocalSource, film: &VPath) -> Vec<Sidecar> {
     let Ok(root) = source.list(None) else {
         return Vec::new();
@@ -26,11 +27,12 @@ pub fn discover(source: &LocalSource, film: &VPath) -> Vec<Sidecar> {
         .iter()
         .filter(|entry| entry.name.eq_ignore_ascii_case("Subs"))
         .find_map(|entry| {
-            // Listed whatever its kind: a link to a folder is reported as a file.
+            // Listed whatever its kind: a link may lead to a folder, and a kind may be unknown.
             let folder = VPath::new(id, &entry.name).ok();
             let entries = folder.and_then(|folder| source.list(Some(&folder)).ok());
             entries.map(|entries| (entry.name.as_str(), entries))
         });
+    let subs_entries = subs.as_ref().map_or(&[][..], |(_, entries)| entries);
     let subs_files = subs
         .as_ref()
         .map(|(name, entries)| (*name, file_names(entries)));
@@ -44,14 +46,28 @@ pub fn discover(source: &LocalSource, film: &VPath) -> Vec<Sidecar> {
     )
     .into_iter()
     .filter_map(|track| player_sidecar(id, track))
+    .filter(|sidecar| {
+        !is_link(&root, subs_entries, sidecar.path.path())
+            || source.open(&sidecar.path, Interrupt::new()).is_ok()
+    })
     .collect()
 }
 
-/// The names of the entries that are not folders.
+/// Whether `path`, which names an entry of the root or of the `Subs` folder, is a link.
+fn is_link(root: &[Entry], subs: &[Entry], path: &str) -> bool {
+    let (entries, name) = path
+        .rsplit_once('/')
+        .map_or((root, path), |(_, name)| (subs, name));
+    entries
+        .iter()
+        .any(|entry| entry.kind == EntryKind::Link && entry.name == name)
+}
+
+/// The names of the files and of the links, which may lead to files.
 fn file_names(entries: &[Entry]) -> Vec<&str> {
     entries
         .iter()
-        .filter(|entry| entry.kind == EntryKind::File)
+        .filter(|entry| matches!(entry.kind, EntryKind::File | EntryKind::Link))
         .map(|entry| entry.name.as_str())
         .collect()
 }
@@ -292,16 +308,107 @@ mod tests {
     #[test]
     fn discover_leaves_out_folders_inside_subs() {
         let dir = folder(&[("Subs/English.srt", b"")]);
-        fs::create_dir(dir.path().join("Subs/French.srt")).unwrap();
+        fs::create_dir(dir.path().join("Subs").join("French.srt")).unwrap();
         assert_eq!(found(dir.path()), [sidecar("Subs/English.srt", Some("en"))]);
     }
 
     #[cfg(unix)]
     #[test]
+    fn discover_offers_a_link_only_when_it_leads_to_a_file() {
+        use std::os::unix::fs::symlink;
+        let target = folder(&[("some.srt", b"")]);
+        let dir = folder(&[]);
+        for (to, link) in [
+            ("some.srt", "film.en.srt"),
+            ("missing.srt", "film.de.srt"),
+            (".", "film.fr.srt"),
+        ] {
+            symlink(target.path().join(to), dir.path().join(link)).unwrap();
+        }
+        assert_eq!(found(dir.path()), [sidecar("film.en.srt", Some("en"))]);
+    }
+
+    /// Links `link` to the folder `target`: on Windows with a junction, because a symbolic link needs a privilege
+    /// there.
+    fn link_folder(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .args([link, target])
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+    }
+
+    #[test]
+    fn discover_leaves_out_links_to_folders() {
+        let target = folder(&[]);
+        let dir = folder(&[("film.srt", b""), ("Subs/English.srt", b"")]);
+        for link in [["", "film.fr.srt"], ["Subs", "French.srt"]] {
+            link_folder(target.path(), &dir.path().join(link[0]).join(link[1]));
+        }
+        assert_eq!(
+            found(dir.path()),
+            [
+                sidecar("Subs/English.srt", Some("en")),
+                sidecar("film.srt", None),
+            ]
+        );
+    }
+
+    /// Only links have to open to be offered; a file that cannot be read now fails when it is loaded.
+    #[test]
+    fn discover_offers_a_file_that_cannot_be_opened() {
+        let dir = folder(&[("film.srt", b"")]);
+        let path = dir.path().join("film.srt");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        // Without sharing, every other open is refused while this one lasts.
+        #[cfg(windows)]
+        let _locked = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap()
+        };
+        assert!(fs::File::open(&path).is_err());
+        assert_eq!(found(dir.path()), [sidecar("film.srt", None)]);
+    }
+
+    #[test]
+    fn is_link_looks_in_the_folder_of_the_path() {
+        let entry = |name: &str, kind| Entry {
+            name: name.to_owned(),
+            kind,
+        };
+        let root = [
+            entry("a.srt", EntryKind::Link),
+            entry("b.srt", EntryKind::File),
+        ];
+        let subs = [
+            entry("a.srt", EntryKind::File),
+            entry("b.srt", EntryKind::Link),
+        ];
+        assert!(is_link(&root, &subs, "a.srt"));
+        assert!(!is_link(&root, &subs, "b.srt"));
+        assert!(!is_link(&root, &subs, "Subs/a.srt"));
+        assert!(is_link(&root, &subs, "Subs/b.srt"));
+    }
+
+    #[test]
     fn discover_follows_a_linked_subs_folder() {
         let target = folder(&[("English.srt", b"")]);
         let dir = folder(&[]);
-        std::os::unix::fs::symlink(target.path(), dir.path().join("Subs")).unwrap();
+        link_folder(target.path(), &dir.path().join("Subs"));
         assert_eq!(found(dir.path()), [sidecar("Subs/English.srt", Some("en"))]);
     }
 }

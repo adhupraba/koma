@@ -5,4 +5,6 @@
 
 pub mod local;
 
-pub use local::{Entry, EntryKind, LocalFile, LocalSource, check_windows_component, read_retrying};
+pub use local::{
+    Entry, EntryKind, FileStat, LocalFile, LocalSource, check_windows_component, read_retrying,
+};

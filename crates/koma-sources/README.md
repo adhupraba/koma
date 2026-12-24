@@ -13,12 +13,18 @@ holds the local file source and its safe path joining.
 - `LocalSource::new(root)` and `open(&VPath, Interrupt) -> Result<LocalFile, SourceError>` — a missing file (also when a
   folder name in the path is a file) or one that is not a regular file is `NotFound`; on Windows an unsafe name is `InvalidPath`. Choosing the source by
   `path.source()` is the caller's job.
-- `EntryKind` (`File` or `Folder`) and `Entry { name, kind }`.
+- `Entry { name, kind }` with `EntryKind`: `File`, `Folder`, `Link`, `LinkedFolder` or `Other` (a followed link whose
+  target cannot be reached, a socket or device, or an entry whose type cannot be read).
 - `LocalSource::list(&self, dir: Option<&VPath>) -> Result<Vec<Entry>, SourceError>` — `None` lists the source
   root (a `VPath` cannot name the root) and `Some(dir)` lists that directory below the root. Entries are sorted
   by byte-wise name order; non-UTF-8 names are skipped. Joining and the Windows component check match `open`: an
   unsafe Windows name is `InvalidPath`, and a missing or non-directory path (including a path below a file) is
   `NotFound`. Errors carry no paths.
+- `LocalSource::list_with_stat(dir) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError>` — the same listing with
+  links followed and `FileStat { size, modified }` of every `File`, for detecting changes. It is `None` for other kinds
+  and for a file whose metadata cannot be read. It is separate from `list` because it costs a system call per entry on
+  Unix and touches the targets of links, which looking for sidecars does not need. Both block, so call them off the UI
+  thread.
 - `LocalFile` implements `RandomAccess` with positional reads (`FileExt::read_at` on Unix, `seek_read` on Windows)
   and reports the current size from the file's metadata.
 - `read_retrying(interrupt, read)` — checks the flag before each attempt, retries the system's `Interrupted`,
@@ -27,12 +33,25 @@ holds the local file source and its safe path joining.
 ## Invariants
 - Joining a `VPath` appends one component at a time and never leaves the root: `VPath` already excludes `..`,
   `.`, empty components, backslashes and a leading `/`. On Windows each component is also checked.
-- Symbolic links are not followed while listing: `DirEntry::file_type()` reports the link itself, so a
-  symbolic link to a folder is listed as `EntryKind::File`. Listing the link's own path resolves it and
-  returns the folder's entries. `koma-viewer` (`sidecars::discover`) therefore calls `list` on every entry whose
-  name equals `Subs` case-insensitively, whatever its `EntryKind`, so a link to a `Subs` folder is still found.
+- `list` never follows the links in a directory (symbolic links, and junctions on Windows): they are `Link`, and one that
+  leads to a dead mount cannot hang it. `list_with_stat` gives what a link leads to, with the target's size and time. A
+  link to a folder is `LinkedFolder` there and not `Folder`, because following such links while walking a tree can go in
+  circles; listing its path returns the folder's entries. On Windows a drive mounted in a folder looks like a junction,
+  so it is `Link` or `LinkedFolder` too.
+- `Other` never means deleted. A link whose target goes offline changes from `File` or `LinkedFolder` to `Other`, so a
+  scanner must take what it knew under that name as unavailable, not as gone.
+- One entry never fails a listing: if its type or metadata cannot be read, it stays in the list as `Other` or without a
+  `FileStat`. If reading the directory itself fails, the listing fails, so a name missing from a listing is really
+  gone (or not valid UTF-8).
+- On Windows the size and time of a file that is no link come from the directory listing and can be out of date. A file
+  with several hard links that is changed through one of them keeps its old size and time under the others: "the
+  directory entry size and attribute information is updated only for the link through which the change was made"
+  (Microsoft "CreateHardLinkW function", updated 2025-07-01, checked 2026-12-24). In rare cases or on a heavily loaded
+  system the values of other files may not be current either (Microsoft "FindFirstFileW function", updated 2025-07-01,
+  checked 2026-12-24).
 - Known limit: a call (open, read or size) that hangs inside the operating system (a dead mount) cannot be
-  interrupted, so ADR-0031's bound does not hold for it; the same applies to `list` and reading a directory.
+  interrupted, so ADR-0031's bound does not hold for it; the same applies to `list` and `list_with_stat`, and to
+  the latter also when a link in the directory leads to a dead mount.
   `koma-player` must not block stop, seek or shutdown on a local open, read, size or directory-listing call.
 - Error messages carry no paths or other user data (ADR-0028).
 - No `unsafe`, no panics in non-test code.
