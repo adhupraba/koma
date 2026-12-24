@@ -1,0 +1,20 @@
+[package]
+name = "koma-metadata"
+description = "Koma's metadata providers, Kodi-style NFO parser, API-key resolution and merge rules (ADR-0009, ADR-0026)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+koma-net = { path = "../koma-net" }
+roxmltree = "0.21.3"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+koma-features = { path = "../koma-features" }
