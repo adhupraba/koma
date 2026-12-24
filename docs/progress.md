@@ -50,6 +50,13 @@ Phase 1 step 6 (`koma-subs`) is implemented ([6a plan](superpowers/plans/2026-12
   once on Windows (2026-12-23).
 
 ## Waiting on the owner
+Choices that Claude made for the answers of 2026-12-24, drawn in the [UI spec](design/ui-spec.md) and the mock-up, nothing built; say what should change:
+- The offline-mode switch is in Settings, Metadata, and says "Stops every request to online services. Your own folders and servers keep working." It is Claude's proposal for a design question that is still open ([design doc §19](superpowers/specs/2026-12-01-koma-design.md#19-pending-owner-decisions)).
+- The notice at the first start is a small sheet over the empty Home, with its wording and the buttons "Open Settings" and "OK" ([UI spec §3](design/ui-spec.md#3-sheets)).
+- The titles that need review have a page of their own, opened from a row on the Library page.
+- "None" for such a title keeps the details from the file, takes it off the list and keeps it off after later scans.
+- A title with a clear name for which a search finds nothing stays in Films or Shows with a placeholder poster and is also listed for review.
+
 Already settled: the questions for phase 1 step 8 and [ADR-0062](adr/0062-item-keys-and-file-identity.md) were answered on 2026-12-24 ([design doc §18](superpowers/specs/2026-12-01-koma-design.md#18-resolved-owner-decisions)). On 2026-12-23, with the owner's delegation, Claude kept the 2 ms budget of the interface's thread (see [Next action](#next-action); options in [performance](testing/performance.md#step-7-the-interfaces-frames-2026-12-23)). Step 11 judges it with the real player.
 
 Open owner rows of the [verify register](verify-register.md):

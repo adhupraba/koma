@@ -90,7 +90,7 @@ Koma finds the films and shows in it and brings their artwork and details here."
   **Folders** (tiles 168 × 110, so they share the poster grid's columns), **Films and shows** (posters), and
   **Other videos** (rows for files whose name gives no clear title, shown by file name). A file with a clear title in its name
   is in Films or Shows as soon as it is scanned, with the title from its name and a placeholder poster; details and artwork
-  follow when it is found online.
+  follow when it is found online. When a search finds nothing for it, it stays there and is also listed for review (§2.4) **[Call]**.
 - **Source not connected:** "Travel drive isn't connected. Connect the drive to this computer, then try again.
   Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet).
 - **Empty folder:** a large prohibited glyph, "Empty folder", "Videos you put in this folder appear here after
@@ -98,14 +98,17 @@ Koma finds the films and shows in it and brings their artwork and details here."
 
 ### 2.4 Library (from ⋯ → Manage library, or the Library tile)
 "Last updated today at 09:12"; three stat panels (counts in `type-stat`, brass) for Films, Episodes, Other videos;
-when Koma is not sure about titles, a row "4 titles need review" ("Koma is not sure which titles these are") that opens the list;
+when Koma is not sure about titles, a row "4 titles need review" ("Koma is not sure which titles these are") that opens the list
+(row wording and place **[Call]**);
 one group per source with a check row per folder (include in library); a "Show Library on Home" check row;
 primary **Scan for changes** (bulb spinner while scanning, then a toast) and ghost **Refresh metadata** (confirm sheet).
 
-**Titles that need review** (pushed): header "REVIEW" with the count, then a row per title: the title and year from the file name,
+**Titles that need review** (a page of its own, pushed **[Call]**): the titles of which Koma is not sure, and those with a clear name for
+which a search found nothing **[Call]**; one that was not searched yet, as in offline mode, is not listed. Header "REVIEW" with the count, then a row per title: the title and year from the file name,
 and the file name. Koma never guesses: until the user chooses, such a title keeps the name from its file and a placeholder poster.
-A row opens **Search metadata** (§3) without a brass check; any choice there takes the title off the list, with a toast
-("Details saved for Moons"). An empty list says "Nothing to review", and the row on the Library page is gone.
+A row opens **Search metadata** (§3). A candidate takes the title off the list, with the toast "Details saved for Moons". "None"
+takes it off too, with "Kept the file's details for Moons", and it stays off after later scans **[Call]**. The focus then goes to the
+next title, else to the one before, else to the back button. An empty list says "Nothing to review", and the row on the Library page is gone.
 
 ### 2.5 Search (top bar Search, or `/`)
 A large field in `type-search` with a magnifier, underlined (brass when focused), placeholder "Films, shows,
@@ -151,8 +154,9 @@ grouped rows (title, one-line explanation, control on the right).
   Yellow), background box.
 - **Audio:** output device, preferred language, passthrough (experimental), night mode.
 - **Library:** sources with status, scan schedule, local artwork names only, Add files, Manage library.
-- **Metadata:** language, provider keys (built-in TMDB key unless the user adds one; keys stored in the
-  system keychain), and **Offline mode**: "Stops every request to online services. Your own folders and servers keep working."
+- **Metadata:** language, provider keys (built-in TMDB and Fanart.tv keys unless the user adds one, MDBList with the user's own; keys stored in the
+  system keychain), and an **Offline mode** switch:
+  "Stops every request to online services. Your own folders and servers keep working." (place and wording **[Call]**)
 - **Keyboard and gamepad:** the shortcut list (§6).
 - **About:** KOMA mark, version, MIT licence, "Koma never sends usage data anywhere…", Slint's **AboutSlint**
   widget, **Third-party notices** ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md), [ADR-0018](../adr/0018-no-telemetry.md)).
@@ -214,18 +218,20 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
    the sheet closes and a toast says "Living room NAS added. Scanning 118 items."
 2. **Edit Home** (560 wide): "On Home" rows with a red remove button, a show/hide switch and a drag handle
    (drag to reorder); "More rows" with green add buttons; full-width **Reset to default**. Home updates live.
-3. **Search metadata** (from the item menu): file path, search field with the title and a language select,
+3. **Search metadata** (from the item menu, or from a title that needs review, §2.4): file path, search field with the title and a language select,
    "None — use the details embedded in the file", candidates (poster, title, year, overview); the current match
-   has a brass check.
+   has a brass check, and a title that needs review has none.
 4. **Confirm** (480 wide): question as title, consequence in plain words, **Cancel** and the action named exactly
    ("Refresh", "Remove").
 5. **About**, **Third-party notices**, **Add your key** (masked field; stored in the system keychain).
 6. **Get more subtitles** (glass, over the player): search field, language select, results (language, release
    name, how it matches, rating, downloads, **Use**).
 7. **First start notice** (480 wide), shown once, over the empty Home after the splash: "Titles are looked up online", "Koma looks up
-   your films and shows at TMDB and Fanart.tv to get their details and artwork. It sends titles and years, never your files.
-   To stop this, turn on Offline mode in Settings, Metadata.", ghost **Open Settings** (opens Settings at Metadata) and primary
-   **OK**. It informs and does not ask: closing it in any way changes nothing.
+   your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never
+   your files. To stop this, turn on Offline mode in Settings, Metadata.", ghost **Open Settings** (opens Settings at Metadata) and primary
+   **OK**. It informs and does not ask: closing it in any way changes nothing. The owner asked for one
+   notice that names the services and shows how to turn them off; the sheet, its wording and its buttons are a **[Call]**. What it says
+   is sent has to match the [privacy statement](../privacy.md).
 
 ## 4. Menus, tooltips and toasts
 - **Menus** are glass popups (radius 14, 240–340 wide) that fade in and drop 4 px (`motion-menu`) and fade out
@@ -274,7 +280,8 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 One focus engine for keyboard, gamepad and remotes ([ADR-0013](../adr/0013-input-model-and-focus.md)): arrow keys
 move focus to the nearest control in that direction and scroll it into view; Tab enters a row or grid at its first item and
 Shift+Tab at its last one, however it is scrolled; in a row, → on the last item and ← on the first one stop there, however
-the rows around it are scrolled, and only ↑, ↓ and Tab leave it; → from a control outside a row that leads to a row goes to
+the rows around it are scrolled, and bring that item back into view if it was scrolled away; only ↑, ↓ and Tab leave a row. A grid
+whose items all fit in one row counts as a row; → from a control outside a row that leads to a row goes to
 its first item and ← to its last one; Enter activates; Esc or Backspace goes back or closes the top layer; `/` opens Search; Ctrl+, (⌘, on macOS) opens Settings; Shift+F10 or the Menu key
 opens the focused card's menu. The mouse's back button does what Esc does, wherever the pointer is: it goes back one page or
 one level of a menu, or closes the top layer. Its forward button does nothing. Player: Space or K play/pause, ←/→ skip, ↑/↓ volume, F full screen, M mute, C subtitles,

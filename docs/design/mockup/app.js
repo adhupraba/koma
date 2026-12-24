@@ -340,12 +340,13 @@ function focusFirst(root) { if (Q.has('shot')) return; const b = $(FOCUSABLE, ro
 function spatial(dir) {
   const cur = document.activeElement, list = candidates();
   if (!cur || !list.includes(cur)) { list[0] && list[0].focus(); return; }
-  // Left and Right stay in a row, so they stop at its ends (UI spec §6).
-  const strip = dir === 'ArrowLeft' || dir === 'ArrowRight' ? cur.closest('.strip') : null;
+  // Left and Right stay in a row, also in a grid with a single one, so they stop at its ends (UI spec §6).
+  const box = dir === 'ArrowLeft' || dir === 'ArrowRight' ? cur.closest('.strip,.grid') : null;
+  const row = box && [...box.children].every(c => c.offsetTop === box.firstElementChild.offsetTop) ? box : null;
   const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
   let best = null, bestD = Infinity;
   for (const b of list) {
-    if (b === cur || (strip && !strip.contains(b))) continue;
+    if (b === cur || (row && !row.contains(b))) continue;
     const r = b.getBoundingClientRect(), bx = r.left + r.width / 2, by = r.top + r.height / 2;
     const dx = bx - ax, dy = by - ay;
     let main, cross;
@@ -356,6 +357,8 @@ function spatial(dir) {
     const d = main + Math.abs(cross) * 2.2;
     if (d < bestD) { bestD = d; best = b; }
   }
+  // At the end of a row the item stays, and comes back into view if it was scrolled away.
+  if (!best && row) best = cur;
   if (best) { best.focus({preventScroll: true}); best.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: prefs.reduced ? 'auto' : 'smooth'}); }
 }
 
@@ -523,11 +526,14 @@ ROUTES.review = pg => {
     (REVIEW.length ? '<div class="loose" style="margin-top:28px">' + REVIEW.map((r, i) => '<button class="list-row" data-act="review" data-i="' + i + '"><span class="ic"><i class="ph ph-film-slate"></i></span><span class="t"><b>' + esc(r.title) + '</b><span>' + esc(r.name) + '</span></span><span class="c">' + r.year + '</span><i class="ph ph-caret-right muted"></i></button>').join('') + '</div>'
       : '<div class="empty-note"><b>Nothing to review</b>Koma lists a title here when it is not sure which one it is.</div>') + '<div style="height:72px"></div>';
 };
-function reviewed(r) {
-  REVIEW.splice(REVIEW.indexOf(r), 1);
+function reviewed(r, none) {
+  const at = REVIEW.indexOf(r);
+  REVIEW.splice(at, 1);
   stack.filter(p => p.route === 'library' || p.route === 'review').forEach(p => p.render());
-  toast('Details saved for ' + r.title);
-  focusFirst($('.loose', topPage().el) || topPage().el);
+  toast(none ? 'Kept the file’s details for ' + r.title : 'Details saved for ' + r.title);
+  // The next title takes the focus, else the one before, else the way back.
+  const rows = $$('.list-row', topPage().el);
+  (rows[Math.min(at, rows.length - 1)] || $('#backBtn')).focus({preventScroll: true});
 }
 
 // ----- Search -----
@@ -634,7 +640,7 @@ const PANES = {
     '<div class="group">' + optRow('Default language', '', sel('English', 'sublang', ['English','Français','Español','Deutsch','Off'])) + optRow('Size', '', segHtml('subsize', [['Small','Small'],['Medium','Medium'],['Large','Large']], prefs.subSize)) + optRow('Colour', '', segHtml('subcol', [['White','White'],['Yellow','Yellow']], prefs.subColour)) + optRow('Background box', 'A dark box behind each line', sw('subBox', prefs.subBox)) + '</div>',
   audio: () => '<div class="group">' + optRow('Output device', '', sel('System default', 'out', ['System default','HDMI: Living room TV','USB headphones'])) + optRow('Preferred language', '', sel('Original', 'alang', ['Original','English','Français'])) + optRow('Passthrough (experimental)', 'Sends Dolby and DTS audio to your receiver unchanged', sw('pass', false)) + optRow('Night mode', 'Quieter loud scenes, clearer dialogue', sw('night', false)) + '</div>',
   library: () => '<div class="group">' + SOURCES.map(s => optRow(esc(s.name), s.kind + ', ' + s.path, s.state === 'offline' ? '<span class="val">Not connected</span>' : '<span class="val">' + s.items + ' items</span>')).join('') + '</div><div class="group">' + optRow('Scan for changes', 'When Koma starts and every hour', sel('Every hour', 'scan', ['When Koma starts','Every hour','Every day','Manually'])) + optRow('Use local artwork', 'Only files named poster, folder, fanart or backdrop', sw('localart', true)) + '</div><div class="lib-actions" style="padding:0"><button class="btn ghost" data-act="add-share"><i class="ph-bold ph-plus"></i>Add files</button><button class="btn ghost" data-open="library">Manage library</button></div>',
-  metadata: () => '<div class="group">' + optRow('Metadata language', '', sel('Automatic', 'mlang', ['Automatic','English','Français','Español'])) + optRow('TMDB', 'Film and show details, artwork and ratings. Uses Koma’s built-in key unless you add your own.', '<button class="btn sm ghost" data-act="api-key">Add your key</button>') + optRow('OMDb', 'IMDb and critics’ scores. Needs your own free key.', '<button class="btn sm ghost" data-act="api-key">Add your key</button>') + '</div><div class="group">' + optRow('Offline mode', 'Stops every request to online services. Your own folders and servers keep working.', sw('offline', false)) + '</div>',
+  metadata: () => '<div class="group">' + optRow('Metadata language', '', sel('Automatic', 'mlang', ['Automatic','English','Français','Español'])) + optRow('TMDB', 'Film and show details, artwork and ratings. Uses Koma’s built-in key unless you add your own.', '<button class="btn sm ghost" data-act="api-key">Add your key</button>') + optRow('Fanart.tv', 'More artwork. Uses Koma’s built-in key unless you add your own.', '<button class="btn sm ghost" data-act="api-key">Add your key</button>') + optRow('MDBList', 'IMDb, critics’ and audience scores. Needs your own free account.', '<button class="btn sm ghost" data-act="api-key">Add your key</button>') + '</div><div class="group">' + optRow('Offline mode', 'Stops every request to online services. Your own folders and servers keep working.', sw('offline', false)) + '</div>',
   controls: () => '<div class="group">' + [['Play or pause','Space'],['Skip back or forward','← →'],['Volume','↑ ↓'],['Full screen','F'],['Subtitles','C'],['Playback stats','I'],['Search','/'],['Back','Esc'],['Context menu','Menu key or Shift+F10']].map(([a, k]) => optRow(a, '', '<span class="chip">' + k + '</span>')).join('') + '</div><p class="muted" style="font-size:14px">A gamepad works too: the left stick or D-pad moves focus, A selects, B goes back.</p>',
   about: () => '<div class="group" style="padding:22px 20px"><div style="font:900 64px/1 var(--display);letter-spacing:.04em">KOMA</div><p class="muted" style="margin-top:8px">Version 0.1.0. Free software under the MIT licence.</p><p style="margin-top:14px;color:var(--ivory-2)">Koma never sends usage data anywhere. It only goes online to fetch artwork, details and subtitles you ask for.</p></div>' +
     '<div class="group"><div class="about-slint"><div class="box">AboutSlint widget<br>(drawn by Slint)</div><span class="muted" style="font-size:14px">Koma’s interface is built with Slint, used under the Slint Royalty-free licence.</span></div>' + optRow('Third-party notices', 'Licences for the fonts, icons and libraries in Koma', '<button class="btn sm ghost" data-act="notices">Open</button>') + '</div>',
@@ -788,14 +794,14 @@ function apiKeySheet() {
 }
 // Shown once, at the first start (UI spec §3).
 function onlineSheet() {
-  openSheet({title: 'Titles are looked up online', width: 480, body: '<p style="color:var(--ivory-2);line-height:calc(var(--nlh-u) * 1.27)">Koma looks up your films and shows at TMDB and Fanart.tv to get their details and artwork. It sends titles and years, never your files. To stop this, turn on Offline mode in Settings, Metadata.</p>',
+  openSheet({title: 'Titles are looked up online', width: 480, body: '<p style="color:var(--ivory-2);line-height:calc(var(--nlh-u) * 1.27)">Koma looks up your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never your files. To stop this, turn on Offline mode in Settings, Metadata.</p>',
     foot: '<button class="btn sm ghost" data-act="online-settings">Open Settings</button><button class="btn sm primary" data-close>OK</button>'});
 }
 // For a title that needs review there is no current match; any choice settles it.
 function editMetaSheet(x, review) {
   const cands = review ? review.ids.map(byId) : [x, ...CATALOGUE.filter(o => o !== x && o.motif === x.motif).slice(0, 2)];
   const name = review ? review.name : (x.file || {}).name || x.title.replace(/ /g, '.') + '.' + x.year + '.mkv';
-  openSheet({title: 'Search metadata', width: 680, height: 720, onMount: el => { if (review) $$('.cand', el).forEach(b => b.addEventListener('click', () => reviewed(review))); }, body:
+  openSheet({title: 'Search metadata', width: 680, height: 720, onMount: el => { if (review) $$('.cand', el).forEach((b, i) => b.addEventListener('click', () => reviewed(review, i === 0))); }, body:
     '<div class="label">File</div><p style="margin-bottom:16px;font-size:14px;color:var(--ivory-2)">' + esc(name) + '</p>' +
     '<div style="display:flex;gap:10px"><label class="field" style="flex:1"><i class="ph ph-magnifying-glass"></i><input value="' + esc((review || x).title) + '" aria-label="Search title"></label><button class="select" data-act="pref-select" data-key="mlang" data-opts="Automatic|English|Français|Español">Automatic<i class="ph-bold ph-caret-down"></i></button></div>' +
     '<button class="cand" style="margin-top:14px" data-close><span class="ic" style="width:72px;display:grid;place-items:center;color:var(--dust)"><i class="ph ph-prohibit" style="font-size:28px"></i></span><span><b>None</b><p>Use the details embedded in the file</p></span></button>' +

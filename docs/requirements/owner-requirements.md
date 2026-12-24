@@ -156,4 +156,4 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before
 phase 1 step 9: the 960 px minimum
 window width versus Windows 11 snap zones ([ADR-0020](../adr/0020-window-chrome-and-resizing.md)); design additions
-for "Export diagnostics…" (UI spec and mock-up first).
+for the offline-mode setting (proposed in both since 2026-12-24) and "Export diagnostics…" (UI spec and mock-up first).

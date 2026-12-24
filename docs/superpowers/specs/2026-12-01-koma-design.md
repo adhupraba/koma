@@ -729,15 +729,17 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
 13. **Spikes deferred (2026-12-09):** with no access to the Windows PC or the MacBook Air for now, the owner deferred
     the Windows and macOS parts of spikes S1 and S4 and directed that development continue; phase 1 goes on from step 3
     on Linux ([roadmap](../../roadmap.md#phase-0--spikes)).
-14. **Library answers (2026-12-24):** a film or show with a clear file name appears in Films or Shows at once, only unclear names go
+14. **Library and focus answers (2026-12-24):** → on the last item of a row and ← on the first stop there ([UI spec §6](../../design/ui-spec.md#6-input)); a film or show with a clear file name appears in Films or Shows at once, only unclear names go
     to Other videos (§8.2); when Koma is not sure it does not guess and lists the titles that need review (§8.3); "Add to Watching"
     is dropped; at the first start one short notice says that titles are looked up online, names the services and shows how to turn
     them off (built in phase 1 step 9, [UI spec §3](../../design/ui-spec.md#3-sheets)); the scanner may be tried on the owner's own
     folder, read-only, and no file name from it enters the repository. [ADR-0062](../../adr/0062-item-keys-and-file-identity.md) is accepted.
+    How the review list, the notice and the offline-mode switch look is Claude's **[Call]**, listed for the owner in [progress](../../progress.md#waiting-on-the-owner).
 
 ## 19. Pending owner decisions
 Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.
 None is needed before phase 1 step 9. The notice about online metadata was settled on 2026-12-24 (§18).
 1. Whether to lower the 960 px minimum window width for Windows 11 snap zones
    ([ADR-0020](../../adr/0020-window-chrome-and-resizing.md); recommended: keep 960 px, the layouts are designed for it).
-2. Design additions for "Export diagnostics…" (UI spec and mock-up first). The offline-mode switch came into both with the notice.
+2. Design additions for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first). The notice needed the offline-mode
+   switch, so both show Claude's proposal for it **[Call]**; the owner has not decided it yet.

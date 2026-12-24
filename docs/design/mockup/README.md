@@ -42,8 +42,8 @@ pauses, ← → skip, ↑ ↓ change volume, F full screen, C subtitles, I playb
 
 ## Rows
 A row scrolls by a sideways swipe on a trackpad, by the wheel with Shift, and by the round left and right buttons that show
-at its ends while the pointer is over it. With the arrow keys, → on its last item and ← on its first one stop there; ↑ and ↓
-change rows.
+at its ends while the pointer is over it. With the arrow keys, → on its last item and ← on its first one stop there, also in
+a grid with a single row; ↑ and ↓ change rows.
 
 ## URL parameters
 `screen=<name>` opens a screen directly (the names are in the Mock-up menu, for example `film:lantern`,
