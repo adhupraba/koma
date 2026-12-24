@@ -74,6 +74,9 @@ WAL mode it sees the last committed state and waits for no writer. One is enough
 - "oceans" does not find "Ocean's", because the sign ends a word. "ocean" does.
 - Thai, Lao, Khmer and Burmese have no spaces between words either; there only the beginning of a run is found.
 - A filter on shows looks at every episode; it is the slowest list.
+- The speed rests on little being hidden. With about half of 50,000 files hidden (a removed source before `clean_up`, or a
+  large folder left out after a scan), the rows and the filtered show grids take 60 to 110 ms at p50, above the budget of 30 ms
+  (measured by the reviewer on 2026-12-24). Settle this before step 11.
 - The titles of episodes are searched, not the titles of their shows; those are in the group of shows.
 
 ## 7. Tests

@@ -25,7 +25,7 @@ ask and searches ([design](../../docs/superpowers/specs/2026-12-24-library-queri
     content under the same name ([ADR-0063](../../docs/adr/0063-watch-history-follows-the-content.md)). Both can make items one: use the returned id, and no
     id of an item that was read before `set_fingerprint`.
 - What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
-  show of them; `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone or left out.
+  show of them; `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards`, which answers for any id it is given.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.

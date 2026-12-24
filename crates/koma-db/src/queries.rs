@@ -2,7 +2,8 @@
 //! writes. Each answer comes from one statement and so from one moment of each file.
 //!
 //! The answers leave out what is not to be seen: files that are gone or lie in a folder that is left out, items
-//! without any other file, and shows without any other episode.
+//! without any other file, and shows without any other episode. Files of removed sources are left out too. Only
+//! the cards answer for any id they are given, because a page can be open while its files go.
 
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
