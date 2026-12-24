@@ -146,9 +146,14 @@ sample-media *shapes* (synthetic names) are in [sample media](../testing/sample-
 7. **Owner decision of 2026-12-09:** with no access to the Windows PC or the MacBook Air for now, the owner deferred
    the Windows and macOS parts of spikes S1 and S4 and directed that development continue; phase 1 goes on from step 3
    on Linux ([roadmap](../roadmap.md#phase-0--spikes)).
+8. **Owner decisions of 2026-12-24:** a film or show with a clear file name appears in Films or Shows at once; Koma does not guess
+   when it is not sure and lists the titles that need review; "Add to Watching" is dropped; one notice at the first start says that
+   titles are looked up online; → and ← stop at the ends of a row; the scanner may be tried read-only on the owner's own folder,
+   with no file name from it in the repository; ADR-0062 is accepted
+   ([design doc §18](../superpowers/specs/2026-12-01-koma-design.md#18-resolved-owner-decisions)).
 
 ## 12. Pending owner decisions (raised 2026-12-01)
 Written as proposals with Claude's recommendation; nothing changes until the owner decides. None is needed before
-phase 1 step 9: a first-run notice or consent for online metadata ([privacy](../privacy.md)); the 960 px minimum
+phase 1 step 9: the 960 px minimum
 window width versus Windows 11 snap zones ([ADR-0020](../adr/0020-window-chrome-and-resizing.md)); design additions
-for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first).
+for the offline-mode setting (proposed in both since 2026-12-24) and "Export diagnostics…" (UI spec and mock-up first).

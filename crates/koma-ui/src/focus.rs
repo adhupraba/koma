@@ -124,6 +124,11 @@ impl List {
     fn holds(&self, node: &Node) -> bool {
         node.scope == self.scope && list::cell_of(&node.id).is_some_and(|(id, _)| id == self.id)
     }
+
+    /// Whether all items lie in one row, as in a shelf.
+    fn is_row(&self) -> bool {
+        self.columns >= self.count
+    }
 }
 
 /// The name of an element: its scope and its id there.
@@ -397,8 +402,8 @@ impl FocusEngine {
     }
 
     /// Where the oldest queued move goes: inside a list to the next item, else to the nearest element, one of the same
-    /// scope if there is any. On the way down, a toast over the main scope comes before what lies too low to reach the
-    /// toast from.
+    /// scope if there is any. Left and Right never leave a shelf. On the way down, a toast over the main scope comes
+    /// before what lies too low to reach the toast from.
     fn next_move(&mut self) -> Option<Target> {
         let direction = self.queue.pop_front()?;
         let passed = self.passed(direction);
@@ -411,18 +416,28 @@ impl FocusEngine {
                 id: list::cell_id(&list.id, next),
             })
         });
+        let sideways = matches!(direction, Direction::Left | Direction::Right);
+        // A shelf is left by Up, Down and Tab only: Right on its last item and Left on its first one stay there, which
+        // brings an item that was scrolled away back into view.
+        if let Some((list, index)) = cell
+            && sideways
+            && step.is_none()
+            && list.is_row()
+        {
+            let last = list.count.checked_sub(1)?;
+            return Some(Target {
+                scope: list.scope,
+                id: list::cell_id(&list.id, index.min(last)),
+            });
+        }
         let here = start.and_then(|start| self.find(start));
         let from = match (here, cell) {
-            // A row ends at the sides of its list, also a short last row.
-            (Some(here), Some((list, _)))
-                if matches!(direction, Direction::Left | Direction::Right) =>
-            {
-                Some(Rect {
-                    x: list.rect.x,
-                    width: list.rect.width,
-                    ..here
-                })
-            }
+            // A row of a grid ends at the sides of the grid, also a short last row.
+            (Some(here), Some((list, _))) if sideways => Some(Rect {
+                x: list.rect.x,
+                width: list.rect.width,
+                ..here
+            }),
             // The list itself when the item is scrolled away.
             (here, cell) => here.or(cell.map(|(list, _)| list.rect)),
         };
@@ -477,8 +492,7 @@ impl FocusEngine {
         let Some((list, _)) = self.list_of(&target) else {
             return target;
         };
-        // A shelf is a single row.
-        if list.columns < list.count || spatial::share_a_row(from, list.rect) {
+        if !list.is_row() || spatial::share_a_row(from, list.rect) {
             return target;
         }
         let end = match direction {
@@ -1160,7 +1174,7 @@ mod tests {
         engine.report_list(list(BAR, "films", 9, 9));
         engine.report_list(list(PAGE, "films", 7, 7));
         engine.request(Direction::Right);
-        assert_eq!(census(&mut engine, &nodes).target, None);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "films/6"));
         // The lists of a census are gone after it, and those of other scopes do not count.
         engine.report_list(list(SHEET, "films", 9, 9));
         engine.request(Direction::Right);
@@ -1273,6 +1287,76 @@ mod tests {
     }
 
     #[test]
+    fn right_and_left_stop_at_the_ends_of_a_shelf() {
+        // Elements in the rows above and below, beside the shelf and in the bar lie beyond both of its ends.
+        let mut nodes = vec![node(BAR, "back", 0, 0), node(BAR, "menu", 9, 0)];
+        for row in [1, 2, 3] {
+            nodes.push(node(PAGE, &format!("left {row}"), 0, row));
+            nodes.push(node(PAGE, &format!("right {row}"), 9, row));
+        }
+        nodes.extend([node(PAGE, "films/0", 2, 2), node(PAGE, "films/6", 4, 2)]);
+        let mut shelf = list(PAGE, "films", 7, 7);
+        shelf.rect = Rect {
+            x: 200.0,
+            y: 200.0,
+            width: 220.0,
+            height: 20.0,
+        };
+        for (id, direction, opposite, back) in [
+            ("films/6", Direction::Right, Direction::Left, "films/5"),
+            ("films/0", Direction::Left, Direction::Right, "films/1"),
+        ] {
+            let mut engine = engine();
+            engine.gained(PAGE, id);
+            let mut go = |direction, nodes: &[Node]| {
+                engine.report_list(shelf.clone());
+                engine.request(direction);
+                census(&mut engine, nodes).target
+            };
+            assert_eq!(go(direction, &nodes), target(PAGE, id));
+            // Also when the item is scrolled away and has no element.
+            assert_eq!(go(direction, &nodes[..8]), target(PAGE, id));
+            assert_eq!(go(opposite, &nodes), target(PAGE, back));
+        }
+        // A grid with fewer items than columns, a single item, and an item past the end after others were removed.
+        for (columns, count, direction, id, end) in [
+            (7, 3, Direction::Right, "films/2", "films/2"),
+            (7, 3, Direction::Left, "films/0", "films/0"),
+            (1, 1, Direction::Right, "films/0", "films/0"),
+            (1, 1, Direction::Left, "films/0", "films/0"),
+            (3, 3, Direction::Right, "films/6", "films/2"),
+        ] {
+            let mut engine = engine();
+            engine.gained(PAGE, id);
+            engine.report_list(List {
+                columns,
+                count,
+                ..shelf.clone()
+            });
+            engine.request(direction);
+            let there = census(&mut engine, &nodes).target;
+            assert_eq!(there, target(PAGE, end), "{columns} {count}");
+        }
+        // An empty list has no end to stay at.
+        let mut engine = engine();
+        engine.gained(PAGE, "films/0");
+        engine.report_list(List {
+            count: 0,
+            ..shelf.clone()
+        });
+        engine.request(Direction::Right);
+        assert_eq!(census(&mut engine, &nodes).target, None);
+        nodes.extend([node(PAGE, "above", 4, 1), node(PAGE, "below", 4, 3)]);
+        for (direction, expected) in [(Direction::Up, "above"), (Direction::Down, "below")] {
+            let mut engine = self::engine();
+            engine.gained(PAGE, "films/6");
+            engine.report_list(shelf.clone());
+            engine.request(direction);
+            assert_eq!(census(&mut engine, &nodes).target, target(PAGE, expected));
+        }
+    }
+
+    #[test]
     fn right_enters_a_shelf_in_another_row_at_its_first_item_and_left_at_its_last() {
         let shelf = |id: &str, y: f32| List {
             rect: Rect {
@@ -1283,11 +1367,11 @@ mod tests {
             },
             ..list(PAGE, id, 90, 90)
         };
-        // The second shelf is scrolled: its items lie beyond both edges.
+        // The shelf is scrolled: its items lie beyond both edges.
         let mut nodes = vec![
-            node(PAGE, "one/0", 1, 1),
+            node(PAGE, "all", 1, 1),
             node(PAGE, "side", 9, 2),
-            node(PAGE, "one/89", 3, 1),
+            node(PAGE, "more", 3, 1),
         ];
         nodes.extend((0..9).map(|index| node(PAGE, &format!("two/{}", 40 + index), index, 2)));
         nodes[3].rect.x = -90.0;
@@ -1295,15 +1379,14 @@ mod tests {
             let mut engine = engine();
             engine.gained(PAGE, start);
             engine.request(direction);
-            engine.report_list(shelf("one", 100.0));
             engine.report_list(shelf("two", 200.0));
             let resolution = census(&mut engine, &nodes);
             (resolution.target.unwrap().id, resolution.missing)
         };
-        assert_eq!(go("one/89", Direction::Right), ("two/0".to_owned(), true));
-        assert_eq!(go("one/0", Direction::Left), ("two/89".to_owned(), true));
+        assert_eq!(go("more", Direction::Right), ("two/0".to_owned(), true));
+        assert_eq!(go("all", Direction::Left), ("two/89".to_owned(), true));
         // Down keeps to the nearest one.
-        assert_eq!(go("one/0", Direction::Down), ("two/41".to_owned(), false));
+        assert_eq!(go("all", Direction::Down), ("two/41".to_owned(), false));
         // An element beside the shelf goes to the nearest item too.
         assert_eq!(go("side", Direction::Left), ("two/48".to_owned(), false));
     }

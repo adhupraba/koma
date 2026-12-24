@@ -140,10 +140,10 @@ re-verified before it is built. Phases: [roadmap](../../roadmap.md).
 | Shell | Top bar with tabs (Home, Films, Shows, Files), back, Search and ⋯ menu (Settings, Manage library, Edit Home, Add files, shortcuts, About), a navigation stack per tab with push/pop motion, window chrome (§10.6), launch splash | 1 |
 | Home | Rotating featured hero with description, Continue watching, Favourites tiles, Recently Added, Genres, Unwatched, other rows; hover play; context menus; page colour from artwork | 1 |
 | Home config | Edit Home Screen (toggle/reorder/add/remove rows) | 2 |
-| Library | Films, TV Shows, Other; grid/list; All/Synced; sort/filter; genres; favourites; watch state; "Add to Watching"; Library page (stats, per-source include, Show Library, Scan for Changes, Refresh Metadata) | 1 |
+| Library | Films, TV Shows, Other; grid/list; All/Synced; sort/filter; genres; favourites; watch state; Library page (stats, titles that need review, per-source include, Show Library, Scan for Changes, Refresh Metadata) | 1 |
 | Library extras | Collections, playlists, rating, shuffle (collections/playlists), share | 2 |
 | Parental controls | Rating and folder restrictions with PIN; filter applied to every library query | 3 |
-| Detail | One-sheet: poster, backdrop, title, tagline, spec row, ratings row, overview with "More", Play/Resume, Trailer, action buttons, billing block, season picker, episodes, cast & crew, related row, technical footer, "⋯" menu (Loop, Mark as Watched, Add to Watching, Playlists, Collections, Rate, Edit Metadata, Share, Show in file manager) | 1 (Playlists, Collections, Rate, Share: 2) |
+| Detail | One-sheet: poster, backdrop, title, tagline, spec row, ratings row, overview with "More", Play/Resume, Trailer, action buttons, billing block, season picker, episodes, cast & crew, related row, technical footer, "⋯" menu (Loop, Mark as Watched, Playlists, Collections, Rate, Edit Metadata, Share, Show in file manager) | 1 (Playlists, Collections, Rate, Share: 2) |
 | Trailers | In-app trailer playback (source **[Verify]**) | 3 |
 | Fix match | "Search metadata" sheet: language, "use embedded metadata", candidates | 1 |
 | Search | Search page (top bar or `/`), live grouped results, recent searches, Library/Synced | 1 |
@@ -400,10 +400,15 @@ Dual Audio BDRip 10 bits DD x265-GROUP/S01E01-<Title> [CRC32].mkv` (and `S02E02-
 Extract title, year, season/episode (SxxEyy, 1x01, absolute), resolution,
 source, codec, bit depth, audio, edition, part number, release group, CRC tags; folder names as hints.
 
+A file with a clear title in its name appears in Films or Shows at once, with that title and a placeholder poster; details and
+artwork follow when it is found online. Only files without a clear title go to Other videos. **[Owner]** (2026-12-24)
+
 ### 8.3 Matching
 NFO first (if present) → TMDB search with title + year → score → auto-accept above a threshold, otherwise
-mark "needs review" (visible in UI) → user override via the "Search metadata" sheet (language selectable,
+mark "needs review" → user override via the "Search metadata" sheet (language selectable,
 "use embedded metadata" option). Multiple files of the same title become **versions** of one item.
+Koma does not guess: a title that needs review keeps the name from its file, and the Library page says how many there are and
+opens the list ([UI spec §2.4](../../design/ui-spec.md#24-library-from---manage-library-or-the-library-tile)). **[Owner]** (2026-12-24)
 
 ### 8.4 Artwork
 Sources: TMDB posters/backdrops/logos/stills/profiles, Fanart.tv clear logos/clearart, and local files
@@ -724,12 +729,17 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
 13. **Spikes deferred (2026-12-09):** with no access to the Windows PC or the MacBook Air for now, the owner deferred
     the Windows and macOS parts of spikes S1 and S4 and directed that development continue; phase 1 goes on from step 3
     on Linux ([roadmap](../../roadmap.md#phase-0--spikes)).
+14. **Library and focus answers (2026-12-24):** → on the last item of a row and ← on the first stop there ([UI spec §6](../../design/ui-spec.md#6-input)); a film or show with a clear file name appears in Films or Shows at once, only unclear names go
+    to Other videos (§8.2); when Koma is not sure it does not guess and lists the titles that need review (§8.3); "Add to Watching"
+    is dropped; at the first start one short notice says that titles are looked up online, names the services and shows how to turn
+    them off (built in phase 1 step 9, [UI spec §3](../../design/ui-spec.md#3-sheets)); the scanner may be tried on the owner's own
+    folder, read-only, and no file name from it enters the repository. [ADR-0062](../../adr/0062-item-keys-and-file-identity.md) is accepted.
+    How the review list, the notice and the offline-mode switch look is Claude's **[Call]**, listed for the owner in [progress](../../progress.md#waiting-on-the-owner).
 
 ## 19. Pending owner decisions
 Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.
-None is needed before phase 1 step 9.
-1. Whether online metadata needs a first-run notice or consent (recommended: a one-time notice that names the
-   services and points to offline mode, [privacy](../../privacy.md)).
-2. Whether to lower the 960 px minimum window width for Windows 11 snap zones
+None is needed before phase 1 step 9. The notice about online metadata was settled on 2026-12-24 (§18).
+1. Whether to lower the 960 px minimum window width for Windows 11 snap zones
    ([ADR-0020](../../adr/0020-window-chrome-and-resizing.md); recommended: keep 960 px, the layouts are designed for it).
-3. Design additions for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first).
+2. Design additions for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first). The notice needed the offline-mode
+   switch, so both show Claude's proposal for it **[Call]**; the owner has not decided it yet.

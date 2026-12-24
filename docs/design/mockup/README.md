@@ -19,9 +19,9 @@ people, files and artwork are fictional.
 ## Screens and overlays
 - **App:** splash, Home (featured film with description, Continue watching, Favourites, Recently added,
   Genres, Unwatched), empty Home, Films and Shows (grid and list, sort, filter, Synced), Files, folders,
-  disconnected source, empty folder, Library, Search (recent, results, no results), film detail, show detail
+  disconnected source, empty folder, Library, titles that need review, Search (recent, results, no results), film detail, show detail
   with season picker and episodes, Settings (nine sections).
-- **Sheets:** Add files (source list, share form, connecting), Edit Home, Search metadata, confirm, About,
+- **Sheets:** Add files (source list, share form, connecting), Edit Home, Search metadata, confirm, the notice at the first start, About,
   third-party notices, API key, Get more subtitles.
 - **Menus:** app menu, sort and filter (with submenus), card context menu (right-click or Menu key),
   season picker, playlists, select lists, tooltips, toasts.
@@ -42,7 +42,8 @@ pauses, ← → skip, ↑ ↓ change volume, F full screen, C subtitles, I playb
 
 ## Rows
 A row scrolls by a sideways swipe on a trackpad, by the wheel with Shift, and by the round left and right buttons that show
-at its ends while the pointer is over it.
+at its ends while the pointer is over it. With the arrow keys, → on its last item and ← on its first one stop there, also in
+a grid with a single row; ↑ and ↓ change rows.
 
 ## URL parameters
 `screen=<name>` opens a screen directly (the names are in the Mock-up menu, for example `film:lantern`,

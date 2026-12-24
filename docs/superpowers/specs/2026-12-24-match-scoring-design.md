@@ -7,8 +7,8 @@ judgement call. Basis: [design doc §8.3](2026-12-01-koma-design.md#83-matching)
 
 ## 1. Scope
 Pure functions in `koma-library` that compare what a file's name says with the results of a search, and say which result is the
-one or that none is clear. The search itself, storing the answer and what Koma shows when it is not sure are not part of it; the
-last one is still a question for the owner.
+one or that none is clear. The search itself, storing the answer and what Koma shows when it is not sure are not part of it. The
+owner answered the last one on 2026-12-24: Koma does not guess and lists the title for review ([UI spec §2.4](../../design/ui-spec.md#24-library-from---manage-library-or-the-library-tile)).
 
 ## 2. Interface
 ```rust
