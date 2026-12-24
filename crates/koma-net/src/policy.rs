@@ -166,6 +166,7 @@ pub const fn is_redirect_status(code: u16) -> bool {
 }
 
 /// Parses a `Retry-After` header in delta-seconds form, capped at [`MAX_RETRY_DELAY`].
+/// HTTP-date values return `None` and fall back to exponential backoff.
 #[must_use]
 pub fn parse_retry_after(value: &str) -> Option<Duration> {
     let trimmed = value.trim();

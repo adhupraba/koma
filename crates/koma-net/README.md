@@ -25,7 +25,9 @@ platforms.
 - Query strings, userinfo, paths, headers, tokens, API keys and bodies never appear in `Debug`, `Display`, cache
   filenames or `tracing` output (ADR-0028).
 - Environment-variable proxies (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) are honoured by `ureq`; Windows
-  and macOS GUI proxy settings remain tracked under V-41.
+  (`win-system-proxy`) and macOS GUI proxy settings remain tracked under V-41.
+- `ureq 3.6.0` logs full paths/query strings at `log::Level::Trace` and proxy username initials at `Debug`; any future
+  `tracing-log` bridge must suppress `ureq` below `warn`.
 
 ## How to test
 `cargo test -p koma-net`. All tests run offline (unit tests and a local loopback `TcpListener`).

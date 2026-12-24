@@ -16,7 +16,7 @@ use crate::policy::{
     user_agent, validate_url,
 };
 use crate::rate_limit::RateLimiter;
-use crate::redact::redact_url;
+use crate::redact::{redact_for_request, redact_user_url};
 
 /// Shared offline-mode switch (ADR-0029). When enabled, third-party internet requests fail immediately with
 /// [`NetError::Offline`] while user-configured sources keep working.
@@ -142,7 +142,7 @@ impl fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HttpRequest")
             .field("method", &self.method)
-            .field("url", &redact_url(&self.url))
+            .field("url", &redact_for_request(&self.url, self.is_third_party))
             .field("provider", &self.provider)
             .field("is_third_party", &self.is_third_party)
             .field("scheme_policy", &self.scheme_policy)
@@ -186,7 +186,7 @@ impl fmt::Debug for HttpResponse {
         f.debug_struct("HttpResponse")
             .field("status", &self.status)
             .field("body_len", &self.body.len())
-            .field("final_url", &redact_url(&self.final_url))
+            .field("final_url", &redact_user_url(&self.final_url))
             .finish_non_exhaustive()
     }
 }
@@ -228,7 +228,10 @@ pub enum NetError {
     /// TLS handshake or certificate verification failed.
     #[error("tls verification failed")]
     Tls,
-    /// Any other transport or protocol failure with a redacted message.
+    /// Any non-retryable protocol or request-configuration failure with a redacted message.
+    #[error("request error: {0}")]
+    Protocol(String),
+    /// Any other retryable transport failure with a redacted message.
     #[error("transport error: {0}")]
     Transport(String),
     /// The caller triggered `interrupt`.
@@ -268,6 +271,15 @@ pub struct NetClient {
     sleep: fn(Duration, &Interrupt) -> bool,
 }
 
+impl fmt::Debug for NetClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NetClient")
+            .field("offline", &self.offline.is_offline())
+            .field("retry", &self.retry)
+            .finish_non_exhaustive()
+    }
+}
+
 impl NetClient {
     /// Creates a new client using the operating system's TLS verifier and default timeouts (ADR-0029).
     #[must_use]
@@ -284,7 +296,10 @@ impl NetClient {
             .tls_config(tls)
             .http_status_as_error(false)
             .max_redirects(0)
+            .timeout_resolve(Some(CONNECT_TIMEOUT))
             .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_send_request(Some(CONNECT_TIMEOUT))
+            .timeout_send_body(Some(READ_TIMEOUT))
             .timeout_recv_response(Some(READ_TIMEOUT))
             .timeout_recv_body(Some(READ_TIMEOUT))
             .user_agent(user_agent(env!("CARGO_PKG_VERSION"), std::env::consts::OS))
@@ -347,8 +362,13 @@ impl NetClient {
                     .map(|s| (k.as_str().to_owned(), s.to_owned()))
             })
             .collect();
-        let mut reader = response.into_body().into_reader();
-        let body = read_bounded(&mut reader, request.max_bytes)?;
+        let is_redirect = is_redirect_status(status) && response.headers().contains_key("location");
+        let body = if is_redirect {
+            Vec::new()
+        } else {
+            let mut reader = response.into_body().into_reader();
+            read_bounded(&mut reader, request.max_bytes)?
+        };
         Ok(HttpResponse {
             status,
             headers,
@@ -387,9 +407,12 @@ fn execute_request(
     if request.is_third_party && offline.is_offline() {
         return Err(NetError::Offline);
     }
+    if request.is_third_party && request.scheme_policy == SchemePolicy::AllowHttp {
+        return Err(NetError::SchemeRejected);
+    }
     let _ = validate_url(&request.url, request.scheme_policy)?;
 
-    let redacted_url = redact_url(&request.url);
+    let redacted_url = redact_for_request(&request.url, request.is_third_party);
     tracing::debug!(
         method = ?request.method,
         provider = ?request.provider,
@@ -462,9 +485,14 @@ fn follow_redirects(
             return Err(NetError::TooManyRedirects);
         }
         let target = resolve_redirect(&current.url, location, current.scheme_policy)?;
-        if response.status == 303 {
+        let rewrite_to_get = (response.status == 303 && current.method != Method::Head)
+            || (matches!(response.status, 301 | 302) && current.method == Method::Post);
+        if rewrite_to_get {
             current.method = Method::Get;
+        }
+        if rewrite_to_get || response.status == 303 {
             current.body = None;
+            current.headers.retain(|(name, _)| !is_payload_header(name));
         }
         if target.strip_sensitive_headers {
             current
@@ -480,6 +508,17 @@ fn is_sensitive_header(name: &str) -> bool {
     name.eq_ignore_ascii_case("authorization")
         || name.eq_ignore_ascii_case("cookie")
         || name.eq_ignore_ascii_case("proxy-authorization")
+        || name.eq_ignore_ascii_case("api-key")
+        || name.eq_ignore_ascii_case("x-api-key")
+}
+
+fn is_payload_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("content-length")
+        || name.eq_ignore_ascii_case("content-type")
+        || name.eq_ignore_ascii_case("content-encoding")
+        || name.eq_ignore_ascii_case("content-language")
+        || name.eq_ignore_ascii_case("content-location")
+        || name.eq_ignore_ascii_case("transfer-encoding")
 }
 
 fn is_retryable_error(err: &NetError) -> bool {
@@ -492,30 +531,55 @@ fn read_bounded(reader: &mut dyn Read, limit: u64) -> Result<Vec<u8>, NetError> 
     reader
         .take(take_limit)
         .read_to_end(&mut buf)
-        .map_err(|err| NetError::Transport(format!("read io: {:?}", err.kind())))?;
+        .map_err(|err| map_io_read_error(&err))?;
     if buf.len() as u64 > limit {
         return Err(NetError::BodyTooLarge { limit });
     }
     Ok(buf)
 }
 
+fn map_io_read_error(err: &std::io::Error) -> NetError {
+    if is_io_timeout(err) {
+        return NetError::Timeout;
+    }
+    if is_io_rustls(err) {
+        return NetError::Tls;
+    }
+    NetError::Transport(format!("read io: {:?}", err.kind()))
+}
+
+fn is_io_rustls(err: &std::io::Error) -> bool {
+    err.get_ref()
+        .is_some_and(<dyn std::error::Error + Send + Sync + 'static>::is::<rustls::Error>)
+}
+
+fn is_io_timeout(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::TimedOut
+        || err.get_ref().is_some_and(|e| {
+            e.downcast_ref::<ureq::Error>()
+                .is_some_and(|u| matches!(u, ureq::Error::Timeout(_)))
+        })
+}
+
 fn map_ureq_error(err: ureq::Error) -> NetError {
     match err {
         ureq::Error::Timeout(_) => NetError::Timeout,
-        ureq::Error::Tls(_) => NetError::Tls,
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::TlsRequired => NetError::Tls,
         ureq::Error::HostNotFound => NetError::Transport("host not found".to_owned()),
-        ureq::Error::InvalidProxyUrl => NetError::Transport("invalid proxy url".to_owned()),
         ureq::Error::ConnectionFailed => NetError::Transport("connection failed".to_owned()),
+        ureq::Error::ConnectProxyFailed(_) => {
+            NetError::Transport("proxy connection failed".to_owned())
+        }
+        ureq::Error::Io(io_err) if is_io_timeout(&io_err) => NetError::Timeout,
+        ureq::Error::Io(io_err) if is_io_rustls(&io_err) => NetError::Tls,
         ureq::Error::Io(io_err) => NetError::Transport(format!("io: {:?}", io_err.kind())),
-        other => NetError::Transport(classify_other_error(&other)),
-    }
-}
-
-fn classify_other_error(err: &ureq::Error) -> String {
-    match err {
-        ureq::Error::Protocol(_) => "protocol error".to_owned(),
-        ureq::Error::BadUri(_) => "invalid uri".to_owned(),
-        _ => "request failed".to_owned(),
+        ureq::Error::InvalidProxyUrl => NetError::Protocol("invalid proxy url".to_owned()),
+        ureq::Error::BadUri(_) => NetError::Protocol("invalid uri".to_owned()),
+        ureq::Error::Protocol(_) => NetError::Protocol("protocol error".to_owned()),
+        ureq::Error::LargeResponseHeader(_, _) => {
+            NetError::Protocol("response header too large".to_owned())
+        }
+        _ => NetError::Protocol("request failed".to_owned()),
     }
 }
 
@@ -573,6 +637,14 @@ mod tests {
         assert!(!req_dbg.contains("TOPSECRET"), "{req_dbg}");
         assert!(!req_dbg.contains("Authorization"), "{req_dbg}");
         assert!(req_dbg.contains("api.themoviedb.org"), "{req_dbg}");
+
+        let user_req = HttpRequest::get(ProviderId::Custom, "http://secret-nas.home.lan:8096/item")
+            .user_source()
+            .allow_http();
+        let user_dbg = format!("{user_req:?}");
+        assert!(!user_dbg.contains("secret-nas"), "{user_dbg}");
+        assert!(!user_dbg.contains("8096"), "{user_dbg}");
+        assert!(user_dbg.contains("http#"), "{user_dbg}");
 
         let resp = HttpResponse {
             status: 200,
@@ -870,6 +942,22 @@ mod tests {
             Err(NetError::Interrupted)
         );
 
+        // Third-party requests cannot opt into AllowHttp even on an https URL.
+        let insecure_opt_in =
+            HttpRequest::get(ProviderId::Tmdb, "https://api.example.test/x").allow_http();
+        assert_eq!(
+            execute_request(
+                &insecure_opt_in,
+                &offline,
+                &limiter,
+                RetryConfig { max_retries: 0 },
+                &interrupt,
+                ok_sleep,
+                &timeout_transport,
+            ),
+            Err(NetError::SchemeRejected)
+        );
+
         // Disallowed scheme fails before transport.
         let bad_scheme = HttpRequest::get(ProviderId::Tmdb, "http://api.example.test/insecure");
         assert_eq!(
@@ -911,6 +999,14 @@ mod tests {
         .with_header("Authorization", "Bearer secret")
         .with_header("Cookie", "sid=123")
         .with_header("Proxy-Authorization", "Basic abc")
+        .with_header("Api-Key", "KEY1")
+        .with_header("X-Api-Key", "KEY2")
+        .with_header("Content-Type", "application/json")
+        .with_header("Content-Length", "7")
+        .with_header("Content-Encoding", "gzip")
+        .with_header("Content-Language", "en")
+        .with_header("Content-Location", "/a")
+        .with_header("Transfer-Encoding", "chunked")
         .with_header("Accept", "application/json");
 
         let resp = follow_redirects(&req, &interrupt, &|hop| {
@@ -941,6 +1037,89 @@ mod tests {
         })
         .unwrap();
         assert_eq!(resp.final_url, "https://cdn.example.test/final");
+
+        // HEAD -> 303 preserves HEAD and drops payload headers.
+        let head_req = HttpRequest::head(ProviderId::Custom, "https://api.example.test/head")
+            .with_header("Content-Length", "0");
+        let _ = follow_redirects(&head_req, &interrupt, &|hop| {
+            if hop.url.ends_with("/head") {
+                Ok(HttpResponse {
+                    status: 303,
+                    headers: vec![("Location".to_owned(), "/dest".to_owned())],
+                    body: Vec::new(),
+                    final_url: hop.url.clone(),
+                })
+            } else {
+                assert_eq!(hop.method, Method::Head);
+                assert!(hop.headers.is_empty());
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                    final_url: hop.url.clone(),
+                })
+            }
+        })
+        .unwrap();
+
+        // POST -> 302 rewrites to GET and drops payload headers.
+        let _ = follow_redirects(&req, &interrupt, &|hop| {
+            if hop.url.ends_with("/start") {
+                Ok(HttpResponse {
+                    status: 302,
+                    headers: vec![("Location".to_owned(), "/moved".to_owned())],
+                    body: Vec::new(),
+                    final_url: hop.url.clone(),
+                })
+            } else {
+                assert_eq!(hop.method, Method::Get);
+                assert_eq!(hop.body, None);
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                    final_url: hop.url.clone(),
+                })
+            }
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn follow_redirects_handles_missing_location_downgrade_and_hop_cap() {
+        let interrupt = Interrupt::new();
+        let req = HttpRequest::post(
+            ProviderId::Custom,
+            "https://api.example.test/start",
+            b"payload".to_vec(),
+        );
+
+        // POST -> 307 preserves Method::Post and the request body.
+        let post_307 = HttpRequest::post(
+            ProviderId::Custom,
+            "https://api.example.test/start",
+            b"payload".to_vec(),
+        );
+        let _ = follow_redirects(&post_307, &interrupt, &|hop| {
+            if hop.url.ends_with("/start") {
+                Ok(HttpResponse {
+                    status: 307,
+                    headers: vec![("Location".to_owned(), "/keep".to_owned())],
+                    body: Vec::new(),
+                    final_url: hop.url.clone(),
+                })
+            } else {
+                assert_eq!(hop.method, Method::Post);
+                assert_eq!(hop.body.as_deref(), Some(b"payload".as_slice()));
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                    final_url: hop.url.clone(),
+                })
+            }
+        })
+        .unwrap();
 
         // Redirect without Location returns the response as-is.
         let no_loc = follow_redirects(&req, &interrupt, &|hop| {
@@ -998,6 +1177,24 @@ mod tests {
             }
         }
 
+        struct TimeoutReader;
+        impl Read for TimeoutReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other(ureq::Error::Timeout(
+                    ureq::Timeout::RecvBody,
+                )))
+            }
+        }
+        struct TlsReader;
+        impl Read for TlsReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    rustls::Error::General("bad cert".to_owned()),
+                ))
+            }
+        }
+
         let exact = read_bounded(&mut b"12345".as_slice(), 5).unwrap();
         assert_eq!(exact, b"12345");
         assert_eq!(
@@ -1008,6 +1205,8 @@ mod tests {
             read_bounded(&mut BrokenReader, 5),
             Err(NetError::Transport("read io: BrokenPipe".to_owned()))
         );
+        assert_eq!(read_bounded(&mut TimeoutReader, 5), Err(NetError::Timeout));
+        assert_eq!(read_bounded(&mut TlsReader, 5), Err(NetError::Tls));
     }
 
     #[test]
@@ -1102,15 +1301,18 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = thread::spawn(move || {
-            for idx in 0..5 {
+            for idx in 0..6 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut req_buf = [0u8; 1024];
                 let _ = stream.read(&mut req_buf).unwrap();
                 let response = match idx {
-                    0 => "HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\n\r\n",
+                    0 => {
+                        "HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 10\r\n\r\n0123456789"
+                    }
                     1 => "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Test: yes\r\n\r\nhello",
                     2 => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
                     3 => "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\ntoolarge",
+                    4 => "HTTP/1.1 302 Found\r\nContent-Length: 5\r\n\r\nnoloc",
                     _ => "NOT_HTTP\r\n\r\n",
                 };
                 stream.write_all(response.as_bytes()).unwrap();
@@ -1119,14 +1321,17 @@ mod tests {
 
         let offline_client = NetClient::new(OfflineFlag::new(true));
         assert!(offline_client.offline_flag().is_offline());
+        assert!(format!("{offline_client:?}").contains("offline: true"));
         let client =
             NetClient::new(OfflineFlag::new(false)).with_retry(RetryConfig { max_retries: 0 });
         assert!(!client.offline_flag().is_offline());
         let interrupt = Interrupt::new();
 
+        // Redirect response body (10 bytes) exceeds max_bytes (5) yet is skipped cleanly.
         let get = HttpRequest::get(ProviderId::Custom, format!("http://{addr}/start"))
             .user_source()
             .allow_http()
+            .with_max_bytes(5)
             .with_header("X-Custom", "1");
         let resp = client.send(&get, &interrupt).unwrap();
         assert_eq!(resp.status, 200);
@@ -1154,12 +1359,19 @@ mod tests {
             Err(NetError::BodyTooLarge { limit: 4 })
         );
 
+        let no_loc = HttpRequest::get(ProviderId::Custom, format!("http://{addr}/noloc"))
+            .user_source()
+            .allow_http();
+        let no_loc_resp = client.send(&no_loc, &interrupt).unwrap();
+        assert_eq!(no_loc_resp.status, 302);
+        assert_eq!(no_loc_resp.body, b"noloc");
+
         let proto = HttpRequest::get(ProviderId::Custom, format!("http://{addr}/bad"))
             .user_source()
             .allow_http();
         assert_eq!(
             client.send(&proto, &interrupt),
-            Err(NetError::Transport("protocol error".to_owned()))
+            Err(NetError::Protocol("protocol error".to_owned()))
         );
 
         handle.join().unwrap();
@@ -1173,12 +1385,36 @@ mod tests {
         );
         assert_eq!(map_ureq_error(ureq::Error::Tls("bad")), NetError::Tls);
         assert_eq!(
+            map_ureq_error(ureq::Error::Rustls(rustls::Error::General(
+                "bad cert".to_owned()
+            ))),
+            NetError::Tls
+        );
+        assert_eq!(map_ureq_error(ureq::Error::TlsRequired), NetError::Tls);
+        assert_eq!(
+            map_ureq_error(ureq::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                rustls::Error::General("alert".to_owned())
+            ))),
+            NetError::Tls
+        );
+        assert_eq!(
+            map_ureq_error(ureq::Error::Io(std::io::Error::from(
+                std::io::ErrorKind::TimedOut
+            ))),
+            NetError::Timeout
+        );
+        assert_eq!(
             map_ureq_error(ureq::Error::HostNotFound),
             NetError::Transport("host not found".to_owned())
         );
         assert_eq!(
+            map_ureq_error(ureq::Error::ConnectProxyFailed("down".to_owned())),
+            NetError::Transport("proxy connection failed".to_owned())
+        );
+        assert_eq!(
             map_ureq_error(ureq::Error::InvalidProxyUrl),
-            NetError::Transport("invalid proxy url".to_owned())
+            NetError::Protocol("invalid proxy url".to_owned())
         );
         assert_eq!(
             map_ureq_error(ureq::Error::ConnectionFailed),
@@ -1192,12 +1428,17 @@ mod tests {
         );
         assert_eq!(
             map_ureq_error(ureq::Error::BadUri("secret".to_owned())),
-            NetError::Transport("invalid uri".to_owned())
+            NetError::Protocol("invalid uri".to_owned())
+        );
+        assert_eq!(
+            map_ureq_error(ureq::Error::LargeResponseHeader(10, 5)),
+            NetError::Protocol("response header too large".to_owned())
         );
         assert_eq!(
             map_ureq_error(ureq::Error::TooManyRedirects),
-            NetError::Transport("request failed".to_owned())
+            NetError::Protocol("request failed".to_owned())
         );
+        assert!(!is_retryable_error(&NetError::Protocol("x".to_owned())));
 
         let fake = crate::fake::FakeHttpClient::new();
         let interrupt = Interrupt::new();

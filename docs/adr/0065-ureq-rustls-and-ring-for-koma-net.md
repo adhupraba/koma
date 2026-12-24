@@ -14,8 +14,9 @@ The downstream traits that consume `koma-net` (`koma_core::TitleSearch`, `koma-l
 blocking by design and run off the UI thread (ADR-0031). Two candidates were checked on crates.io on 2026-12-25:
 
 - `ureq 3.6.0` (MIT OR Apache-2.0): synchronous/blocking, small dependency tree, no Tokio runtime required, exposes
-  `rustls-no-provider`, `platform-verifier`, `socks-proxy`, and `gzip`, and reads `HTTP_PROXY`, `HTTPS_PROXY`,
-  `ALL_PROXY`, and `NO_PROXY` environment variables automatically. It does not read Windows or macOS graphical proxy
+  `rustls-no-provider`, `platform-verifier`, `socks-proxy`, and `gzip`, reads `HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, and `NO_PROXY` environment variables automatically, and offers an opt-in `win-system-proxy` feature
+  (`dep:winreg`, reading Windows registry proxy settings without PAC/WPAD). It does not read macOS graphical proxy
   settings directly.
 - `reqwest 0.13.5` (MIT OR Apache-2.0): async (Tokio, `hyper`, `h2`), defaults to `aws-lc-rs`, includes
   `rustls-platform-verifier` and `system-proxy` for Windows and macOS GUI proxy settings.
@@ -27,7 +28,8 @@ When `ureq 3.6.0` is resolved with `rustls-no-provider`, `platform-verifier`, `s
   notes BoringSSL-derived Apache-2.0/ISC files and `once_cell` MIT/Apache-2.0 files). No `OpenSSL` licence exception
   is needed.
 - `rustls-platform-verifier 0.7.1` (MIT OR Apache-2.0), which uses `rustls-native-certs` on desktop Unix,
-  `schannel` on Windows, and `security-framework` on Apple platforms. It lists `webpki-root-certs 1.0.12`
+  `windows-sys` (`Win32_Foundation`, `Win32_Security_Cryptography`) on Windows, and `security-framework` on Apple
+  platforms. It lists `webpki-root-certs 1.0.12`
   (`CDLA-Permissive-2.0`) as a `target_arch = "wasm32"` dependency only (never compiled or shipped on Linux, Windows,
   or macOS). Because `deny.toml` inspects all targets, `cargo deny check licenses` flags `webpki-root-certs`
   (tracked as V-30 in [ADR-0010](0010-licensing-policy.md)).

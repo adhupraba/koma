@@ -24,7 +24,7 @@ pub fn short_hash(input: &str) -> String {
 
 /// Formats `raw_url` safely for logs and errors: keeps only scheme, host and optional port, followed by a short
 /// SHA-256 hash of the full URL. Userinfo, path text, query strings (which may hold API keys or titles) and
-/// fragments are never emitted.
+/// fragments are never emitted. Use [`redact_user_url`] for user-configured server addresses (ADR-0028).
 #[must_use]
 pub fn redact_url(raw_url: &str) -> String {
     let hash = short_hash(raw_url);
@@ -37,6 +37,26 @@ pub fn redact_url(raw_url: &str) -> String {
     match parsed.port() {
         Some(port) => format!("{}://{host}:{port}#{hash}", parsed.scheme()),
         None => format!("{}://{host}#{hash}", parsed.scheme()),
+    }
+}
+
+/// Formats a user-source URL with the host and port removed as well, emitting only `<scheme>#<hash>` or
+/// `invalid-url#<hash>` so personal server addresses never reach logs or errors (ADR-0028).
+#[must_use]
+pub fn redact_user_url(raw_url: &str) -> String {
+    let hash = short_hash(raw_url);
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return format!("invalid-url#{hash}");
+    };
+    format!("{}#{hash}", parsed.scheme())
+}
+
+/// Redacts `raw_url`, keeping the host for third-party public services and stripping it for user sources.
+pub(crate) fn redact_for_request(raw_url: &str, is_third_party: bool) -> String {
+    if is_third_party {
+        redact_url(raw_url)
+    } else {
+        redact_user_url(raw_url)
     }
 }
 
@@ -82,5 +102,16 @@ mod tests {
         let invalid = redact_url("not a url with secret=123");
         assert!(invalid.starts_with("invalid-url#"));
         assert!(!invalid.contains("secret"));
+
+        let user = redact_user_url("http://secret-nas.local:8096/library/item?token=XYZ");
+        assert!(user.starts_with("http#"));
+        assert!(!user.contains("secret-nas"));
+        assert!(!user.contains("8096"));
+        assert!(!user.contains("XYZ"));
+        assert!(redact_user_url("not-a-url").starts_with("invalid-url#"));
+        assert!(
+            redact_for_request("https://api.example.test/x", true).contains("api.example.test")
+        );
+        assert!(!redact_for_request("http://nas.local/x", false).contains("nas.local"));
     }
 }

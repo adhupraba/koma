@@ -22,4 +22,4 @@ pub use policy::{
     user_agent, validate_url,
 };
 pub use rate_limit::RateLimiter;
-pub use redact::{redact_url, short_hash};
+pub use redact::{redact_url, redact_user_url, short_hash};

@@ -1,6 +1,6 @@
 //! On-disk response cache with SHA-256 filenames, TTL expiry, atomic writes and LRU eviction.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -92,15 +92,25 @@ impl DiskCache {
         now: SystemTime,
     ) -> Result<(), CacheError> {
         let encoded_len = (HEADER_LEN as u64).saturating_add(body.len() as u64);
-        if ttl.is_zero() || encoded_len > self.max_bytes {
+        let ttl_secs = ttl.as_secs();
+        if ttl_secs == 0 || encoded_len > self.max_bytes {
             return Ok(());
         }
         let target = self.entry_path(key);
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = self.dir.join(format!(".tmp-{seq}.cache"));
-        let encoded = encode_entry(unix_secs(now), ttl.as_secs(), status, body);
-        let write_result = File::create(&tmp)
-            .and_then(|mut file| file.write_all(&encoded).and_then(|()| file.sync_all()))
+        let tmp = self
+            .dir
+            .join(format!(".tmp-{}-{seq}.part", std::process::id()));
+        let encoded = encode_entry(unix_secs(now), ttl_secs, status, body);
+        let write_result = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .and_then(|mut file| {
+                file.write_all(&encoded)
+                    .and_then(|()| file.set_modified(now))
+                    .and_then(|()| file.sync_all())
+            })
             .and_then(|()| fs::rename(&tmp, &target));
         if let Err(err) = write_result {
             let _ = fs::remove_file(&tmp);
@@ -140,10 +150,13 @@ impl DiskCache {
                 item.and_then(|entry| {
                     let path = entry.path();
                     if path.extension().is_some_and(|ext| ext == "cache") {
-                        entry.metadata().map(|meta| {
-                            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-                            acc.push((path, meta.len(), modified));
-                        })
+                        entry
+                            .metadata()
+                            .map(|meta| {
+                                let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+                                acc.push((path, meta.len(), modified));
+                            })
+                            .or_else(ignore_not_found)
                     } else {
                         Ok(())
                     }
@@ -165,11 +178,19 @@ impl DiskCache {
                         Ok(())
                     } else {
                         total = total.saturating_sub(len);
-                        fs::remove_file(&path)
+                        fs::remove_file(&path).or_else(ignore_not_found)
                     }
                 })
             })
             .map_err(CacheError::from)
+    }
+}
+
+fn ignore_not_found(err: io::Error) -> io::Result<()> {
+    if err.kind() == io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(err)
     }
 }
 
@@ -257,8 +278,11 @@ mod tests {
         let cache = DiskCache::open(dir.path(), 32).unwrap();
         let now = UNIX_EPOCH + Duration::from_secs(1000);
 
-        // Zero TTL is skipped even when it fits.
+        // Zero TTL and sub-second TTL (which truncates to 0 s) are skipped.
         cache.put("a", 200, b"ok", Duration::ZERO, now).unwrap();
+        cache
+            .put("subsec", 200, b"ok", Duration::from_millis(500), now)
+            .unwrap();
         // Exact max_bytes (HEADER_LEN 28 + 4 = 32) is stored.
         cache
             .put("exact", 200, b"1234", Duration::from_mins(1), now)
@@ -271,6 +295,7 @@ mod tests {
             .put("b", 200, b"0123456789abcdef", Duration::from_mins(1), now)
             .unwrap();
         assert_eq!(cache.get("a", now), None);
+        assert_eq!(cache.get("subsec", now), None);
         assert_eq!(cache.get("exact", now).unwrap().body, b"1234");
         assert_eq!(cache.get("over1", now), None);
         assert_eq!(cache.get("b", now), None);
@@ -362,5 +387,13 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err:?}").starts_with("Io("), "{err:?}");
         assert!(!err.to_string().contains("blocked"));
+
+        ignore_not_found(io::Error::from(io::ErrorKind::NotFound)).unwrap();
+        assert_eq!(
+            ignore_not_found(io::Error::from(io::ErrorKind::PermissionDenied))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 }

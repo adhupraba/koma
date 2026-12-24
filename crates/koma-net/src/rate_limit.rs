@@ -38,7 +38,9 @@ impl RateLimiter {
             .copied()
             .map_or(now, |next| next.max(now));
         let delay = start.saturating_duration_since(now);
-        map.insert(provider, start + min_interval);
+        if let Some(after) = start.checked_add(min_interval) {
+            map.insert(provider, after);
+        }
         delay
     }
 }
@@ -76,6 +78,11 @@ mod tests {
         // Once the reserved window has passed, the next request proceeds immediately.
         assert_eq!(
             limiter.reserve_delay(ProviderId::Tmdb, t0 + Duration::from_secs(1), interval),
+            Duration::ZERO
+        );
+        // Huge intervals do not panic on Instant overflow.
+        assert_eq!(
+            limiter.reserve_delay(ProviderId::Custom, t0, Duration::MAX),
             Duration::ZERO
         );
     }
