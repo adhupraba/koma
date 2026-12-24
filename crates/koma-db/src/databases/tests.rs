@@ -36,11 +36,11 @@ impl Folder {
     }
 
     fn mark(&self) -> Option<String> {
-        sqlite::meta(&self.open().user, DbFile::User, "mark").unwrap()
+        sqlite::meta(&self.open().user.0, DbFile::User, "mark").unwrap()
     }
 
     fn set_mark(&self, value: &str) {
-        sqlite::set_meta(&self.open().user, DbFile::User, "mark", value).unwrap();
+        sqlite::set_meta(&self.open().user.0, DbFile::User, "mark", value).unwrap();
     }
 
     fn overwrite(&self, name: &str) {
@@ -331,7 +331,7 @@ fn the_newest_usable_backup_is_restored() {
     assert_eq!(restored.number, 3);
     let databases = Databases::open_with(&folder.data(), LATER).ok().unwrap();
     assert_eq!(databases.library_state(), LibraryState::OtherUser);
-    let mark = sqlite::meta(&databases.user, DbFile::User, "mark").unwrap();
+    let mark = sqlite::meta(&databases.user.0, DbFile::User, "mark").unwrap();
     assert_eq!(mark.as_deref(), Some("later"));
 }
 
@@ -511,7 +511,7 @@ fn a_log_that_was_set_aside_alone_is_kept() {
 /// The log of a `user.db` whose mark was changed to "log" and not yet written into the file.
 fn log_of(folder: &Folder) -> Vec<u8> {
     let databases = folder.open();
-    sqlite::set_meta(&databases.user, DbFile::User, "mark", "log").unwrap();
+    sqlite::set_meta(&databases.user.0, DbFile::User, "mark", "log").unwrap();
     fs::read(folder.path("user.db-wal")).unwrap()
 }
 

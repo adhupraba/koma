@@ -108,7 +108,8 @@ fn a_failed_migration_changes_nothing() {
     );
     let connection = user(&folder, &[V1]).unwrap();
     assert_eq!(number(&connection, "PRAGMA user_version"), 1);
-    assert_eq!(number(&connection, "SELECT count(*) FROM sqlite_schema"), 1);
+    let half = "SELECT count(*) FROM sqlite_schema WHERE name = 'half'";
+    assert_eq!(number(&connection, half), 0);
 }
 
 #[test]

@@ -8,6 +8,7 @@ pub mod fakes;
 // ADR-0049: `pub unsafe fn` seal constructors only; zero unsafe operations.
 #[allow(unsafe_code)]
 pub mod hw;
+pub mod item;
 pub mod location;
 pub mod media;
 pub mod playable;
@@ -16,7 +17,8 @@ pub mod source;
 pub mod subtitle;
 pub mod time;
 
-pub use location::{SourceId, VPath, VPathError};
+pub use item::{ItemKey, ItemState};
+pub use location::{Source, SourceFolder, SourceId, VPath, VPathError};
 pub use media::{
     ChannelPosition, ChromaLocation, Chromaticity, ColourDescription, ColourMatrix,
     ColourPrimaries, ColourRange, ColourTransfer, ContentLight, HdrMetadata, MasteringDisplay,

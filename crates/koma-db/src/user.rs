@@ -1,0 +1,294 @@
+//! What `user.db` holds: sources, their folders, the state of items, and settings. Every change is one statement, so it
+//! happens completely or not at all, and is on the disk when the call returns.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use koma_core::{
+    ItemKey, ItemState, MediaTime, Source, SourceFolder, SourceId, SubtitleBackground,
+    SubtitleColour, SubtitleSize, TextStyle, VPath,
+};
+use rusqlite::{Connection, OptionalExtension, Params};
+
+use crate::error::{DbError, DbFile};
+
+/// The open `user.db`. No `Debug`, because a `Connection` prints its path.
+///
+/// Every call fails with [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read or written.
+pub struct UserDb(pub(crate) Connection);
+
+/// Sources and folders.
+impl UserDb {
+    /// Adds a source and gives its id. A root that is a source already keeps its id and folders, and gets the new name.
+    /// Roots are compared as text.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn add_source(&self, name: &str, root: &str) -> Result<SourceId, DbError> {
+        let sql = "INSERT INTO sources (name, root) VALUES (?1, ?2)
+            ON CONFLICT (root) DO UPDATE SET name = excluded.name RETURNING id";
+        DbFile::User.sqlite(
+            self.0
+                .query_row(sql, [name, root], |row| row.get(0).map(SourceId)),
+        )
+    }
+
+    /// Every source, in the order in which they were added.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn sources(&self) -> Result<Vec<Source>, DbError> {
+        let sql = "SELECT id, name, root FROM sources ORDER BY id";
+        let rows = self.0.prepare(sql).and_then(|mut statement| {
+            statement
+                .query_map([], |row| <(i64, String, String)>::try_from(row))
+                .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        });
+        let source = |(id, name, root)| Source {
+            id: SourceId(id),
+            name,
+            root,
+        };
+        DbFile::User
+            .sqlite(rows)
+            .map(|rows| rows.into_iter().map(source).collect())
+    }
+
+    /// Removes a source and what was chosen for its folders. The state of its items stays (ADR-0027).
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn remove_source(&self, source: SourceId) -> Result<(), DbError> {
+        self.execute("DELETE FROM sources WHERE id = ?1", [source.0])
+    }
+
+    /// The folders of a source for which something was chosen, by path. Every other folder is included and no favourite.
+    ///
+    /// # Errors
+    /// See [`UserDb`]. A path that Koma would not have written is [`DbError::Damaged`].
+    pub fn source_folders(&self, source: SourceId) -> Result<Vec<SourceFolder>, DbError> {
+        let sql =
+            "SELECT path, included, favourite FROM source_folders WHERE source = ?1 ORDER BY path";
+        let rows = self.0.prepare(sql).and_then(|mut statement| {
+            statement
+                .query_map([source.0], |row| <(String, bool, bool)>::try_from(row))
+                .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        });
+        let folder = |(path, included, favourite)| {
+            VPath::new(source, path)
+                .map(|path| SourceFolder {
+                    path,
+                    included,
+                    favourite,
+                })
+                .map_err(|_| DbError::Damaged(DbFile::User))
+        };
+        DbFile::User
+            .sqlite(rows)
+            .and_then(|rows| rows.into_iter().map(folder).collect())
+    }
+
+    /// Takes a folder into the library or leaves it out.
+    ///
+    /// # Errors
+    /// See [`UserDb`]. A source that does not exist is [`DbError::Sqlite`] with the code 787.
+    pub fn set_folder_included(&self, folder: &VPath, included: bool) -> Result<(), DbError> {
+        self.execute(
+            "INSERT INTO source_folders (source, path, included) VALUES (?1, ?2, ?3)
+            ON CONFLICT DO UPDATE SET included = excluded.included",
+            (folder.source().0, folder.path(), included),
+        )
+    }
+
+    /// Makes a folder a favourite or not.
+    ///
+    /// # Errors
+    /// As [`UserDb::set_folder_included`].
+    pub fn set_folder_favourite(&self, folder: &VPath, favourite: bool) -> Result<(), DbError> {
+        self.execute(
+            "INSERT INTO source_folders (source, path, favourite) VALUES (?1, ?2, ?3)
+            ON CONFLICT DO UPDATE SET favourite = excluded.favourite",
+            (folder.source().0, folder.path(), favourite),
+        )
+    }
+}
+
+/// The state of items.
+impl UserDb {
+    /// What the user did with an item; the default when nothing is stored.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn item_state(&self, key: &ItemKey) -> Result<ItemState, DbError> {
+        let sql = "SELECT position, watched, favourite FROM user_state WHERE key = ?1";
+        let row = self
+            .0
+            .query_row(sql, [key.as_str()], |row| {
+                <(i64, bool, bool)>::try_from(row)
+            })
+            .optional();
+        let state = |(position, watched, favourite)| ItemState {
+            position: MediaTime::from_nanos(position),
+            watched,
+            favourite,
+        };
+        DbFile::User
+            .sqlite(row)
+            .map(|row| row.map(state).unwrap_or_default())
+    }
+
+    /// Saves where playing goes on, and that this was at the time `now`. The zero position takes the item out of those in
+    /// progress.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn set_position(
+        &self,
+        key: &ItemKey,
+        position: MediaTime,
+        now: SystemTime,
+    ) -> Result<(), DbError> {
+        self.execute(
+            "INSERT INTO user_state (key, position, played) VALUES (?1, ?2, ?3)
+            ON CONFLICT DO UPDATE SET position = excluded.position, played = excluded.played",
+            (key.as_str(), position.as_nanos(), millis(now)),
+        )
+    }
+
+    /// Marks an item as watched or not. Its position stays.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn set_watched(&self, key: &ItemKey, watched: bool) -> Result<(), DbError> {
+        self.execute(
+            "INSERT INTO user_state (key, watched) VALUES (?1, ?2)
+            ON CONFLICT DO UPDATE SET watched = excluded.watched",
+            (key.as_str(), watched),
+        )
+    }
+
+    /// Makes an item a favourite or not.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn set_favourite(&self, key: &ItemKey, favourite: bool) -> Result<(), DbError> {
+        self.execute(
+            "INSERT INTO user_state (key, favourite) VALUES (?1, ?2)
+            ON CONFLICT DO UPDATE SET favourite = excluded.favourite",
+            (key.as_str(), favourite),
+        )
+    }
+}
+
+/// Settings. One that was never set, or holds a value that this Koma does not know, has its default.
+impl UserDb {
+    /// Whether every request to online services is stopped; off by default. A value that Koma does not know counts as on,
+    /// so that nothing is sent against the user's wish.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn offline_mode(&self) -> Result<bool, DbError> {
+        let sql = "SELECT value FROM settings WHERE name = 'offline-mode'";
+        let value = self.0.query_row(sql, [], |row| row.get::<_, String>(0));
+        DbFile::User
+            .sqlite(value.optional())
+            .map(|value| value.is_some_and(|value| value != "off"))
+    }
+
+    /// Turns the offline mode on or off.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn set_offline_mode(&self, on: bool) -> Result<(), DbError> {
+        self.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('offline-mode', ?1)",
+            [if on { "on" } else { "off" }],
+        )
+    }
+
+    /// How plain-text subtitles look.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn subtitle_style(&self) -> Result<TextStyle, DbError> {
+        use {SubtitleBackground as Background, SubtitleColour as Colour, SubtitleSize as Size};
+        type Stored = Option<String>;
+        let sql = "SELECT (SELECT value FROM settings WHERE name = 'subtitle-size'),
+            (SELECT value FROM settings WHERE name = 'subtitle-colour'),
+            (SELECT value FROM settings WHERE name = 'subtitle-background')";
+        let stored = self
+            .0
+            .query_row(sql, [], |row| <(Stored, Stored, Stored)>::try_from(row));
+        let default = TextStyle::default();
+        DbFile::User
+            .sqlite(stored)
+            .map(|(size, colour, background)| TextStyle {
+                size: known(size, &[Size::Small, Size::Medium, Size::Large], size_name)
+                    .unwrap_or(default.size),
+                colour: known(colour, &[Colour::White, Colour::Yellow], colour_name)
+                    .unwrap_or(default.colour),
+                background: known(
+                    background,
+                    &[Background::Outline, Background::Box],
+                    background_name,
+                )
+                .unwrap_or(default.background),
+            })
+    }
+
+    /// Changes how plain-text subtitles look.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn set_subtitle_style(&self, style: TextStyle) -> Result<(), DbError> {
+        self.execute(
+            "INSERT OR REPLACE INTO settings
+            VALUES ('subtitle-size', ?1), ('subtitle-colour', ?2), ('subtitle-background', ?3)",
+            [
+                size_name(style.size),
+                colour_name(style.colour),
+                background_name(style.background),
+            ],
+        )
+    }
+
+    fn execute(&self, sql: &str, params: impl Params) -> Result<(), DbError> {
+        DbFile::User.sqlite(self.0.execute(sql, params).map(drop))
+    }
+}
+
+/// Milliseconds since 1970; a clock set to an earlier time gives 0.
+fn millis(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |since| {
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    })
+}
+
+/// The value that is stored under its name, if it is one of `all`.
+fn known<T: Copy>(stored: Option<String>, all: &[T], name: fn(T) -> &'static str) -> Option<T> {
+    stored.and_then(|stored| all.iter().copied().find(|value| name(*value) == stored))
+}
+
+fn size_name(size: SubtitleSize) -> &'static str {
+    match size {
+        SubtitleSize::Small => "small",
+        SubtitleSize::Medium => "medium",
+        SubtitleSize::Large => "large",
+    }
+}
+
+fn colour_name(colour: SubtitleColour) -> &'static str {
+    match colour {
+        SubtitleColour::White => "white",
+        SubtitleColour::Yellow => "yellow",
+    }
+}
+
+fn background_name(background: SubtitleBackground) -> &'static str {
+    match background {
+        SubtitleBackground::Outline => "outline",
+        SubtitleBackground::Box => "box",
+    }
+}
+
+#[cfg(test)]
+mod tests;

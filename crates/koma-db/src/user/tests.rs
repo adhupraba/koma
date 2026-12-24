@@ -1,0 +1,319 @@
+use std::time::Duration;
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::Databases;
+
+struct Folder(TempDir);
+
+impl Folder {
+    fn new() -> Folder {
+        Folder(tempfile::tempdir().unwrap())
+    }
+
+    /// Opens the files anew, so that what a test reads comes from the disk.
+    fn open(&self) -> Databases {
+        Databases::open(self.0.path()).ok().unwrap()
+    }
+}
+
+fn path(source: SourceId, path: &str) -> VPath {
+    VPath::new(source, path).unwrap()
+}
+
+/// A change and what is stored after it.
+type Step<'a> = (&'a dyn Fn(&UserDb), ItemState);
+
+/// When the position of an item was saved.
+fn played(user: &UserDb, key: &ItemKey) -> Option<i64> {
+    let sql = "SELECT played FROM user_state WHERE key = ?1";
+    user.0
+        .query_row(sql, [key.as_str()], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn sources_are_kept_in_the_order_they_were_added() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    assert_eq!(user.sources(), Ok(vec![]));
+    let films = user.add_source("Films", "/z/films").unwrap();
+    let shows = user.add_source("Shows", "/a/shows").unwrap();
+    drop(databases);
+    let source = |id, name: &str, root: &str| Source {
+        id,
+        name: name.to_owned(),
+        root: root.to_owned(),
+    };
+    let both = vec![
+        source(films, "Films", "/z/films"),
+        source(shows, "Shows", "/a/shows"),
+    ];
+    assert_eq!(folder.open().user().sources(), Ok(both));
+}
+
+#[test]
+fn the_id_of_a_removed_source_is_not_used_again() {
+    let folder = Folder::new();
+    let first = folder.open().user().add_source("Films", "/films").unwrap();
+    folder.open().user().remove_source(first).unwrap();
+    let databases = folder.open();
+    let user = databases.user();
+    assert_eq!(user.sources(), Ok(vec![]));
+    assert_ne!(user.add_source("Films", "/films").unwrap(), first);
+}
+
+#[test]
+fn a_root_that_is_added_again_stays_one_source() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let id = user.add_source("Films", "/films").unwrap();
+    user.set_folder_favourite(&path(id, "Noir"), true).unwrap();
+    assert_eq!(user.add_source("Old films", "/films"), Ok(id));
+    let sources = user.sources().unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].name, "Old films");
+    assert_eq!(user.source_folders(id).unwrap().len(), 1);
+}
+
+#[test]
+fn the_choices_for_a_folder_do_not_touch_each_other() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let id = user.add_source("Films", "/films").unwrap();
+    let other = user.add_source("Shows", "/shows").unwrap();
+    let (noir, trips) = (path(id, "Noir"), path(id, "Home/Trips"));
+    user.set_folder_favourite(&noir, true).unwrap();
+    user.set_folder_included(&trips, false).unwrap();
+    let choice = |path: &VPath, included, favourite| SourceFolder {
+        path: path.clone(),
+        included,
+        favourite,
+    };
+    let expected = vec![choice(&trips, false, false), choice(&noir, true, true)];
+    assert_eq!(user.source_folders(id), Ok(expected));
+    assert_eq!(user.source_folders(other), Ok(vec![]));
+
+    user.set_folder_included(&noir, false).unwrap();
+    user.set_folder_favourite(&trips, true).unwrap();
+    let expected = vec![choice(&trips, false, true), choice(&noir, false, true)];
+    assert_eq!(user.source_folders(id), Ok(expected));
+
+    user.set_folder_included(&trips, true).unwrap();
+    user.set_folder_favourite(&noir, false).unwrap();
+    let expected = vec![choice(&trips, true, true), choice(&noir, false, false)];
+    assert_eq!(user.source_folders(id), Ok(expected));
+}
+
+#[test]
+fn folders_go_with_their_source_and_item_state_stays() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let gone = user.add_source("Films", "/films").unwrap();
+    let kept = user.add_source("Shows", "/shows").unwrap();
+    for source in [gone, kept] {
+        user.set_folder_included(&path(source, "Noir"), false)
+            .unwrap();
+    }
+    let film = ItemKey::movie(1);
+    user.set_watched(&film, true).unwrap();
+    user.remove_source(gone).unwrap();
+    assert_eq!(user.source_folders(gone), Ok(vec![]));
+    assert_eq!(user.source_folders(kept).unwrap().len(), 1);
+    assert!(user.item_state(&film).unwrap().watched);
+}
+
+#[test]
+fn a_folder_of_no_source_is_an_error() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let folder = path(SourceId(7), "Noir");
+    let error = Err(DbError::Sqlite {
+        file: DbFile::User,
+        code: 787,
+    });
+    assert_eq!(databases.user().set_folder_included(&folder, true), error);
+    assert_eq!(databases.user().set_folder_favourite(&folder, true), error);
+}
+
+#[test]
+fn a_path_that_koma_does_not_write_is_damage() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let id = user.add_source("Films", "/films").unwrap();
+    user.0
+        .execute_batch("INSERT INTO source_folders (source, path) VALUES (1, '../up');")
+        .unwrap();
+    let damaged = Err(DbError::Damaged(DbFile::User));
+    assert_eq!(user.source_folders(id), damaged);
+}
+
+#[test]
+fn each_part_of_an_item_state_is_kept_on_its_own() {
+    let folder = Folder::new();
+    let (film, other) = (ItemKey::movie(1), ItemKey::movie(2));
+    let minute = MediaTime::from_nanos(60_000_000_001);
+    let now = UNIX_EPOCH + Duration::from_millis(1_500);
+    let steps: [Step; 6] = [
+        (&|_| (), ItemState::default()),
+        (
+            &|user| user.set_favourite(&film, true).unwrap(),
+            ItemState {
+                favourite: true,
+                ..ItemState::default()
+            },
+        ),
+        (
+            &|user| user.set_position(&film, minute, now).unwrap(),
+            ItemState {
+                favourite: true,
+                position: minute,
+                watched: false,
+            },
+        ),
+        (
+            &|user| user.set_watched(&film, true).unwrap(),
+            ItemState {
+                favourite: true,
+                position: minute,
+                watched: true,
+            },
+        ),
+        (
+            &|user| user.set_favourite(&film, false).unwrap(),
+            ItemState {
+                favourite: false,
+                position: minute,
+                watched: true,
+            },
+        ),
+        (
+            &|user| {
+                user.set_watched(&film, false).unwrap();
+                user.set_position(&film, MediaTime::ZERO, now).unwrap();
+            },
+            ItemState::default(),
+        ),
+    ];
+    for (number, (change, expected)) in steps.iter().enumerate() {
+        change(folder.open().user());
+        let state = folder.open().user().item_state(&film);
+        assert_eq!(state, Ok(*expected), "step {number}");
+    }
+    let untouched = folder.open().user().item_state(&other);
+    assert_eq!(untouched, Ok(ItemState::default()));
+}
+
+#[test]
+fn only_a_position_sets_when_an_item_was_played() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let film = ItemKey::movie(1);
+    user.set_watched(&film, true).unwrap();
+    assert_eq!(played(user, &film), None);
+    let second = Duration::from_secs(1);
+    let save = |time| {
+        user.set_position(&film, MediaTime::ZERO, time).unwrap();
+        played(user, &film)
+    };
+    assert_eq!(save(UNIX_EPOCH + second), Some(1_000));
+    assert_eq!(save(UNIX_EPOCH + second * 3), Some(3_000));
+    user.set_favourite(&film, true).unwrap();
+    user.set_watched(&film, false).unwrap();
+    assert_eq!(played(user, &film), Some(3_000));
+    assert_eq!(save(UNIX_EPOCH - second), Some(0));
+}
+
+#[test]
+fn offline_mode_is_off_until_it_is_turned_on() {
+    let folder = Folder::new();
+    assert_eq!(folder.open().user().offline_mode(), Ok(false));
+    for on in [true, false] {
+        folder.open().user().set_offline_mode(on).unwrap();
+        assert_eq!(folder.open().user().offline_mode(), Ok(on));
+    }
+    let databases = folder.open();
+    let user = databases.user();
+    user.0
+        .execute_batch("UPDATE settings SET value = 'later';")
+        .unwrap();
+    assert_eq!(user.offline_mode(), Ok(true));
+}
+
+#[test]
+fn every_subtitle_style_is_kept() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    assert_eq!(user.subtitle_style(), Ok(TextStyle::default()));
+    for size in [
+        SubtitleSize::Small,
+        SubtitleSize::Medium,
+        SubtitleSize::Large,
+    ] {
+        for colour in [SubtitleColour::White, SubtitleColour::Yellow] {
+            for background in [SubtitleBackground::Outline, SubtitleBackground::Box] {
+                let style = TextStyle {
+                    size,
+                    colour,
+                    background,
+                };
+                user.set_subtitle_style(style).unwrap();
+                assert_eq!(user.subtitle_style(), Ok(style));
+            }
+        }
+    }
+    user.0
+        .execute_batch("UPDATE settings SET value = 'huge' WHERE name = 'subtitle-size';")
+        .unwrap();
+    let expected = TextStyle {
+        size: SubtitleSize::Medium,
+        colour: SubtitleColour::Yellow,
+        background: SubtitleBackground::Box,
+    };
+    assert_eq!(user.subtitle_style(), Ok(expected));
+}
+
+#[test]
+fn every_call_reports_a_table_that_is_missing() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    user.0
+        .execute_batch(
+            "DROP TABLE source_folders; DROP TABLE sources; DROP TABLE user_state; DROP TABLE settings;",
+        )
+        .unwrap();
+    let (id, film) = (SourceId(1), ItemKey::movie(1));
+    let noir = path(id, "Noir");
+    let results = [
+        user.add_source("Films", "/films").map(drop),
+        user.sources().map(drop),
+        user.remove_source(id),
+        user.source_folders(id).map(drop),
+        user.set_folder_included(&noir, true),
+        user.set_folder_favourite(&noir, true),
+        user.item_state(&film).map(drop),
+        user.set_position(&film, MediaTime::ZERO, UNIX_EPOCH),
+        user.set_watched(&film, true),
+        user.set_favourite(&film, true),
+        user.offline_mode().map(drop),
+        user.set_offline_mode(true),
+        user.subtitle_style().map(drop),
+        user.set_subtitle_style(TextStyle::default()),
+    ];
+    let missing = Err(DbError::Sqlite {
+        file: DbFile::User,
+        code: 1,
+    });
+    for (number, result) in results.into_iter().enumerate() {
+        assert_eq!(result, missing, "call {number}");
+    }
+}

@@ -57,6 +57,28 @@ impl VPath {
     }
 }
 
+/// A place where Koma looks for videos, as the user added it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// Its id, which no later source gets.
+    pub id: SourceId,
+    /// What it is called.
+    pub name: String,
+    /// The folder all its paths start from, in the form of the system it is on.
+    pub root: String,
+}
+
+/// What the user chose for a folder of a source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceFolder {
+    /// The folder.
+    pub path: VPath,
+    /// Whether the library takes it in. A folder inside one that is left out is left out too, whatever this says.
+    pub included: bool,
+    /// Whether it is a favourite.
+    pub favourite: bool,
+}
+
 /// Why a path was rejected by [`VPath::new`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

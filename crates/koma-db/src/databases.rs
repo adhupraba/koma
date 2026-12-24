@@ -11,6 +11,7 @@ use crate::error::{DbError, DbFile};
 use crate::files::{self, Numbered};
 use crate::schema::{CURRENT, Schemas};
 use crate::sqlite;
+use crate::user::UserDb;
 
 /// A restored `user.db` that is complete but not yet in its place.
 const RESTORED: &str = "user.db.restored";
@@ -54,7 +55,7 @@ pub struct Backup {
 /// The two open databases. No `Debug`, because a `Connection` prints its path.
 pub struct Databases {
     library: Connection,
-    user: Connection,
+    user: UserDb,
     library_state: LibraryState,
     user_state: UserState,
 }
@@ -96,10 +97,16 @@ impl Databases {
         }?;
         Ok(Databases {
             library,
-            user,
+            user: UserDb(user),
             library_state,
             user_state,
         })
+    }
+
+    /// What `user.db` holds.
+    #[must_use]
+    pub fn user(&self) -> &UserDb {
+        &self.user
     }
 
     /// What was found in the place of `library.db`.
@@ -120,7 +127,7 @@ impl Databases {
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`], after both files were tried.
     pub fn close(self) -> Result<(), DbError> {
-        let user = sqlite::checkpoint(&self.user, DbFile::User);
+        let user = sqlite::checkpoint(&self.user.0, DbFile::User);
         user.and(sqlite::checkpoint(&self.library, DbFile::Library))
     }
 }
