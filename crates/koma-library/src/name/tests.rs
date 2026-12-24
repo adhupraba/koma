@@ -206,6 +206,10 @@ fn seasons_and_episodes() {
             "Tin Comet | s1e2-2 | 'Dusk'",
         ),
         ("Tin Comet Season 1 E02.mkv", "Tin Comet | s1e2-2"),
+        (
+            "Tin Comet Two Season 1 Episode 2.mkv",
+            "Tin Comet Two | s1e2-2",
+        ),
         ("Tin Comet (2005) S01E02.mkv", "Tin Comet | 2005 | s1e2-2"),
         (
             "Tin Comet 2005 S01E02 1999.mkv",
