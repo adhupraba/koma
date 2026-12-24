@@ -46,18 +46,19 @@ pub struct DesktopSettings {
 pub fn watch(report: impl FnMut(DesktopSettings) + Send + 'static) -> io::Result<()> {
     thread::Builder::new()
         .name("desktop-settings".to_owned())
-        .spawn(|| future::block_on(follow(Builder::session(), PATIENCE, report)))
+        .spawn(|| future::block_on(follow(Builder::session(), PATIENCE, PATIENCE, report)))
         .map(drop)
 }
 
+/// Gives the bus `connecting` to connect and to accept the request for the changes, and then the portal `answering`.
 async fn follow(
     bus: zbus::Result<Builder<'_>>,
-    patience: Duration,
+    connecting: Duration,
+    answering: Duration,
     mut report: impl FnMut(DesktopSettings),
 ) {
     let mut known = Known::default();
-    // The connection's own timeout covers only method calls, not connecting and the bus's greeting.
-    let subscribed = future::or(subscribe(bus, patience), give_up(patience)).await;
+    let subscribed = future::or(subscribe(bus), give_up(connecting)).await;
     let (connection, mut changes) = match subscribed {
         Ok(subscribed) => subscribed,
         Err(error) => {
@@ -65,7 +66,7 @@ async fn follow(
             return report(known.settings());
         }
     };
-    match read(&connection).await {
+    match future::or(read(&connection), give_up(answering)).await {
         Ok(groups) => {
             for (group, values) in &groups {
                 for (key, value) in values {
@@ -90,11 +91,8 @@ async fn follow(
 }
 
 /// Connects and asks for the changes, before the settings are read, so that none is missed in between.
-async fn subscribe(
-    bus: zbus::Result<Builder<'_>>,
-    patience: Duration,
-) -> zbus::Result<(Connection, MessageStream)> {
-    let connection = bus?.method_timeout(patience).build().await?;
+async fn subscribe(bus: zbus::Result<Builder<'_>>) -> zbus::Result<(Connection, MessageStream)> {
+    let connection = bus?.build().await?;
     let changes = MessageStream::for_match_rule(CHANGES, &connection, None).await?;
     Ok((connection, changes))
 }
@@ -159,6 +157,7 @@ impl Known {
 mod tests {
     use super::*;
     use std::env;
+    use std::io::Write;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::process::Command;
     use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -181,7 +180,6 @@ mod tests {
         Missing,
         Silent,
         NoChanges,
-        NoHello,
     }
 
     /// A private message bus with a settings portal and one client. The tests never use the session's own bus.
@@ -224,7 +222,6 @@ mod tests {
             let header = call.header();
             let body = call.body();
             match (header.member().unwrap().as_str(), &portal) {
-                ("Hello", Portal::NoHello) => {}
                 ("Hello", _) => bus.reply(&header, &":1.1").await.unwrap(),
                 ("AddMatch", Portal::NoChanges) => {
                     let name = "org.freedesktop.DBus.Error.LimitsExceeded";
@@ -258,7 +255,7 @@ mod tests {
                             let name = "org.freedesktop.DBus.Error.ServiceUnknown";
                             bus.reply_error(&header, name, &"").await.unwrap();
                         }
-                        Portal::Silent | Portal::NoChanges | Portal::NoHello => {}
+                        Portal::Silent | Portal::NoChanges => {}
                     }
                 }
             }
@@ -273,12 +270,14 @@ mod tests {
     }
 
     impl Desk {
-        fn new(portal: Portal, patience: Duration) -> Self {
+        /// Only the portal's answer has a patience to choose. The fake bus greets on another thread than the client's, so
+        /// a short patience for connecting could end in the middle of the greeting on a busy machine.
+        fn new(portal: Portal, answering: Duration) -> Self {
             let (client, server) = UnixStream::pair().unwrap();
             let (sender, reports) = channel();
             let following = thread::spawn(move || {
                 let bus = Ok(Builder::async_io_unix_stream(client));
-                future::block_on(follow(bus, patience, |settings| {
+                future::block_on(follow(bus, DEADLINE, answering, |settings| {
                     sender.send(settings).unwrap();
                 }));
             });
@@ -371,8 +370,7 @@ mod tests {
 
     #[test]
     fn a_portal_that_does_not_answer_gives_unknown_until_a_change() {
-        // Long enough for the bus to answer on a busy machine: only the portal is silent.
-        let desk = Desk::new(Portal::Silent, Duration::from_millis(500));
+        let desk = Desk::new(Portal::Silent, Duration::from_millis(50));
         assert_eq!(desk.next(), settings(None, None));
         desk.bus
             .change((APPEARANCE, "reduced-motion", Value::from(1_u32)));
@@ -389,26 +387,35 @@ mod tests {
             Ok(Builder::async_io_unix_stream(client)),
         ] {
             let mut reports = Vec::new();
-            future::block_on(follow(bus, DEADLINE, |settings| reports.push(settings)));
+            future::block_on(follow(bus, DEADLINE, DEADLINE, |settings| {
+                reports.push(settings);
+            }));
             assert_eq!(reports, [settings(None, None)]);
         }
     }
 
     #[test]
-    fn a_bus_that_does_not_greet_gives_unknown() {
-        let desk = Desk::new(Portal::NoHello, Duration::from_millis(50));
-        assert_eq!(desk.next(), settings(None, None));
-        assert_eq!(desk.close(), []);
+    fn a_bus_that_says_nothing_at_all_gives_unknown() {
+        assert_gives_up_on_a_bus_that_says("");
     }
 
     #[test]
-    fn a_bus_that_says_nothing_at_all_gives_unknown() {
-        let (client, _server) = UnixStream::pair().unwrap();
+    fn a_bus_that_does_not_greet_gives_unknown() {
+        // It lets the client in, but never answers its `Hello`.
+        let guid = Guid::generate();
+        assert_gives_up_on_a_bus_that_says(&format!("OK {guid}\r\nAGREE_UNIX_FD\r\n"));
+    }
+
+    /// The bus has said its words before the client starts and does nothing afterwards, so the client may give up at any
+    /// moment.
+    fn assert_gives_up_on_a_bus_that_says(words: &str) {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        server.write_all(words.as_bytes()).unwrap();
         let (sender, reports) = channel();
         thread::spawn(move || {
             let bus = Ok(Builder::async_io_unix_stream(client));
-            let patience = Duration::from_millis(50);
-            future::block_on(follow(bus, patience, |settings| {
+            let connecting = Duration::from_millis(50);
+            future::block_on(follow(bus, connecting, DEADLINE, |settings| {
                 sender.send(settings).unwrap();
             }));
         });
