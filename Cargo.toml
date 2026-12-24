@@ -48,5 +48,18 @@ debug = false
 [profile.dev.package.koma-audio]
 opt-level = 1
 
+# The GPU tests are CPU-bound in shader translation, wgpu's validation and the `f64` reference loops. With these four
+# optimised, koma-render's suite on lavapipe (4 cores, 2026-12-23) took 1.4 s instead of 2.6 s, instrumented for
+# coverage 1.75 s instead of 2.9 s, with the same coverage and the same mutants caught; a cold test build took about
+# 6 s longer. Overflow checks stay on.
+[profile.dev.package.naga]
+opt-level = 1
+
+[profile.dev.package.wgpu-core]
+opt-level = 1
+
+[profile.dev.package.wgpu-hal]
+opt-level = 1
+
 [profile.dev.package.koma-render]
 opt-level = 1
