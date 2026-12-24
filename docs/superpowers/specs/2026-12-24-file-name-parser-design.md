@@ -96,6 +96,11 @@ Read wrongly:
 - a title that holds a strong tag, as in `The 8-Bit Harbour (2021)`, is cut before it;
 - `1. Glass Harbour (1994)` keeps the `1.` in its title, `[Group] Tin Comet S2 05` is no episode, and `S01E01+E02` is read
   as a film title.
+- a sequel without a year in the first film's folder, as in `Some Film (1994)/Some Film Part 2.mkv`, is part 2 of that film;
+- a count after the season in a folder name, as in `Some Series S01 - 12 Episodes`, is taken as episode 12 by files without
+  a number of their own;
+- in a season folder `Show 05 - 24.mkv` is episode 24 of `Show 05`;
+- `[Moth] (2007).mkv` keeps its whole name as the title, and `S01E01 E10 Moths.mkv` is read as episodes 1 to 10.
 
 ## 5. Tests
 Tables of made-up names for every rule, each folder rule and each table row; property tests (no panic, a title for every
