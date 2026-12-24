@@ -68,7 +68,8 @@ An extra takes nothing from its folders.
   clearly names them: a year in brackets or before a tag, or an episode number. This reads
   `Some Film (1994)/sf-1080p.mkv`; a longer title such as `Watched (2024)/Glass Harbour.mkv` stays **[Call]**. A show
   above a season folder is never taken for a film.
-- `Some Film (1994)/Some Film - Uncut.mkv` is a version of that film: only weak tags or a part follow the folder's title.
+- `Some Film (1994)/Some Film - Uncut.mkv` is a version of that film: only weak tags or a part follow the folder's title,
+  or stand alone.
 - The folder of a single episode has the better title when the file has the same number
   (`Glass.Harbour.S01E03-GROUP/gh.s01e03.mkv`).
 - A folder with the same title adds a missing year. Folders with the same title, or none, add missing tags.

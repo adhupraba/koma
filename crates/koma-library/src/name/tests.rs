@@ -1126,6 +1126,14 @@ fn a_version_named_after_its_film_folder_gets_the_year() {
             "Glass Harbour (1994)/Glass Harbour - Part 1.mkv",
             "Glass Harbour | 1994 | part 1",
         ),
+        (
+            "Glass Harbour (1994)/[Group] Glass Harbour - Uncut.mkv",
+            "Glass Harbour | 1994 | Uncut | by Group",
+        ),
+        (
+            "Glass Harbour (1994)/Extended Cut.mkv",
+            "Glass Harbour | 1994 | Extended",
+        ),
         // Another film: other words, its own year, or a folder of several films or of a show.
         (
             "Glass Harbour (1994)/Glass Harbour Uncut Moths.mkv",

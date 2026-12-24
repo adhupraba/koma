@@ -104,7 +104,7 @@ pub(super) fn read(name: &str, place: Place<'_>) -> Name {
             let part = part_at(rest).or_else(|| weak_part_at(rest));
             part.map_or_else(|| tag_words(rest), |(_, words)| words)
         };
-        if words > 0 && all_taken(&own[words..], note) {
+        if all_taken(&own[words..], note) {
             title.end = start + words;
         }
     }
