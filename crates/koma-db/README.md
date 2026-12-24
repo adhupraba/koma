@@ -3,8 +3,9 @@
 Koma's two SQLite files ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)): `library.db`, which a scan can rebuild, and
 `user.db`, which nothing can. So far it opens, migrates, backs up, checks and replaces them
 ([design](../../docs/superpowers/specs/2026-12-24-koma-db-foundation-design.md)), and `user.db` holds sources, their folders, the state of
-items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tables-design.md)). The tables of `library.db` follow; it only has `meta`
-(names and values).
+items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tables-design.md)). `library.db` holds files and the items they
+belong to, with versions and parts ([design](../../docs/superpowers/specs/2026-12-24-library-db-tables-design.md)). Queries for the screens,
+search and the job queue follow.
 
 ## Public API
 - `Databases::open(folder)`: opens both files, creates what is missing, migrates, and replaces a `library.db` that is damaged or belongs
@@ -15,6 +16,15 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   - `source_folders(id)`, `set_folder_included(path, bool)`, `set_folder_favourite(path, bool)`;
   - `item_state(key)`, `set_position(key, position, now)`, `set_watched(key, bool)`, `set_favourite(key, bool)`;
   - `offline_mode()`, `subtitle_style()` and their `set_` calls.
+- `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
+- `Databases::write(now, |batch| ...)`: changes `library.db` in one transaction. `LibraryBatch` has
+  - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`;
+  - `add_show(key, title, year)`, `add_item(kind, title, year)`, `add_part(item, file, part)`;
+  - `set_fingerprint(file, stat, hash)`, `set_match(item, key, by_user)`, `needs_review(item)`, which also move the state in `user.db`.
+    What the user chose is stored there too and applied again when the content or the show is new, but not to other
+    content under the same name ([ADR-0063](../../docs/adr/0063-watch-history-follows-the-content.md)). Both can make items one: use the returned id, and no
+    id of an item that was read before `set_fingerprint`.
+- `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
@@ -34,7 +44,15 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `files::rename` refuses a name that is taken.
 - The version is read before any table (`version`): a schema that a newer SQLite wrote looks damaged to this one.
 - A database moves together with its `-wal`, `-shm` and `-journal` files (`files::rename`).
-- A change of `user.db` is one statement, so none is ever half done. A setting gets a typed call and no caller sees its name or text.
+- Any thread can use `Databases`. Each file has one connection behind its own lock. A batch holds the lock of `library.db` and takes that of
+  `user.db` for one change at a time, never the other way round; so saving a position never waits for a scan, and the two cannot block each other.
+  Inside `write` only `Databases::user` may be used, because the lock is not reentrant.
+- When a key changes or state is deleted, `user.db` is committed before `library.db` (ADR-0062). What fails in between is done again.
+- The 30 days are counted in `library.db` (`files.gone`, `old_keys`), so a new one deletes nothing.
+- The scanner puts a file and its items into one batch, marks missing files before it stores fingerprints, neither lists nor marks files
+  in folders that are left out, treats a source whose root is missing, or empty although files are known in it, as unavailable, and calls `listed` only for a listing without errors, with the time it started.
+- No key of an item changes while it plays, or the player asks for the key again: it saves the position under the key it has.
+- A change of `user.db` is one statement or one transaction, so none is ever half done. A setting gets a typed call and no caller sees its name or text.
 - A statement that writes and returns a row runs through `query_one`, never `query_row`. `query_row` stops at the row, and rusqlite drops
   the error of the commit that follows, so it would report a change that was not saved (rusqlite 0.44.0, 2026-12-24). `execute` is fine.
 - The id of a removed source is never given to another one: `library.db` may still hold files of the old one.
@@ -47,4 +65,5 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 
 ## How to test
 `cargo test -p koma-db`. The tests write real files to temporary folders. The first build compiles SQLite and needs a C
-compiler. From the first release that opens these files, a new migration needs a test with a file of every released version.
+compiler. A test lets every statement of every change fail once, through the authorizer of SQLite (feature `hooks` of `rusqlite`, in tests only). A new
+change gets a line there. The mutation gate does not change SQL text, so check by hand that a test fails for each condition in a statement. From the first release that opens these files, a new migration needs a test with a file of every released version.

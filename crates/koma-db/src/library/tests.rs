@@ -1,0 +1,1914 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use koma_core::{ItemState, MediaTime};
+use rusqlite::hooks::{AuthAction, Authorization};
+use tempfile::TempDir;
+
+use super::*;
+use crate::set_aside;
+
+struct Library {
+    // Before the folder, because Windows deletes no open file.
+    databases: Databases,
+    folder: TempDir,
+    source: SourceId,
+}
+
+/// A time long enough after 1970 that there are 30 days before it.
+fn day(number: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs((20_000 + number) * 86_400)
+}
+
+fn stat(size: u64) -> FileStat {
+    FileStat {
+        size,
+        modified: day(0),
+    }
+}
+
+/// The key of a file whose size and hash are both `content`.
+fn key(content: u8) -> ItemKey {
+    ItemKey::file(u64::from(content), &[content; 32])
+}
+
+fn film(id: u64) -> ItemKey {
+    ItemKey::movie(id)
+}
+
+fn show_key(title: &str) -> ItemKey {
+    ItemKey::unmatched_show(title, None).unwrap()
+}
+
+impl Library {
+    fn new() -> Library {
+        let folder = tempfile::tempdir().unwrap();
+        let databases = Databases::open(folder.path()).ok().unwrap();
+        let source = databases.user().add_source("Films", "/films").unwrap();
+        Library {
+            databases,
+            folder,
+            source,
+        }
+    }
+
+    fn write<T>(
+        &self,
+        now: SystemTime,
+        change: impl FnOnce(&LibraryBatch<'_>) -> Result<T, DbError>,
+    ) -> T {
+        self.databases.write(now, change).unwrap()
+    }
+
+    fn path(&self, path: &str) -> VPath {
+        VPath::new(self.source, path).unwrap()
+    }
+
+    /// Adds a file, whose path is also the title of its item.
+    fn add(&self, path: &str, content: u8, kind: ItemKind, now: SystemTime) -> (FileId, ItemId) {
+        self.write(now, |batch| {
+            let file = batch.save_file(&self.path(path), stat(content.into()))?;
+            let item = batch.add_item(kind, path, None)?;
+            batch.add_part(item, file, 1)?;
+            Ok((file, item))
+        })
+    }
+
+    fn fingerprint(&self, file: FileId, content: u8, now: SystemTime) {
+        let hash = [content; 32];
+        assert!(self.write(now, |batch| {
+            batch.set_fingerprint(file, stat(content.into()), &hash)
+        }));
+    }
+
+    /// Adds a film and its fingerprint.
+    fn film(&self, path: &str, content: u8, now: SystemTime) -> (FileId, ItemId) {
+        let added = self.add(path, content, ItemKind::Film, now);
+        self.fingerprint(added.0, content, now);
+        added
+    }
+
+    fn change(&self, path: &str, content: u8, now: SystemTime) -> FileId {
+        self.write(now, |batch| {
+            batch.save_file(&self.path(path), stat(content.into()))
+        })
+    }
+
+    fn gone(&self, file: FileId, now: SystemTime) {
+        self.write(now, |batch| batch.file_gone(file));
+    }
+
+    fn matched(&self, item: ItemId, key: &ItemKey, now: SystemTime) -> ItemId {
+        self.write(now, |batch| batch.set_match(item, key, false))
+            .unwrap()
+    }
+
+    fn listed(&self, source: SourceId, started: SystemTime) {
+        self.write(started, |batch| batch.listed(source, started));
+    }
+
+    /// Lists the source and cleans up on that day.
+    fn clean_up(&self, now: SystemTime) {
+        self.listed(self.source, now);
+        self.databases.clean_up(now).unwrap();
+    }
+
+    fn watch(&self, key: &ItemKey) {
+        self.databases.user().set_watched(key, true).unwrap();
+    }
+
+    fn watched(&self, key: &ItemKey) -> bool {
+        self.databases.user().item_state(key).unwrap().watched
+    }
+
+    /// The rows of an answer, with `|` between the values.
+    fn rows(&self, sql: &str) -> Vec<String> {
+        let library = sqlite::lock(&self.databases.library);
+        let mut statement = library.prepare(sql).unwrap();
+        let columns = statement.column_count();
+        let row = |row: &Row<'_>| {
+            let value = |column| row.get::<_, rusqlite::types::Value>(column).unwrap();
+            let text = |value| match value {
+                rusqlite::types::Value::Text(text) => text,
+                rusqlite::types::Value::Integer(number) => number.to_string(),
+                rusqlite::types::Value::Null => "-".to_owned(),
+                other => format!("{other:?}"),
+            };
+            let values: Vec<_> = (0..columns).map(|column| text(value(column))).collect();
+            Ok(values.join("|"))
+        };
+        let rows = statement.query_map([], row).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+
+    /// Title, state and files of every item: `path version.part`, with a `-` before one that is gone.
+    fn items(&self) -> Vec<String> {
+        self.rows(
+            "SELECT title, state, group_concat(iif(gone IS NULL, '', '-') || path || ' ' || version || '.' || part, ', '
+                ORDER BY version, part)
+            FROM items LEFT JOIN item_files ON item = items.id LEFT JOIN files ON files.id = file
+            GROUP BY items.id ORDER BY items.id",
+        )
+    }
+
+    fn key_of(&self, item: ItemId) -> Option<String> {
+        self.rows(&format!(
+            "SELECT key FROM items WHERE id = {} AND key IS NOT NULL",
+            item.0
+        ))
+        .pop()
+    }
+
+    /// Everything in the library.
+    fn dump(&self) -> Vec<Vec<String>> {
+        [
+            "files",
+            "items",
+            "item_files",
+            "show_names",
+            "listings",
+            "old_keys",
+        ]
+        .map(|table| self.rows(&format!("SELECT * FROM {table} ORDER BY 1, 2")))
+        .to_vec()
+    }
+}
+
+fn sqlite_error(file: DbFile, code: i32) -> DbError {
+    DbError::Sqlite { file, code }
+}
+
+#[test]
+fn files_keep_their_size_and_time() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("More", "/more")
+        .unwrap();
+    let times = [
+        UNIX_EPOCH - Duration::new(3, 500),
+        UNIX_EPOCH,
+        day(1) + Duration::from_nanos(700),
+    ];
+    let mut expected = Vec::new();
+    // Added in another order than that of the paths.
+    for (name, modified) in ["c", "b", "a"].into_iter().zip(times) {
+        let path = library.path(name);
+        let stat = FileStat {
+            size: u64::MAX,
+            modified,
+        };
+        let id = library.write(day(1), |batch| batch.save_file(&path, stat));
+        expected.insert(
+            0,
+            LibraryFile {
+                id,
+                path,
+                stat,
+                gone: false,
+                fingerprinted: false,
+            },
+        );
+    }
+    let Library {
+        databases,
+        folder,
+        source,
+    } = library;
+    databases.close().unwrap();
+    let databases = Databases::open(folder.path()).ok().unwrap();
+    assert_eq!(databases.files(source), Ok(expected));
+    assert_eq!(databases.files(other), Ok(vec![]));
+}
+
+#[test]
+fn a_time_that_does_not_fit_is_the_nearest_that_does() {
+    let years = Duration::from_hours(300 * 365 * 24);
+    assert_eq!(nanos(UNIX_EPOCH + years), i64::MAX);
+    assert_eq!(nanos(UNIX_EPOCH - years), i64::MIN);
+    // Windows counts in steps of 100 ns.
+    assert_eq!(nanos(UNIX_EPOCH - Duration::from_nanos(500)), -500);
+}
+
+#[test]
+fn a_file_that_changed_has_no_fingerprint() {
+    let library = Library::new();
+    let (file, _) = library.film("a", 1, day(1));
+    let fingerprinted = || library.databases.files(library.source).unwrap()[0].fingerprinted;
+    let save = |stat| {
+        let saved = library.write(day(1), |batch| batch.save_file(&library.path("a"), stat));
+        assert_eq!(saved, file);
+    };
+    save(stat(1));
+    assert!(fingerprinted());
+    let later = FileStat {
+        size: 1,
+        modified: day(2),
+    };
+    save(later);
+    assert!(!fingerprinted());
+
+    // What was read before the change.
+    let set = |id, stat| library.write(day(1), |batch| batch.set_fingerprint(id, stat, &[1; 32]));
+    assert!(!set(file, stat(1)));
+    assert!(!set(FileId(99), later));
+    assert!(!fingerprinted());
+    assert!(set(file, later));
+    assert!(fingerprinted());
+    let larger = FileStat { size: 2, ..later };
+    save(larger);
+    assert!(!fingerprinted());
+    assert!(!set(file, later));
+    library.gone(file, day(3));
+    assert!(!set(file, larger));
+    assert!(!fingerprinted());
+}
+
+#[test]
+fn a_file_that_comes_back_is_the_same() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    let before = library.dump();
+    library.gone(file, day(2));
+    library.gone(file, day(3));
+    let since = library.rows("SELECT gone FROM files");
+    assert_eq!(since, [millis(day(2)).to_string()]);
+    let stored = &library.databases.files(library.source).unwrap()[0];
+    assert!(stored.gone && stored.fingerprinted);
+    assert_eq!(library.change("a", 1, day(4)), file);
+    assert_eq!(library.dump(), before);
+}
+
+#[test]
+fn a_batch_that_fails_saves_nothing() {
+    let library = Library::new();
+    let before = library.dump();
+    let save = |batch: &LibraryBatch<'_>| batch.save_file(&library.path("a"), stat(1));
+    let failed: Result<(), _> = library.databases.write(day(1), |batch| {
+        save(batch)?;
+        Err(DbError::NoBackup)
+    });
+    assert_eq!(failed, Err(DbError::NoBackup));
+    assert_eq!(library.dump(), before);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        library.databases.write(day(1), |batch| -> Result<(), _> {
+            save(batch)?;
+            panic!("on purpose");
+        })
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(library.dump(), before);
+    library.write(day(1), save);
+    assert_ne!(library.dump(), before);
+}
+
+#[test]
+fn a_batch_that_cannot_be_committed_is_an_error() {
+    let library = Library::new();
+    // SQLite checks a deferred reference when it commits.
+    sqlite::lock(&library.databases.library)
+        .execute_batch(
+            "CREATE TABLE late (file INTEGER REFERENCES files DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER break_commit AFTER INSERT ON files BEGIN INSERT INTO late VALUES (-1); END;",
+        )
+        .unwrap();
+    let saved = library
+        .databases
+        .write(day(1), |batch| batch.save_file(&library.path("a"), stat(1)));
+    assert_eq!(saved, Err(sqlite_error(DbFile::Library, 787)));
+    assert_eq!(library.databases.files(library.source), Ok(vec![]));
+}
+
+#[test]
+fn a_position_is_saved_while_a_batch_is_open() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let position = MediaTime::from_nanos(5);
+    std::thread::scope(|scope| {
+        library.write(day(1), |batch| {
+            batch.save_file(&library.path("a"), stat(1))?;
+            let (sender, receiver) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let saved = user.set_position(&film(1), position, day(1));
+                sender.send(saved).unwrap();
+            });
+            let saved = receiver.recv_timeout(Duration::from_secs(20));
+            assert_eq!(saved, Ok(Ok(())));
+            Ok(())
+        });
+    });
+    assert_eq!(user.item_state(&film(1)).unwrap().position, position);
+}
+
+#[test]
+fn parts_that_are_taken_and_shows_that_are_missing_are_refused() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    let second = library.change("b", 2, day(1));
+    let add = |file, part| {
+        library
+            .databases
+            .write(day(1), |batch| batch.add_part(item, file, part))
+    };
+    assert_eq!(add(second, 1), Err(sqlite_error(DbFile::Library, 2067)));
+    assert_eq!(add(file, 2), Err(sqlite_error(DbFile::Library, 1555)));
+    let episode = ItemKind::Episode {
+        show: ItemId(99),
+        season: None,
+        episode: 1,
+    };
+    let added = library
+        .databases
+        .write(day(1), |batch| batch.add_item(episode, "", None));
+    assert_eq!(added, Err(sqlite_error(DbFile::Library, 787)));
+}
+
+#[test]
+fn items_keep_what_their_name_tells() {
+    let library = Library::new();
+    library.write(day(1), |batch| {
+        let show = batch.add_show(&show_key("static bloom"), "Static Bloom", Some(2019))?;
+        let again = batch.add_show(&show_key("static bloom"), "Static bloom", None)?;
+        assert_eq!(again, show);
+        assert_ne!(batch.add_show(&show_key("static"), "Static", None)?, show);
+        batch.add_item(ItemKind::Film, "Glass Harbour", Some(1994))?;
+        let episode = |season| ItemKind::Episode {
+            show,
+            season,
+            episode: 5,
+        };
+        batch.add_item(episode(Some(0)), "Pilot", None)?;
+        batch.add_item(episode(None), "", None)?;
+        batch.add_item(ItemKind::Other, "clip", None)
+    });
+    let sql = "SELECT kind, title, year, show, season, episode, key, state FROM items ORDER BY id";
+    assert_eq!(
+        library.rows(sql),
+        [
+            "show|Static Bloom|2019|-|-|-|name:show:static bloom:|none",
+            "show|Static|-|-|-|-|name:show:static:|none",
+            "film|Glass Harbour|1994|-|-|-|-|none",
+            "episode|Pilot|-|1|0|5|-|none",
+            "episode||-|1|-|5|-|none",
+            "other|clip|-|-|-|-|-|none",
+        ]
+    );
+    let added = library.rows("SELECT DISTINCT added FROM items");
+    assert_eq!(added, [millis(day(1)).to_string()]);
+}
+
+#[test]
+fn the_first_part_gives_the_key() {
+    let library = Library::new();
+    let (first, item) = library.add("cd1", 1, ItemKind::Film, day(1));
+    let second = library.change("cd2", 2, day(1));
+    library.write(day(1), |batch| batch.add_part(item, second, 2));
+    library.fingerprint(second, 2, day(1));
+    assert_eq!(library.key_of(item), None);
+    library.fingerprint(first, 1, day(1));
+    assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
+
+    // The second part was there first.
+    let second = library.change("ii", 4, day(1));
+    let item = library.write(day(1), |batch| {
+        let item = batch.add_item(ItemKind::Film, "ii", None)?;
+        batch.add_part(item, second, 2)?;
+        Ok(item)
+    });
+    library.fingerprint(second, 4, day(1));
+    assert_eq!(library.key_of(item).as_deref(), Some(key(4).as_str()));
+    library.watch(&key(4));
+    let first = library.change("i", 3, day(2));
+    library.write(day(2), |batch| batch.add_part(item, first, 1));
+    library.fingerprint(first, 3, day(2));
+    assert_eq!(library.key_of(item).as_deref(), Some(key(3).as_str()));
+    assert!(library.watched(&key(3)));
+}
+
+/// A show with the two episodes of one file.
+fn double_episode(library: &Library) -> (FileId, [ItemId; 2]) {
+    let show = library.write(day(1), |batch| {
+        batch.add_show(&show_key("bloom"), "Bloom", None)
+    });
+    let kind = |episode| ItemKind::Episode {
+        show,
+        season: Some(1),
+        episode,
+    };
+    let (file, first) = library.add("e12", 1, kind(1), day(1));
+    let second = library.write(day(1), |batch| {
+        let second = batch.add_item(kind(2), "second", None)?;
+        batch.add_part(second, file, 1)?;
+        Ok(second)
+    });
+    library.fingerprint(file, 1, day(1));
+    (file, [first, second])
+}
+
+#[test]
+fn two_episodes_in_a_file_share_their_state_until_they_have_a_match() {
+    let library = Library::new();
+    let (file, [first, second]) = double_episode(&library);
+    assert_eq!(library.key_of(first).as_deref(), Some(key(1).as_str()));
+    assert_eq!(library.key_of(second), library.key_of(first));
+    library.watch(&key(1));
+    let keys = [1, 2].map(|episode| ItemKey::episode(7, 1, episode));
+    library.matched(first, &keys[0], day(2));
+    library.matched(second, &keys[1], day(2));
+    assert!(keys.iter().all(|key| library.watched(key)));
+
+    // Both turn out to be the same episode: the file is in it once.
+    assert_eq!(library.matched(second, &keys[0], day(3)), first);
+    assert_eq!(library.items(), ["Bloom|none|-", "e12|found|e12 1.1"]);
+    library.gone(file, day(3));
+    library.clean_up(day(34));
+    assert_eq!(library.items(), [""; 0]);
+}
+
+#[test]
+fn a_file_that_changes_in_place_keeps_its_history() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    library.watch(&key(1));
+    library.change("a", 2, day(2));
+    // Until the new content is known the old key counts.
+    assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
+    library.fingerprint(file, 2, day(3));
+    assert_eq!(library.key_of(item).as_deref(), Some(key(2).as_str()));
+    assert!(library.watched(&key(1)) && library.watched(&key(2)));
+    let old = library.rows("SELECT * FROM old_keys");
+    assert_eq!(old, [format!("{}|{}", key(1).as_str(), millis(day(3)))]);
+
+    // The same content under a new time.
+    let touched = FileStat {
+        modified: day(4),
+        ..stat(2)
+    };
+    library.write(day(4), |batch| {
+        batch.save_file(&library.path("a"), touched)?;
+        batch.set_fingerprint(file, touched, &[2; 32])
+    });
+    assert_eq!(library.rows("SELECT * FROM old_keys"), old);
+}
+
+#[test]
+fn renumbered_episodes_keep_their_own_history() {
+    let library = Library::new();
+    let first = library.film("e1", 1, day(1));
+    let second = library.film("e2", 2, day(1));
+    let third = library.film("e3", 3, day(1));
+    library.watch(&key(3));
+    // e1 goes, e2 becomes e1 and e3 becomes e2.
+    library.gone(third.0, day(2));
+    library.change("e1", 2, day(2));
+    library.change("e2", 3, day(2));
+    library.fingerprint(first.0, 2, day(2));
+    library.fingerprint(second.0, 3, day(2));
+    assert_eq!(library.key_of(first.1).as_deref(), Some(key(2).as_str()));
+    assert_eq!(library.key_of(second.1).as_deref(), Some(key(3).as_str()));
+    let watched = [1, 2, 3].map(|content| library.watched(&key(content)));
+    assert_eq!(watched, [false, false, true]);
+
+    // Back again: no item has the key of the first any more, but the library remembers it.
+    library.watch(&key(2));
+    library.change("e1", 1, day(3));
+    library.fingerprint(first.0, 1, day(3));
+    assert!(!library.watched(&key(1)));
+}
+
+#[test]
+fn a_file_that_becomes_a_copy_of_another_brings_no_history() {
+    let library = Library::new();
+    library.film("a", 1, day(1));
+    let (file, item) = library.film("b", 2, day(1));
+    library.watch(&key(2));
+    library.change("b", 1, day(2));
+    library.fingerprint(file, 1, day(2));
+    assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
+    assert!(!library.watched(&key(1)) && library.watched(&key(2)));
+}
+
+#[test]
+fn a_renamed_file_without_a_match_takes_the_new_name() {
+    let library = Library::new();
+    let (file, _) = library.film("Some Flm", 1, day(1));
+    library.watch(&key(1));
+    library.gone(file, day(2));
+    let (new, item) = library.add("Some Film", 1, ItemKind::Film, day(2));
+    library.fingerprint(new, 1, day(2));
+    assert_eq!(library.items(), ["Some Film|none|Some Film 1.1"]);
+    assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
+    let files = library.databases.files(library.source).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].id, file);
+    assert!(!files[0].gone && files[0].fingerprinted);
+    // It was not added a second time.
+    let added = library.rows("SELECT added FROM items");
+    assert_eq!(added, [millis(day(1)).to_string()]);
+    library.clean_up(day(90));
+    assert!(library.watched(&key(1)));
+}
+
+#[test]
+fn a_moved_file_is_the_one_that_went_last() {
+    let library = Library::new();
+    let first = library.film("a", 1, day(1)).0;
+    let last = library.film("b", 1, day(1)).0;
+    let middle = library.film("c", 1, day(1)).0;
+    for (file, number) in [(first, 2), (last, 4), (middle, 3)] {
+        library.gone(file, day(number));
+    }
+    library.film("d", 1, day(5));
+    let files = library.rows("SELECT id FROM files WHERE path = 'd'");
+    assert_eq!(files, [last.0.to_string()]);
+    assert_eq!(
+        library.items(),
+        ["a|none|-a 1.1", "c|none|-c 1.1", "d|none|d 1.1"]
+    );
+}
+
+#[test]
+fn a_moved_file_keeps_its_match() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("More", "/more")
+        .unwrap();
+    let (file, item) = library.film("a", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    library.gone(file, day(2));
+    let path = VPath::new(other, "b").unwrap();
+    let moved = FileStat {
+        modified: day(3),
+        ..stat(1)
+    };
+    library.write(day(3), |batch| {
+        let new = batch.save_file(&path, moved)?;
+        let item = batch.add_item(ItemKind::Film, "b", None)?;
+        batch.add_part(item, new, 1)?;
+        batch.set_fingerprint(new, moved, &[1; 32])
+    });
+    assert_eq!(library.items(), ["a|chosen|b 1.1"]);
+    assert_eq!(library.key_of(item).as_deref(), Some("tmdb:movie:7"));
+    let expected = LibraryFile {
+        id: file,
+        path,
+        stat: moved,
+        gone: false,
+        fingerprinted: true,
+    };
+    assert_eq!(library.databases.files(other), Ok(vec![expected]));
+    assert_eq!(library.databases.files(library.source), Ok(vec![]));
+}
+
+#[test]
+fn a_renamed_show_folder_leaves_no_empty_show() {
+    let library = Library::new();
+    let (file, [first, _]) = double_episode(&library);
+    sqlite::lock(&library.databases.library)
+        .execute("UPDATE items SET added = 5 WHERE id = ?1", [first.0])
+        .unwrap();
+    library.gone(file, day(2));
+    let new = library.write(day(2), |batch| {
+        let show = batch.add_show(&show_key("static bloom"), "Static Bloom", None)?;
+        let file = batch.save_file(&library.path("new"), stat(1))?;
+        for episode in [1, 2] {
+            let kind = ItemKind::Episode {
+                show,
+                season: Some(1),
+                episode,
+            };
+            let item = batch.add_item(kind, "new", None)?;
+            batch.add_part(item, file, 1)?;
+        }
+        Ok(file)
+    });
+    library.fingerprint(new, 1, day(2));
+    assert_eq!(
+        library.items(),
+        [
+            "Static Bloom|none|-",
+            "new|none|new 1.1",
+            "new|none|new 1.1"
+        ]
+    );
+    // The earliest time of the items that the file had.
+    let sql = "SELECT DISTINCT added FROM items WHERE kind = 'episode'";
+    assert_eq!(library.rows(sql), ["5"]);
+}
+
+#[test]
+fn only_a_new_file_takes_the_place_of_one_that_is_gone() {
+    let library = Library::new();
+    // The first is still there, so the second is a copy.
+    let (first, _) = library.film("a", 1, day(1));
+    let (copy, item) = library.film("b", 1, day(1));
+    assert_eq!(library.items(), ["a|none|a 1.1", "b|none|b 1.1"]);
+    assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
+
+    // A file that had other content before keeps its item.
+    library.change("b", 2, day(2));
+    library.fingerprint(copy, 2, day(2));
+    library.gone(first, day(3));
+    library.change("b", 1, day(3));
+    library.fingerprint(copy, 1, day(3));
+    assert_eq!(library.items(), ["a|none|-a 1.1", "b|none|b 1.1"]);
+
+    // The hash alone is not the fingerprint.
+    let larger = FileStat {
+        size: 9,
+        modified: day(0),
+    };
+    library.write(day(3), |batch| {
+        let file = batch.save_file(&library.path("c"), larger)?;
+        let item = batch.add_item(ItemKind::Film, "c", None)?;
+        batch.add_part(item, file, 1)?;
+        batch.set_fingerprint(file, larger, &[1; 32])
+    });
+    assert_eq!(library.items().len(), 3);
+}
+
+#[test]
+fn a_match_takes_the_state_along() {
+    let library = Library::new();
+    let (_, item) = library.film("a", 1, day(1));
+    library.watch(&key(1));
+    library
+        .databases
+        .user()
+        .set_favourite(&film(7), true)
+        .unwrap();
+    library.write(day(2), |batch| batch.needs_review(item));
+    assert_eq!(library.items(), ["a|review|a 1.1"]);
+    for _ in 0..2 {
+        assert_eq!(library.matched(item, &film(7), day(2)), item);
+        assert_eq!(library.items(), ["a|found|a 1.1"]);
+    }
+    let state = library.databases.user().item_state(&film(7)).unwrap();
+    assert!(state.watched && state.favourite);
+    let old = library.rows("SELECT * FROM old_keys");
+    assert_eq!(old, [format!("{}|{}", key(1).as_str(), millis(day(2)))]);
+
+    // A match is not taken back because of a doubt, and it does not follow the content.
+    library.write(day(3), |batch| batch.needs_review(item));
+    library.film("a2", 9, day(3));
+    let file = library.change("a", 2, day(3));
+    library.fingerprint(file, 2, day(3));
+    assert_eq!(library.key_of(item).as_deref(), Some("tmdb:movie:7"));
+
+    library.write(day(4), |batch| batch.set_match(item, &film(8), true));
+    assert_eq!(library.items()[0], "a|chosen|a 1.1");
+    assert!(library.watched(&film(8)));
+    let missing = library.write(day(4), |batch| batch.set_match(ItemId(99), &film(8), true));
+    assert_eq!(missing, None);
+}
+
+#[test]
+fn files_of_one_title_are_its_versions() {
+    let library = Library::new();
+    let (_, first) = library.film("a", 1, day(1));
+    let (_, second) = library.film("b", 2, day(1));
+    let part = library.change("b2", 3, day(1));
+    library.write(day(1), |batch| batch.add_part(second, part, 2));
+    let (_, third) = library.film("c", 4, day(1));
+    library.watch(&key(2));
+    assert_eq!(library.matched(first, &film(7), day(2)), first);
+    // The same file without a match does not count.
+    assert_eq!(library.matched(second, &film(7), day(2)), first);
+    assert_eq!(library.matched(third, &film(7), day(2)), first);
+    assert_eq!(library.items(), ["a|found|a 1.1, b 2.1, b2 2.2, c 3.1"]);
+    assert!(library.watched(&film(7)));
+    let old = library.rows("SELECT key FROM old_keys");
+    assert_eq!(old.len(), 3);
+}
+
+#[test]
+fn episodes_move_to_the_show_with_the_same_match() {
+    let library = Library::new();
+    let (_, [first, second]) = double_episode(&library);
+    let shows = library.write(day(1), |batch| {
+        let other = batch.add_show(&show_key("other"), "Other", None)?;
+        Ok([ItemId(1), other])
+    });
+    let kind = ItemKind::Episode {
+        show: shows[1],
+        season: Some(1),
+        episode: 3,
+    };
+    let (_, third) = library.add("e3", 3, kind, day(1));
+    assert_eq!(
+        library.matched(shows[1], &ItemKey::show(7), day(2)),
+        shows[1]
+    );
+    assert_eq!(
+        library.matched(shows[0], &ItemKey::show(7), day(2)),
+        shows[1]
+    );
+    let sql = "SELECT id FROM items WHERE show = 4 ORDER BY id";
+    let expected = [first, second, third].map(|item| item.0.to_string());
+    assert_eq!(
+        (shows[1], library.rows(sql)),
+        (ItemId(4), expected.to_vec())
+    );
+    assert_eq!(
+        library.rows("SELECT id FROM items WHERE kind = 'show'"),
+        ["4"]
+    );
+}
+
+#[test]
+fn what_is_missing_goes_after_thirty_days() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let (gone, [first, _]) = double_episode(&library);
+    let (_, kept) = library.film("kept", 2, day(1));
+    let show = show_key("bloom");
+    for key in [&key(1), &key(2), &show] {
+        library.watch(key);
+    }
+    library.gone(gone, day(10));
+    library.clean_up(day(40));
+    assert_eq!(library.items().len(), 4);
+    assert!(library.watched(&key(1)) && library.watched(&show));
+    let late = day(40) + Duration::from_millis(1);
+    library.databases.clean_up(late).unwrap();
+    assert_eq!(library.items(), ["kept|none|kept 1.1"]);
+    assert!(!library.watched(&key(1)) && !library.watched(&show));
+    assert_eq!(library.key_of(first), None);
+    assert!(library.watched(&key(2)));
+    assert_eq!(library.rows("SELECT * FROM old_keys"), [""; 0]);
+
+    // The key that an item had before its match.
+    library.matched(kept, &film(7), day(50));
+    library.clean_up(day(80));
+    assert!(library.watched(&key(2)));
+    library.clean_up(day(81));
+    assert!(!library.watched(&key(2)) && library.watched(&film(7)));
+    assert_eq!(user.item_state(&film(7)).unwrap().position, MediaTime::ZERO);
+}
+
+#[test]
+fn nothing_goes_before_every_source_was_listed_again() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let (file, _) = library.film("a", 1, day(1));
+    library.watch(&key(1));
+    let other = user.add_source("Drive", "/drive").unwrap();
+    library.gone(file, day(10));
+    let kept = || {
+        library.databases.clean_up(day(90)).unwrap();
+        library.items().len() == 1 && library.watched(&key(1))
+    };
+    library.listed(library.source, day(90));
+    assert!(kept(), "never listed");
+    library.listed(other, day(10));
+    assert!(kept(), "listed when it went");
+    library.listed(other, day(11));
+    library.listed(library.source, day(10));
+    assert!(kept(), "the other source");
+    library.listed(library.source, day(11));
+    assert!(!kept());
+}
+
+#[test]
+fn nothing_goes_while_a_file_waits_for_its_fingerprint() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let (file, _) = library.film("a", 1, day(1));
+    library.gone(file, day(10));
+    // Neither an empty file, nor one that is gone too, nor one in a folder that is left out counts.
+    library.add("empty", 0, ItemKind::Other, day(1));
+    let (other, _) = library.add("gone", 3, ItemKind::Film, day(1));
+    library.gone(other, day(85));
+    library.add("Noir/a", 4, ItemKind::Film, day(1));
+    let (waiting, _) = library.add("Noir 2/a", 5, ItemKind::Film, day(1));
+    let kept = || {
+        library.clean_up(day(90));
+        library.items()[0].starts_with("a|")
+    };
+    user.set_folder_included(&library.path("Noir 2"), false)
+        .unwrap();
+    assert!(kept());
+    user.set_folder_included(&library.path("Noir"), false)
+        .unwrap();
+    user.set_folder_included(&library.path("Noir 2"), true)
+        .unwrap();
+    assert!(kept());
+    library.fingerprint(waiting, 5, day(1));
+    assert!(!kept());
+    // Files in a folder that is left out stay.
+    assert_eq!(library.items().len(), 4);
+}
+
+#[test]
+fn a_key_that_is_still_in_use_keeps_its_state() {
+    let library = Library::new();
+    let user = library.databases.user();
+    // A copy of the missing file, a missing file that was played outside of the library, and a key that went lately.
+    let (gone, _) = library.film("a", 1, day(1));
+    library.film("copy", 1, day(1));
+    let (played, _) = library.film("b", 2, day(1));
+    let (twin, _) = library.film("c", 3, day(1));
+    let (_, late) = library.film("d", 3, day(1));
+    for content in 1..=3 {
+        library.watch(&key(content));
+    }
+    for file in [gone, played, twin] {
+        library.gone(file, day(10));
+    }
+    user.set_position(&key(2), MediaTime::ZERO, day(70))
+        .unwrap();
+    library.matched(late, &film(7), day(80));
+    library.clean_up(day(90));
+    assert_eq!(library.items(), ["copy|none|copy 1.1", "d|found|d 1.1"]);
+    assert_eq!(
+        [1, 2, 3].map(|content| library.watched(&key(content))),
+        [true; 3]
+    );
+    library.clean_up(day(111));
+    assert_eq!(
+        [1, 2, 3].map(|content| library.watched(&key(content))),
+        [true, true, false]
+    );
+}
+
+#[test]
+fn a_key_is_missing_since_its_last_item_lost_it() {
+    let library = Library::new();
+    let (first, _) = library.film("a", 1, day(1));
+    let (copy, _) = library.film("b", 1, day(1));
+    library.watch(&key(1));
+    for (path, file, content, now) in [("a", first, 2, day(5)), ("b", copy, 3, day(50))] {
+        library.change(path, content, now);
+        library.fingerprint(file, content, now);
+    }
+    library.clean_up(day(80));
+    assert!(library.watched(&key(1)));
+    library.clean_up(day(81));
+    assert!(!library.watched(&key(1)));
+}
+
+#[test]
+fn the_state_of_a_match_waits_for_titles_without_one() {
+    let library = Library::new();
+    let (gone, item) = library.film("a", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    library.watch(&film(7));
+    library.gone(gone, day(10));
+    // A better copy that could not be looked up yet, and a video that nobody looks up.
+    let (_, better) = library.film("better", 2, day(10));
+    let (clip, _) = library.add("clip", 3, ItemKind::Other, day(1));
+    library.fingerprint(clip, 3, day(1));
+    for now in [90, 91] {
+        library.clean_up(day(now));
+        assert_eq!(library.items().len(), 2);
+        assert!(library.watched(&film(7)));
+        library.write(day(90), |batch| batch.needs_review(better));
+    }
+    library.matched(better, &film(8), day(92));
+    library.clean_up(day(92));
+    assert!(!library.watched(&film(7)));
+}
+
+/// A film that is there in a source.
+fn film_in(library: &Library, source: SourceId, path: &str, content: u8, now: SystemTime) {
+    library.write(now, |batch| {
+        let file = batch.save_file(&VPath::new(source, path).unwrap(), stat(content.into()))?;
+        let item = batch.add_item(ItemKind::Film, path, None)?;
+        batch.add_part(item, file, 1)?;
+        batch.set_fingerprint(file, stat(content.into()), &[content; 32])
+    });
+}
+
+#[test]
+fn removing_a_source_keeps_the_history_of_renamed_files() {
+    // The only source, or one of two.
+    for alone in [false, true] {
+        let library = Library::new();
+        let user = library.databases.user();
+        let (file, _) = library.film("a", 1, day(1));
+        library.watch(&key(1));
+        library.gone(file, day(2));
+        library.film("a renamed", 1, day(2));
+        let add = || user.add_source("Drive", "/drive").unwrap();
+        let other = (!alone).then(add);
+        user.remove_source(library.source).unwrap();
+        library.databases.clean_up(day(90)).unwrap();
+        let other = other.unwrap_or_else(add);
+        for now in [91, 200] {
+            library.listed(other, day(now));
+            library.databases.clean_up(day(now)).unwrap();
+            assert!(library.watched(&key(1)));
+        }
+    }
+}
+
+#[test]
+fn a_copy_joins_the_match_in_any_order() {
+    for order in 0..4 {
+        let library = Library::new();
+        let other = library
+            .databases
+            .user()
+            .add_source("Drive", "/drive")
+            .unwrap();
+        let (file, item) = library.add("vid", 1, ItemKind::Other, day(1));
+        library.fingerprint(file, 1, day(1));
+        library.watch(&key(1));
+        let copy = || film_in(&library, other, "Film", 1, day(5));
+        let choose = || library.write(day(5), |batch| batch.set_match(item, &film(7), true));
+        let gone = || library.gone(file, day(6));
+        match order {
+            0 => {
+                choose();
+                copy();
+                gone();
+            }
+            1 => {
+                choose();
+                gone();
+                copy();
+            }
+            2 => {
+                copy();
+                choose();
+                gone();
+            }
+            _ => {
+                copy();
+                gone();
+                choose();
+            }
+        }
+        library.listed(other, day(90));
+        library.clean_up(day(90));
+        assert_eq!(library.items().len(), 1, "order {order}");
+        assert!(
+            library.items()[0].starts_with("vid|chosen|Film "),
+            "order {order}"
+        );
+        assert_eq!(library.key_of(item).as_deref(), Some("tmdb:movie:7"));
+        assert!(library.watched(&film(7)), "order {order}");
+    }
+}
+
+/// A film in two parts with the given contents.
+fn two_parts(
+    library: &Library,
+    names: [&str; 2],
+    contents: [u8; 2],
+    now: SystemTime,
+) -> ([FileId; 2], ItemId) {
+    let (first, item) = library.add(names[0], contents[0], ItemKind::Film, now);
+    let second = library.change(names[1], contents[1], now);
+    library.write(now, |batch| batch.add_part(item, second, 2));
+    ([first, second], item)
+}
+
+#[test]
+fn copies_of_the_parts_of_a_film_are_one_version() {
+    // In any order, also when a version with another first part came in between.
+    for order in [[0, 1], [1, 0]] {
+        let library = Library::new();
+        let (files, item) = two_parts(&library, ["a1", "a2"], [1, 2], day(1));
+        library.fingerprint(files[0], 1, day(1));
+        library.fingerprint(files[1], 2, day(1));
+        library.matched(item, &film(7), day(1));
+        let (_, whole) = library.film("whole", 3, day(1));
+        library.matched(whole, &film(7), day(1));
+        let (copies, _) = two_parts(&library, ["b1", "b2"], [1, 2], day(2));
+        for part in order {
+            library.fingerprint(copies[part], [1, 2][part], day(2));
+        }
+        assert_eq!(
+            library.items(),
+            ["a1|found|a1 1.1, a2 1.2, whole 2.1, b1 3.1, b2 3.2"]
+        );
+    }
+}
+
+#[test]
+fn two_copies_of_a_film_in_parts_are_not_mixed() {
+    let library = Library::new();
+    let (files, item) = two_parts(&library, ["a1", "a2"], [1, 2], day(1));
+    library.fingerprint(files[0], 1, day(1));
+    library.fingerprint(files[1], 2, day(1));
+    library.matched(item, &film(7), day(1));
+    let (first, _) = two_parts(&library, ["b1", "b2"], [1, 2], day(2));
+    let (second, _) = two_parts(&library, ["c1", "c2"], [1, 2], day(2));
+    for part in [0, 1] {
+        for copies in [first, second] {
+            library.fingerprint(copies[part], [1, 2][part], day(2));
+        }
+    }
+    let expected = ["a1|found|a1 1.1, a2 1.2, b1 2.1, b2 2.2, c1 3.1, c2 3.2"];
+    assert_eq!(library.items(), expected);
+
+    // The hash alone does not make a copy.
+    let larger = FileStat { size: 9, ..stat(1) };
+    library.write(day(3), |batch| {
+        let file = batch.save_file(&library.path("d"), larger)?;
+        let item = batch.add_item(ItemKind::Film, "d", None)?;
+        batch.add_part(item, file, 1)?;
+        batch.set_fingerprint(file, larger, &[1; 32])
+    });
+    assert_eq!(library.items().len(), 2);
+
+    // Of two that are gone the first version gets the new part.
+    library.gone(first[0], day(4));
+    library.gone(second[0], day(4));
+    let new = library.change("e1", 5, day(4));
+    library.write(day(4), |batch| batch.add_part(item, new, 1));
+    let expected = "a1|found|a1 1.1, a2 1.2, e1 2.1, b2 2.2, -c1 3.1, c2 3.2";
+    assert_eq!(library.items()[0], expected);
+}
+
+#[test]
+fn a_new_file_joins_the_episodes_of_its_copy() {
+    let library = Library::new();
+    let (_, [first, second]) = double_episode(&library);
+    library.matched(first, &ItemKey::episode(7, 1, 1), day(1));
+    let (copy, _) = library.add("copy", 1, ItemKind::Other, day(2));
+    library.fingerprint(copy, 1, day(2));
+    let expected = [
+        "Bloom|none|-",
+        "e12|found|e12 1.1, copy 2.1",
+        "second|none|e12 1.1, copy 2.1",
+    ];
+    assert_eq!(library.items(), expected);
+    assert_eq!(library.key_of(second).as_deref(), Some(key(1).as_str()));
+}
+
+#[test]
+fn both_parts_of_a_film_can_be_renamed() {
+    for matched in [false, true] {
+        for order in [[0, 1], [1, 0]] {
+            let library = Library::new();
+            let (files, item) = two_parts(&library, ["a1", "a2"], [1, 2], day(1));
+            for (file, content) in files.into_iter().zip([1, 2]) {
+                library.fingerprint(file, content, day(1));
+            }
+            if matched {
+                library.matched(item, &film(7), day(1));
+            }
+            for file in files {
+                library.gone(file, day(2));
+            }
+            let (new, _) = two_parts(&library, ["b1", "b2"], [1, 2], day(2));
+            for part in order {
+                library.fingerprint(new[part], [1, 2][part], day(2));
+            }
+            let (item, key) = if matched {
+                ("a1|found", film(7))
+            } else {
+                ("b1|none", key(1))
+            };
+            assert_eq!(library.items(), [format!("{item}|b1 1.1, b2 1.2")]);
+            assert_eq!(library.rows("SELECT key FROM items"), [key.as_str()]);
+            assert_eq!(library.databases.files(library.source).unwrap().len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_part_takes_the_place_of_one_that_is_gone() {
+    // The same content under a new name, or other content.
+    for content in [2, 3] {
+        for matched in [false, true] {
+            let library = Library::new();
+            let (files, item) = two_parts(&library, ["cd1", "cd2"], [1, 2], day(1));
+            for (file, content) in files.into_iter().zip([1, 2]) {
+                library.fingerprint(file, content, day(1));
+            }
+            if matched {
+                let (_, whole) = library.film("whole", 9, day(1));
+                library.matched(whole, &film(7), day(1));
+                assert_eq!(library.matched(item, &film(7), day(1)), whole);
+            }
+            let item = if matched { ItemId(2) } else { item };
+            library.gone(files[1], day(2));
+            let new = library.change("part2", content, day(2));
+            library.write(day(2), |batch| batch.add_part(item, new, 2));
+            library.fingerprint(new, content, day(2));
+            let expected = if matched {
+                "whole|found|whole 1.1, cd1 2.1, part2 2.2"
+            } else {
+                "cd1|none|cd1 1.1, part2 1.2"
+            };
+            assert_eq!(library.items(), [expected]);
+            // The old one would come back as a new file.
+            assert!(
+                !library
+                    .rows("SELECT path FROM files")
+                    .contains(&"cd2".to_owned())
+            );
+        }
+    }
+}
+
+#[test]
+fn a_part_that_is_gone_stays_while_another_item_has_it() {
+    let library = Library::new();
+    let (file, [first, _]) = double_episode(&library);
+    library.gone(file, day(2));
+    let new = library.change("e1", 5, day(2));
+    library.write(day(2), |batch| batch.add_part(first, new, 1));
+    let expected = ["Bloom|none|-", "e12|none|e1 1.1", "second|none|-e12 1.1"];
+    assert_eq!(library.items(), expected);
+}
+
+#[test]
+fn an_item_of_files_that_are_known_has_a_key_at_once() {
+    let library = Library::new();
+    let (files, _) = two_parts(&library, ["cd1", "cd2"], [1, 2], day(1));
+    library.fingerprint(files[0], 1, day(1));
+    let item = library.write(day(2), |batch| {
+        let item = batch.add_item(ItemKind::Film, "new", None)?;
+        batch.add_part(item, files[1], 2)?;
+        batch.add_part(item, files[0], 1).map(|()| item)
+    });
+    assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
+
+    // While the first part is gone, the second one is not taken for the film.
+    library.gone(files[0], day(3));
+    library.fingerprint(files[1], 2, day(3));
+    assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
+}
+
+#[test]
+fn a_clock_that_was_set_back_forgets_nothing_early() {
+    let library = Library::new();
+    let (file, _) = library.film("a", 1, day(1000));
+    library.watch(&key(1));
+    let other = library
+        .databases
+        .user()
+        .add_source("Drive", "/drive")
+        .unwrap();
+    library.listed(other, day(500));
+    library.listed(library.source, day(1000));
+    library.gone(file, day(1));
+    library.listed(library.source, day(1));
+    library.listed(other, day(1100));
+    let hour = Duration::from_hours(1);
+    library.clean_up(day(1000) + hour);
+    library.clean_up(day(1030));
+    assert!(library.watched(&key(1)));
+    library.clean_up(day(1030) + hour);
+    assert!(!library.watched(&key(1)));
+}
+
+#[test]
+fn the_choice_of_the_user_wins() {
+    let library = Library::new();
+    let (_, found) = library.film("a", 1, day(1));
+    let (_, chosen) = library.film("b", 2, day(1));
+    library.matched(found, &film(7), day(1));
+    library.write(day(1), |batch| batch.set_match(chosen, &film(7), true));
+    assert_eq!(library.items(), ["a|chosen|a 1.1, b 2.1"]);
+    // A match that was only found neither replaces it nor makes it less.
+    assert_eq!(library.matched(found, &film(8), day(1)), found);
+    let (_, third) = library.film("c", 3, day(1));
+    library.matched(third, &film(7), day(1));
+    assert_eq!(library.items(), ["a|chosen|a 1.1, b 2.1, c 3.1"]);
+    assert_eq!(library.key_of(found).as_deref(), Some("tmdb:movie:7"));
+}
+
+#[test]
+fn a_show_with_a_match_is_found_by_its_names() {
+    let library = Library::new();
+    let add = |title| {
+        library.write(day(1), |batch| {
+            batch.add_show(&show_key(title), title, None)
+        })
+    };
+    let (first, second) = (add("bloom"), add("static bloom"));
+    library.matched(first, &ItemKey::show(7), day(1));
+    assert_eq!(add("bloom"), first);
+    library.matched(second, &ItemKey::show(7), day(1));
+    assert_eq!(add("static bloom"), first);
+    assert_eq!(library.items(), ["bloom|found|-"]);
+}
+
+/// The same databases after `library.db` was lost.
+fn without_library(library: Library) -> Library {
+    let Library {
+        databases,
+        folder,
+        source,
+    } = library;
+    databases.close().unwrap();
+    set_aside(folder.path(), DbFile::Library).unwrap();
+    Library {
+        databases: Databases::open(folder.path()).ok().unwrap(),
+        folder,
+        source,
+    }
+}
+
+#[test]
+fn what_the_user_chose_survives_a_lost_library() {
+    let library = Library::new();
+    let choose = |library: &Library, item, key: &ItemKey| {
+        library
+            .write(day(1), |batch| batch.set_match(item, key, true))
+            .unwrap();
+    };
+    let (_, [first, second]) = double_episode(&library);
+    let episodes = [5, 6].map(|episode| ItemKey::episode(7, 2, episode));
+    choose(&library, first, &film(1));
+    choose(&library, first, &episodes[0]);
+    choose(&library, second, &episodes[1]);
+    choose(&library, ItemId(1), &ItemKey::show(7));
+    let (file, a) = library.film("a", 2, day(1));
+    choose(&library, a, &film(8));
+    library.change("a", 3, day(2));
+    library.fingerprint(file, 3, day(2));
+    let (_, found) = library.film("b", 4, day(1));
+    library.matched(found, &film(9), day(1));
+
+    let library = without_library(library);
+    double_episode(&library);
+    library.film("a", 3, day(3));
+    library.film("b", 4, day(3));
+    library.film("old", 2, day(3));
+    let (changed, unmatched) = (key(3), key(4));
+    let expected = [
+        ("Bloom", "chosen", "tmdb:show:7"),
+        ("e12", "chosen", "tmdb:episode:7:2:5"),
+        ("second", "chosen", "tmdb:episode:7:2:6"),
+        ("a", "none", changed.as_str()),
+        ("b", "none", unmatched.as_str()),
+        ("old", "chosen", "tmdb:movie:8"),
+    ];
+    let expected = expected.map(|(title, state, key)| format!("{title}|{state}|{key}"));
+    assert_eq!(
+        library.rows("SELECT title, state, key FROM items ORDER BY id"),
+        expected
+    );
+    // A show of another name with the same match.
+    let sql = "SELECT count(*) FROM items WHERE kind = 'show'";
+    assert_eq!(library.rows(sql), ["1"]);
+}
+
+#[test]
+fn another_film_under_the_name_of_a_chosen_one_is_not_that_film() {
+    // The chosen film has another name now, or is gone, or is there as a version whose match was only found.
+    for case in 0..3 {
+        let library = Library::new();
+        let (file, item) = library.film("movie", 1, day(1));
+        library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        library.watch(&film(7));
+        if case == 2 {
+            let (_, guess) = library.film("guess", 2, day(1));
+            library.matched(guess, &film(7), day(1));
+        }
+        library.change("movie", 5, day(2));
+        library.fingerprint(file, 5, day(2));
+        if case == 0 {
+            library.film("renamed", 1, day(2));
+        }
+        let expected: &[_] = match case {
+            0 => &["movie|review|movie 1.1", "renamed|chosen|renamed 1.1"],
+            1 => &["movie|review|movie 1.1"],
+            _ => &["movie|found|guess 2.1", "movie|review|movie 1.1"],
+        };
+        assert_eq!(library.items(), expected);
+        let user = library.databases.user();
+        assert_eq!(user.choice(key(5).as_str(), ":"), Ok(None));
+        assert!(!library.watched(&key(5)) && library.watched(&film(7)));
+        // The old content is still the chosen film.
+        library.change("movie", 1, day(3));
+        library.fingerprint(file, 1, day(3));
+        let last = library.items().pop().unwrap();
+        assert!(last.contains("|chosen|") || case == 2, "{last}");
+        let chosen = library.rows("SELECT count(*) FROM items WHERE state = 'chosen'");
+        assert_eq!(chosen, ["1"], "case {case}");
+    }
+}
+
+#[test]
+fn the_state_of_a_chosen_match_waits_while_its_file_needs_review() {
+    for kind in [ItemKind::Film, ItemKind::Other] {
+        let library = Library::new();
+        let (file, item) = library.add("vid", 1, kind, day(1));
+        library.fingerprint(file, 1, day(1));
+        library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        library.watch(&film(7));
+        library.change("vid", 2, day(3));
+        library.fingerprint(file, 2, day(3));
+        assert_eq!(library.items(), ["vid|review|vid 1.1"]);
+        library.clean_up(day(90));
+        assert!(library.watched(&film(7)));
+    }
+}
+
+#[test]
+fn a_chosen_file_whose_time_changes_stays_chosen() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let touched = FileStat {
+        modified: day(3),
+        ..stat(1)
+    };
+    library.write(day(3), |batch| {
+        batch.save_file(&library.path("a"), touched)?;
+        batch.set_fingerprint(file, touched, &[1; 32])
+    });
+    assert_eq!(library.items(), ["a|chosen|a 1.1"]);
+    assert_eq!(library.key_of(item), Some("tmdb:movie:7".to_owned()));
+}
+
+#[test]
+fn a_version_that_starts_with_a_later_part_has_its_own_first_part() {
+    let library = Library::new();
+    let (_, item) = library.film("whole", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let file = library.change("cd2", 2, day(1));
+    let second = library.write(day(1), |batch| {
+        let second = batch.add_item(ItemKind::Film, "cd2", None)?;
+        batch.add_part(second, file, 2)?;
+        Ok(second)
+    });
+    library.fingerprint(file, 2, day(1));
+    library.film("copy", 2, day(1));
+    library.write(day(1), |batch| batch.set_match(second, &film(7), true));
+    library.change("cd2", 5, day(2));
+    library.fingerprint(file, 5, day(2));
+    assert_eq!(
+        library.items(),
+        ["whole|chosen|whole 1.1, copy 3.2", "whole|review|cd2 1.2"]
+    );
+}
+
+#[test]
+fn a_copy_of_a_later_part_that_starts_its_version_brings_its_state() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let (_, item) = library.film("whole", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    let file = library.change("cd2", 2, day(1));
+    let second = library.write(day(1), |batch| {
+        let second = batch.add_item(ItemKind::Film, "cd2", None)?;
+        batch.add_part(second, file, 2)?;
+        Ok(second)
+    });
+    library.fingerprint(file, 2, day(1));
+    library.matched(second, &film(7), day(1));
+    library.film("copy", 6, day(1));
+    let position = MediaTime::from_nanos(40);
+    user.set_position(&key(6), position, day(1)).unwrap();
+    library.change("cd2", 6, day(2));
+    library.fingerprint(file, 6, day(2));
+    assert_eq!(
+        library.items(),
+        ["whole|found|whole 1.1, cd2 2.2, copy 3.2"]
+    );
+    assert_eq!(user.item_state(&film(7)).unwrap().position, position);
+}
+
+#[test]
+fn a_new_copy_does_not_bring_back_a_mark_that_was_removed() {
+    let library = Library::new();
+    let (_, item) = library.film("a", 1, day(1));
+    library.watch(&key(1));
+    library.matched(item, &film(7), day(1));
+    library
+        .databases
+        .user()
+        .set_watched(&film(7), false)
+        .unwrap();
+    library.film("b", 1, day(2));
+    assert_eq!(library.items(), ["a|found|a 1.1, b 2.1"]);
+    assert!(!library.watched(&film(7)));
+}
+
+#[test]
+fn the_first_part_decides_whether_a_chosen_film_is_another() {
+    for changed in [0, 1] {
+        let library = Library::new();
+        let (files, item) = two_parts(&library, ["cd1", "cd2"], [1, 2], day(1));
+        // Chosen before the fingerprints are known, and as the second version.
+        let (_, whole) = library.film("whole", 9, day(1));
+        library.matched(whole, &film(7), day(1));
+        library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        for (file, content) in files.into_iter().zip([1, 2]) {
+            library.fingerprint(file, content, day(1));
+        }
+        library.change(["cd1", "cd2"][changed], 5, day(2));
+        library.fingerprint(files[changed], 5, day(2));
+        let expected: &[_] = if changed == 0 {
+            &["whole|found|whole 1.1", "whole|review|cd1 1.1, cd2 1.2"]
+        } else {
+            &["whole|chosen|whole 1.1, cd1 2.1, cd2 2.2"]
+        };
+        assert_eq!(library.items(), expected);
+        let choice = |content| library.databases.user().choice(key(content).as_str(), ":");
+        assert_eq!(choice(1), Ok(Some("tmdb:movie:7".to_owned())));
+        assert_eq!(choice(2), Ok(Some("tmdb:movie:7".to_owned())));
+        assert_eq!((choice(5), choice(9)), (Ok(None), Ok(None)));
+        if changed == 0 {
+            // A match that is found for it now is not a choice, for no part.
+            let left = library.databases.write(day(3), |batch| {
+                batch.column::<i64>("SELECT item FROM item_files WHERE file = ?1", [files[1].0])
+            });
+            library.matched(ItemId(left.unwrap()[0]), &film(8), day(3));
+            let touched = FileStat {
+                modified: day(4),
+                ..stat(2)
+            };
+            library.write(day(4), |batch| {
+                batch.save_file(&library.path("cd2"), touched)?;
+                batch.set_fingerprint(files[1], touched, &[2; 32])
+            });
+            assert_eq!(choice(2), Ok(Some("tmdb:movie:7".to_owned())));
+        }
+    }
+}
+
+#[test]
+fn a_guess_is_never_saved_as_the_choice_of_the_user() {
+    let library = Library::new();
+    let (_, item) = library.film("a", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let (file, guess) = library.film("b", 2, day(1));
+    library.matched(guess, &film(7), day(1));
+    let choice = || library.databases.user().choice(key(2).as_str(), ":");
+    let touched = FileStat {
+        modified: day(3),
+        ..stat(2)
+    };
+    library.write(day(3), |batch| {
+        batch.save_file(&library.path("b"), touched)?;
+        batch.set_fingerprint(file, touched, &[2; 32])
+    });
+    assert_eq!(choice(), Ok(None));
+    // Neither is a copy of it.
+    let (_, copy) = library.film("c", 2, day(4));
+    assert_eq!(library.key_of(copy), None);
+    assert_eq!(choice(), Ok(None));
+    assert_eq!(library.items(), ["a|chosen|a 1.1, b 2.1, c 3.1"]);
+}
+
+#[test]
+fn a_copy_joins_the_chosen_film_before_a_found_one() {
+    let library = Library::new();
+    let (file, found) = library.film("a", 1, day(1));
+    library.matched(found, &film(7), day(1));
+    let (_, chosen) = library.film("b", 2, day(1));
+    library.write(day(1), |batch| batch.set_match(chosen, &film(8), true));
+    library.change("a", 2, day(2));
+    library.fingerprint(file, 2, day(2));
+    library.film("c", 2, day(3));
+    assert_eq!(library.items(), ["a|found|a 1.1", "b|chosen|b 1.1, c 2.1"]);
+}
+
+#[test]
+fn a_matched_file_that_becomes_a_copy_takes_its_state() {
+    // The other file is there at once, or it still waits for its fingerprint.
+    for waits in [false, true] {
+        let library = Library::new();
+        let user = library.databases.user();
+        let (file, item) = library.film("a", 1, day(1));
+        library.matched(item, &film(7), day(1));
+        let (other, _) = library.film("b", 2, day(1));
+        let position = MediaTime::from_nanos(40);
+        user.set_position(&key(2), position, day(2)).unwrap();
+        let touched = FileStat {
+            modified: day(3),
+            ..stat(2)
+        };
+        let save = || library.write(day(3), |batch| batch.save_file(&library.path("b"), touched));
+        let read = || {
+            library.write(day(3), |batch| {
+                batch.set_fingerprint(other, touched, &[2; 32])
+            })
+        };
+        if waits {
+            save();
+        }
+        library.change("a", 2, day(3));
+        library.fingerprint(file, 2, day(3));
+        if waits {
+            assert!(read());
+        }
+        assert_eq!(library.items(), ["a|found|a 1.1, b 2.1"]);
+        library.gone(other, day(4));
+        library.clean_up(day(90));
+        assert_eq!(user.item_state(&film(7)).unwrap().position, position);
+    }
+}
+
+#[test]
+fn the_state_of_a_later_part_is_not_that_of_the_film() {
+    let library = Library::new();
+    library.film("alone", 2, day(1));
+    library.watch(&key(2));
+    let (files, item) = two_parts(&library, ["cd1", "cd2"], [1, 2], day(1));
+    library.fingerprint(files[0], 1, day(1));
+    library.fingerprint(files[1], 2, day(1));
+    library.matched(item, &film(7), day(2));
+    assert_eq!(library.items(), ["cd1|found|cd1 1.1, cd2 1.2, alone 2.2"]);
+    assert!(!library.watched(&film(7)));
+}
+
+#[test]
+fn an_item_stays_until_the_end_of_its_batch() {
+    let library = Library::new();
+    let (first, item) = library.film("cd1", 1, day(1));
+    library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+    let second = library.change("cd2", 2, day(2));
+    // The first file alone would make the new item the chosen film.
+    library.write(day(2), |batch| {
+        let item = batch.add_item(ItemKind::Film, "new", None)?;
+        batch.add_part(item, first, 1)?;
+        batch.add_part(item, second, 2)
+    });
+    assert_eq!(library.items().len(), 1);
+    assert!(library.items()[0].contains("cd2 "));
+}
+
+#[test]
+fn a_match_in_the_batch_that_adds_a_file_keeps_state_and_choice() {
+    for chosen in [false, true] {
+        let library = Library::new();
+        let (_, item) = library.film("a", 1, day(1));
+        library.watch(&key(1));
+        if chosen {
+            library.write(day(1), |batch| batch.set_match(item, &film(7), true));
+        }
+        // The library is lost, and everything is known before the item is made.
+        let library = without_library(library);
+        let matched = library.write(day(2), |batch| {
+            let file = batch.save_file(&library.path("a"), stat(1))?;
+            batch.set_fingerprint(file, stat(1), &[1; 32])?;
+            let item = batch.add_item(ItemKind::Film, "a", None)?;
+            batch.add_part(item, file, 1)?;
+            batch.set_match(item, &film(8), false)
+        });
+        let expected = film(if chosen { 7 } else { 8 });
+        assert_eq!(
+            library.key_of(matched.unwrap()),
+            Some(expected.as_str().to_owned())
+        );
+        assert!(library.watched(&expected));
+    }
+}
+
+#[test]
+fn threads_leave_the_library_sound() {
+    let library = Library::new();
+    std::thread::scope(|scope| {
+        for thread in 0..3_u8 {
+            let library = &library;
+            scope.spawn(move || {
+                for number in 0..40_u8 {
+                    let content = number % 20 + 1 + thread * 10;
+                    let path = format!("{thread}/{number}");
+                    let (file, item) = library.film(&path, content, day(1));
+                    if number % 3 == 0 {
+                        let key = film(u64::from(content % 7));
+                        library.write(day(2), |batch| batch.set_match(item, &key, false));
+                    }
+                    if number % 5 == 0 {
+                        library.gone(file, day(3));
+                        library.clean_up(day(90));
+                    }
+                }
+            });
+        }
+        for _ in 0..100 {
+            let user = library.databases.user();
+            user.set_position(&film(1), MediaTime::ZERO, day(1))
+                .unwrap();
+        }
+    });
+    assert_eq!(library.rows("PRAGMA integrity_check"), ["ok"]);
+    assert_eq!(library.rows("PRAGMA foreign_key_check"), [""; 0]);
+    let lost = "SELECT id FROM files WHERE id NOT IN (SELECT file FROM item_files)";
+    assert_eq!(library.rows(lost), [""; 0]);
+}
+
+#[test]
+fn removing_a_source_keeps_the_history() {
+    let library = Library::new();
+    let user = library.databases.user();
+    library.film("a", 1, day(1));
+    let other = user.add_source("Drive", "/drive").unwrap();
+    library.write(day(1), |batch| {
+        let file = batch.save_file(&VPath::new(other, "b").unwrap(), stat(2))?;
+        let item = batch.add_item(ItemKind::Film, "b", None)?;
+        batch.add_part(item, file, 1)?;
+        batch.set_fingerprint(file, stat(2), &[2; 32])
+    });
+    library.watch(&key(1));
+    library.watch(&key(2));
+    user.remove_source(other).unwrap();
+    library.clean_up(day(2));
+    assert_eq!(library.items(), ["a|none|a 1.1"]);
+    library.clean_up(day(90));
+    user.remove_source(library.source).unwrap();
+    library.databases.clean_up(day(200)).unwrap();
+    assert_eq!(library.items(), [""; 0]);
+    assert!(library.watched(&key(1)) && library.watched(&key(2)));
+}
+
+#[test]
+fn a_rebuilt_library_forgets_nothing() {
+    let library = Library::new();
+    let (file, _) = library.film("a", 1, day(1));
+    library.watch(&key(1));
+    library.gone(file, day(10));
+    let library = without_library(library);
+    library.clean_up(day(90));
+    library.clean_up(day(200));
+    assert!(library.watched(&key(1)));
+    library.film("b", 1, day(201));
+    assert!(library.watched(&key(1)));
+}
+
+#[test]
+fn a_path_that_koma_does_not_write_is_an_unknown_value() {
+    let library = Library::new();
+    library.change("a", 1, day(1));
+    sqlite::lock(&library.databases.library)
+        .execute_batch("UPDATE files SET path = '../a';")
+        .unwrap();
+    let unknown = DbError::UnknownValue(DbFile::Library);
+    let files = library.databases.files(library.source);
+    assert_eq!(files, Err(unknown.clone()));
+    assert_eq!(library.databases.clean_up(day(1)), Err(unknown));
+}
+
+#[test]
+fn files_that_cannot_be_read_are_an_error() {
+    let library = Library::new();
+    sqlite::lock(&library.databases.library)
+        .execute_batch("DROP TABLE files;")
+        .unwrap();
+    let files = library.databases.files(library.source);
+    assert_eq!(files, Err(sqlite_error(DbFile::Library, 1)));
+}
+
+/// Lets the `left`-th statement from now fail, on either file, and none after it.
+fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
+    for connection in [&databases.library, &databases.user.0] {
+        let left = Arc::clone(left);
+        let hook = move |context: rusqlite::hooks::AuthContext<'_>| {
+            let counts = matches!(
+                context.action,
+                AuthAction::Select
+                    | AuthAction::Insert { .. }
+                    | AuthAction::Update { .. }
+                    | AuthAction::Delete { .. }
+                    | AuthAction::Transaction { .. }
+            );
+            let before = |left: usize| left.checked_sub(usize::from(counts));
+            match left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, before) {
+                Ok(1) if counts => Authorization::Deny,
+                _ => Authorization::Allow,
+            }
+        };
+        sqlite::lock(connection).authorizer(Some(hook)).unwrap();
+    }
+}
+
+/// One of every change, each a batch or call of its own.
+type Change = fn(&Library) -> Result<(), DbError>;
+
+const CHANGES: &[Change] = &[
+    |library| {
+        library.databases.write(day(1), |batch| {
+            let show = batch.add_show(&show_key("bloom"), "Bloom", None)?;
+            for (content, name) in [(1, "a"), (2, "b"), (3, "c")] {
+                let file = batch.save_file(&library.path(name), stat(content))?;
+                let kind = ItemKind::Episode {
+                    show,
+                    season: None,
+                    episode: 1,
+                };
+                let item = batch.add_item(kind, name, None)?;
+                batch.add_part(item, file, 1)?;
+                batch.needs_review(item)?;
+            }
+            batch.listed(library.source, day(1))
+        })
+    },
+    |library| fingerprint(library, "a", 1, 1),
+    |library| fingerprint(library, "b", 2, 1),
+    |library| fingerprint(library, "c", 3, 1),
+    // The first one changes, so its state is copied.
+    |library| {
+        library.databases.write(day(2), |batch| {
+            batch.save_file(&library.path("a"), stat(4)).map(drop)
+        })
+    },
+    |library| fingerprint(library, "a", 4, 2),
+    // The second one gets a new name.
+    |library| {
+        library.databases.write(day(3), |batch| {
+            batch.file_gone(FileId(2))?;
+            let file = batch.save_file(&library.path("d"), stat(2))?;
+            let item = batch.add_item(ItemKind::Film, "d", None)?;
+            batch.add_part(item, file, 1)
+        })
+    },
+    |library| fingerprint(library, "d", 2, 3),
+    // Two become versions of one title.
+    |library| set_match(library, 2),
+    |library| set_match(library, 5),
+    // The user chooses, and a copy joins.
+    |library| choose(library, 1, &ItemKey::show(7)),
+    |library| choose(library, 2, &film(9)),
+    |library| add_film(library, "e", 4),
+    |library| fingerprint(library, "e", 4, 4),
+    // The third one is replaced by one whose match the user chose before.
+    |library| {
+        library.databases.write(day(4), |batch| {
+            batch.file_gone(FileId(3))?;
+            let file = batch.save_file(&library.path("f"), stat(5))?;
+            batch.add_part(ItemId(4), file, 1)
+        })
+    },
+    |library| fingerprint(library, "f", 5, 4),
+    // A show whose match the user chose before.
+    |library| {
+        let added = library.databases.write(day(4), |batch| {
+            batch.add_show(&show_key("static"), "Static", None)
+        });
+        added.map(drop)
+    },
+    |library| add_film(library, "g", 3),
+    |library| fingerprint(library, "g", 3, 5),
+    // And one is missing.
+    |library| {
+        let file = file_id(library, "g")?;
+        library
+            .databases
+            .write(day(5), |batch| batch.file_gone(file))
+    },
+    |library| {
+        library
+            .databases
+            .write(day(80), |batch| batch.listed(library.source, day(80)))
+    },
+    |library| library.databases.clean_up(day(80)),
+    // Another film under the name of a chosen one.
+    |library| {
+        library.databases.write(day(200), |batch| {
+            batch.save_file(&library.path("d"), stat(6)).map(drop)
+        })
+    },
+    |library| fingerprint(library, "d", 6, 200),
+    // Its copy joins the match that is found for it, and brings its state.
+    |library| add_film(library, "h", 6),
+    |library| fingerprint(library, "h", 6, 6),
+    |library| {
+        let file = file_id(library, "d")?;
+        library.databases.write(day(201), |batch| {
+            let item = batch.items_of(file.0)?[0];
+            batch.set_match(ItemId(item), &film(10), false).map(drop)
+        })
+    },
+];
+
+fn file_id(library: &Library, path: &str) -> Result<FileId, DbError> {
+    let files = library.databases.files(library.source)?;
+    let path = library.path(path);
+    Ok(files.iter().find(|file| file.path == path).unwrap().id)
+}
+
+fn fingerprint(library: &Library, path: &str, content: u8, at: u64) -> Result<(), DbError> {
+    let file = file_id(library, path)?;
+    let set = library.databases.write(day(at), |batch| {
+        batch.set_fingerprint(file, stat(content.into()), &[content; 32])
+    });
+    set.map(|set| assert!(set))
+}
+
+fn set_match(library: &Library, item: i64) -> Result<(), DbError> {
+    let matched = library.databases.write(day(4), |batch| {
+        batch.set_match(ItemId(item), &film(7), false)
+    });
+    matched.map(|matched| assert!(matched.is_some()))
+}
+
+fn choose(library: &Library, item: i64, key: &ItemKey) -> Result<(), DbError> {
+    let chosen = library
+        .databases
+        .write(day(4), |batch| batch.set_match(ItemId(item), key, true));
+    chosen.map(|chosen| assert!(chosen.is_some()))
+}
+
+fn add_film(library: &Library, path: &str, content: u8) -> Result<(), DbError> {
+    library.databases.write(day(4), |batch| {
+        let file = batch.save_file(&library.path(path), stat(content.into()))?;
+        let item = batch.add_item(ItemKind::Film, path, None)?;
+        batch.add_part(item, file, 1)
+    })
+}
+
+/// Everything that is stored about the keys of the test above.
+fn states(library: &Library) -> Vec<ItemState> {
+    let mut keys = vec![film(7), show_key("bloom")];
+    keys.extend((1..=4).map(key));
+    keys.iter()
+        .map(|key| library.databases.user().item_state(key).unwrap())
+        .collect()
+}
+
+#[test]
+fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
+    let (smooth, rough) = (Library::new(), Library::new());
+    for library in [&smooth, &rough] {
+        for content in 1..=3 {
+            library.watch(&key(content));
+        }
+        let user = library.databases.user();
+        user.choose(key(5).as_str(), ":1", film(7).as_str())
+            .unwrap();
+        user.choose(show_key("static").as_str(), ":", "tmdb:show:7")
+            .unwrap();
+    }
+    let left = Arc::new(AtomicUsize::new(0));
+    fail_at(&rough.databases, &left);
+    for (number, change) in CHANGES.iter().enumerate() {
+        change(&smooth).unwrap();
+        let before = rough.dump();
+        let mut failures = 0;
+        for statement in 1..200 {
+            left.store(statement, Ordering::SeqCst);
+            let result = change(&rough);
+            left.store(0, Ordering::SeqCst);
+            let Err(error) = result else { break };
+            assert!(
+                matches!(error, DbError::Sqlite { code: 23, .. }),
+                "change {number}, statement {statement}: {error:?}"
+            );
+            assert_eq!(
+                rough.dump(),
+                before,
+                "change {number}, statement {statement}"
+            );
+            failures = statement;
+        }
+        // At least the start, one statement and the commit, and it did succeed in the end.
+        assert!((3..199).contains(&failures), "change {number}: {failures}");
+        assert_eq!(rough.dump(), smooth.dump(), "change {number}");
+        assert_eq!(states(&rough), states(&smooth), "change {number}");
+    }
+    assert_eq!(
+        smooth.items(),
+        [
+            "Bloom|chosen|-",
+            "a|chosen|a 1.1, e 3.1",
+            "c|chosen|f 1.1",
+            "a|found|d 1.1, h 2.1"
+        ]
+    );
+    assert!(smooth.watched(&film(9)) && !smooth.watched(&key(3)));
+}

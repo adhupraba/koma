@@ -14,7 +14,56 @@ pub(crate) struct Schemas {
 /// even in a file that is too new.
 pub(crate) const CURRENT: Schemas = Schemas {
     library: &[
-        "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
+        "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+        -- modified in nanoseconds since 1970, every other time in milliseconds. hash is that of the fingerprint (ADR-0062),
+        -- content the key of the last fingerprint, also while the file waits for a new one, gone when a listing first missed the file.
+        CREATE TABLE files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source INTEGER NOT NULL,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            modified INTEGER NOT NULL,
+            hash BLOB CHECK (length(hash) = 32),
+            content TEXT,
+            gone INTEGER,
+            UNIQUE (source, path)
+        ) STRICT;
+        CREATE INDEX files_by_hash ON files (hash);
+        -- Items without a match can share a key.
+        CREATE TABLE items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK (kind IN ('film', 'show', 'episode', 'other')),
+            key TEXT,
+            title TEXT NOT NULL,
+            year INTEGER,
+            show INTEGER REFERENCES items,
+            season INTEGER,
+            episode INTEGER,
+            added INTEGER NOT NULL,
+            state TEXT NOT NULL DEFAULT 'none' CHECK (state IN ('none', 'review', 'found', 'chosen')),
+            CHECK ((kind = 'episode') = (show IS NOT NULL) AND (kind = 'episode') = (episode IS NOT NULL))
+        ) STRICT;
+        CREATE INDEX items_by_key ON items (key);
+        CREATE INDEX items_by_show ON items (show);
+        -- chosen when the user chose the match for this file, and not only for another version.
+        CREATE TABLE item_files (
+            item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+            file INTEGER NOT NULL REFERENCES files ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            part INTEGER NOT NULL,
+            chosen INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (item, file),
+            UNIQUE (item, version, part)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX item_files_by_file ON item_files (file);
+        -- The keys that the names of a show give, also after it has a match.
+        CREATE TABLE show_names (name TEXT PRIMARY KEY, show INTEGER NOT NULL REFERENCES items ON DELETE CASCADE)
+            STRICT, WITHOUT ROWID;
+        CREATE INDEX show_names_by_show ON show_names (show);
+        -- When the last complete listing of a source started.
+        CREATE TABLE listings (source INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
+        -- Keys that items of this library had, and since when they do not.
+        CREATE TABLE old_keys (key TEXT PRIMARY KEY, since INTEGER NOT NULL) STRICT, WITHOUT ROWID;",
     ],
     user: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
@@ -39,6 +88,14 @@ pub(crate) const CURRENT: Schemas = Schemas {
             played INTEGER,
             watched INTEGER NOT NULL DEFAULT 0,
             favourite INTEGER NOT NULL DEFAULT 0
+        ) STRICT, WITHOUT ROWID;
+        -- The matches that the user chose, for the fingerprint key of a file or the name key of a show. A file can hold
+        -- several episodes: season and number as in its name, with ':' between them.
+        CREATE TABLE choices (
+            item TEXT NOT NULL,
+            episode TEXT NOT NULL,
+            key TEXT NOT NULL,
+            PRIMARY KEY (item, episode)
         ) STRICT, WITHOUT ROWID;
         CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
     ],

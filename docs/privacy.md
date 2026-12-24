@@ -27,7 +27,9 @@ notice says that titles are looked up online, names TMDB and Fanart.tv and point
 [UI spec §3](design/ui-spec.md#3-sheets)). It is built in phase 1 step 9.
 
 ## What is stored on the computer
-- `user.db`: watch history, ratings, favourites, playlists, collections, Home rows, settings, source definitions. Up to three
+- `user.db`: watch history, ratings, favourites, playlists, collections, Home rows, settings, source definitions, and which film or show
+  you chose for a file or a show name. The watch history of a source that you remove is kept, so adding it again restores it
+  ([ADR-0063](adr/0063-watch-history-follows-the-content.md)). Up to three
   older copies are in `backups/` (made before an update changes the file) and up to three damaged ones beside it (`user-<n>.corrupt`).
 - `library.db` and caches: scan results, metadata, artwork and thumbnails (rebuildable).
 - Logs and crash reports, with file names, titles, addresses and secrets redacted

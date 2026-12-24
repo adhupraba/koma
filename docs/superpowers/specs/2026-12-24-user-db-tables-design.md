@@ -26,6 +26,7 @@ They are part of version 1, which may change until a released Koma opens the fil
 | `source_folders` | source, path, included, favourite; removed with the source |
 | `user_state` | key, position (ns), played (when the position was saved, ms since 1970), watched, favourite |
 | `settings` | name, value |
+| `choices` | the matches that the user chose; added with the [tables of `library.db`](2026-12-24-library-db-tables-design.md) |
 
 ## 3. Interface
 ```rust
@@ -58,8 +59,6 @@ All return a `Result` with `DbError`.
   for the offline mode, where it counts as on, so that nothing is sent against the user's wish **[Call]**.
 
 ## 5. Known limits
-- `UserDb` is reached through `Databases`, which one thread uses at a time. Saving a position must not wait for a scan, so the two files
-  have to be usable from two threads before the scanner writes. That comes with the tables of `library.db`.
 - Roots are compared as text. Two spellings of one folder, such as with and without a `/` at the end or, on Windows, in another case, are two
   sources.
 - A folder whose path is not valid Unicode cannot be a source.

@@ -2,6 +2,7 @@
 
 use std::fs::{self, File};
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -24,6 +25,12 @@ const NEW_ID: &str = concat!(
     durable!(),
     "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE name = 'id';"
 );
+
+/// Waits until no other thread uses the connection. A thread that panicked has left nothing half done, because its
+/// transaction was rolled back.
+pub(crate) fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    connection.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Marks the file as Koma's and as this one of the two: `KomL` and `KomU` in ASCII.
 fn application_id(file: DbFile) -> i32 {

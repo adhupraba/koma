@@ -1,0 +1,738 @@
+//! What `library.db` holds: files, the items they belong to, and when each source was last listed. Changes are made in
+//! batches, each in one transaction. Where the key of an item changes or an item is gone, `user.db` is changed first
+//! (ADR-0062).
+
+use std::cell::RefCell;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use koma_core::{
+    FileId, FileStat, ItemId, ItemKey, ItemKind, LibraryFile, SourceFolder, SourceId, VPath,
+};
+use rusqlite::types::FromSql;
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
+
+use crate::Databases;
+use crate::error::{DbError, DbFile};
+use crate::sqlite;
+use crate::user::{UserDb, millis};
+
+const FILE: DbFile = DbFile::Library;
+
+/// How long a missing file and the state of a missing item stay (ADR-0027), in milliseconds.
+const KEPT: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// The library.
+impl Databases {
+    /// The files that the library knows in a source, by path, also those that are gone.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read, and [`DbError::UnknownValue`] for a path that
+    /// Koma would not have written.
+    pub fn files(&self, source: SourceId) -> Result<Vec<LibraryFile>, DbError> {
+        let sql = "SELECT id, path, size, modified, gone IS NOT NULL, hash IS NOT NULL
+            FROM files WHERE source = ?1 ORDER BY path";
+        let library = sqlite::lock(&self.library);
+        let rows = all(&library, sql, [source.0], |row| {
+            <(i64, String, i64, i64, bool, bool)>::try_from(row)
+        })?;
+        rows.into_iter()
+            .map(|(id, path, size, modified, gone, fingerprinted)| {
+                stored_path(source.0, path).map(|path| LibraryFile {
+                    id: FileId(id),
+                    path,
+                    stat: FileStat {
+                        size: size.cast_unsigned(),
+                        modified: from_nanos(modified),
+                    },
+                    gone,
+                    fingerprinted,
+                })
+            })
+            .collect()
+    }
+
+    /// Changes the library at the time `now`. Everything that `change` does through the batch is saved together when it returns
+    /// `Ok`, and nothing when it returns an error or panics. Keep batches short, because others wait for the library
+    /// meanwhile.
+    ///
+    /// `change` must not use these `Databases` itself, except for [`Databases::user`]: it would wait for its own end.
+    ///
+    /// # Errors
+    /// The error of `change`, and [`DbError::Sqlite`] or [`DbError::Damaged`] when the changes cannot be saved.
+    pub fn write<T>(
+        &self,
+        now: SystemTime,
+        change: impl FnOnce(&LibraryBatch<'_>) -> Result<T, DbError>,
+    ) -> Result<T, DbError> {
+        let mut library = sqlite::lock(&self.library);
+        let transaction = library.transaction_with_behavior(TransactionBehavior::Immediate);
+        let mut batch = LibraryBatch {
+            library: FILE.sqlite(transaction)?,
+            user: &self.user,
+            now: millis(now),
+            missing_since: 0,
+            added: RefCell::default(),
+        };
+        // If the clock was set back, the time of the last listing is the better guess, or what goes missing now would
+        // count as missing for long once the clock is right.
+        let sql = "SELECT max(?1, ifnull((SELECT max(started) FROM listings), 0))";
+        batch.missing_since = batch.value(sql, [batch.now])?;
+        let done = change(&batch)?;
+        for item in batch.added.take() {
+            batch.use_choice(item)?;
+        }
+        FILE.sqlite(batch.library.commit()).map(|()| done)
+    }
+
+    /// Forgets what has been missing for more than 30 days: files, items without files, and the state of items that the
+    /// library does not have any more. Every source must have been listed completely since then. Nothing is
+    /// forgotten while a file waits for its fingerprint, because it may be a missing one that has moved.
+    ///
+    /// The files of a source that was removed go at once, and the state of their items stays. Call this after a complete
+    /// listing and after removing a source.
+    ///
+    /// # Errors
+    /// See [`UserDb`]; the same for `library.db`. Calling it again finishes what was left.
+    pub fn clean_up(&self, now: SystemTime) -> Result<(), DbError> {
+        // The sources are read inside the batch, so that no file of a new one can be written in between.
+        self.write(now, |batch| {
+            let sources = batch.drop_removed_sources()?;
+            batch.drop_missing(&sources)
+        })
+    }
+}
+
+/// Changes of `library.db` that are saved together, from [`Databases::write`].
+///
+/// Every call fails with [`DbError::Sqlite`] or [`DbError::Damaged`] when a file cannot be read or written. Return the error
+/// from the batch then, so that nothing half done is saved.
+pub struct LibraryBatch<'a> {
+    library: Transaction<'a>,
+    user: &'a UserDb,
+    /// In milliseconds since 1970.
+    now: i64,
+    /// The time from which on something counts as missing that goes now.
+    missing_since: i64,
+    /// Items that got a file. What the user chose for their content before is used at the end, because an item can become part of
+    /// another one then, while the caller still adds files to it.
+    added: RefCell<Vec<i64>>,
+}
+
+/// The number of an episode in the table `choices`; `:` for anything else.
+macro_rules! episode {
+    () => {
+        "ifnull(season, '') || ':' || ifnull(episode, '')"
+    };
+}
+
+/// Files.
+impl LibraryBatch<'_> {
+    /// Stores a file that a listing has found. One that is known keeps its id and its items; if it has changed, its
+    /// fingerprint is forgotten until [`LibraryBatch::set_fingerprint`]. Give a new one its items in the same batch.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn save_file(&self, path: &VPath, stat: FileStat) -> Result<FileId, DbError> {
+        let sql = "INSERT INTO files (source, path, size, modified) VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT (source, path) DO UPDATE SET
+                hash = CASE WHEN size = excluded.size AND modified = excluded.modified THEN hash END,
+                size = excluded.size, modified = excluded.modified, gone = NULL
+            RETURNING id";
+        let (size, modified) = stored(stat);
+        let params = (path.source().0, path.path(), size, modified);
+        self.value(sql, params).map(FileId)
+    }
+
+    /// Marks a file that a complete listing of its folder did not find. It stays for 30 days, in case it comes back or
+    /// has moved. Mark the missing files of a listing before the fingerprints of the new ones are stored.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn file_gone(&self, file: FileId) -> Result<(), DbError> {
+        let sql = "UPDATE files SET gone = ifnull(gone, ?2) WHERE id = ?1";
+        self.run(sql, (file.0, self.missing_since)).map(drop)
+    }
+
+    /// Notes that a source was listed completely, except for folders that are left out, and when that started.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn listed(&self, source: SourceId, started: SystemTime) -> Result<(), DbError> {
+        let sql = "INSERT OR REPLACE INTO listings VALUES (?1, ?2)";
+        self.run(sql, (source.0, millis(started))).map(drop)
+    }
+
+    /// Stores the fingerprint of a file, by the SHA-256 of its first and last 64 KiB and the size and time it had then. Tells
+    /// whether that was still the file: if it has changed or is gone, nothing is stored.
+    ///
+    /// A new file with the content of one that is gone is that file, moved: it takes its row and its match. A copy of a file that
+    /// has a match joins its items as another version. The state of an item without a match goes with its key. So the id of
+    /// the file and those of its items may be gone after this.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn set_fingerprint(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        hash: &[u8; 32],
+    ) -> Result<bool, DbError> {
+        let (size, modified) = stored(stat);
+        let sql = "SELECT content FROM files
+            WHERE id = ?1 AND size = ?2 AND modified = ?3 AND gone IS NULL";
+        let before = self.one(sql, (file.0, size, modified), |row| {
+            row.get::<_, Option<String>>(0)
+        })?;
+        let Some(before) = before else {
+            return Ok(false);
+        };
+        let content = ItemKey::file(stat.size, hash);
+        let content = content.as_str();
+        let sql = "UPDATE files SET hash = ?2, content = ?3 WHERE id = ?1";
+        self.run(sql, (file.0, hash, content))?;
+        let sql =
+            "SELECT id FROM files WHERE hash = ?1 AND size = ?2 AND gone IS NOT NULL AND NOT ?3
+            ORDER BY gone DESC, id LIMIT 1";
+        let gone = self.one(sql, (hash, size, before.is_some()), |row| row.get(0))?;
+        let file = match gone {
+            Some(gone) => self.move_file(gone, file.0)?,
+            None => file.0,
+        };
+        if before.is_some_and(|before| before != content) {
+            self.leave_chosen(file)?;
+        }
+        self.join_copy(file)?;
+        for item in self.items_of(file)? {
+            self.set_content_key(item)?;
+            self.use_choice(item)?;
+        }
+        let sql = concat!(
+            "SELECT ",
+            episode!(),
+            ", key FROM item_files JOIN items ON items.id = item WHERE file = ?1 AND chosen"
+        );
+        for (episode, key) in all(&self.library, sql, [file], |row| {
+            <(String, String)>::try_from(row)
+        })? {
+            self.user.choose(content, &episode, &key)?;
+        }
+        for item in self.items_of(file)? {
+            self.join_copies(item)?;
+        }
+        Ok(true)
+    }
+
+    /// Takes a file with new content out of the items that the user chose for its old content. It can be another film under the same
+    /// name, so the user is asked again. In a film in several parts the first one decides.
+    fn leave_chosen(&self, file: i64) -> Result<(), DbError> {
+        let sql =
+            "SELECT item, version FROM item_files f WHERE file = ?1 AND chosen AND NOT EXISTS (
+                SELECT 1 FROM item_files o
+                WHERE o.item = f.item AND o.version = f.version AND o.part < f.part)";
+        let places = all(&self.library, sql, [file], |row| {
+            <(i64, i64)>::try_from(row)
+        })?;
+        for (item, version) in places {
+            let sql = "INSERT INTO items (kind, title, year, show, season, episode, added, state)
+                SELECT kind, title, year, show, season, episode, added, 'review' FROM items WHERE id = ?1
+                RETURNING id";
+            let new: i64 = self.value(sql, [item])?;
+            let sql =
+                "UPDATE item_files SET item = ?3, version = 1 WHERE item = ?1 AND version = ?2";
+            self.run(sql, [item, version, new])?;
+            self.run("UPDATE item_files SET chosen = 0 WHERE item = ?1", [new])?;
+            // What is left may only have been found.
+            let sql = "UPDATE items SET state = 'found' WHERE id = ?1
+                AND NOT EXISTS (SELECT 1 FROM item_files WHERE item = ?1 AND chosen)";
+            self.run(sql, [item])?;
+            self.drop_empty(&[item], Some(self.missing_since))?;
+        }
+        let sql = "UPDATE item_files SET chosen = 0 WHERE file = ?1";
+        self.run(sql, [file]).map(drop)
+    }
+
+    fn items_of(&self, file: i64) -> Result<Vec<i64>, DbError> {
+        self.column("SELECT item FROM item_files WHERE file = ?1", [file])
+    }
+
+    /// Puts the file `gone` in the place of `new`, whose row goes, and returns the row that stays.
+    fn move_file(&self, gone: i64, new: i64) -> Result<i64, DbError> {
+        let sql = "SELECT DISTINCT item FROM item_files WHERE file IN (?1, ?2)";
+        let items = self.column::<i64>(sql, [gone, new])?;
+        let sql = "SELECT EXISTS (SELECT 1 FROM item_files JOIN items ON items.id = item
+            WHERE file = ?1 AND state IN ('found', 'chosen'))";
+        if !self.value::<bool>(sql, [gone])? {
+            // Only the name tells what the file is, and the new name is the better one.
+            let sql = "UPDATE items SET added = ifnull(
+                    (SELECT min(i.added) FROM items i JOIN item_files ON i.id = item WHERE file = ?1), added)
+                WHERE id IN (SELECT item FROM item_files WHERE file = ?2)";
+            self.run(sql, [gone, new])?;
+            self.run("DELETE FROM item_files WHERE file = ?1", [gone])?;
+            let sql = "UPDATE item_files SET file = ?1 WHERE file = ?2";
+            self.run(sql, [gone, new])?;
+        }
+        let sql = "DELETE FROM files WHERE id = ?1 RETURNING source, path, modified";
+        let (source, path, modified) =
+            self.row(sql, [new], |row| <(i64, String, i64)>::try_from(row))?;
+        let sql =
+            "UPDATE files SET source = ?2, path = ?3, modified = ?4, gone = NULL WHERE id = ?1";
+        self.run(sql, (gone, source, path, modified))?;
+        self.drop_empty(&items, Some(self.missing_since))?;
+        Ok(gone)
+    }
+
+    /// If no item of this file has a match, but one of another file with the same content has: moves it to the items of that
+    /// file, with the state of the content.
+    fn join_copy(&self, file: i64) -> Result<(), DbError> {
+        let sql = "SELECT other.id FROM files JOIN files other USING (hash, size)
+            WHERE files.id = ?1 AND EXISTS (
+                SELECT 1 FROM item_files JOIN items ON items.id = item
+                WHERE file = other.id AND state IN ('found', 'chosen'))
+            AND NOT EXISTS (
+                SELECT 1 FROM item_files JOIN items ON items.id = item
+                WHERE file = files.id AND state IN ('found', 'chosen'))
+            ORDER BY (SELECT max(chosen) FROM item_files WHERE file = other.id) DESC LIMIT 1";
+        let Some(other) = self.one(sql, [file], |row| row.get::<_, i64>(0))? else {
+            return Ok(());
+        };
+        let left = self.items_of(file)?;
+        let sql = "SELECT content FROM files WHERE id = ?1
+            AND EXISTS (SELECT 1 FROM item_files JOIN items ON items.id = item WHERE file = ?1 AND key = content)";
+        let old = self.one(sql, [file], |row| row.get::<_, String>(0))?;
+        self.run("DELETE FROM item_files WHERE file = ?1", [file])?;
+        let sql = "SELECT item, version, part, chosen, key, NOT EXISTS (
+                SELECT 1 FROM item_files o
+                WHERE o.item = f.item AND o.version = f.version AND o.part < f.part)
+            FROM item_files f JOIN items ON items.id = item WHERE file = ?1";
+        let places = all(&self.library, sql, [other], |row| {
+            <(i64, i64, i64, bool, Option<String>, bool)>::try_from(row)
+        })?;
+        for (item, version, part, chosen, key, first) in places {
+            // The state of a later part is not that of the film.
+            if let (Some(old), Some(key), true) = (&old, &key, first) {
+                self.user.copy_state(old, key)?;
+            }
+            // The copies of the parts of one version make one version again: the first whose files are all copies of other
+            // parts of that version. Otherwise a new one.
+            let sql = "INSERT INTO item_files SELECT ?1, ?2, ifnull(min(version),
+                    (SELECT max(version) + 1 FROM item_files WHERE item = ?1)), ?4, ?5
+                FROM item_files candidate WHERE item = ?1 AND NOT EXISTS (
+                    SELECT 1 FROM item_files f JOIN files ON files.id = f.file
+                    WHERE f.item = ?1 AND f.version = candidate.version AND NOT EXISTS (
+                        SELECT 1 FROM item_files o JOIN files original ON original.id = o.file
+                        WHERE o.item = ?1 AND o.version = ?3 AND o.part <> ?4
+                            AND original.hash = files.hash))";
+            self.run(sql, (item, file, version, part, chosen))?;
+        }
+        self.drop_empty(&left, Some(self.missing_since))
+    }
+
+    /// Gives an item without a match the key of the content of its first file, if that is known.
+    fn set_content_key(&self, item: i64) -> Result<(), DbError> {
+        let sql = "SELECT key, size, hash FROM item_files f JOIN files ON files.id = file JOIN items ON items.id = item
+            WHERE item = ?1 AND state IN ('none', 'review') AND hash IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM item_files o
+                    WHERE o.item = f.item AND (o.version, o.part) < (f.version, f.part))";
+        let first = self.one(sql, [item], |row| {
+            <(Option<String>, i64, [u8; 32])>::try_from(row)
+        })?;
+        let Some((old, size, hash)) = first else {
+            return Ok(());
+        };
+        let key = ItemKey::file(size.cast_unsigned(), &hash);
+        let key = key.as_str();
+        if let Some(old) = old.filter(|old| old.as_str() != key) {
+            // Content that the library knows from another file has a state of its own.
+            let sql = "SELECT EXISTS (SELECT 1 FROM items WHERE key = ?1)
+                OR EXISTS (SELECT 1 FROM old_keys WHERE key = ?1)";
+            if !self.value::<bool>(sql, [key])? {
+                self.user.copy_state(&old, key)?;
+            }
+            self.retire(Some(&old), Some(self.missing_since))?;
+        }
+        let sql = "UPDATE items SET key = ?2 WHERE id = ?1";
+        self.run(sql, (item, key)).map(drop)
+    }
+
+    /// Gives an item without a match the one that the user chose for its content before, if there is one, and returns the item that
+    /// has it.
+    fn use_choice(&self, item: i64) -> Result<Option<i64>, DbError> {
+        let sql = concat!(
+            "SELECT key, ",
+            episode!(),
+            " FROM items WHERE id = ?1 AND key IS NOT NULL"
+        );
+        let Some((key, episode)) =
+            self.one(sql, [item], |row| <(String, String)>::try_from(row))?
+        else {
+            return Ok(None);
+        };
+        self.user
+            .choice(&key, &episode)?
+            .map(|chosen| self.match_item(item, &chosen, true))
+            .transpose()
+    }
+}
+
+/// Items.
+impl LibraryBatch<'_> {
+    /// Adds a show by the key that its name gives, or finds the one that was added under it, which may have a match by now. The title
+    /// and year of one that is there stay. It goes when its last episode goes.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn add_show(
+        &self,
+        key: &ItemKey,
+        title: &str,
+        year: Option<u16>,
+    ) -> Result<ItemId, DbError> {
+        let key = key.as_str();
+        let sql = "SELECT show FROM show_names WHERE name = ?1";
+        if let Some(show) = self.one(sql, [key], |row| row.get(0))? {
+            return Ok(ItemId(show));
+        }
+        let sql =
+            "INSERT INTO items (kind, key, title, year, added) VALUES ('show', ?1, ?2, ?3, ?4)
+            RETURNING id";
+        let show = self.value(sql, (key, title, year, self.now))?;
+        self.run("INSERT INTO show_names VALUES (?1, ?2)", (key, show))?;
+        match self.user.choice(key, ":")? {
+            Some(chosen) => self.match_item(show, &chosen, true),
+            None => Ok(show),
+        }
+        .map(ItemId)
+    }
+
+    /// Adds a film, an episode or another video that has no match. It gets its key with the fingerprint of its first file.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`]. A show that does not exist is [`DbError::Sqlite`] with the code 787.
+    pub fn add_item(
+        &self,
+        kind: ItemKind,
+        title: &str,
+        year: Option<u16>,
+    ) -> Result<ItemId, DbError> {
+        let (kind, show, season, episode) = match kind {
+            ItemKind::Film => ("film", None, None, None),
+            ItemKind::Episode {
+                show,
+                season,
+                episode,
+            } => ("episode", Some(show.0), season, Some(episode)),
+            ItemKind::Other => ("other", None, None, None),
+        };
+        let sql = "INSERT INTO items (kind, show, season, episode, title, year, added)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id";
+        let params = (kind, show, season, episode, title, year, self.now);
+        self.value(sql, params).map(ItemId)
+    }
+
+    /// Makes a file a part of an item: 1 for a film in one file. A file with two episodes is part 1 of both. If the file that was this
+    /// part is gone, the new one takes its place in its version. Otherwise it belongs to the first version.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`]. A part that is taken is [`DbError::Sqlite`] with the code 2067, and a file that is in the item
+    /// already 1555.
+    pub fn add_part(&self, item: ItemId, file: FileId, part: u8) -> Result<(), DbError> {
+        let sql = "DELETE FROM item_files WHERE item = ?1 AND part = ?2 AND version = (
+                SELECT min(version) FROM item_files JOIN files ON files.id = file
+                WHERE item = ?1 AND part = ?2 AND gone IS NOT NULL)
+            RETURNING version, file";
+        let gone = self.one(sql, (item.0, part), |row| <(i64, i64)>::try_from(row))?;
+        let (version, gone) = gone.unzip();
+        let sql = "INSERT INTO item_files (item, file, version, part) VALUES (?1, ?2, ?3, ?4)";
+        self.run(sql, (item.0, file.0, version.unwrap_or(1), part))?;
+        // Without an item it would be known but shown nowhere if it came back.
+        let sql = "DELETE FROM files WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM item_files WHERE file = ?1)";
+        self.run(sql, [gone])?;
+        self.added.borrow_mut().push(item.0);
+        self.set_content_key(item.0)
+    }
+
+    /// Notes which film, show or episode an item is, by the key of its match, and whether the user chose that. What the user did
+    /// with it goes along. If another item has the key already, the files become more versions of that one, and the
+    /// episodes of a show move to it.
+    ///
+    /// The episodes of a show keep their keys; match each of them too. Copies of the files that have no match come along. What the user
+    /// chose is kept in `user.db` for the content or the name of a show, so a new library finds it again, and it is not
+    /// replaced by a match that the user did not choose. Returns the item that has the files now, or `None` when `item`
+    /// does not exist any more.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn set_match(
+        &self,
+        item: ItemId,
+        key: &ItemKey,
+        by_user: bool,
+    ) -> Result<Option<ItemId>, DbError> {
+        let sql = "SELECT state = 'chosen' FROM items WHERE id = ?1";
+        let Some(chosen) = self.one(sql, [item.0], |row| row.get::<_, bool>(0))? else {
+            return Ok(None);
+        };
+        if by_user {
+            self.remember_choice(item.0, key.as_str())?;
+        } else if chosen {
+            return Ok(Some(item));
+        } else if let Some(item) = self.use_choice(item.0)? {
+            return Ok(Some(ItemId(item)));
+        }
+        self.match_item(item.0, key.as_str(), by_user)
+            .map(|item| Some(ItemId(item)))
+    }
+
+    /// Stores in `user.db` that the user chose this match for the files of an item, or for the names of a show.
+    fn remember_choice(&self, item: i64, key: &str) -> Result<(), DbError> {
+        for name in self.column::<String>("SELECT name FROM show_names WHERE show = ?1", [item])? {
+            self.user.choose(&name, ":", key)?;
+        }
+        let sql = concat!(
+            "SELECT size, hash, ",
+            episode!(),
+            " FROM item_files JOIN files ON files.id = file JOIN items ON items.id = item
+            WHERE item = ?1 AND hash IS NOT NULL"
+        );
+        let files = all(&self.library, sql, [item], |row| {
+            <(i64, [u8; 32], String)>::try_from(row)
+        })?;
+        for (size, hash, episode) in files {
+            let content = ItemKey::file(size.cast_unsigned(), &hash);
+            self.user.choose(content.as_str(), &episode, key)?;
+        }
+        Ok(())
+    }
+
+    /// Gives an item its match, and returns the item that has it.
+    fn match_item(&self, item: i64, key: &str, chosen: bool) -> Result<i64, DbError> {
+        let old: Option<String> = self.value("SELECT key FROM items WHERE id = ?1", [item])?;
+        let old = old.filter(|old| old.as_str() != key);
+        if let Some(old) = &old {
+            self.user.copy_state(old, key)?;
+        }
+        if chosen {
+            self.run("UPDATE item_files SET chosen = 1 WHERE item = ?1", [item])?;
+        }
+        let sql = "SELECT id FROM items WHERE key = ?1 AND id <> ?2 LIMIT 1";
+        let matched = if let Some(other) = self.one(sql, (key, item), |row| row.get(0))? {
+            self.merge(item, other)?;
+            other
+        } else {
+            self.run("UPDATE items SET key = ?2 WHERE id = ?1", (item, key))?;
+            self.retire(old.as_deref(), Some(self.missing_since))?;
+            item
+        };
+        let sql =
+            "UPDATE items SET state = iif(?2 OR state = 'chosen', 'chosen', 'found') WHERE id = ?1";
+        self.run(sql, (matched, chosen))?;
+        self.join_copies(matched).map(|()| matched)
+    }
+
+    /// Lets the copies of the files of an item join it, if it has a match and they have none.
+    fn join_copies(&self, item: i64) -> Result<(), DbError> {
+        let sql = "SELECT other.id FROM item_files JOIN files ON files.id = file JOIN files other USING (hash, size)
+            WHERE item = ?1";
+        for copy in self.column(sql, [item])? {
+            self.join_copy(copy)?;
+        }
+        Ok(())
+    }
+
+    /// Notes that Koma is not sure what an item is. One that has a match keeps it.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn needs_review(&self, item: ItemId) -> Result<(), DbError> {
+        let sql = "UPDATE items SET state = 'review' WHERE id = ?1 AND state = 'none'";
+        self.run(sql, [item.0]).map(drop)
+    }
+
+    /// Moves files and episodes of `item` to `other`, and `item` goes.
+    fn merge(&self, item: i64, other: i64) -> Result<(), DbError> {
+        let sql = "SELECT ifnull(max(version), 0) FROM item_files WHERE item = ?1";
+        let versions: i64 = self.value(sql, [other])?;
+        // A file that is in both stays where it is in the other one.
+        let sql =
+            "UPDATE OR IGNORE item_files SET item = ?2, version = version + ?3 WHERE item = ?1";
+        self.run(sql, [item, other, versions])?;
+        self.run("DELETE FROM item_files WHERE item = ?1", [item])?;
+        self.run("UPDATE items SET show = ?2 WHERE show = ?1", [item, other])?;
+        let sql = "UPDATE show_names SET show = ?2 WHERE show = ?1";
+        self.run(sql, [item, other])?;
+        self.drop_empty(&[item], Some(self.missing_since))
+    }
+
+    /// Deletes those of these items that have neither files nor episodes, and then their shows if they have none either. Their keys
+    /// count as missing since the given time; without one their state stays for good.
+    fn drop_empty(&self, items: &[i64], since: Option<i64>) -> Result<(), DbError> {
+        let sql = "DELETE FROM items WHERE id = ?1
+            AND NOT EXISTS (SELECT 1 FROM item_files WHERE item = ?1)
+            AND NOT EXISTS (SELECT 1 FROM items e WHERE e.show = ?1)
+            RETURNING key, show";
+        for item in items {
+            let dropped = self.one(sql, [item], |row| {
+                <(Option<String>, Option<i64>)>::try_from(row)
+            })?;
+            if let Some((key, show)) = dropped {
+                self.retire(key.as_deref(), since)?;
+                self.drop_empty(show.as_slice(), since)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes since when an item does not have this key any more, the latest time if there are several. Without a time its state stays
+    /// for good, also when another item had lost the key before.
+    fn retire(&self, key: Option<&str>, since: Option<i64>) -> Result<(), DbError> {
+        let sql = match since {
+            Some(_) => {
+                "INSERT INTO old_keys SELECT ?1, ?2 WHERE ?1 IS NOT NULL
+                ON CONFLICT DO UPDATE SET since = max(since, excluded.since)"
+            }
+            None => "DELETE FROM old_keys WHERE key = ?1 AND ?2 IS NULL",
+        };
+        self.run(sql, (key, since)).map(drop)
+    }
+}
+
+/// What is missing.
+impl LibraryBatch<'_> {
+    /// Deletes the files of sources that the user has removed, and returns the ids of the others.
+    fn drop_removed_sources(&self) -> Result<Vec<i64>, DbError> {
+        let sources: Vec<_> = self.user.sources()?.iter().map(|s| s.id.0).collect();
+        let sql = "SELECT id FROM files WHERE source NOT IN (SELECT value FROM json_each(?1))";
+        let files = self.column(sql, [format!("{sources:?}")])?;
+        self.drop_files(&files, None).map(|()| sources)
+    }
+
+    /// Deletes what has been missing for too long, the state in `user.db` first.
+    fn drop_missing(&self, sources: &[i64]) -> Result<(), DbError> {
+        if self.waits_for_fingerprints(sources)? {
+            return Ok(());
+        }
+        // Without a source, or with one that was never listed completely, nothing is old enough.
+        let sql = "SELECT ifnull(min(ifnull(started, 0)), 0)
+            FROM json_each(?1) LEFT JOIN listings ON source = value";
+        let listed: i64 = self.value(sql, [format!("{sources:?}")])?;
+        let before = listed.min(self.now - KEPT);
+        let sql = "SELECT id FROM files WHERE gone < ?1";
+        self.drop_files(&self.column(sql, [before])?, Some(0))?;
+        // A title without a match may be a new copy of one that is missing, and so may any item that needs review.
+        let sql = "SELECT key FROM old_keys WHERE since < ?1
+            AND NOT EXISTS (SELECT 1 FROM items WHERE items.key = old_keys.key)
+            AND NOT (key GLOB 'tmdb:*' AND EXISTS (
+                SELECT 1 FROM items WHERE state = 'review' OR (state = 'none' AND kind <> 'other')))";
+        let keys = self.column::<String>(sql, [before])?;
+        self.user.forget(&keys, before)?;
+        for key in keys {
+            self.run("DELETE FROM old_keys WHERE key = ?1", [key])?;
+        }
+        Ok(())
+    }
+
+    /// Whether a file that the library takes in has no fingerprint yet. An empty one never gets one.
+    fn waits_for_fingerprints(&self, sources: &[i64]) -> Result<bool, DbError> {
+        let mut folders: Vec<SourceFolder> = Vec::new();
+        for source in sources {
+            folders.extend(self.user.source_folders(SourceId(*source))?);
+        }
+        let sql =
+            "SELECT source, path FROM files WHERE hash IS NULL AND size <> 0 AND gone IS NULL";
+        let files = all(&self.library, sql, [], |row| <(i64, String)>::try_from(row))?;
+        for (source, path) in files {
+            let path = stored_path(source, path)?;
+            if !folders.iter().any(|folder| folder.leaves_out(&path)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Deletes files and the items that are empty then, as [`LibraryBatch::drop_empty`] does.
+    fn drop_files(&self, files: &[i64], since: Option<i64>) -> Result<(), DbError> {
+        for file in files {
+            let items = self.items_of(*file)?;
+            self.run("DELETE FROM files WHERE id = ?1", [file])?;
+            self.drop_empty(&items, since)?;
+        }
+        Ok(())
+    }
+}
+
+/// Statements.
+impl LibraryBatch<'_> {
+    /// Changes rows and tells how many.
+    fn run(&self, sql: &str, params: impl Params) -> Result<usize, DbError> {
+        FILE.sqlite(self.library.execute(sql, params))
+    }
+
+    /// The one row that there is.
+    fn row<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        read: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, DbError> {
+        FILE.sqlite(self.library.query_one(sql, params, read))
+    }
+
+    /// The one value that there is.
+    fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<T, DbError> {
+        self.row(sql, params, |row| row.get(0))
+    }
+
+    /// The row, if there is one.
+    fn one<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        read: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Option<T>, DbError> {
+        FILE.sqlite(self.library.query_one(sql, params, read).optional())
+    }
+
+    /// The first value of every row.
+    fn column<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<Vec<T>, DbError> {
+        all(&self.library, sql, params, |row| row.get(0))
+    }
+}
+
+fn all<T>(
+    library: &Connection,
+    sql: &str,
+    params: impl Params,
+    read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>, DbError> {
+    let rows = library.prepare(sql).and_then(|mut statement| {
+        statement
+            .query_map(params, read)
+            .and_then(Iterator::collect)
+    });
+    FILE.sqlite(rows)
+}
+
+fn stored_path(source: i64, path: String) -> Result<VPath, DbError> {
+    VPath::new(SourceId(source), path).map_err(|_| DbError::UnknownValue(FILE))
+}
+
+/// Size and time as they are stored. The bits of the size stay, so no size is refused.
+fn stored(stat: FileStat) -> (i64, i64) {
+    (stat.size.cast_signed(), nanos(stat.modified))
+}
+
+/// Nanoseconds since 1970, negative before, and the nearest that fits for a time more than 292 years away.
+fn nanos(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(since) => i64::try_from(since.as_nanos()).unwrap_or(i64::MAX),
+        Err(before) => i64::try_from(before.duration().as_nanos()).map_or(i64::MIN, |nanos| -nanos),
+    }
+}
+
+fn from_nanos(nanos: i64) -> SystemTime {
+    let part = |nanos: i64| Duration::from_nanos(nanos.unsigned_abs());
+    UNIX_EPOCH + part(nanos.max(0)) - part(nanos.min(0))
+}
+
+#[cfg(test)]
+mod tests;

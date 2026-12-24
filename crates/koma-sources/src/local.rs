@@ -3,9 +3,8 @@
 use std::fs::{self, DirEntry, File, FileType, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use koma_core::{Interrupt, RandomAccess, SourceError, VPath};
+use koma_core::{FileStat, Interrupt, RandomAccess, SourceError, VPath};
 
 /// Names Windows reserves for devices, compared in upper case with the text after the first `.` removed.
 const RESERVED: [&str; 28] = [
@@ -137,15 +136,6 @@ pub struct Entry {
     pub name: String,
     /// What the entry is.
     pub kind: EntryKind,
-}
-
-/// What tells that a file has changed, from [`LocalSource::list_with_stat`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileStat {
-    /// The size in bytes.
-    pub size: u64,
-    /// When the content was last changed, as precise as the file system stores it.
-    pub modified: SystemTime,
 }
 
 /// Opens files below one root directory.
@@ -368,6 +358,8 @@ impl RandomAccess for LocalFile {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
     use koma_core::SourceId;
 
