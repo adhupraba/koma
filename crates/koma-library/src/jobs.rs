@@ -1,0 +1,428 @@
+//! Background library job runner and workers for fingerprinting, probing and matching (ADR-0019, ADR-0027,
+//! ADR-0028, ADR-0031, ADR-0062).
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashSet;
+use std::time::{Duration, SystemTime};
+
+use koma_core::{
+    FileId, FileStat, Interrupt, ItemId, ItemKey, Job, JobKind, JobStore, JobTarget, LibraryFile,
+    MatchItemKind, MatchState, MediaProbe, MediaSource, ProbeError, SearchError, SearchKind,
+    SourceError, SourceId, StoreError, TitleSearch, job_priority,
+};
+
+use crate::fingerprint;
+use crate::name::{Episodes, ParsedName};
+use crate::score::{self, Candidate, Decision, Kind};
+
+/// Initial retry delay after a job's first failure.
+pub const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
+
+/// Maximum retry delay between attempts (ADR-0027).
+pub const MAX_BACKOFF: Duration = Duration::from_hours(1);
+
+/// Computes the exponential backoff delay after `prior_attempts` failed attempts, capped at [`MAX_BACKOFF`].
+#[must_use]
+pub fn backoff_delay(prior_attempts: u32) -> Duration {
+    1u64.checked_shl(prior_attempts)
+        .and_then(|mult| INITIAL_BACKOFF.as_secs().checked_mul(mult))
+        .map_or(MAX_BACKOFF, |secs| {
+            Duration::from_secs(secs).min(MAX_BACKOFF)
+        })
+}
+
+/// Trait adapters supplied to the job runner.
+pub struct JobServices<'a> {
+    /// Looks up the [`MediaSource`] for a [`SourceId`], returning `None` when the source is unavailable.
+    pub source: &'a dyn Fn(SourceId) -> Option<&'a dyn MediaSource>,
+    /// Optional media probe adapter; when `None`, probe jobs remain queued.
+    pub probe: Option<&'a dyn MediaProbe>,
+    /// Optional title search adapter; when `None`, match jobs remain queued.
+    pub search: Option<&'a dyn TitleSearch>,
+}
+
+/// Policy controlling which background jobs may run right now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunPolicy {
+    /// Item currently playing, if any. While playback is active, fingerprinting and probing pause and this item's
+    /// key is never changed.
+    pub playing_item: Option<ItemId>,
+}
+
+/// Outcome of attempting one job via [`run_next_job`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepOutcome {
+    /// No eligible job was ready to run (or the runner was interrupted before picking one).
+    Idle,
+    /// The job finished (or was no longer needed) and was removed from the queue.
+    Completed(JobTarget),
+    /// The job failed transiently and was rescheduled with exponential backoff.
+    Deferred(JobTarget),
+    /// The job stopped because `interrupt` was triggered; it remains ready in the queue.
+    Interrupted(JobTarget),
+}
+
+/// Summary of a bounded [`run_ready_jobs`] pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunReport {
+    /// Number of jobs completed and removed from the queue.
+    pub completed: usize,
+    /// Number of jobs deferred with backoff.
+    pub deferred: usize,
+    /// Whether execution stopped because `interrupt` was triggered.
+    pub interrupted: bool,
+}
+
+/// Picks and runs at most one ready job according to `services` and `policy`.
+///
+/// # Errors
+/// Returns any [`StoreError`] produced while reading or updating the job store.
+pub fn run_next_job(
+    store: &dyn JobStore,
+    services: &JobServices<'_>,
+    policy: RunPolicy,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<StepOutcome, StoreError> {
+    if interrupt.is_triggered() {
+        return Ok(StepOutcome::Idle);
+    }
+    let mut kinds = Vec::with_capacity(3);
+    if policy.playing_item.is_none() {
+        kinds.push(JobKind::Fingerprint);
+        if services.probe.is_some() {
+            kinds.push(JobKind::Probe);
+        }
+    }
+    if services.search.is_some() {
+        kinds.push(JobKind::Match);
+    }
+    if kinds.is_empty() {
+        return Ok(StepOutcome::Idle);
+    }
+    let Some(job) = store.next_job(now, &kinds, policy.playing_item)? else {
+        return Ok(StepOutcome::Idle);
+    };
+    match job.target {
+        JobTarget::Fingerprint(file_id) => {
+            if policy.playing_item.is_some() {
+                return Ok(StepOutcome::Idle);
+            }
+            run_fingerprint(store, services.source, job, file_id, now, interrupt)
+        }
+        JobTarget::Probe(file_id) => match services.probe {
+            Some(probe) if policy.playing_item.is_none() => {
+                run_probe(store, services.source, probe, job, file_id, now, interrupt)
+            }
+            _ => Ok(StepOutcome::Idle),
+        },
+        JobTarget::Match(item_id) => match services.search {
+            Some(search) if policy.playing_item != Some(item_id) => run_match(
+                store,
+                search,
+                job,
+                item_id,
+                policy.playing_item,
+                now,
+                interrupt,
+            ),
+            _ => Ok(StepOutcome::Idle),
+        },
+    }
+}
+
+/// Runs up to `max_jobs` ready jobs, stopping early when idle or interrupted.
+///
+/// # Errors
+/// Returns any [`StoreError`] produced while reading or updating the job store.
+pub fn run_ready_jobs(
+    store: &dyn JobStore,
+    services: &JobServices<'_>,
+    policy: RunPolicy,
+    now: SystemTime,
+    max_jobs: usize,
+    interrupt: &Interrupt,
+) -> Result<RunReport, StoreError> {
+    let mut report = RunReport::default();
+    for _ in 0..max_jobs {
+        if interrupt.is_triggered() {
+            report.interrupted = true;
+            break;
+        }
+        match run_next_job(store, services, policy, now, interrupt)? {
+            StepOutcome::Idle => break,
+            StepOutcome::Completed(_) => report.completed += 1,
+            StepOutcome::Deferred(_) => report.deferred += 1,
+            StepOutcome::Interrupted(_) => {
+                report.interrupted = true;
+                break;
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn run_fingerprint<'a>(
+    store: &dyn JobStore,
+    source_lookup: &dyn Fn(SourceId) -> Option<&'a dyn MediaSource>,
+    job: Job,
+    file_id: FileId,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<StepOutcome, StoreError> {
+    let Some(file) = store.file(file_id)? else {
+        return complete_job(store, job, now);
+    };
+    if !needs_fingerprint(&file) {
+        return complete_job(store, job, now);
+    }
+    let Some(media) = source_lookup(file.path.source()) else {
+        return defer_job(store, job, now);
+    };
+    let mut stream = match media.open(&file.path, interrupt.clone()) {
+        Ok(stream) => stream,
+        Err(SourceError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
+        Err(_) => return defer_job(store, job, now),
+    };
+    let hash = match fingerprint::compute(&mut *stream, file.stat.size) {
+        Ok(Some(hash)) => hash,
+        Err(SourceError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
+        Ok(None) | Err(_) => return defer_job(store, job, now),
+    };
+    let mut applied = false;
+    store.write_jobs(now, &mut |batch| {
+        applied = batch.set_fingerprint(file.id, file.stat, &hash)?;
+        if applied {
+            batch.enqueue_matches_for_file(&file.path)?;
+            batch.complete_job(job.id)?;
+        }
+        Ok(())
+    })?;
+    finish_file_write(store, job, file_id, file.stat, now, applied, |current| {
+        Ok(needs_fingerprint(current))
+    })
+}
+
+fn needs_fingerprint(file: &LibraryFile) -> bool {
+    !file.gone && !file.fingerprinted && file.stat.size > 0
+}
+
+fn run_probe<'a>(
+    store: &dyn JobStore,
+    source_lookup: &dyn Fn(SourceId) -> Option<&'a dyn MediaSource>,
+    probe: &dyn MediaProbe,
+    job: Job,
+    file_id: FileId,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<StepOutcome, StoreError> {
+    let Some(file) = store.file(file_id)? else {
+        return complete_job(store, job, now);
+    };
+    if file.gone || store.file_probe(file_id)?.is_some() {
+        return complete_job(store, job, now);
+    }
+    let Some(media) = source_lookup(file.path.source()) else {
+        return defer_job(store, job, now);
+    };
+    let mut applied = false;
+    match probe.probe(media, &file.path, interrupt) {
+        Ok(info) => {
+            store.write_jobs(now, &mut |batch| {
+                applied = batch.set_probe(file.id, file.stat, &info)?;
+                if applied {
+                    batch.complete_job(job.id)?;
+                }
+                Ok(())
+            })?;
+        }
+        Err(ProbeError::Source(SourceError::Interrupted)) => {
+            return Ok(StepOutcome::Interrupted(job.target));
+        }
+        Err(ProbeError::Unreadable(reason)) => {
+            store.write_jobs(now, &mut |batch| {
+                applied = batch.set_probe_error(file.id, file.stat, &reason)?;
+                if applied {
+                    batch.complete_job(job.id)?;
+                }
+                Ok(())
+            })?;
+        }
+        Err(_) => return defer_job(store, job, now),
+    }
+    finish_file_write(store, job, file_id, file.stat, now, applied, |current| {
+        Ok(!current.gone && store.file_probe(file_id)?.is_none())
+    })
+}
+
+fn run_match(
+    store: &dyn JobStore,
+    search: &dyn TitleSearch,
+    job: Job,
+    item_id: ItemId,
+    playing_item: Option<ItemId>,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<StepOutcome, StoreError> {
+    let Some(item) = store.match_item(item_id)? else {
+        return complete_job(store, job, now);
+    };
+    if matches!(item.state, MatchState::Found | MatchState::Chosen) {
+        return complete_job(store, job, now);
+    }
+    let (search_kind, is_show) = match item.kind {
+        MatchItemKind::Other => return complete_job(store, job, now),
+        MatchItemKind::Episode {
+            show,
+            season,
+            episode,
+        } => return match_episode(store, job, item.id, show, season, episode, now),
+        MatchItemKind::Film => (SearchKind::Film, false),
+        MatchItemKind::Show => (SearchKind::Show, true),
+    };
+    let candidates = match search.search(&item.title, item.year, search_kind, interrupt) {
+        Ok(candidates) => candidates,
+        Err(SearchError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
+        Err(_) => return defer_job(store, job, now),
+    };
+    let mut seen_keys = HashSet::new();
+    let deduped: Vec<_> = candidates
+        .into_iter()
+        .filter(|candidate| seen_keys.insert(candidate.key.clone()))
+        .collect();
+    let score_candidates: Vec<Candidate> = deduped
+        .iter()
+        .map(|candidate| Candidate {
+            title: candidate.title.clone(),
+            original_title: candidate.original_title.clone(),
+            year: candidate.year,
+            kind: match candidate.kind {
+                SearchKind::Film => Kind::Film,
+                SearchKind::Show => Kind::Show,
+            },
+        })
+        .collect();
+    let parsed = ParsedName {
+        title: item.title,
+        year: item.year,
+        episodes: is_show.then_some(Episodes {
+            season: None,
+            first: 1,
+            last: 1,
+        }),
+        ..ParsedName::default()
+    };
+    match score::decide(&parsed, &score_candidates) {
+        Decision::Accepted(index) => {
+            let key = &deduped[index].key;
+            let episodes = if is_show {
+                store.show_episodes_to_match(item.id)?
+            } else {
+                Vec::new()
+            };
+            store.write_jobs(now, &mut |batch| {
+                let matched = batch.set_match(item.id, key, false)?;
+                if is_show
+                    && let Some(matched_id) = matched
+                    && let Some(show_id) = batch
+                        .item_key(matched_id)?
+                        .and_then(|stored| stored.tmdb_show_id())
+                {
+                    for &(ep_id, season, episode) in &episodes {
+                        if Some(ep_id) == playing_item {
+                            batch.enqueue_job(JobTarget::Match(ep_id), job_priority::NORMAL)?;
+                        } else {
+                            let ep_key = ItemKey::episode(show_id, season, episode);
+                            batch.set_match(ep_id, &ep_key, false)?;
+                        }
+                    }
+                }
+                batch.complete_job(job.id)
+            })?;
+        }
+        Decision::NeedsReview => {
+            store.write_jobs(now, &mut |batch| {
+                batch.needs_review(item.id)?;
+                batch.complete_job(job.id)
+            })?;
+        }
+    }
+    Ok(StepOutcome::Completed(job.target))
+}
+
+fn match_episode(
+    store: &dyn JobStore,
+    job: Job,
+    item_id: ItemId,
+    show: ItemId,
+    season: Option<u16>,
+    episode: u16,
+    now: SystemTime,
+) -> Result<StepOutcome, StoreError> {
+    let Some(season) = season else {
+        return complete_job(store, job, now);
+    };
+    let parent = store.match_item(show)?;
+    if let Some(show_tmdb) = parent
+        .as_ref()
+        .and_then(|item| item.key.as_ref())
+        .and_then(ItemKey::tmdb_show_id)
+    {
+        let key = ItemKey::episode(show_tmdb, season, episode);
+        store.write_jobs(now, &mut |batch| {
+            batch.set_match(item_id, &key, false)?;
+            batch.complete_job(job.id)
+        })?;
+        return Ok(StepOutcome::Completed(job.target));
+    }
+    if parent.is_some_and(|item| item.state == MatchState::None) {
+        store.write_jobs(now, &mut |batch| {
+            batch.enqueue_job(JobTarget::Match(show), job.priority)?;
+            batch.complete_job(job.id)
+        })?;
+        return Ok(StepOutcome::Completed(job.target));
+    }
+    complete_job(store, job, now)
+}
+
+fn finish_file_write(
+    store: &dyn JobStore,
+    job: Job,
+    file_id: FileId,
+    original_stat: FileStat,
+    now: SystemTime,
+    applied: bool,
+    still_needed: impl FnOnce(&LibraryFile) -> Result<bool, StoreError>,
+) -> Result<StepOutcome, StoreError> {
+    if applied {
+        return Ok(StepOutcome::Completed(job.target));
+    }
+    match store.file(file_id)? {
+        Some(current) if still_needed(&current)? => {
+            // A changed stat already fired `jobs_file_changed` to reset attempts and backoff; preserve that reset.
+            if current.stat == original_stat {
+                defer_job(store, job, now)
+            } else {
+                Ok(StepOutcome::Deferred(job.target))
+            }
+        }
+        _ => complete_job(store, job, now),
+    }
+}
+
+fn complete_job(
+    store: &dyn JobStore,
+    job: Job,
+    now: SystemTime,
+) -> Result<StepOutcome, StoreError> {
+    store.write_jobs(now, &mut |batch| batch.complete_job(job.id))?;
+    Ok(StepOutcome::Completed(job.target))
+}
+
+fn defer_job(store: &dyn JobStore, job: Job, now: SystemTime) -> Result<StepOutcome, StoreError> {
+    let not_before = now.checked_add(backoff_delay(job.attempts)).unwrap_or(now);
+    store.write_jobs(now, &mut |batch| batch.fail_job(job.id, not_before))?;
+    Ok(StepOutcome::Deferred(job.target))
+}

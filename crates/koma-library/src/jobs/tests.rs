@@ -1,0 +1,1941 @@
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::UNIX_EPOCH;
+
+use koma_core::fakes::{FakeProbe, FakeSearch, MemorySource};
+use koma_core::{
+    Entry, EntryKind, FileProbe, FileStat, HdrKind, ItemKind, JobId, JobWrite, MatchItem,
+    MediaTime, ProbeInfo, SearchCandidate, SourceId, VPath,
+};
+use koma_db::Databases;
+use tempfile::TempDir;
+
+use super::*;
+use crate::scan::scan_source;
+
+fn ts(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_700_000_000 + secs)
+}
+
+fn stat(size: u64, secs: u64) -> FileStat {
+    FileStat {
+        size,
+        modified: ts(secs),
+    }
+}
+
+fn file_entry(name: &str, size: u64, secs: u64) -> (Entry, Option<FileStat>) {
+    (
+        Entry {
+            name: name.to_owned(),
+            kind: EntryKind::File,
+        },
+        Some(stat(size, secs)),
+    )
+}
+
+fn probe_info(hdr: HdrKind) -> ProbeInfo {
+    ProbeInfo {
+        duration: MediaTime::from_millis(60_000),
+        width: Some(1920),
+        height: Some(1080),
+        video_codec: Some("hevc".to_owned()),
+        hdr,
+        details_json: None,
+    }
+}
+
+struct TestDb {
+    // Dropped before `_dir` so Windows can remove the temporary directory.
+    databases: Databases,
+    _dir: TempDir,
+    source: SourceId,
+}
+
+impl TestDb {
+    fn new() -> TestDb {
+        let dir = tempfile::tempdir().unwrap();
+        let databases = Databases::open(dir.path()).ok().unwrap();
+        let source = databases.user().add_source("Local", "/local").unwrap();
+        TestDb {
+            databases,
+            _dir: dir,
+            source,
+        }
+    }
+
+    fn path(&self, p: &str) -> VPath {
+        VPath::new(self.source, p).unwrap()
+    }
+
+    fn add_film_with_job(
+        &self,
+        name: &str,
+        data: &[u8],
+        secs: u64,
+        target_kind: JobKind,
+    ) -> (FileId, ItemId, Job) {
+        let file_stat = stat(data.len() as u64, secs);
+        let (file_id, item_id) = self
+            .databases
+            .write(ts(secs), |batch| {
+                let file_id = batch.save_file(&self.path(name), file_stat)?;
+                let item_id = batch.add_item(ItemKind::Film, name, Some(2020))?;
+                batch.add_part(item_id, file_id, 1)?;
+                let target = match target_kind {
+                    JobKind::Fingerprint => JobTarget::Fingerprint(file_id),
+                    JobKind::Probe => JobTarget::Probe(file_id),
+                    JobKind::Match => JobTarget::Match(item_id),
+                };
+                batch.enqueue_job(target, job_priority::NORMAL)?;
+                Ok((file_id, item_id))
+            })
+            .unwrap();
+        let job = self
+            .databases
+            .next_job(ts(secs), &[target_kind], None)
+            .unwrap()
+            .unwrap();
+        (file_id, item_id, job)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AfterFalse {
+    None,
+    Gone,
+    Probe,
+    StatChange,
+}
+
+/// Wraps a real `Databases` to simulate concurrent file changes (`set_*` returning `false`) or misbehaving
+/// `next_job` responses returning unrequested job kinds.
+struct InterceptStore<'a> {
+    inner: &'a Databases,
+    override_next: Mutex<Option<Job>>,
+    force_write_false: bool,
+    after_false: AfterFalse,
+    match_returns_none: bool,
+    pre_choose_on_match: Mutex<Option<(ItemId, ItemKey)>>,
+    saw_false: AtomicBool,
+    fail_op: Mutex<Option<usize>>,
+}
+
+impl<'a> InterceptStore<'a> {
+    fn new(inner: &'a Databases) -> InterceptStore<'a> {
+        InterceptStore {
+            inner,
+            override_next: Mutex::new(None),
+            force_write_false: false,
+            after_false: AfterFalse::None,
+            match_returns_none: false,
+            pre_choose_on_match: Mutex::new(None),
+            saw_false: AtomicBool::new(false),
+            fail_op: Mutex::new(None),
+        }
+    }
+
+    fn with_forced_false(mut self) -> InterceptStore<'a> {
+        self.force_write_false = true;
+        self
+    }
+
+    fn with_gone_after_false(mut self) -> InterceptStore<'a> {
+        self.force_write_false = true;
+        self.after_false = AfterFalse::Gone;
+        self
+    }
+
+    fn with_probe_after_false(mut self) -> InterceptStore<'a> {
+        self.force_write_false = true;
+        self.after_false = AfterFalse::Probe;
+        self
+    }
+
+    fn with_stat_change_after_false(mut self) -> InterceptStore<'a> {
+        self.force_write_false = true;
+        self.after_false = AfterFalse::StatChange;
+        self
+    }
+
+    fn with_match_returns_none(mut self) -> InterceptStore<'a> {
+        self.match_returns_none = true;
+        self
+    }
+
+    fn with_pre_choose_on_match(self, item: ItemId, key: ItemKey) -> InterceptStore<'a> {
+        *self.pre_choose_on_match.lock().unwrap() = Some((item, key));
+        self
+    }
+
+    fn with_next_job(self, job: Job) -> InterceptStore<'a> {
+        *self.override_next.lock().unwrap() = Some(job);
+        self
+    }
+
+    fn fail_on_call(&self, n: usize) {
+        *self.fail_op.lock().unwrap() = Some(n);
+    }
+
+    fn tick(&self) -> Result<(), StoreError> {
+        let mut guard = self.fail_op.lock().unwrap();
+        if let Some(left) = guard.as_mut() {
+            if *left == 1 {
+                *guard = None;
+                return Err(StoreError::Failed("injected".to_owned()));
+            }
+            *left = left.saturating_sub(1);
+        }
+        Ok(())
+    }
+}
+
+struct InterceptWrite<'a> {
+    store: &'a InterceptStore<'a>,
+    inner: &'a dyn JobWrite,
+    force_false: bool,
+}
+
+impl JobStore for InterceptStore<'_> {
+    fn file(&self, file: FileId) -> Result<Option<LibraryFile>, StoreError> {
+        self.tick()?;
+        let mut row = JobStore::file(self.inner, file)?;
+        if self.saw_false.load(Ordering::Relaxed)
+            && let Some(file_row) = row.as_mut()
+        {
+            match self.after_false {
+                AfterFalse::Gone => file_row.gone = true,
+                AfterFalse::StatChange => file_row.stat.size += 1,
+                AfterFalse::None | AfterFalse::Probe => {}
+            }
+        }
+        Ok(row)
+    }
+
+    fn file_probe(&self, file: FileId) -> Result<Option<FileProbe>, StoreError> {
+        self.tick()?;
+        if self.after_false == AfterFalse::Probe && self.saw_false.load(Ordering::Relaxed) {
+            return Ok(Some(FileProbe::Ok(probe_info(HdrKind::Sdr))));
+        }
+        JobStore::file_probe(self.inner, file)
+    }
+
+    fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, StoreError> {
+        self.tick()?;
+        JobStore::match_item(self.inner, item)
+    }
+
+    fn show_episodes_to_match(&self, show: ItemId) -> Result<Vec<(ItemId, u16, u16)>, StoreError> {
+        self.tick()?;
+        JobStore::show_episodes_to_match(self.inner, show)
+    }
+
+    fn next_job(
+        &self,
+        now: SystemTime,
+        kinds: &[JobKind],
+        skip_item: Option<ItemId>,
+    ) -> Result<Option<Job>, StoreError> {
+        self.tick()?;
+        if let Some(job) = self.override_next.lock().unwrap().take() {
+            return Ok(Some(job));
+        }
+        JobStore::next_job(self.inner, now, kinds, skip_item)
+    }
+
+    fn write_jobs(
+        &self,
+        now: SystemTime,
+        change: &mut dyn FnMut(&dyn JobWrite) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let force_false = self.force_write_false;
+        JobStore::write_jobs(self.inner, now, &mut |batch| {
+            let wrapper = InterceptWrite {
+                store: self,
+                inner: batch,
+                force_false,
+            };
+            change(&wrapper)
+        })
+    }
+}
+
+impl JobWrite for InterceptWrite<'_> {
+    fn set_fingerprint(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        hash: &[u8; 32],
+    ) -> Result<bool, StoreError> {
+        self.store.tick()?;
+        if self.force_false {
+            self.store.saw_false.store(true, Ordering::Relaxed);
+            return Ok(false);
+        }
+        self.inner.set_fingerprint(file, stat, hash)
+    }
+
+    fn set_probe(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        info: &ProbeInfo,
+    ) -> Result<bool, StoreError> {
+        self.store.tick()?;
+        if self.force_false {
+            self.store.saw_false.store(true, Ordering::Relaxed);
+            return Ok(false);
+        }
+        self.inner.set_probe(file, stat, info)
+    }
+
+    fn set_probe_error(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        error: &str,
+    ) -> Result<bool, StoreError> {
+        self.store.tick()?;
+        if self.force_false {
+            self.store.saw_false.store(true, Ordering::Relaxed);
+            return Ok(false);
+        }
+        self.inner.set_probe_error(file, stat, error)
+    }
+
+    fn set_match(
+        &self,
+        item: ItemId,
+        key: &ItemKey,
+        by_user: bool,
+    ) -> Result<Option<ItemId>, StoreError> {
+        self.store.tick()?;
+        if self.store.match_returns_none {
+            return Ok(None);
+        }
+        if let Some((target, chosen_key)) = self.store.pre_choose_on_match.lock().unwrap().take() {
+            self.inner.set_match(target, &chosen_key, true)?;
+        }
+        self.inner.set_match(item, key, by_user)
+    }
+
+    fn item_key(&self, item: ItemId) -> Result<Option<ItemKey>, StoreError> {
+        self.store.tick()?;
+        self.inner.item_key(item)
+    }
+
+    fn enqueue_matches_for_file(&self, path: &VPath) -> Result<(), StoreError> {
+        self.store.tick()?;
+        self.inner.enqueue_matches_for_file(path)
+    }
+
+    fn needs_review(&self, item: ItemId) -> Result<(), StoreError> {
+        self.store.tick()?;
+        self.inner.needs_review(item)
+    }
+
+    fn enqueue_job(&self, target: JobTarget, priority: i32) -> Result<(), StoreError> {
+        self.store.tick()?;
+        self.inner.enqueue_job(target, priority)
+    }
+
+    fn complete_job(&self, job: JobId) -> Result<(), StoreError> {
+        self.store.tick()?;
+        self.inner.complete_job(job)
+    }
+
+    fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), StoreError> {
+        self.store.tick()?;
+        self.inner.fail_job(job, not_before)
+    }
+}
+
+/// A `MediaProbe` that triggers the provided `Interrupt` before returning `Interrupted`.
+struct InterruptingProbe;
+
+impl MediaProbe for InterruptingProbe {
+    fn probe(
+        &self,
+        _source: &dyn MediaSource,
+        _path: &VPath,
+        interrupt: &Interrupt,
+    ) -> Result<ProbeInfo, ProbeError> {
+        interrupt.trigger();
+        Err(ProbeError::Source(SourceError::Interrupted))
+    }
+}
+
+/// A `TitleSearch` that triggers the provided `Interrupt` before returning `Interrupted`.
+struct InterruptingSearch;
+
+impl TitleSearch for InterruptingSearch {
+    fn search(
+        &self,
+        _title: &str,
+        _year: Option<u16>,
+        _kind: SearchKind,
+        interrupt: &Interrupt,
+    ) -> Result<Vec<SearchCandidate>, SearchError> {
+        interrupt.trigger();
+        Err(SearchError::Interrupted)
+    }
+}
+
+/// A `MediaSource` that triggers the `Interrupt` passed to `open` and returns `Interrupted`.
+struct InterruptOnOpenSource;
+
+impl MediaSource for InterruptOnOpenSource {
+    fn list_with_stat(
+        &self,
+        _dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        Err(SourceError::Unavailable)
+    }
+
+    fn open(
+        &self,
+        _path: &VPath,
+        interrupt: Interrupt,
+    ) -> Result<Box<dyn koma_core::RandomAccess>, SourceError> {
+        interrupt.trigger();
+        Err(SourceError::Interrupted)
+    }
+}
+
+/// A `RandomAccess` that triggers `Interrupt` on its first `read_at`.
+struct InterruptOnReadSource;
+
+struct InterruptOnReadStream(Interrupt);
+
+impl koma_core::RandomAccess for InterruptOnReadStream {
+    fn read_at(&mut self, _offset: u64, _buf: &mut [u8]) -> Result<usize, SourceError> {
+        self.0.trigger();
+        Err(SourceError::Interrupted)
+    }
+
+    fn size(&self) -> Option<u64> {
+        Some(4)
+    }
+}
+
+impl MediaSource for InterruptOnReadSource {
+    fn list_with_stat(
+        &self,
+        _dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        Err(SourceError::Unavailable)
+    }
+
+    fn open(
+        &self,
+        _path: &VPath,
+        interrupt: Interrupt,
+    ) -> Result<Box<dyn koma_core::RandomAccess>, SourceError> {
+        Ok(Box::new(InterruptOnReadStream(interrupt)))
+    }
+}
+
+/// A `MediaSource` whose `open` succeeds with a stream that always fails `read_at`.
+struct ReadErrorSource(SourceError);
+
+struct ReadErrorStream(SourceError);
+
+impl koma_core::RandomAccess for ReadErrorStream {
+    fn read_at(&mut self, _offset: u64, _buf: &mut [u8]) -> Result<usize, SourceError> {
+        Err(self.0)
+    }
+
+    fn size(&self) -> Option<u64> {
+        Some(4)
+    }
+}
+
+impl MediaSource for ReadErrorSource {
+    fn list_with_stat(
+        &self,
+        _dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        Err(SourceError::Unavailable)
+    }
+
+    fn open(
+        &self,
+        _path: &VPath,
+        _interrupt: Interrupt,
+    ) -> Result<Box<dyn koma_core::RandomAccess>, SourceError> {
+        Ok(Box::new(ReadErrorStream(self.0)))
+    }
+}
+
+fn no_source<'a>(_: SourceId) -> Option<&'a dyn MediaSource> {
+    None
+}
+
+#[test]
+fn backoff_delay_doubles_and_caps_at_one_hour() {
+    let expected = [
+        5, 10, 20, 40, 80, 160, 320, 640, 1280, 2560, 3600, 3600, 3600,
+    ];
+    for (attempt, secs) in expected.into_iter().enumerate() {
+        assert_eq!(
+            backoff_delay(u32::try_from(attempt).unwrap()),
+            Duration::from_secs(secs),
+            "attempt={attempt}"
+        );
+    }
+    assert_eq!(backoff_delay(64), MAX_BACKOFF);
+    assert_eq!(backoff_delay(u32::MAX), MAX_BACKOFF);
+}
+
+fn probe_fixture() -> (MemorySource, FakeProbe, FakeSearch) {
+    let film_bytes = b"glass-harbour-content".to_vec();
+    let ep_bytes = b"signal-s01e01-content".to_vec();
+    let other_bytes = b"random-clip-content".to_vec();
+    let source = MemorySource::new()
+        .with_dir(
+            None,
+            vec![
+                file_entry("Glass Harbour (1994).mkv", film_bytes.len() as u64, 1),
+                file_entry("clip.mkv", other_bytes.len() as u64, 1),
+                (
+                    Entry {
+                        name: "Signal".to_owned(),
+                        kind: EntryKind::Folder,
+                    },
+                    None,
+                ),
+            ],
+        )
+        .with_dir(
+            Some("Signal"),
+            vec![file_entry(
+                "Signal (2020) S01E01.mkv",
+                ep_bytes.len() as u64,
+                1,
+            )],
+        )
+        .with_file("Glass Harbour (1994).mkv", film_bytes)
+        .with_file("Signal/Signal (2020) S01E01.mkv", ep_bytes)
+        .with_file("clip.mkv", other_bytes);
+    let probe = FakeProbe::new()
+        .with_probe("Glass Harbour (1994).mkv", probe_info(HdrKind::Hdr10))
+        .with_probe("Signal/Signal (2020) S01E01.mkv", probe_info(HdrKind::Sdr))
+        .with_probe("clip.mkv", probe_info(HdrKind::Hlg));
+    let search = FakeSearch::new()
+        .with_results(
+            "Glass Harbour",
+            Some(1994),
+            SearchKind::Film,
+            vec![
+                SearchCandidate {
+                    key: ItemKey::movie(6),
+                    title: "Glass Harbour".to_owned(),
+                    original_title: None,
+                    year: Some(1961),
+                    kind: SearchKind::Film,
+                },
+                SearchCandidate {
+                    key: ItemKey::movie(7),
+                    title: "Glass Harbour".to_owned(),
+                    original_title: None,
+                    year: Some(1994),
+                    kind: SearchKind::Film,
+                },
+            ],
+        )
+        .with_results(
+            "Signal",
+            Some(2020),
+            SearchKind::Show,
+            vec![SearchCandidate {
+                key: ItemKey::show(50),
+                title: "Signal".to_owned(),
+                original_title: None,
+                year: Some(2020),
+                kind: SearchKind::Show,
+            }],
+        );
+    (source, probe, search)
+}
+
+#[test]
+fn end_to_end_scan_fingerprint_probe_and_match_pipeline() {
+    let db = TestDb::new();
+    let (source, probe, search) = probe_fixture();
+
+    let report = scan_source(db.source, &source, &db.databases, ts(1), &Interrupt::new()).unwrap();
+    assert_eq!(report.added, 3);
+
+    let source_lookup = |id: SourceId| (id == db.source).then_some(&source as &dyn MediaSource);
+    let services = JobServices {
+        source: &source_lookup,
+        probe: Some(&probe),
+        search: Some(&search),
+    };
+    let run = run_ready_jobs(
+        &db.databases,
+        &services,
+        RunPolicy::default(),
+        ts(2),
+        20,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(run.deferred, 0);
+    assert!(!run.interrupted);
+    assert!(run.completed >= 9);
+
+    let files = db.databases.files(db.source).unwrap();
+    assert!(files.iter().all(|f| f.fingerprinted));
+    for f in &files {
+        assert!(matches!(
+            db.databases.file_probe(f.id),
+            Ok(Some(FileProbe::Ok(_)))
+        ));
+    }
+    // Alphabetical walk: Glass Harbour (item 1), Signal show (item 2), S01E01 (item 3), clip.mkv (item 4).
+    assert_eq!(
+        db.databases.match_item(ItemId(1)).unwrap().unwrap().key,
+        Some(ItemKey::movie(7))
+    );
+    assert_eq!(
+        db.databases.match_item(ItemId(2)).unwrap().unwrap().key,
+        Some(ItemKey::show(50))
+    );
+    assert_eq!(
+        db.databases.match_item(ItemId(3)).unwrap().unwrap().key,
+        Some(ItemKey::episode(50, 1, 1))
+    );
+    assert_eq!(
+        db.databases.match_item(ItemId(4)).unwrap().unwrap().state,
+        MatchState::None
+    );
+}
+
+#[test]
+fn fingerprint_worker_handles_missing_offline_error_interrupt_and_stale_cases() {
+    let db = TestDb::new();
+    let (file_ok, _, job_gone) = db.add_film_with_job("gone.mkv", b"1234", 1, JobKind::Fingerprint);
+    let (_, _, _) = db.add_film_with_job("empty.mkv", b"", 1, JobKind::Fingerprint);
+    let (file_miss, _, job_miss) =
+        db.add_film_with_job("miss.mkv", b"1234", 1, JobKind::Fingerprint);
+    let _ = (job_gone, job_miss);
+
+    // Delete/mark gone and drop target row to verify stale jobs complete cleanly.
+    db.databases
+        .write(ts(2), |batch| {
+            batch.file_gone(file_ok)?;
+            batch.enqueue_job(JobTarget::Fingerprint(FileId(999)), job_priority::NORMAL)
+        })
+        .unwrap();
+
+    let source = MemorySource::new().with_file("miss.mkv", b"12".to_vec());
+    let source_lookup = |id: SourceId| (id == db.source).then_some(&source as &dyn MediaSource);
+    let services = JobServices {
+        source: &source_lookup,
+        probe: None,
+        search: None,
+    };
+
+    let r = run_ready_jobs(
+        &db.databases,
+        &services,
+        RunPolicy::default(),
+        ts(3),
+        10,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    // gone, empty, missing row (999) complete; miss (size mismatch -> Ok(None)) defers for 5 seconds.
+    assert_eq!(r.completed, 3);
+    assert_eq!(r.deferred, 1);
+    assert_eq!(
+        db.databases.next_job(
+            ts(3) + Duration::from_secs(4),
+            &[JobKind::Fingerprint],
+            None
+        ),
+        Ok(None)
+    );
+    let retried = db
+        .databases
+        .next_job(
+            ts(3) + Duration::from_secs(5),
+            &[JobKind::Fingerprint],
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried.target, JobTarget::Fingerprint(file_miss));
+    assert_eq!(retried.attempts, 1);
+    assert_eq!(retried.not_before, ts(3) + Duration::from_secs(5));
+
+    // Offline source defers without dropping.
+    let offline = JobServices {
+        source: &no_source,
+        probe: None,
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &offline,
+            RunPolicy::default(),
+            ts(10),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Fingerprint(file_miss)))
+    );
+
+    // open() returning SourceError::NotFound defers.
+    let empty_src = MemorySource::new();
+    let empty_lookup = |id: SourceId| (id == db.source).then_some(&empty_src as &dyn MediaSource);
+    let empty_services = JobServices {
+        source: &empty_lookup,
+        probe: None,
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &empty_services,
+            RunPolicy::default(),
+            ts(100),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Fingerprint(file_miss)))
+    );
+
+    // read_at() returning IO error defers.
+    let err_src = ReadErrorSource(SourceError::TimedOut);
+    let err_lookup = |id: SourceId| (id == db.source).then_some(&err_src as &dyn MediaSource);
+    let err_services = JobServices {
+        source: &err_lookup,
+        probe: None,
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &err_services,
+            RunPolicy::default(),
+            ts(200),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Fingerprint(file_miss)))
+    );
+}
+
+#[test]
+fn fingerprint_worker_handles_interrupts_and_stale_write() {
+    let db = TestDb::new();
+    let (file_miss, _, _) = db.add_film_with_job("miss.mkv", b"1234", 1, JobKind::Fingerprint);
+
+    // open() Interrupted and read_at() Interrupted leave job ready without incrementing attempts.
+    let open_int = InterruptOnOpenSource;
+    let open_lookup = |id: SourceId| (id == db.source).then_some(&open_int as &dyn MediaSource);
+    let open_services = JobServices {
+        source: &open_lookup,
+        probe: None,
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &open_services,
+            RunPolicy::default(),
+            ts(500),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Interrupted(JobTarget::Fingerprint(file_miss)))
+    );
+    let after_open_int = db
+        .databases
+        .next_job(ts(500), &[JobKind::Fingerprint], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_open_int.attempts, 0);
+    assert!(after_open_int.not_before <= ts(500));
+    let read_int = InterruptOnReadSource;
+    let read_lookup = |id: SourceId| (id == db.source).then_some(&read_int as &dyn MediaSource);
+    let read_services = JobServices {
+        source: &read_lookup,
+        probe: None,
+        search: None,
+    };
+    let report = run_ready_jobs(
+        &db.databases,
+        &read_services,
+        RunPolicy::default(),
+        ts(500),
+        5,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert!(report.interrupted);
+    assert_eq!(report.deferred, 0);
+    let after_read_int = db
+        .databases
+        .next_job(ts(500), &[JobKind::Fingerprint], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_read_int.attempts, 0);
+    assert!(after_read_int.not_before <= ts(500));
+
+    // Pre-triggered interrupt returns Idle from run_next_job and interrupted: true from run_ready_jobs.
+    let pre = Interrupt::new();
+    pre.trigger();
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &read_services,
+            RunPolicy::default(),
+            ts(500),
+            &pre
+        ),
+        Ok(StepOutcome::Idle)
+    );
+    let pre_report = run_ready_jobs(
+        &db.databases,
+        &read_services,
+        RunPolicy::default(),
+        ts(500),
+        5,
+        &pre,
+    )
+    .unwrap();
+    assert!(pre_report.interrupted);
+    assert_eq!((pre_report.completed, pre_report.deferred), (0, 0));
+
+    // Concurrent stat change (set_fingerprint returns false) defers when file is still live.
+    let valid_src = MemorySource::new().with_file("miss.mkv", b"1234".to_vec());
+    let valid_lookup = |id: SourceId| (id == db.source).then_some(&valid_src as &dyn MediaSource);
+    let valid_services = JobServices {
+        source: &valid_lookup,
+        probe: None,
+        search: None,
+    };
+    let intercept = InterceptStore::new(&db.databases).with_forced_false();
+    assert_eq!(
+        run_next_job(
+            &intercept,
+            &valid_services,
+            RunPolicy::default(),
+            ts(500),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Fingerprint(file_miss)))
+    );
+}
+
+#[test]
+fn probe_worker_handles_success_unreadable_transient_offline_interrupt_and_stale() {
+    let db = TestDb::new();
+    let (file_ok, _, _) = db.add_film_with_job("ok.mkv", b"1234", 1, JobKind::Probe);
+    let (file_bad, _, _) = db.add_film_with_job("bad.mkv", b"1234", 1, JobKind::Probe);
+    let (file_done, _, _) = db.add_film_with_job("done.mkv", b"1234", 1, JobKind::Probe);
+    let (file_removed, _, _) = db.add_film_with_job("gone.mkv", b"1234", 1, JobKind::Probe);
+    let (file_tmp, _, _) = db.add_film_with_job("tmp.mkv", b"1234", 1, JobKind::Probe);
+    db.databases
+        .write(ts(1), |batch| {
+            batch.set_probe(file_done, stat(4, 1), &probe_info(HdrKind::Sdr))?;
+            batch.file_gone(file_removed)?;
+            batch.enqueue_job(JobTarget::Probe(FileId(999)), job_priority::NORMAL)
+        })
+        .unwrap();
+
+    let source = MemorySource::new();
+    let source_lookup = |id: SourceId| (id == db.source).then_some(&source as &dyn MediaSource);
+    let probe = FakeProbe::new()
+        .with_probe("ok.mkv", probe_info(HdrKind::Hdr10))
+        .with_error("bad.mkv", ProbeError::Unreadable("corrupt".to_owned()))
+        .with_error("tmp.mkv", ProbeError::Source(SourceError::TimedOut));
+    let services = JobServices {
+        source: &source_lookup,
+        probe: Some(&probe),
+        search: None,
+    };
+
+    let report = run_ready_jobs(
+        &db.databases,
+        &services,
+        RunPolicy::default(),
+        ts(2),
+        10,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(report.completed, 5);
+    assert_eq!(report.deferred, 1);
+    assert!(!report.interrupted);
+    assert_eq!(
+        db.databases.file_probe(file_ok),
+        Ok(Some(FileProbe::Ok(probe_info(HdrKind::Hdr10))))
+    );
+    assert_eq!(
+        db.databases.file_probe(file_bad),
+        Ok(Some(FileProbe::Failed("corrupt".to_owned())))
+    );
+
+    // Offline source defers probe.
+    let offline = JobServices {
+        source: &no_source,
+        probe: Some(&probe),
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &offline,
+            RunPolicy::default(),
+            ts(10),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Probe(file_tmp)))
+    );
+}
+
+#[test]
+fn probe_worker_handles_interrupt_and_stale_writes() {
+    let db = TestDb::new();
+    let (file_tmp, _, _) = db.add_film_with_job("tmp.mkv", b"1234", 1, JobKind::Probe);
+    let source = MemorySource::new();
+    let source_lookup = |id: SourceId| (id == db.source).then_some(&source as &dyn MediaSource);
+
+    // Interrupted probe leaves job ready.
+    let int_services = JobServices {
+        source: &source_lookup,
+        probe: Some(&InterruptingProbe),
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &int_services,
+            RunPolicy::default(),
+            ts(100),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Interrupted(JobTarget::Probe(file_tmp)))
+    );
+
+    // Concurrent stat change on set_probe / set_probe_error defers when still live.
+    let intercept = InterceptStore::new(&db.databases).with_forced_false();
+    let ok_probe = FakeProbe::new().with_probe("tmp.mkv", probe_info(HdrKind::Sdr));
+    let ok_services = JobServices {
+        source: &source_lookup,
+        probe: Some(&ok_probe),
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &intercept,
+            &ok_services,
+            RunPolicy::default(),
+            ts(100),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Probe(file_tmp)))
+    );
+    let bad_probe =
+        FakeProbe::new().with_error("tmp.mkv", ProbeError::Unreadable("bad".to_owned()));
+    let bad_services = JobServices {
+        source: &source_lookup,
+        probe: Some(&bad_probe),
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(
+            &intercept,
+            &bad_services,
+            RunPolicy::default(),
+            ts(200),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Probe(file_tmp)))
+    );
+}
+
+fn match_fixture_search() -> FakeSearch {
+    FakeSearch::new()
+        .with_results(
+            "Dup",
+            Some(2020),
+            SearchKind::Film,
+            vec![
+                SearchCandidate {
+                    key: ItemKey::movie(10),
+                    title: "Dup".to_owned(),
+                    original_title: None,
+                    year: Some(2020),
+                    kind: SearchKind::Film,
+                },
+                SearchCandidate {
+                    key: ItemKey::movie(10),
+                    title: "Dup".to_owned(),
+                    original_title: None,
+                    year: Some(2020),
+                    kind: SearchKind::Film,
+                },
+            ],
+        )
+        .with_results(
+            "Flip",
+            Some(2020),
+            SearchKind::Film,
+            vec![SearchCandidate {
+                key: ItemKey::show(20),
+                title: "Flip".to_owned(),
+                original_title: None,
+                year: Some(2020),
+                kind: SearchKind::Show,
+            }],
+        )
+        .with_error(
+            "Err",
+            Some(2020),
+            SearchKind::Film,
+            SearchError::RateLimited,
+        )
+        .with_results(
+            "Beacon",
+            Some(2021),
+            SearchKind::Show,
+            vec![SearchCandidate {
+                key: ItemKey::show(77),
+                title: "Beacon".to_owned(),
+                original_title: None,
+                year: Some(2021),
+                kind: SearchKind::Show,
+            }],
+        )
+}
+
+#[test]
+fn match_worker_deduplicates_handles_review_and_errors() {
+    let db = TestDb::new();
+    let (_, film_dup, _) = db.add_film_with_job("Dup", b"1", 1, JobKind::Match);
+    let (_, film_empty, _) = db.add_film_with_job("Empty", b"1", 1, JobKind::Match);
+    let (_, film_matched, _) = db.add_film_with_job("Matched", b"1", 1, JobKind::Match);
+    let (_, film_err, _) = db.add_film_with_job("Err", b"1", 1, JobKind::Match);
+    let (_, film_kind_flip, _) = db.add_film_with_job("Flip", b"1", 1, JobKind::Match);
+    let other_id = db
+        .databases
+        .write(ts(1), |batch| {
+            batch.set_match(film_matched, &ItemKey::movie(100), false)?;
+            let other = batch.add_item(ItemKind::Other, "clip.mkv", None)?;
+            batch.enqueue_job(JobTarget::Match(other), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Match(ItemId(999)), job_priority::NORMAL)?;
+            Ok(other)
+        })
+        .unwrap();
+    let search = match_fixture_search();
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&search),
+    };
+    let report = run_ready_jobs(
+        &db.databases,
+        &services,
+        RunPolicy::default(),
+        ts(2),
+        20,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(report.deferred, 1);
+    assert!(!report.interrupted);
+    assert_eq!(
+        db.databases.match_item(film_dup).unwrap().unwrap().key,
+        Some(ItemKey::movie(10))
+    );
+    assert_eq!(
+        db.databases.match_item(film_matched).unwrap().unwrap().key,
+        Some(ItemKey::movie(100))
+    );
+    assert_eq!(
+        db.databases.match_item(film_empty).unwrap().unwrap().state,
+        MatchState::Review
+    );
+    assert_eq!(
+        db.databases
+            .match_item(film_kind_flip)
+            .unwrap()
+            .unwrap()
+            .state,
+        MatchState::Review
+    );
+    assert_eq!(
+        db.databases.match_item(other_id).unwrap().unwrap().state,
+        MatchState::None
+    );
+    let int_search = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&InterruptingSearch),
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &int_search,
+            RunPolicy::default(),
+            ts(100),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Interrupted(JobTarget::Match(film_err)))
+    );
+}
+
+fn episode_item(
+    batch: &koma_db::LibraryBatch<'_>,
+    show: ItemId,
+    season: Option<u16>,
+    episode: u16,
+    name: &str,
+) -> Result<ItemId, koma_db::DbError> {
+    batch.add_item(
+        ItemKind::Episode {
+            show,
+            season,
+            episode,
+        },
+        name,
+        None,
+    )
+}
+
+#[test]
+fn match_worker_handles_episodes_and_playback_policy() {
+    let db = TestDb::new();
+    let (show_id, ep_playing, ep_sibling, ep_noseason, ep_review_parent) = db
+        .databases
+        .write(ts(1), |batch| {
+            let show = batch.add_show(
+                &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                "Beacon",
+                Some(2021),
+            )?;
+            let ep_playing = episode_item(batch, show, Some(1), 1, "ep1")?;
+            let ep_sibling = episode_item(batch, show, Some(1), 2, "ep2")?;
+            let ep_noseason = episode_item(batch, show, None, 3, "ep3")?;
+            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Match(ep_noseason), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Fingerprint(FileId(1)), job_priority::VISIBLE)?;
+            batch.enqueue_job(JobTarget::Probe(FileId(1)), job_priority::VISIBLE)?;
+            let rev_show =
+                batch.add_show(&ItemKey::unmatched_show("fog", None).unwrap(), "Fog", None)?;
+            batch.needs_review(rev_show)?;
+            let ep_rev = episode_item(batch, rev_show, Some(1), 1, "fog ep1")?;
+            batch.enqueue_job(JobTarget::Match(ep_rev), job_priority::NORMAL)?;
+            Ok((show, ep_playing, ep_sibling, ep_noseason, ep_rev))
+        })
+        .unwrap();
+
+    let search = match_fixture_search();
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&search),
+    };
+    let policy = RunPolicy {
+        playing_item: Some(ep_playing),
+    };
+    let report = run_ready_jobs(
+        &db.databases,
+        &services,
+        policy,
+        ts(2),
+        30,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(report.deferred, 0);
+    let state_of = |id| db.databases.match_item(id).unwrap().unwrap().state;
+    let key_of = |id| db.databases.match_item(id).unwrap().unwrap().key;
+    assert_eq!(state_of(ep_review_parent), MatchState::None);
+    assert_eq!(key_of(show_id), Some(ItemKey::show(77)));
+    assert_eq!(key_of(ep_sibling), Some(ItemKey::episode(77, 1, 2)));
+    assert_eq!(key_of(ep_playing), None);
+    assert_eq!(key_of(ep_noseason), None);
+    assert!(
+        db.databases
+            .next_job(ts(2), &[JobKind::Fingerprint], None)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        db.databases
+            .next_job(ts(2), &[JobKind::Probe], None)
+            .unwrap()
+            .is_some()
+    );
+    let ep_playing_job = db
+        .databases
+        .next_job(ts(2), &[JobKind::Match], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ep_playing_job.target, JobTarget::Match(ep_playing));
+    assert_eq!(ep_playing_job.priority, job_priority::NORMAL);
+    let after = run_ready_jobs(
+        &db.databases,
+        &services,
+        RunPolicy::default(),
+        ts(2),
+        10,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(after.deferred, 0);
+    assert_eq!(key_of(ep_playing), Some(ItemKey::episode(77, 1, 1)));
+    let no_search = JobServices {
+        source: &no_source,
+        probe: None,
+        search: None,
+    };
+    assert_eq!(
+        run_next_job(&db.databases, &no_search, policy, ts(2), &Interrupt::new()),
+        Ok(StepOutcome::Idle)
+    );
+}
+
+#[test]
+fn runner_handles_unrequested_kinds_and_max_jobs_limit() {
+    let db = TestDb::new();
+    let services_no_opt = JobServices {
+        source: &no_source,
+        probe: None,
+        search: None,
+    };
+    let fake_probe = InterceptStore::new(&db.databases).with_next_job(Job {
+        id: JobId(1),
+        target: JobTarget::Probe(FileId(1)),
+        priority: 0,
+        attempts: 0,
+        not_before: UNIX_EPOCH,
+    });
+    assert_eq!(
+        run_next_job(
+            &fake_probe,
+            &services_no_opt,
+            RunPolicy::default(),
+            ts(1),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Idle)
+    );
+    let fake_match = InterceptStore::new(&db.databases).with_next_job(Job {
+        id: JobId(2),
+        target: JobTarget::Match(ItemId(1)),
+        priority: 0,
+        attempts: 0,
+        not_before: UNIX_EPOCH,
+    });
+    assert_eq!(
+        run_next_job(
+            &fake_match,
+            &services_no_opt,
+            RunPolicy::default(),
+            ts(1),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Idle)
+    );
+    // Defense-in-depth playback guards even if a store ignores `kinds` or `skip_item`.
+    let src = MemorySource::new();
+    let src_lookup = |id: SourceId| (id == db.source).then_some(&src as &dyn MediaSource);
+    let ok_probe = FakeProbe::new();
+    let ok_search = FakeSearch::new();
+    let all_services = JobServices {
+        source: &src_lookup,
+        probe: Some(&ok_probe),
+        search: Some(&ok_search),
+    };
+    let playing = RunPolicy {
+        playing_item: Some(ItemId(7)),
+    };
+    for target in [
+        JobTarget::Fingerprint(FileId(1)),
+        JobTarget::Probe(FileId(1)),
+        JobTarget::Match(ItemId(7)),
+    ] {
+        let misbehaving = InterceptStore::new(&db.databases).with_next_job(Job {
+            id: JobId(3),
+            target,
+            priority: 0,
+            attempts: 0,
+            not_before: UNIX_EPOCH,
+        });
+        assert_eq!(
+            run_next_job(
+                &misbehaving,
+                &all_services,
+                playing,
+                ts(1),
+                &Interrupt::new()
+            ),
+            Ok(StepOutcome::Idle)
+        );
+    }
+
+    // max_jobs caps work even when more jobs are ready.
+    db.databases
+        .write(ts(1), |batch| {
+            batch.enqueue_job(JobTarget::Fingerprint(FileId(10)), 0)?;
+            batch.enqueue_job(JobTarget::Fingerprint(FileId(11)), 0)
+        })
+        .unwrap();
+    let capped = run_ready_jobs(
+        &db.databases,
+        &services_no_opt,
+        RunPolicy::default(),
+        ts(1),
+        1,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(capped.completed, 1);
+    assert!(
+        db.databases
+            .next_job(ts(1), &[JobKind::Fingerprint], None)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn show_matched_to_non_tmdb_key_completes_without_episode_propagation() {
+    let db = TestDb::new();
+    let (show, ep) = db
+        .databases
+        .write(ts(1), |batch| {
+            let show = batch.add_show(
+                &ItemKey::unmatched_show("custom", Some(2022)).unwrap(),
+                "Custom",
+                Some(2022),
+            )?;
+            let ep = batch.add_item(
+                ItemKind::Episode {
+                    show,
+                    season: Some(1),
+                    episode: 1,
+                },
+                "ep1",
+                None,
+            )?;
+            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            Ok((show, ep))
+        })
+        .unwrap();
+    let search = FakeSearch::new().with_results(
+        "Custom",
+        Some(2022),
+        SearchKind::Show,
+        vec![SearchCandidate {
+            key: ItemKey::stored("other:show:1".to_owned()),
+            title: "Custom".to_owned(),
+            original_title: None,
+            year: Some(2022),
+            kind: SearchKind::Show,
+        }],
+    );
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&search),
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Completed(JobTarget::Match(show)))
+    );
+    assert_eq!(
+        db.databases.match_item(show).unwrap().unwrap().key,
+        Some(ItemKey::stored("other:show:1".to_owned()))
+    );
+    let ep_row = db.databases.match_item(ep).unwrap().unwrap();
+    assert_eq!(ep_row.key, None);
+    assert_eq!(ep_row.state, MatchState::None);
+}
+
+fn single_film_source(name: &str, payload: &[u8], secs: u64) -> MemorySource {
+    MemorySource::new()
+        .with_dir(None, vec![file_entry(name, payload.len() as u64, secs)])
+        .with_file(name, payload.to_vec())
+}
+
+fn glass_harbour_search() -> FakeSearch {
+    FakeSearch::new().with_results(
+        "Glass Harbour",
+        Some(1994),
+        SearchKind::Film,
+        vec![SearchCandidate {
+            key: ItemKey::movie(7),
+            title: "Glass Harbour".to_owned(),
+            original_title: None,
+            year: Some(1994),
+            kind: SearchKind::Film,
+        }],
+    )
+}
+
+#[test]
+fn rename_during_playback_preserves_watch_history_and_copy_joins() {
+    let db = TestDb::new();
+    let payload = b"shared-film-bytes";
+    let search = glass_harbour_search();
+    let run = |src: &MemorySource, search: Option<&FakeSearch>, policy: RunPolicy, at: u64| {
+        let lookup = |id: SourceId| (id == db.source).then_some(src as &dyn MediaSource);
+        let svc = JobServices {
+            source: &lookup,
+            probe: None,
+            search: search.map(|s| s as &dyn TitleSearch),
+        };
+        run_ready_jobs(&db.databases, &svc, policy, ts(at), 10, &Interrupt::new()).unwrap()
+    };
+    let src_v1 = single_film_source("Glass Harbour (1994).mkv", payload, 1);
+    scan_source(db.source, &src_v1, &db.databases, ts(1), &Interrupt::new()).unwrap();
+    run(&src_v1, None, RunPolicy::default(), 2);
+    let content_key = db
+        .databases
+        .match_item(ItemId(1))
+        .unwrap()
+        .unwrap()
+        .key
+        .unwrap();
+    db.databases.user().set_watched(&content_key, true).unwrap();
+    if let Some(old_job) = db
+        .databases
+        .next_job(ts(2), &[JobKind::Match], None)
+        .unwrap()
+    {
+        db.databases
+            .write(ts(2), |batch| batch.complete_job(old_job.id))
+            .unwrap();
+    }
+
+    // Rename file; while playback pauses Fingerprint, Match must not run before Fingerprint.
+    let src_v2 = single_film_source("Glass Harbour (1994) [Bluray].mkv", payload, 2);
+    scan_source(db.source, &src_v2, &db.databases, ts(3), &Interrupt::new()).unwrap();
+    let paused = run(
+        &src_v2,
+        Some(&search),
+        RunPolicy {
+            playing_item: Some(ItemId(99)),
+        },
+        4,
+    );
+    assert_eq!((paused.completed, paused.deferred), (0, 0));
+
+    // Once playback stops, Fingerprint runs first, reconciles the moved file, queues Match, and watch history moves.
+    run(&src_v2, Some(&search), RunPolicy::default(), 5);
+    assert!(
+        db.databases
+            .user()
+            .item_state(&ItemKey::movie(7))
+            .unwrap()
+            .watched
+    );
+
+    // Scanning a duplicate copy joins the already-matched film instead of creating a competing Match job.
+    let src_v3 = src_v2
+        .with_dir(
+            None,
+            vec![
+                file_entry("Glass Harbour (1994) [Bluray].mkv", payload.len() as u64, 2),
+                file_entry("Copy Film (2001).mkv", payload.len() as u64, 3),
+            ],
+        )
+        .with_file("Copy Film (2001).mkv", payload.to_vec());
+    scan_source(db.source, &src_v3, &db.databases, ts(6), &Interrupt::new()).unwrap();
+    assert_eq!(
+        run(&src_v3, Some(&search), RunPolicy::default(), 7).deferred,
+        0
+    );
+    assert_eq!(db.databases.item_files(ItemId(2)).unwrap().len(), 2);
+}
+
+#[test]
+fn match_worker_uses_effective_show_key_and_skips_deleted_show() {
+    let db = TestDb::new();
+    let (show, ep) = db
+        .databases
+        .write(ts(1), |batch| {
+            let show = batch.add_show(
+                &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                "Beacon",
+                Some(2021),
+            )?;
+            let ep = episode_item(batch, show, Some(1), 2, "ep2")?;
+            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            Ok((show, ep))
+        })
+        .unwrap();
+    let search = FakeSearch::new().with_results(
+        "Beacon",
+        Some(2021),
+        SearchKind::Show,
+        vec![SearchCandidate {
+            key: ItemKey::stored("other:show:5".to_owned()),
+            title: "Beacon".to_owned(),
+            original_title: None,
+            year: Some(2021),
+            kind: SearchKind::Show,
+        }],
+    );
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&search),
+    };
+    // Simulate Fix Match setting `tmdb:show:999` while search returns non-TMDB `other:show:5`.
+    let intercept =
+        InterceptStore::new(&db.databases).with_pre_choose_on_match(show, ItemKey::show(999));
+    assert_eq!(
+        run_next_job(
+            &intercept,
+            &services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Completed(JobTarget::Match(show)))
+    );
+    assert_eq!(
+        db.databases.match_item(show).unwrap().unwrap().key,
+        Some(ItemKey::show(999))
+    );
+    assert_eq!(
+        db.databases.match_item(ep).unwrap().unwrap().key,
+        Some(ItemKey::episode(999, 1, 2))
+    );
+
+    // Concurrent deletion (`set_match` returns `None`) skips episode propagation and enqueueing.
+    let db2 = TestDb::new();
+    let (show2, ep2) = db2
+        .databases
+        .write(ts(1), |batch| {
+            let show = batch.add_show(
+                &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                "Beacon",
+                Some(2021),
+            )?;
+            let ep = episode_item(batch, show, Some(1), 1, "ep1")?;
+            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            Ok((show, ep))
+        })
+        .unwrap();
+    let beacon_search = match_fixture_search();
+    let beacon_services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&beacon_search),
+    };
+    let deleted = InterceptStore::new(&db2.databases).with_match_returns_none();
+    assert_eq!(
+        run_next_job(
+            &deleted,
+            &beacon_services,
+            RunPolicy {
+                playing_item: Some(ep2),
+            },
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Completed(JobTarget::Match(show2)))
+    );
+    assert_eq!(db2.databases.match_item(ep2).unwrap().unwrap().key, None);
+    assert_eq!(
+        db2.databases
+            .next_job(ts(2), &[JobKind::Match], None)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn match_worker_skips_propagation_when_chosen_show_is_non_tmdb() {
+    let db = TestDb::new();
+    let (show, ep) = db
+        .databases
+        .write(ts(1), |batch| {
+            let show = batch.add_show(
+                &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                "Beacon",
+                Some(2021),
+            )?;
+            let ep = episode_item(batch, show, Some(1), 1, "ep1")?;
+            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            Ok((show, ep))
+        })
+        .unwrap();
+    let beacon_search = match_fixture_search();
+    let beacon_services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&beacon_search),
+    };
+    let non_tmdb_chosen = InterceptStore::new(&db.databases)
+        .with_pre_choose_on_match(show, ItemKey::stored("other:show:5".to_owned()));
+    assert_eq!(
+        run_next_job(
+            &non_tmdb_chosen,
+            &beacon_services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Completed(JobTarget::Match(show)))
+    );
+    let ep_row = db.databases.match_item(ep).unwrap().unwrap();
+    assert_eq!(ep_row.key, None);
+    assert_eq!(ep_row.state, MatchState::None);
+}
+
+struct TriggerOnSearch;
+
+impl TitleSearch for TriggerOnSearch {
+    fn search(
+        &self,
+        _title: &str,
+        _year: Option<u16>,
+        _kind: SearchKind,
+        interrupt: &Interrupt,
+    ) -> Result<Vec<SearchCandidate>, SearchError> {
+        interrupt.trigger();
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn run_ready_jobs_reports_interrupted_between_jobs() {
+    let db = TestDb::new();
+    let _ = db.add_film_with_job("First", b"1", 1, JobKind::Match);
+    let _ = db.add_film_with_job("Second", b"2", 1, JobKind::Match);
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&TriggerOnSearch),
+    };
+    let report = run_ready_jobs(
+        &db.databases,
+        &services,
+        RunPolicy::default(),
+        ts(2),
+        5,
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        report,
+        RunReport {
+            completed: 1,
+            deferred: 0,
+            interrupted: true,
+        }
+    );
+}
+
+#[test]
+fn probe_completes_when_already_probed_and_stat_change_preserves_backoff_reset() {
+    let db = TestDb::new();
+    let (probe_file, _, _) = db.add_film_with_job("p.mkv", b"1234", 1, JobKind::Probe);
+    let src = MemorySource::new().with_file("p.mkv", b"1234".to_vec());
+    let src_lookup = |id: SourceId| (id == db.source).then_some(&src as &dyn MediaSource);
+    let ok_probe = FakeProbe::new().with_probe("p.mkv", probe_info(HdrKind::Sdr));
+    let probe_services = JobServices {
+        source: &src_lookup,
+        probe: Some(&ok_probe),
+        search: None,
+    };
+    let already_probed = InterceptStore::new(&db.databases).with_probe_after_false();
+    assert_eq!(
+        run_next_job(
+            &already_probed,
+            &probe_services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Completed(JobTarget::Probe(probe_file)))
+    );
+    assert_eq!(
+        db.databases
+            .next_job(ts(2), &[JobKind::Probe], None)
+            .unwrap(),
+        None
+    );
+
+    // When `current.stat != original_stat`, `fail_job` is NOT called so `jobs_file_changed`'s reset survives.
+    let db2 = TestDb::new();
+    let (fp_file, _, _) = db2.add_film_with_job("f.mkv", b"1234", 1, JobKind::Fingerprint);
+    let fp_src = MemorySource::new().with_file("f.mkv", b"1234".to_vec());
+    let fp_lookup = |id: SourceId| (id == db2.source).then_some(&fp_src as &dyn MediaSource);
+    let fp_services = JobServices {
+        source: &fp_lookup,
+        probe: None,
+        search: None,
+    };
+    let changed = InterceptStore::new(&db2.databases).with_stat_change_after_false();
+    assert_eq!(
+        run_next_job(
+            &changed,
+            &fp_services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Deferred(JobTarget::Fingerprint(fp_file)))
+    );
+    let job = db2
+        .databases
+        .next_job(ts(2), &[JobKind::Fingerprint], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.attempts, 0);
+    assert!(job.not_before <= ts(2));
+}
+
+#[test]
+fn episode_job_enqueues_unmatched_show_job_at_same_priority() {
+    let db = TestDb::new();
+    let (show, ep) = db
+        .databases
+        .write(ts(1), |batch| {
+            let show = batch.add_show(
+                &ItemKey::unmatched_show("aurora", Some(2023)).unwrap(),
+                "Aurora",
+                Some(2023),
+            )?;
+            let ep = batch.add_item(
+                ItemKind::Episode {
+                    show,
+                    season: Some(1),
+                    episode: 1,
+                },
+                "ep1",
+                None,
+            )?;
+            batch.enqueue_job(JobTarget::Match(ep), job_priority::VISIBLE)?;
+            Ok((show, ep))
+        })
+        .unwrap();
+    let search = FakeSearch::new();
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&search),
+    };
+    assert_eq!(
+        run_next_job(
+            &db.databases,
+            &services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Completed(JobTarget::Match(ep)))
+    );
+    let show_job = db
+        .databases
+        .next_job(ts(2), &[JobKind::Match], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(show_job.target, JobTarget::Match(show));
+    assert_eq!(show_job.priority, job_priority::VISIBLE);
+}
+
+fn sweep_errors(
+    services: &JobServices<'_>,
+    policy: RunPolicy,
+    max_calls: usize,
+    setup: impl Fn(&TestDb),
+) {
+    let mut saw_err = false;
+    let mut saw_ok = false;
+    for call in 1..=max_calls {
+        let db = TestDb::new();
+        setup(&db);
+        let intercept = InterceptStore::new(&db.databases);
+        intercept.fail_on_call(call);
+        match run_ready_jobs(&intercept, services, policy, ts(2), 1, &Interrupt::new()) {
+            Ok(_) => saw_ok = true,
+            Err(_) => saw_err = true,
+        }
+    }
+    assert!(saw_err && saw_ok);
+}
+
+#[test]
+fn stale_gone_file_completes_and_file_worker_errors_propagate() {
+    let db = TestDb::new();
+    let (file_id, _, _) = db.add_film_with_job("stale.mkv", b"1234", 1, JobKind::Fingerprint);
+    let src = MemorySource::new().with_file("stale.mkv", b"1234".to_vec());
+    let src_lookup = |id: SourceId| (id == db.source).then_some(&src as &dyn MediaSource);
+    let fp_services = JobServices {
+        source: &src_lookup,
+        probe: None,
+        search: None,
+    };
+    let gone_after = InterceptStore::new(&db.databases).with_gone_after_false();
+    assert_eq!(
+        run_next_job(
+            &gone_after,
+            &fp_services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new()
+        ),
+        Ok(StepOutcome::Completed(JobTarget::Fingerprint(file_id)))
+    );
+    // Cover error propagation inside finish_file_write, complete_job and enqueue_matches_for_file.
+    let mut saw_err = false;
+    let mut saw_ok = false;
+    for call in 1..=8 {
+        let d = TestDb::new();
+        let _ = d.add_film_with_job("stale.mkv", b"1234", 1, JobKind::Fingerprint);
+        let intercept = InterceptStore::new(&d.databases).with_gone_after_false();
+        intercept.fail_on_call(call);
+        match run_next_job(
+            &intercept,
+            &fp_services,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new(),
+        ) {
+            Ok(_) => saw_ok = true,
+            Err(_) => saw_err = true,
+        }
+    }
+    assert!(saw_err && saw_ok);
+
+    let offline = JobServices {
+        source: &no_source,
+        probe: None,
+        search: None,
+    };
+    let ok_probe = FakeProbe::new().with_probe("stale.mkv", probe_info(HdrKind::Sdr));
+    let bad_probe =
+        FakeProbe::new().with_error("stale.mkv", ProbeError::Unreadable("e".to_owned()));
+    let probe_ok = JobServices {
+        source: &src_lookup,
+        probe: Some(&ok_probe),
+        search: None,
+    };
+    let probe_bad = JobServices {
+        source: &src_lookup,
+        probe: Some(&bad_probe),
+        search: None,
+    };
+    sweep_errors(&fp_services, RunPolicy::default(), 8, |d| {
+        let _ = d.add_film_with_job("stale.mkv", b"1234", 1, JobKind::Fingerprint);
+    });
+    sweep_errors(&offline, RunPolicy::default(), 6, |d| {
+        let _ = d.add_film_with_job("stale.mkv", b"1234", 1, JobKind::Fingerprint);
+    });
+    sweep_errors(&probe_ok, RunPolicy::default(), 8, |d| {
+        let _ = d.add_film_with_job("stale.mkv", b"1234", 1, JobKind::Probe);
+    });
+    sweep_errors(&probe_bad, RunPolicy::default(), 8, |d| {
+        let _ = d.add_film_with_job("stale.mkv", b"1234", 1, JobKind::Probe);
+    });
+    // Also cover error propagation in `run_probe`'s `still_needed` `file_probe` read.
+    let mut probe_err = false;
+    let mut probe_done = false;
+    for call in 1..=8 {
+        let d = TestDb::new();
+        let _ = d.add_film_with_job("stale.mkv", b"1234", 1, JobKind::Probe);
+        let intercept = InterceptStore::new(&d.databases).with_forced_false();
+        intercept.fail_on_call(call);
+        match run_next_job(
+            &intercept,
+            &probe_ok,
+            RunPolicy::default(),
+            ts(2),
+            &Interrupt::new(),
+        ) {
+            Ok(_) => probe_done = true,
+            Err(_) => probe_err = true,
+        }
+    }
+    assert!(probe_err && probe_done);
+}
+
+#[test]
+fn match_worker_store_errors_propagate() {
+    let search = match_fixture_search();
+    let search_svc = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&search),
+    };
+    sweep_errors(&search_svc, RunPolicy::default(), 10, |d| {
+        d.databases
+            .write(ts(1), |batch| {
+                let s = batch.add_show(
+                    &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                    "Beacon",
+                    Some(2021),
+                )?;
+                let _ = episode_item(batch, s, Some(1), 1, "ep1")?;
+                batch.enqueue_job(JobTarget::Match(s), job_priority::NORMAL)
+            })
+            .unwrap();
+    });
+    sweep_errors(
+        &search_svc,
+        RunPolicy {
+            playing_item: Some(ItemId(2)),
+        },
+        10,
+        |d| {
+            d.databases
+                .write(ts(1), |batch| {
+                    let s = batch.add_show(
+                        &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                        "Beacon",
+                        Some(2021),
+                    )?;
+                    let ep = episode_item(batch, s, Some(1), 1, "ep1")?;
+                    assert_eq!(ep, ItemId(2));
+                    batch.enqueue_job(JobTarget::Match(s), job_priority::NORMAL)
+                })
+                .unwrap();
+        },
+    );
+    sweep_errors(&search_svc, RunPolicy::default(), 6, |d| {
+        let _ = d.add_film_with_job("Empty", b"1", 1, JobKind::Match);
+    });
+    sweep_errors(&search_svc, RunPolicy::default(), 6, |d| {
+        d.databases
+            .write(ts(1), |batch| {
+                let s = batch.add_show(
+                    &ItemKey::unmatched_show("aurora", Some(2023)).unwrap(),
+                    "Aurora",
+                    Some(2023),
+                )?;
+                let e = episode_item(batch, s, Some(1), 1, "ep1")?;
+                batch.enqueue_job(JobTarget::Match(e), job_priority::NORMAL)
+            })
+            .unwrap();
+    });
+    sweep_errors(&search_svc, RunPolicy::default(), 6, |d| {
+        d.databases
+            .write(ts(1), |batch| {
+                let s = batch.add_show(
+                    &ItemKey::unmatched_show("beacon", Some(2021)).unwrap(),
+                    "Beacon",
+                    Some(2021),
+                )?;
+                batch.set_match(s, &ItemKey::show(77), false)?;
+                let e = episode_item(batch, s, Some(1), 1, "ep1")?;
+                batch.enqueue_job(JobTarget::Match(e), job_priority::NORMAL)
+            })
+            .unwrap();
+    });
+}

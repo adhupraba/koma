@@ -118,8 +118,13 @@ Operations:
   playing item), ordered by `priority DESC, id`.
 - `fail_job(job, not_before)` increments `attempts` and sets `not_before`. Jobs are never dropped (ADR-0027).
 - `complete_job(job)` deletes the row.
-- `show_episodes_to_match(show)` returns `(ItemId, season, episode)` for episodes of `show` with a known season
-  and match state `none` or `review`, ordered by `season, episode, id`.
+- `show_episodes_to_match(show)` returns `(ItemId, season, episode)` for episodes of `show` with a known season,
+  match state `none` or `review`, and no live non-empty un-fingerprinted file, ordered by `season, episode, id`.
+- `JobWrite::item_key(item)` reads an item's stored key inside the transaction (so show-to-episode propagation uses
+  the effective key after `set_match` handles `chosen` or remembered choices).
+- `JobWrite::enqueue_matches_for_file(path)` enqueues `Match` jobs for unmatched (`none`) items attached to the
+  live file at `path` whose content key is ready (films with a key, parent shows in `none`, seasonal episodes in
+  `none`), skipping `Other` items and items in `review`, `found` or `chosen`.
 
 ## 4. Workers and runner (part 8-7b)
 

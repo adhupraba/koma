@@ -2728,6 +2728,7 @@ dependencies = [
  "koma-features",
  "koma-sources",
  "proptest",
+ "sha2",
  "tempfile",
 ]
 

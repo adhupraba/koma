@@ -799,6 +799,16 @@ impl LibraryBatch<'_> {
         FILE.sqlite(self.library.query_one(sql, params, read).optional())
     }
 
+    /// Every row read by `read`.
+    pub(crate) fn rows<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>, DbError> {
+        all(&self.library, sql, params, read)
+    }
+
     /// The first value of every row.
     fn column<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<Vec<T>, DbError> {
         all(&self.library, sql, params, |row| row.get(0))
@@ -933,6 +943,10 @@ impl LibraryWrite for LibraryBatch<'_> {
 
     fn film_for_part(&self, file: FileId, part: u8) -> Result<Option<ItemId>, StoreError> {
         LibraryBatch::film_for_part(self, file, part).map_err(to_store_error)
+    }
+
+    fn enqueue_job(&self, target: koma_core::JobTarget, priority: i32) -> Result<(), StoreError> {
+        LibraryBatch::enqueue_job(self, target, priority).map_err(to_store_error)
     }
 }
 

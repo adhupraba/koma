@@ -1856,6 +1856,13 @@ const CHANGES: &[Change] = &[
             .databases
             .write(day(204), |batch| batch.complete_job(job.id))
     },
+    |library| {
+        let path = library.path("d");
+        library.databases.write(day(205), |batch| {
+            let _ = batch.item_key(ItemId(1))?;
+            batch.enqueue_matches_for_file(&path)
+        })
+    },
 ];
 
 fn file_id(library: &Library, path: &str) -> Result<FileId, DbError> {
@@ -2108,6 +2115,7 @@ fn databases_work_through_the_library_store_trait() {
                     None,
                 )?;
                 batch.add_part(ep, ep_file, 1)?;
+                batch.enqueue_job(koma_core::JobTarget::Probe(file), 0)?;
                 batch.file_gone(ep_file)?;
                 batch.listed(source, day(1))?;
                 Ok(())
@@ -2148,6 +2156,15 @@ fn databases_work_through_the_library_store_trait() {
         .unwrap();
     roundtrip(&library.databases, library.source);
     assert!(library.databases.library_counts().unwrap().listed.is_some());
+    assert_eq!(
+        library
+            .databases
+            .next_job(day(1), &[koma_core::JobKind::Probe], None)
+            .unwrap()
+            .unwrap()
+            .target,
+        koma_core::JobTarget::Probe(FileId(1))
+    );
 
     // An error while beginning the transaction is converted to `StoreError`.
     let left = Arc::new(AtomicUsize::new(0));

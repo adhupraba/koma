@@ -19,16 +19,16 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `Entry { name, kind }` with `EntryKind::{File, Folder, Link, LinkedFolder, Other}` and `MediaSource` (`list_with_stat`, `open`) — the
   blocking source listing and opening contract used by the scanner.
 - `StoreError` (`Damaged`, `Failed`), `LibraryStore` (`source_folders`, `files`, `write`) and `LibraryWrite` (`save_file`,
-  `file_gone`, `listed`, `add_show`, `add_item`, `add_part`, `film_for_part`) — the object-safe blocking database contract used by
-  the scanner.
+  `file_gone`, `listed`, `add_show`, `add_item`, `add_part`, `film_for_part`, `enqueue_job`) — the object-safe blocking
+  database contract used by the scanner.
 - `ItemKey` ([ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)) — the key of an item's state: `movie(id)`, `show(id)`,
   `tmdb_show_id()`, `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()` and `stored(text)` back from it. Its
   `Debug` leaves the key out, because it can hold a title.
 - `jobs` — media probe summary (`HdrKind`, `ProbeInfo`, `FileProbe`, `ProbeError`, `MediaProbe`), title search
   (`SearchKind`, `SearchCandidate`, `SearchError`, `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
   `job_priority`, `Job`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
-  `JobStore` / `JobWrite` contracts. `ProbeInfo`, `SearchCandidate` and `MatchItem` redact titles, keys and
-  `details_json` from `Debug` (ADR-0028).
+  `JobStore` / `JobWrite` contracts (including `item_key` and `enqueue_matches_for_file`). `ProbeInfo`,
+  `SearchCandidate` and `MatchItem` redact titles, keys and `details_json` from `Debug` (ADR-0028).
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.
 - `Card` with `CardKind::{Film, Show, Episode, Other}` and `Progress::{Unwatched, InProgress, Watched}` — what the screens show of an item; `TitleQuery { kind, progress, order, limit }`,

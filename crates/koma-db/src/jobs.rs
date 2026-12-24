@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use koma_core::{
     FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey, Job, JobId, JobKind, JobStore,
     JobTarget, JobWrite, LibraryFile, MatchItem, MatchItemKind, MatchState, MediaTime, ProbeInfo,
-    StoreError,
+    StoreError, VPath, job_priority,
 };
 use rusqlite::{OptionalExtension, Row};
 
@@ -146,14 +146,22 @@ impl Databases {
     }
 
     /// Returns `(episode_id, season, episode)` for episodes of `show` with a known season whose match state is
-    /// `none` or `review`, ordered by season, episode and id.
+    /// `none` or `review` and that have no live non-empty un-fingerprinted file, ordered by season, episode and id.
+    ///
+    /// Excluding un-fingerprinted episodes keeps `Match` from assigning an external key before `set_content_key` can
+    /// copy watch history from the file's content key (ADR-0063).
     ///
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
     pub fn show_episodes_to_match(&self, show: ItemId) -> Result<Vec<(ItemId, u16, u16)>, DbError> {
-        let sql = "SELECT id, season, episode FROM items
-            WHERE show = ?1 AND season IS NOT NULL AND state IN ('none', 'review')
-            ORDER BY season, episode, id";
+        let sql = "SELECT i.id, i.season, i.episode FROM items i
+            WHERE i.show = ?1 AND i.season IS NOT NULL AND i.state IN ('none', 'review')
+              AND NOT EXISTS (
+                  SELECT 1 FROM item_files l
+                  JOIN files f ON f.id = l.file
+                  WHERE l.item = i.id AND f.gone IS NULL AND f.size <> 0 AND f.hash IS NULL
+              )
+            ORDER BY i.season, i.episode, i.id";
         let library = sqlite::lock(&self.library);
         let rows = all(&library, sql, [show.0], |row| {
             <(i64, u16, u16)>::try_from(row)
@@ -256,6 +264,60 @@ impl LibraryBatch<'_> {
             WHERE id = ?1 AND size = ?2 AND modified = ?3 AND gone IS NULL";
         let updated = self.run(sql, (file.0, size, modified, error))?;
         Ok(updated > 0)
+    }
+
+    /// Reads the stored key of `item` inside this batch, or `None` when the item is missing or unkeyed.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn item_key(&self, item: ItemId) -> Result<Option<ItemKey>, DbError> {
+        let key = self
+            .one("SELECT key FROM items WHERE id = ?1", [item.0], |row| {
+                row.get::<_, Option<String>>(0)
+            })?
+            .flatten();
+        Ok(key.map(ItemKey::stored))
+    }
+
+    /// Enqueues `Match` jobs for unmatched items attached to the live file at `path` whose content key is ready.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn enqueue_matches_for_file(&self, path: &VPath) -> Result<(), DbError> {
+        let sql = "SELECT i.id, i.kind, i.state, i.key IS NOT NULL, i.season, i.show, s.state
+            FROM files f
+            JOIN item_files l ON l.file = f.id
+            JOIN items i ON i.id = l.item
+            LEFT JOIN items s ON s.id = i.show
+            WHERE f.source = ?1 AND f.path = ?2 AND f.gone IS NULL";
+        let rows = self.rows(sql, (path.source().0, path.path()), |row| {
+            <(
+                i64,
+                String,
+                String,
+                bool,
+                Option<u16>,
+                Option<i64>,
+                Option<String>,
+            )>::try_from(row)
+        })?;
+        for (id, kind, state, has_key, season, show, show_state) in rows {
+            match kind.as_str() {
+                "film" if state == "none" && has_key => {
+                    self.enqueue_job(JobTarget::Match(ItemId(id)), job_priority::NORMAL)?;
+                }
+                "episode" => {
+                    if let (Some(show_id), Some("none")) = (show, show_state.as_deref()) {
+                        self.enqueue_job(JobTarget::Match(ItemId(show_id)), job_priority::NORMAL)?;
+                    }
+                    if state == "none" && season.is_some() {
+                        self.enqueue_job(JobTarget::Match(ItemId(id)), job_priority::NORMAL)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Queues `target` with at least `priority`. If the same `(kind, target)` job already exists, its priority is
@@ -363,6 +425,14 @@ impl JobWrite for LibraryBatch<'_> {
         by_user: bool,
     ) -> Result<Option<ItemId>, StoreError> {
         LibraryBatch::set_match(self, item, key, by_user).map_err(to_store_error)
+    }
+
+    fn item_key(&self, item: ItemId) -> Result<Option<ItemKey>, StoreError> {
+        LibraryBatch::item_key(self, item).map_err(to_store_error)
+    }
+
+    fn enqueue_matches_for_file(&self, path: &VPath) -> Result<(), StoreError> {
+        LibraryBatch::enqueue_matches_for_file(self, path).map_err(to_store_error)
     }
 
     fn needs_review(&self, item: ItemId) -> Result<(), StoreError> {

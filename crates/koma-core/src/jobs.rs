@@ -371,6 +371,22 @@ pub trait JobWrite {
         by_user: bool,
     ) -> Result<Option<ItemId>, StoreError>;
 
+    /// Reads the stored key of `item` inside the current transaction.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read.
+    fn item_key(&self, item: ItemId) -> Result<Option<ItemKey>, StoreError>;
+
+    /// Enqueues `Match` jobs for unmatched items attached to the live file at `path` whose content key is ready.
+    ///
+    /// Films are queued when `state` is `none` and the item has a key. For episodes, the parent show is queued when
+    /// its `state` is `none`, and the episode itself is queued when its `state` is `none` and its season is known.
+    /// `Other` items and items in `review`, `found` or `chosen` state are skipped.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or written.
+    fn enqueue_matches_for_file(&self, path: &VPath) -> Result<(), StoreError>;
+
     /// Marks `item` as needing user review if it is currently unmatched.
     ///
     /// # Errors

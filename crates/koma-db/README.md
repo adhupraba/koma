@@ -27,8 +27,9 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
     What the user chose is stored there too and applied again when the content or the show is new, but not to other
     content under the same name ([ADR-0063](../../docs/adr/0063-watch-history-follows-the-content.md)). Both can make items one: use the returned id, and no
     id of an item that was read before `set_fingerprint`;
-  - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `enqueue_job(target, priority)`,
-    `complete_job(job)` and `fail_job(job, not_before)`.
+  - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `item_key(item)`,
+    `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
+    `fail_job(job, not_before)`.
 - `Databases` implements `koma_core::LibraryStore` and `koma_core::JobStore`; `LibraryBatch` implements
   `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`).
 - What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
