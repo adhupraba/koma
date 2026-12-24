@@ -22,7 +22,9 @@ fn spellings_of_a_title_have_one_plain_form() {
         ("カ\u{3099}ラスの港", "ガラスの港"),
         ("玻璃港：第2部", "玻璃港 第2部"),
         ("유리 항구", "유리 항구"),
-        // A mark without a letter is a sign.
+        // A mark on a digit stays.
+        ("Harbour 1\u{20e3}", "harbour 1\u{20e3}"),
+        // A mark without a letter or digit is a sign.
         ("Glass \u{301}Harbour", "glass harbour"),
         ("Glass-\u{94d}Harbour", "glass harbour"),
         ("???", "???"),

@@ -29,9 +29,9 @@ Every point is a **[Call]**.
 | File without a match | `file:<size in bytes>:<hash>`, the content fingerprint of ADR-0027 |
 
 - The **plain title** is in lower case and composed form (Unicode NFC). Everything but letters, digits and the marks that belong to
-  a letter becomes a space, and words have single spaces between them.
+  one of them becomes a space, and words have single spaces between them.
   - Accents are dropped from Latin, Greek and Cyrillic letters only ("Amélie" is `amelie`). In other scripts a mark can be a vowel or
-    make another letter, as in Hindi, Thai or Japanese, so letters and marks stay as they are. Nothing is transliterated.
+    make another letter, as in Hindi, Thai or Japanese, so letters and marks stay as they are. A mark on a digit stays too. Nothing is transliterated.
   - A title without any letter or digit, such as `???`, keeps its signs: it is only trimmed, with single spaces. Such a title can hold a
     `:`, so the year is what follows the last `:` of the key.
   - A show with an empty title gets no key, and so no state.

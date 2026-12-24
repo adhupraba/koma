@@ -9,7 +9,7 @@ use icu_properties::{
     props::{GeneralCategory, GeneralCategoryGroup, Script},
 };
 
-/// `title` in lower case and composed form, with only its letters, their marks and digits, and with single spaces
+/// `title` in lower case and composed form, with only its letters and digits and their marks, and with single spaces
 /// between the words. Latin, Greek and Cyrillic letters lose their accents. A title without letters and digits keeps
 /// its signs.
 pub(crate) fn plain(title: &str) -> String {

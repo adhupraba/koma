@@ -1,4 +1,4 @@
-use super::{Candidate, Decision, Kind, MAX_CHARS, decide, score};
+use super::{Candidate, Decision, Kind, decide, score};
 use crate::name::{Episodes, ParsedName};
 
 fn film(title: &str, year: impl Into<Option<u16>>) -> Candidate {
@@ -57,7 +57,13 @@ fn spellings_of_one_title_are_the_same() {
         ("Harbour II", "Harbour 2"),
         ("Harbour iii", "Harbour 3"),
         ("Harbour IV", "Harbour 4"),
-        ("Harbour VI", "Harbour 6"),
+        ("Harbour VI", "Harbour VI"),
+        ("Area51", "Area 51"),
+        ("9/11", "9-11"),
+        // Known: only signs, spaces or accents tell these apart.
+        ("Harbour?", "Harbour!"),
+        ("An Other Moth", "Another Moth"),
+        ("Résumé", "Resume"),
         ("Harbour VII", "Harbour 7"),
         ("Harbour VIII", "Harbour 8"),
         ("Harbour IX", "Harbour 9"),
@@ -71,42 +77,59 @@ fn spellings_of_one_title_are_the_same() {
 }
 
 #[test]
-fn different_titles_lose_points() {
-    for (name, candidate, expected) in [
-        // One of ten letters is missing, added or replaced.
-        ("abcdefghi", "abcdefghij", 90),
-        ("abcdefghij", "abcdefghi", 90),
-        ("bcdefghijk", "abcdefghijk", 90),
-        ("abcdefghij", "abcdexghij", 90),
-        ("abcdefghij", "badcefghij", 70),
-        ("kitten", "sitting", 57),
-        ("Moth", "Dusk", 0),
-        // An article on one side only.
-        ("Glass Harbour", "The Glass Harbour", 98),
-        ("An Harbour", "Harbour", 98),
-        ("A Harbour", "The Harbour", 98),
-        ("The", "Moth", 25),
-        ("Harbour, Moth", "Moth Harbour", 27),
-        // Sequels.
-        ("Harbour 2", "Harbour 3", 47),
-        ("Harbour II", "Harbour III", 47),
-        ("Harbour", "Harbour 2", 47),
-        // Vowels of other scripts are no accents.
-        ("घाट", "घट", 66),
-        ("", "Moth", 0),
-        ("Moth", "", 0),
-        ("", "", 0),
+fn an_article_on_one_side_only_loses_points() {
+    for (name, candidate) in [
+        ("Glass Harbour", "The Glass Harbour"),
+        ("The Glass Harbour", "Glass Harbour"),
+        ("An Harbour", "Harbour"),
+        ("Harbour", "A Harbour"),
+        ("Moth, The", "Moth"),
     ] {
-        assert_eq!(titles(name, candidate), expected, "{name} / {candidate}");
+        assert_eq!(titles(name, candidate), 98, "{name} / {candidate}");
     }
 }
 
 #[test]
-fn only_the_start_of_a_long_title_is_compared() {
-    let same = "z".repeat(MAX_CHARS);
-    assert_eq!(titles(&format!("{same}a"), &format!("{same}b")), 100);
-    let nearly = "z".repeat(MAX_CHARS - 1);
-    assert_eq!(titles(&format!("{nearly}a"), &format!("{nearly}b")), 99);
+fn different_titles_score_nothing() {
+    let long = "z".repeat(300);
+    let (long_a, long_b) = (format!("{long}a"), format!("{long}b"));
+    for (name, candidate) in [
+        ("Moth", "Dusk"),
+        // One letter, however long the title is.
+        ("The Long Harbour of Glass", "The Song Harbour of Glass"),
+        ("Glass Harbours of Winter", "Glass Harbour of Winter"),
+        (&long_a, &long_b),
+        // Two articles are two titles.
+        ("A Moth", "The Moth"),
+        ("Moth, A", "The Moth"),
+        ("The", "A"),
+        ("The", "Moth"),
+        ("Harbour, Moth", "Moth Harbour"),
+        // Sequels.
+        ("Harbour 2", "Harbour 3"),
+        ("Harbour II", "Harbour III"),
+        ("Harbour", "Harbour 2"),
+        ("Harbour Part Two", "Harbour Part Three"),
+        ("Harbour Part Two", "Harbour Part 2"),
+        ("Harbour V", "Harbour IV"),
+        // A name as well as a number.
+        ("Vi", "6"),
+        ("Harbour VI", "Harbour 6"),
+        // The same digits in other numbers.
+        ("9-11", "911"),
+        ("Harbour 1 2", "Harbour 12"),
+        ("The Harbour 1 2", "Harbour 12"),
+        ("Harbour 1 21", "Harbour 12 1"),
+        ("Harbour I I", "Harbour II"),
+        // Vowels of other scripts are no accents.
+        ("घाट", "घट"),
+        ("???", "!!!"),
+        ("", "Moth"),
+        ("Moth", ""),
+        ("", ""),
+    ] {
+        assert_eq!(titles(name, candidate), 0, "{name} / {candidate}");
+    }
 }
 
 #[test]
@@ -193,11 +216,13 @@ fn an_unclear_result_needs_review() {
             film_file("Harbour", 1994),
             vec![film("Harbour: Dusk", 1994)],
         ),
-        // One point too few: the year next to it and one of 26 letters.
+        // One wrong letter, and an article that differs.
         (
-            film_file("abcdefghijklmnopqrstuvwxyz", 1994),
-            vec![film("abcdefghijklmnopqrstuvwxy", 1995)],
+            film_file("The Long Harbour of Glass", 1994),
+            vec![film("The Song Harbour of Glass", 1994)],
         ),
+        (film_file("A Moth", 1994), vec![film("The Moth", 1994)]),
+        (film_file("Moth", None), vec![show("The Moth", 1994)]),
         // Two results that are about as good.
         (
             film_file("Harbour", None),

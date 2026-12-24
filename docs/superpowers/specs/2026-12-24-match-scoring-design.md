@@ -17,21 +17,25 @@ pub fn decide(name: &ParsedName, candidates: &[Candidate]) -> Decision  // Accep
 pub fn score(name: &ParsedName, candidate: &Candidate) -> usize         // 0 to 100
 ```
 `Candidate` holds title, original title, year and `Kind` (film or show). The design doc does not ask for episode counts, so there are
-none. An empty list needs review too; the caller can tell the two apart. `score` is public so that a list for review can be sorted.
-The candidates must be different films or shows: the same one twice looks like two that are equally good.
+none. An empty list needs review too; the caller can tell the two apart.
+
+The caller has three duties:
+- leave out bonus files (`ParsedName::extra`): a trailer has the title of its film and would be accepted as the film;
+- give each film or show once: the same one twice looks like two that are equally good;
+- give all results of the search, or ask for more pages: a second film with the same title in a cut-off list is not seen.
 
 ## 3. Rules
 **Titles.** Both are brought into the plain title of ADR-0062: lower case, composed form, only letters, digits and their marks, and no
 accents on Latin, Greek and Cyrillic letters. Only for comparing, and not in the key **[Call]**:
 - `&` is "and";
-- the Roman numbers `II` to `IX` are digits, except `V`, which like `I` and `X` can be a word or an initial;
-- spaces do not count, so `Spinner-Moth` is `Spinnermoth`;
+- the Roman numbers `II`, `III`, `IV`, `VII`, `VIII` and `IX` are digits; `I`, `V`, `VI` and `X` can be a word, a name or an initial;
+- spaces do not count, so `Spinner-Moth` is `Spinnermoth`, but the numbers must be the same one by one: `9-11` is not `911`;
 - `Harbour, The` is `The Harbour`;
-- a leading "The", "A" or "An" may be missing on one side for a small loss. Articles of other languages count as words, because
-  "die" or "le" can be a word of a title elsewhere.
+- a leading "The", "A" or "An" may be missing on one side for a small loss. If both titles have one, it must be the same: "A Moth" is
+  not "The Moth". Articles of other languages count as words, because "die" or "le" can be a word of a title elsewhere.
 
-The score is the share of characters that stay when one title is changed into the other (Levenshtein distance), over at most
-200 characters. The better of title and original title counts.
+Titles that are equal after this start at 100 points, all others score 0: a wrong match is worse than a question, so no spelling
+mistake is forgiven. The better of title and original title counts.
 
 **Points lost.** The numbers are constants at the top of `score.rs`, all **[Call]**, to be tuned on real answers in step 9.
 
@@ -41,15 +45,12 @@ The score is the share of characters that stay when one title is changed into th
 | the years are next to each other | 3 |
 | the name or the result has no year | 4 |
 | the years are further apart | 40 |
-| the digits in the titles | 40 |
 | film and show; a name with an episode number is a show | 40 |
 
-**Decision.** The best result is accepted with at least **94** points and **3** more than the next one **[Call]**. A wrong match costs
-more than a question, so this is strict:
+**Decision.** The best result is accepted with at least **94** points and **3** more than the next one **[Call]**:
 - the same title without a year is accepted when no other result has that title;
 - the same title and year wins over the same title a year earlier or later;
-- "Harbour" and "The Harbour" of the same year need review;
-- one wrong letter is accepted only from 17 letters on, with the same year.
+- "Harbour" and "The Harbour" of the same year need review when both are in the results.
 
 Whole numbers only, so every system gives the same result.
 
@@ -59,15 +60,22 @@ standard library has none of these, and a table of accented letters by hand woul
 the program (`Cargo.lock`, checked 2026-12-24), so no crate is added to the build.
 
 ## 5. Known limits
-These need review although a person would see the match:
+**Sent to review** although a person would see the match:
+- any spelling mistake, and a subtitle that only one side has;
 - titles in another script or language than both titles of the result, such as a transliterated name;
-- letters that are no accented form, such as `ø` for `o` or `ß` for `ss`, in short titles;
-- numbers as words (`Part Two`), and `I`, `V`, `X` and Roman numbers above nine;
+- letters that are no accented form, such as `ø` for `o` or `ß` for `ss`;
+- numbers as words (`Part Two` for `Part 2`), `I`, `V`, `VI`, `X` and Roman numbers above nine for digits, and `07` for `7`;
+- another article (`A Moth` for `The Moth`), and a missing one that is not English;
 - a country after the title, as in `Tin Comet (US)`, and the year of a later season in a show's name.
 
-Accepted wrongly are two long titles of the same year that differ in one letter, when the right one is not among the results. In
-Chinese or Japanese that letter can be a whole word, but titles of 17 characters are rare there.
+**Taken for equal**, with 100 points, although they could be two titles:
+- those that only signs tell apart (`Harbour?` and `Harbour!`), only spaces (`An Other Moth` and `Another Moth`) or only accents in
+  Latin, Greek and Cyrillic (`Résumé` and `Resume`);
+- a Roman number and its digits (`Harbour II` and `Harbour 2`), and `&` and "and".
+
+If both are in the results with the same year, they need review. One is accepted wrongly only when the right one is missing from
+the results.
 
 ## 6. Tests
 Tables for spellings, points and decisions; property tests (any text, the same score both ways, a parsed film found among other
-years, a plain title that stays as it is). No coverage exclusion.
+years, titles with different numbers never accepted, a plain title that stays as it is). No coverage exclusion.

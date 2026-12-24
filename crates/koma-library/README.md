@@ -12,7 +12,8 @@ parser ([design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design
 - `name::MAX_NAME_BYTES`: 1,024, the most that is read of one file or folder name
   ([ADR-0026](../../docs/adr/0026-security-model.md)).
 - `score::decide(name, candidates) -> Decision` says which search result (`Candidate`: title, original title, year, `Kind`)
-  is the film or show of a `ParsedName`, or that it needs review. The candidates must be different titles.
+  is the film or show of a `ParsedName`, or that it needs review. The caller leaves out bonus files
+  (`extra`), gives each film or show once and gives all results, not a cut-off list. Only equal titles are accepted.
 - `score::score(name, candidate)`: how well one result fits, from 0 to 100.
 
 ## Invariants
