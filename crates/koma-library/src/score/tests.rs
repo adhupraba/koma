@@ -81,8 +81,6 @@ fn an_article_on_one_side_only_loses_points() {
     for (name, candidate) in [
         ("Glass Harbour", "The Glass Harbour"),
         ("The Glass Harbour", "Glass Harbour"),
-        ("An Harbour", "Harbour"),
-        ("Harbour", "A Harbour"),
         ("Moth, The", "Moth"),
     ] {
         assert_eq!(titles(name, candidate), 98, "{name} / {candidate}");
@@ -99,6 +97,12 @@ fn different_titles_score_nothing() {
         ("The Long Harbour of Glass", "The Song Harbour of Glass"),
         ("Glass Harbours of Winter", "Glass Harbour of Winter"),
         (&long_a, &long_b),
+        // "A" and "An" can be a letter or a part of the name.
+        ("A.I.", "I"),
+        ("A-10", "10"),
+        ("A-Team", "Team"),
+        ("A Harbour", "Harbour"),
+        ("Harbour", "An Harbour"),
         // Two articles are two titles.
         ("A Moth", "The Moth"),
         ("Moth, A", "The Moth"),
@@ -121,6 +125,10 @@ fn different_titles_score_nothing() {
         ("The Harbour 1 2", "Harbour 12"),
         ("Harbour 1 21", "Harbour 12 1"),
         ("Harbour I I", "Harbour II"),
+        // Digits in other forms and scripts.
+        ("Harbour²", "Harbour 2"),
+        ("Harbour ２", "Harbour 2"),
+        ("Harbour २", "Harbour 2"),
         // Vowels of other scripts are no accents.
         ("घाट", "घट"),
         ("???", "!!!"),

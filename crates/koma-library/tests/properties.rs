@@ -84,11 +84,13 @@ proptest! {
     fn titles_with_different_numbers_are_never_accepted(
         title in title(),
         a in prop::collection::vec(0u16..200, 0..4),
-        b in prop::collection::vec(0u16..200, 0..4),
+        mut b in prop::collection::vec(0u16..200, 0..4),
         separator in prop::sample::select(vec![" ", "-", ".", ": "]),
         year in any::<Option<u16>>(),
     ) {
-        prop_assume!(a != b);
+        if a == b {
+            b.push(0);
+        }
         let titled = |numbers: &[u16]| {
             let numbers: Vec<String> = numbers.iter().map(u16::to_string).collect();
             format!("{} {}", title.join(" "), numbers.join(separator))
@@ -102,11 +104,11 @@ proptest! {
         title in title(),
         digits in "[0-9]{2,6}",
         a in 0usize..6,
-        b in 0usize..6,
+        further in 0usize..5,
     ) {
         // A cut at 0 leaves the number whole.
-        let (a, b) = (a % digits.len(), b % digits.len());
-        prop_assume!(a != b);
+        let a = a % digits.len();
+        let b = (a + 1 + further % (digits.len() - 1)) % digits.len();
         let titled = |cut: usize| format!("{} {} {}", title.join(" "), &digits[..cut], &digits[cut..]);
         let results = [film(&titled(b), None)];
         prop_assert_eq!(decide(&film_name(&titled(a), None), &results), Decision::NeedsReview);

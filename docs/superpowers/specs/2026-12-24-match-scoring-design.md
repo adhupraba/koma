@@ -31,8 +31,9 @@ accents on Latin, Greek and Cyrillic letters. Only for comparing, and not in the
 - the Roman numbers `II`, `III`, `IV`, `VII`, `VIII` and `IX` are digits; `I`, `V`, `VI` and `X` can be a word, a name or an initial;
 - spaces do not count, so `Spinner-Moth` is `Spinnermoth`, but the numbers must be the same one by one: `9-11` is not `911`;
 - `Harbour, The` is `The Harbour`;
-- a leading "The", "A" or "An" may be missing on one side for a small loss. If both titles have one, it must be the same: "A Moth" is
-  not "The Moth". Articles of other languages count as words, because "die" or "le" can be a word of a title elsewhere.
+- a leading "The" may be missing on one side for a small loss. "A" and "An" may not: they can be a letter or a part of the name, as in
+  `A.I.`, `A-10` and `A-Team`. Articles of other languages count as words too, because "die" or "le" can be a word of a title
+  elsewhere.
 
 Titles that are equal after this start at 100 points, all others score 0: a wrong match is worse than a question, so no spelling
 mistake is forgiven. The better of title and original title counts.
@@ -41,7 +42,7 @@ mistake is forgiven. The better of title and original title counts.
 
 | What differs | Points |
 |---|---|
-| an article on one side only | 2 |
+| "The" on one side only | 2 |
 | the years are next to each other | 3 |
 | the name or the result has no year | 4 |
 | the years are further apart | 40 |
@@ -65,7 +66,8 @@ the program (`Cargo.lock`, checked 2026-12-24), so no crate is added to the buil
 - titles in another script or language than both titles of the result, such as a transliterated name;
 - letters that are no accented form, such as `ø` for `o` or `ß` for `ss`;
 - numbers as words (`Part Two` for `Part 2`), `I`, `V`, `VI`, `X` and Roman numbers above nine for digits, and `07` for `7`;
-- another article (`A Moth` for `The Moth`), and a missing one that is not English;
+- digits in another form or script (`²`, the full-width `２`, the Hindi `२`) for `2`;
+- another article (`A Moth` for `The Moth`), and a missing one other than "The" (`Harbour` for `A Harbour`);
 - a country after the title, as in `Tin Comet (US)`, and the year of a later season in a show's name.
 
 **Taken for equal**, with 100 points, although they could be two titles:

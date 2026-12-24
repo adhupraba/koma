@@ -14,7 +14,7 @@ use crate::title::plain;
 const ACCEPT: usize = 94;
 /// How far the best result must be ahead of the next one.
 const LEAD: usize = 3;
-/// Only one of the titles starts with an article.
+/// Only one of the titles starts with "the".
 const ARTICLE: usize = 2;
 /// The years are next to each other, as those of a festival and of the release in cinemas can be.
 const YEAR_NEAR: usize = 3;
@@ -25,7 +25,7 @@ const YEAR_OTHER: usize = 40;
 /// One is a film and the other a show.
 const KIND: usize = 40;
 
-/// The articles that a title is also found without. Only English ones: "die" is one in German.
+/// The articles that can stand after a comma, as in "Harbour, The".
 const ARTICLES: &[&str] = &["the", "a", "an"];
 
 /// Roman numbers that are read as digits. `i`, `v`, `vi` and `x` can be words, names or initials.
@@ -125,16 +125,15 @@ pub fn score(name: &ParsedName, candidate: &Candidate) -> usize {
     title.saturating_sub(year + kind)
 }
 
-/// 100 for equal titles, a little less when only one of them has an article, and 0 for different ones.
+/// 100 for equal titles, a little less when only one of them starts with "the", and 0 for different ones.
 fn title_score(a: &str, b: &str) -> usize {
     let (a, b) = (words(a), words(b));
     if same(&a, &b) {
         return 100;
     }
-    let same_but_article = match (without_article(&a), without_article(&b)) {
+    let same_but_article = match (without_the(&a), without_the(&b)) {
         (Some(a), None) => same(a, &b),
         (None, Some(b)) => same(&a, b),
-        // Two articles that differ make two titles: "A Moth" is not "The Moth".
         _ => false,
     };
     if same_but_article { 100 - ARTICLE } else { 0 }
@@ -156,10 +155,10 @@ fn words(title: &str) -> Vec<String> {
         .collect()
 }
 
-/// The words after the article, if there is one with words after it.
-fn without_article(words: &[String]) -> Option<&[String]> {
+/// The words after "the", if there are any. "A" and "an" stay: in "A-10" and "A.I." the A is no article.
+fn without_the(words: &[String]) -> Option<&[String]> {
     match words {
-        [first, rest @ ..] if !rest.is_empty() && ARTICLES.contains(&first.as_str()) => Some(rest),
+        [first, rest @ ..] if !rest.is_empty() && first == "the" => Some(rest),
         _ => None,
     }
 }
