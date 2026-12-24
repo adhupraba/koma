@@ -26,7 +26,7 @@ Close phase 1 step 8 by connecting the existing scanner, job runner, and local s
   - `video_codec`: primary video stream codec name when non-empty.
   - `hdr`: `ColourTransfer::Pq` → `HdrKind::Hdr10`, `ColourTransfer::Hlg` → `HdrKind::Hlg`, otherwise `HdrKind::Sdr`.
   - `details_json`: `None` (richer stream/chapter details wait for UI consumers in step 9/11).
-- Maps `FfmpegError` safely (ADR-0028): `Source` and `Interrupted` become `ProbeError::Source(_)`; all other errors become `ProbeError::Unreadable(err.to_string())`, which carries no paths or titles.
+- Maps `FfmpegError` safely (ADR-0028): `Source` and `Interrupted` become `ProbeError::Source(_)`; all other errors become `ProbeError::Unreadable(err.to_string())`, which carries no paths or titles. (Follow-up note: `ProbeError` currently has only `Source` and `Unreadable`, so `OutOfMemory` and `VersionMismatch` are treated as terminal until a retryable variant is added.)
 
 ## 3. `koma_library::watch`
 
@@ -44,17 +44,18 @@ When the OS watcher drops events or reports an error:
 
 ### Event filtering, parent extraction, and collapsing
 - `EventKind::Access(AccessKind::Close(AccessMode::Write))` is treated as a mutating event; all other `EventKind::Access(_)` events are ignored so fingerprinting and probing cannot trigger a scan loop.
-- `EventKind::Create(_)`, `Modify(_)`, `Remove(_)`, and `Any`:
+- `FolderWatcher` configures `notify::Config` with `with_follow_symlinks(false)` and `with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE)` so Linux `inotify` never installs `IN_OPEN` watches or follows symlinked trees outside the source root.
+- `EventKind::Access(AccessKind::Close(AccessMode::Write))`, `Create(_)`, `Modify(_)`, `Remove(_)`, and `Any`:
   - Empty path list, paths outside `root`, paths equal to `root`, non-normal/non-UTF-8 relative components, or changes directly inside the source root schedule `WatchAction::FullRescan`.
   - Any path containing an ignored folder component (`scan::is_ignored_folder`) is skipped.
   - Otherwise the parent folder is converted to a `VPath`, checked against excluded `SourceFolder` entries (`leaves_out`), and added to the batch.
 - When taking a batch, `FullRescan` wins over individual folders. Otherwise folders are sorted and nested descendants are collapsed into their kept ancestor via `VPath::is_in`.
-- `drain_batch` waits in short slices (at most 25 ms) so `Interrupt` stops promptly, collects events until `debounce` (default 500 ms) of quiet time elapses, and returns `Option<WatchAction>`.
+- `drain_batch` waits in short slices (at most 25 ms) so `Interrupt` stops promptly, extends the bounded `debounce` window (default 500 ms) only when a new folder enters the batch or `FullRescan` is triggered (avoiding starvation during long copies), treats overflowing durations as unbounded waits, preserves already-received events in `batcher` on mid-debounce interrupt, and returns `Option<WatchAction>`.
 
 ## 4. Example and measurement
 
 `crates/koma-ffmpeg/examples/scan.rs` supports:
-- `<folder> [--list] [--watch]`: scans a folder read-only into a temporary database, prints summary counts (paths only with `--list`), and optionally watches for changes.
+- `<folder> [--list] [--watch]`: scans a folder read-only into a temporary database, prints summary counts (plus `{kind:?}: {title} ({year})` for films and shows, up to 1,000 per kind, with `--list`), and optionally watches for changes.
 - `--bench [count]`: writes `count` (default 200) synthetic media files copied from `crates/koma-ffmpeg/tests/media/` into a temporary folder tree and runs 3 timed passes reporting scan+parse and full scan+fingerprint+probe throughput in files/s.
 
 ## 5. Privacy and errors

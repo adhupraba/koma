@@ -24,4 +24,4 @@ Branch: `feat/library-watch-and-probe` from `main` (`0f4f59f`).
 4. **Docs, gate, review, PR, CI, and merge**
    - Update `crates/{koma-ffmpeg,koma-library}/README.md`, `docs/architecture/overview.md`, `docs/testing/performance.md`, `docs/progress.md`, and `docs/roadmap.md`.
    - Stage new `.rs` files, format, run `cargo xtask ci --base origin/main` under the build lock and memory scope.
-   - Run independent whole-branch adversarial review (ADR-0036), fix findings, re-verify gate, open PR #138, wait for all 7 active CI checks, and squash-merge into `main`.
+   - Run independent whole-branch adversarial review (ADR-0036), fix findings, re-verify gate, open a PR, wait for all 7 active CI checks, and squash-merge into `main`.

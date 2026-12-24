@@ -317,14 +317,27 @@ mod tests {
         );
 
         let mismatch = probe_with_init(
-            || Err(FfmpegError::InvalidData),
+            || {
+                Err(FfmpegError::VersionMismatch {
+                    library: "libavformat",
+                    compiled: 62,
+                    runtime: 61,
+                })
+            },
             &source,
             &vpath("hdr10.mkv"),
             &interrupt,
         );
         assert_eq!(
             mismatch,
-            Err(ProbeError::Unreadable(FfmpegError::InvalidData.to_string()))
+            Err(ProbeError::Unreadable(
+                FfmpegError::VersionMismatch {
+                    library: "libavformat",
+                    compiled: 62,
+                    runtime: 61,
+                }
+                .to_string()
+            ))
         );
     }
 }

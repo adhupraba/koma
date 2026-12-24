@@ -159,8 +159,13 @@ fn watch_loop(
                 let report =
                     scan_source(source_id, source, databases, SystemTime::now(), interrupt)?;
                 println!(
-                    "full rescan: added={} changed={} gone={}",
-                    report.added, report.changed, report.gone
+                    "full rescan: added={} changed={} returned={} gone={} unavailable={} folder_errors={}",
+                    report.added,
+                    report.changed,
+                    report.returned,
+                    report.gone,
+                    report.unavailable,
+                    report.folder_errors
                 );
             }
             WatchAction::ScanFolders(folders) => {
@@ -168,8 +173,13 @@ fn watch_loop(
                     let report =
                         scan_folder(folder, source, databases, SystemTime::now(), interrupt)?;
                     println!(
-                        "folder rescan: added={} changed={} gone={}",
-                        report.added, report.changed, report.gone
+                        "folder rescan: added={} changed={} returned={} gone={} unavailable={} folder_errors={}",
+                        report.added,
+                        report.changed,
+                        report.returned,
+                        report.gone,
+                        report.unavailable,
+                        report.folder_errors
                     );
                 }
             }
@@ -183,6 +193,7 @@ fn watch_loop(
             interrupt,
         )?;
     }
+    println!("watch stopped (timeout, interrupt, or disconnect)");
     Ok(())
 }
 

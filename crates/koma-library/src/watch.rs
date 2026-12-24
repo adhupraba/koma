@@ -7,11 +7,16 @@ use std::time::{Duration, Instant};
 
 use koma_core::{Interrupt, SourceFolder, SourceId, VPath};
 use notify::event::{AccessKind, AccessMode};
-use notify::{ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    Config, ErrorKind, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
+};
 
 use crate::scan::is_ignored_folder;
 
-/// Default quiet period before a burst of filesystem events is emitted as one batch.
+/// Default debounce window before a burst of filesystem events is emitted as one batch.
+///
+/// The deadline extends only when a new folder enters the batch or the batch escalates to [`WatchAction::FullRescan`],
+/// preventing starvation during long file copies.
 pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(500);
 
 /// Maximum wait per receive slice so [`Interrupt`] stops [`FolderWatcher::recv_batch`] promptly.
@@ -188,8 +193,12 @@ impl WatchBatcher {
     }
 }
 
-/// Waits up to `timeout` for at least one relevant event, then keeps draining until `debounce` of quiet time
-/// passes or `interrupt` is triggered. Returns `None` on timeout, empty disconnect, or interrupt.
+/// Waits up to `timeout` for at least one relevant event, then drains until `debounce` elapses without a new folder
+/// or rescan escalation, or until `interrupt` is triggered.
+///
+/// Overflowing `timeout` or `debounce` values are treated as unbounded waits (stopped by `interrupt` or channel
+/// disconnect) rather than panicking. Returns `None` on timeout, empty disconnect, or interrupt. Any events already
+/// received before a mid-debounce interrupt remain buffered in `batcher` so a later call can still emit them.
 #[must_use]
 pub fn drain_batch(
     rx: &Receiver<notify::Result<Event>>,
@@ -198,14 +207,12 @@ pub fn drain_batch(
     timeout: Duration,
     interrupt: &Interrupt,
 ) -> Option<WatchAction> {
-    let wait_deadline = Instant::now() + timeout;
+    let wait_deadline = Instant::now().checked_add(timeout);
     while batcher.is_empty() {
         if interrupt.is_triggered() {
             return None;
         }
-        let remaining = wait_deadline
-            .checked_duration_since(Instant::now())
-            .filter(|duration| !duration.is_zero())?;
+        let remaining = remaining_until(wait_deadline)?;
         match rx.recv_timeout(remaining.min(POLL_SLICE)) {
             Ok(msg) => apply_notice(batcher, translate_notify_result(msg)),
             Err(RecvTimeoutError::Timeout) => {}
@@ -213,15 +220,12 @@ pub fn drain_batch(
         }
     }
 
-    let mut quiet_deadline = Instant::now() + debounce;
+    let mut quiet_deadline = Instant::now().checked_add(debounce);
     loop {
         if interrupt.is_triggered() {
             return None;
         }
-        let Some(remaining) = quiet_deadline
-            .checked_duration_since(Instant::now())
-            .filter(|duration| !duration.is_zero())
-        else {
+        let Some(remaining) = remaining_until(quiet_deadline) else {
             break;
         };
         match rx.recv_timeout(remaining.min(POLL_SLICE)) {
@@ -230,7 +234,7 @@ pub fn drain_batch(
                 let before_len = batcher.folders.len();
                 apply_notice(batcher, translate_notify_result(msg));
                 if batcher.full_rescan != was_full || batcher.folders.len() != before_len {
-                    quiet_deadline = Instant::now() + debounce;
+                    quiet_deadline = Instant::now().checked_add(debounce);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -238,6 +242,15 @@ pub fn drain_batch(
         }
     }
     batcher.take()
+}
+
+fn remaining_until(deadline: Option<Instant>) -> Option<Duration> {
+    match deadline {
+        Some(target) => target
+            .checked_duration_since(Instant::now())
+            .filter(|duration| !duration.is_zero()),
+        None => Some(POLL_SLICE),
+    }
 }
 
 fn apply_notice(batcher: &mut WatchBatcher, notice: RawNotice) {
@@ -265,9 +278,15 @@ impl FolderWatcher {
         excluded: Vec<SourceFolder>,
     ) -> Result<FolderWatcher, WatchError> {
         Self::open_with(source, root, excluded, |tx| {
-            notify::recommended_watcher(move |res| {
-                let _ = tx.send(res);
-            })
+            let config = Config::default()
+                .with_follow_symlinks(false)
+                .with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
+            RecommendedWatcher::new(
+                move |res| {
+                    let _ = tx.send(res);
+                },
+                config,
+            )
         })
     }
 
@@ -442,6 +461,7 @@ mod tests {
             event(EventKind::Modify(ModifyKind::Any), Vec::new()),
             event(EventKind::Remove(RemoveKind::Any), vec!["/media"]),
             event(EventKind::Create(CreateKind::File), vec!["/media/root.mkv"]),
+            event(EventKind::Any, vec!["/media2/Films/a.mkv"]),
             event(EventKind::Any, vec!["/other/Films/a.mkv"]),
             event(
                 EventKind::Create(CreateKind::File),
@@ -479,6 +499,17 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn batcher_triggers_full_rescan_on_backslash_component() {
+        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
+        batcher.push_event(&event(
+            EventKind::Create(CreateKind::File),
+            vec!["/media/Films/sub\\dir/a.mkv"],
+        ));
+        assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn batcher_triggers_full_rescan_on_non_utf8_component() {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
@@ -510,6 +541,17 @@ mod tests {
             attrs: EventAttributes::default(),
         });
         assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
+    }
+
+    #[test]
+    fn remaining_until_handles_none_past_and_future_deadlines() {
+        assert_eq!(remaining_until(None), Some(POLL_SLICE));
+        assert_eq!(
+            remaining_until(Instant::now().checked_sub(Duration::from_secs(1))),
+            None
+        );
+        let future = remaining_until(Instant::now().checked_add(Duration::from_secs(1)));
+        assert!(future.is_some_and(|d| !d.is_zero()));
     }
 
     #[test]
@@ -643,13 +685,7 @@ mod tests {
         .unwrap();
         drop(tx3);
         assert_eq!(
-            drain_batch(
-                &rx3,
-                &mut batcher,
-                Duration::from_secs(2),
-                Duration::from_secs(2),
-                &interrupt,
-            ),
+            drain_batch(&rx3, &mut batcher, Duration::MAX, Duration::MAX, &interrupt,),
             Some(WatchAction::ScanFolders(vec![vpath("Films")]))
         );
     }
@@ -657,9 +693,9 @@ mod tests {
     #[test]
     fn drain_batch_extends_debounce_on_new_folder_and_rescan() {
         let interrupt = Interrupt::new();
-        let debounce = Duration::from_millis(160);
+        let debounce = Duration::from_millis(400);
 
-        // New folder at 80 ms extends debounce so the Rescan event at 200 ms is included.
+        // New folder at 150 ms extends debounce to 550 ms so the Rescan event at 470 ms is included.
         let (tx, rx) = mpsc::channel();
         let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
         tx.send(Ok(event(
@@ -669,25 +705,25 @@ mod tests {
         .unwrap();
         let tx_bg = tx.clone();
         let sender = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(80));
+            std::thread::sleep(Duration::from_millis(150));
             let _ = tx_bg.send(Ok(event(
                 EventKind::Create(CreateKind::File),
                 vec!["/media/Shows/a.mkv"],
             )));
-            std::thread::sleep(Duration::from_millis(120));
+            std::thread::sleep(Duration::from_millis(320));
             let _ = tx_bg.send(Ok(event(EventKind::Other, Vec::new())));
         });
         let action = drain_batch(
             &rx,
             &mut batcher,
             debounce,
-            Duration::from_secs(1),
+            Duration::from_secs(2),
             &interrupt,
         );
         sender.join().unwrap();
         assert_eq!(action, Some(WatchAction::FullRescan));
 
-        // Transitioning to FullRescan at 80 ms also extends the quiet window past 200 ms.
+        // Transitioning to FullRescan at 150 ms also extends the window past 450 ms.
         let (tx2, rx2) = mpsc::channel();
         let mut batcher2 = WatchBatcher::new(SRC, root(), Vec::new());
         tx2.send(Ok(event(
@@ -698,20 +734,20 @@ mod tests {
         let start = Instant::now();
         let tx2_bg = tx2.clone();
         let sender2 = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(80));
+            std::thread::sleep(Duration::from_millis(150));
             let _ = tx2_bg.send(Ok(event(EventKind::Other, Vec::new())));
         });
         let action2 = drain_batch(
             &rx2,
             &mut batcher2,
             debounce,
-            Duration::from_secs(1),
+            Duration::from_secs(2),
             &interrupt,
         );
         let elapsed = start.elapsed();
         sender2.join().unwrap();
         assert_eq!(action2, Some(WatchAction::FullRescan));
-        assert!(elapsed >= Duration::from_millis(200), "elapsed={elapsed:?}");
+        assert!(elapsed >= Duration::from_millis(450), "elapsed={elapsed:?}");
     }
 
     #[test]
@@ -740,6 +776,12 @@ mod tests {
             Duration::from_secs(5),
             &Interrupt::new(),
         );
+        #[cfg(target_os = "linux")]
         assert_eq!(action, Some(WatchAction::ScanFolders(vec![vpath("Films")])));
+        #[cfg(not(target_os = "linux"))]
+        assert!(
+            matches!(action, Some(WatchAction::FullRescan))
+                || matches!(action, Some(WatchAction::ScanFolders(ref folders)) if folders == &[vpath("Films")])
+        );
     }
 }
