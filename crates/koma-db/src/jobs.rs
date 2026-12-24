@@ -1,0 +1,431 @@
+//! Probe storage and the persistent priority job queue in `library.db` (ADR-0027, ADR-0031).
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use koma_core::{
+    FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey, Job, JobId, JobKind, JobStore,
+    JobTarget, JobWrite, LibraryFile, MatchItem, MatchItemKind, MatchState, MediaTime, ProbeInfo,
+    StoreError,
+};
+use rusqlite::{OptionalExtension, Row};
+
+use crate::Databases;
+use crate::error::DbError;
+use crate::library::{
+    FILE, LibraryBatch, all, begin_batch, finish_batch, from_nanos, stored, stored_path,
+    to_store_error,
+};
+use crate::sqlite;
+use crate::user::millis;
+
+/// Reads for probing, matching and the job queue.
+impl Databases {
+    /// Returns the file row for `file`, including gone files, or `None` when no such row exists.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read, and [`DbError::UnknownValue`] for an
+    /// invalid stored path.
+    pub fn file(&self, file: FileId) -> Result<Option<LibraryFile>, DbError> {
+        let sql = "SELECT id, source, path, size, modified, gone IS NOT NULL, hash IS NOT NULL
+            FROM files WHERE id = ?1";
+        let library = sqlite::lock(&self.library);
+        let row = FILE.sqlite(
+            library
+                .query_one(sql, [file.0], |row| {
+                    <(i64, i64, String, i64, i64, bool, bool)>::try_from(row)
+                })
+                .optional(),
+        )?;
+        row.map(|(id, source, path, size, modified, gone, fingerprinted)| {
+            stored_path(source, path).map(|path| LibraryFile {
+                id: FileId(id),
+                path,
+                stat: FileStat {
+                    size: size.cast_unsigned(),
+                    modified: from_nanos(modified),
+                },
+                gone,
+                fingerprinted,
+            })
+        })
+        .transpose()
+    }
+
+    /// Returns the stored probe outcome for `file`, or `None` when the file is missing or has not been probed yet.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
+    pub fn file_probe(&self, file: FileId) -> Result<Option<FileProbe>, DbError> {
+        let sql = "SELECT duration, width, height, codec, hdr, probe_json, probe_error
+            FROM files WHERE id = ?1";
+        let library = sqlite::lock(&self.library);
+        let row = FILE.sqlite(
+            library
+                .query_one(sql, [file.0], |row| {
+                    <(
+                        Option<i64>,
+                        Option<u32>,
+                        Option<u32>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                    )>::try_from(row)
+                })
+                .optional(),
+        )?;
+        let Some((duration, width, height, video_codec, hdr, details_json, probe_error)) = row
+        else {
+            return Ok(None);
+        };
+        if let Some(error) = probe_error {
+            return Ok(Some(FileProbe::Failed(error)));
+        }
+        let Some(hdr) = hdr else {
+            return Ok(None);
+        };
+        Ok(Some(FileProbe::Ok(ProbeInfo {
+            duration: duration.map(MediaTime::from_nanos),
+            width,
+            height,
+            video_codec,
+            hdr: hdr_from_str(&hdr),
+            details_json,
+        })))
+    }
+
+    /// Returns the item snapshot needed to match `item`, or `None` when it does not exist.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
+    pub fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, DbError> {
+        let sql = "SELECT id, kind, show, season, episode, title, year, key, state
+            FROM items WHERE id = ?1";
+        let library = sqlite::lock(&self.library);
+        let row = FILE.sqlite(
+            library
+                .query_one(sql, [item.0], |row| {
+                    <(
+                        i64,
+                        String,
+                        Option<i64>,
+                        Option<u16>,
+                        Option<u16>,
+                        String,
+                        Option<u16>,
+                        Option<String>,
+                        String,
+                    )>::try_from(row)
+                })
+                .optional(),
+        )?;
+        Ok(row.map(
+            |(id, kind, show, season, episode, title, year, key, state)| MatchItem {
+                id: ItemId(id),
+                kind: match (kind.as_str(), show, episode) {
+                    ("film", ..) => MatchItemKind::Film,
+                    ("show", ..) => MatchItemKind::Show,
+                    (_, Some(show), Some(episode)) => MatchItemKind::Episode {
+                        show: ItemId(show),
+                        season,
+                        episode,
+                    },
+                    _ => MatchItemKind::Other,
+                },
+                title,
+                year,
+                key: key.map(ItemKey::stored),
+                state: match state.as_str() {
+                    "none" => MatchState::None,
+                    "review" => MatchState::Review,
+                    "found" => MatchState::Found,
+                    _ => MatchState::Chosen,
+                },
+            },
+        ))
+    }
+
+    /// Returns `(episode_id, season, episode)` for episodes of `show` with a known season whose match state is
+    /// `none` or `review`, ordered by season, episode and id.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
+    pub fn show_episodes_to_match(&self, show: ItemId) -> Result<Vec<(ItemId, u16, u16)>, DbError> {
+        let sql = "SELECT id, season, episode FROM items
+            WHERE show = ?1 AND season IS NOT NULL AND state IN ('none', 'review')
+            ORDER BY season, episode, id";
+        let library = sqlite::lock(&self.library);
+        let rows = all(&library, sql, [show.0], |row| {
+            <(i64, u16, u16)>::try_from(row)
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, season, episode)| (ItemId(id), season, episode))
+            .collect())
+    }
+
+    /// Returns the next ready job (`not_before <= now`) matching any kind in `kinds`, skipping any `match` job whose
+    /// target is `skip_item`, ordered by priority descending and then id ascending.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
+    pub fn next_job(
+        &self,
+        now: SystemTime,
+        kinds: &[JobKind],
+        skip_item: Option<ItemId>,
+    ) -> Result<Option<Job>, DbError> {
+        let want_fingerprint = kinds.contains(&JobKind::Fingerprint);
+        let want_probe = kinds.contains(&JobKind::Probe);
+        let want_match = kinds.contains(&JobKind::Match);
+        let sql = "SELECT id, kind, target, priority, attempts, not_before
+            FROM jobs
+            WHERE not_before <= ?1
+              AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match'))
+              AND (?5 IS NULL OR kind <> 'match' OR target <> ?5)
+            ORDER BY priority DESC, id
+            LIMIT 1";
+        let library = sqlite::lock(&self.library);
+        let skip = skip_item.map(|item| item.0);
+        FILE.sqlite(
+            library
+                .query_one(
+                    sql,
+                    (millis(now), want_fingerprint, want_probe, want_match, skip),
+                    read_job,
+                )
+                .optional(),
+        )
+    }
+}
+
+/// Probe and job-queue writes inside a [`LibraryBatch`].
+impl LibraryBatch<'_> {
+    /// Stores a successful probe result for `file` if it still has `stat` and is not gone. Non-positive `duration`,
+    /// `width` and `height` and empty `codec` are stored as `NULL`.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn set_probe(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        info: &ProbeInfo,
+    ) -> Result<bool, DbError> {
+        let (size, modified) = stored(stat);
+        let duration = info.duration.map(MediaTime::as_nanos).filter(|&ns| ns > 0);
+        let width = info.width.filter(|&w| w > 0);
+        let height = info.height.filter(|&h| h > 0);
+        let codec = info.video_codec.as_deref().filter(|text| !text.is_empty());
+        let sql = "UPDATE files
+            SET duration = ?4, width = ?5, height = ?6, codec = ?7, hdr = ?8, probe_json = ?9,
+                probe_error = NULL
+            WHERE id = ?1 AND size = ?2 AND modified = ?3 AND gone IS NULL";
+        let updated = self.run(
+            sql,
+            (
+                file.0,
+                size,
+                modified,
+                duration,
+                width,
+                height,
+                codec,
+                hdr_as_str(info.hdr),
+                info.details_json.as_deref(),
+            ),
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// Stores a probe failure message for `file` if it still has `stat` and is not gone, clearing any earlier probe
+    /// columns.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn set_probe_error(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        error: &str,
+    ) -> Result<bool, DbError> {
+        let (size, modified) = stored(stat);
+        let sql = "UPDATE files
+            SET duration = NULL, width = NULL, height = NULL, codec = NULL, hdr = NULL,
+                probe_json = NULL, probe_error = ?4
+            WHERE id = ?1 AND size = ?2 AND modified = ?3 AND gone IS NULL";
+        let updated = self.run(sql, (file.0, size, modified, error))?;
+        Ok(updated > 0)
+    }
+
+    /// Queues `target` with at least `priority`. If the same `(kind, target)` job already exists, its priority is
+    /// raised to `max(priority, excluded.priority)` without resetting its backoff state.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn enqueue_job(&self, target: JobTarget, priority: i32) -> Result<(), DbError> {
+        let (kind, id) = target_parts(target);
+        let sql = "INSERT INTO jobs (kind, target, priority, attempts, not_before)
+            VALUES (?1, ?2, ?3, 0, 0)
+            ON CONFLICT (kind, target) DO UPDATE SET priority = max(priority, excluded.priority)";
+        self.run(sql, (kind, id, priority)).map(drop)
+    }
+
+    /// Deletes a completed job.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn complete_job(&self, job: JobId) -> Result<(), DbError> {
+        self.run("DELETE FROM jobs WHERE id = ?1", [job.0])
+            .map(drop)
+    }
+
+    /// Increments `attempts` on `job` and sets its earliest retry time to `not_before`.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), DbError> {
+        let sql = "UPDATE jobs SET attempts = attempts + 1, not_before = ?2 WHERE id = ?1";
+        self.run(sql, (job.0, millis(not_before))).map(drop)
+    }
+}
+
+impl JobStore for Databases {
+    fn file(&self, file: FileId) -> Result<Option<LibraryFile>, StoreError> {
+        Databases::file(self, file).map_err(to_store_error)
+    }
+
+    fn file_probe(&self, file: FileId) -> Result<Option<FileProbe>, StoreError> {
+        Databases::file_probe(self, file).map_err(to_store_error)
+    }
+
+    fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, StoreError> {
+        Databases::match_item(self, item).map_err(to_store_error)
+    }
+
+    fn show_episodes_to_match(&self, show: ItemId) -> Result<Vec<(ItemId, u16, u16)>, StoreError> {
+        Databases::show_episodes_to_match(self, show).map_err(to_store_error)
+    }
+
+    fn next_job(
+        &self,
+        now: SystemTime,
+        kinds: &[JobKind],
+        skip_item: Option<ItemId>,
+    ) -> Result<Option<Job>, StoreError> {
+        Databases::next_job(self, now, kinds, skip_item).map_err(to_store_error)
+    }
+
+    fn write_jobs(
+        &self,
+        now: SystemTime,
+        change: &mut dyn FnMut(&dyn JobWrite) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let mut library = sqlite::lock(&self.library);
+        let batch = begin_batch(&mut library, &self.user, now).map_err(to_store_error)?;
+        change(&batch)?;
+        finish_batch(batch).map_err(to_store_error)
+    }
+}
+
+impl JobWrite for LibraryBatch<'_> {
+    fn set_fingerprint(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        hash: &[u8; 32],
+    ) -> Result<bool, StoreError> {
+        LibraryBatch::set_fingerprint(self, file, stat, hash).map_err(to_store_error)
+    }
+
+    fn set_probe(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        info: &ProbeInfo,
+    ) -> Result<bool, StoreError> {
+        LibraryBatch::set_probe(self, file, stat, info).map_err(to_store_error)
+    }
+
+    fn set_probe_error(
+        &self,
+        file: FileId,
+        stat: FileStat,
+        error: &str,
+    ) -> Result<bool, StoreError> {
+        LibraryBatch::set_probe_error(self, file, stat, error).map_err(to_store_error)
+    }
+
+    fn set_match(
+        &self,
+        item: ItemId,
+        key: &ItemKey,
+        by_user: bool,
+    ) -> Result<Option<ItemId>, StoreError> {
+        LibraryBatch::set_match(self, item, key, by_user).map_err(to_store_error)
+    }
+
+    fn needs_review(&self, item: ItemId) -> Result<(), StoreError> {
+        LibraryBatch::needs_review(self, item).map_err(to_store_error)
+    }
+
+    fn enqueue_job(&self, target: JobTarget, priority: i32) -> Result<(), StoreError> {
+        LibraryBatch::enqueue_job(self, target, priority).map_err(to_store_error)
+    }
+
+    fn complete_job(&self, job: JobId) -> Result<(), StoreError> {
+        LibraryBatch::complete_job(self, job).map_err(to_store_error)
+    }
+
+    fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), StoreError> {
+        LibraryBatch::fail_job(self, job, not_before).map_err(to_store_error)
+    }
+}
+
+fn hdr_as_str(hdr: HdrKind) -> &'static str {
+    match hdr {
+        HdrKind::Sdr => "sdr",
+        HdrKind::Hdr10 => "hdr10",
+        HdrKind::Hlg => "hlg",
+        HdrKind::DolbyVision => "dv",
+    }
+}
+
+fn hdr_from_str(hdr: &str) -> HdrKind {
+    match hdr {
+        "sdr" => HdrKind::Sdr,
+        "hdr10" => HdrKind::Hdr10,
+        "hlg" => HdrKind::Hlg,
+        _ => HdrKind::DolbyVision,
+    }
+}
+
+fn target_parts(target: JobTarget) -> (&'static str, i64) {
+    match target {
+        JobTarget::Fingerprint(file) => ("fingerprint", file.0),
+        JobTarget::Probe(file) => ("probe", file.0),
+        JobTarget::Match(item) => ("match", item.0),
+    }
+}
+
+fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
+    <(i64, String, i64, i32, i64, i64)>::try_from(row).map(
+        |(id, kind, target, priority, attempts, not_before)| {
+            let target = match kind.as_str() {
+                "fingerprint" => JobTarget::Fingerprint(FileId(target)),
+                "probe" => JobTarget::Probe(FileId(target)),
+                _ => JobTarget::Match(ItemId(target)),
+            };
+            Job {
+                id: JobId(id),
+                target,
+                priority,
+                attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
+                not_before: UNIX_EPOCH + Duration::from_millis(not_before.unsigned_abs()),
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests;

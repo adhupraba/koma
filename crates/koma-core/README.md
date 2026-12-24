@@ -22,8 +22,13 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `file_gone`, `listed`, `add_show`, `add_item`, `add_part`, `film_for_part`) — the object-safe blocking database contract used by
   the scanner.
 - `ItemKey` ([ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)) — the key of an item's state: `movie(id)`, `show(id)`,
-  `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()` and `stored(text)` back from it. Its
+  `tmdb_show_id()`, `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()` and `stored(text)` back from it. Its
   `Debug` leaves the key out, because it can hold a title.
+- `jobs` — media probe summary (`HdrKind`, `ProbeInfo`, `FileProbe`, `ProbeError`, `MediaProbe`), title search
+  (`SearchKind`, `SearchCandidate`, `SearchError`, `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
+  `job_priority`, `Job`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
+  `JobStore` / `JobWrite` contracts. `ProbeInfo`, `SearchCandidate` and `MatchItem` redact titles, keys and
+  `details_json` from `Debug` (ADR-0028).
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.
 - `Card` with `CardKind::{Film, Show, Episode, Other}` and `Progress::{Unwatched, InProgress, Watched}` — what the screens show of an item; `TitleQuery { kind, progress, order, limit }`,
@@ -57,9 +62,10 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `PlayerEvent::Tracks` names the subtitle track too, and `PlayerEvent::Subtitles` asks for one redraw: the subtitles
   to show have changed, also while paused.
   `Speed::new(thousandths)` takes 250 to 2,000. `gain(volume, boost)` turns two percentages into the factor for the samples, at most 4.0.
-- `fakes::MemoryRandomAccess` and `fakes::MemorySource` (feature `fakes`; always built for this crate's tests) — bytes and
-  directory trees in memory: `MemoryRandomAccess::{new, with_max_read, failing_at}` and
-  `MemorySource::{new, with_dir, with_dir_error, with_file}`.
+- `fakes::{MemoryRandomAccess, MemorySource, FakeProbe, FakeSearch}` (feature `fakes`; always built for this crate's
+  tests) — bytes, directory trees, probe results and title search answers in memory:
+  `MemoryRandomAccess::{new, with_max_read, failing_at}`, `MemorySource::{new, with_dir, with_dir_error, with_file}`,
+  `FakeProbe::{new, with_probe, with_error}` and `FakeSearch::{new, with_results, with_error}`.
 - `hw` ([ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)) — unforgeable capability tokens
   and zero-copy hardware surface descriptors shared between `koma-render` and `koma-ffmpeg`:
   `SemiPlanarFormat` (`Nv12`, `P010` with `bit_depth`, `bytes_per_component`, `chroma_dimensions`),

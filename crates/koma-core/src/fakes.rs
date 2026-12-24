@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use crate::{Entry, FileStat, Interrupt, MediaSource, RandomAccess, SourceError, VPath};
+use crate::{
+    Entry, FileStat, Interrupt, MediaProbe, MediaSource, ProbeError, ProbeInfo, RandomAccess,
+    SearchCandidate, SearchError, SearchKind, SourceError, TitleSearch, VPath,
+};
 
 /// A [`RandomAccess`] over bytes in memory, with optional short reads and an injected failure.
 #[derive(Debug)]
@@ -144,6 +147,115 @@ impl MediaSource for MemorySource {
     }
 }
 
+/// An in-memory [`MediaProbe`] for tests.
+#[derive(Clone, Debug, Default)]
+pub struct FakeProbe {
+    results: BTreeMap<String, Result<ProbeInfo, ProbeError>>,
+}
+
+impl FakeProbe {
+    /// An empty fake probe that reports [`SourceError::NotFound`] for every path.
+    #[must_use]
+    pub fn new() -> FakeProbe {
+        FakeProbe::default()
+    }
+
+    /// Configures a successful probe result for `path`.
+    #[must_use]
+    pub fn with_probe(mut self, path: &str, info: ProbeInfo) -> FakeProbe {
+        self.results.insert(path.to_owned(), Ok(info));
+        self
+    }
+
+    /// Configures a probe error for `path`.
+    #[must_use]
+    pub fn with_error(mut self, path: &str, error: ProbeError) -> FakeProbe {
+        self.results.insert(path.to_owned(), Err(error));
+        self
+    }
+}
+
+impl MediaProbe for FakeProbe {
+    fn probe(
+        &self,
+        _source: &dyn MediaSource,
+        path: &VPath,
+        interrupt: &Interrupt,
+    ) -> Result<ProbeInfo, ProbeError> {
+        if interrupt.is_triggered() {
+            return Err(ProbeError::Source(SourceError::Interrupted));
+        }
+        self.results
+            .get(path.path())
+            .cloned()
+            .unwrap_or(Err(ProbeError::Source(SourceError::NotFound)))
+    }
+}
+
+type SearchKey = (String, Option<u16>, bool);
+
+/// An in-memory [`TitleSearch`] for tests.
+#[derive(Clone, Debug, Default)]
+pub struct FakeSearch {
+    results: BTreeMap<SearchKey, Result<Vec<SearchCandidate>, SearchError>>,
+}
+
+impl FakeSearch {
+    /// An empty fake search that returns no candidates for every query.
+    #[must_use]
+    pub fn new() -> FakeSearch {
+        FakeSearch::default()
+    }
+
+    /// Configures the candidates returned for `(title, year, kind)`.
+    #[must_use]
+    pub fn with_results(
+        mut self,
+        title: &str,
+        year: Option<u16>,
+        kind: SearchKind,
+        candidates: Vec<SearchCandidate>,
+    ) -> FakeSearch {
+        self.results.insert(
+            (title.to_owned(), year, kind == SearchKind::Show),
+            Ok(candidates),
+        );
+        self
+    }
+
+    /// Configures an error returned for `(title, year, kind)`.
+    #[must_use]
+    pub fn with_error(
+        mut self,
+        title: &str,
+        year: Option<u16>,
+        kind: SearchKind,
+        error: SearchError,
+    ) -> FakeSearch {
+        self.results.insert(
+            (title.to_owned(), year, kind == SearchKind::Show),
+            Err(error),
+        );
+        self
+    }
+}
+
+impl TitleSearch for FakeSearch {
+    fn search(
+        &self,
+        title: &str,
+        year: Option<u16>,
+        kind: SearchKind,
+        interrupt: &Interrupt,
+    ) -> Result<Vec<SearchCandidate>, SearchError> {
+        if interrupt.is_triggered() {
+            return Err(SearchError::Interrupted);
+        }
+        let key = (title.to_owned(), year, kind == SearchKind::Show);
+        self.results.get(&key).cloned().unwrap_or(Ok(Vec::new()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;
@@ -244,5 +356,76 @@ mod tests {
         interrupt.trigger();
         assert_eq!(file.read_at(0, &mut buf), Err(SourceError::Interrupted));
         assert!(source.open(&path("missing.mkv"), interrupt).is_err());
+    }
+
+    #[test]
+    fn fake_probe_returns_configured_results_and_respects_interrupt() {
+        let info = ProbeInfo {
+            duration: crate::MediaTime::from_millis(500),
+            width: Some(1280),
+            height: Some(720),
+            video_codec: Some("h264".to_owned()),
+            hdr: crate::HdrKind::Sdr,
+            details_json: None,
+        };
+        let probe = FakeProbe::new()
+            .with_probe("ok.mkv", info.clone())
+            .with_error("bad.mkv", ProbeError::Unreadable("corrupt".to_owned()));
+        let source = MemorySource::new();
+        let path = |p: &str| VPath::new(SourceId(1), p).unwrap();
+        let interrupt = Interrupt::new();
+
+        assert_eq!(probe.probe(&source, &path("ok.mkv"), &interrupt), Ok(info));
+        assert_eq!(
+            probe.probe(&source, &path("bad.mkv"), &interrupt),
+            Err(ProbeError::Unreadable("corrupt".to_owned()))
+        );
+        assert_eq!(
+            probe.probe(&source, &path("missing.mkv"), &interrupt),
+            Err(ProbeError::Source(SourceError::NotFound))
+        );
+        interrupt.trigger();
+        assert_eq!(
+            probe.probe(&source, &path("ok.mkv"), &interrupt),
+            Err(ProbeError::Source(SourceError::Interrupted))
+        );
+    }
+
+    #[test]
+    fn fake_search_returns_configured_results_and_respects_interrupt() {
+        let candidate = SearchCandidate {
+            key: crate::ItemKey::movie(11),
+            title: "Glass Harbour".to_owned(),
+            original_title: None,
+            year: Some(1994),
+            kind: SearchKind::Film,
+        };
+        let search = FakeSearch::new()
+            .with_results(
+                "Glass Harbour",
+                Some(1994),
+                SearchKind::Film,
+                vec![candidate.clone()],
+            )
+            .with_error("Signal", None, SearchKind::Show, SearchError::RateLimited);
+        let interrupt = Interrupt::new();
+
+        assert_eq!(
+            search.search("Glass Harbour", Some(1994), SearchKind::Film, &interrupt),
+            Ok(vec![candidate])
+        );
+        assert_eq!(
+            search.search("Signal", None, SearchKind::Show, &interrupt),
+            Err(SearchError::RateLimited)
+        );
+        assert_eq!(
+            search.search("Unknown", None, SearchKind::Film, &interrupt),
+            Ok(Vec::new())
+        );
+        interrupt.trigger();
+        assert_eq!(
+            search.search("Glass Harbour", Some(1994), SearchKind::Film, &interrupt),
+            Err(SearchError::Interrupted)
+        );
     }
 }

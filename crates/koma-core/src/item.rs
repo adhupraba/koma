@@ -24,6 +24,12 @@ impl ItemKey {
         ItemKey(format!("tmdb:show:{id}"))
     }
 
+    /// The TMDB show id when this key has the form `tmdb:show:<id>`.
+    #[must_use]
+    pub fn tmdb_show_id(&self) -> Option<u64> {
+        self.0.strip_prefix("tmdb:show:")?.parse().ok()
+    }
+
     /// An episode of a show found at TMDB.
     #[must_use]
     pub fn episode(show: u64, season: u16, episode: u16) -> ItemKey {
@@ -109,6 +115,22 @@ mod tests {
             assert_eq!(key.as_str(), text);
             assert!(ItemKey::stored(text.to_owned()) == key, "{text}");
         }
+    }
+
+    #[test]
+    fn tmdb_show_id_parses_only_show_keys() {
+        assert_eq!(ItemKey::show(42).tmdb_show_id(), Some(42));
+        assert_eq!(ItemKey::movie(42).tmdb_show_id(), None);
+        assert_eq!(
+            ItemKey::unmatched_show("static bloom", Some(2019))
+                .unwrap()
+                .tmdb_show_id(),
+            None
+        );
+        assert_eq!(
+            ItemKey::stored("tmdb:show:abc".to_owned()).tmdb_show_id(),
+            None
+        );
     }
 
     #[test]

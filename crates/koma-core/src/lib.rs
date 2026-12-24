@@ -9,6 +9,7 @@ pub mod fakes;
 #[allow(unsafe_code)]
 pub mod hw;
 pub mod item;
+pub mod jobs;
 pub mod library;
 pub mod location;
 pub mod media;
@@ -19,6 +20,11 @@ pub mod subtitle;
 pub mod time;
 
 pub use item::{ItemKey, ItemState, Progress};
+pub use jobs::{
+    FileProbe, HdrKind, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, MatchItem,
+    MatchItemKind, MatchState, MediaProbe, ProbeError, ProbeInfo, SearchCandidate, SearchError,
+    SearchKind, TitleSearch, job_priority,
+};
 pub use library::{
     Card, CardKind, FileId, FileStat, ItemFile, ItemId, ItemKind, LibraryCounts, LibraryFile,
     LibraryStore, LibraryWrite, SearchHits, StoreError, TitleKind, TitleOrder, TitleQuery,

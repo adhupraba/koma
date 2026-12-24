@@ -18,7 +18,7 @@ use crate::sqlite;
 use crate::title::{clean, sort_title};
 use crate::user::{UserDb, millis};
 
-const FILE: DbFile = DbFile::Library;
+pub(crate) const FILE: DbFile = DbFile::Library;
 
 /// How long a missing file and the state of a missing item stay (ADR-0027), in milliseconds.
 const KEPT: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -125,6 +125,13 @@ impl LibraryBatch<'_> {
         let sql = "INSERT INTO files (source, path, size, modified) VALUES (?1, ?2, ?3, ?4)
             ON CONFLICT (source, path) DO UPDATE SET
                 hash = CASE WHEN size = excluded.size AND modified = excluded.modified THEN hash END,
+                duration = CASE WHEN size = excluded.size AND modified = excluded.modified THEN duration END,
+                width = CASE WHEN size = excluded.size AND modified = excluded.modified THEN width END,
+                height = CASE WHEN size = excluded.size AND modified = excluded.modified THEN height END,
+                codec = CASE WHEN size = excluded.size AND modified = excluded.modified THEN codec END,
+                hdr = CASE WHEN size = excluded.size AND modified = excluded.modified THEN hdr END,
+                probe_json = CASE WHEN size = excluded.size AND modified = excluded.modified THEN probe_json END,
+                probe_error = CASE WHEN size = excluded.size AND modified = excluded.modified THEN probe_error END,
                 size = excluded.size, modified = excluded.modified, gone = NULL
             RETURNING id";
         let (size, modified) = stored(stat);
@@ -260,12 +267,53 @@ impl LibraryBatch<'_> {
             let sql = "UPDATE item_files SET file = ?1 WHERE file = ?2";
             self.run(sql, [gone, new])?;
         }
-        let sql = "DELETE FROM files WHERE id = ?1 RETURNING source, path, modified";
-        let (source, path, modified) =
-            self.row(sql, [new], |row| <(i64, String, i64)>::try_from(row))?;
-        let sql =
-            "UPDATE files SET source = ?2, path = ?3, modified = ?4, gone = NULL WHERE id = ?1";
-        self.run(sql, (gone, source, path, modified))?;
+        // Preserve any probe job attached to the new path when the moved file has not been probed yet.
+        let sql = "UPDATE OR IGNORE jobs SET target = ?1
+            WHERE kind = 'probe' AND target = ?2
+              AND EXISTS (SELECT 1 FROM files WHERE id = ?1 AND hdr IS NULL AND probe_error IS NULL)";
+        self.run(sql, [gone, new])?;
+        let sql = "DELETE FROM files WHERE id = ?1
+            RETURNING source, path, modified, duration, width, height, codec, hdr, probe_json, probe_error";
+        let (source, path, modified, duration, width, height, codec, hdr, probe_json, probe_error) =
+            self.row(sql, [new], |row| {
+                <(
+                    i64,
+                    String,
+                    i64,
+                    Option<i64>,
+                    Option<i64>,
+                    Option<i64>,
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                    Option<String>,
+                )>::try_from(row)
+            })?;
+        let sql = "UPDATE files SET source = ?2, path = ?3, modified = ?4, gone = NULL,
+                duration = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?5 ELSE duration END,
+                width = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?6 ELSE width END,
+                height = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?7 ELSE height END,
+                codec = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?8 ELSE codec END,
+                hdr = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?9 ELSE hdr END,
+                probe_json = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?10 ELSE probe_json END,
+                probe_error = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?11 ELSE probe_error END
+            WHERE id = ?1";
+        self.run(
+            sql,
+            (
+                gone,
+                source,
+                path,
+                modified,
+                duration,
+                width,
+                height,
+                codec,
+                hdr,
+                probe_json,
+                probe_error,
+            ),
+        )?;
         self.drop_empty(&items, Some(self.missing_since))?;
         Ok(gone)
     }
@@ -678,7 +726,7 @@ impl LibraryBatch<'_> {
 /// Statements.
 impl LibraryBatch<'_> {
     /// Changes rows and tells how many.
-    fn run(&self, sql: &str, params: impl Params) -> Result<usize, DbError> {
+    pub(crate) fn run(&self, sql: &str, params: impl Params) -> Result<usize, DbError> {
         FILE.sqlite(self.library.execute(sql, params))
     }
 
@@ -693,12 +741,12 @@ impl LibraryBatch<'_> {
     }
 
     /// The one value that there is.
-    fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<T, DbError> {
+    pub(crate) fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<T, DbError> {
         self.row(sql, params, |row| row.get(0))
     }
 
     /// The row, if there is one.
-    fn one<T>(
+    pub(crate) fn one<T>(
         &self,
         sql: &str,
         params: impl Params,
@@ -732,7 +780,7 @@ pub(crate) fn stored_path(source: i64, path: String) -> Result<VPath, DbError> {
 }
 
 /// Size and time as they are stored. The bits of the size stay, so no size is refused.
-fn stored(stat: FileStat) -> (i64, i64) {
+pub(crate) fn stored(stat: FileStat) -> (i64, i64) {
     (stat.size.cast_signed(), nanos(stat.modified))
 }
 
@@ -744,12 +792,12 @@ fn nanos(time: SystemTime) -> i64 {
     }
 }
 
-fn from_nanos(nanos: i64) -> SystemTime {
+pub(crate) fn from_nanos(nanos: i64) -> SystemTime {
     let part = |nanos: i64| Duration::from_nanos(nanos.unsigned_abs());
     UNIX_EPOCH + part(nanos.max(0)) - part(nanos.min(0))
 }
 
-fn begin_batch<'a>(
+pub(crate) fn begin_batch<'a>(
     library: &'a mut Connection,
     user: &'a UserDb,
     now: SystemTime,
@@ -769,14 +817,14 @@ fn begin_batch<'a>(
     Ok(batch)
 }
 
-fn finish_batch(batch: LibraryBatch<'_>) -> Result<(), DbError> {
+pub(crate) fn finish_batch(batch: LibraryBatch<'_>) -> Result<(), DbError> {
     for item in batch.added.take() {
         batch.use_choice(item)?;
     }
     FILE.sqlite(batch.library.commit())
 }
 
-fn to_store_error(error: DbError) -> StoreError {
+pub(crate) fn to_store_error(error: DbError) -> StoreError {
     match error {
         DbError::Damaged(_) => StoreError::Damaged,
         other => StoreError::Failed(other.to_string()),
