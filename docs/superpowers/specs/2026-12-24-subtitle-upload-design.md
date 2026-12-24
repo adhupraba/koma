@@ -85,7 +85,8 @@ pub struct Picture<'a> { /* … */ pub staged_subtitles: Option<SubtitleSlot> } 
 - **Size:** made at the first box, for that box rounded up to a power of two, at least 1 MiB and at most the whole canvas, or exactly the box when that is above the device's `max_buffer_size`; replaced by a larger ring when
   a box does not fit **[Call]**. Old buffers die with their old pool. Ordinary text then needs 5 to 20 MiB; full-frame typesetting needs
   106 MB at 3072 × 1728 and 166 MB at 3840 × 2160, on top of the canvases (up to 133 MB at 4K). No budget covers this memory today.
-- Freed when `CanvasQueue::free` is called now (no track selected, film closed) and when the canvas size changes.
+- Freed when `CanvasQueue::free` is called now (no track selected, film closed). A new canvas size keeps the ring as long as the boxes fit,
+  so after the window shrinks the larger buffers stay until then.
 - Slots must be dropped after the `CanvasQueue` lock is released: dropping calls into wgpu, and the UI thread only tries that lock.
 - `Player::drop` must also wait for the subtitle thread when it has a device, as it does for the video thread (`GpuExit`, called `VideoExit` before; up to 2 s), so that no
   thread touches the device afterwards. A sidecar read that hangs in the system can then delay closing by 2 s instead of 0.1 s.
@@ -99,7 +100,7 @@ pub struct Picture<'a> { /* … */ pub staged_subtitles: Option<SubtitleSlot> } 
 | A newer slot, direct image or `None` arrives before a draw | the pending slot is dropped, so an old image does not overwrite a newer one |
 | A direct upload between a draw that recorded a copy and the submit of its encoder | not allowed: wgpu runs `write_texture` before the encoders of the next submit, so the old image would overwrite the new one. The caller submits first, as the viewer does |
 | No active frame, or a draw refused before its passes | the slot stays pending for the next draw |
-| `draw_gpu` fails after recording | the texture's content is unknown: the renderer hides the subtitles, and the viewer gives the canvas again at the next draw |
+| `draw_gpu` fails after recording | the texture's content is unknown: the renderer hides the subtitles, and the viewer gives the canvas again at the next draw (only then: `Renderer::has_subtitles`) |
 | The caller drops a `draw` encoder unsubmitted, or `draw_gpu` fails after recording | the buffer is mapped again and returns to the ring, as for `upload_staged`; the image has to be given again |
 | The device is lost | its buffers cannot be mapped: `write` drops the buffer and returns `StagingFull`, without a panic, also after the ring is remade and for staged video. The UI thread's direct upload then meets the lost device as it does today |
 
@@ -155,7 +156,8 @@ is updated with pull request 1.
 
 ## 11. Risks
 - **The subtitle thread gets the copy.** The typeset script takes 8.3 ms mean and 10 ms p95 at 1920 × 1080; 3072 × 1728 has 2.56 times the pixels, so perhaps 21 and
-  26 ms if it scales with them. Measured with the fill: 25 to 30 ms mean and up to 36 ms p95, with one change of about 1,510 over 41.7 ms (V-115, closed). With a fill of up to 20 ms, as in the benchmark, heavy scenes can pass 41.7 ms. Subtitles are then late, not the video. Measure render
+  26 ms if it scales with them. Measured with the fill: 25 to 30 ms mean and up to 36 ms p95, with one change of about 1,510 over 41.7 ms (V-115, closed). That is the steady state:
+  of the first 5 changes of each run, 24 of 60 took over 41.7 ms (see performance). With a fill of up to 20 ms, as in the benchmark, heavy scenes can pass 41.7 ms. Subtitles are then late, not the video. Measure render
   and fill together. If it matters, upload several smaller boxes instead of one.
 - **AMD fill under load** was up to about 5 times slower than today's copy on the UI thread; the synthetic load may exaggerate this.
 - **Memory:** see section 4. If it is too much, stop sending canvases that have a slot, at the cost of a redraw for a new renderer.

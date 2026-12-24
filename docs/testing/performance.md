@@ -413,8 +413,9 @@ decoding, mains power, balanced profile, one GPU at a time, three runs each, sta
 The clips are those of step 6d with their subtitles as the default track, and without sound. "Light" is a synthetic
 1920 × 1080 H.264 SDR clip at 24 fps with the same typeset script. "Off" is the clip without its subtitle track.
 Cells are p50 / p99 in ms, medians of the three runs, with the worst run's p99 in parentheses. "Changes" are only the UI
-frames in which the subtitles changed: about 190 a run for typeset, 8 for each second and 50 for each frame, so for
-those two the p99 is the longest one or nearly so.
+frames in which the subtitles changed, also to nothing: about 190 a run for typeset, 9 for each second (8 uploads) and 62 to 69
+for each frame (49 to 52 uploads), so for those two the p99 is the longest one or nearly so. All four columns leave out the first 10 samples
+of a run when there are more than 20.
 
 | GPU | Clip | UI thread, direct | UI thread, staged | Changes, direct | Changes, staged |
 |---|---|---|---|---|---|
@@ -442,7 +443,7 @@ those two the p99 is the longest one or nearly so.
   more than the runs differ. The copy is recorded right after that pass; whether it causes this was not traced. The copy has no timestamps of its own.
   The GPU sum with subtitles stays above the 6.06 ms period of the AMD laptop's 165 Hz panel at p99, as before.
 - **Drawing and staging** were timed on the subtitle thread with temporary code that is not in the repository, two runs
-  per clip, first 5 changes left out. Mean / p95 / maximum in ms, each the worse of the two runs; the first column includes the second:
+  per clip, with the first 5 changes of each run left out here and given below. Mean / p95 / maximum in ms, each the worse of the two runs; the first column includes the second:
 
 | GPU | Clip | Draw and stage | Stage only |
 |---|---|---|---|
@@ -451,9 +452,24 @@ those two the p99 is the longest one or nearly so.
 | RTX 4060 | typeset ASS | 25.48 / 29.07 / 31.55 | 2.09 / 2.66 / 3.17 |
 | RTX 4060 | light, typeset ASS | 29.29 / 36.47 / 41.98 | 2.09 / 2.99 / 6.50 |
 
-  A 24 fps picture lasts 41.7 ms: one change of about 1,510 was longer. The typeset script fits, but with little room, and it
+  A 24 fps picture lasts 41.7 ms: in this steady state one change of about 1,510 was longer. The typeset script then fits, but with little room, and it
   would not fit 30 fps every time. The time goes into drawing, not into staging. The full-frame picture that
   changes each second takes 35 to 38 ms, and at most 40.0 ms (four changes per run).
+- **The first changes are slower and often late.** Of the 60 left out above (5 in each of 12 runs, the full-frame clip included), 24
+  took over 41.7 ms to draw and stage, and 12 of those also without the staging. Highest of the two runs per clip, in ms:
+
+| GPU | Clip | Draw and stage | Stage only |
+|---|---|---|---|
+| AMD 780M | typeset ASS | 96.3 | 36.2 |
+| AMD 780M | light, typeset ASS | 60.5 | 29.7 |
+| AMD 780M | full-frame PGS, each second | 106.5 | 40.5 |
+| RTX 4060 | typeset ASS | 66.4 | 24.1 |
+| RTX 4060 | light, typeset ASS | 56.0 | 14.5 |
+| RTX 4060 | full-frame PGS, each second | 61.5 | 13.5 |
+
+  The slow staging is probably the making of the ring's five buffers, at the first canvas and again when a box does not fit; this was not
+  traced. The subtitles are late then, not the video. These runs made a new ring at each canvas size. Now the ring stays when the size
+  changes; no figure here was measured again with that, and resizing the window has not been measured.
 
 - **The slow RTX 4060 of the design was not met.** The copy-only benchmark took 15 ms for a direct upload on an otherwise
   idle card. In the viewer the light clip's direct upload took 2.5 ms p50. `nvidia-smi`, sampled every 200 ms, showed P0 or P3
