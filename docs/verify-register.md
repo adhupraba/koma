@@ -60,7 +60,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | | **Licences and dependencies** | | | | |
 | V-68 | Licence and redistribution terms of the Jellyfish test clips | [sample media](testing/sample-media.md#public-samples) | before a clip is committed or fetched by CI | Claude | Open |
 | V-78 | Licence and redistribution terms of the FFmpeg test-suite audio files used by spike S4 | [sample media](testing/sample-media.md#public-samples) | before a file is committed or fetched by CI | Claude | Open |
-| V-30 | CDLA-Permissive-2.0 data (webpki-roots) if it appears in the tree | [ADR-0010](adr/0010-licensing-policy.md) | when it appears | Claude | Open |
 | V-31 | FFmpeg's "LGPL 2.1 or later" is GPL-3.0-compatible (only for licence option 2) | [ADR-0010](adr/0010-licensing-policy.md) | only if the owner picks option 2 | Claude | Open |
 | V-32 | SignPath Foundation accepts binaries with Slint's Royalty-free terms | [ADR-0010](adr/0010-licensing-policy.md), [signing](release/signing.md) | before the first signed release | Owner | Open |
 | V-74 | SignPath can sign each file separately as `cargo-packager` calls `sign-windows` (application, uninstaller, installer) | [ADR-0035](adr/0035-windows-signing-provider.md), [signing](release/signing.md) | before the first signed release | Claude | Open |
@@ -74,8 +73,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-38 | `souvlaki` for media keys and now playing | [design §10.3](superpowers/specs/2026-12-01-koma-design.md#103-input-and-focus--adr-0013) | phase 1 | Claude | Open |
 | V-39 | `cargo-about` for third-party notices | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 | Claude | Open |
 | | **Network** | | | | |
-| V-40 | HTTP client crate on rustls | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 (`koma-net`) | Claude | Open |
-| V-41 | System proxy support per OS with that client | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 | Claude | Open |
+| V-41 | System proxy support per OS with `ureq` (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` env vars work; Windows and macOS GUI proxy settings are not read automatically by `ureq`) | [ADR-0029](adr/0029-network-tls-and-credentials.md), [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md) | phase 1/OS check on Windows and macOS | Claude | Open |
 | V-42 | `keyring` works through the Secret portal in Flatpak | [ADR-0029](adr/0029-network-tls-and-credentials.md) | phase 1 | Claude | Open |
 | | **Build, packaging and release** | | | | |
 | V-43 | FFmpeg configure flag list against the pinned version. The step 3 subset was checked against FFmpeg 9.1's `configure` on 2026-12-09 (threads, zlib and dav1d enabled explicitly under `--disable-autodetect`) and builds on all three OSes in CI; the Linux hardware flags (`--enable-vulkan`, `--enable-vaapi`, `--enable-libdrm` with pinned `Vulkan-Headers` 1.4.341.0) were checked against FFmpeg 9.1's `configure` on 2026-12-15, leaving Windows and macOS hardware flags until their S1 spikes run | [ADR-0038](adr/0038-ffmpeg-build-adds-libswresample.md), [step 5b design §6.4](superpowers/specs/2026-12-13-koma-render-step5-design.md#64-ffmpeg-linux-hardware-build-xtask-and-koma-ffmpeg) | Windows and macOS S1 spikes (remaining hardware flags) | Claude | Open |
@@ -102,6 +100,14 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-100 | GPG fingerprints of the pinned tarballs on the projects' own pages (keys checked from keyservers only; HarfBuzz/FriBidi publish no signature) | [ffmpeg.toml](../xtask/ffmpeg.toml), [pins.rs](../xtask/src/ffmpeg/pins.rs) | check each project's own key page | Claude | Open |
 | V-114 | Mapped upload memory is slow to read, so the canvas is composed in normal memory | [subtitle upload design §3](superpowers/specs/2026-12-24-subtitle-upload-design.md#3-approach) | only if composing straight into the buffer is considered | Claude | Open |
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
+
+## Closed on 2026-12-25
+Closed by building `koma-net` (phase 1 step 9-1, [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md)).
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-30: CDLA-Permissive-2.0 data (`webpki-roots`) if it appears in the tree | `webpki-root-certs 1.0.12` (`CDLA-Permissive-2.0`) appeared only as a `wasm32`-scoped transitive dependency of `rustls-platform-verifier 0.7.1`; never shipped on desktop; crate-scoped exception added in `deny.toml` | [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md) |
+| V-40: HTTP client crate on rustls | chose `ureq 3.6` (`rustls-no-provider`, `platform-verifier`, `socks-proxy`, `gzip`) with `rustls 0.23` (`ring`) — blocking to match `TitleSearch`, `koma-library`, and `koma-db`, with OS certificate verification and no Tokio dependency | [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md) |
 
 ## Closed on 2026-12-24
 Closed by the owner's checks by hand of the gallery and of `koma-viewer`, by the measurements of the staged subtitle upload, and by building `koma-db`.

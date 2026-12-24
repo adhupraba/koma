@@ -1,0 +1,30 @@
+[package]
+name = "koma-net"
+description = "Koma's HTTP client: OS TLS verification, redirect and scheme policy, offline mode, rate limiting, retries, disk cache and redacted logging (ADR-0029)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Exposes FakeHttpClient for tests in downstream crates (koma-metadata, koma-artwork).
+fakes = []
+
+[dependencies]
+koma-core = { path = "../koma-core" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "socks-proxy", "gzip"] }
+url = "2.5.9"
+
+[dev-dependencies]
+koma-features = { path = "../koma-features" }
+tempfile = "3"

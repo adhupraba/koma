@@ -43,6 +43,8 @@ exceptions = [
     { crate = "error-code", allow = ["BSL-1.0"] },
     # ADR-0064: transitive xxhash-rust dependency via notify 9.0.1 (Boost Software License 1.0).
     { crate = "xxhash-rust", allow = ["BSL-1.0"] },
+    # ADR-0065: wasm32-only transitive webpki-root-certs dependency via rustls-platform-verifier 0.7.1 (never shipped on desktop).
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
     # ADR-0003 / ADR-0010: Slint crates under Royalty-free 2.0 (never allow GPL-3.0).
     { crate = "slint", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
     { crate = "slint-build", allow = ["LicenseRef-Slint-Royalty-free-2.0"] },
