@@ -35,14 +35,14 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - The version is read before any table (`version`): a schema that a newer SQLite wrote looks damaged to this one.
 - A database moves together with its `-wal`, `-shm` and `-journal` files (`files::rename`).
 - A change of `user.db` is one statement, so none is ever half done. A setting gets a typed call and no caller sees its name or text.
+- A statement that writes and returns a row runs through `query_one`, never `query_row`. `query_row` stops at the row, and rusqlite drops
+  the error of the commit that follows, so it would report a change that was not saved (rusqlite 0.44.0, 2026-12-24). `execute` is fine.
 - The id of a removed source is never given to another one: `library.db` may still hold files of the old one.
 - A released migration is never edited. The table `meta` stays in every version, because an older Koma reads from it who wrote the file.
 
 ## Facts
 - On Windows SQLite reports a folder in the place of a file as `SQLITE_CANTOPEN_ISDIR` (526), on Linux as `SQLITE_CANTOPEN` (14)
   (source of SQLite 3.55.0, 2026-12-24). Compare the low byte.
-- Foreign keys are on without a pragma: the build script of `libsqlite3-sys` 0.41.0 passes `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`
-  (2026-12-24). The tests fail if an upgrade drops it.
 - `VACUUM INTO` keeps `user_version` and `application_id`, works on a read-only connection, and syncs the copy unless `synchronous` is `OFF`.
 
 ## How to test

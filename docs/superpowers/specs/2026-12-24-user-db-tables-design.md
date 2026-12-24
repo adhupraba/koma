@@ -40,7 +40,10 @@ offline_mode() / set_offline_mode(bool)   subtitle_style() / set_subtitle_style(
 All return a `Result` with `DbError`.
 
 ## 4. Rules
-- **One statement per change**, so a crash never leaves half of one, and saving a position cannot undo a mark that was set meanwhile.
+- **One statement per change**, so a crash never leaves half of one, and saving a position cannot undo a mark that was set meanwhile. A call
+  returns success only after the commit.
+- **Refused values:** an empty root and a negative position, by a `CHECK` of the table. A stored folder path that Koma would not write is
+  `DbError::UnknownValue`, not damage: the file is sound, and restoring a backup would be the wrong answer.
 - **Keys** are built only by `ItemKey`, in the forms of ADR-0062. Its `Debug` leaves the key out, because it can hold a title (ADR-0028).
 - **A source** is found by its root. Adding the same root again keeps the id and the folders and takes the new name **[Call]**. Roots are
   compared as text, so the caller gives them in one form. A root is text: a folder whose path is not valid Unicode cannot be a source **[Call]**.
@@ -57,8 +60,15 @@ All return a `Result` with `DbError`.
 ## 5. Known limits
 - `UserDb` is reached through `Databases`, which one thread uses at a time. Saving a position must not wait for a scan, so the two files
   have to be usable from two threads before the scanner writes. That comes with the tables of `library.db`.
-- On Windows two spellings of one folder that differ in case are two roots.
+- Roots are compared as text. Two spellings of one folder, such as with and without a `/` at the end or, on Windows, in another case, are two
+  sources.
+- A folder whose path is not valid Unicode cannot be a source.
+- A source that moves to another place is a new source, and what was chosen for its folders is lost. The state of its items stays.
+- What was chosen for a folder stays under its path when the folder is renamed or deleted, and counts again if a folder of that name comes back.
+- One folder path that Koma does not know makes `source_folders` fail for the whole source.
+- The time of the last playing is that of the computer's clock. After the clock was set back, an older position can count as the newer one.
 
 ## 6. Tests
-Real files in temporary folders, opened again between writing and reading: every call, a source that does not exist, values Koma does not
-know, and every call with its table missing. No coverage exclusion.
+Real files in temporary folders. Sources, item state and the offline mode are also read after the files were opened again; the other tests
+read through the connection that wrote. Covered are every call, a commit that fails, a source that does not exist, refused values, values
+Koma does not know, and every call with its table missing. No coverage exclusion.

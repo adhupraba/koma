@@ -1,5 +1,7 @@
 //! Where bytes live: a source and a path inside it.
 
+use std::fmt;
+
 /// The id of a configured source (a local folder, a share, a server), as stored in `user.db`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourceId(pub i64);
@@ -57,8 +59,8 @@ impl VPath {
     }
 }
 
-/// A place where Koma looks for videos, as the user added it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A place where Koma looks for videos, as the user added it. Its `Debug` shows only the id (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
 pub struct Source {
     /// Its id, which no later source gets.
     pub id: SourceId,
@@ -68,8 +70,16 @@ pub struct Source {
     pub root: String,
 }
 
-/// What the user chose for a folder of a source.
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Source")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the user chose for a folder of a source. Its `Debug` leaves the path out (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
 pub struct SourceFolder {
     /// The folder.
     pub path: VPath,
@@ -77,6 +87,16 @@ pub struct SourceFolder {
     pub included: bool,
     /// Whether it is a favourite.
     pub favourite: bool,
+}
+
+impl fmt::Debug for SourceFolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SourceFolder")
+            .field("source", &self.path.source())
+            .field("included", &self.included)
+            .field("favourite", &self.favourite)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a path was rejected by [`VPath::new`].
@@ -134,6 +154,25 @@ mod tests {
         for (path, error) in cases {
             assert_eq!(VPath::new(SourceId(1), path), Err(error), "{path:?}");
         }
+    }
+
+    #[test]
+    fn debug_output_of_sources_holds_no_name_or_path() {
+        let source = Source {
+            id: SourceId(3),
+            name: "Films".to_owned(),
+            root: "/films".to_owned(),
+        };
+        assert_eq!(format!("{source:?}"), "Source { id: SourceId(3), .. }");
+        let folder = SourceFolder {
+            path: VPath::new(SourceId(3), "Noir").unwrap(),
+            included: true,
+            favourite: false,
+        };
+        assert_eq!(
+            format!("{folder:?}"),
+            "SourceFolder { source: SourceId(3), included: true, favourite: false, .. }"
+        );
     }
 
     #[test]

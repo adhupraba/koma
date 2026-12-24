@@ -56,6 +56,7 @@ fn a_new_file_gets_its_mark_version_and_settings() {
         assert_eq!(number(&connection, "PRAGMA user_version"), 2);
         assert_eq!(number(&connection, "PRAGMA synchronous"), synchronous);
         assert_eq!(number(&connection, "PRAGMA fullfsync"), fullfsync);
+        assert_eq!(number(&connection, "PRAGMA foreign_keys"), 1);
         assert_eq!(text(&connection, "PRAGMA journal_mode"), "wal");
         assert_eq!(
             text(&connection, "SELECT title FROM films"),

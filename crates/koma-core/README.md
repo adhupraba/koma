@@ -15,7 +15,7 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   Medium, Large}`, `SubtitleColour::{White, Yellow}` and `SubtitleBackground::{Outline, Box}` (all `Copy`, `Hash`);
   default is Medium, White, Outline.
 - `SourceId(i64)` — a source's id in `user.db`. `Source { id, name, root }` is a source, `SourceFolder { path, included, favourite }`
-  what the user chose for one of its folders.
+  what the user chose for one of its folders. The `Debug` of both leaves names and paths out.
 - `ItemKey` ([ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)) — the key of an item's state: `movie(id)`, `show(id)`,
   `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()`. Its
   `Debug` leaves the key out, because it can hold a title.

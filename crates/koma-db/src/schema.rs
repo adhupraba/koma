@@ -23,7 +23,7 @@ pub(crate) const CURRENT: Schemas = Schemas {
         CREATE TABLE sources (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
-            root TEXT NOT NULL UNIQUE
+            root TEXT NOT NULL UNIQUE CHECK (root <> '')
         ) STRICT;
         CREATE TABLE source_folders (
             source INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
@@ -35,7 +35,7 @@ pub(crate) const CURRENT: Schemas = Schemas {
         -- position in nanoseconds; played is when it was saved, in milliseconds since 1970.
         CREATE TABLE user_state (
             key TEXT PRIMARY KEY,
-            position INTEGER NOT NULL DEFAULT 0,
+            position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0),
             played INTEGER,
             watched INTEGER NOT NULL DEFAULT 0,
             favourite INTEGER NOT NULL DEFAULT 0

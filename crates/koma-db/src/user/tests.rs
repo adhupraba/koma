@@ -66,6 +66,65 @@ fn the_id_of_a_removed_source_is_not_used_again() {
 }
 
 #[test]
+fn a_source_that_cannot_be_committed_is_an_error() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    // SQLite checks a deferred reference when it commits, after the new id was returned.
+    user.0
+        .execute_batch(
+            "CREATE TABLE late (source INTEGER REFERENCES sources DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER break_commit AFTER INSERT ON sources
+            BEGIN INSERT INTO late VALUES (-1); END;",
+        )
+        .unwrap();
+    let error = Err(DbError::Sqlite {
+        file: DbFile::User,
+        code: 787,
+    });
+    assert_eq!(user.add_source("Films", "/films"), error);
+    assert_eq!(user.sources(), Ok(vec![]));
+}
+
+#[test]
+fn values_that_make_no_sense_are_refused() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let refused = DbError::Sqlite {
+        file: DbFile::User,
+        code: 275,
+    };
+    assert_eq!(user.add_source("Films", ""), Err(refused.clone()));
+    assert_eq!(user.sources(), Ok(vec![]));
+    let film = ItemKey::movie(1);
+    let save = |nanos| user.set_position(&film, MediaTime::from_nanos(nanos), UNIX_EPOCH);
+    assert_eq!(save(-1), Err(refused.clone()));
+    save(5).unwrap();
+    assert_eq!(save(-1), Err(refused));
+    let position = user.item_state(&film).unwrap().position;
+    assert_eq!(position, MediaTime::from_nanos(5));
+}
+
+#[test]
+fn saving_a_position_keeps_the_marks() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let film = ItemKey::movie(1);
+    user.set_watched(&film, true).unwrap();
+    user.set_favourite(&film, true).unwrap();
+    let position = MediaTime::from_nanos(5);
+    user.set_position(&film, position, UNIX_EPOCH).unwrap();
+    let state = ItemState {
+        position,
+        watched: true,
+        favourite: true,
+    };
+    assert_eq!(user.item_state(&film), Ok(state));
+}
+
+#[test]
 fn a_root_that_is_added_again_stays_one_source() {
     let folder = Folder::new();
     let databases = folder.open();
@@ -142,7 +201,7 @@ fn a_folder_of_no_source_is_an_error() {
 }
 
 #[test]
-fn a_path_that_koma_does_not_write_is_damage() {
+fn a_path_that_koma_does_not_write_is_an_error_of_its_own() {
     let folder = Folder::new();
     let databases = folder.open();
     let user = databases.user();
@@ -150,8 +209,8 @@ fn a_path_that_koma_does_not_write_is_damage() {
     user.0
         .execute_batch("INSERT INTO source_folders (source, path) VALUES (1, '../up');")
         .unwrap();
-    let damaged = Err(DbError::Damaged(DbFile::User));
-    assert_eq!(user.source_folders(id), damaged);
+    let unknown = Err(DbError::UnknownValue(DbFile::User));
+    assert_eq!(user.source_folders(id), unknown);
 }
 
 #[test]

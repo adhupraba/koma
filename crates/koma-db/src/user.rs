@@ -22,13 +22,14 @@ impl UserDb {
     /// Roots are compared as text.
     ///
     /// # Errors
-    /// See [`UserDb`].
+    /// See [`UserDb`]. An empty root is [`DbError::Sqlite`] with the code 275.
     pub fn add_source(&self, name: &str, root: &str) -> Result<SourceId, DbError> {
         let sql = "INSERT INTO sources (name, root) VALUES (?1, ?2)
             ON CONFLICT (root) DO UPDATE SET name = excluded.name RETURNING id";
+        // Not `query_row`: it stops at the row and loses the error of a commit that fails after it.
         DbFile::User.sqlite(
             self.0
-                .query_row(sql, [name, root], |row| row.get(0).map(SourceId)),
+                .query_one(sql, [name, root], |row| row.get(0).map(SourceId)),
         )
     }
 
@@ -64,7 +65,7 @@ impl UserDb {
     /// The folders of a source for which something was chosen, by path. Every other folder is included and no favourite.
     ///
     /// # Errors
-    /// See [`UserDb`]. A path that Koma would not have written is [`DbError::Damaged`].
+    /// See [`UserDb`]. A path that Koma would not have written is [`DbError::UnknownValue`].
     pub fn source_folders(&self, source: SourceId) -> Result<Vec<SourceFolder>, DbError> {
         let sql =
             "SELECT path, included, favourite FROM source_folders WHERE source = ?1 ORDER BY path";
@@ -80,7 +81,7 @@ impl UserDb {
                     included,
                     favourite,
                 })
-                .map_err(|_| DbError::Damaged(DbFile::User))
+                .map_err(|_| DbError::UnknownValue(DbFile::User))
         };
         DbFile::User
             .sqlite(rows)
@@ -140,7 +141,7 @@ impl UserDb {
     /// progress.
     ///
     /// # Errors
-    /// See [`UserDb`].
+    /// See [`UserDb`]. A negative position is [`DbError::Sqlite`] with the code 275.
     pub fn set_position(
         &self,
         key: &ItemKey,
