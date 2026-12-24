@@ -1,6 +1,7 @@
-//! Property tests of the file name parser.
+//! Property tests of the file name parser and the scoring.
 
-use koma_library::name::{Episodes, parse};
+use koma_library::name::{Episodes, ParsedName, parse};
+use koma_library::score::{Candidate, Decision, Kind, decide, score};
 use proptest::prelude::*;
 
 /// A title of one to four words that are no tags.
@@ -39,7 +40,46 @@ fn check_any(path: &str) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+fn film(title: &str, year: Option<u16>) -> Candidate {
+    Candidate {
+        title: title.to_owned(),
+        original_title: None,
+        year,
+        kind: Kind::Film,
+    }
+}
+
+fn film_name(title: &str, year: Option<u16>) -> ParsedName {
+    ParsedName {
+        title: title.to_owned(),
+        year,
+        ..ParsedName::default()
+    }
+}
+
 proptest! {
+    #[test]
+    fn any_two_titles_score_the_same_both_ways(
+        a in any::<String>(),
+        b in any::<String>(),
+        year in any::<Option<u16>>(),
+        other in any::<Option<u16>>(),
+    ) {
+        let one = score(&film_name(&a, year), &film(&b, other));
+        prop_assert!(one <= 100);
+        prop_assert_eq!(one, score(&film_name(&b, other), &film(&a, year)));
+    }
+
+    #[test]
+    fn a_film_is_found_among_other_years(title in title(), year in 1900u16..2030) {
+        let name = parse(&format!("{}.{year}.1080p.mkv", title.join(".")));
+        let title = title.join(" ");
+        let results = [year - 1, year + 2, year, year + 1].map(|year| film(&title, Some(year)));
+        prop_assert_eq!(decide(&name, &results), Decision::Accepted(2));
+        prop_assert_eq!(decide(&name, &results[..2]), Decision::Accepted(0));
+        prop_assert_eq!(decide(&name, &results[1..2]), Decision::NeedsReview);
+    }
+
     #[test]
     fn any_text_is_read_without_a_panic(path in any::<String>()) {
         check_any(&path)?;
