@@ -931,7 +931,7 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 10] = [
+const QUESTIONS: [Question; 11] = [
     |library| library.databases.titles(ALL).map(drop),
     |library| library.databases.continue_watching(9).map(drop),
     |library| library.databases.episodes(ItemId(1)).map(drop),
@@ -947,6 +947,7 @@ const QUESTIONS: [Question; 10] = [
     |library| library.databases.library_counts().map(drop),
     |library| library.databases.to_review().map(drop),
     |library| library.databases.search("a").map(drop),
+    |library| library.databases.item_details(ItemId(1)).map(drop),
 ];
 
 #[test]
@@ -1041,4 +1042,202 @@ fn lists_come_from_indexes() {
         );
         assert!(!plan.contains("SCAN user_state"), "{plan}");
     }
+}
+
+#[test]
+fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    assert_eq!(library.databases.item_details(ItemId(999)), Ok(None));
+
+    let metadata = crate::ItemMetadata {
+        overview: Some("Secret synopsis.".to_owned()),
+        tagline: Some("Secret tagline.".to_owned()),
+        rating_tenths: Some(83),
+        certification: Some("PG-13".to_owned()),
+        runtime_secs: Some(6120),
+        poster_hash: Some("poster_secret".to_owned()),
+        backdrop_hash: Some("backdrop_secret".to_owned()),
+        logo_hash: Some("logo_secret".to_owned()),
+        blurhash: Some("blur_secret".to_owned()),
+        wash_rgb: Some([0x12, 0x34, 0x56]),
+        credits_json: Some("[{\"name\":\"Alice\"}]".to_owned()),
+        genres: vec![
+            "Mystery".to_owned(),
+            "  Drama  ".to_owned(),
+            "   ".to_owned(),
+            "Drama".to_owned(),
+        ],
+    };
+    let dbg = format!("{metadata:?}");
+    for secret in [
+        "Secret synopsis",
+        "Secret tagline",
+        "PG-13",
+        "poster_secret",
+        "backdrop_secret",
+        "logo_secret",
+        "blur_secret",
+        "18",
+        "52",
+        "86",
+        "0x12",
+        "Alice",
+        "Mystery",
+    ] {
+        assert!(!dbg.contains(secret), "leaked {secret} in {dbg}");
+    }
+    assert!(dbg.contains("rating_tenths: Some(83)"));
+    assert!(dbg.contains("has_wash_rgb: true"));
+    assert!(dbg.contains("genres_len: 4"));
+
+    library.write(1, |batch| {
+        assert_eq!(batch.save_metadata(ItemId(999), &metadata), Ok(false));
+        assert_eq!(batch.save_metadata(film, &metadata), Ok(true));
+    });
+    let details = library.databases.item_details(film).unwrap().unwrap();
+    let expected = crate::ItemMetadata {
+        genres: vec!["Drama".to_owned(), "Mystery".to_owned()],
+        ..metadata
+    };
+    assert_eq!(
+        details,
+        crate::ItemDetails {
+            id: film,
+            metadata: expected
+        }
+    );
+}
+
+#[test]
+fn item_details_checks_boundaries_and_cascade() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    for (rating, runtime, wash) in [(0, 1, [0, 0, 0]), (100, 3600, [255, 255, 255])] {
+        let valid = crate::ItemMetadata {
+            rating_tenths: Some(rating),
+            runtime_secs: Some(runtime),
+            wash_rgb: Some(wash),
+            genres: vec!["Drama".to_owned()],
+            ..crate::ItemMetadata::default()
+        };
+        library.write(1, |batch| {
+            assert_eq!(batch.save_metadata(film, &valid), Ok(true));
+        });
+    }
+
+    let conn = sqlite::lock(&library.databases.library);
+    for sql in [
+        "UPDATE items SET wash_rgb = -1 WHERE id = ?1",
+        "UPDATE items SET wash_rgb = 16777216 WHERE id = ?1",
+        "INSERT INTO item_genres (item, genre) VALUES (?1, '')",
+    ] {
+        assert_eq!(
+            DbFile::Library.sqlite(conn.execute(sql, [film.0])),
+            Err(DbError::Sqlite {
+                file: DbFile::Library,
+                code: 275
+            })
+        );
+    }
+
+    // Bypassing CHECK simulates a corrupted stored wash_rgb.
+    conn.execute_batch("PRAGMA ignore_check_constraints = ON;")
+        .unwrap();
+    conn.execute("UPDATE items SET wash_rgb = -1 WHERE id = ?1", [film.0])
+        .unwrap();
+    conn.execute_batch("PRAGMA ignore_check_constraints = OFF;")
+        .unwrap();
+    drop(conn);
+    assert_eq!(
+        library.databases.item_details(film),
+        Err(DbError::UnknownValue(DbFile::Library))
+    );
+
+    // Deleting an item cascades into `item_genres`.
+    let conn = sqlite::lock(&library.databases.library);
+    conn.execute("DELETE FROM items WHERE id = ?1", [film.0])
+        .unwrap();
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM item_genres WHERE item = ?1",
+            [film.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn item_details_validates_constraints_and_errors() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let seeded = crate::ItemMetadata {
+        genres: vec!["Drama".to_owned()],
+        ..crate::ItemMetadata::default()
+    };
+    library.write(1, |batch| {
+        assert_eq!(batch.save_metadata(film, &seeded), Ok(true));
+    });
+
+    // Overwriting clears old genres; invalid rating/runtime fail constraint check 275.
+    let cleared = crate::ItemMetadata {
+        genres: Vec::new(),
+        ..crate::ItemMetadata::default()
+    };
+    library.write(2, |batch| {
+        assert_eq!(batch.save_metadata(film, &cleared), Ok(true));
+    });
+    assert!(
+        library
+            .databases
+            .item_details(film)
+            .unwrap()
+            .unwrap()
+            .metadata
+            .genres
+            .is_empty()
+    );
+    let bad_rating = crate::ItemMetadata {
+        rating_tenths: Some(101),
+        ..crate::ItemMetadata::default()
+    };
+    let bad_runtime = crate::ItemMetadata {
+        runtime_secs: Some(0),
+        ..crate::ItemMetadata::default()
+    };
+    library.write(3, |batch| {
+        assert_eq!(
+            batch.save_metadata(film, &bad_rating),
+            Err(DbError::Sqlite {
+                file: DbFile::Library,
+                code: 275
+            })
+        );
+        assert_eq!(
+            batch.save_metadata(film, &bad_runtime),
+            Err(DbError::Sqlite {
+                file: DbFile::Library,
+                code: 275
+            })
+        );
+    });
+    assert_eq!(crate::library::unpack_rgb(0x0100_0000), None);
+    assert_eq!(crate::library::unpack_rgb(-1), None);
+    assert_eq!(
+        crate::library::unpack_rgb(0x0012_3456),
+        Some([0x12, 0x34, 0x56])
+    );
+
+    // Dropping `item_genres` exercises the second SELECT error path in `item_details`.
+    sqlite::lock(&library.databases.library)
+        .execute_batch("DROP TABLE item_genres;")
+        .unwrap();
+    assert_eq!(
+        library.databases.item_details(film),
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 1
+        })
+    );
 }

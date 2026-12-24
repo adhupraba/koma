@@ -267,6 +267,32 @@ impl UserDb {
         )
     }
 
+    /// Whether the user has seen the one-time notice about looking titles up online (UI spec §3.7).
+    /// Defaults to `false`; an unknown stored value also counts as `false` so the notice is not skipped.
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn first_start_notice_seen(&self) -> Result<bool, DbError> {
+        let sql = "SELECT value FROM settings WHERE name = 'first-start-notice-seen'";
+        let value = self
+            .connection()
+            .query_row(sql, [], |row| row.get::<_, String>(0));
+        DbFile::User
+            .sqlite(value.optional())
+            .map(|value| value.is_some_and(|value| value == "yes"))
+    }
+
+    /// Records whether the user has seen the first-start online-lookup notice (UI spec §3.7).
+    ///
+    /// # Errors
+    /// See [`UserDb`].
+    pub fn set_first_start_notice_seen(&self, seen: bool) -> Result<(), DbError> {
+        self.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('first-start-notice-seen', ?1)",
+            [if seen { "yes" } else { "no" }],
+        )
+    }
+
     /// How plain-text subtitles look.
     ///
     /// # Errors

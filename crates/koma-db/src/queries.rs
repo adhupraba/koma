@@ -1,5 +1,6 @@
 //! What the screens read. They have a connection of their own to both files, so they never wait for a scan that
-//! writes. Each answer comes from one statement and so from one moment of each file.
+//! writes. Each answer comes from one read snapshot (one statement, or a `Deferred` transaction for
+//! [`Databases::item_details`]).
 //!
 //! The answers leave out what is not to be seen: files that are gone or lie in a folder that is left out, items
 //! without any other file, and shows without any other episode. Files of removed sources are left out too. Only
@@ -13,11 +14,11 @@ use koma_core::{
     SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, Params, Row, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior, params_from_iter};
 
 use crate::Databases;
 use crate::error::{DbError, DbFile};
-use crate::library::stored_path;
+use crate::library::{ItemDetails, ItemMetadata, stored_path, unpack_rgb};
 use crate::sqlite;
 use crate::title::{clean, sort_title};
 
@@ -368,6 +369,74 @@ impl Databases {
         Ok(hits)
     }
 
+    /// Reads metadata, artwork references, and sorted genres for `item` from a single read snapshot.
+    /// Returns `None` if no item with `item` exists.
+    ///
+    /// # Errors
+    /// When the database cannot be read or holds an invalid stored value.
+    pub fn item_details(&self, item: ItemId) -> Result<Option<ItemDetails>, DbError> {
+        let mut reader = sqlite::lock(&self.reader);
+        let result = reader
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .and_then(|tx| {
+                let row = tx
+                    .query_row(
+                        "SELECT overview, tagline, rating_tenths, certification, runtime_secs,
+                        poster_hash, backdrop_hash, logo_hash, blurhash, wash_rgb, credits_json
+                        FROM items WHERE id = ?1",
+                        [item.0],
+                        |row| DetailsColumns::try_from(row),
+                    )
+                    .optional()?;
+                let Some(cols) = row else {
+                    return Ok(None);
+                };
+                let genres = tx
+                    .prepare("SELECT genre FROM item_genres WHERE item = ?1 ORDER BY genre")
+                    .and_then(|mut stmt| {
+                        stmt.query_map([item.0], |r| r.get::<_, String>(0))
+                            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+                    })?;
+                Ok(Some((cols, genres)))
+            });
+        let Some((cols, genres)) = FILE.sqlite(result)? else {
+            return Ok(None);
+        };
+        let (
+            overview,
+            tagline,
+            rating_tenths,
+            certification,
+            runtime_secs,
+            poster_hash,
+            backdrop_hash,
+            logo_hash,
+            blurhash,
+            wash_rgb,
+            credits_json,
+        ) = cols;
+        let wash_rgb = wash_rgb
+            .map(|raw| unpack_rgb(raw).ok_or(DbError::UnknownValue(FILE)))
+            .transpose()?;
+        Ok(Some(ItemDetails {
+            id: item,
+            metadata: ItemMetadata {
+                overview,
+                tagline,
+                rating_tenths,
+                certification,
+                runtime_secs,
+                poster_hash,
+                backdrop_hash,
+                logo_hash,
+                blurhash,
+                wash_rgb,
+                credits_json,
+                genres,
+            },
+        }))
+    }
+
     /// All rows of an answer.
     fn read<T>(
         &self,
@@ -382,6 +451,20 @@ impl Databases {
 fn id(row: &Row<'_>) -> rusqlite::Result<ItemId> {
     row.get(0).map(ItemId)
 }
+
+type DetailsColumns = (
+    Option<String>,
+    Option<String>,
+    Option<u8>,
+    Option<String>,
+    Option<u32>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+);
 
 /// The columns of `cards`.
 type Columns = (

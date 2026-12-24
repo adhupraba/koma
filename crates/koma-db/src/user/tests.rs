@@ -390,6 +390,28 @@ fn offline_mode_is_off_until_it_is_turned_on() {
 }
 
 #[test]
+fn first_start_notice_seen_defaults_false_and_persists() {
+    let folder = Folder::new();
+    assert_eq!(folder.open().user().first_start_notice_seen(), Ok(false));
+    for seen in [true, false] {
+        folder
+            .open()
+            .user()
+            .set_first_start_notice_seen(seen)
+            .unwrap();
+        assert_eq!(folder.open().user().first_start_notice_seen(), Ok(seen));
+    }
+    let databases = folder.open();
+    let user = databases.user();
+    user.connection()
+        .execute_batch(
+            "UPDATE settings SET value = 'later' WHERE name = 'first-start-notice-seen';",
+        )
+        .unwrap();
+    assert_eq!(user.first_start_notice_seen(), Ok(false));
+}
+
+#[test]
 fn every_subtitle_style_is_kept() {
     let folder = Folder::new();
     let databases = folder.open();
@@ -447,6 +469,8 @@ fn every_call_reports_a_table_that_is_missing() {
         user.set_favourite(&film, true),
         user.offline_mode().map(drop),
         user.set_offline_mode(true),
+        user.first_start_notice_seen().map(drop),
+        user.set_first_start_notice_seen(true),
         user.subtitle_style().map(drop),
         user.set_subtitle_style(TextStyle::default()),
     ];

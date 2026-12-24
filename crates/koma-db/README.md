@@ -16,7 +16,7 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   - `add_source(name, root)`, `sources()`, `remove_source(id)`;
   - `source_folders(id)`, `set_folder_included(path, bool)`, `set_folder_favourite(path, bool)`;
   - `item_state(key)`, `set_position(key, position, now)`, `set_watched(key, bool)`, `set_favourite(key, bool)`;
-  - `offline_mode()`, `subtitle_style()` and their `set_` calls.
+  - `offline_mode()`, `first_start_notice_seen()`, `subtitle_style()` and their `set_` calls.
 - `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
 - `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)` and
   `next_job(now, kinds, skip_item)`: reads for probing, matching and the persistent priority job queue.
@@ -27,18 +27,18 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
     What the user chose is stored there too and applied again when the content or the show is new, but not to other
     content under the same name ([ADR-0063](../../docs/adr/0063-watch-history-follows-the-content.md)). Both can make items one: use the returned id, and no
     id of an item that was read before `set_fingerprint`;
-  - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `item_key(item)`,
-    `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
+  - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `save_metadata(item, metadata)`,
+    `item_key(item)`, `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
     `fail_job(job, not_before)`.
 - `Databases` implements `koma_core::LibraryStore` and `koma_core::JobStore`; `LibraryBatch` implements
   `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`).
 - What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
-  show of them; `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards`, which answers for any id it is given.
+  show of them; `item_details(item)`, `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards` and `item_details`, which answer for any id they are given.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
-- `DbFile`, `DbError`, `LibraryState`, `UserState`, `Backup`.
+- `DbFile`, `DbError`, `ItemMetadata`, `ItemDetails`, `LibraryState`, `UserState`, `Backup`.
 
 ## Invariants
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.

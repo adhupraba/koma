@@ -51,8 +51,25 @@ pub(crate) const CURRENT: Schemas = Schemas {
             episode INTEGER,
             added INTEGER NOT NULL,
             state TEXT NOT NULL DEFAULT 'none' CHECK (state IN ('none', 'review', 'found', 'chosen')),
+            overview TEXT,
+            tagline TEXT,
+            rating_tenths INTEGER CHECK (rating_tenths IS NULL OR (rating_tenths >= 0 AND rating_tenths <= 100)),
+            certification TEXT,
+            runtime_secs INTEGER CHECK (runtime_secs IS NULL OR runtime_secs > 0),
+            poster_hash TEXT,
+            backdrop_hash TEXT,
+            logo_hash TEXT,
+            blurhash TEXT,
+            wash_rgb INTEGER CHECK (wash_rgb IS NULL OR (wash_rgb >= 0 AND wash_rgb <= 16777215)),
+            credits_json TEXT,
             CHECK ((kind = 'episode') = (show IS NOT NULL) AND (kind = 'episode') = (episode IS NOT NULL))
         ) STRICT;
+        CREATE TABLE item_genres (
+            item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+            genre TEXT NOT NULL CHECK (genre <> ''),
+            PRIMARY KEY (item, genre)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX item_genres_by_genre ON item_genres (genre, item);
         CREATE INDEX items_by_key ON items (key);
         CREATE INDEX items_by_show ON items (show);
         -- The orders of films and shows.
