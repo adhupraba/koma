@@ -289,6 +289,11 @@ fn add_folders(file: &mut ParsedName, folders: &[Name]) {
     }
 }
 
+/// Whether a folder name only identifies a part of a film, such as `CD1` or `Disc 2`.
+pub(crate) fn is_part_folder(name: &str) -> bool {
+    read::read(read::limited(name), Place::Folder).is_part()
+}
+
 /// Whether two titles have the same letters and digits, in any case.
 fn same_title(a: &str, b: &str) -> bool {
     let plain = |title: &str| -> String {

@@ -832,6 +832,25 @@ fn every_title_is_found_by_its_own_text() {
     ] {
         assert_eq!(library.search(text), found, "{text:?}");
     }
+    // A show title stored in decomposed form must also be normalized to NFC by `add_show`.
+    let decomposed_show = "\u{1112}\u{1161}\u{11BC}\u{1100}\u{116E} 쇼";
+    let (show, _) = library.show(decomposed_show, &[(Some(1), 1)], 2);
+    assert!(
+        library
+            .databases
+            .search("\u{D56D}\u{AD6C} 쇼")
+            .unwrap()
+            .shows
+            .contains(&show)
+    );
+    assert!(
+        library
+            .databases
+            .search(decomposed_show)
+            .unwrap()
+            .shows
+            .contains(&show)
+    );
 }
 
 #[test]

@@ -3,6 +3,59 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::{FileStat, VPath};
+
+/// What a directory entry is. A listing that does not follow links (symbolic links, and junctions on Windows) gives
+/// [`EntryKind::Link`]; [`MediaSource::list_with_stat`] gives what they lead to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    /// A regular file, or a followed link to one.
+    File,
+    /// A folder.
+    Folder,
+    /// A link that was not followed.
+    Link,
+    /// A followed link to a folder. It can be listed like a folder, but following such links while walking a tree
+    /// can go in circles. On Windows a drive mounted in a folder is one too.
+    LinkedFolder,
+    /// Anything else: a followed link whose target cannot be reached, a socket or device, or an entry whose type
+    /// cannot be read. The name exists, so this never means that a file was deleted: its target may be offline.
+    Other,
+}
+
+/// One entry in a directory listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The entry's name, without a parent path.
+    pub name: String,
+    /// What the entry is.
+    pub kind: EntryKind,
+}
+
+/// A place where files can be listed and opened. Blocking by design; callers run it off the UI thread (ADR-0031).
+pub trait MediaSource: Send + Sync {
+    /// Lists the entries in `dir` below the root, or in the source root when `dir` is `None`, following links and
+    /// adding the size and modification time of every [`EntryKind::File`].
+    ///
+    /// # Errors
+    /// Fails when the directory cannot be read, does not exist, or is not a directory. Error messages carry no paths.
+    fn list_with_stat(
+        &self,
+        dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError>;
+
+    /// Opens the regular file at `path` below the root.
+    ///
+    /// # Errors
+    /// Fails when the path is invalid, the file is missing or not a regular file, or opening fails. Error messages
+    /// carry no paths.
+    fn open(
+        &self,
+        path: &VPath,
+        interrupt: Interrupt,
+    ) -> Result<Box<dyn RandomAccess>, SourceError>;
+}
+
 /// Seekable bytes for the demux thread.
 ///
 /// Blocking by design, because FFmpeg's `AVIOContext` read and seek callbacks are synchronous. Contract:

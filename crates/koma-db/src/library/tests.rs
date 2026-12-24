@@ -1734,6 +1734,7 @@ const CHANGES: &[Change] = &[
                 let item = batch.add_item(kind, name, None)?;
                 batch.add_part(item, file, 1)?;
                 batch.needs_review(item)?;
+                let _ = batch.film_for_part(file, 1)?;
             }
             batch.listed(library.source, day(1))
         })
@@ -1911,4 +1912,210 @@ fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
         ]
     );
     assert!(smooth.watched(&film(9)) && !smooth.watched(&key(3)));
+}
+
+#[test]
+fn film_for_part_finds_only_films_with_an_open_or_gone_part_slot() {
+    let library = Library::new();
+    let (file_a, film_1, file_b, episode_file, other_file) = library.write(day(1), |batch| {
+        let file_a = batch.save_file(&library.path("part1.mkv"), stat(10))?;
+        let film_1 = batch.add_item(ItemKind::Film, "Glass Harbour", Some(1994))?;
+        batch.add_part(film_1, file_a, 1)?;
+
+        let file_b = batch.save_file(&library.path("part2.mkv"), stat(20))?;
+        let film_2 = batch.add_item(ItemKind::Film, "Glass Harbour", Some(1994))?;
+        batch.add_part(film_2, file_b, 1)?;
+
+        // Merge film_2 into film_1 as version 2 with part 2 gone.
+        let file_c = batch.save_file(&library.path("v2p2.mkv"), stat(30))?;
+        batch.add_part(film_2, file_c, 2)?;
+        batch.file_gone(file_c)?;
+        let merged = batch.set_match(film_1, &film(42), false)?;
+        assert_eq!(merged, Some(film_1));
+        batch.set_match(film_2, &film(42), false)?;
+
+        let show = batch.add_show(&show_key("signal"), "Signal", None)?;
+        let ep_file = batch.save_file(&library.path("s01e01.mkv"), stat(40))?;
+        let ep = batch.add_item(
+            ItemKind::Episode {
+                show,
+                season: Some(1),
+                episode: 1,
+            },
+            "Pilot",
+            None,
+        )?;
+        batch.add_part(ep, ep_file, 1)?;
+
+        let other_file = batch.save_file(&library.path("clip.mkv"), stat(50))?;
+        let other = batch.add_item(ItemKind::Other, "clip.mkv", None)?;
+        batch.add_part(other, other_file, 1)?;
+
+        Ok((file_a, film_1, file_b, ep_file, other_file))
+    });
+
+    library.write(day(2), |batch| {
+        // Part 1 is live in version 1 and no part 1 is gone.
+        assert_eq!(batch.film_for_part(file_a, 1)?, None);
+        // Part 2 is gone in version 2 and also absent in version 1.
+        assert_eq!(batch.film_for_part(file_a, 2)?, Some(film_1));
+        // Part 3 is absent in version 1.
+        assert_eq!(batch.film_for_part(file_a, 3)?, Some(film_1));
+        // film_2 merged into film_1, so file_b now belongs to film_1.
+        assert_eq!(batch.film_for_part(file_b, 1)?, None);
+        assert_eq!(batch.film_for_part(file_b, 2)?, Some(film_1));
+        // Episodes, other videos and unknown files never match.
+        assert_eq!(batch.film_for_part(episode_file, 2)?, None);
+        assert_eq!(batch.film_for_part(other_file, 2)?, None);
+        assert_eq!(batch.film_for_part(FileId(999), 1)?, None);
+        Ok(())
+    });
+
+    // Live part 2 in version 1 and gone part 2 in version 2: still open until the gone slot is replaced.
+    let (v1_p1, v1_p2, v12_film) = library.write(day(3), |batch| {
+        let a = batch.save_file(&library.path("two-v1-p1.mkv"), stat(61))?;
+        let b = batch.save_file(&library.path("two-v1-p2.mkv"), stat(62))?;
+        let item_a = batch.add_item(ItemKind::Film, "Two Versions", Some(2021))?;
+        batch.add_part(item_a, a, 1)?;
+        batch.add_part(item_a, b, 2)?;
+
+        let c = batch.save_file(&library.path("two-v2-p1.mkv"), stat(63))?;
+        let d = batch.save_file(&library.path("two-v2-p2.mkv"), stat(64))?;
+        let item_b = batch.add_item(ItemKind::Film, "Two Versions", Some(2021))?;
+        batch.add_part(item_b, c, 1)?;
+        batch.add_part(item_b, d, 2)?;
+        batch.file_gone(d)?;
+
+        batch.set_match(item_a, &film(43), false)?;
+        batch.set_match(item_b, &film(43), false)?;
+        assert_eq!(batch.film_for_part(a, 2)?, Some(item_a));
+        assert_eq!(batch.film_for_part(b, 2)?, Some(item_a));
+        Ok((a, b, item_a))
+    });
+    // Replacing the gone part 2 leaves no gone part 2 and a live part 2 in version 1.
+    library.write(day(4), |batch| {
+        let replacement = batch.save_file(&library.path("two-v2-p2-new.mkv"), stat(70))?;
+        batch.add_part(v12_film, replacement, 2)?;
+        assert_eq!(batch.film_for_part(v1_p1, 2)?, None);
+        assert_eq!(batch.film_for_part(v1_p2, 2)?, None);
+        Ok(())
+    });
+
+    // Version 2 has part 2 live while version 1 has no part 2 -> still accepts part 2 (into version 1).
+    let (v2only_p1, v2only_film) = library.write(day(4), |batch| {
+        let a = batch.save_file(&library.path("v1only-p1.mkv"), stat(71))?;
+        let item_a = batch.add_item(ItemKind::Film, "Version Split", Some(2022))?;
+        batch.add_part(item_a, a, 1)?;
+
+        let b = batch.save_file(&library.path("v2only-p1.mkv"), stat(72))?;
+        let c = batch.save_file(&library.path("v2only-p2.mkv"), stat(73))?;
+        let item_b = batch.add_item(ItemKind::Film, "Version Split", Some(2022))?;
+        batch.add_part(item_b, b, 1)?;
+        batch.add_part(item_b, c, 2)?;
+
+        batch.set_match(item_a, &film(44), false)?;
+        batch.set_match(item_b, &film(44), false)?;
+        Ok((b, item_a))
+    });
+    assert_eq!(
+        library.write(day(4), |batch| batch.film_for_part(v2only_p1, 2)),
+        Some(v2only_film)
+    );
+
+    // A film where only version 1 part 2 exists and is gone also accepts part 2.
+    let (solo_p1, solo_film) = library.write(day(5), |batch| {
+        let f1 = batch.save_file(&library.path("solo-p1.mkv"), stat(80))?;
+        let f2 = batch.save_file(&library.path("solo-p2.mkv"), stat(90))?;
+        let item = batch.add_item(ItemKind::Film, "Solo", Some(2020))?;
+        batch.add_part(item, f1, 1)?;
+        batch.add_part(item, f2, 2)?;
+        assert_eq!(batch.film_for_part(f1, 2)?, None);
+        batch.file_gone(f2)?;
+        assert_eq!(batch.film_for_part(f1, 2)?, Some(item));
+        Ok((f1, item))
+    });
+    assert_eq!(
+        library.write(day(5), |batch| batch.film_for_part(solo_p1, 2)),
+        Some(solo_film)
+    );
+}
+
+#[test]
+fn databases_work_through_the_library_store_trait() {
+    fn roundtrip(store: &dyn LibraryStore, source: SourceId) {
+        let folders = store.source_folders(source).unwrap();
+        assert_eq!(folders.len(), 1);
+        let path = VPath::new(source, "Harbour (1994).mkv").unwrap();
+        let mut saved_file = None;
+        store
+            .write(day(1), &mut |batch| {
+                let file = batch.save_file(&path, stat(12))?;
+                saved_file = Some(file);
+                let show = batch.add_show(&show_key("beacon"), "Beacon", None)?;
+                let movie = batch.add_item(ItemKind::Film, "Harbour", Some(1994))?;
+                batch.add_part(movie, file, 1)?;
+                assert_eq!(batch.film_for_part(file, 2)?, Some(movie));
+                let ep_path = VPath::new(source, "Beacon/S01E01.mkv").unwrap();
+                let ep_file = batch.save_file(&ep_path, stat(24))?;
+                let ep = batch.add_item(
+                    ItemKind::Episode {
+                        show,
+                        season: Some(1),
+                        episode: 1,
+                    },
+                    "Pilot",
+                    None,
+                )?;
+                batch.add_part(ep, ep_file, 1)?;
+                batch.file_gone(ep_file)?;
+                batch.listed(source, day(1))?;
+                Ok(())
+            })
+            .unwrap();
+        let file = saved_file.unwrap();
+        let files = store.files(source).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().any(|f| f.id == file && !f.gone));
+        assert!(files.iter().any(|f| f.id != file && f.gone));
+
+        // Returning an error from the closure rolls the transaction back.
+        let rolled_back = VPath::new(source, "Rollback (1995).mkv").unwrap();
+        let err = store
+            .write(day(2), &mut |batch| {
+                batch.save_file(&rolled_back, stat(5))?;
+                Err(StoreError::Failed("abort".to_owned()))
+            })
+            .unwrap_err();
+        assert_eq!(err, StoreError::Failed("abort".to_owned()));
+        assert_eq!(store.files(source).unwrap().len(), 2);
+    }
+
+    assert_eq!(
+        to_store_error(DbError::Damaged(DbFile::Library)),
+        StoreError::Damaged
+    );
+    assert_eq!(
+        to_store_error(DbError::NoBackup),
+        StoreError::Failed(DbError::NoBackup.to_string())
+    );
+
+    let library = Library::new();
+    library
+        .databases
+        .user()
+        .set_folder_included(&library.path("Skip"), false)
+        .unwrap();
+    roundtrip(&library.databases, library.source);
+    assert!(library.databases.library_counts().unwrap().listed.is_some());
+
+    // An error while beginning the transaction is converted to `StoreError`.
+    let left = Arc::new(AtomicUsize::new(0));
+    fail_at(&library.databases, &left);
+    left.store(1, Ordering::SeqCst);
+    let dyn_store: &dyn LibraryStore = &library.databases;
+    assert!(matches!(
+        dyn_store.write(day(3), &mut |_| Ok(())),
+        Err(StoreError::Failed(_))
+    ));
+    left.store(0, Ordering::SeqCst);
 }

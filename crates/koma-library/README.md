@@ -1,9 +1,10 @@
 # koma-library
 
-What the files of a source are. It will hold the scanner, the matcher and the job queue; so far it holds the file name
-parser ([design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design.md)) and the matcher's scoring
-([design](../../docs/superpowers/specs/2026-12-24-match-scoring-design.md)). It depends only on `icu_normalizer` and
-`icu_properties`, which Slint brings into the program anyway.
+What the files of a source are. It holds the file name parser
+([design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design.md)), the matcher's scoring
+([design](../../docs/superpowers/specs/2026-12-24-match-scoring-design.md)), and the source scanner
+([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design.md)). It depends on `koma-core`,
+`icu_normalizer` and `icu_properties` (Slint brings both ICU crates into the program anyway).
 
 ## Public API
 - `name::parse(path) -> ParsedName` reads a file's path, relative to its source, with `/` between folders and with the
@@ -15,9 +16,19 @@ parser ([design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design
   is the film or show of a `ParsedName`, or that it needs review. The caller leaves out bonus files
   (`extra`), gives each film or show once and gives all results, not a cut-off list. Only equal titles are accepted.
 - `score::score(name, candidate)`: how well one result fits, from 0 to 100.
+- `scan::is_video_file(name)` and `scan::is_ignored_folder(name)`: whether a file or folder name is accepted by the scanner.
+- `scan::scan_source(source_id, media, store, now, interrupt) -> ScanReport`: walks a source iteratively, marks missing
+  files before writing changes, classifies new video files in batches, and calls `listed` only when complete.
+- `scan::scan_folder(folder, media, store, now, interrupt) -> ScanReport`: scans one folder without calling `listed`,
+  checking the source root and ancestor chain when the folder reports `NotFound`.
 
 ## Invariants
-- Pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
+- `name`, `score` and `title` are pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
+- `scan` reaches files and the database only through `koma_core::{MediaSource, LibraryStore}` (`StoreError`,
+  ADR-0019) and emits no logs or paths (ADR-0028).
+- An empty root listing on a source with known files, or a failed root listing, is treated as unavailable and writes
+  nothing. Links and `Other` entries are never followed and never treated as deleted. Missing files are marked gone
+  before returned, changed or new files are saved.
 - Never panics. `title` is empty only when the path names nothing.
 - The file's own name wins over its folders, except for a short form of a film or episode that its folder names in full;
   a bonus file takes nothing from them.

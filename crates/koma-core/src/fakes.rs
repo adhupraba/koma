@@ -1,8 +1,9 @@
 //! In-memory fakes of `koma-core`'s traits, for tests in this crate and, behind the `fakes` feature, in others.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use crate::{Interrupt, RandomAccess, SourceError};
+use crate::{Entry, FileStat, Interrupt, MediaSource, RandomAccess, SourceError, VPath};
 
 /// A [`RandomAccess`] over bytes in memory, with optional short reads and an injected failure.
 #[derive(Debug)]
@@ -79,9 +80,76 @@ impl RandomAccess for MemoryRandomAccess {
     }
 }
 
+type DirResult = Result<Vec<(Entry, Option<FileStat>)>, SourceError>;
+
+/// An in-memory [`MediaSource`] for tests.
+#[derive(Clone, Debug, Default)]
+pub struct MemorySource {
+    dirs: BTreeMap<Option<String>, DirResult>,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl MemorySource {
+    /// An empty source with no listed directories and no files.
+    #[must_use]
+    pub fn new() -> MemorySource {
+        MemorySource::default()
+    }
+
+    /// Sets the listing returned for `dir` (`None` for the root).
+    #[must_use]
+    pub fn with_dir(
+        mut self,
+        dir: Option<&str>,
+        entries: Vec<(Entry, Option<FileStat>)>,
+    ) -> MemorySource {
+        self.dirs.insert(dir.map(str::to_owned), Ok(entries));
+        self
+    }
+
+    /// Makes listing `dir` (`None` for the root) fail with `error`.
+    #[must_use]
+    pub fn with_dir_error(mut self, dir: Option<&str>, error: SourceError) -> MemorySource {
+        self.dirs.insert(dir.map(str::to_owned), Err(error));
+        self
+    }
+
+    /// Adds a readable file at `path`.
+    #[must_use]
+    pub fn with_file(mut self, path: &str, data: Vec<u8>) -> MemorySource {
+        self.files.insert(path.to_owned(), data);
+        self
+    }
+}
+
+impl MediaSource for MemorySource {
+    fn list_with_stat(
+        &self,
+        dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        let key = dir.map(|path| path.path().to_owned());
+        self.dirs
+            .get(&key)
+            .cloned()
+            .unwrap_or(Err(SourceError::NotFound))
+    }
+
+    fn open(
+        &self,
+        path: &VPath,
+        interrupt: Interrupt,
+    ) -> Result<Box<dyn RandomAccess>, SourceError> {
+        let data = self.files.get(path.path()).ok_or(SourceError::NotFound)?;
+        Ok(Box::new(MemoryRandomAccess::new(data.clone(), interrupt)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
+    use crate::{EntryKind, SourceId};
 
     fn ten() -> Vec<u8> {
         (0..10).collect()
@@ -128,5 +196,53 @@ mod tests {
         assert_eq!(fake.read_at(2, &mut [0u8; 8]), Ok(3));
         assert_eq!(fake.read_at(5, &mut [0u8; 8]), Err(SourceError::TimedOut));
         assert_eq!(fake.read_at(6, &mut [0u8; 8]), Ok(4));
+    }
+
+    #[test]
+    fn memory_source_lists_dirs_and_opens_files() {
+        let stat = FileStat {
+            size: 3,
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        let root_entries = vec![(
+            Entry {
+                name: "a.mkv".to_owned(),
+                kind: EntryKind::File,
+            },
+            Some(stat),
+        )];
+        let sub_entries = vec![(
+            Entry {
+                name: "b.mkv".to_owned(),
+                kind: EntryKind::File,
+            },
+            None,
+        )];
+        let source = MemorySource::new()
+            .with_dir(None, root_entries.clone())
+            .with_dir(Some("Sub"), sub_entries.clone())
+            .with_dir_error(Some("Bad"), SourceError::PermissionDenied)
+            .with_file("a.mkv", vec![1, 2, 3]);
+        let path = |p: &str| VPath::new(SourceId(1), p).unwrap();
+
+        assert_eq!(source.list_with_stat(None), Ok(root_entries));
+        assert_eq!(source.list_with_stat(Some(&path("Sub"))), Ok(sub_entries));
+        assert_eq!(
+            source.list_with_stat(Some(&path("Missing"))),
+            Err(SourceError::NotFound)
+        );
+        assert_eq!(
+            source.list_with_stat(Some(&path("Bad"))),
+            Err(SourceError::PermissionDenied)
+        );
+
+        let interrupt = Interrupt::new();
+        let mut file = source.open(&path("a.mkv"), interrupt.clone()).unwrap();
+        let mut buf = [0u8; 4];
+        assert_eq!(file.read_at(0, &mut buf), Ok(3));
+        assert_eq!(&buf[..3], &[1, 2, 3]);
+        interrupt.trigger();
+        assert_eq!(file.read_at(0, &mut buf), Err(SourceError::Interrupted));
+        assert!(source.open(&path("missing.mkv"), interrupt).is_err());
     }
 }

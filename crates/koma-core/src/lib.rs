@@ -21,7 +21,7 @@ pub mod time;
 pub use item::{ItemKey, ItemState, Progress};
 pub use library::{
     Card, CardKind, FileId, FileStat, ItemFile, ItemId, ItemKind, LibraryCounts, LibraryFile,
-    SearchHits, TitleKind, TitleOrder, TitleQuery,
+    LibraryStore, LibraryWrite, SearchHits, StoreError, TitleKind, TitleOrder, TitleQuery,
 };
 pub use location::{Source, SourceFolder, SourceId, VPath, VPathError};
 pub use media::{
@@ -33,6 +33,6 @@ pub use playable::{
     Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind, TrackSource,
 };
 pub use playback::{Command, PlaybackError, PlayerEvent, PlayerState, Speed, gain};
-pub use source::{Interrupt, RandomAccess, SourceError};
+pub use source::{Entry, EntryKind, Interrupt, MediaSource, RandomAccess, SourceError};
 pub use subtitle::{SubtitleBackground, SubtitleColour, SubtitleSize, TextStyle};
 pub use time::{MediaTime, TimeBase};

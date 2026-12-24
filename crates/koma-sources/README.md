@@ -13,8 +13,9 @@ holds the local file source and its safe path joining.
 - `LocalSource::new(root)` and `open(&VPath, Interrupt) -> Result<LocalFile, SourceError>` — a missing file (also when a
   folder name in the path is a file) or one that is not a regular file is `NotFound`; on Windows an unsafe name is `InvalidPath`. Choosing the source by
   `path.source()` is the caller's job.
-- `Entry { name, kind }` with `EntryKind`: `File`, `Folder`, `Link`, `LinkedFolder` or `Other` (a followed link whose
-  target cannot be reached, a socket or device, or an entry whose type cannot be read).
+- `Entry` and `EntryKind` (re-exported from `koma-core`): `File`, `Folder`, `Link`, `LinkedFolder` or `Other` (a followed
+  link whose target cannot be reached, a socket or device, or an entry whose type cannot be read).
+- `LocalSource` implements `koma_core::MediaSource` by forwarding `list_with_stat` and `open`.
 - `LocalSource::list(&self, dir: Option<&VPath>) -> Result<Vec<Entry>, SourceError>` — `None` lists the source
   root (a `VPath` cannot name the root) and `Some(dir)` lists that directory below the root. Entries are sorted
   by byte-wise name order; non-UTF-8 names are skipped. Joining and the Windows component check match `open`: an
