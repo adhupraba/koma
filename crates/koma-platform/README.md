@@ -44,12 +44,15 @@ media keys come with step 10.
   and -0372, no vulnerability). `deny.toml` ignores them until Slint moves to `zbus` 6; this crate must then move with it,
   or the program holds two copies.
 - The `method_timeout` of `zbus` covers only method calls. Connecting and the greeting (`Hello`) in `Builder::build` have
-  no limit, so `linux.rs` puts one around the whole subscription (tested with a bus that stays silent).
+  no limit, so `linux.rs` puts its own limit around the whole subscription and another around `ReadAll` (tested with a bus
+  that stays silent and a portal that does).
 
 ## How to test
 `cargo test -p koma-platform`. The tests are their own message bus with a fake portal, over a socket pair. They need no
 `dbus-daemon` and never touch the session's bus: the test of `watch` itself starts the test program again with
-`DBUS_SESSION_BUS_ADDRESS` set to a socket of its own. On Windows and macOS there is nothing to test yet.
+`DBUS_SESSION_BUS_ADDRESS` set to a socket of its own. A test in which the client gives up on the bus uses a bus that has
+written its words before the client starts: the fake bus greets on another thread, so on a busy machine a short patience
+could end in the middle of its greeting (`BrokenPipe`, 2026-12-24). On Windows and macOS there is nothing to test yet.
 
 The tests switch on `bus-impl` of `zbus`, which `koma-features` does not have
 ([ADR-0055](../../docs/adr/0055-shared-test-build.md)): a test build of this crate alone compiles `zbus` again (about 8 s
