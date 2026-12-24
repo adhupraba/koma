@@ -15,8 +15,8 @@ const HEAD_BYTES: usize = 4096;
 /// The subtitle files next to `film`, which lies in the root of `source`, and in its `Subs` folder. A folder that cannot
 /// be listed gives none.
 ///
-/// A symbolic link is listed as a file, so one that leads nowhere or to a folder fails only when it is loaded. The
-/// film's stem must match exactly, case included.
+/// A link counts as what it leads to, so one that leads nowhere or to a folder is not offered. The film's stem must
+/// match exactly, case included.
 pub fn discover(source: &LocalSource, film: &VPath) -> Vec<Sidecar> {
     let Ok(root) = source.list(None) else {
         return Vec::new();
@@ -26,7 +26,7 @@ pub fn discover(source: &LocalSource, film: &VPath) -> Vec<Sidecar> {
         .iter()
         .filter(|entry| entry.name.eq_ignore_ascii_case("Subs"))
         .find_map(|entry| {
-            // Listed whatever its kind: a link to a folder is reported as a file.
+            // Listed whatever its kind, which can be a folder, a link to one, or not known.
             let folder = VPath::new(id, &entry.name).ok();
             let entries = folder.and_then(|folder| source.list(Some(&folder)).ok());
             entries.map(|entries| (entry.name.as_str(), entries))
@@ -294,6 +294,22 @@ mod tests {
         let dir = folder(&[("Subs/English.srt", b"")]);
         fs::create_dir(dir.path().join("Subs/French.srt")).unwrap();
         assert_eq!(found(dir.path()), [sidecar("Subs/English.srt", Some("en"))]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_offers_a_link_only_when_it_leads_to_a_file() {
+        use std::os::unix::fs::symlink;
+        let target = folder(&[("some.srt", b"")]);
+        let dir = folder(&[]);
+        for (to, link) in [
+            ("some.srt", "film.en.srt"),
+            ("missing.srt", "film.de.srt"),
+            (".", "film.fr.srt"),
+        ] {
+            symlink(target.path().join(to), dir.path().join(link)).unwrap();
+        }
+        assert_eq!(found(dir.path()), [sidecar("film.en.srt", Some("en"))]);
     }
 
     #[cfg(unix)]
