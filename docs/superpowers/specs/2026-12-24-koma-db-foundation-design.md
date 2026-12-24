@@ -14,15 +14,17 @@ and values. Sources, titles, user state, settings, queries joined with `ATTACH` 
 ```rust
 Databases::open(folder: &Path) -> Result<Databases, DbError>
 Databases::library_state(&self) -> LibraryState   // Kept, Created, WasDamaged, OtherUser
+Databases::user_state(&self) -> UserState         // Kept, Created { backups }
 Databases::close(self) -> Result<(), DbError>
-damaged_files(folder: &Path) -> Result<Vec<DbFile>, DbError>
-restore_backup(folder: &Path) -> Result<(), DbError>
+check_files(folder: &Path) -> [(DbFile, Result<(), DbError>); 2]
+restore_backup(folder: &Path) -> Result<Backup, DbError>   // number and time of the one used
 set_aside(folder: &Path, file: DbFile) -> Result<(), DbError>
 ```
 | When | Call |
 |---|---|
 | Start | `open`; unless the library is `Kept`, everything is scanned |
-| After the first frame | `damaged_files`, on connections of its own, so nothing waits for it |
+| `user.db` was `Created` although there are backups | tell the user, who may want `restore_backup`; the next `open` no longer says it |
+| After the first frame | `check_files`, on connections of its own, so nothing waits for it. An error with one file does not hide the other |
 | `library.db` is damaged | close everything, `set_aside`, `open`. `open` does this itself when it cannot read the file |
 | `user.db` is damaged | close everything, ask the user, then `restore_backup` or `set_aside`, then `open`. `open` never decides this |
 | Shutdown | `close` |
@@ -30,7 +32,8 @@ set_aside(folder: &Path, file: DbFile) -> Result<(), DbError>
 ## 3. Rules
 **Recognising a file.** `application_id` is `0x4B6F6D4C` (`KomL`) for `library.db` and `0x4B6F6D55` (`KomU`) for `user.db` **[Call]**, so
 the two cannot be confused. A file without id, version and tables is new. Any other id is refused as foreign; a
-foreign `library.db` is replaced like a damaged one **[Call]**. Nothing is written to a file before these checks.
+foreign `library.db` is replaced like a damaged one **[Call]**. Nothing is written to a file before these checks. The
+id and version come from the header, before any table is looked at, because this SQLite may take a table that a newer one wrote for damage.
 
 **Settings.** Both files use the write-ahead log. `user.db` has `synchronous = FULL`, so a saved position survives a power
 loss; `library.db` has `NORMAL`, which may lose the last changes but keeps the file consistent **[Call]**. `user.db` also has
@@ -40,17 +43,25 @@ loss; `library.db` has `NORMAL`, which may lose the last changes but keeps the f
 that applied it. That last one lets an older Koma say which version wrote a file that is too new; the table `meta` therefore stays in every version **[Call]**.
 No released Koma opens these files yet, so version 1 may change until one does.
 
-**Backups.** `backups/user-<n>.db`, the three highest numbers are kept. Numbers and not dates, because a clock can be set
-back **[Call]**. A migration does not start without its backup. One that fails is deleted. One that a crash cuts short stays; restoring skips it.
+**One at a time.** `open`, `set_aside` and `restore_backup` hold a lock on the file `koma-db.lock` in the folder from start to
+end (`std::fs::File::lock`), so two of them, in one process or two, never work on the files together **[Call]**. A crash releases it.
+
+**Backups.** `backups/user-<n>.db`. Numbers and not dates, because a clock can be set back **[Call]**. A migration does not start
+without its backup, which is written as `user-<n>.tmp` and gets its name when it is complete. The older ones are deleted, down to
+three, only after the migration has worked. If it fails and has changed nothing, its backup is deleted again, so failing at every
+start neither piles up copies nor pushes older ones out. When the folder cannot be listed, nothing is written.
 
 **Damaged files** become `library-<n>.corrupt` and `user-<n>.corrupt` in the same folder, with their logs. The last one of
 `library.db` and the last three of `user.db` are kept **[Call]**: a second damaged file must not replace the first, which may still hold the older history.
 
-**Restoring** takes the newest backup that passes `quick_check` and is not too new, gives it a new id (ADR-0062) and writes it to
-`user.db.restored`. Only then is the damaged file moved away and the new one put in its place; if a crash comes between the two, the next `open` finishes it.
+**Restoring** takes the newest backup that passes `quick_check` and is not too new. Only a damaged, newer or foreign backup is
+passed over; with any other error the search stops, because the newest one may be readable at the next try. The backup gets a new id (ADR-0062) and is written to
+`user.db.restored`. Only then is the damaged file moved away and the new one put in its place; if a crash comes between the two, the next `open` finishes it,
+after deleting a log that still lies in the place of `user.db`. If the damaged file cannot be moved, the copy is deleted.
 
 **Moving files.** A log beside the wrong database damages it, so `-wal`, `-shm` and `-journal` move with their database and before
-it. Windows does not move open files: the caller closes them first, and otherwise gets an error with the file still in place.
+it. If one of them cannot be moved, the others go back. A move never replaces a file, and a new number is higher than that of
+any other file, also of a log alone. Windows does not move open files: the caller closes them first, and otherwise gets an error with the file still in place.
 
 **Errors** name the file, SQLite's result code or the kind of IO error, never SQLite's message, which can hold the path. The
 crate logs nothing.
@@ -62,11 +73,11 @@ Checked on crates.io on 2026-12-24: `rusqlite` 0.44.0 (MIT, newest) with the fea
 searches with FTS5, so an upgrade that drops it fails.
 
 ## 5. Known limits
-- An empty (0 bytes) `user.db` is taken for a new one, although it may be what a failing disk left. Its backups stay.
+- An empty (0 bytes) `user.db` is taken for a new one, although it may be what a failing disk left. `user_state` tells how many backups there are.
 - `quick_check` finds a broken structure, not changed values in an intact one.
-- A migration that fails at every start makes a backup each time, so after three starts only copies of the current version are left.
+- A folder on a file system without file locks cannot be used: `open` fails.
 - A migration that has to rebuild a table which others refer to needs foreign keys switched off outside its transaction. The first such migration adds that.
 
 ## 6. Tests
 Real files in temporary folders: new, migrated, newer, foreign, damaged at the start and inside, locked; failing migration and backup; both halves of a restore
-that a crash cut in two; files that cannot be moved. No coverage exclusion.
+that a crash cut in two; two opens at once; folders that cannot be listed (Unix only); files that cannot be moved. No coverage exclusion.

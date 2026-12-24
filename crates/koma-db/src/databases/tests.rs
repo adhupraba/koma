@@ -63,10 +63,13 @@ impl Folder {
         fs::write(self.path(file.name()), bytes).unwrap();
     }
 
+    /// A `user.db` of a later version with a backup of this one.
     fn with_backup(mark: &str) -> Folder {
         let folder = Folder::new();
         folder.set_mark(mark);
         drop(Databases::open_with(&folder.data(), LATER).ok().unwrap());
+        // Of the later version too, and this Koma would refuse it.
+        fs::remove_file(folder.path("library.db")).unwrap();
         folder
     }
 }
@@ -78,7 +81,8 @@ fn the_folder_and_both_files_are_created_and_kept() {
     folder.set_mark("mine");
     assert_eq!(folder.state(), LibraryState::Kept);
     assert_eq!(folder.mark().as_deref(), Some("mine"));
-    assert_eq!(damaged_files(&folder.data()), Ok(vec![]));
+    let sound = [(DbFile::Library, Ok(())), (DbFile::User, Ok(()))];
+    assert_eq!(check_files(&folder.data()), sound);
 }
 
 #[test]
@@ -141,9 +145,9 @@ fn a_damaged_library_that_cannot_be_moved_is_an_error() {
     let folder = Folder::new();
     drop(folder.open());
     folder.overwrite("library.db");
-    fs::create_dir(folder.path(RESTORED)).unwrap();
+    fs::write(folder.path("library-4294967295.corrupt"), "").unwrap();
     let error = Databases::open(&folder.data()).err().unwrap();
-    assert!(matches!(error, DbError::Io(_)), "{error:?}");
+    assert_eq!(error, DbError::Io(io::ErrorKind::AlreadyExists));
 }
 
 #[test]
@@ -198,16 +202,21 @@ fn the_check_names_files_that_are_broken_inside() {
     drop(folder.open());
     folder.break_inside(DbFile::User);
     assert_eq!(folder.state(), LibraryState::Kept);
-    assert_eq!(damaged_files(&folder.data()), Ok(vec![DbFile::User]));
+    let damaged = |file| (file, Err(DbError::Damaged(file)));
+    let user = damaged(DbFile::User);
+    let sound = (DbFile::Library, Ok(()));
+    assert_eq!(check_files(&folder.data()), [sound, user.clone()]);
     folder.overwrite("library.db");
-    let both = vec![DbFile::Library, DbFile::User];
-    assert_eq!(damaged_files(&folder.data()), Ok(both));
+    let both = [damaged(DbFile::Library), user.clone()];
+    assert_eq!(check_files(&folder.data()), both);
+    // An error with one file does not hide the damage of the other.
     fs::remove_file(folder.path("library.db")).unwrap();
     let missing = DbError::Sqlite {
         file: DbFile::Library,
         code: 14,
     };
-    assert_eq!(damaged_files(&folder.data()), Err(missing));
+    let library = (DbFile::Library, Err(missing));
+    assert_eq!(check_files(&folder.data()), [library, user]);
 }
 
 #[test]
@@ -242,11 +251,58 @@ fn the_last_three_damaged_user_files_stay() {
 fn a_file_that_cannot_be_moved_stays() {
     let folder = Folder::new();
     drop(folder.open());
-    fs::write(folder.path("user.db-wal"), "").unwrap();
-    fs::create_dir_all(folder.path("user-1.corrupt-wal").join("full")).unwrap();
+    fs::write(folder.path("user-4294967295.corrupt"), "an older one").unwrap();
     let error = set_aside(&folder.data(), DbFile::User).unwrap_err();
-    assert!(matches!(error, DbError::Io(_)), "{error:?}");
+    assert_eq!(error, DbError::Io(io::ErrorKind::AlreadyExists));
     assert!(folder.path("user.db").exists());
+}
+
+#[test]
+fn nothing_is_replaced_while_another_process_works_on_the_files() {
+    let folder = Folder::with_backup("old");
+    let calls: [fn(&Path) -> bool; 3] = [
+        |folder| set_aside(folder, DbFile::User).is_ok(),
+        |folder| restore_backup(folder).is_ok(),
+        |folder| Databases::open(folder).is_ok(),
+    ];
+    for call in calls {
+        let held = files::lock(&folder.data()).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| sender.send(call(&folder.data())).unwrap());
+            let early = receiver.recv_timeout(std::time::Duration::from_millis(50));
+            drop(held);
+            assert!(early.is_err());
+            assert_eq!(receiver.recv(), Ok(true));
+        });
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_locked_is_an_error() {
+    let folder = Folder::new();
+    fs::create_dir_all(folder.path("koma-db.lock")).unwrap();
+    let io = |error: Option<DbError>| matches!(error, Some(DbError::Io(_)));
+    assert!(io(Databases::open(&folder.data()).err()));
+    assert!(io(set_aside(&folder.data(), DbFile::User).err()));
+    assert!(io(restore_backup(&folder.data()).err()));
+}
+
+#[test]
+fn an_empty_user_file_tells_that_there_are_backups() {
+    let folder = Folder::new();
+    let created = UserState::Created { backups: 0 };
+    assert_eq!(folder.open().user_state(), created);
+    let folder = Folder::with_backup("old");
+    fs::write(folder.path("user.db"), "").unwrap();
+    let created = UserState::Created { backups: 1 };
+    assert_eq!(folder.open().user_state(), created);
+    assert_eq!(folder.open().user_state(), UserState::Kept);
+
+    fs::remove_dir_all(folder.path("backups")).unwrap();
+    fs::write(folder.path("backups"), "").unwrap();
+    fs::remove_file(folder.path("user.db")).unwrap();
+    assert!(Databases::open(&folder.data()).is_err());
 }
 
 #[test]
@@ -262,18 +318,36 @@ fn the_newest_usable_backup_is_restored() {
     )
     .unwrap();
 
-    restore_backup(&folder.data()).unwrap();
+    let path = folder.path("backups").join("user-1.db");
+    let made = fs::metadata(path).unwrap().modified().unwrap();
+    let restored = restore_backup(&folder.data());
+    assert_eq!(restored, Ok(Backup { number: 1, made }));
     assert!(folder.path("user-1.corrupt").exists());
     assert!(!folder.path(RESTORED).exists());
-    fs::remove_file(folder.path("library.db")).unwrap();
     assert_eq!(folder.state(), LibraryState::Created);
     assert_eq!(folder.mark().as_deref(), Some("old"));
 
-    restore_with(&folder.data(), LATER.user).unwrap();
+    let restored = restore_with(&folder.data(), LATER.user).unwrap();
+    assert_eq!(restored.number, 3);
     let databases = Databases::open_with(&folder.data(), LATER).ok().unwrap();
     assert_eq!(databases.library_state(), LibraryState::OtherUser);
     let mark = sqlite::meta(&databases.user, DbFile::User, "mark").unwrap();
     assert_eq!(mark.as_deref(), Some("later"));
+}
+
+#[test]
+fn without_a_usable_backup_the_newest_tells_why() {
+    let folder = Folder::with_backup("old");
+    fs::write(folder.path("backups").join("user-1.db"), "").unwrap();
+    let later = folder.path("backups").join("user-2.db");
+    fs::copy(folder.path("user.db"), later).unwrap();
+    let error = restore_backup(&folder.data()).err().unwrap();
+    assert!(
+        matches!(error, DbError::Newer { schema: 2, .. }),
+        "{error:?}"
+    );
+    assert!(folder.path("user.db").exists());
+    assert!(!folder.path(RESTORED).exists());
 }
 
 #[test]
@@ -286,7 +360,6 @@ fn a_restore_that_was_cut_short_is_finished() {
     assert!(Databases::open(&folder.data()).is_err());
     // After it was moved.
     move_aside(&folder.data(), DbFile::User).unwrap();
-    fs::remove_file(folder.path("library.db")).unwrap();
     assert_eq!(folder.mark().as_deref(), Some("old"));
     assert!(!folder.path(RESTORED).exists());
 }
@@ -297,16 +370,178 @@ fn starting_empty_forgets_a_restore_that_was_cut_short() {
     let backup = folder.path("backups").join("user-1.db");
     sqlite::copy_backup(&backup, &folder.path(RESTORED), CURRENT.user).unwrap();
     set_aside(&folder.data(), DbFile::User).unwrap();
-    fs::remove_file(folder.path("library.db")).unwrap();
     assert_eq!(folder.mark(), None);
 }
 
+/// Marks `user.db` with a schema that this `SQLite` cannot read, as one with newer syntax would be.
+fn write_unknown_schema(path: &Path) {
+    let connection = Connection::open(path).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE later (a); PRAGMA writable_schema = ON;
+            UPDATE sqlite_schema SET sql = 'CREATE TABLE later (a) FUTURE' WHERE name = 'later';",
+        )
+        .unwrap();
+}
+
 #[test]
-fn a_restore_that_cannot_move_the_file_is_an_error() {
-    let folder = Folder::with_backup("old");
-    fs::write(folder.path("user.db-wal"), "").unwrap();
-    fs::create_dir_all(folder.path("user-1.corrupt-wal").join("full")).unwrap();
-    let error = restore_backup(&folder.data()).unwrap_err();
-    assert!(matches!(error, DbError::Io(_)), "{error:?}");
+fn a_newer_file_with_unknown_syntax_is_newer_and_not_damaged() {
+    for (file, schemas) in [
+        (DbFile::User, CURRENT),
+        (
+            DbFile::Library,
+            Schemas {
+                user: LATER.user,
+                ..CURRENT
+            },
+        ),
+    ] {
+        let folder = Folder::new();
+        drop(Databases::open_with(&folder.data(), LATER).ok().unwrap());
+        write_unknown_schema(&folder.path(file.name()));
+        let error = Databases::open_with(&folder.data(), schemas).err();
+        let newer = DbError::Newer {
+            file,
+            schema: 2,
+            koma: "unknown".to_owned(),
+        };
+        assert_eq!(error, Some(newer));
+        assert!(!folder.path("library-1.corrupt").exists());
+    }
+}
+
+#[test]
+fn an_unmarked_file_with_an_unreadable_schema_is_damaged() {
+    let folder = Folder::new();
+    fs::create_dir_all(folder.data()).unwrap();
+    write_unknown_schema(&folder.path("user.db"));
+    let error = Databases::open(&folder.data()).err();
+    assert_eq!(error, Some(DbError::Damaged(DbFile::User)));
+}
+
+#[test]
+fn two_opens_at_once_migrate_after_one_sound_backup() {
+    for _ in 0..20 {
+        let folder = Folder::new();
+        folder.set_mark("mine");
+        let start = std::sync::Barrier::new(2);
+        let open = || {
+            start.wait();
+            Databases::open_with(&folder.data(), LATER).err()
+        };
+        let errors = std::thread::scope(|scope| {
+            [scope.spawn(open), scope.spawn(open)].map(|thread| thread.join().unwrap())
+        });
+        assert_eq!(errors, [None, None]);
+        let backup = folder.path("backups").join("user-1.db");
+        let backup = sqlite::open_read_only(&backup, DbFile::User).unwrap();
+        let mark = sqlite::meta(&backup, DbFile::User, "mark").unwrap();
+        assert_eq!(mark.as_deref(), Some("mine"));
+        assert!(!folder.path("backups").join("user-2.db").exists());
+    }
+}
+
+/// A folder that can be written but not listed.
+#[cfg(unix)]
+fn hide(folder: &Path, hidden: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if hidden { 0o300 } else { 0o700 };
+    fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn backups_that_cannot_be_listed_are_not_overwritten() {
+    let folder = Folder::new();
+    folder.set_mark("mine");
+    let backups = folder.path("backups");
+    fs::create_dir(&backups).unwrap();
+    fs::write(backups.join("user-1.db"), "an older one").unwrap();
+    hide(&backups, true);
+    let opened = Databases::open_with(&folder.data(), LATER).err();
+    let restored = restore_backup(&folder.data()).err();
+    hide(&backups, false);
+    let denied = Some(DbError::Io(io::ErrorKind::PermissionDenied));
+    assert_eq!((opened, restored), (denied.clone(), denied));
+    let text = fs::read_to_string(backups.join("user-1.db")).unwrap();
+    assert_eq!(text, "an older one");
+    assert_eq!(folder.mark().as_deref(), Some("mine"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_earlier_damaged_file_that_cannot_be_listed_is_not_overwritten() {
+    let folder = Folder::new();
+    drop(folder.open());
+    fs::write(folder.path("user-1.corrupt"), "an older one").unwrap();
+    hide(&folder.data(), true);
+    let result = set_aside(&folder.data(), DbFile::User);
+    hide(&folder.data(), false);
+    assert_eq!(result, Err(DbError::Io(io::ErrorKind::PermissionDenied)));
+    let text = fs::read_to_string(folder.path("user-1.corrupt")).unwrap();
+    assert_eq!(text, "an older one");
     assert!(folder.path("user.db").exists());
+}
+
+#[test]
+fn a_log_that_was_set_aside_alone_is_kept() {
+    let folder = Folder::new();
+    drop(folder.open());
+    fs::write(folder.path("user-1.corrupt-wal"), "an older one").unwrap();
+    fs::write(folder.path("user.db-wal"), "").unwrap();
+    set_aside(&folder.data(), DbFile::User).unwrap();
+    let text = fs::read_to_string(folder.path("user-1.corrupt-wal")).unwrap();
+    assert_eq!(text, "an older one");
+    assert!(folder.path("user-2.corrupt").exists());
+    assert!(folder.path("user-2.corrupt-wal").exists());
+}
+
+/// The log of a `user.db` whose mark was changed to "log" and not yet written into the file.
+fn log_of(folder: &Folder) -> Vec<u8> {
+    let databases = folder.open();
+    sqlite::set_meta(&databases.user, DbFile::User, "mark", "log").unwrap();
+    fs::read(folder.path("user.db-wal")).unwrap()
+}
+
+#[test]
+fn a_restored_file_does_not_get_the_log_of_the_old_one() {
+    let folder = Folder::new();
+    folder.set_mark("old");
+    let log = log_of(&folder);
+    fs::copy(folder.path("user.db"), folder.path(RESTORED)).unwrap();
+    let restored = Connection::open(folder.path(RESTORED)).unwrap();
+    sqlite::set_meta(&restored, DbFile::User, "mark", "backup").unwrap();
+    drop(restored);
+    fs::remove_file(folder.path("user.db")).unwrap();
+    fs::write(folder.path("user.db-wal"), log).unwrap();
+    assert_eq!(folder.mark().as_deref(), Some("backup"));
+}
+
+#[test]
+fn setting_the_library_aside_keeps_a_restore_that_was_cut_short() {
+    let folder = Folder::with_backup("old");
+    let backup = folder.path("backups").join("user-1.db");
+    sqlite::copy_backup(&backup, &folder.path(RESTORED), CURRENT.user).unwrap();
+    set_aside(&folder.data(), DbFile::Library).unwrap();
+    assert!(folder.path(RESTORED).exists());
+}
+
+#[test]
+fn a_restore_that_cannot_move_the_file_leaves_nothing_behind() {
+    let folder = Folder::with_backup("old");
+    fs::write(folder.path("user-4294967295.corrupt"), "an older one").unwrap();
+    let error = restore_backup(&folder.data()).unwrap_err();
+    assert_eq!(error, DbError::Io(io::ErrorKind::AlreadyExists));
+    assert!(folder.path("user.db").exists());
+    assert!(!folder.path(RESTORED).exists());
+}
+
+#[test]
+fn a_backup_that_cannot_be_read_now_does_not_bring_back_an_older_one() {
+    let folder = Folder::with_backup("old");
+    fs::create_dir(folder.path("backups").join("user-2.db")).unwrap();
+    let error = restore_backup(&folder.data()).err().unwrap();
+    assert!(matches!(error, DbError::Sqlite { .. }), "{error:?}");
+    assert!(folder.path("user.db").exists());
+    assert!(!folder.path("user-1.corrupt").exists());
 }

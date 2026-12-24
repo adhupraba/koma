@@ -11,5 +11,7 @@ mod files;
 mod schema;
 mod sqlite;
 
-pub use databases::{Databases, LibraryState, damaged_files, restore_backup, set_aside};
+pub use databases::{
+    Backup, Databases, LibraryState, UserState, check_files, restore_backup, set_aside,
+};
 pub use error::{DbError, DbFile};

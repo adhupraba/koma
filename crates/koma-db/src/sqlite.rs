@@ -1,6 +1,7 @@
 //! One database file: its version, migrations, backup and check.
 
-use std::path::Path;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
 
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -11,8 +12,18 @@ use crate::files::{self, Numbered};
 /// How many backups of `user.db` stay (ADR-0027).
 const BACKUPS: usize = 3;
 
+/// Puts every change on the disk before it returns. macOS needs `fullfsync` for that; elsewhere it does nothing.
+macro_rules! durable {
+    () => {
+        "PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;"
+    };
+}
+
 /// Gives a copy of `user.db` an identity of its own.
-const NEW_ID: &str = "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE name = 'id';";
+const NEW_ID: &str = concat!(
+    durable!(),
+    "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE name = 'id';"
+);
 
 /// Marks the file as Koma's and as this one of the two: `KomL` and `KomU` in ASCII.
 fn application_id(file: DbFile) -> i32 {
@@ -31,76 +42,108 @@ pub(crate) fn backups(folder: &Path) -> Numbered {
     }
 }
 
-/// Opens or creates `file` in `folder` and brings it to the newest version, `user.db` after a backup.
+/// Backups that a crash cut short.
+fn unfinished_backups(folder: &Path) -> Numbered {
+    Numbered {
+        suffix: ".tmp",
+        ..backups(folder)
+    }
+}
+
+/// Opens or creates `file` in `folder` and brings it to the newest version, `user.db` after a backup. Also returns the
+/// version it had, 0 for a new one. The caller holds the folder's lock.
 pub(crate) fn open(
     folder: &Path,
     file: DbFile,
     migrations: &[&str],
-) -> Result<Connection, DbError> {
-    let mut connection = file.sqlite(Connection::open(folder.join(file.name())))?;
+) -> Result<(Connection, u32), DbError> {
+    let (mut connection, version) = connect(folder, file, migrations)?;
+    let due = file == DbFile::User && version > 0 && (version as usize) < migrations.len();
+    let backup = if due {
+        Some(back_up(&connection, folder)?)
+    } else {
+        None
+    };
+    let migrated = migrate(&mut connection, file, migrations);
+    if let Some(backup) = backup {
+        if migrated.is_ok() {
+            // Only now, so that a migration that fails again and again does not push the older ones out.
+            backups(folder).prune(BACKUPS);
+            unfinished_backups(folder).prune(0);
+        } else if user_version(&connection).is_ok_and(|now| now == version) {
+            // The file is as it was, so its copy is of no use, and the next start would add one more.
+            files::remove(&backup).ok();
+        }
+    }
+    file.sqlite(migrated).map(|()| (connection, version))
+}
+
+/// Opens or creates a file that this Koma may use, with its settings, and tells its version.
+fn connect(folder: &Path, file: DbFile, migrations: &[&str]) -> Result<(Connection, u32), DbError> {
+    let connection = file.sqlite(Connection::open(folder.join(file.name())))?;
     // Nothing is written before the version is known to be one that this Koma may touch.
     let version = version(&connection, file, migrations)?;
-    if file == DbFile::User && version > 0 && (version as usize) < migrations.len() {
-        back_up(&connection, folder)?;
-    }
     let settings = match file {
         // May lose the last changes at a power loss, never its consistency; a scan finds them again.
         DbFile::Library => "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
-        // Every change is on the disk when it returns. macOS needs `fullfsync` for that; elsewhere it does nothing.
+        // Every change is on the disk when it returns, and so is a backup made with this connection.
         DbFile::User => {
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;"
+            concat!("PRAGMA journal_mode = WAL;", durable!())
         }
     };
-    let ready = connection
-        .execute_batch(settings)
-        .and_then(|()| migrate(&mut connection, file, migrations));
-    file.sqlite(ready).map(|()| connection)
+    file.sqlite(connection.execute_batch(settings))
+        .map(|()| (connection, version))
+}
+
+fn user_version(connection: &Connection) -> rusqlite::Result<u32> {
+    connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
 /// The version of a file that this Koma may use; 0 for a new, empty one.
 fn version(connection: &Connection, file: DbFile, migrations: &[&str]) -> Result<u32, DbError> {
-    let (id, version, tables): (i32, u32, u32) = file.sqlite(connection.query_row(
-            "SELECT (SELECT application_id FROM pragma_application_id),
-                (SELECT user_version FROM pragma_user_version), (SELECT count(*) FROM sqlite_schema)",
-            [],
-            |row| row.try_into(),
-        ))?;
-    if id != application_id(file) && (id, version, tables) != (0, 0, 0) {
-        return Err(DbError::Foreign(file));
+    // These two are in the file's header. The tables are not looked at before the version is known, because a newer
+    // SQLite may have written them in a way that this one takes for damage.
+    let id = connection.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0));
+    let (id, version) =
+        file.sqlite(id.and_then(|id| user_version(connection).map(|version| (id, version))))?;
+    if id == application_id(file) {
+        if version as usize > migrations.len() {
+            return Err(DbError::Newer {
+                file,
+                schema: version,
+                koma: meta(connection, file, "koma")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "unknown".to_owned()),
+            });
+        }
+        return Ok(version);
     }
-    if version as usize > migrations.len() {
-        return Err(DbError::Newer {
-            file,
-            schema: version,
-            koma: meta(connection, file, "koma")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "unknown".to_owned()),
-        });
+    let tables = connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0));
+    match (id, version, file.sqlite::<u32>(tables)?) {
+        (0, 0, 0) => Ok(0),
+        _ => Err(DbError::Foreign(file)),
     }
-    Ok(version)
 }
 
 /// Applies the missing migrations, each in a transaction of its own that also stores the new version.
 fn migrate(connection: &mut Connection, file: DbFile, migrations: &[&str]) -> rusqlite::Result<()> {
     let id = application_id(file);
     (1_u32..).zip(migrations).try_for_each(|(version, sql)| {
-        // The version is read again inside the transaction, in case another process was faster.
+        // The version is read again inside the transaction, in case a program without the lock was faster.
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let applied = transaction
-            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
-            .and_then(|current| {
-                if current >= version {
-                    return Ok(());
-                }
-                transaction.execute_batch(&format!(
-                    "{sql}
-                    PRAGMA application_id = {id};
-                    PRAGMA user_version = {version};
-                    INSERT OR REPLACE INTO meta VALUES ('koma', '{}');",
-                    env!("CARGO_PKG_VERSION")
-                ))
-            });
+        let applied = user_version(&transaction).and_then(|current| {
+            if current >= version {
+                return Ok(());
+            }
+            transaction.execute_batch(&format!(
+                "{sql}
+                PRAGMA application_id = {id};
+                PRAGMA user_version = {version};
+                INSERT OR REPLACE INTO meta VALUES ('koma', '{}');",
+                env!("CARGO_PKG_VERSION")
+            ))
+        });
         applied.and_then(|()| transaction.commit())
     })
 }
@@ -135,17 +178,21 @@ pub(crate) fn checkpoint(connection: &Connection, file: DbFile) -> Result<(), Db
     file.sqlite(connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);"))
 }
 
-/// Copies `user.db` into the folder of backups and deletes the oldest ones.
-fn back_up(connection: &Connection, folder: &Path) -> Result<(), DbError> {
-    let backups = backups(folder);
-    std::fs::create_dir_all(&backups.folder)?;
-    let target = backups.next();
-    if let Err(error) = vacuum_into(connection, &target) {
-        files::remove(&target).ok();
-        return Err(error);
+/// Copies `user.db` into the folder of backups and returns where. The copy gets its name when it is complete, and never
+/// that of another file.
+fn back_up(connection: &Connection, folder: &Path) -> Result<PathBuf, DbError> {
+    let backups = unfinished_backups(folder);
+    let unfinished = fs::create_dir_all(&backups.folder)
+        .and_then(|()| backups.next())
+        .and_then(|path| File::create_new(&path).map(|_| path))?;
+    let target = unfinished.with_extension("db");
+    let written = vacuum_into(connection, &unfinished)
+        .and_then(|()| files::rename(&unfinished, &target).map_err(DbError::from))
+        .map(|()| target);
+    if written.is_err() {
+        files::remove(&unfinished).ok();
     }
-    backups.prune(BACKUPS);
-    Ok(())
+    written
 }
 
 /// Writes a compact copy of `user.db`, on the disk when this returns: `SQLite` syncs it unless the connection has
@@ -168,10 +215,11 @@ pub(crate) fn copy_backup(
     let connection = open_read_only(backup, file)?;
     version(&connection, file, migrations)
         .and_then(|version| match version {
-            // An empty file, left by a crash while the backup was made.
+            // An empty file is no backup.
             0 => Err(DbError::Damaged(file)),
             _ => check(&connection, file),
         })
+        .and_then(|()| file.sqlite(connection.execute_batch(durable!())))
         .and_then(|()| vacuum_into(&connection, target))?;
     file.sqlite(Connection::open(target).and_then(|copy| copy.execute_batch(NEW_ID)))
 }

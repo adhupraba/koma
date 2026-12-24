@@ -22,11 +22,11 @@ fn text(connection: &Connection, sql: &str) -> String {
 }
 
 fn user(folder: &TempDir, migrations: &[&str]) -> Result<Connection, DbError> {
-    open(folder.path(), DbFile::User, migrations)
+    open(folder.path(), DbFile::User, migrations).map(|(connection, _)| connection)
 }
 
 fn copies(folder: &TempDir) -> Vec<u32> {
-    let list = backups(folder.path()).list();
+    let list = backups(folder.path()).list().unwrap();
     list.iter().map(|(number, _)| *number).collect()
 }
 
@@ -50,7 +50,8 @@ fn a_new_file_gets_its_mark_version_and_settings() {
         (DbFile::User, 0x4B6F_6D55, 2, 1),
     ];
     for (file, id, synchronous, fullfsync) in files {
-        let connection = open(folder.path(), file, &[V1, V2]).unwrap();
+        let (connection, before) = open(folder.path(), file, &[V1, V2]).unwrap();
+        assert_eq!(before, 0);
         assert_eq!(number(&connection, "PRAGMA application_id"), id);
         assert_eq!(number(&connection, "PRAGMA user_version"), 2);
         assert_eq!(number(&connection, "PRAGMA synchronous"), synchronous);
@@ -78,7 +79,8 @@ fn a_file_is_migrated_once_and_keeps_its_data() {
         assert_eq!(number(&connection, "SELECT count(*) FROM films"), 1);
         assert_eq!(copies(&folder), [1]);
     }
-    let backup = open_read_only(&backups(folder.path()).list()[0].1, DbFile::User).unwrap();
+    let backup =
+        open_read_only(&backups(folder.path()).list().unwrap()[0].1, DbFile::User).unwrap();
     assert_eq!(version(&backup, DbFile::User, &[V1]), Ok(1));
     assert_eq!(meta(&backup, DbFile::User, "id").unwrap(), first);
 }
@@ -107,6 +109,61 @@ fn a_failed_migration_changes_nothing() {
     let connection = user(&folder, &[V1]).unwrap();
     assert_eq!(number(&connection, "PRAGMA user_version"), 1);
     assert_eq!(number(&connection, "SELECT count(*) FROM sqlite_schema"), 1);
+}
+
+#[test]
+fn migrations_that_fail_push_no_backup_out() {
+    let folder = folder();
+    let step = "INSERT INTO meta VALUES (hex(randomblob(8)), '');";
+    let broken = "INSERT INTO missing VALUES (1);";
+    for migrations in [
+        &[V1][..],
+        &[V1, step],
+        &[V1, step, step],
+        &[V1, step, step, step],
+    ] {
+        user(&folder, migrations).unwrap();
+    }
+    assert_eq!(copies(&folder), [1, 2, 3]);
+    for _ in 0..3 {
+        user(&folder, &[V1, step, step, step, broken])
+            .err()
+            .unwrap();
+        assert_eq!(copies(&folder), [1, 2, 3]);
+    }
+    // One step worked before the next failed, so the copy from before it stays, and nothing is deleted yet.
+    user(&folder, &[V1, step, step, step, step, broken])
+        .err()
+        .unwrap();
+    assert_eq!(copies(&folder), [1, 2, 3, 4]);
+    user(&folder, &[V1, step, step, step, step, step]).unwrap();
+    assert_eq!(copies(&folder), [3, 4, 5]);
+}
+
+#[test]
+fn the_backup_is_made_with_the_settings_of_the_file() {
+    let folder = folder();
+    drop(user(&folder, &[V1]).unwrap());
+    let (connection, version) = connect(folder.path(), DbFile::User, &[V1, V2]).unwrap();
+    assert_eq!(
+        (version, number(&connection, "PRAGMA user_version")),
+        (1, 1)
+    );
+    assert_eq!(number(&connection, "PRAGMA synchronous"), 2);
+    assert_eq!(number(&connection, "PRAGMA fullfsync"), 1);
+    assert_eq!(copies(&folder), []);
+}
+
+#[test]
+fn a_backup_that_a_crash_cut_short_is_deleted_after_the_next() {
+    let folder = folder();
+    drop(user(&folder, &[V1]).unwrap());
+    let backups = folder.path().join("backups");
+    fs::create_dir(&backups).unwrap();
+    fs::write(backups.join("user-7.tmp"), "half").unwrap();
+    drop(user(&folder, &[V1, V2]).unwrap());
+    assert_eq!(copies(&folder), [8]);
+    assert_eq!(fs::read_dir(&backups).unwrap().count(), 1);
 }
 
 #[test]
@@ -167,6 +224,9 @@ fn a_backup_that_fails_leaves_no_file() {
         .unwrap();
     drop(connection);
     // The last page holds the table `films`.
+    let older = folder.path().join("backups").join("user-1.db");
+    fs::create_dir(folder.path().join("backups")).unwrap();
+    fs::write(&older, "an older one").unwrap();
     let path = folder.path().join("user.db");
     let mut bytes = fs::read(&path).unwrap();
     let last = bytes.len() - 4096;
@@ -174,8 +234,11 @@ fn a_backup_that_fails_leaves_no_file() {
     fs::write(&path, bytes).unwrap();
     let error = user(&folder, &[V1, V2]).err().unwrap();
     assert_eq!(error, DbError::Damaged(DbFile::User));
-    assert!(backups(folder.path()).folder.exists());
-    assert_eq!(copies(&folder), []);
+    assert_eq!(fs::read_to_string(&older).unwrap(), "an older one");
+    assert_eq!(
+        fs::read_dir(folder.path().join("backups")).unwrap().count(),
+        1
+    );
 }
 
 #[test]

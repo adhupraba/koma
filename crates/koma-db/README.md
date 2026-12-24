@@ -7,11 +7,12 @@ today each file only has `meta` (names and values).
 
 ## Public API
 - `Databases::open(folder)`: opens both files, creates what is missing, migrates, and replaces a `library.db` that is damaged or belongs
-  to another `user.db`; `library_state()` tells which. `close()` empties the write-ahead logs and reports errors.
-- `damaged_files(folder)`: reads both files completely (`PRAGMA quick_check`) and names the damaged ones. The databases may be open.
-- `restore_backup(folder)`: puts the newest usable backup in the place of `user.db`.
+  to another `user.db`; `library_state()` tells which. `user_state()` tells when `user.db` was missing or empty, and how many backups
+  there are. `close()` empties the write-ahead logs and reports errors.
+- `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
+- `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
-- `DbFile`, `DbError`, `LibraryState`.
+- `DbFile`, `DbError`, `LibraryState`, `UserState`, `Backup`.
 
 ## Invariants
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.
@@ -20,6 +21,11 @@ today each file only has `meta` (names and values).
   connection would go on writing to the file that was moved.
 - Errors hold no path and no message of SQLite, which can contain one; use `DbFile::sqlite` for every result of `rusqlite`.
   `Databases` has no `Debug`, because a `rusqlite::Connection` prints its path (rusqlite 0.44.0, 2026-12-24).
+- Whoever creates, migrates, moves or deletes a database holds `files::lock`. `open`, `set_aside` and `restore_backup` take it, so they
+  must not call each other.
+- Nothing is replaced or deleted because a folder could not be read: `Numbered::list` and `next` return the error, and
+  `files::rename` refuses a name that is taken.
+- The version is read before any table (`version`): a schema that a newer SQLite wrote looks damaged to this one.
 - A database moves together with its `-wal`, `-shm` and `-journal` files (`files::rename`).
 - A released migration is never edited. The table `meta` stays in every version, because an older Koma reads from it who wrote the file.
 
