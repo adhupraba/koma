@@ -776,6 +776,20 @@ fn right_and_left_stop_at_the_ends_of_a_row() {
 }
 
 #[test]
+fn right_at_the_end_of_a_row_brings_its_last_item_back_into_view() {
+    let stage = Stage::tab(Tab::Home);
+    stage.window.set_count(30);
+    stage.wheel_sideways(500.0, 300.0, -9000.0);
+    stage.click("first/29");
+    stage.wheel_sideways(500.0, 300.0, 9000.0);
+    assert!(!stage.exists("first/29"));
+    stage.press(SlintKey::RightArrow);
+    stage.rest();
+    assert_eq!(stage.focused(), "first/29");
+    stage.assert_in_view("first/29");
+}
+
+#[test]
 fn up_enters_a_scrolled_shelf_at_the_nearest_item() {
     let stage = Stage::tab(Tab::Home);
     stage.wheel_sideways(500.0, 300.0, -1720.0);

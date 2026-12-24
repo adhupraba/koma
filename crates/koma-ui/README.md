@@ -13,7 +13,8 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   `Point`, `Scope` ([ADR-0013](../../docs/adr/0013-input-model-and-focus.md)). A shelf or grid takes part in a census as a
   `List` (`report_list`): inside it the focus moves by the items' numbers, and `Resolution` says whether the target has no
   element now (`missing`) and whether an arrow key led there (`moved`). Only both together scroll to the item: a sheet that
-  closes leaves the page as it was scrolled. Left and Right stop at the ends of a list with a single row, as a shelf is; from
+  closes leaves the page as it was scrolled. Left and Right stop at the ends of a list with a single row, as a shelf or a grid with few items is,
+  and bring the item back into view; from
   the sides of a grid with several rows they go on to what lies beside it. Down stops at Undo in a toast before the page scrolls on below it.
 - `focus::list` — for virtualised lists: `step`, `visible`, `cells` (the items to create), `scrolled` (the offset that
   shows an item), and `cell_id` and `cell_of` for the ids of the items.

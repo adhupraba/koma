@@ -417,9 +417,18 @@ impl FocusEngine {
             })
         });
         let sideways = matches!(direction, Direction::Left | Direction::Right);
-        // A shelf is left by Up, Down and Tab only: Right on its last item and Left on its first one stop there.
-        if sideways && step.is_none() && cell.is_some_and(|(list, _)| list.is_row()) {
-            return None;
+        // A shelf is left by Up, Down and Tab only: Right on its last item and Left on its first one stay there, which
+        // brings an item that was scrolled away back into view.
+        if let Some((list, index)) = cell
+            && sideways
+            && step.is_none()
+            && list.is_row()
+        {
+            let last = list.count.checked_sub(1)?;
+            return Some(Target {
+                scope: list.scope,
+                id: list::cell_id(&list.id, index.min(last)),
+            });
         }
         let here = start.and_then(|start| self.find(start));
         let from = match (here, cell) {
@@ -1165,7 +1174,7 @@ mod tests {
         engine.report_list(list(BAR, "films", 9, 9));
         engine.report_list(list(PAGE, "films", 7, 7));
         engine.request(Direction::Right);
-        assert_eq!(census(&mut engine, &nodes).target, None);
+        assert_eq!(census(&mut engine, &nodes).target, target(PAGE, "films/6"));
         // The lists of a census are gone after it, and those of other scopes do not count.
         engine.report_list(list(SHEET, "films", 9, 9));
         engine.request(Direction::Right);
@@ -1304,14 +1313,42 @@ mod tests {
                 engine.request(direction);
                 census(&mut engine, nodes).target
             };
-            assert_eq!(go(direction, &nodes), None, "{id}");
+            assert_eq!(go(direction, &nodes), target(PAGE, id));
             // Also when the item is scrolled away and has no element.
-            assert_eq!(go(direction, &nodes[..8]), None, "{id} without element");
+            assert_eq!(go(direction, &nodes[..8]), target(PAGE, id));
             assert_eq!(go(opposite, &nodes), target(PAGE, back));
         }
+        // A grid with fewer items than columns, a single item, and an item past the end after others were removed.
+        for (columns, count, direction, id, end) in [
+            (7, 3, Direction::Right, "films/2", "films/2"),
+            (7, 3, Direction::Left, "films/0", "films/0"),
+            (1, 1, Direction::Right, "films/0", "films/0"),
+            (1, 1, Direction::Left, "films/0", "films/0"),
+            (3, 3, Direction::Right, "films/6", "films/2"),
+        ] {
+            let mut engine = engine();
+            engine.gained(PAGE, id);
+            engine.report_list(List {
+                columns,
+                count,
+                ..shelf.clone()
+            });
+            engine.request(direction);
+            let there = census(&mut engine, &nodes).target;
+            assert_eq!(there, target(PAGE, end), "{columns} {count}");
+        }
+        // An empty list has no end to stay at.
+        let mut engine = engine();
+        engine.gained(PAGE, "films/0");
+        engine.report_list(List {
+            count: 0,
+            ..shelf.clone()
+        });
+        engine.request(Direction::Right);
+        assert_eq!(census(&mut engine, &nodes).target, None);
         nodes.extend([node(PAGE, "above", 4, 1), node(PAGE, "below", 4, 3)]);
         for (direction, expected) in [(Direction::Up, "above"), (Direction::Down, "below")] {
-            let mut engine = engine();
+            let mut engine = self::engine();
             engine.gained(PAGE, "films/6");
             engine.report_list(shelf.clone());
             engine.request(direction);
