@@ -19,7 +19,7 @@ use koma_core::{
     FileStat, ItemId, ItemKey, ItemKind, Progress, SourceId, TitleKind, TitleOrder, TitleQuery,
     VPath,
 };
-use koma_db::{Databases, DbError, LibraryBatch};
+use koma_db::{Databases, DbError, ItemMetadata, LibraryBatch};
 use rusqlite::Connection;
 
 const RUNS: usize = 200;
@@ -139,6 +139,11 @@ fn questions(databases: &Databases, source: SourceId) -> Result<(), DbError> {
     })?;
     time("files of an item", || {
         databases.item_files(ItemId(1)).map(|files| files.len())
+    })?;
+    time("details of an item", || {
+        databases
+            .item_details(ItemId(1))
+            .map(|details| usize::from(details.is_some()))
     })?;
     time("folder: the root", || {
         databases
@@ -320,6 +325,21 @@ fn add(
     };
     let file = batch.save_file(&path(source, &file), stat)?;
     let item = batch.add_item(kind, &title, Some(year))?;
+    let metadata = ItemMetadata {
+        overview: Some("A short synthetic overview stored for query timing checks.".to_owned()),
+        tagline: Some("Synthetic tagline.".to_owned()),
+        rating_tenths: Some((number % 101) as u8),
+        certification: Some("PG-13".to_owned()),
+        runtime_secs: Some(5400),
+        poster_hash: Some(format!("poster_{number:08x}")),
+        backdrop_hash: Some(format!("backdrop_{number:08x}")),
+        logo_hash: Some(format!("logo_{number:08x}")),
+        blurhash: Some("LGF5]+Yk^6#M@-5c,1J5@[or[Q6.".to_owned()),
+        wash_rgb: Some([0x33, 0x2d, 0x30]),
+        credits_json: Some("[{\"name\":\"Synthetic Actor\",\"role\":\"cast\"}]".to_owned()),
+        genres: vec!["Drama".to_owned(), "Mystery".to_owned()],
+    };
+    batch.save_metadata(item, &metadata)?;
     batch.add_part(item, file, 1)?;
     batch.set_fingerprint(file, stat, &hash(number))?;
     if number % 1000 == 500 {

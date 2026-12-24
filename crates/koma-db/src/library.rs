@@ -3,6 +3,7 @@
 //! (ADR-0062).
 
 use std::cell::RefCell;
+use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
@@ -91,6 +92,73 @@ impl Databases {
             batch.drop_missing(&sources)
         })
     }
+}
+
+/// Metadata and artwork fields persisted for a library item. Its `Debug` omits text, hashes, `BlurHash`,
+/// credits, and genre labels (ADR-0028).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ItemMetadata {
+    /// Synopsis / plot summary.
+    pub overview: Option<String>,
+    /// Short marketing tagline.
+    pub tagline: Option<String>,
+    /// Rating scaled to tenths (`0..=100`).
+    pub rating_tenths: Option<u8>,
+    /// Content certification (for example `PG-13`).
+    pub certification: Option<String>,
+    /// Runtime in seconds (`> 0`).
+    pub runtime_secs: Option<u32>,
+    /// Cached poster artwork key (opaque string stored without format validation).
+    pub poster_hash: Option<String>,
+    /// Cached backdrop artwork key (opaque string stored without format validation).
+    pub backdrop_hash: Option<String>,
+    /// Cached logo artwork key (opaque string stored without format validation).
+    pub logo_hash: Option<String>,
+    /// Compact `BlurHash` placeholder string.
+    pub blurhash: Option<String>,
+    /// Clamped artwork colour used to mix `room` (V-28).
+    pub wash_rgb: Option<[u8; 3]>,
+    /// Serialised cast and crew credits JSON.
+    pub credits_json: Option<String>,
+    /// Genre labels associated with the item.
+    pub genres: Vec<String>,
+}
+
+impl fmt::Debug for ItemMetadata {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ItemMetadata")
+            .field("rating_tenths", &self.rating_tenths)
+            .field("runtime_secs", &self.runtime_secs)
+            .field("has_overview", &self.overview.is_some())
+            .field("has_poster", &self.poster_hash.is_some())
+            .field("has_backdrop", &self.backdrop_hash.is_some())
+            .field("has_logo", &self.logo_hash.is_some())
+            .field("has_blurhash", &self.blurhash.is_some())
+            .field("has_wash_rgb", &self.wash_rgb.is_some())
+            .field("genres_len", &self.genres.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Full metadata and artwork record returned by [`Databases::item_details`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemDetails {
+    /// Library item identifier.
+    pub id: ItemId,
+    /// Stored metadata and artwork fields.
+    pub metadata: ItemMetadata,
+}
+
+/// Packs an sRGB triple into a `24`-bit integer (`0..=0xFF_FFFF`).
+pub(crate) fn pack_rgb(rgb: [u8; 3]) -> i64 {
+    i64::from(u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]))
+}
+
+/// Unpacks a `24`-bit integer stored by [`pack_rgb`] back into an sRGB triple.
+pub(crate) fn unpack_rgb(packed: i64) -> Option<[u8; 3]> {
+    let val = u32::try_from(packed).ok().filter(|&v| v <= 0x00ff_ffff)?;
+    let [_, r, g, b] = val.to_be_bytes();
+    Some([r, g, b])
 }
 
 /// Changes of `library.db` that are saved together, from [`Databases::write`].
@@ -769,6 +837,51 @@ impl LibraryBatch<'_> {
 
 /// Statements.
 impl LibraryBatch<'_> {
+    /// Saves metadata, artwork references, and genres for `item`. Returns `false` if `item` does not exist.
+    ///
+    /// Replaces any existing genres with the trimmed, non-empty entries in `metadata.genres`.
+    /// Metadata and genres stay attached to `item` and are not carried across item merges triggered by
+    /// `set_match` or `set_fingerprint`.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`]. Invalid `rating_tenths` (`> 100`), `runtime_secs` (`0`), or out-of-range
+    /// `wash_rgb` returns [`DbError::Sqlite`] with constraint code `275`.
+    pub fn save_metadata(&self, item: ItemId, metadata: &ItemMetadata) -> Result<bool, DbError> {
+        let sql =
+            "UPDATE items SET overview = ?2, tagline = ?3, rating_tenths = ?4, certification = ?5,
+            runtime_secs = ?6, poster_hash = ?7, backdrop_hash = ?8, logo_hash = ?9, blurhash = ?10,
+            wash_rgb = ?11, credits_json = ?12 WHERE id = ?1";
+        let changed = self.run(
+            sql,
+            (
+                item.0,
+                metadata.overview.as_deref(),
+                metadata.tagline.as_deref(),
+                metadata.rating_tenths.map(i64::from),
+                metadata.certification.as_deref(),
+                metadata.runtime_secs.map(i64::from),
+                metadata.poster_hash.as_deref(),
+                metadata.backdrop_hash.as_deref(),
+                metadata.logo_hash.as_deref(),
+                metadata.blurhash.as_deref(),
+                metadata.wash_rgb.map(pack_rgb),
+                metadata.credits_json.as_deref(),
+            ),
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        self.run("DELETE FROM item_genres WHERE item = ?1", [item.0])?;
+        let insert = "INSERT OR IGNORE INTO item_genres (item, genre) VALUES (?1, ?2)";
+        for genre in &metadata.genres {
+            let trimmed = genre.trim();
+            if !trimmed.is_empty() {
+                self.run(insert, (item.0, trimmed))?;
+            }
+        }
+        Ok(true)
+    }
+
     /// Changes rows and tells how many.
     pub(crate) fn run(&self, sql: &str, params: impl Params) -> Result<usize, DbError> {
         FILE.sqlite(self.library.execute(sql, params))

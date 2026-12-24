@@ -165,6 +165,7 @@ impl Library {
             "files",
             "items",
             "item_files",
+            "item_genres",
             "show_names",
             "listings",
             "old_keys",
@@ -1836,6 +1837,32 @@ const CHANGES: &[Change] = &[
         let file = file_id(library, "d")?;
         library.databases.write(day(203), |batch| {
             batch.set_probe_error(file, stat(6), "unreadable").map(drop)
+        })
+    },
+    |library| {
+        let file = file_id(library, "d")?;
+        let seeded = crate::ItemMetadata {
+            genres: vec!["Sci-Fi".to_owned()],
+            ..crate::ItemMetadata::default()
+        };
+        let metadata = crate::ItemMetadata {
+            overview: Some("A quiet lighthouse.".to_owned()),
+            tagline: Some("Light in the fog.".to_owned()),
+            rating_tenths: Some(82),
+            certification: Some("PG-13".to_owned()),
+            runtime_secs: Some(6120),
+            poster_hash: Some("poster_sha".to_owned()),
+            backdrop_hash: Some("backdrop_sha".to_owned()),
+            logo_hash: Some("logo_sha".to_owned()),
+            blurhash: Some("L00000".to_owned()),
+            wash_rgb: Some([0x33, 0x2d, 0x30]),
+            credits_json: Some("[]".to_owned()),
+            genres: vec!["Drama".to_owned(), "  ".to_owned()],
+        };
+        library.databases.write(day(204), |batch| {
+            let item = batch.items_of(file.0)?[0];
+            batch.save_metadata(ItemId(item), &seeded)?;
+            batch.save_metadata(ItemId(item), &metadata).map(drop)
         })
     },
     |library| {

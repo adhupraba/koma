@@ -827,3 +827,26 @@ folders are left out, one with a seventh of the films. The median and the 95th p
 
 - **Budget:** at least 20 files/s (scan, parse, fingerprint and probe on local SSD). Median total throughput is **556.5 files/s** (about 27.8× the budget), with zero deferred jobs. Note that the synthetic clips are small (under 128 KiB), so fingerprinting hashes each whole file; larger real files hash only the first and last 64 KiB (ADR-0062).
 - A separate read-only trial on a local user video folder (8 files, 3 films, 2 shows, 5 episodes, 0 other, 0 errors, counts only) completed scan, fingerprint and probe in 142.5 ms (56.1 files/s).
+
+### Library queries with metadata and artwork (2026-12-25)
+`cargo run --release -p koma-db --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS, release build, 200 iterations per query) after extending `library.db` schema v1 with nullable metadata/artwork columns (`overview`, `tagline`, `rating_tenths`, `certification`, `runtime_secs`, `poster_hash`, `backdrop_hash`, `logo_hash`, `blurhash`, `wash_rgb`, `credits_json`) and `item_genres` (two genres populated on every generated item):
+
+| Query (ms: p50 / p95 / longest) | 10,000 items | 50,000 items |
+|---|---|---|
+| Row: recently added (60 cards) | 4.26 / 5.82 / 6.21 | 14.44 / 15.38 / 17.17 |
+| Row: unwatched (60 cards) | 6.74 / 8.87 / 10.26 | 18.22 / 19.19 / 21.28 |
+| Row: shows (60 cards) | 4.37 / 6.12 / 9.03 | 14.54 / 15.62 / 17.97 |
+| Row: continue watching (60 cards) | 1.66 / 1.74 / 3.52 | 6.41 / 6.75 / 9.16 |
+| Slowest grid (`Show, Title, InProgress`) | 4.25 / 4.52 / 6.61 | 22.31 / 24.10 / 30.24 |
+| Details of an item (`item_details`) | 0.01 / 0.01 / 0.04 | 0.01 / 0.01 / 0.03 |
+| **Budget for a list, p95** | **10** | **30** |
+| Search "s" (12,634 hits at 50,000) | 4.11 / 4.34 / 6.61 | 21.45 / 24.37 / 25.10 |
+| Search "glass harbour" | 1.04 / 1.09 / 2.79 | 5.97 / 6.43 / 8.19 |
+| Search with a Chinese letter (232 hits at 50,000) | 3.03 / 3.26 / 5.25 | 15.92 / 17.14 / 19.32 |
+| **Budget for a search, p95** | – | **50** |
+| While another thread writes one long batch: recently added | 4.50 / 4.72 / 6.15 | 15.34 / 16.28 / 22.88 |
+| The same: unwatched | 6.59 / 6.97 / 8.64 | 19.28 / 20.75 / 24.85 |
+
+- Every budget is met with headroom at both 10,000 and 50,000 items. `item_details` takes 0.01 ms p95 at both sizes.
+- Database write time during the benchmark was 3.6 s for 10,000 items and 19.3 s for 50,000 items (concurrent batch sizes: 8,079 and 26,514 files).
+- Single run (unlike the three-run median table above). `titles()`, `cards()`, and `search()` do not yet project the new metadata/artwork columns (only `items` row width increased); re-measure when step 11 adds artwork and wash projection to `cards()`.
