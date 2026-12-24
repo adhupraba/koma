@@ -9,6 +9,7 @@
 mod databases;
 mod error;
 mod files;
+mod jobs;
 mod library;
 mod queries;
 mod schema;

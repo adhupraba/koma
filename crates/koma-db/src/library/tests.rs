@@ -168,6 +168,7 @@ impl Library {
             "show_names",
             "listings",
             "old_keys",
+            "jobs",
         ]
         .map(|table| self.rows(&format!("SELECT * FROM {table} ORDER BY 1, 2")))
         .to_vec()
@@ -1814,6 +1815,46 @@ const CHANGES: &[Change] = &[
             let item = batch.items_of(file.0)?[0];
             batch.set_match(ItemId(item), &film(10), false).map(drop)
         })
+    },
+    // Probe results and persistent job queue operations.
+    |library| {
+        let file = file_id(library, "d")?;
+        let info = koma_core::ProbeInfo {
+            duration: MediaTime::from_millis(120_000),
+            width: Some(1920),
+            height: Some(1080),
+            video_codec: Some("hevc".to_owned()),
+            hdr: koma_core::HdrKind::Hdr10,
+            details_json: None,
+        };
+        library.databases.write(day(202), |batch| {
+            batch.set_probe(file, stat(6), &info)?;
+            batch.enqueue_job(koma_core::JobTarget::Probe(file), 0)
+        })
+    },
+    |library| {
+        let file = file_id(library, "d")?;
+        library.databases.write(day(203), |batch| {
+            batch.set_probe_error(file, stat(6), "unreadable").map(drop)
+        })
+    },
+    |library| {
+        let job = library
+            .databases
+            .next_job(day(203), &[koma_core::JobKind::Probe], None)?
+            .unwrap();
+        library
+            .databases
+            .write(day(203), |batch| batch.fail_job(job.id, day(204)))
+    },
+    |library| {
+        let job = library
+            .databases
+            .next_job(day(204), &[koma_core::JobKind::Probe], None)?
+            .unwrap();
+        library
+            .databases
+            .write(day(204), |batch| batch.complete_job(job.id))
     },
 ];
 

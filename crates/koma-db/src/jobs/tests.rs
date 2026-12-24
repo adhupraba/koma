@@ -1,0 +1,989 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use koma_core::{
+    FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey, ItemKind, JobKind, JobStore, JobTarget,
+    LibraryFile, MatchItem, MatchItemKind, MatchState, MediaTime, ProbeInfo, SourceId, StoreError,
+    VPath, job_priority,
+};
+use rusqlite::hooks::{AuthAction, Authorization};
+use tempfile::TempDir;
+
+use super::*;
+use crate::error::DbFile;
+
+struct Library {
+    // Drop databases before temp dir (Windows cannot delete open files).
+    databases: Databases,
+    _folder: TempDir,
+    source: SourceId,
+}
+
+fn day(number: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs((20_000 + number) * 86_400)
+}
+
+fn stat(size: u64, modified: SystemTime) -> FileStat {
+    FileStat { size, modified }
+}
+
+fn probe(hdr: HdrKind) -> ProbeInfo {
+    ProbeInfo {
+        duration: MediaTime::from_millis(7_200_000),
+        width: Some(3840),
+        height: Some(2160),
+        video_codec: Some("hevc".to_owned()),
+        hdr,
+        details_json: Some("{\"audio\":\"flac\"}".to_owned()),
+    }
+}
+
+impl Library {
+    fn new() -> Library {
+        let folder = tempfile::tempdir().unwrap();
+        let databases = Databases::open(folder.path()).ok().unwrap();
+        let source = databases.user().add_source("Films", "/films").unwrap();
+        Library {
+            databases,
+            _folder: folder,
+            source,
+        }
+    }
+
+    fn path(&self, name: &str) -> VPath {
+        VPath::new(self.source, name).unwrap()
+    }
+
+    fn write<T>(
+        &self,
+        now: SystemTime,
+        f: impl FnOnce(&LibraryBatch<'_>) -> Result<T, DbError>,
+    ) -> T {
+        self.databases.write(now, f).unwrap()
+    }
+
+    fn add_film(&self, name: &str, file_stat: FileStat) -> (FileId, ItemId) {
+        self.write(day(1), |batch| {
+            let file = batch.save_file(&self.path(name), file_stat)?;
+            let item = batch.add_item(ItemKind::Film, name, Some(2020))?;
+            batch.add_part(item, file, 1)?;
+            Ok((file, item))
+        })
+    }
+
+    fn jobs_count(&self) -> i64 {
+        let lib = sqlite::lock(&self.databases.library);
+        lib.query_one("SELECT count(*) FROM jobs", [], |row| row.get(0))
+            .unwrap()
+    }
+}
+
+fn fail_first(databases: &Databases, left: &Arc<AtomicUsize>) {
+    let left = Arc::clone(left);
+    let hook = move |context: rusqlite::hooks::AuthContext<'_>| {
+        let counts = matches!(
+            context.action,
+            AuthAction::Select
+                | AuthAction::Insert { .. }
+                | AuthAction::Update { .. }
+                | AuthAction::Delete { .. }
+                | AuthAction::Transaction { .. }
+        );
+        let before = |left: usize| left.checked_sub(usize::from(counts));
+        match left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, before) {
+            Ok(1) if counts => Authorization::Deny,
+            _ => Authorization::Allow,
+        }
+    };
+    sqlite::lock(&databases.library)
+        .authorizer(Some(hook))
+        .unwrap();
+}
+
+#[test]
+fn file_returns_present_gone_and_missing_rows() {
+    let lib = Library::new();
+    let file_stat = stat(123, day(1) + Duration::from_nanos(456));
+    let (file_id, _) = lib.add_film("a.mkv", file_stat);
+
+    assert_eq!(lib.databases.file(FileId(999)), Ok(None));
+    assert_eq!(
+        lib.databases.file(file_id),
+        Ok(Some(LibraryFile {
+            id: file_id,
+            path: lib.path("a.mkv"),
+            stat: file_stat,
+            gone: false,
+            fingerprinted: false,
+        }))
+    );
+
+    lib.write(day(2), |batch| {
+        batch.set_fingerprint(file_id, file_stat, &[7; 32])?;
+        batch.file_gone(file_id)
+    });
+    let after = lib.databases.file(file_id).unwrap().unwrap();
+    assert!(after.gone);
+    assert!(after.fingerprinted);
+}
+
+#[test]
+fn probe_roundtrips_every_hdr_kind_sanitizes_values_and_guards_stat() {
+    let lib = Library::new();
+    let s1 = stat(100, day(1));
+    let s2 = stat(200, day(2));
+    let (file_id, _) = lib.add_film("hdr.mkv", s1);
+
+    assert_eq!(lib.databases.file_probe(FileId(999)), Ok(None));
+    assert_eq!(lib.databases.file_probe(file_id), Ok(None));
+
+    let s_size = stat(200, day(1));
+    let s_time = stat(100, day(2));
+    // Wrong size alone or wrong modified time alone does not update.
+    for wrong in [s_size, s_time] {
+        assert!(!lib.write(day(1), |batch| batch.set_probe(
+            file_id,
+            wrong,
+            &probe(HdrKind::Sdr)
+        )));
+        assert!(!lib.write(day(1), |batch| batch.set_probe_error(file_id, wrong, "bad")));
+    }
+    assert_eq!(lib.databases.file_probe(file_id), Ok(None));
+
+    for hdr in [
+        HdrKind::Sdr,
+        HdrKind::Hdr10,
+        HdrKind::Hlg,
+        HdrKind::DolbyVision,
+    ] {
+        let info = probe(hdr);
+        assert!(lib.write(day(1), |batch| batch.set_probe(file_id, s1, &info)));
+        assert_eq!(
+            lib.databases.file_probe(file_id),
+            Ok(Some(FileProbe::Ok(info)))
+        );
+    }
+
+    // Non-positive duration (zero and negative), width/height and empty codec normalize to None.
+    for bad_duration in [MediaTime::ZERO, MediaTime::from_nanos(-1)] {
+        let raw = ProbeInfo {
+            duration: Some(bad_duration),
+            width: Some(0),
+            height: Some(0),
+            video_codec: Some(String::new()),
+            hdr: HdrKind::Sdr,
+            details_json: None,
+        };
+        assert!(lib.write(day(1), |batch| batch.set_probe(file_id, s1, &raw)));
+        assert_eq!(
+            lib.databases.file_probe(file_id),
+            Ok(Some(FileProbe::Ok(ProbeInfo {
+                duration: None,
+                width: None,
+                height: None,
+                video_codec: None,
+                hdr: HdrKind::Sdr,
+                details_json: None,
+            })))
+        );
+    }
+
+    // Probe error clears all successful probe columns.
+    assert!(lib.write(day(1), |batch| batch.set_probe_error(
+        file_id,
+        s1,
+        "bad container"
+    )));
+    assert_eq!(
+        lib.databases.file_probe(file_id),
+        Ok(Some(FileProbe::Failed("bad container".to_owned())))
+    );
+
+    // Success clears probe_error.
+    let info = probe(HdrKind::Hdr10);
+    assert!(lib.write(day(1), |batch| batch.set_probe(file_id, s1, &info)));
+    assert_eq!(
+        lib.databases.file_probe(file_id),
+        Ok(Some(FileProbe::Ok(info.clone())))
+    );
+
+    // Gone files reject probe updates.
+    lib.write(day(2), |batch| batch.file_gone(file_id));
+    assert!(!lib.write(day(2), |batch| batch.set_probe(
+        file_id,
+        s1,
+        &probe(HdrKind::Hlg)
+    )));
+    assert!(!lib.write(day(2), |batch| batch.set_probe_error(file_id, s1, "gone")));
+    assert_eq!(
+        lib.databases.file_probe(file_id),
+        Ok(Some(FileProbe::Ok(info.clone())))
+    );
+
+    // Unchanged save_file preserves probe data; size-only or mtime-only change clears it.
+    lib.write(day(3), |batch| batch.save_file(&lib.path("hdr.mkv"), s1));
+    assert_eq!(
+        lib.databases.file_probe(file_id),
+        Ok(Some(FileProbe::Ok(info.clone())))
+    );
+    lib.write(day(3), |batch| {
+        batch.save_file(&lib.path("hdr.mkv"), s_size)
+    });
+    assert_eq!(lib.databases.file_probe(file_id), Ok(None));
+    assert!(lib.write(day(3), |batch| batch.set_probe(file_id, s_size, &info)));
+    lib.write(day(3), |batch| batch.save_file(&lib.path("hdr.mkv"), s2));
+    assert_eq!(lib.databases.file_probe(file_id), Ok(None));
+
+    // Changing a file that only had probe_error clears probe_error too.
+    assert!(lib.write(day(3), |batch| batch.set_probe_error(file_id, s2, "oops")));
+    lib.write(day(4), |batch| {
+        batch.save_file(&lib.path("hdr.mkv"), stat(201, day(4)))
+    });
+    assert_eq!(lib.databases.file_probe(file_id), Ok(None));
+}
+
+#[test]
+fn move_file_preserves_or_copies_probe_and_reconciles_probe_jobs() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let s2 = stat(10, day(2));
+
+    // Case 1: `gone` is already probed; `new` has probe data and jobs -> keep gone's data, drop new's jobs.
+    let (gone1, _) = lib.add_film("old1.mkv", s1);
+    let gone_info = probe(HdrKind::DolbyVision);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone1, s1, &[1; 32])?;
+        batch.set_probe(gone1, s1, &gone_info)?;
+        batch.file_gone(gone1)
+    });
+    let (new1, _) = lib.add_film("new1.mkv", s2);
+    lib.write(day(2), |batch| {
+        batch.set_probe(new1, s2, &probe(HdrKind::Sdr))?;
+        batch.enqueue_job(JobTarget::Probe(new1), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Fingerprint(new1), job_priority::FINGERPRINT)?;
+        batch.set_fingerprint(new1, s2, &[1; 32])
+    });
+    assert_eq!(
+        lib.databases.file_probe(gone1),
+        Ok(Some(FileProbe::Ok(gone_info)))
+    );
+    assert_eq!(lib.jobs_count(), 0);
+
+    // Case 2: `gone` is unprobed with a pending probe job; `new` is probed -> copy probe, drop both jobs.
+    let (gone2, _) = lib.add_film("old2.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone2, s1, &[2; 32])?;
+        batch.enqueue_job(JobTarget::Probe(gone2), job_priority::NORMAL)?;
+        batch.file_gone(gone2)
+    });
+    let (new2, _) = lib.add_film("new2.mkv", s2);
+    let new_info = probe(HdrKind::Hdr10);
+    lib.write(day(2), |batch| {
+        batch.set_probe(new2, s2, &new_info)?;
+        batch.enqueue_job(JobTarget::Probe(new2), job_priority::VISIBLE)?;
+        batch.set_fingerprint(new2, s2, &[2; 32])
+    });
+    assert_eq!(
+        lib.databases.file_probe(gone2),
+        Ok(Some(FileProbe::Ok(new_info)))
+    );
+    assert_eq!(lib.jobs_count(), 0);
+
+    // Case 3: `gone` has a probe_error -> keep gone's error, do not overwrite with new's Ok.
+    let (gone3, _) = lib.add_film("old3.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone3, s1, &[3; 32])?;
+        batch.set_probe_error(gone3, s1, "kept error")?;
+        batch.file_gone(gone3)
+    });
+    let (new3, _) = lib.add_film("new3.mkv", s2);
+    lib.write(day(2), |batch| {
+        batch.set_probe(new3, s2, &probe(HdrKind::Sdr))?;
+        batch.enqueue_job(JobTarget::Probe(new3), job_priority::NORMAL)?;
+        batch.set_fingerprint(new3, s2, &[3; 32])
+    });
+    assert_eq!(
+        lib.databases.file_probe(gone3),
+        Ok(Some(FileProbe::Failed("kept error".to_owned())))
+    );
+    assert_eq!(lib.jobs_count(), 0);
+
+    // Case 4: `gone` is unprobed; `new` has a probe_error -> copy error.
+    let (gone4, _) = lib.add_film("old4.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone4, s1, &[4; 32])?;
+        batch.file_gone(gone4)
+    });
+    let (new4, _) = lib.add_film("new4.mkv", s2);
+    lib.write(day(2), |batch| {
+        batch.set_probe_error(new4, s2, "new error")?;
+        batch.set_fingerprint(new4, s2, &[4; 32])
+    });
+    assert_eq!(
+        lib.databases.file_probe(gone4),
+        Ok(Some(FileProbe::Failed("new error".to_owned())))
+    );
+}
+
+#[test]
+fn move_file_merges_and_preserves_unprobed_job_backoff() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let s2 = stat(10, day(2));
+    let t1 = day(2) + Duration::from_mins(2);
+    let t2 = day(2) + Duration::from_mins(1);
+
+    // Case 5: both unprobed and both have pending probe jobs -> merge max(priority), min(attempts/not_before).
+    let (gone5, _) = lib.add_film("old5.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone5, s1, &[5; 32])?;
+        batch.enqueue_job(JobTarget::Probe(gone5), job_priority::NORMAL)
+    });
+    let j5 = lib
+        .databases
+        .next_job(day(1), &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    lib.write(day(1), |batch| {
+        batch.fail_job(j5.id, t1)?;
+        batch.fail_job(j5.id, t1)?;
+        batch.file_gone(gone5)
+    });
+    let (new5, _) = lib.add_film("new5.mkv", s2);
+    lib.write(day(2), |batch| {
+        batch.enqueue_job(JobTarget::Probe(new5), job_priority::VISIBLE)
+    });
+    let j5_new = lib
+        .databases
+        .next_job(day(2), &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    lib.write(day(2), |batch| {
+        batch.fail_job(j5_new.id, t2)?;
+        batch.set_fingerprint(new5, s2, &[5; 32])
+    });
+    assert_eq!(
+        lib.databases.next_job(day(2), &[JobKind::Probe], None),
+        Ok(None)
+    );
+    let merged = lib
+        .databases
+        .next_job(t2, &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(merged.target, JobTarget::Probe(gone5));
+    assert_eq!(merged.priority, job_priority::VISIBLE);
+    assert_eq!(merged.attempts, 1);
+    assert_eq!(merged.not_before, t2);
+    lib.write(t2, |batch| batch.complete_job(merged.id));
+
+    // Case 6: both unprobed, only `new` has a probe job -> moves to `gone` preserving backoff despite new mtime.
+    let (gone6, _) = lib.add_film("old6.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone6, s1, &[6; 32])?;
+        batch.file_gone(gone6)
+    });
+    let (new6, _) = lib.add_film("new6.mkv", s2);
+    lib.write(day(2), |batch| {
+        batch.enqueue_job(JobTarget::Probe(new6), job_priority::FINGERPRINT)
+    });
+    let j6 = lib
+        .databases
+        .next_job(day(2), &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    lib.write(day(2), |batch| {
+        batch.fail_job(j6.id, t1)?;
+        batch.set_fingerprint(new6, s2, &[6; 32])
+    });
+    let moved = lib
+        .databases
+        .next_job(t1, &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved.target, JobTarget::Probe(gone6));
+    assert_eq!(moved.priority, job_priority::FINGERPRINT);
+    assert_eq!(moved.attempts, 1);
+    assert_eq!(moved.not_before, t1);
+    lib.write(t1, |batch| batch.complete_job(moved.id));
+
+    // Case 7: both unprobed and neither has a probe job -> stays unprobed, no jobs created.
+    let (gone7, _) = lib.add_film("old7.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone7, s1, &[7; 32])?;
+        batch.file_gone(gone7)
+    });
+    let (new7, _) = lib.add_film("new7.mkv", s2);
+    lib.write(day(2), |batch| batch.set_fingerprint(new7, s2, &[7; 32]));
+    assert_eq!(lib.databases.file_probe(gone7), Ok(None));
+    assert_eq!(lib.jobs_count(), 0);
+}
+
+#[test]
+fn move_file_reconcile_propagates_sqlite_errors() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let s2 = stat(10, day(2));
+
+    let (gone8, _) = lib.add_film("old8.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone8, s1, &[8; 32])?;
+        batch.file_gone(gone8)
+    });
+    let (new8, _) = lib.add_film("new8.mkv", s2);
+    lib.write(day(2), |batch| {
+        batch.enqueue_job(JobTarget::Probe(new8), job_priority::NORMAL)
+    });
+    let (gone9, _) = lib.add_film("old9.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.set_fingerprint(gone9, s1, &[9; 32])?;
+        batch.enqueue_job(JobTarget::Probe(gone9), job_priority::NORMAL)?;
+        batch.file_gone(gone9)
+    });
+    let (new9, _) = lib.add_film("new9.mkv", s2);
+    lib.write(day(2), |batch| {
+        batch.set_probe(new9, s2, &probe(HdrKind::Sdr)).map(drop)
+    });
+    let left = Arc::new(AtomicUsize::new(0));
+    fail_first(&lib.databases, &left);
+    for (file, hash) in [(new8, [8; 32]), (new9, [9; 32])] {
+        let mut succeeded = false;
+        for step in 1..100 {
+            left.store(step, Ordering::SeqCst);
+            let result = lib
+                .databases
+                .write(day(2), |batch| batch.set_fingerprint(file, s2, &hash));
+            left.store(0, Ordering::SeqCst);
+            if result.is_ok() {
+                succeeded = true;
+                break;
+            }
+        }
+        assert!(succeeded);
+    }
+    assert_eq!(
+        lib.databases
+            .next_job(day(2), &[JobKind::Probe], None)
+            .unwrap()
+            .unwrap()
+            .target,
+        JobTarget::Probe(gone8)
+    );
+    assert_eq!(
+        lib.databases.file_probe(gone9),
+        Ok(Some(FileProbe::Ok(probe(HdrKind::Sdr))))
+    );
+}
+
+fn add_episode(
+    batch: &LibraryBatch<'_>,
+    lib: &Library,
+    show: ItemId,
+    name: &str,
+    season: Option<u16>,
+    episode: u16,
+) -> Result<ItemId, DbError> {
+    let file = batch.save_file(&lib.path(name), stat(5, day(1)))?;
+    let id = batch.add_item(
+        ItemKind::Episode {
+            show,
+            season,
+            episode,
+        },
+        name,
+        None,
+    )?;
+    batch.add_part(id, file, 1)?;
+    Ok(id)
+}
+
+#[test]
+fn match_item_covers_all_kinds_and_states() {
+    let lib = Library::new();
+    let (film_file, film_id) = lib.add_film("film.mkv", stat(10, day(1)));
+    let (show_id, ep_review, ep_found, ep_chosen, ep_abs, other_id) = lib.write(day(1), |batch| {
+        let show = batch.add_show(
+            &ItemKey::unmatched_show("signal", Some(2020)).unwrap(),
+            "Signal",
+            Some(2020),
+        )?;
+        let ep_review = add_episode(batch, &lib, show, "s1e2.mkv", Some(1), 2)?;
+        let ep_found = add_episode(batch, &lib, show, "s1e3.mkv", Some(1), 3)?;
+        let ep_abs = add_episode(batch, &lib, show, "abs5.mkv", None, 5)?;
+        let ep_chosen = add_episode(batch, &lib, show, "s1e4.mkv", Some(1), 4)?;
+        let other_file = batch.save_file(&lib.path("clip.mkv"), stat(3, day(1)))?;
+        let other = batch.add_item(ItemKind::Other, "clip.mkv", None)?;
+        batch.add_part(other, other_file, 1)?;
+        batch.set_fingerprint(film_file, stat(10, day(1)), &[9; 32])?;
+        batch.needs_review(ep_review)?;
+        batch.set_match(ep_found, &ItemKey::episode(50, 1, 3), false)?;
+        batch.set_match(ep_chosen, &ItemKey::episode(50, 1, 4), true)?;
+        Ok((show, ep_review, ep_found, ep_chosen, ep_abs, other))
+    });
+
+    assert_eq!(lib.databases.match_item(ItemId(999)), Ok(None));
+    assert_eq!(
+        lib.databases.match_item(film_id).unwrap().unwrap(),
+        MatchItem {
+            id: film_id,
+            kind: MatchItemKind::Film,
+            title: "film.mkv".to_owned(),
+            year: Some(2020),
+            key: Some(ItemKey::file(10, &[9; 32])),
+            state: MatchState::None,
+        }
+    );
+    assert_eq!(
+        lib.databases.match_item(show_id).unwrap().unwrap().kind,
+        MatchItemKind::Show
+    );
+    assert_eq!(
+        lib.databases.match_item(ep_review).unwrap().unwrap().state,
+        MatchState::Review
+    );
+    assert_eq!(
+        lib.databases.match_item(ep_found).unwrap().unwrap().state,
+        MatchState::Found
+    );
+    assert_eq!(
+        lib.databases.match_item(ep_chosen).unwrap().unwrap().state,
+        MatchState::Chosen
+    );
+    assert_eq!(
+        lib.databases.match_item(ep_abs).unwrap().unwrap().kind,
+        MatchItemKind::Episode {
+            show: show_id,
+            season: None,
+            episode: 5,
+        }
+    );
+    assert_eq!(
+        lib.databases.match_item(other_id).unwrap().unwrap().kind,
+        MatchItemKind::Other
+    );
+}
+
+#[test]
+fn show_episodes_to_match_orders_and_filters_episodes() {
+    let lib = Library::new();
+    let (show_id, ep_s0e1, ep_s1e1, ep_s1e1_dup, ep_s1e2) = lib.write(day(1), |batch| {
+        let show = batch.add_show(
+            &ItemKey::unmatched_show("signal", Some(2020)).unwrap(),
+            "Signal",
+            Some(2020),
+        )?;
+        let ep_s0e1 = add_episode(batch, &lib, show, "s0e1.mkv", Some(0), 1)?;
+        let ep_s1e2 = add_episode(batch, &lib, show, "s1e2.mkv", Some(1), 2)?;
+        let ep_s1e1 = add_episode(batch, &lib, show, "s1e1.mkv", Some(1), 1)?;
+        let ep_s1e1_dup = add_episode(batch, &lib, show, "s1e1b.mkv", Some(1), 1)?;
+        let ep_found = add_episode(batch, &lib, show, "s1e3.mkv", Some(1), 3)?;
+        let _ep_abs = add_episode(batch, &lib, show, "abs5.mkv", None, 5)?;
+        let ep_chosen = add_episode(batch, &lib, show, "s1e4.mkv", Some(1), 4)?;
+        let other_show = batch.add_show(
+            &ItemKey::unmatched_show("other", Some(2021)).unwrap(),
+            "Other",
+            Some(2021),
+        )?;
+        let _other_ep = add_episode(batch, &lib, other_show, "o_s1e1.mkv", Some(1), 1)?;
+        batch.needs_review(ep_s1e2)?;
+        batch.set_match(ep_found, &ItemKey::episode(50, 1, 3), false)?;
+        batch.set_match(ep_chosen, &ItemKey::episode(50, 1, 4), true)?;
+        Ok((show, ep_s0e1, ep_s1e1, ep_s1e1_dup, ep_s1e2))
+    });
+
+    assert_eq!(
+        lib.databases.show_episodes_to_match(show_id),
+        Ok(vec![
+            (ep_s0e1, 0, 1),
+            (ep_s1e1, 1, 1),
+            (ep_s1e1_dup, 1, 1),
+            (ep_s1e2, 1, 2),
+        ])
+    );
+}
+
+#[test]
+fn job_queue_orders_prioritizes_skips_and_retries() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let (file_a, item_a) = lib.add_film("a.mkv", s1);
+    let (_file_b, item_b) = lib.add_film("b.mkv", s1);
+
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Match(item_a), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Probe(file_a), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Fingerprint(file_a), job_priority::FINGERPRINT)?;
+        // Duplicate enqueue raises priority only; lower priority does not downgrade.
+        batch.enqueue_job(JobTarget::Match(item_a), job_priority::VISIBLE)?;
+        batch.enqueue_job(JobTarget::Match(item_a), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Match(item_b), job_priority::VISIBLE - 1)?;
+        Ok(())
+    });
+
+    // Empty kind list returns None.
+    assert_eq!(lib.databases.next_job(day(1), &[], None), Ok(None));
+
+    // Highest priority first; skip_item skips only that match job.
+    let top = lib
+        .databases
+        .next_job(day(1), &[JobKind::Match, JobKind::Fingerprint], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(top.target, JobTarget::Match(item_a));
+    assert_eq!(top.priority, job_priority::VISIBLE);
+    assert_eq!(top.attempts, 0);
+
+    let skipped = lib
+        .databases
+        .next_job(day(1), &[JobKind::Match], Some(item_a))
+        .unwrap()
+        .unwrap();
+    assert_eq!(skipped.target, JobTarget::Match(item_b));
+
+    // Equal-priority tie-break selects the older job id first.
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &[JobKind::Match, JobKind::Probe], Some(item_a))
+            .unwrap()
+            .unwrap()
+            .target,
+        JobTarget::Match(item_b)
+    );
+    // skip_item never skips non-match jobs that share the same numeric id.
+    assert_eq!(
+        lib.databases
+            .next_job(
+                day(1),
+                &[JobKind::Probe, JobKind::Fingerprint],
+                Some(ItemId(file_a.0))
+            )
+            .unwrap()
+            .unwrap()
+            .target,
+        JobTarget::Fingerprint(file_a)
+    );
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &[JobKind::Probe], Some(ItemId(file_a.0)))
+            .unwrap()
+            .unwrap()
+            .target,
+        JobTarget::Probe(file_a)
+    );
+
+    // Failing increments attempts and delays until the exact millisecond of not_before.
+    let retry_at = day(1) + Duration::from_mins(1);
+    lib.write(day(1), |batch| batch.fail_job(top.id, retry_at));
+    assert_eq!(
+        lib.databases
+            .next_job(retry_at - Duration::from_millis(1), &[JobKind::Match], None)
+            .unwrap()
+            .unwrap()
+            .target,
+        JobTarget::Match(item_b)
+    );
+    let retried = lib
+        .databases
+        .next_job(retry_at, &[JobKind::Match], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried.target, JobTarget::Match(item_a));
+    assert_eq!(retried.attempts, 1);
+    assert_eq!(retried.not_before, retry_at);
+
+    // Re-enqueueing does not reset backoff.
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Match(item_a), job_priority::VISIBLE)
+    });
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &[JobKind::Match], Some(item_b)),
+        Ok(None)
+    );
+
+    // Negative not_before in the database clamps to UNIX_EPOCH instead of flipping future.
+    sqlite::lock(&lib.databases.library)
+        .execute(
+            "UPDATE jobs SET not_before = -60000 WHERE id = ?1",
+            [top.id.0],
+        )
+        .unwrap();
+    let clamped = lib
+        .databases
+        .next_job(day(1), &[JobKind::Match], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(clamped.not_before, UNIX_EPOCH);
+}
+
+#[test]
+fn job_queue_orders_equal_priority_by_id_and_filters_kinds() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let (file_a, item_a) = lib.add_film("a.mkv", s1);
+    let (file_b, _) = lib.add_film("b.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Probe(file_b), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Probe(file_a), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Match(item_a), job_priority::VISIBLE)
+    });
+    // Asking only for Probe ignores higher-priority Match and picks earlier id.
+    let first = lib
+        .databases
+        .next_job(day(1), &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.target, JobTarget::Probe(file_b));
+    lib.write(day(1), |batch| batch.complete_job(first.id));
+    let second = lib
+        .databases
+        .next_job(day(1), &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.target, JobTarget::Probe(file_a));
+}
+
+#[test]
+fn job_queue_triggers_reset_on_change_and_clean_up_on_delete() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let s_size = stat(11, day(1));
+    let s_time = stat(11, day(2));
+    let retry_at = day(1) + Duration::from_mins(1);
+    let (file_a, item_a) = lib.add_film("a.mkv", s1);
+
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Fingerprint(file_a), job_priority::FINGERPRINT)?;
+        batch.enqueue_job(JobTarget::Probe(file_a), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Match(item_a), job_priority::NORMAL)
+    });
+
+    // Fail fingerprint, probe and match jobs sharing numeric id 1.
+    let to_fail: Vec<_> = [JobKind::Fingerprint, JobKind::Probe, JobKind::Match]
+        .into_iter()
+        .map(|kind| {
+            lib.databases
+                .next_job(day(1), &[kind], None)
+                .unwrap()
+                .unwrap()
+                .id
+        })
+        .collect();
+    lib.write(day(1), |batch| {
+        for job_id in to_fail {
+            batch.fail_job(job_id, retry_at)?;
+        }
+        Ok(())
+    });
+
+    // Unchanged save_file preserves backoff.
+    lib.write(day(1), |batch| batch.save_file(&lib.path("a.mkv"), s1));
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &[JobKind::Fingerprint], None),
+        Ok(None)
+    );
+
+    // Size-only change resets fingerprint and probe, leaving match on same numeric id backed off.
+    lib.write(day(1), |batch| batch.save_file(&lib.path("a.mkv"), s_size));
+    let fp = lib
+        .databases
+        .next_job(day(1), &[JobKind::Fingerprint], None)
+        .unwrap()
+        .unwrap();
+    let pr = lib
+        .databases
+        .next_job(day(1), &[JobKind::Probe], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (fp.target, fp.attempts, fp.not_before),
+        (JobTarget::Fingerprint(file_a), 0, UNIX_EPOCH)
+    );
+    assert_eq!(
+        (pr.target, pr.attempts, pr.not_before),
+        (JobTarget::Probe(file_a), 0, UNIX_EPOCH)
+    );
+    assert_eq!(
+        lib.databases.next_job(day(1), &[JobKind::Match], None),
+        Ok(None)
+    );
+
+    // Modification-time-only change also resets fingerprint/probe backoff.
+    lib.write(day(1), |batch| batch.fail_job(fp.id, retry_at));
+    lib.write(day(2), |batch| batch.save_file(&lib.path("a.mkv"), s_time));
+    let reset = lib
+        .databases
+        .next_job(day(1), &[JobKind::Fingerprint], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (reset.target, reset.attempts, reset.not_before),
+        (JobTarget::Fingerprint(file_a), 0, UNIX_EPOCH)
+    );
+    lib.write(day(40), |batch| batch.complete_job(reset.id));
+    assert_eq!(
+        lib.databases
+            .next_job(day(40), &[JobKind::Fingerprint], None),
+        Ok(None)
+    );
+}
+
+#[test]
+fn job_queue_delete_triggers_remove_only_matching_kind() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let (file_a, item_a) = lib.add_film("a.mkv", s1);
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Fingerprint(file_a), job_priority::FINGERPRINT)?;
+        batch.enqueue_job(JobTarget::Probe(file_a), job_priority::NORMAL)?;
+        batch.enqueue_job(JobTarget::Match(item_a), job_priority::NORMAL)
+    });
+    assert_eq!(file_a.0, item_a.0);
+
+    // Deleting the file removes its fingerprint and probe jobs, leaving the match job with the same numeric id.
+    sqlite::lock(&lib.databases.library)
+        .execute("DELETE FROM item_files WHERE file = ?1", [file_a.0])
+        .unwrap();
+    sqlite::lock(&lib.databases.library)
+        .execute("DELETE FROM files WHERE id = ?1", [file_a.0])
+        .unwrap();
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &[JobKind::Fingerprint, JobKind::Probe], None),
+        Ok(None)
+    );
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &[JobKind::Match], None)
+            .unwrap()
+            .unwrap()
+            .target,
+        JobTarget::Match(item_a)
+    );
+
+    // Deleting the item removes its match job without touching file jobs on the same numeric id.
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Probe(file_a), job_priority::NORMAL)
+    });
+    sqlite::lock(&lib.databases.library)
+        .execute("DELETE FROM items WHERE id = ?1", [item_a.0])
+        .unwrap();
+    assert_eq!(
+        lib.databases.next_job(day(1), &[JobKind::Match], None),
+        Ok(None)
+    );
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &[JobKind::Probe], None)
+            .unwrap()
+            .unwrap()
+            .target,
+        JobTarget::Probe(file_a)
+    );
+}
+
+type StoreCheck = fn(&dyn JobStore, FileId, ItemId) -> Result<(), StoreError>;
+
+#[test]
+fn databases_work_through_the_job_store_trait() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let (file_id, item_id) = lib.add_film("trait.mkv", s1);
+    let store: &dyn JobStore = &lib.databases;
+
+    store
+        .write_jobs(day(1), &mut |batch| {
+            batch.set_fingerprint(file_id, s1, &[5; 32])?;
+            batch.set_probe(file_id, s1, &probe(HdrKind::Hdr10))?;
+            batch.enqueue_job(JobTarget::Match(item_id), job_priority::NORMAL)?;
+            batch.needs_review(item_id)?;
+            Ok(())
+        })
+        .unwrap();
+
+    assert!(store.file(file_id).unwrap().unwrap().fingerprinted);
+    assert_eq!(
+        store.file_probe(file_id).unwrap(),
+        Some(FileProbe::Ok(probe(HdrKind::Hdr10)))
+    );
+    assert_eq!(
+        store.match_item(item_id).unwrap().unwrap().state,
+        MatchState::Review
+    );
+    assert_eq!(store.show_episodes_to_match(item_id).unwrap(), vec![]);
+    let job = store
+        .next_job(day(1), &[JobKind::Match], None)
+        .unwrap()
+        .unwrap();
+    store
+        .write_jobs(day(1), &mut |batch| {
+            batch.set_probe_error(file_id, s1, "err")?;
+            assert_eq!(
+                batch.set_match(item_id, &ItemKey::movie(99), false)?,
+                Some(item_id)
+            );
+            batch.fail_job(job.id, day(2))
+        })
+        .unwrap();
+    assert_eq!(
+        store.file_probe(file_id).unwrap(),
+        Some(FileProbe::Failed("err".to_owned()))
+    );
+    assert_eq!(
+        store.match_item(item_id).unwrap().unwrap().state,
+        MatchState::Found
+    );
+    assert_eq!(
+        store.next_job(day(1), &[JobKind::Match], None).unwrap(),
+        None
+    );
+    let retried = store
+        .next_job(day(2), &[JobKind::Match], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried.attempts, 1);
+    store
+        .write_jobs(day(2), &mut |batch| batch.complete_job(retried.id))
+        .unwrap();
+    assert_eq!(
+        store.next_job(day(2), &[JobKind::Match], None).unwrap(),
+        None
+    );
+
+    // Closure error rolls back.
+    let err = store
+        .write_jobs(day(2), &mut |batch| {
+            batch.enqueue_job(JobTarget::Probe(file_id), job_priority::VISIBLE)?;
+            Err(StoreError::Failed("abort".to_owned()))
+        })
+        .unwrap_err();
+    assert_eq!(err, StoreError::Failed("abort".to_owned()));
+    assert_eq!(lib.jobs_count(), 0);
+
+    // Read and begin-batch errors map to StoreError.
+    let left = Arc::new(AtomicUsize::new(0));
+    fail_first(&lib.databases, &left);
+    let checks: [StoreCheck; 6] = [
+        |s, f, _| s.file(f).map(drop),
+        |s, f, _| s.file_probe(f).map(drop),
+        |s, _, i| s.match_item(i).map(drop),
+        |s, _, i| s.show_episodes_to_match(i).map(drop),
+        |s, _, _| s.next_job(day(3), &[JobKind::Match], None).map(drop),
+        |s, _, _| s.write_jobs(day(3), &mut |_| Ok(())),
+    ];
+    for check in checks {
+        left.store(1, Ordering::SeqCst);
+        assert!(matches!(
+            check(store, file_id, item_id),
+            Err(StoreError::Failed(_))
+        ));
+    }
+    left.store(0, Ordering::SeqCst);
+
+    assert_eq!(
+        to_store_error(DbError::Damaged(DbFile::Library)),
+        StoreError::Damaged
+    );
+}

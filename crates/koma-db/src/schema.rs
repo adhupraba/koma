@@ -26,6 +26,14 @@ pub(crate) const CURRENT: Schemas = Schemas {
             hash BLOB CHECK (length(hash) = 32),
             content TEXT,
             gone INTEGER,
+            duration INTEGER CHECK (duration IS NULL OR duration > 0),
+            width INTEGER CHECK (width IS NULL OR width > 0),
+            height INTEGER CHECK (height IS NULL OR height > 0),
+            codec TEXT,
+            hdr TEXT CHECK (hdr IS NULL OR hdr IN ('sdr', 'hdr10', 'hlg', 'dv')),
+            probe_json TEXT,
+            probe_error TEXT,
+            CHECK (hdr IS NULL OR probe_error IS NULL),
             UNIQUE (source, path)
         ) STRICT;
         CREATE INDEX files_by_hash ON files (hash);
@@ -81,7 +89,29 @@ pub(crate) const CURRENT: Schemas = Schemas {
         -- When the last complete listing of a source started.
         CREATE TABLE listings (source INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
         -- Keys that items of this library had, and since when they do not.
-        CREATE TABLE old_keys (key TEXT PRIMARY KEY, since INTEGER NOT NULL) STRICT, WITHOUT ROWID;",
+        CREATE TABLE old_keys (key TEXT PRIMARY KEY, since INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+        -- Persistent priority job queue (ADR-0027). not_before is in milliseconds since 1970; higher priority runs first.
+        CREATE TABLE jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK (kind IN ('fingerprint', 'probe', 'match')),
+            target INTEGER NOT NULL,
+            priority INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            not_before INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (kind, target)
+        ) STRICT;
+        CREATE INDEX jobs_order ON jobs (priority DESC, id);
+        CREATE TRIGGER jobs_file_dropped AFTER DELETE ON files BEGIN
+            DELETE FROM jobs WHERE kind IN ('fingerprint', 'probe') AND target = old.id;
+        END;
+        CREATE TRIGGER jobs_item_dropped AFTER DELETE ON items BEGIN
+            DELETE FROM jobs WHERE kind = 'match' AND target = old.id;
+        END;
+        CREATE TRIGGER jobs_file_changed AFTER UPDATE OF size, modified ON files
+        WHEN old.size <> new.size OR old.modified <> new.modified BEGIN
+            UPDATE jobs SET attempts = 0, not_before = 0
+            WHERE kind IN ('fingerprint', 'probe') AND target = new.id;
+        END;",
     ],
     user: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;

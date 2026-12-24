@@ -3,9 +3,10 @@
 Koma's two SQLite files ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)): `library.db`, which a scan can rebuild, and
 `user.db`, which nothing can. So far it opens, migrates, backs up, checks and replaces them
 ([design](../../docs/superpowers/specs/2026-12-24-koma-db-foundation-design.md)), and `user.db` holds sources, their folders, the state of
-items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tables-design.md)). `library.db` holds files and the items they
-belong to, with versions and parts ([design](../../docs/superpowers/specs/2026-12-24-library-db-tables-design.md)). It answers what the screens
-ask and searches ([design](../../docs/superpowers/specs/2026-12-24-library-queries-design.md)). The job queue follows.
+items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tables-design.md)). `library.db` holds files (with probe results), items (with versions and parts) and the persistent priority job queue
+([design](../../docs/superpowers/specs/2026-12-24-library-db-tables-design.md),
+[jobs](../../docs/superpowers/specs/2026-12-24-library-jobs-design.md)). It answers what the screens ask and searches
+([design](../../docs/superpowers/specs/2026-12-24-library-queries-design.md)).
 
 ## Public API
 - `Databases::open(folder)`: opens both files, creates what is missing, migrates, and replaces a `library.db` that is damaged or belongs
@@ -17,15 +18,19 @@ ask and searches ([design](../../docs/superpowers/specs/2026-12-24-library-queri
   - `item_state(key)`, `set_position(key, position, now)`, `set_watched(key, bool)`, `set_favourite(key, bool)`;
   - `offline_mode()`, `subtitle_style()` and their `set_` calls.
 - `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
+- `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)` and
+  `next_job(now, kinds, skip_item)`: reads for probing, matching and the persistent priority job queue.
 - `Databases::write(now, |batch| ...)`: changes `library.db` in one transaction. `LibraryBatch` has
   - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`;
   - `add_show(key, title, year)`, `add_item(kind, title, year)`, `add_part(item, file, part)`, `film_for_part(file, part)`;
   - `set_fingerprint(file, stat, hash)`, `set_match(item, key, by_user)`, `needs_review(item)`, which also move the state in `user.db`.
     What the user chose is stored there too and applied again when the content or the show is new, but not to other
     content under the same name ([ADR-0063](../../docs/adr/0063-watch-history-follows-the-content.md)). Both can make items one: use the returned id, and no
-    id of an item that was read before `set_fingerprint`.
-- `Databases` implements `koma_core::LibraryStore` and `LibraryBatch` implements `koma_core::LibraryWrite` (converting
-  `DbError` into `koma_core::StoreError`).
+    id of an item that was read before `set_fingerprint`;
+  - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `enqueue_job(target, priority)`,
+    `complete_job(job)` and `fail_job(job, not_before)`.
+- `Databases` implements `koma_core::LibraryStore` and `koma_core::JobStore`; `LibraryBatch` implements
+  `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`).
 - What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
   show of them; `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards`, which answers for any id it is given.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
