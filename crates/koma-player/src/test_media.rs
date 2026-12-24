@@ -10,8 +10,11 @@ use koma_audio::{Backend, OutputError, Renderer, Stream};
 use koma_core::fakes::MemoryRandomAccess;
 use koma_core::{Interrupt, SourceId, VPath};
 use koma_ffmpeg::{Demuxer, MediaInfo, Packet};
-use koma_render::SharedGpu;
+use koma_render::{SharedGpu, SubtitleSlot, SubtitleStaging, wgpu};
+use koma_subs::bitmap::BitmapImage;
+use koma_subs::{Rect, SubtitleCanvas};
 
+use crate::picture::subtitle_image;
 use crate::worker::lock;
 
 /// H.264 and AAC in MP4: 2 s, 50 pictures, a keyframe each second.
@@ -66,6 +69,36 @@ pub(crate) fn shared_gpu() -> MutexGuard<'static, SharedGpu> {
     static GPU: LazyLock<Mutex<SharedGpu>> =
         LazyLock::new(|| Mutex::new(koma_render::open_device().expect("test GPU adapter")));
     lock(&GPU)
+}
+
+/// A small canvas with content, and the canvas in a buffer of `ring` when one is free.
+pub(crate) fn staged_line(ring: &mut SubtitleStaging) -> (SubtitleCanvas, Option<SubtitleSlot>) {
+    let mut canvas = SubtitleCanvas::new(8, 4).unwrap();
+    let opaque = BitmapImage::from_indexed(2, 1, 2, 1, 2, &[0, 0], &[u32::MAX]).unwrap();
+    let video = Rect {
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 4,
+    };
+    canvas.compose_bitmaps(&[opaque], (8, 4), video);
+    let staged = ring.write(&subtitle_image(&canvas)).ok();
+    (canvas, staged)
+}
+
+/// How many buffers of `ring` are free, once those that were dropped have come back. The caller holds
+/// [`shared_gpu`], so no other test's poll takes their callbacks; the poll waits as long as a software GPU needs.
+pub(crate) fn free_buffers(device: &wgpu::Device, ring: &mut SubtitleStaging) -> usize {
+    let come_back = || device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    come_back();
+    // Bounded, so that a ring that never fills up cannot take all memory.
+    let slots: Vec<_> = std::iter::from_fn(|| staged_line(ring).1)
+        .take(16)
+        .collect();
+    let count = slots.len();
+    drop(slots);
+    come_back();
+    count
 }
 
 /// A demuxer over a copy of `clip`.

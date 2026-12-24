@@ -1,5 +1,6 @@
 //! Tests of the sources and geometry, and of the worker: real clips and real `libass`, the worker stepped by hand.
 
+use std::iter;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,6 +14,7 @@ use koma_core::{
     TrackKind, TrackSource,
 };
 use koma_ffmpeg::{Packet, Rational, VideoFrame};
+use koma_render::{SubtitleSlot, wgpu};
 use koma_subs::text::MAX_TEXT_BYTES;
 use koma_subs::{MAX_SCRIPT_BYTES, SubtitleCanvas, VideoColour, VideoMatrix};
 
@@ -27,6 +29,7 @@ use crate::resolve::playable;
 use crate::test_media::{
     HEVC10_FEATURES_MKV, SUBS_ASS, SUBS_ASS_FONT_MKV, SUBS_BITMAP_MKV, SUBS_CP1251, SUBS_MICRODVD,
     SUBS_MOVTEXT_MP4, SUBS_PGS_SUP, SUBS_SRT, SUBS_TTML, SUBS_WEBVTT, demuxer, info, path,
+    shared_gpu,
 };
 use crate::worker::{Step, Worker};
 
@@ -295,6 +298,10 @@ struct Bench {
 
 impl Bench {
     fn with(store: Arc<SubtitleStore>) -> Self {
+        Self::on(store, None)
+    }
+
+    fn on(store: Arc<SubtitleStore>, staging_device: Option<wgpu::Device>) -> Self {
         let frames = Arc::new(FrameQueue::new());
         let canvases = Arc::new(CanvasQueue::default());
         let (tell, notes) = mpsc::channel();
@@ -305,6 +312,7 @@ impl Bench {
             canvases.clone(),
             files(opened.clone()),
             interrupt.clone(),
+            staging_device,
             move |note| tell.send(note).unwrap(),
         );
         let mut bench = Self {
@@ -814,6 +822,82 @@ fn switching_off_frees_the_canvases() {
     bench.run();
     assert!(bench.canvases.spare().is_none());
     assert_eq!(bench.notes(), []);
+}
+
+/// A bench that shows the ASS track and stages its canvases.
+fn staging(gpu: &wgpu::Device) -> Bench {
+    let mut bench = Bench::on(full_store(), Some(gpu.clone()));
+    bench.send(SubtitleCommand::Select(Some(ASS)));
+    bench
+}
+
+/// The upload buffers of as many cues as get one. Stops at 6, one more than there are, so that a ring that never fills up
+/// fails the test instead of taking all memory.
+fn staged_cues(bench: &mut Bench) -> Vec<SubtitleSlot> {
+    iter::from_fn(|| staged_cue(bench)).take(6).collect()
+}
+
+/// Draws the cue at 400 ms, takes it, and gives its upload buffer.
+fn staged_cue(bench: &mut Bench) -> Option<SubtitleSlot> {
+    // Draws again what is there already.
+    bench.send(SubtitleCommand::Delay(ms(0)));
+    bench.run();
+    assert!(bench.take(400).is_some());
+    assert!(bench.visible.fresh);
+    bench.visible.staged.take()
+}
+
+#[test]
+fn a_canvas_is_staged_when_there_is_a_device() {
+    let mut bench = Bench::selected(ASS);
+    bench.push(400);
+    assert!(staged_cue(&mut bench).is_none());
+
+    let gpu = shared_gpu();
+    let mut bench = staging(&gpu.device);
+    bench.push(400);
+    assert!(staged_cue(&mut bench).is_some());
+    // A change to nothing has nothing to stage.
+    assert!(bench.draw(900).is_none());
+    assert!(bench.visible.fresh && bench.visible.staged.is_none());
+}
+
+#[test]
+fn without_a_free_upload_buffer_the_canvas_still_shows() {
+    let gpu = shared_gpu();
+    let mut bench = staging(&gpu.device);
+    bench.push(400);
+    let held = staged_cues(&mut bench);
+    // The canvas of the last one was there without a buffer, or `staged_cue` had failed.
+    assert_eq!(held.len(), 5);
+    drop(held);
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    assert!(staged_cue(&mut bench).is_some());
+}
+
+#[test]
+fn switching_off_or_another_size_lets_the_upload_buffers_go() {
+    let gpu = shared_gpu();
+    let changes: [fn(&mut Bench); 2] = [
+        |bench| {
+            bench.send(SubtitleCommand::Select(None));
+            bench.run();
+            bench.send(SubtitleCommand::Select(Some(ASS)));
+        },
+        |bench| output(bench, 640, 480),
+    ];
+    for change in changes {
+        let mut bench = staging(&gpu.device);
+        bench.push(400);
+        let held = staged_cues(&mut bench);
+        assert_eq!(held.len(), 5);
+        change(&mut bench);
+        // Every buffer of the old ring is still in use, so this one is of a new ring.
+        assert!(staged_cue(&mut bench).is_some());
+        drop(held);
+    }
 }
 
 #[test]

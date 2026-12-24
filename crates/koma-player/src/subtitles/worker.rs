@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use koma_core::{Interrupt, MediaTime, Playable, PlaybackError, TextStyle, TrackId, VPath};
+use koma_render::{SubtitleSlot, SubtitleStaging, wgpu};
 use koma_subs::{Change, FfiError, RendererConfig, Session, SubtitleCanvas, VideoColour};
 
 use super::bitmap::{Bitmaps, Supply};
@@ -19,6 +20,7 @@ use super::{SubtitleSource, VideoGeometry, layout};
 use crate::decode::playback_error;
 use crate::demux::Opener;
 use crate::frames::{FrameQueue, Upcoming};
+use crate::picture::subtitle_image;
 use crate::worker::{Step, Worker};
 
 /// How long the thread sleeps without work. Commands, pictures, canvases and packets wake it.
@@ -72,6 +74,10 @@ pub(crate) struct SubtitleWorker {
     film: Option<Film>,
     selected: Option<Selected>,
     screen: Screen,
+    /// The device to stage canvases on, if any.
+    staging_device: Option<wgpu::Device>,
+    /// The upload buffers, and the size of the canvases they are for. Made for the first canvas.
+    ring: Option<((u32, u32), SubtitleStaging)>,
 }
 
 struct Film {
@@ -137,12 +143,13 @@ struct Screen {
 
 impl SubtitleWorker {
     /// A worker that draws for the pictures of `frames` into `canvases`. It reads sidecars with `opener`, and their
-    /// reads stop with `interrupt`.
+    /// reads stop with `interrupt`. With a `staging_device` it also puts each canvas into an upload buffer.
     pub(crate) fn new(
         frames: Arc<FrameQueue>,
         canvases: Arc<CanvasQueue>,
         opener: Opener,
         interrupt: Interrupt,
+        staging_device: Option<wgpu::Device>,
         tell: impl Fn(SubtitleNote) + Send + 'static,
     ) -> Self {
         Self {
@@ -157,6 +164,8 @@ impl SubtitleWorker {
             film: None,
             selected: None,
             screen: Screen::default(),
+            staging_device,
+            ring: None,
         }
     }
 
@@ -434,13 +443,26 @@ impl SubtitleWorker {
         spare.map_or_else(|| SubtitleCanvas::new(width, height).map_err(failed), Ok)
     }
 
+    /// Copies the canvas into an upload buffer, so that the thread that shows it does not have to. `None` without a
+    /// device, for a canvas without content, and when no buffer is free: that thread then uploads the canvas itself.
+    fn stage(&mut self, canvas: &SubtitleCanvas) -> Option<SubtitleSlot> {
+        let device = self.staging_device.as_ref()?;
+        let size = (canvas.width(), canvas.height());
+        self.ring.take_if(|(made_for, _)| *made_for != size);
+        let new = || (size, SubtitleStaging::new(device.clone()));
+        let (_, staging) = self.ring.get_or_insert_with(new);
+        staging.write(&subtitle_image(canvas)).ok()
+    }
+
     /// Says what shows from the picture at `target` on.
     fn publish(&mut self, epoch: u32, target: MediaTime, canvas: Option<SubtitleCanvas>) {
         self.screen.drawn |= canvas.is_some();
+        let staged = canvas.as_ref().and_then(|canvas| self.stage(canvas));
         self.canvases.push(CanvasChange {
             epoch,
             from: target,
             canvas,
+            staged,
         });
         // A paused player draws again only when it is told.
         let shown = self.frames.upcoming().shown;
@@ -663,6 +685,7 @@ impl Worker for SubtitleWorker {
             // Also a canvas that has just come back.
             self.screen.held = None;
             self.canvases.free();
+            self.ring = None;
             return Step::Wait(REST);
         };
         let mut busy = false;
