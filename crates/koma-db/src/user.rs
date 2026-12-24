@@ -206,6 +206,23 @@ impl UserDb {
         )
     }
 
+    /// The match that the user chose for this content or name.
+    pub(crate) fn choice(&self, item: &str, episode: &str) -> Result<Option<String>, DbError> {
+        let sql = "SELECT key FROM choices WHERE item = ?1 AND episode = ?2";
+        let connection = self.connection();
+        let key = connection.query_row(sql, [item, episode], |row| row.get(0));
+        DbFile::User.sqlite(key.optional())
+    }
+
+    /// Stores the match that the user chose for this content or name.
+    pub(crate) fn choose(&self, item: &str, episode: &str, key: &str) -> Result<(), DbError> {
+        self.execute(
+            "INSERT INTO choices VALUES (?1, ?2, ?3)
+            ON CONFLICT DO UPDATE SET key = excluded.key WHERE key <> excluded.key",
+            [item, episode, key],
+        )
+    }
+
     /// Deletes the state of these items, except of those whose position was saved at `before` (milliseconds since 1970)
     /// or later.
     pub(crate) fn forget(&self, keys: &[String], before: i64) -> Result<(), DbError> {

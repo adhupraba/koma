@@ -26,6 +26,7 @@ They are part of version 1, which may change until a released Koma opens the fil
 | `source_folders` | source, path, included, favourite; removed with the source |
 | `user_state` | key, position (ns), played (when the position was saved, ms since 1970), watched, favourite |
 | `settings` | name, value |
+| `choices` | the matches that the user chose; added with the [tables of `library.db`](2026-12-24-library-db-tables-design.md) |
 
 ## 3. Interface
 ```rust

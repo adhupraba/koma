@@ -97,7 +97,7 @@ Step 8, database foundation (`feat/db-foundation`, 2026-12-24):
 - Tested on Linux only so far; CI runs the tests on Windows, where open files cannot be moved. `fullfsync` for macOS is set but has not run there.
 
 Step 8, tables of `library.db` (`feat/db-library-tables`, 2026-12-24, [known limits](superpowers/specs/2026-12-24-library-db-tables-design.md#5-known-limits)):
-- The scanner (8-6) has to mark missing files before it stores fingerprints, and to leave alone the files of folders that are left out.
+- The scanner (8-6) has to mark missing files before it stores fingerprints, and to leave alone the files of folders that are left out. A source whose root is missing, or empty although files are known in it, is unavailable and not listed: the folder of a drive that is not mounted can look empty.
 - The matcher's jobs (8-7) and `koma-app` (step 11) must not change the key of an item that is playing, or the player has to ask for it again.
 - Taking a match back, splitting versions and turning an "other" video into a film are not built; Fix match needs them (steps 9 and 11).
 

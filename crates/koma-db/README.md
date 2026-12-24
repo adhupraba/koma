@@ -21,6 +21,8 @@ search and the job queue follow.
   - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`;
   - `add_show(key, title, year)`, `add_item(kind, title, year)`, `add_part(item, file, part)`;
   - `set_fingerprint(file, stat, hash)`, `set_match(item, key, by_user)`, `needs_review(item)`, which also move the state in `user.db`.
+    What the user chose is stored there too and applied again when the content or the show is new. Both can make items one: use the returned id, and no
+    id of an item that was read before `set_fingerprint`.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
@@ -47,7 +49,7 @@ search and the job queue follow.
 - When a key changes or state is deleted, `user.db` is committed before `library.db` (ADR-0062). What fails in between is done again.
 - The 30 days are counted in `library.db` (`files.gone`, `old_keys`), so a new one deletes nothing.
 - The scanner puts a file and its items into one batch, marks missing files before it stores fingerprints, neither lists nor marks files
-  in folders that are left out, and calls `listed` only for a listing without errors, with the time it started.
+  in folders that are left out, treats a source whose root is missing, or empty although files are known in it, as unavailable, and calls `listed` only for a listing without errors, with the time it started.
 - No key of an item changes while it plays, or the player asks for the key again: it saves the position under the key it has.
 - A change of `user.db` is one statement or one transaction, so none is ever half done. A setting gets a typed call and no caller sees its name or text.
 - A statement that writes and returns a row runs through `query_one`, never `query_row`. `query_row` stops at the row, and rusqlite drops

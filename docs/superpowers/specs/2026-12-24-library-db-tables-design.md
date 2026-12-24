@@ -16,15 +16,17 @@ key and forget what has been missing for 30 days. Both files can be used from an
 | Taking a match back, splitting versions, making an "other" video a film | Fix match (steps 9 and 11) |
 
 ## 2. Tables
-They are part of version 1, which may change until a released Koma opens the file. `user.db` keeps its tables.
+They are part of version 1, which may change until a released Koma opens the file. `user.db` gets one more table in its version 1, `choices`.
 
 | Table | Columns |
 |---|---|
-| `files` | id, source, path, size, modified (ns since 1970), hash (of the fingerprint; empty until it is known), gone (when a listing first missed the file) |
+| `files` | id, source, path, size, modified (ns since 1970), hash (of the fingerprint; empty until it is known), known (whether it ever had one), gone (when a listing first missed the file) |
 | `items` | id, kind (film, show, episode, other), key, title, year, show, season, episode, added, match state (none, review, found, chosen) |
 | `item_files` | item, file, version, part |
+| `show_names` | the key that a name of a show gives, show; also after the show has a match |
 | `listings` | source, when its last complete listing started |
 | `old_keys` | a key that an item of this library had, and since when it does not |
+| `choices` (`user.db`) | fingerprint key of a file or name key of a show, episode number as in the name, the key of the match that the user chose |
 
 A season is a number of its episodes and no item, because nothing is stored for it **[Call]**. Ids are never used again, so that one that a job or a
 screen still holds never means something else.
@@ -55,13 +57,21 @@ leaves the old key in `library.db`, and doing it again has the same result.
 - A fingerprint counts only if the file still has the size and time it was read with.
 - **Moved:** a new file with the fingerprint of a gone one takes the place of its row. A match stays. Without a match the name is all Koma knows, so
   the title comes from the new name, and the state follows through the fingerprint **[Call]**.
+- **Copies:** a file with the content of a file whose item has a match joins that item as another version, whether the copy or the match came first. So a film
+  that is copied to another drive and then deleted keeps its match and its progress. Copies of the parts of a film make one version again.
 - **Names that were exchanged:** if a changed file has a fingerprint that the library knows from another file, it is that file under this name. The state is then
   not copied, or renumbering the episodes of a show would mix up what was watched **[Call]**.
 
 **Items.**
 - The key of a film without a match in several parts is the fingerprint of its first part **[Call]** (left open by ADR-0062).
+- A new file can take the place of a part that is gone. The row of the old file goes, so the new one is probed again even with the same content.
 - Items without a match can share a key: copies of one file, or the two episodes of one file. Shows without a match share the item too.
 - `set_match` makes files of one title versions of one item: if another item has the key already, the files go there as the next version and the other item goes.
+- **What the user chose** cannot be found again by a scan, so `user.db` keeps it (ADR-0027): under the fingerprint of every file of the item, or
+  the names of a show. A file or show without a match that has a choice gets it at once, also in a new `library.db`. The number of the episode in
+  the name tells the episodes of one file apart. When the content of such a file changes, the choice is kept for the new content too. A match that was only
+  found never replaces a chosen one. Choices are not deleted; one takes about 200 bytes **[Call]**.
+- A show is found by its names also after it has a match, so new episodes join it.
 - An item without files and a show without episodes go at once.
 
 **Thirty days.** `clean_up` deletes what has been missing for more than 30 days, first the state in `user.db`, then the rows in `library.db`.
@@ -70,6 +80,7 @@ leaves the old key in `library.db`, and doing it again has the same result.
   nothing reads them.
 - The state of a TMDB key also stays while a film, show or episode has no match, because it may be a new copy of that title **[Call]**.
 - A state whose position was saved in the last 30 days stays; a file that is left out can be played too **[Call]**.
+- If the computer's clock is behind, the start of the last listing counts as the time when something went missing.
 - The clocks are in `library.db`, so a rebuilt one starts without any and deletes nothing.
 - Files of a source that the user removed leave the library, but their state stays without a limit: taking a folder out of Koma does not delete
   videos **[Call]**.
@@ -79,6 +90,10 @@ them. A folder is compared by its whole names: leaving out `Noir` leaves `Noir 2
 
 ## 5. Known limits
 - The scanner has to mark what is gone before it stores fingerprints. Otherwise a moved file counts as a copy, and a match that the user chose is lost.
+- A file that moves into a folder that is left out counts as missing, and its history goes after 30 days unless it was played there.
+- The folder of a drive that is not mounted can look empty. The scanner has to treat a source whose root is missing, or empty although files are
+  known in it, as unavailable, and must not call `listed`.
+- A choice for an episode in a file with several is not found again if `library.db` is lost and the file got another episode number in its name.
 - A player that holds the old key of an item while a match changes it saves the position where nobody looks. The caller has to change no key of an item
   that is playing, or ask for its key again.
 - When a film without a match gets its first part after its second, the position of the second part counts for the whole.
