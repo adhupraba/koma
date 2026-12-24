@@ -112,18 +112,21 @@ fn read_positional(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize
     }
 }
 
-/// What a directory entry is. For a link (a symbolic link, or a junction on Windows) this is what it leads to.
+/// What a directory entry is. [`LocalSource::list`] does not follow links (symbolic links, and junctions on Windows)
+/// and gives [`EntryKind::Link`]; [`LocalSource::list_with_stat`] gives what they lead to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
-    /// A regular file, or a link to one.
+    /// A regular file, or a followed link to one.
     File,
     /// A folder.
     Folder,
-    /// A link to a folder. It can be listed like a folder, but following such links while walking a tree can go
-    /// in circles.
+    /// A link that was not followed.
+    Link,
+    /// A followed link to a folder. It can be listed like a folder, but following such links while walking a tree
+    /// can go in circles. On Windows a drive mounted in a folder is one too.
     LinkedFolder,
-    /// Anything else: a link that leads nowhere, a socket or device, or an entry whose type cannot be read. The
-    /// name exists, so the entry is listed; [`LocalSource::open`] and [`LocalSource::list`] may refuse it.
+    /// Anything else: a followed link whose target cannot be reached, a socket or device, or an entry whose type
+    /// cannot be read. The name exists, so this never means that a file was deleted: its target may be offline.
     Other,
 }
 
@@ -176,11 +179,12 @@ impl LocalSource {
     /// A `VPath` cannot name the source root, so `None` lists the root and `Some(dir)` lists a directory
     /// below it. Joining and the Windows component check are the same as for [`LocalSource::open`].
     ///
-    /// A link is followed once to learn its kind; every other entry costs no system call of its own on the usual
-    /// file systems. An entry whose type cannot be read does not fail the listing: it is [`EntryKind::Other`].
+    /// Links in the directory are not followed, so one that leads to a dead network mount cannot hang the listing,
+    /// and on the usual file systems no entry costs a system call of its own. An entry whose type cannot be read
+    /// does not fail the listing: it is [`EntryKind::Other`].
     ///
     /// Like [`LocalSource::open`], this call cannot interrupt an operating-system call that hangs, for example
-    /// on a dead network mount or on a link that leads to one.
+    /// when `dir` itself lies on a dead network mount.
     ///
     /// # Errors
     /// `InvalidPath` for a component Windows refuses (on Windows), `NotFound` when the directory is missing
@@ -192,13 +196,17 @@ impl LocalSource {
         Ok(found.into_iter().map(|found| found.entry).collect())
     }
 
-    /// Lists like [`LocalSource::list`], with the size and modification time of every [`EntryKind::File`].
+    /// Lists like [`LocalSource::list`], but follows links, and adds the size and modification time of every
+    /// [`EntryKind::File`].
     ///
     /// They are `None` for the other kinds, and for a file whose metadata cannot be read, for example because it
     /// was removed meanwhile. For a link they are those of the file it leads to.
     ///
-    /// On Unix this costs a system call per file. On Windows they come with the names at no extra cost, but in
-    /// rare cases NTFS gives values there that are not current.
+    /// On Unix this costs a system call per entry. On Windows only links cost one, because the values come with the
+    /// names, but they can be out of date there: a file with several hard links that is changed through one of them
+    /// keeps its old values under the others, and in rare cases other files have values that are not current.
+    ///
+    /// A link that leads to a dead network mount can hang this call.
     ///
     /// # Errors
     /// The same as for [`LocalSource::list`].
@@ -245,49 +253,47 @@ impl LocalSource {
 struct Found {
     entry: Entry,
     item: DirEntry,
-    /// The metadata of what a link leads to; `None` for a link that leads nowhere and for all other entries.
-    target: Option<Metadata>,
 }
 
 impl Found {
     /// Looks at one directory entry; `None` when its name is not valid UTF-8.
     fn new(item: DirEntry) -> Option<Found> {
         item.file_name().into_string().ok().map(|name| {
-            let own = item.file_type().ok();
-            let is_link = own.is_some_and(|own| own.is_symlink());
-            let (target, file_type) = if is_link {
-                let target = fs::metadata(item.path()).ok();
-                let file_type = target.as_ref().map(Metadata::file_type);
-                (target, file_type)
-            } else {
-                (None, own)
-            };
-            let kind = kind_of(file_type, is_link);
+            let kind = kind_of(item.file_type().ok());
             Found {
                 entry: Entry { name, kind },
                 item,
-                target,
             }
         })
     }
 
-    /// The entry, with the size and time of a file.
+    /// The entry with links followed, and the size and time of a file.
     fn with_stat(self) -> (Entry, Option<FileStat>) {
-        let stat = match self.entry.kind {
-            EntryKind::File => self
-                .target
-                .map_or_else(|| self.item.metadata(), Ok)
-                .and_then(|metadata| {
-                    let size = metadata.len();
-                    metadata
-                        .modified()
-                        .map(|modified| FileStat { size, modified })
-                })
-                .ok(),
-            _ => None,
+        let Found { mut entry, item } = self;
+        let metadata = if entry.kind == EntryKind::Link {
+            let target = fs::metadata(item.path());
+            entry.kind = match kind_of(target.as_ref().ok().map(Metadata::file_type)) {
+                EntryKind::Folder => EntryKind::LinkedFolder,
+                kind => kind,
+            };
+            target
+        } else {
+            item.metadata()
         };
-        (self.entry, stat)
+        let stat = if entry.kind == EntryKind::File {
+            metadata.and_then(|metadata| stat_of(&metadata)).ok()
+        } else {
+            None
+        };
+        (entry, stat)
     }
+}
+
+fn stat_of(metadata: &Metadata) -> io::Result<FileStat> {
+    let size = metadata.len();
+    metadata
+        .modified()
+        .map(|modified| FileStat { size, modified })
 }
 
 /// Looks at each entry and sorts them by byte-wise name order, without those whose names are not valid UTF-8.
@@ -297,12 +303,12 @@ fn sorted(items: Vec<DirEntry>) -> Vec<Found> {
     found
 }
 
-/// The kind of an entry whose type, or for a link the type of what it leads to, is `file_type`.
-fn kind_of(file_type: Option<FileType>, is_link: bool) -> EntryKind {
+/// The kind for a file type, or for one that cannot be read.
+fn kind_of(file_type: Option<FileType>) -> EntryKind {
     match file_type {
         Some(file_type) if file_type.is_file() => EntryKind::File,
-        Some(file_type) if file_type.is_dir() && is_link => EntryKind::LinkedFolder,
         Some(file_type) if file_type.is_dir() => EntryKind::Folder,
+        Some(file_type) if file_type.is_symlink() => EntryKind::Link,
         _ => EntryKind::Other,
     }
 }
@@ -588,15 +594,20 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_folder_is_told_from_a_folder_and_can_be_listed() {
+    fn list_does_not_follow_links() {
         let dir = tempfile::tempdir().expect("temp dir");
         touch(dir.path(), "real/en.srt");
+        let gone = dir.path().join("gone");
+        std::fs::create_dir(&gone).expect("mkdir");
+        link_folder(&gone, &dir.path().join("dead"));
+        std::fs::remove_dir(&gone).expect("remove");
         link_folder(&dir.path().join("real"), &dir.path().join("link"));
         let source = LocalSource::new(dir.path());
         assert_eq!(
             source.list(None),
             Ok(vec![
-                entry("link", EntryKind::LinkedFolder),
+                entry("dead", EntryKind::Link),
+                entry("link", EntryKind::Link),
                 entry("real", EntryKind::Folder),
             ])
         );
@@ -607,12 +618,13 @@ mod tests {
     }
 
     #[test]
-    fn a_link_that_leads_nowhere_stays_in_the_listing() {
+    fn list_with_stat_tells_what_links_lead_to() {
         let (dir, source) = source_with(&[("a.mkv", b"abc")]);
         let gone = dir.path().join("gone");
         std::fs::create_dir(&gone).expect("mkdir");
-        link_folder(&gone, &dir.path().join("link"));
+        link_folder(&gone, &dir.path().join("dead"));
         std::fs::remove_dir(&gone).expect("remove");
+        link_folder(dir.path(), &dir.path().join("parent"));
         set_modified(&dir.path().join("a.mkv"), some_time());
         let stat = FileStat {
             size: 3,
@@ -622,8 +634,43 @@ mod tests {
             source.list_with_stat(None),
             Ok(vec![
                 (entry("a.mkv", EntryKind::File), Some(stat)),
-                (entry("link", EntryKind::Other), None),
+                (entry("dead", EntryKind::Other), None),
+                (entry("parent", EntryKind::LinkedFolder), None),
             ])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_itself_stays_in_the_listing() {
+        let (dir, source) = source_with(&[]);
+        let link = dir.path().join("loop");
+        std::os::unix::fs::symlink(&link, &link).expect("symlink");
+        assert_eq!(
+            source.list_with_stat(None),
+            Ok(vec![(entry("loop", EntryKind::Other), None)])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_forbidden_target_stays_in_the_listing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (target, _) = source_with(&[("film.mkv", b"abc")]);
+        let (dir, source) = source_with(&[]);
+        std::os::unix::fs::symlink(target.path().join("film.mkv"), dir.path().join("link.mkv"))
+            .expect("symlink");
+        let allow = |mode| {
+            std::fs::set_permissions(target.path(), std::fs::Permissions::from_mode(mode))
+                .expect("set permissions");
+        };
+        allow(0o000);
+        let listed = source.list_with_stat(None);
+        // Allowed again before the check, so that the folder can be removed.
+        allow(0o700);
+        assert_eq!(
+            listed,
+            Ok(vec![(entry("link.mkv", EntryKind::Other), None)])
         );
     }
 
