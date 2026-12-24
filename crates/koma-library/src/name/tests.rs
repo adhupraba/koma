@@ -315,6 +315,10 @@ fn episodes_counted_through_all_seasons() {
             "[Group]_Tin_Comet_-_05v2_(720p).mkv",
             "Tin Comet | e5-5 | 720p | by Group",
         ),
+        (
+            "Tin Comet/[Group] - 05 [720p].mkv",
+            "Tin Comet | e5-5 | 720p | by Group",
+        ),
         ("Tin Comet - 05.mkv", "Tin Comet | e5-5"),
         ("Tin Comet - 05 - Dusk.mkv", "Tin Comet | e5-5 | 'Dusk'"),
         ("Tin Comet - 05 1080p.mkv", "Tin Comet | e5-5 | 1080p"),
@@ -921,6 +925,7 @@ fn the_year_of_a_new_version_is_not_the_year_of_the_film() {
             "Harbour (1982 Remastered).mkv",
             "Harbour | 1982 | Remastered",
         ),
+        ("Harbour.1999.2017.1080p.mkv", "Harbour 1999 | 2017 | 1080p"),
         (
             "Harbour.Uncut.1982.1080p.mkv",
             "Harbour Uncut | 1982 | 1080p",

@@ -336,7 +336,7 @@ fn find_marker(tokens: &[Token<'_>], start: usize, place: Place) -> Option<Marke
             return Some(numbered(at, None, first, last, words)).filter(no_film);
         }
         // "Show - 012 [1080p]"
-        (at > start && is_dashed(&tokens[at]))
+        is_dashed(&tokens[at])
             .then(|| plain(at))
             .flatten()
             .filter(no_film)

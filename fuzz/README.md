@@ -91,8 +91,8 @@ A 60-second run on the Linux development machine (2026-12-12, seeded with the te
 `cov` 499). On 2026-12-21, smoke runs of the five subtitle targets with `-runs=1000` each and their seeded fixtures
 found no crash (`cov` at the end: `subtitle_text` 1,901, `srt` 2,461, `webvtt` 2,727, `ttml` 3,691, `microdvd`
 2,369). On 2026-12-22, smoke runs of the two libass targets with `-runs=1000` each found no crash (`cov` at the end:
-`libass_script` 87, `libass_chunk` 129). On 2026-12-24 a 60-second run of `file_name` found no crash (289,891 runs,
-`cov` 1,565).
+`libass_script` 87, `libass_chunk` 129). On 2026-12-24 a 60-second run of `file_name` found no crash (218,014 runs,
+`cov` 1,792).
 
 ## A crash
 Reproduce it with
