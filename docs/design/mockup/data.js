@@ -122,6 +122,14 @@ const FOLDERS = {
   server: { name:'Home media server', folders:['Films','Shows','Kids'], media:['tide','moons','saltwater','kite'], loose:[] },
 };
 
+// Files whose name fits several titles, or none well: listed for review, not guessed.
+const REVIEW = [
+  { name:'The.Lantern.2024.1080p.mkv', title:'The Lantern', year:2024, ids:['lantern','quiet'] },
+  { name:'Tide Signals (2022).mkv', title:'Tide Signals', year:2022, ids:['tide','saltwater'] },
+  { name:'Paper.2023.720p.mkv', title:'Paper', year:2023, ids:['paper','carto'] },
+  { name:'Moons 2021.mp4', title:'Moons', year:2021, ids:['moons','orbit','north'] },
+];
+
 const CHAPTERS = [[0,'Opening titles'],[20,'Over the desert'],[42,'The window'],[63,'The storm'],[85,'Corridors'],[104,'Night watch'],[126,'The crew'],[145,'Homecoming']];
 const CUES = [[3,8,'You kept it lit. All these years.'],[10,14,'Someone had to.'],[22,27,'The logbook says you never missed a night.'],[29,33,'I missed one.'],[44,49,'The night you left.'],[66,71,'Do you see that? Past the headland.'],[73,77,'Ships don’t come this way any more.'],[88,93,'Then who is it for?'],[107,112,'Keep it burning a little longer.'],[128,133,'It’s nearly morning.'],[147,152,'Welcome home, Edda.']];
 

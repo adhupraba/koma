@@ -1,8 +1,8 @@
 # ADR-0062: Item keys and file identity
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
-- **Proposed by:** Claude · **Approval:** open
+- **Proposed by:** Claude · **Approval:** project owner, 2026-12-24
 - **Refines:** [ADR-0027](0027-data-lifecycle.md) (stable identity for user state)
 - **Related:** [ADR-0012](0012-segment-based-playable-model.md), [ADR-0021](0021-media-server-libraries.md),
   [ADR-0028](0028-diagnostics-without-telemetry.md)
@@ -61,10 +61,10 @@ undone, and also when `library.db` is rebuilt, because its files then start with
 `library.db` is deleted and rebuilt. A `user.db` that is restored from a backup gets a new id, because sources may have been added since the backup.
 
 ## Not decided here
-These wait for the owner; none of the above depends on the answers:
-- where a film or show without a match is shown. The key of an unmatched show is only used if there is such an item;
-- what Koma does when it is not sure about a match;
-- which marks besides watched, favourite and position a title can have.
+None of the above depends on these. The owner answered them on 2026-12-24 ([design doc §18](../superpowers/specs/2026-12-01-koma-design.md#18-resolved-owner-decisions)):
+- A film or show without a match is shown in Films or Shows when its name is clear, so unmatched shows are items and their key is used.
+- When Koma is not sure about a match it does not guess; the title needs review and keeps the key of an item without a match.
+- "Add to Watching" is dropped, so it adds no mark besides watched, favourite and position.
 
 The key of an unmatched film in several parts (ADR-0012) is settled with the tables for items.
 

@@ -19,9 +19,9 @@ people, files and artwork are fictional.
 ## Screens and overlays
 - **App:** splash, Home (featured film with description, Continue watching, Favourites, Recently added,
   Genres, Unwatched), empty Home, Films and Shows (grid and list, sort, filter, Synced), Files, folders,
-  disconnected source, empty folder, Library, Search (recent, results, no results), film detail, show detail
+  disconnected source, empty folder, Library, titles that need review, Search (recent, results, no results), film detail, show detail
   with season picker and episodes, Settings (nine sections).
-- **Sheets:** Add files (source list, share form, connecting), Edit Home, Search metadata, confirm, About,
+- **Sheets:** Add files (source list, share form, connecting), Edit Home, Search metadata, confirm, the notice at the first start, About,
   third-party notices, API key, Get more subtitles.
 - **Menus:** app menu, sort and filter (with submenus), card context menu (right-click or Menu key),
   season picker, playlists, select lists, tooltips, toasts.

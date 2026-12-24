@@ -22,8 +22,9 @@ markers) are added here before they ship.
 
 ## Offline mode
 A setting that stops every request to third-party services in the table above; local files and the user's own
-sources keep working ([ADR-0029](adr/0029-network-tls-and-credentials.md)). Whether online metadata also needs a
-first-run notice is an open owner question ([design doc §19](superpowers/specs/2026-12-01-koma-design.md#19-pending-owner-decisions)).
+sources keep working ([ADR-0029](adr/0029-network-tls-and-credentials.md)). At the first start a
+notice says that titles are looked up online, names TMDB and Fanart.tv and points to this setting (owner, 2026-12-24;
+[UI spec §3](design/ui-spec.md#3-sheets)). It is built in phase 1 step 9.
 
 ## What is stored on the computer
 - `user.db`: watch history, ratings, favourites, playlists, collections, Home rows, settings, source definitions. Up to three

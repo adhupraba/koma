@@ -88,7 +88,9 @@ Koma finds the films and shows in it and brings their artwork and details here."
 - **Favourite folders** row: shelf tiles with a starred folder glyph.
 - **Folder page** (pushed): folder title, breadcrumb (Files › source › folder), then up to three sections:
   **Folders** (tiles 168 × 110, so they share the poster grid's columns), **Films and shows** (posters), and
-  **Other videos** (rows for files with no match, shown by file name).
+  **Other videos** (rows for files whose name gives no clear title, shown by file name). A file with a clear title in its name
+  is in Films or Shows as soon as it is scanned, with the title from its name and a placeholder poster; details and artwork
+  follow when it is found online.
 - **Source not connected:** "Travel drive isn't connected. Connect the drive to this computer, then try again.
   Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet).
 - **Empty folder:** a large prohibited glyph, "Empty folder", "Videos you put in this folder appear here after
@@ -96,8 +98,14 @@ Koma finds the films and shows in it and brings their artwork and details here."
 
 ### 2.4 Library (from ⋯ → Manage library, or the Library tile)
 "Last updated today at 09:12"; three stat panels (counts in `type-stat`, brass) for Films, Episodes, Other videos;
+when Koma is not sure about titles, a row "4 titles need review" ("Koma is not sure which titles these are") that opens the list;
 one group per source with a check row per folder (include in library); a "Show Library on Home" check row;
 primary **Scan for changes** (bulb spinner while scanning, then a toast) and ghost **Refresh metadata** (confirm sheet).
+
+**Titles that need review** (pushed): header "REVIEW" with the count, then a row per title: the title and year from the file name,
+and the file name. Koma never guesses: until the user chooses, such a title keeps the name from its file and a placeholder poster.
+A row opens **Search metadata** (§3) without a brass check; any choice there takes the title off the list, with a toast
+("Details saved for Moons"). An empty list says "Nothing to review", and the row on the Library page is gone.
 
 ### 2.5 Search (top bar Search, or `/`)
 A large field in `type-search` with a magnifier, underlined (brass when focused), placeholder "Films, shows,
@@ -144,7 +152,7 @@ grouped rows (title, one-line explanation, control on the right).
 - **Audio:** output device, preferred language, passthrough (experimental), night mode.
 - **Library:** sources with status, scan schedule, local artwork names only, Add files, Manage library.
 - **Metadata:** language, provider keys (built-in TMDB key unless the user adds one; keys stored in the
-  system keychain).
+  system keychain), and **Offline mode**: "Stops every request to online services. Your own folders and servers keep working."
 - **Keyboard and gamepad:** the shortcut list (§6).
 - **About:** KOMA mark, version, MIT licence, "Koma never sends usage data anywhere…", Slint's **AboutSlint**
   widget, **Third-party notices** ([ADR-0003](../adr/0003-slint-ui-with-skia-wgpu.md), [ADR-0018](../adr/0018-no-telemetry.md)).
@@ -214,6 +222,10 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 5. **About**, **Third-party notices**, **Add your key** (masked field; stored in the system keychain).
 6. **Get more subtitles** (glass, over the player): search field, language select, results (language, release
    name, how it matches, rating, downloads, **Use**).
+7. **First start notice** (480 wide), shown once, over the empty Home after the splash: "Titles are looked up online", "Koma looks up
+   your films and shows at TMDB and Fanart.tv to get their details and artwork. It sends titles and years, never your files.
+   To stop this, turn on Offline mode in Settings, Metadata.", ghost **Open Settings** (opens Settings at Metadata) and primary
+   **OK**. It informs and does not ask: closing it in any way changes nothing.
 
 ## 4. Menus, tooltips and toasts
 - **Menus** are glass popups (radius 14, 240–340 wide) that fade in and drop 4 px (`motion-menu`) and fade out
