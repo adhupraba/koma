@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::SystemTime;
 
 use koma_core::{
-    Entry, EntryKind, FileId, FileStat, Interrupt, ItemId, ItemKey, ItemKind, LibraryFile,
-    LibraryStore, LibraryWrite, MediaSource, SourceError, SourceFolder, SourceId, StoreError,
-    VPath,
+    Entry, EntryKind, FileId, FileStat, Interrupt, ItemId, ItemKey, ItemKind, JobTarget,
+    LibraryFile, LibraryStore, LibraryWrite, MediaSource, SourceError, SourceFolder, SourceId,
+    StoreError, VPath, job_priority,
 };
 
 use crate::name::{self, Tags};
@@ -395,8 +395,8 @@ fn is_excluded(folders: &[SourceFolder], path: &VPath) -> bool {
 
 struct FileDiff {
     to_mark_gone: Vec<FileId>,
-    /// `(path, stat, returned)` — `returned` is true for previously gone files, false for stat changes.
-    to_save: Vec<(VPath, FileStat, bool)>,
+    /// `(path, stat, returned, fingerprinted)` — `returned` is true for previously gone files, false for stat changes.
+    to_save: Vec<(VPath, FileStat, bool, bool)>,
     new_files: Vec<(VPath, FileStat)>,
 }
 
@@ -422,9 +422,9 @@ fn diff_files(
         if let Some((_, stat)) = walked.seen_files.get(file.path.path()) {
             known_seen.insert(file.path.path());
             if file.gone {
-                to_save.push((file.path.clone(), *stat, true));
+                to_save.push((file.path.clone(), *stat, true, file.fingerprinted));
             } else if *stat != file.stat {
-                to_save.push((file.path.clone(), *stat, false));
+                to_save.push((file.path.clone(), *stat, false, file.fingerprinted));
             }
         } else {
             match check_absence(start, &file.path, &walked.listed_dirs) {
@@ -643,12 +643,24 @@ fn apply_diff(
             return Ok(());
         }
         store.write(now, &mut |batch| {
-            for (path, stat, _) in chunk {
-                batch.save_file(path, *stat)?;
+            for (path, stat, is_returned, fingerprinted) in chunk {
+                let file_id = batch.save_file(path, *stat)?;
+                if !*is_returned {
+                    if stat.size > 0 {
+                        batch.enqueue_job(
+                            JobTarget::Fingerprint(file_id),
+                            job_priority::FINGERPRINT,
+                        )?;
+                    }
+                    batch.enqueue_job(JobTarget::Probe(file_id), job_priority::NORMAL)?;
+                } else if !*fingerprinted && stat.size > 0 {
+                    batch
+                        .enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
+                }
             }
             Ok(())
         })?;
-        for &(_, _, is_returned) in chunk {
+        for &(_, _, is_returned, _) in chunk {
             if is_returned {
                 report.returned += 1;
             } else {
@@ -721,6 +733,10 @@ fn write_new_item(
     part_groups: &mut HashMap<PartGroupKey, Vec<FileId>>,
 ) -> Result<(), StoreError> {
     let file_id = batch.save_file(path, stat)?;
+    if stat.size > 0 {
+        batch.enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
+    }
+    batch.enqueue_job(JobTarget::Probe(file_id), job_priority::NORMAL)?;
     match kind {
         NewItem::Film { title, year, part } => {
             let existing = match part {
@@ -733,6 +749,7 @@ fn write_new_item(
             };
             let part_number = part.as_ref().map_or(1, |(number, _)| *number);
             batch.add_part(item_id, file_id, part_number)?;
+            batch.enqueue_job(JobTarget::Match(item_id), job_priority::NORMAL)?;
             if let Some((_, key)) = part {
                 part_groups.entry(key.clone()).or_default().push(file_id);
             }
@@ -747,6 +764,7 @@ fn write_new_item(
             episode_title,
         } => {
             let show = batch.add_show(show_key, show_title, *show_year)?;
+            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
             for episode in *first..=*last {
                 let item = batch.add_item(
                     ItemKind::Episode {
@@ -758,6 +776,9 @@ fn write_new_item(
                     None,
                 )?;
                 batch.add_part(item, file_id, 1)?;
+                if season.is_some() {
+                    batch.enqueue_job(JobTarget::Match(item), job_priority::NORMAL)?;
+                }
             }
         }
         NewItem::Other { title } => {

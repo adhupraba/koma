@@ -2,9 +2,10 @@
 
 What the files of a source are. It holds the file name parser
 ([design](../../docs/superpowers/specs/2026-12-24-file-name-parser-design.md)), the matcher's scoring
-([design](../../docs/superpowers/specs/2026-12-24-match-scoring-design.md)), and the source scanner
-([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design.md)). It depends on `koma-core`,
-`icu_normalizer` and `icu_properties` (Slint brings both ICU crates into the program anyway).
+([design](../../docs/superpowers/specs/2026-12-24-match-scoring-design.md)), content fingerprinting, the source
+scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design.md)), and the background job runner
+([design](../../docs/superpowers/specs/2026-12-24-library-jobs-design.md)). It depends on `koma-core`, `icu_normalizer`,
+`icu_properties` (Slint brings both ICU crates into the program anyway) and `sha2` (already in `Cargo.lock`).
 
 ## Public API
 - `name::parse(path) -> ParsedName` reads a file's path, relative to its source, with `/` between folders and with the
@@ -21,11 +22,22 @@ What the files of a source are. It holds the file name parser
   files before writing changes, classifies new video files in batches, and calls `listed` only when complete.
 - `scan::scan_folder(folder, media, store, now, interrupt) -> ScanReport`: scans one folder without calling `listed`,
   checking the source root and ancestor chain when the folder reports `NotFound`.
+- `fingerprint::WINDOW` (64 KiB) and `fingerprint::compute(stream, expected_size) -> Result<Option<[u8; 32]>, SourceError>`:
+  computes the SHA-256 fingerprint over the first and last 64 KiB (whole file up to 128 KiB, `Ok(None)` for 0-byte
+  files or size mismatches, [ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)).
+- `jobs::{INITIAL_BACKOFF, MAX_BACKOFF, backoff_delay, JobServices, RunPolicy, StepOutcome, RunReport, run_next_job,
+  run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing and matching through `koma_core::JobStore`,
+  `MediaSource`, `MediaProbe` and `TitleSearch`, retrying transient failures with exponential backoff up to one hour
+  ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)).
 
 ## Invariants
 - `name`, `score` and `title` are pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
 - `scan` reaches files and the database only through `koma_core::{MediaSource, LibraryStore}` (`StoreError`,
-  ADR-0019) and emits no logs or paths (ADR-0028).
+  ADR-0019) and emits no logs or paths (ADR-0028). It enqueues `Fingerprint` (skipping 0-byte files), `Probe` (new and
+  changed files) and `Match` (films, shows and seasonal episodes; never `Other` videos) in the same batch.
+- `jobs` pauses fingerprinting and probing while `RunPolicy::playing_item` is set, never rekeys the playing item (it
+  re-enqueues its `Match` job when its parent show matches), deduplicates search candidates by `ItemKey`, and leaves
+  interrupted jobs ready without bumping retry attempts.
 - An empty root listing on a source with known files, or a failed root listing, is treated as unavailable and writes
   nothing. Links and `Other` entries are never followed and never treated as deleted. Missing files are marked gone
   before returned, changed or new files are saved.

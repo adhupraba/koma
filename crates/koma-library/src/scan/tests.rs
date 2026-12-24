@@ -91,7 +91,10 @@ struct RecordingState {
     folders: Vec<SourceFolder>,
     files: Vec<LibraryFile>,
     ops: Vec<String>,
+    jobs: Vec<(JobTarget, i32)>,
     fail_on: Option<&'static str>,
+    fail_enqueue_at: usize,
+    enqueue_calls: usize,
     interrupt_after_write: Option<Interrupt>,
     next_file: i64,
     next_item: i64,
@@ -250,6 +253,19 @@ impl LibraryWrite for RecordingBatch<'_> {
         let state = self.store.inner.lock().unwrap();
         RecordingStore::maybe_fail(&state, "film_for_part")?;
         Ok(state.film_for_part)
+    }
+
+    fn enqueue_job(&self, target: JobTarget, priority: i32) -> Result<(), StoreError> {
+        let mut state = self.store.inner.lock().unwrap();
+        RecordingStore::maybe_fail(&state, "enqueue_job")?;
+        state.enqueue_calls += 1;
+        if state.fail_enqueue_at == state.enqueue_calls {
+            return Err(StoreError::Failed(
+                "injected error on enqueue_job".to_owned(),
+            ));
+        }
+        state.jobs.push((target, priority));
+        Ok(())
     }
 }
 
@@ -1159,7 +1175,59 @@ fn store_errors_propagate() {
             "{op}"
         );
     }
+}
 
+#[test]
+fn enqueue_job_errors_propagate() {
+    let source = MemorySource::new().with_dir(None, vec![file_entry("Film (1994).mkv", 10, 1)]);
+    let ep_src = MemorySource::new().with_dir(None, vec![file_entry("Show.S01E01.mkv", 10, 1)]);
+    for at in 1..=4 {
+        let store = RecordingStore::default();
+        store.inner.lock().unwrap().fail_enqueue_at = at;
+        assert!(
+            scan_source(SRC, &ep_src, &store, t(10), &Interrupt::new()).is_err(),
+            "ep enqueue {at}"
+        );
+    }
+    let film_store = RecordingStore::default();
+    film_store.inner.lock().unwrap().fail_enqueue_at = 3;
+    assert!(scan_source(SRC, &source, &film_store, t(10), &Interrupt::new()).is_err());
+
+    let changed_src = MemorySource::new().with_dir(
+        None,
+        vec![
+            file_entry("Changed.mkv", 20, 2),
+            file_entry("Returned.mkv", 10, 1),
+        ],
+    );
+    for at in 1..=3 {
+        let store = RecordingStore::with_files(vec![
+            LibraryFile {
+                id: FileId(1),
+                path: vpath("Changed.mkv"),
+                stat: stat(10, 1),
+                gone: false,
+                fingerprinted: false,
+            },
+            LibraryFile {
+                id: FileId(2),
+                path: vpath("Returned.mkv"),
+                stat: stat(10, 1),
+                gone: true,
+                fingerprinted: false,
+            },
+        ]);
+        store.inner.lock().unwrap().fail_enqueue_at = at;
+        assert!(
+            scan_source(SRC, &changed_src, &store, t(10), &Interrupt::new()).is_err(),
+            "save enqueue {at}"
+        );
+    }
+}
+
+#[test]
+fn store_errors_propagate_part_two() {
+    let source = MemorySource::new().with_dir(None, vec![file_entry("Film (1994).mkv", 10, 1)]);
     let other_src = MemorySource::new().with_dir(None, vec![file_entry("home_video.mp4", 10, 1)]);
     for op in ["add_item", "add_part"] {
         let store = RecordingStore::default();
@@ -1625,4 +1693,119 @@ fn multi_part_films_merge_across_batches_and_replace_gone_part_in_one_scan() {
             .iter()
             .any(|f| f.part == 2 && f.path.path() == "Zeta (2003) CD2.mkv")
     );
+}
+
+#[test]
+fn scanner_enqueues_expected_jobs_for_new_changed_and_returned_files() {
+    let store = RecordingStore::with_files(vec![
+        LibraryFile {
+            id: FileId(1),
+            path: vpath("Changed (2020).mkv"),
+            stat: stat(100, 1),
+            gone: false,
+            fingerprinted: true,
+        },
+        LibraryFile {
+            id: FileId(2),
+            path: vpath("ChangedEmpty (2020).mkv"),
+            stat: stat(50, 1),
+            gone: false,
+            fingerprinted: false,
+        },
+        LibraryFile {
+            id: FileId(3),
+            path: vpath("ReturnedDone (2020).mkv"),
+            stat: stat(100, 1),
+            gone: true,
+            fingerprinted: true,
+        },
+        LibraryFile {
+            id: FileId(4),
+            path: vpath("ReturnedUnfp (2020).mkv"),
+            stat: stat(100, 1),
+            gone: true,
+            fingerprinted: false,
+        },
+        LibraryFile {
+            id: FileId(5),
+            path: vpath("ReturnedEmpty (2020).mkv"),
+            stat: stat(0, 1),
+            gone: true,
+            fingerprinted: false,
+        },
+    ]);
+    let source = MemorySource::new()
+        .with_dir(
+            None,
+            vec![
+                file_entry("Changed (2020).mkv", 101, 2),
+                file_entry("ChangedEmpty (2020).mkv", 0, 2),
+                file_entry("ReturnedDone (2020).mkv", 100, 1),
+                file_entry("ReturnedUnfp (2020).mkv", 100, 1),
+                file_entry("ReturnedEmpty (2020).mkv", 0, 1),
+                file_entry("Film (2021).mkv", 200, 3),
+                file_entry("EmptyFilm (2021).mkv", 0, 3),
+                folder_entry("Signal"),
+                file_entry("clip.mkv", 300, 3),
+            ],
+        )
+        .with_dir(
+            Some("Signal"),
+            vec![
+                file_entry("Signal S01E01.mkv", 400, 3),
+                file_entry("Signal - 05.mkv", 400, 3),
+            ],
+        );
+
+    let report = scan_source(SRC, &source, &store, t(10), &Interrupt::new()).unwrap();
+    assert_eq!(report.changed, 2);
+    assert_eq!(report.returned, 3);
+    assert_eq!(report.added, 5);
+
+    let jobs = store.inner.lock().unwrap().jobs.clone();
+    // Changed (non-empty): Fingerprint + Probe. ChangedEmpty (0 bytes): Probe only.
+    assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(1)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(1)), job_priority::NORMAL)));
+    assert!(!jobs.contains(&(JobTarget::Fingerprint(FileId(2)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(2)), job_priority::NORMAL)));
+    // ReturnedDone: no jobs. ReturnedUnfp: Fingerprint only. ReturnedEmpty: no jobs.
+    assert!(!jobs.iter().any(|(target, _)| matches!(
+        target,
+        JobTarget::Fingerprint(FileId(3)) | JobTarget::Probe(FileId(3))
+    )));
+    assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(4)), job_priority::FINGERPRINT)));
+    assert!(!jobs.contains(&(JobTarget::Probe(FileId(4)), job_priority::NORMAL)));
+    assert!(!jobs.iter().any(|(target, _)| matches!(
+        target,
+        JobTarget::Fingerprint(FileId(5)) | JobTarget::Probe(FileId(5))
+    )));
+
+    // Alphabetical order in `seen_files`: EmptyFilm (file 6, item 1), Film (file 7, item 2),
+    // Signal - 05.mkv (file 8, show 3, ep 4), Signal S01E01.mkv (file 9, show 5, ep 6), clip.mkv (file 10, item 7)
+    // (RecordingBatch::add_show allocates a fresh id on each call).
+    // New EmptyFilm (file 6, item 1): Probe, Match (no Fingerprint).
+    assert!(!jobs.contains(&(JobTarget::Fingerprint(FileId(6)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(6)), job_priority::NORMAL)));
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(1)), job_priority::NORMAL)));
+    // New Film (file 7, item 2): Fingerprint, Probe, Match.
+    assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(7)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(7)), job_priority::NORMAL)));
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(2)), job_priority::NORMAL)));
+    // New absolute episode (file 8, show 3, ep 4): Fingerprint, Probe, Match(show 3), no Match(ep 4).
+    assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(8)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(8)), job_priority::NORMAL)));
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(3)), job_priority::NORMAL)));
+    assert!(!jobs.contains(&(JobTarget::Match(ItemId(4)), job_priority::NORMAL)));
+    // New seasonal episode (file 9, show 5, ep 6): Fingerprint, Probe, Match(show 5), Match(ep 6).
+    assert!(jobs.contains(&(JobTarget::Fingerprint(FileId(9)), job_priority::FINGERPRINT)));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(9)), job_priority::NORMAL)));
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(5)), job_priority::NORMAL)));
+    assert!(jobs.contains(&(JobTarget::Match(ItemId(6)), job_priority::NORMAL)));
+    // New Other clip (file 10, item 7): Fingerprint, Probe (no Match).
+    assert!(jobs.contains(&(
+        JobTarget::Fingerprint(FileId(10)),
+        job_priority::FINGERPRINT
+    )));
+    assert!(jobs.contains(&(JobTarget::Probe(FileId(10)), job_priority::NORMAL)));
+    assert!(!jobs.contains(&(JobTarget::Match(ItemId(7)), job_priority::NORMAL)));
 }

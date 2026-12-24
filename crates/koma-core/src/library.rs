@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::SystemTime;
 
-use crate::{ItemKey, ItemState, Progress, SourceFolder, SourceId, VPath};
+use crate::{ItemKey, ItemState, JobTarget, Progress, SourceFolder, SourceId, VPath};
 
 /// What tells that a file has changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,6 +293,12 @@ pub trait LibraryWrite {
     /// # Errors
     /// Fails when the store cannot be read.
     fn film_for_part(&self, file: FileId, part: u8) -> Result<Option<ItemId>, StoreError>;
+
+    /// Queues `target` with at least `priority` without resetting existing backoff state.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn enqueue_job(&self, target: JobTarget, priority: i32) -> Result<(), StoreError>;
 }
 
 #[cfg(test)]

@@ -934,6 +934,10 @@ impl LibraryWrite for LibraryBatch<'_> {
     fn film_for_part(&self, file: FileId, part: u8) -> Result<Option<ItemId>, StoreError> {
         LibraryBatch::film_for_part(self, file, part).map_err(to_store_error)
     }
+
+    fn enqueue_job(&self, target: koma_core::JobTarget, priority: i32) -> Result<(), StoreError> {
+        LibraryBatch::enqueue_job(self, target, priority).map_err(to_store_error)
+    }
 }
 
 #[cfg(test)]

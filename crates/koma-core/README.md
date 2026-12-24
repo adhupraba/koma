@@ -19,8 +19,8 @@ step by step: each phase 1 step adds the types its consumers need, test-first
 - `Entry { name, kind }` with `EntryKind::{File, Folder, Link, LinkedFolder, Other}` and `MediaSource` (`list_with_stat`, `open`) — the
   blocking source listing and opening contract used by the scanner.
 - `StoreError` (`Damaged`, `Failed`), `LibraryStore` (`source_folders`, `files`, `write`) and `LibraryWrite` (`save_file`,
-  `file_gone`, `listed`, `add_show`, `add_item`, `add_part`, `film_for_part`) — the object-safe blocking database contract used by
-  the scanner.
+  `file_gone`, `listed`, `add_show`, `add_item`, `add_part`, `film_for_part`, `enqueue_job`) — the object-safe blocking
+  database contract used by the scanner.
 - `ItemKey` ([ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)) — the key of an item's state: `movie(id)`, `show(id)`,
   `tmdb_show_id()`, `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()` and `stored(text)` back from it. Its
   `Debug` leaves the key out, because it can hold a title.
