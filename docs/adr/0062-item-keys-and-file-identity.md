@@ -28,8 +28,14 @@ Every point is a **[Call]**.
 | Show without a match | `name:show:<plain title>:<year>`, the year empty when it is not known |
 | File without a match | `file:<size in bytes>:<hash>`, the content fingerprint of ADR-0027 |
 
-- The **plain title** is in lower case, without accents, and has only letters and digits with single spaces between
-  the words, so it holds no `:`. Once a released Koma has stored such keys, its rules only change with a migration.
+- The **plain title** is in lower case and composed form (Unicode NFC). Everything but letters, digits and the marks that belong to
+  a letter becomes a space, and words have single spaces between them.
+  - Accents are dropped from Latin, Greek and Cyrillic letters only ("Amélie" is `amelie`). In other scripts a mark can be a vowel or
+    make another letter, as in Hindi, Thai or Japanese, so letters and marks stay as they are. Nothing is transliterated.
+  - A title without any letter or digit, such as `???`, keeps its signs: it is only trimmed, with single spaces. Such a title can hold a
+    `:`, so the year is what follows the last `:` of the key.
+  - A show with an empty title gets no key, and so no state.
+  - Once a released Koma has stored such keys, these rules only change with a migration.
 - The **hash** is SHA-256 in lower-case hexadecimal, over the first 64 KiB of the file followed by its last 64 KiB. A file of at
   most 128 KiB is hashed whole. An empty file has no fingerprint.
 - Two files with the same fingerprint count as the same content and share their state.
@@ -38,6 +44,10 @@ Every point is a **[Call]**.
 **When a key changes** (a match is found, Fix match), the state moves in two steps: `user.db` first gets the state under the new
 key, then `library.db` gets the key. Doing it twice has the same result, so after a crash in between it is done again. If both keys have state, watched and favourite win
 over not, and the position that was saved last wins.
+
+The state under the **old key is copied, not moved**: it stays as it is. Another file or show may have the same key, and a wrong match that is
+undone finds its state again. When no item has the old key any more, its state counts as that of a missing item and goes after the 30 days
+below. Until then nobody sees it. The price: undoing a match can bring back a mark that was removed in the meantime.
 
 **Files.**
 - A file with a known fingerprint at a new path, whose old path is gone, was moved: it keeps its row and is not probed again.
