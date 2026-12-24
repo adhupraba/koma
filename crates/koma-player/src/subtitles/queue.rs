@@ -462,7 +462,7 @@ mod tests {
         let (queue, visible) = (CanvasQueue::default(), Visible::default());
         let room = || lock(&queue.state).waiting.capacity();
         assert!(room() >= READY);
-        assert!(visible.unused.capacity() >= UNUSED);
+        assert!(visible.unused.capacity() > READY);
         for empty in [CanvasQueue::reset, CanvasQueue::clear] {
             push(&queue, 1, 0, Some(8));
             push(&queue, 1, 40, None);
