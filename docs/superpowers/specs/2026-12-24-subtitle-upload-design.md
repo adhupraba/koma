@@ -1,7 +1,7 @@
 # Subtitle upload off the UI thread: design
 
-Status: accepted under the owner's delegation, 2026-12-24. The `koma-render` part (pull request 1 of [section 10](#10-pull-requests)) is
-built; `koma-player` and `koma-viewer` do not use it yet, so the player still uploads on the UI thread. **[Call]** marks a judgement call,
+Status: accepted under the owner's delegation, 2026-12-24. Both pull requests of [section 10](#10-pull-requests) are
+built, and the budget is met in the viewer with synthetic clips ([results](../../testing/performance.md#staged-subtitle-upload-in-the-viewer-2026-12-24)). **[Call]** marks a judgement call,
 **[Verify]** an unchecked assumption with a row in the [register](../../verify-register.md). Problem:
 [deferred findings](../../progress.md#deferred-findings), [measurements of step 6d](../../testing/performance.md#step-6d-subtitle-pass-and-upload-2026-12-22).
 It changes [step 6 design, section 6.6](2026-12-20-koma-subs-step6-design.md#66-koma-render-the-subtitle-pass).
@@ -10,8 +10,8 @@ It changes [step 6 design, section 6.6](2026-12-20-koma-subs-step6-design.md#66-
 The proposed approach (the subtitle thread fills a staging buffer, the frame's encoder copies it) meets the 2 ms budget in a
 copy-only benchmark, except on the RTX 4060 with no other GPU load (2.40 ms p99, [section 2](#2-where-the-time-goes)). The time goes into
 the **memory copy** inside `Queue::write_texture`, not into composition or allocation. In that benchmark the UI thread's part of a
-3072 × 1728 box fell from 2.5 to 0.7 ms p99 (AMD 780M) and from 7.9 to 0.7 ms p99 (RTX 4060) under GPU load. The real viewer has not been
-measured with it. Expected there: at most about 1.3 ms p99 (today's 0.80 / 0.53 ms without subtitles, plus at most about 0.5 ms) **[Verify]** (V-112).
+3072 × 1728 box fell from 2.5 to 0.7 ms p99 (AMD 780M) and from 7.9 to 0.7 ms p99 (RTX 4060) under GPU load. In the real viewer, where
+at most about 1.3 ms p99 was expected, the UI thread took at most 1.15 ms p99 (AMD) and 0.72 ms p99 (RTX) in any run (V-112, closed).
 
 ## 2. Where the time goes
 **From the code.**
@@ -41,9 +41,10 @@ UI-thread time per change in ms, p50 / p99, box 3072 × 1728 (21.2 MB):
 - The time grows with the box: 4.2 MB (1500 × 700) takes 0.86 / 1.09 ms (AMD) and 1.05 / 4.04 ms (RTX) today under load, staged at most 0.57 ms p99.
   A full 4K box is 0.63 / 0.77 ms p99 staged. A two-line cue (1.2 MB, no load) is no dearer staged on AMD (0.58 against 0.72 ms p99); on the RTX
   it is (1.41 against 0.55 ms p99).
-- **RTX with little load is far slower** (15 ms today). Probably the card's low power state and slow link **[Verify]** (V-113): the state was logged only
+- **RTX with little load is far slower** (15 ms today). Probably the card's low power state and slow link: the state was logged only
   under load. The 6d clips were 4K, which would keep the card awake and hide this. It makes the change more useful, and is the one case where staged
-  p99 (2.40 ms, single outliers of 8 to 21 ms) is over 2 ms; the worker's own copy may be competing with the submit **[Verify]** (V-113).
+  p99 (2.40 ms, single outliers of 8 to 21 ms) is over 2 ms; the worker's own copy may be competing with the submit. Neither was
+  proven: the viewer keeps the card awake during playback and does not meet this case (V-113, closed as not reproduced).
 
 ## 3. Approach
 The same shape as staged video (`Staging`, `Slot`, `Renderer::upload_staged`, step 5 design 5.5):
@@ -84,9 +85,10 @@ pub struct Picture<'a> { /* … */ pub staged_subtitles: Option<SubtitleSlot> } 
 - **Size:** made at the first box, for that box rounded up to a power of two, at least 1 MiB and at most the whole canvas, or exactly the box when that is above the device's `max_buffer_size`; replaced by a larger ring when
   a box does not fit **[Call]**. Old buffers die with their old pool. Ordinary text then needs 5 to 20 MiB; full-frame typesetting needs
   106 MB at 3072 × 1728 and 166 MB at 3840 × 2160, on top of the canvases (up to 133 MB at 4K). No budget covers this memory today.
-- Freed when `CanvasQueue::free` is called now (no track selected, film closed) and when the canvas size changes.
+- Freed when `CanvasQueue::free` is called now (no track selected, film closed). A new canvas size keeps the ring as long as the boxes fit,
+  so after the window shrinks the larger buffers stay until then.
 - Slots must be dropped after the `CanvasQueue` lock is released: dropping calls into wgpu, and the UI thread only tries that lock.
-- `Player::drop` must also wait for the subtitle thread when it has a device, as it does for the video thread (`VideoExit`, up to 2 s), so that no
+- `Player::drop` must also wait for the subtitle thread when it has a device, as it does for the video thread (`GpuExit`, called `VideoExit` before; up to 2 s), so that no
   thread touches the device afterwards. A sidecar read that hangs in the system can then delay closing by 2 s instead of 0.1 s.
 - No thread but the UI thread submits, so ADR-0025's queue rule holds.
 
@@ -98,7 +100,7 @@ pub struct Picture<'a> { /* … */ pub staged_subtitles: Option<SubtitleSlot> } 
 | A newer slot, direct image or `None` arrives before a draw | the pending slot is dropped, so an old image does not overwrite a newer one |
 | A direct upload between a draw that recorded a copy and the submit of its encoder | not allowed: wgpu runs `write_texture` before the encoders of the next submit, so the old image would overwrite the new one. The caller submits first, as the viewer does |
 | No active frame, or a draw refused before its passes | the slot stays pending for the next draw |
-| `draw_gpu` fails after recording | the texture's content is unknown: the renderer hides the subtitles, and the viewer gives the canvas again at the next draw |
+| `draw_gpu` fails after recording | the texture's content is unknown: the renderer hides the subtitles, and the viewer gives the canvas again at the next draw (only then: `Renderer::has_subtitles`) |
 | The caller drops a `draw` encoder unsubmitted, or `draw_gpu` fails after recording | the buffer is mapped again and returns to the ring, as for `upload_staged`; the image has to be given again |
 | The device is lost | its buffers cannot be mapped: `write` drops the buffer and returns `StagingFull`, without a panic, also after the ring is remade and for staged video. The UI thread's direct upload then meets the lost device as it does today |
 
@@ -138,9 +140,13 @@ The hiding after a failed `draw_gpu` needs its decision in a tested method, beca
 **Accept when** UI p99 is at most 2 ms for both clips that missed it, on both GPUs; direct uploads are under 1 % of changes after the first second **[Call]**;
 "subtitles off" and the GPU figures are unchanged within noise. The light clip is reported, not a gate **[Call]**.
 
+**Outcome (2026-12-24):** met: UI p99 at most 1.15 ms, no direct upload at all, "subtitles off" unchanged; the GPU figures are not all
+within noise: the scale pass, which the copy follows, takes 0.15 ms longer at p50 with the light clip on the AMD 780M and 0.04 ms longer with the typeset clip on
+the RTX 4060, and the GPU sum's p99 rose by up to 0.33 ms. "Main" was the branch with the ring switched off, so that both builds have the new counters.
+
 ## 10. Pull requests
 1. **koma-render** (built, branch `perf/render-subtitle-staging`): pooled buffer, `SubtitleStaging`, `set_subtitles_staged`, the 2-pixel border, `measure`, README. 67 mutants (30 to 40 were estimated).
-2. **koma-player and koma-viewer:** the worker's ring, slots in the queue and in `Picture`, the exit wait, viewer wiring and counters, measurements, and docs:
+2. **koma-player and koma-viewer** (built, branch `perf/player-subtitle-staging`): the worker's ring, slots in the queue and in `Picture`, the exit wait, viewer wiring and counters, measurements, and docs:
    performance, both READMEs, and the progress finding closed. About 25 to 35 mutants (estimate).
 
 Two because Windows limits `koma-render` changes: each mutant re-runs its GPU tests on WARP (progress; ADR-0056). Count with `cargo mutants --list --in-diff` before pushing.
@@ -150,7 +156,8 @@ is updated with pull request 1.
 
 ## 11. Risks
 - **The subtitle thread gets the copy.** The typeset script takes 8.3 ms mean and 10 ms p95 at 1920 × 1080; 3072 × 1728 has 2.56 times the pixels, so perhaps 21 and
-  26 ms if it scales with them **[Verify]** (V-115). With a fill of 2 to 20 ms, heavy scenes can pass 41.7 ms on the AMD under load or the RTX in its slow state. Subtitles are then late, not the video. Measure render
+  26 ms if it scales with them. Measured with the fill: 25 to 30 ms mean and up to 36 ms p95, with one change of about 1,510 over 41.7 ms (V-115, closed). That is the steady state:
+  of the first 5 changes of each run, 24 of 60 took over 41.7 ms (see performance). With a fill of up to 20 ms, as in the benchmark, heavy scenes can pass 41.7 ms. Subtitles are then late, not the video. Measure render
   and fill together. If it matters, upload several smaller boxes instead of one.
 - **AMD fill under load** was up to about 5 times slower than today's copy on the UI thread; the synthetic load may exaggerate this.
 - **Memory:** see section 4. If it is too much, stop sending canvases that have a slot, at the cost of a redraw for a new renderer.

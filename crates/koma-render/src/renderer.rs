@@ -609,6 +609,13 @@ impl Renderer {
         self.subtitles.set_staged(device, slot);
     }
 
+    /// Whether there are subtitles to show, drawn already or staged for the next draw. After a failed
+    /// [`Renderer::draw_gpu`], `false` means that they have to be given again, if there are any.
+    #[must_use]
+    pub fn has_subtitles(&self) -> bool {
+        self.subtitles.shown().is_some()
+    }
+
     /// Records the rendering passes for the last uploaded frame into `encoder`, targeting `target`.
     ///
     /// When no frame is uploaded (or the last [`Renderer::upload`] failed), clears `target` (and the glass texture) to

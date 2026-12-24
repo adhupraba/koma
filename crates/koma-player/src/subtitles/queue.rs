@@ -1,10 +1,11 @@
 //! The subtitle canvases between the worker that draws them and the thread that shows them.
 
 use std::collections::VecDeque;
-use std::mem;
 use std::sync::Mutex;
+use std::{array, mem};
 
 use koma_core::MediaTime;
+use koma_render::SubtitleSlot;
 use koma_subs::SubtitleCanvas;
 
 use crate::worker::{Wake, lock, try_lock};
@@ -15,6 +16,9 @@ pub(crate) const READY: usize = 2;
 /// How many canvases can be spare: all there are, with those that wait, the visible one and the one being drawn.
 const SPARES: usize = 4;
 
+/// How many upload buffers one take can leave unused: that of the visible canvas and those of the changes that wait.
+const UNUSED: usize = READY + 1;
+
 /// From `from` on, in `epoch`, this is what shows.
 pub(crate) struct CanvasChange {
     /// The epoch of the pictures it belongs to.
@@ -23,27 +27,55 @@ pub(crate) struct CanvasChange {
     pub(crate) from: MediaTime,
     /// What shows; `None` shows nothing.
     pub(crate) canvas: Option<SubtitleCanvas>,
+    /// The canvas in an upload buffer, when there was one for it.
+    pub(crate) staged: Option<SubtitleSlot>,
 }
 
 /// The subtitles on the screen.
-#[derive(Default)]
 pub(crate) struct Visible {
     /// The canvas, when something shows.
     pub(crate) canvas: Option<SubtitleCanvas>,
+    /// The canvas in an upload buffer, from the [`CanvasQueue::take`] that brought it until someone takes it.
+    pub(crate) staged: Option<SubtitleSlot>,
     /// The epoch of the change that brought the canvas.
     pub(crate) epoch: u32,
     /// Whether the last [`CanvasQueue::take`] changed what shows.
     pub(crate) fresh: bool,
+    /// Upload buffers nobody needs, until the queue is no longer locked. Empty between two takes. It has room for
+    /// [`UNUSED`] from the start.
+    unused: Vec<SubtitleSlot>,
+}
+
+impl Default for Visible {
+    fn default() -> Self {
+        Self {
+            canvas: None,
+            staged: None,
+            epoch: 0,
+            fresh: false,
+            unused: Vec::with_capacity(UNUSED),
+        }
+    }
+}
+
+impl Visible {
+    /// Takes what shows off the screen. Its canvas becomes a spare one.
+    fn hide(&mut self, spare: &mut Vec<SubtitleCanvas>) {
+        spare.extend(self.canvas.take());
+        self.unused.extend(self.staged.take());
+    }
 }
 
 /// The changes to come, in the order of their times, and the canvases to draw them in. The worker fills it, and the thread that shows
-/// pictures never waits for it. The canvases travel by moving, so none is made once enough are in use.
+/// pictures never waits for it. The canvases travel by moving, so none is made once enough are in use. Dropping a
+/// [`SubtitleSlot`] calls into `wgpu`, so that happens only after the lock is released.
 #[derive(Default)]
 pub(crate) struct CanvasQueue {
     state: Mutex<State>,
 }
 
 struct State {
+    /// It has room for [`READY`] from the start.
     waiting: VecDeque<CanvasChange>,
     /// What shows goes with the next take, before any change that waits.
     cleared: bool,
@@ -56,7 +88,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            waiting: VecDeque::new(),
+            waiting: VecDeque::with_capacity(READY),
             cleared: false,
             spare: Vec::with_capacity(SPARES),
             wake: Wake::default(),
@@ -82,28 +114,29 @@ impl CanvasQueue {
 
     /// Drops the changes that wait, and keeps their canvases as spares.
     pub(crate) fn reset(&self) {
-        lock(&self.state).drop_waiting();
+        let dropped = lock(&self.state).drop_waiting();
+        drop(dropped);
     }
 
     /// Takes what shows off the screen with the next take, whatever the epoch of the picture, and drops the changes
     /// that wait. Changes pushed afterwards show.
     pub(crate) fn clear(&self) {
         let mut state = lock(&self.state);
-        state.drop_waiting();
+        let dropped = state.drop_waiting();
         state.cleared = true;
+        drop(state);
+        drop(dropped);
     }
 
     /// Drops the changes that are over before `first_waiting`, the time of the first picture of `epoch` that waits, because the one after
     /// them is over too. A hidden window has taken none of them, and only the last can still show.
     pub(crate) fn collapse(&self, epoch: u32, first_waiting: MediaTime) {
-        let mut state = lock(&self.state);
-        while state
-            .waiting
-            .get(1)
-            .is_some_and(|next| next.epoch == epoch && next.from < first_waiting)
-        {
-            let passed = state.waiting.pop_front().and_then(|change| change.canvas);
-            state.spare.extend(passed);
+        loop {
+            // The lock lasts for this line, and the change goes after it.
+            let passed = lock(&self.state).passed(epoch, first_waiting);
+            if passed.is_none() {
+                return;
+            }
         }
     }
 
@@ -143,22 +176,24 @@ impl CanvasQueue {
         let shown_before = visible.canvas.is_some();
         let mut applied = false;
         if mem::take(&mut state.cleared) {
-            state.spare.extend(visible.canvas.take());
+            visible.hide(&mut state.spare);
         }
         if let Some((epoch, media)) = picture {
             // Changes of older epochs are due too, but they only return their canvases.
             while let Some(change) = state.due(epoch, media) {
-                let mut unused = change.canvas;
+                let (mut unused, mut staged) = (change.canvas, change.staged);
                 if change.epoch == epoch {
                     mem::swap(&mut visible.canvas, &mut unused);
+                    mem::swap(&mut visible.staged, &mut staged);
                     visible.epoch = epoch;
                     applied = true;
                 }
                 state.spare.extend(unused);
+                visible.unused.extend(staged);
             }
         }
         if picture.is_none_or(|(epoch, _)| epoch != visible.epoch) {
-            state.spare.extend(visible.canvas.take());
+            visible.hide(&mut state.spare);
         }
         visible.fresh = if visible.canvas.is_some() {
             applied
@@ -168,15 +203,31 @@ impl CanvasQueue {
         if (state.waiting.len(), state.spare.len()) != before {
             state.wake.notify();
         }
+        drop(state);
+        visible.unused.clear();
         false
     }
 }
 
 impl State {
-    /// Drops the changes that wait, and keeps their canvases as spares.
-    fn drop_waiting(&mut self) {
-        let canvases = self.waiting.drain(..).filter_map(|change| change.canvas);
-        self.spare.extend(canvases);
+    /// Removes the changes that wait, and keeps their canvases as spares. The caller drops the rest without the lock.
+    fn drop_waiting(&mut self) -> [Option<CanvasChange>; READY] {
+        for change in &mut self.waiting {
+            self.spare.extend(change.canvas.take());
+        }
+        array::from_fn(|_| self.waiting.pop_front())
+    }
+
+    /// Removes the first change when the one after it is over too, and keeps its canvas as a spare one.
+    fn passed(&mut self, epoch: u32, first_waiting: MediaTime) -> Option<CanvasChange> {
+        let next = self.waiting.get(1)?;
+        if next.epoch != epoch || next.from >= first_waiting {
+            return None;
+        }
+        self.waiting.pop_front().map(|mut passed| {
+            self.spare.extend(passed.canvas.take());
+            passed
+        })
     }
 
     /// Takes the first change, when it is of an older epoch, or of `epoch` and from `media` or before.
@@ -191,7 +242,10 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use koma_render::SubtitleStaging;
+
     use super::*;
+    use crate::test_media::{free_buffers, shared_gpu, staged_line};
     use crate::worker::tests::{wakes_me, was_woken};
 
     fn ms(millis: i64) -> MediaTime {
@@ -204,6 +258,19 @@ mod tests {
             epoch,
             from: ms(from),
             canvas: width.map(|width| SubtitleCanvas::new(width, 1).unwrap()),
+            staged: None,
+        });
+    }
+
+    /// Pushes a change with a canvas in an upload buffer of `ring`.
+    fn push_staged(queue: &CanvasQueue, ring: &mut SubtitleStaging, epoch: u32, from: i64) {
+        let (canvas, staged) = staged_line(ring);
+        assert!(staged.is_some(), "the ring is full");
+        queue.push(CanvasChange {
+            epoch,
+            from: ms(from),
+            canvas: Some(canvas),
+            staged,
         });
     }
 
@@ -391,6 +458,21 @@ mod tests {
     }
 
     #[test]
+    fn the_changes_and_the_unused_upload_buffers_keep_their_room() {
+        let (queue, visible) = (CanvasQueue::default(), Visible::default());
+        let room = || lock(&queue.state).waiting.capacity();
+        assert!(room() >= READY);
+        assert!(visible.unused.capacity() > READY);
+        for empty in [CanvasQueue::reset, CanvasQueue::clear] {
+            push(&queue, 1, 0, Some(8));
+            push(&queue, 1, 40, None);
+            empty(&queue);
+            assert_eq!(waiting(&queue), 0);
+            assert!(room() >= READY);
+        }
+    }
+
+    #[test]
     fn passed_changes_collapse_to_the_last_one() {
         let (queue, mut visible) = (CanvasQueue::default(), Visible::default());
         push(&queue, 1, 40, Some(8));
@@ -404,6 +486,63 @@ mod tests {
         push(&queue, 2, 0, Some(16));
         queue.collapse(2, ms(40));
         assert_eq!((waiting(&queue), spares(&queue)), (1, vec![8]));
+    }
+
+    #[test]
+    fn a_staged_canvas_comes_with_the_take_that_shows_it() {
+        let gpu = shared_gpu();
+        let mut ring = SubtitleStaging::new(gpu.device.clone());
+        let (queue, mut visible) = (CanvasQueue::default(), Visible::default());
+        push_staged(&queue, &mut ring, 1, 40);
+        assert!(!take(&queue, &mut visible, 1, 39).1);
+        assert!(visible.staged.is_none());
+        assert!(take(&queue, &mut visible, 1, 40).1);
+        assert!(visible.staged.take().is_some());
+        assert!(!take(&queue, &mut visible, 1, 80).1);
+        assert!(visible.staged.is_none());
+        // One that nobody took does not stay with a canvas that has none.
+        push_staged(&queue, &mut ring, 1, 80);
+        take(&queue, &mut visible, 1, 80);
+        push(&queue, 1, 120, Some(8));
+        assert_eq!(take(&queue, &mut visible, 1, 120), (Some(8), true));
+        assert!(visible.staged.is_none());
+        assert_eq!(free_buffers(&gpu.device, &mut ring), 5);
+    }
+
+    /// Something that drops changes.
+    type Drops = fn(&CanvasQueue, &mut Visible);
+
+    #[test]
+    fn upload_buffers_that_are_not_shown_go_back() {
+        let gpu = shared_gpu();
+        let mut ring = SubtitleStaging::new(gpu.device.clone());
+        // What happens to two changes that wait, and how many of them still hold a buffer then.
+        let cases: [(&str, Drops, usize); 7] = [
+            ("nothing", |_, _| {}, 2),
+            ("reset", |queue, _| queue.reset(), 0),
+            ("clear", |queue, _| queue.clear(), 0),
+            ("collapse", |queue, _| queue.collapse(1, ms(900)), 1),
+            ("late", |queue, visible| _ = take(queue, visible, 1, 900), 1),
+            ("old", |queue, visible| _ = take(queue, visible, 2, 0), 0),
+            (
+                "shown and cleared",
+                |queue, visible| {
+                    take(queue, visible, 1, 900);
+                    queue.clear();
+                    take(queue, visible, 1, 900);
+                },
+                0,
+            ),
+        ];
+        for (name, drops, held) in cases {
+            let (queue, mut visible) = (CanvasQueue::default(), Visible::default());
+            push_staged(&queue, &mut ring, 1, 40);
+            push_staged(&queue, &mut ring, 1, 80);
+            drops(&queue, &mut visible);
+            assert_eq!(free_buffers(&gpu.device, &mut ring), 5 - held, "{name}");
+            drop((queue, visible));
+            assert_eq!(free_buffers(&gpu.device, &mut ring), 5, "{name}, dropped");
+        }
     }
 
     #[test]

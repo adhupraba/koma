@@ -131,10 +131,10 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        Self::on(OneThread::default()).unwrap()
+        Self::on(OneThread::default(), VideoConfig::default()).unwrap()
     }
 
-    fn on(threads: OneThread) -> io::Result<Self> {
+    fn on(threads: OneThread, video: VideoConfig) -> io::Result<Self> {
         let device = FakeDevice::new(48_000, 2);
         let origin = Instant::now();
         let (tell, events) = mpsc::channel();
@@ -147,7 +147,7 @@ impl Bench {
             &shared,
             opener(),
             Box::new(device.clone()),
-            VideoConfig::default(),
+            video,
             Box::new(move |event| tell.send(event).unwrap()),
             origin,
             now,
@@ -248,9 +248,13 @@ impl Bench {
     /// One that has paused the clip with the ASS track at `at` and selected the track.
     fn subtitled(at: i64) -> Self {
         let mut bench = Self::new();
-        bench.command(open("ass", at, true));
-        bench.command(subtitle(Some(1)));
+        bench.show_subtitle(at);
         bench
+    }
+
+    fn show_subtitle(&mut self, at: i64) {
+        self.command(open("ass", at, true));
+        self.command(subtitle(Some(1)));
     }
 
     /// The thread called `name` takes a turn, and no other one.
@@ -886,6 +890,30 @@ fn the_output_size_reaches_the_canvas() {
 }
 
 #[test]
+#[allow(clippy::used_underscore_binding)] // the field is only there to be dropped
+fn staged_subtitles_come_once_and_closing_waits_for_their_thread() {
+    let gpu = shared_gpu();
+    for (staging_device, staged, tracked) in [(None, false, 1), (Some(gpu.device.clone()), true, 2)]
+    {
+        let video = VideoConfig {
+            hardware: None,
+            staging_device,
+        };
+        let mut bench = Bench::on(OneThread::default(), video).unwrap();
+        bench.show_subtitle(400);
+        assert_eq!(bench.player._closing.gpu.count(), tracked);
+        let at = bench.origin + Duration::from_nanos(u64::try_from(bench.now()).unwrap());
+        let picture = bench.player.frame_at(at);
+        assert!(picture.subtitles.is_some() && picture.fresh_subtitles);
+        assert_eq!(picture.staged_subtitles.is_some(), staged);
+        drop(picture);
+        let picture = bench.player.frame_at(at);
+        assert!(picture.subtitles.is_some() && !picture.fresh_subtitles);
+        assert!(picture.staged_subtitles.is_none());
+    }
+}
+
+#[test]
 fn a_canvas_of_another_place_is_not_shown_while_the_queue_is_in_use() {
     let mut bench = Bench::subtitled(400);
     assert!(bench.cue().is_some());
@@ -922,7 +950,7 @@ fn a_system_without_threads_is_an_error() {
 
     let threads = OneThread::default();
     lock(&threads.0).is_full = true;
-    assert!(Bench::on(threads).is_err());
+    assert!(Bench::on(threads, VideoConfig::default()).is_err());
 }
 
 #[test]
@@ -1147,7 +1175,7 @@ fn closing_waits_a_moment_for_the_threads() {
     let start = Instant::now();
     drop(Closing {
         all: gone,
-        video: VideoExit::default(),
+        gpu: GpuExit::default(),
     });
     // Windows ends a wait up to a clock tick early.
     assert!((80..400).contains(&start.elapsed().as_millis()));
@@ -1155,8 +1183,8 @@ fn closing_waits_a_moment_for_the_threads() {
 }
 
 #[test]
-fn video_exit_waits_for_its_threads_and_times_out() {
-    let exit = VideoExit::default();
+fn gpu_exit_waits_for_its_threads_and_times_out() {
+    let exit = GpuExit::default();
     exit.enter();
     exit.enter();
     exit.leave();

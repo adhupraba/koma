@@ -81,7 +81,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   - `Renderer::set_subtitles_staged(device, slot)` takes a `SubtitleSlot` instead: the next draw that shows a picture
     copies it into the subtitle texture before the subtitle pass, and its buffer returns to the ring after that
     submission. Whichever of the two calls came last decides what is shown. When `draw_gpu` fails after it recorded the
-    copy, the subtitles are hidden until they are given again.
+    copy, the subtitles are hidden until they are given again; `Renderer::has_subtitles` tells.
   - `Renderer::draw(device, encoder, target, output)` records convert, scale (`Scaler::Bilinear` or two-pass separable
     Catmull-Rom `Scaler::Bicubic`), the subtitle pass when subtitles are shown, and sRGB + IGN dither output into an `Rgba8Unorm` target texture. The convert pass is a
     compute shader (16 × 16 invocations convert a 64 × 64 tile) that writes the `Rgba16Float` intermediate as a storage
@@ -121,7 +121,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `SubtitleStaging::new(device)` allocates no buffer; `write(&image)` copies the content box and its border into a free one. It
   returns `RenderError::StagingFull` when every buffer is in use, the device is lost or it allows none that large (use
   `set_subtitles` then), and `RenderError::SubtitleImage` for an image that `set_subtitles` would refuse or one without
-  content. `koma-player` does not use it yet.
+  content. The subtitle thread of `koma-player` uses it.
 
 - `glass::glass_size(target) -> (u32, u32)` (re-exported at the crate root) — the size of the glass texture for a
   `target`-sized picture: a quarter of each side, rounded up, at least 1. The caller recreates the picture and glass

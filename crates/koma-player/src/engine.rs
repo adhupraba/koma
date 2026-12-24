@@ -68,12 +68,12 @@ impl Thread {
     }
 }
 
-/// Tracks active video worker threads so `Player::drop` waits for GPU resources (`Staging` buffers,
-/// `wgpu::Device`, hardware decoders) to finish dropping without blocking on a hung demux source.
+/// Tracks the worker threads that hold GPU resources (`Staging` and `SubtitleStaging` buffers, `wgpu::Device`,
+/// hardware decoders), so `Player::drop` waits for them to finish dropping without blocking on a hung demux source.
 #[derive(Clone, Default)]
-pub(crate) struct VideoExit(Arc<(Mutex<usize>, Condvar)>);
+pub(crate) struct GpuExit(Arc<(Mutex<usize>, Condvar)>);
 
-impl VideoExit {
+impl GpuExit {
     pub(crate) fn enter(&self) {
         *lock(&self.0.0) += 1;
     }
@@ -91,12 +91,24 @@ impl VideoExit {
             .1
             .wait_timeout_while(guard, timeout, |count| *count > 0);
     }
+
+    /// How many threads are tracked.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        *lock(&self.0.0)
+    }
 }
 
-/// Tracks a video worker thread's lifetime; other worker kinds track nothing.
-fn track_video_thread(thread: Thread, video_exit: &VideoExit) -> Option<VideoExit> {
-    if matches!(thread, Thread::Video) {
-        let exit = video_exit.clone();
+/// Tracks the lifetime of the video thread, and of the subtitle thread when it `stages` on a GPU device; other worker
+/// kinds track nothing.
+fn track_gpu_thread(thread: Thread, stages: bool, gpu_exit: &GpuExit) -> Option<GpuExit> {
+    let tracked = match thread {
+        Thread::Video => true,
+        Thread::Subtitles => stages,
+        Thread::Demux(_) | Thread::Audio => false,
+    };
+    if tracked {
+        let exit = gpu_exit.clone();
         exit.enter();
         Some(exit)
     } else {
@@ -104,9 +116,9 @@ fn track_video_thread(thread: Thread, video_exit: &VideoExit) -> Option<VideoExi
     }
 }
 
-/// Releases a tracked video worker thread, if this worker was one.
-fn finish_video_thread(video_exit: Option<&VideoExit>) {
-    if let Some(exit) = video_exit {
+/// Releases a tracked worker thread, if this worker was one.
+fn finish_gpu_thread(gpu_exit: Option<&GpuExit>) {
+    if let Some(exit) = gpu_exit {
         exit.leave();
     }
 }
@@ -128,8 +140,8 @@ pub(crate) struct Tools {
     pub(crate) on_event: Events,
     /// Each thread holds one until it has ended.
     pub(crate) alive: Sender<()>,
-    /// Counts running video worker threads for safe GPU teardown.
-    pub(crate) video_exit: VideoExit,
+    /// Counts the running threads that hold GPU resources, for a safe teardown.
+    pub(crate) gpu_exit: GpuExit,
 }
 
 /// Takes the events. The player shares it with the engine, to tell the engine's own crash.
@@ -401,8 +413,9 @@ impl Engine {
             let (frames, canvases) = (self.tools.frames.clone(), self.tools.canvases.clone());
             let (opener, interrupt) = (self.tools.opener.clone(), interrupt.clone());
             let address = self.address.clone();
+            let device = self.tools.staging_device.clone();
             let tell = move |note| address.send(Message::Subtitles(note));
-            move |_| SubtitleWorker::new(frames, canvases, opener, interrupt, tell)
+            move |_| SubtitleWorker::new(frames, canvases, opener, interrupt, device, tell)
         };
         self.subtitles = self.start(Thread::Subtitles, interrupt, build);
         let wake = wake(self.subtitles.as_ref());
@@ -421,9 +434,10 @@ impl Engine {
         build: impl FnOnce(Address<W::Command>) -> W + Send + 'static,
     ) -> Option<Handle<W::Command>> {
         let (address, alive) = (self.address.clone(), self.tools.alive.clone());
-        let video_exit = track_video_thread(thread, &self.tools.video_exit);
+        let stages = self.tools.staging_device.is_some();
+        let gpu_exit = track_gpu_thread(thread, stages, &self.tools.gpu_exit);
         let gone = move |crashed| {
-            finish_video_thread(video_exit.as_ref());
+            finish_gpu_thread(gpu_exit.as_ref());
             // The thread keeps it until here.
             let _alive = &alive;
             if crashed {
@@ -484,17 +498,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_video_threads_are_tracked() {
-        let exit = VideoExit::default();
-        assert!(track_video_thread(Thread::Demux(1), &exit).is_none());
-        assert!(track_video_thread(Thread::Audio, &exit).is_none());
-        assert_eq!(*lock(&exit.0.0), 0);
+    fn only_threads_with_gpu_resources_are_tracked() {
+        let exit = GpuExit::default();
+        for (thread, stages) in [
+            (Thread::Demux(1), true),
+            (Thread::Audio, true),
+            (Thread::Subtitles, false),
+        ] {
+            assert!(track_gpu_thread(thread, stages, &exit).is_none());
+        }
+        assert_eq!(exit.count(), 0);
 
-        let tracked = track_video_thread(Thread::Video, &exit).expect("video thread is tracked");
-        assert_eq!(*lock(&exit.0.0), 1);
-        finish_video_thread(None);
-        assert_eq!(*lock(&exit.0.0), 1);
-        finish_video_thread(Some(&tracked));
-        assert_eq!(*lock(&exit.0.0), 0);
+        for (thread, stages) in [(Thread::Video, false), (Thread::Subtitles, true)] {
+            let tracked = track_gpu_thread(thread, stages, &exit).expect("the thread is tracked");
+            assert_eq!(exit.count(), 1);
+            finish_gpu_thread(None);
+            assert_eq!(exit.count(), 1);
+            finish_gpu_thread(Some(&tracked));
+            assert_eq!(exit.count(), 0);
+        }
     }
 }
