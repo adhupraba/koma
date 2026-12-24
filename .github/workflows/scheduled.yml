@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (checked 2026-12-03)
       - name: Install the pinned toolchain
         run: rustup toolchain install
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2 (checked 2026-12-19)
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.2 (checked 2026-12-19)
         with:
           tool: cargo-deny@0.19.4
       - name: Check advisories
@@ -55,7 +55,7 @@ jobs:
         with:
           # ffmpeg-sys-next's generated bindings depend on the FFmpeg headers, not on Cargo.lock.
           key: ${{ hashFiles('xtask/ffmpeg.toml') }}
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2 (checked 2026-12-19)
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.2 (checked 2026-12-19)
         with:
           tool: cargo-mutants@27.1.0
       # cpal always builds its ALSA host on Linux (ADR-0037); lavapipe backs the GPU tests (ADR-0045); Skia links fontconfig/freetype; libass configure uses fontconfig, freetype, harfbuzz and fribidi (step 6b); Linux FFmpeg links VA-API/libdrm (step 5b).
@@ -112,7 +112,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup toolchain install nightly-2026-12-10 --profile minimal
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2 (checked 2026-12-19)
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.2 (checked 2026-12-19)
         with:
           tool: cargo-fuzz@0.13.2
       # Linux FFmpeg links libva and libdrm at build and run time (step 5b); libass configure uses fontconfig, freetype, harfbuzz and fribidi (step 6b).
