@@ -484,6 +484,18 @@ fn an_earlier_damaged_file_that_cannot_be_listed_is_not_overwritten() {
 }
 
 #[test]
+fn a_restore_without_a_readable_folder_of_backups_changes_nothing() {
+    let folder = Folder::new();
+    folder.set_mark("mine");
+    // A file in the place of the folder cannot be listed on any system. This must not pass for "no backups".
+    fs::write(folder.path("backups"), "").unwrap();
+    let restored = restore_backup(&folder.data());
+    assert!(matches!(restored, Err(DbError::Io(_))), "{restored:?}");
+    assert!(!folder.path("user-1.corrupt").exists());
+    assert_eq!(folder.mark().as_deref(), Some("mine"));
+}
+
+#[test]
 fn a_log_that_was_set_aside_alone_is_kept() {
     let folder = Folder::new();
     drop(folder.open());
