@@ -170,6 +170,8 @@ pub enum Key {
     DynamicPeak,
     /// `G`: show or hide the glass test panel.
     Glass,
+    /// `T`: cycle the audio track.
+    Audio,
     /// `C`: cycle the subtitle track, including none.
     Subtitles,
     /// `[`: show the subtitles 100 ms earlier.
@@ -230,6 +232,70 @@ enum ScrubState {
     },
 }
 
+/// The film's tracks of one kind, and which of them plays.
+#[derive(Default)]
+struct Choice {
+    tracks: Vec<Track>,
+    /// The player's last answer, or the choice not yet answered.
+    chosen: Option<TrackId>,
+    failed: Option<TrackId>,
+}
+
+impl Choice {
+    /// The position of the chosen track, or `None` when none of these plays.
+    fn index(&self) -> Option<usize> {
+        self.tracks
+            .iter()
+            .position(|track| Some(track.id) == self.chosen)
+    }
+
+    /// Chooses a track before the player answers, so that a second press moves on.
+    fn choose(&mut self, kind: TrackKind, id: Option<TrackId>) -> Vec<Action> {
+        self.chosen = id;
+        // The player tries a failed track again when it is chosen again.
+        self.failed = None;
+        vec![
+            Action::Send(Command::SelectTrack { kind, id }),
+            Action::Redraw,
+        ]
+    }
+
+    /// Takes in the player's answer.
+    fn answer(&mut self, id: Option<TrackId>) {
+        // A failure belongs to one choice; choosing the track again retries it.
+        if self.chosen != id {
+            self.failed = None;
+        }
+        self.chosen = id;
+    }
+
+    /// Takes in a failure. Only the chosen track counts.
+    fn fail(&mut self, id: TrackId) {
+        if self.chosen == Some(id) {
+            self.failed = Some(id);
+        }
+    }
+
+    /// The chosen track's position, language and flags for the window title.
+    fn name(&self) -> Option<String> {
+        let index = self.index()?;
+        let track = &self.tracks[index];
+        let count = self.tracks.len();
+        let language = track.language.as_deref().unwrap_or("und");
+        let mut name = format!("{}/{count} {language}", index + 1);
+        if track.forced {
+            name += " forced";
+        }
+        if track.hearing_impaired {
+            name += " SDH";
+        }
+        if matches!(track.source, TrackSource::Sidecar(_)) {
+            name += " sidecar";
+        }
+        Some(name)
+    }
+}
+
 /// Pure decision state for the development viewer window.
 pub struct Viewer {
     state: PlayerState,
@@ -240,10 +306,8 @@ pub struct Viewer {
     ambient_level: usize,
     dynamic_peak: bool,
     glass: bool,
-    subtitle_tracks: Vec<Track>,
-    /// The chosen subtitle track: the player's last answer, or the choice not yet answered.
-    subtitle: Option<TrackId>,
-    failed_subtitle: Option<TrackId>,
+    audio: Choice,
+    subtitles: Choice,
     delay_nanos: i64,
     style: TextStyle,
 }
@@ -273,9 +337,8 @@ impl Viewer {
             ambient_level: glow.index(),
             dynamic_peak: true,
             glass,
-            subtitle_tracks: Vec::new(),
-            subtitle: None,
-            failed_subtitle: None,
+            audio: Choice::default(),
+            subtitles: Choice::default(),
             delay_nanos: 0,
             style: TextStyle::default(),
         }
@@ -296,76 +359,71 @@ impl Viewer {
         self.duration = duration;
     }
 
-    /// Records the open film's subtitle tracks, in Playable order; tracks of other kinds are ignored.
-    pub fn set_subtitle_tracks(&mut self, tracks: &[Track]) {
-        self.subtitle_tracks = tracks
-            .iter()
-            .filter(|track| track.kind == TrackKind::Subtitle)
-            .cloned()
-            .collect();
+    /// Records the open film's audio and subtitle tracks, in Playable order.
+    pub fn set_tracks(&mut self, tracks: &[Track]) {
+        let of = |kind| {
+            let tracks = tracks.iter().filter(|track| track.kind == kind);
+            tracks.cloned().collect()
+        };
+        self.audio.tracks = of(TrackKind::Audio);
+        self.subtitles.tracks = of(TrackKind::Subtitle);
+    }
+
+    /// The window-title part that names the audio track, empty unless there are several and one plays.
+    pub fn audio_title(&self) -> String {
+        match self.audio.name() {
+            Some(name) if self.audio.tracks.len() > 1 => {
+                let failed = if self.audio.failed.is_some() {
+                    ", failed"
+                } else {
+                    ""
+                };
+                format!(" (audio {name}{failed})")
+            }
+            _ => String::new(),
+        }
     }
 
     /// The window-title part that names the subtitles, empty for a film without any.
     pub fn subtitle_title(&self) -> String {
-        let count = self.subtitle_tracks.len();
-        if count == 0 {
+        if self.subtitles.tracks.is_empty() {
             return String::new();
         }
-        let mut title = String::from(" (subtitles ");
-        let chosen = self.subtitle_index();
-        match chosen {
-            Some(index) => {
-                let track = &self.subtitle_tracks[index];
-                let language = track.language.as_deref().unwrap_or("und");
-                // Writing to a `String` cannot fail.
-                let _ = write!(title, "{}/{count} {language}", index + 1);
-                if track.forced {
-                    title += " forced";
-                }
-                if track.hearing_impaired {
-                    title += " SDH";
-                }
-                if matches!(track.source, TrackSource::Sidecar(_)) {
-                    title += " sidecar";
-                }
-            }
-            None => title += "off",
-        }
+        let name = self.subtitles.name();
+        let failed = name.is_some() && self.subtitles.failed.is_some();
+        let mut title = format!(" (subtitles {}", name.as_deref().unwrap_or("off"));
         if self.delay_nanos != 0 {
             let millis = self.delay_nanos / NANOS_PER_MILLI;
+            // Writing to a `String` cannot fail.
             let _ = write!(title, ", delay {millis} ms");
         }
-        if chosen.is_some() && self.failed_subtitle == self.subtitle {
+        if failed {
             title += ", failed";
         }
         title.push(')');
         title
     }
 
-    /// The position of the chosen track in the subtitle tracks, or `None` when subtitles are off.
-    fn subtitle_index(&self) -> Option<usize> {
-        self.subtitle_tracks
-            .iter()
-            .position(|track| Some(track.id) == self.subtitle)
+    /// Chooses the audio track after the current one, and after the last the first. Off is not part of the cycle:
+    /// silence is a matter of the volume, and with two tracks one press must lead to the other.
+    fn next_audio_track(&mut self) -> Vec<Action> {
+        let count = self.audio.tracks.len();
+        if count < 2 {
+            return Vec::new();
+        }
+        let next = self.audio.index().map_or(0, |index| (index + 1) % count);
+        let id = self.audio.tracks[next].id;
+        self.audio.choose(TrackKind::Audio, Some(id))
     }
 
     /// Chooses the track after the current one: off, then each subtitle track, then off again.
     fn next_subtitle_track(&mut self) -> Vec<Action> {
-        if self.subtitle_tracks.is_empty() {
+        if self.subtitles.tracks.is_empty() {
             return Vec::new();
         }
-        let next = self.subtitle_index().map_or(0, |index| index + 1);
-        // Assumed until the player answers, so that a second press moves on.
-        self.subtitle = self.subtitle_tracks.get(next).map(|track| track.id);
-        // The player tries a failed track again when it is chosen again.
-        self.failed_subtitle = None;
-        vec![
-            Action::Send(Command::SelectTrack {
-                kind: TrackKind::Subtitle,
-                id: self.subtitle,
-            }),
-            Action::Redraw,
-        ]
+        let next = self.subtitles.index().map_or(0, |index| index + 1);
+        let id = self.subtitles.tracks.get(next).map(|track| track.id);
+        self.subtitles.choose(TrackKind::Subtitle, id)
     }
 
     fn shift_subtitles(&mut self, step_nanos: i64) -> Vec<Action> {
@@ -421,6 +479,7 @@ impl Viewer {
                 self.glass = !self.glass;
                 vec![Action::Redraw]
             }
+            Key::Audio if !repeat => self.next_audio_track(),
             Key::Subtitles if !repeat => self.next_subtitle_track(),
             Key::DelayDown => self.shift_subtitles(-DELAY_STEP_NANOS),
             Key::DelayUp => self.shift_subtitles(DELAY_STEP_NANOS),
@@ -501,16 +560,15 @@ impl Viewer {
             PlayerEvent::Position(pos) => {
                 self.position = *pos;
             }
-            PlayerEvent::Tracks { subtitle, .. } => {
-                // A failure belongs to one choice; choosing the track again retries it.
-                if self.subtitle != *subtitle {
-                    self.failed_subtitle = None;
-                }
-                self.subtitle = *subtitle;
+            PlayerEvent::Tracks {
+                audio, subtitle, ..
+            } => {
+                self.audio.answer(*audio);
+                self.subtitles.answer(*subtitle);
             }
-            // Only the chosen track counts: an audio failure says nothing about the subtitles.
-            PlayerEvent::TrackFailed { id, .. } if self.subtitle == Some(*id) => {
-                self.failed_subtitle = Some(*id);
+            PlayerEvent::TrackFailed { id, .. } => {
+                self.audio.fail(*id);
+                self.subtitles.fail(*id);
             }
             PlayerEvent::Picture => {
                 if let ScrubState::AwaitingPicture { target, .. } = self.scrub {
@@ -1357,7 +1415,7 @@ mod tests {
 
     fn viewer_with_tracks() -> Viewer {
         let mut viewer = Viewer::new();
-        viewer.set_subtitle_tracks(&[
+        viewer.set_tracks(&[
             track(1, TrackKind::Audio, Some("en")),
             track(3, TrackKind::Subtitle, Some("en")),
             Track {
@@ -1416,9 +1474,95 @@ mod tests {
     #[test]
     fn c_without_subtitle_tracks_does_nothing() {
         let mut viewer = Viewer::new();
-        viewer.set_subtitle_tracks(&[track(1, TrackKind::Audio, Some("en"))]);
+        viewer.set_tracks(&[track(1, TrackKind::Audio, Some("en"))]);
         assert!(viewer.key_down(Key::Subtitles, false).is_empty());
         assert_eq!(viewer.subtitle_title(), "");
+    }
+
+    fn viewer_with_two_sounds() -> Viewer {
+        let mut viewer = Viewer::new();
+        viewer.set_tracks(&[
+            track(0, TrackKind::Video, None),
+            track(1, TrackKind::Audio, Some("en")),
+            track(2, TrackKind::Audio, None),
+            track(3, TrackKind::Subtitle, Some("en")),
+        ]);
+        viewer
+    }
+
+    fn heard(id: u32) -> Vec<Action> {
+        vec![
+            Action::Send(Command::SelectTrack {
+                kind: TrackKind::Audio,
+                id: Some(TrackId(id)),
+            }),
+            Action::Redraw,
+        ]
+    }
+
+    fn sounding(audio: Option<u32>) -> PlayerEvent {
+        PlayerEvent::Tracks {
+            video: Some(TrackId(0)),
+            audio: audio.map(TrackId),
+            subtitle: Some(TrackId(3)),
+        }
+    }
+
+    #[test]
+    fn t_cycles_the_audio_tracks_without_off() {
+        let mut viewer = viewer_with_two_sounds();
+        viewer.on_event(&sounding(Some(1)));
+        for id in [2, 1, 2] {
+            assert_eq!(viewer.key_down(Key::Audio, false), heard(id));
+            assert!(viewer.key_down(Key::Audio, true).is_empty());
+            assert!(viewer.key_up(Key::Audio).is_empty());
+        }
+        viewer.on_event(&sounding(Some(1)));
+        assert_eq!(viewer.key_down(Key::Audio, false), heard(2));
+        viewer.on_event(&sounding(None));
+        assert_eq!(viewer.key_down(Key::Audio, false), heard(1));
+    }
+
+    #[test]
+    fn t_with_one_or_no_audio_track_does_nothing() {
+        for tracks in [
+            vec![track(3, TrackKind::Subtitle, Some("en"))],
+            vec![
+                track(1, TrackKind::Audio, Some("en")),
+                track(3, TrackKind::Subtitle, Some("en")),
+            ],
+        ] {
+            let mut viewer = Viewer::new();
+            viewer.set_tracks(&tracks);
+            viewer.on_event(&sounding(Some(1)));
+            assert!(viewer.key_down(Key::Audio, false).is_empty());
+            assert_eq!(viewer.audio_title(), "");
+        }
+    }
+
+    #[test]
+    fn the_title_names_the_audio_track_when_there_is_a_choice() {
+        let mut viewer = viewer_with_two_sounds();
+        assert_eq!(viewer.audio_title(), "");
+        viewer.on_event(&sounding(Some(1)));
+        assert_eq!(viewer.audio_title(), " (audio 1/2 en)");
+        // The key press shows at once, before the player answers.
+        viewer.key_down(Key::Audio, false);
+        assert_eq!(viewer.audio_title(), " (audio 2/2 und)");
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/1 en)");
+
+        viewer.on_event(&failed(1));
+        assert_eq!(viewer.audio_title(), " (audio 2/2 und)");
+        viewer.on_event(&failed(2));
+        viewer.on_event(&failed(3));
+        assert_eq!(viewer.audio_title(), " (audio 2/2 und, failed)");
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/1 en, failed)");
+        // Another audio track leaves the failure of the subtitles, and coming back tries again.
+        viewer.key_down(Key::Audio, false);
+        assert_eq!(viewer.audio_title(), " (audio 1/2 en)");
+        assert_eq!(viewer.subtitle_title(), " (subtitles 1/1 en, failed)");
+        viewer.key_down(Key::Audio, false);
+        assert_eq!(viewer.audio_title(), " (audio 2/2 und)");
     }
 
     #[test]
@@ -1520,7 +1664,7 @@ mod tests {
             assert_eq!(viewer.subtitle_title(), title);
         }
 
-        viewer.set_subtitle_tracks(&[track(3, TrackKind::Subtitle, None)]);
+        viewer.set_tracks(&[track(3, TrackKind::Subtitle, None)]);
         assert_eq!(viewer.subtitle_title(), " (subtitles 1/1 und)");
     }
 

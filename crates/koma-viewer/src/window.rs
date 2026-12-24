@@ -42,7 +42,7 @@ pub struct WindowOptions {
     pub glow: GlowLevel,
     /// Whether the glass test panel is shown at start-up.
     pub glass: bool,
-    /// The film's tracks, for the subtitle keys and the window title.
+    /// The film's tracks, for the track keys and the window title.
     pub tracks: Vec<Track>,
 }
 
@@ -218,6 +218,8 @@ fn map_slint_key(text: &str) -> Key {
         Key::DynamicPeak
     } else if matches!(ch, 'g' | 'G') {
         Key::Glass
+    } else if matches!(ch, 't' | 'T') {
+        Key::Audio
     } else if matches!(ch, 'c' | 'C') {
         Key::Subtitles
     } else if ch == '[' {
@@ -235,11 +237,12 @@ fn map_slint_key(text: &str) -> Key {
     }
 }
 
-/// Sets the window title from the film's name, the render settings and the subtitle choice.
+/// Sets the window title from the film's name, the render settings and the chosen tracks.
 fn update_title(window: &ViewerWindow, viewer: &Viewer, base_title: &str) {
     let suffix = title_suffix(viewer.render_settings());
+    let audio = viewer.audio_title();
     let subtitles = viewer.subtitle_title();
-    window.set_window_title(format!("{base_title}{suffix}{subtitles}").into());
+    window.set_window_title(format!("{base_title}{suffix}{audio}{subtitles}").into());
 }
 
 fn dispatch_actions(
@@ -367,7 +370,7 @@ pub fn run(
 
     let mut initial_viewer = Viewer::with_startup(options.glow, options.glass);
     initial_viewer.set_duration(options.duration);
-    initial_viewer.set_subtitle_tracks(&options.tracks);
+    initial_viewer.set_tracks(&options.tracks);
     update_title(&window, &initial_viewer, &base_title);
     let viewer = Rc::new(RefCell::new(initial_viewer));
     let player = Rc::new(RefCell::new(Some(player)));
