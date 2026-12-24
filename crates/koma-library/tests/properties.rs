@@ -1,6 +1,7 @@
-//! Property tests of the file name parser.
+//! Property tests of the file name parser and the scoring.
 
-use koma_library::name::{Episodes, parse};
+use koma_library::name::{Episodes, ParsedName, parse};
+use koma_library::score::{Candidate, Decision, Kind, decide, score};
 use proptest::prelude::*;
 
 /// A title of one to four words that are no tags.
@@ -39,7 +40,80 @@ fn check_any(path: &str) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+fn film(title: &str, year: Option<u16>) -> Candidate {
+    Candidate {
+        title: title.to_owned(),
+        original_title: None,
+        year,
+        kind: Kind::Film,
+    }
+}
+
+fn film_name(title: &str, year: Option<u16>) -> ParsedName {
+    ParsedName {
+        title: title.to_owned(),
+        year,
+        ..ParsedName::default()
+    }
+}
+
 proptest! {
+    #[test]
+    fn any_two_titles_score_the_same_both_ways(
+        a in any::<String>(),
+        b in any::<String>(),
+        year in any::<Option<u16>>(),
+        other in any::<Option<u16>>(),
+    ) {
+        let one = score(&film_name(&a, year), &film(&b, other));
+        prop_assert!(one <= 100);
+        prop_assert_eq!(one, score(&film_name(&b, other), &film(&a, year)));
+    }
+
+    #[test]
+    fn a_film_is_found_among_other_years(title in title(), year in 1900u16..2030) {
+        let name = parse(&format!("{}.{year}.1080p.mkv", title.join(".")));
+        let title = title.join(" ");
+        let results = [year - 1, year + 2, year, year + 1].map(|year| film(&title, Some(year)));
+        prop_assert_eq!(decide(&name, &results), Decision::Accepted(2));
+        prop_assert_eq!(decide(&name, &results[..2]), Decision::Accepted(0));
+        prop_assert_eq!(decide(&name, &results[1..2]), Decision::NeedsReview);
+    }
+
+    #[test]
+    fn titles_with_different_numbers_are_never_accepted(
+        title in title(),
+        a in prop::collection::vec(0u16..200, 0..4),
+        mut b in prop::collection::vec(0u16..200, 0..4),
+        separator in prop::sample::select(vec![" ", "-", ".", ": "]),
+        year in any::<Option<u16>>(),
+    ) {
+        if a == b {
+            b.push(0);
+        }
+        let titled = |numbers: &[u16]| {
+            let numbers: Vec<String> = numbers.iter().map(u16::to_string).collect();
+            format!("{} {}", title.join(" "), numbers.join(separator))
+        };
+        let results = [film(&titled(&b), year)];
+        prop_assert_eq!(decide(&film_name(&titled(&a), year), &results), Decision::NeedsReview);
+    }
+
+    #[test]
+    fn the_same_digits_in_other_numbers_are_never_accepted(
+        title in title(),
+        digits in "[0-9]{2,6}",
+        a in 0usize..6,
+        further in 0usize..5,
+    ) {
+        // A cut at 0 leaves the number whole.
+        let a = a % digits.len();
+        let b = (a + 1 + further % (digits.len() - 1)) % digits.len();
+        let titled = |cut: usize| format!("{} {} {}", title.join(" "), &digits[..cut], &digits[cut..]);
+        let results = [film(&titled(b), None)];
+        prop_assert_eq!(decide(&film_name(&titled(a), None), &results), Decision::NeedsReview);
+    }
+
     #[test]
     fn any_text_is_read_without_a_panic(path in any::<String>()) {
         check_any(&path)?;

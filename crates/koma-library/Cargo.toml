@@ -11,6 +11,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+# Composed letters, marks and scripts for the plain title (ADR-0062); Slint brings both crates into the program already.
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+
 [dev-dependencies]
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }

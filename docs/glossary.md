@@ -28,6 +28,8 @@
 | WSOLA | Waveform-similarity overlap-add: changes the speed of sound by joining blocks where their waveforms match, so the pitch stays ([ADR-0040](adr/0040-pcm-audio-pipeline.md)) |
 | VPath | A file inside a source: the source's id and a `/`-separated relative path that cannot climb out of it by `..` or `\`; each source joins the components safely for its own system (`koma-core`) |
 | Strong tag, weak tag | A release word of a file name that ends the title wherever it stands (`1080p`), and one that could also be a word of the title (`Extended`); `koma-library::name` |
+| Plain title | A title in lower case and composed form with only letters and digits and their marks, without accents in Latin, Greek and Cyrillic; for keys and for comparing titles ([ADR-0062](adr/0062-item-keys-and-file-identity.md), `koma-library`) |
+| Needs review | The answer of the matcher when no search result is clearly the film or show of a file; `koma-library::score` |
 | Sidecar | A subtitle file next to a video file, or in a `Subs` folder beside it, named after the video's stem with optional language, forced or hearing-impaired flags; matched by `koma-subs::sidecar` |
 | SDH (hearing-impaired) | Subtitles for the deaf and hard of hearing: text that also names sounds and speakers; sidecar names mark them with `SDH` or `HI` (`koma-subs`) |
 | MicroDVD | A frame-based text subtitle format with an `{1}{1}fps` frame-rate line, `{start}{end}` frame timings and vertical-bar line breaks; parsed by `koma-subs::microdvd` |

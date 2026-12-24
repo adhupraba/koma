@@ -25,17 +25,28 @@ aho-corasick = { version = "1.1.5", default-features = false, features = ["perf-
 bytemuck = { version = "1.25.2", default-features = false, features = ["aarch64_simd", "bytemuck_derive", "derive", "extern_crate_alloc", "min_const_generics"] }
 getrandom = { version = "0.4.4", default-features = false, features = ["std", "sys_rng"] }
 hashbrown = { version = "0.17.2", default-features = false, features = ["default-hasher", "inline-more", "raw-entry"] }
+icu_locale_core = { version = "2.4.0", default-features = false, features = ["alloc", "zerovec"] }
+icu_provider = { version = "2.4.0", default-features = false, features = ["alloc", "baked"] }
 libc = { version = "0.2.191", default-features = false, features = ["default", "std"] }
+litemap = { version = "0.8.3", default-features = false, features = ["alloc"] }
 log = { version = "0.4.35", default-features = false, features = ["alloc", "std"] }
 memchr = { version = "2.8.4", default-features = false, features = ["alloc", "default", "std"] }
 num-traits = { version = "0.2.19", default-features = false, features = ["default", "i128", "libm", "std"] }
 once_cell = { version = "1.21.4", default-features = false, features = ["alloc", "critical-section", "default", "portable-atomic", "race", "std"] }
 portable-atomic = { version = "1.15.0", default-features = false, features = ["critical-section", "default", "fallback"] }
+potential_utf = { version = "0.1.6", default-features = false, features = ["alloc", "writeable", "zerovec"] }
 regex-automata = { version = "0.4.19", default-features = false, features = ["alloc", "dfa-onepass", "hybrid", "meta", "nfa-backtrack", "nfa-pikevm", "nfa-thompson", "perf-inline", "perf-literal", "perf-literal-multisubstring", "perf-literal-substring", "std", "syntax", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment", "unicode-word-boundary"] }
 regex-syntax = { version = "0.8.12", default-features = false, features = ["default", "std", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
 regex = { version = "1.13.2", default-features = false, features = ["default", "perf", "perf-backtrack", "perf-cache", "perf-dfa", "perf-inline", "perf-literal", "perf-onepass", "std", "unicode", "unicode-age", "unicode-bool", "unicode-case", "unicode-gencat", "unicode-perl", "unicode-script", "unicode-segment"] }
 smallvec = { version = "1.16.6", default-features = false, features = ["const_generics", "const_new", "union"] }
+stable_deref_trait = { version = "1.2.1", default-features = false, features = ["alloc"] }
+tinystr = { version = "0.8.5", default-features = false, features = ["alloc", "default", "zerovec"] }
 unicode-ident = { version = "1.0.27", default-features = false }
+writeable = { version = "0.6.4", default-features = false, features = ["alloc"] }
+yoke = { version = "0.8.4", default-features = false, features = ["alloc", "derive", "zerofrom"] }
+zerofrom = { version = "0.1.8", default-features = false, features = ["alloc", "derive"] }
+zerotrie = { version = "0.2.5", default-features = false, features = ["alloc", "yoke", "zerofrom"] }
+zerovec = { version = "0.11.9", default-features = false, features = ["alloc", "derive", "yoke"] }
 
 [build-dependencies]
 bindgen = { version = "0.73.2", default-features = false, features = ["default", "logging", "prettyplease", "runtime"] }
