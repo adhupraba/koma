@@ -40,8 +40,11 @@ cargo run --release -p koma-viewer -- <file> [--measure <seconds>] [--no-hw] [--
 - `src/viewer.rs` — pure view-model (`Viewer`, `CliArgs`, `CliError`, `GlowLevel`, `parse_args`, `Key`, `Action`,
   `RenderSettings`, `glass_sigma_px`, `glass_panel_clip`, `title_suffix`, `needs_draw`, `warmup_skip`,
   `tail_percentile`): CLI flag parsing, key-to-command, audio and subtitle track choice and render setting logic, seek
-  target accumulation and clamping, initial window sizing (80 % of work area at display aspect ratio), monitor refresh timing,
-  redraw decision, render-error deduplication, glass clip arithmetic, and measurement percentile maths. Unit-tested with 100 % coverage and mutation testing.
+  target accumulation and clamping, initial window sizing (80 % of work area at display aspect ratio), monitor refresh
+  timing, redraw decision, render-error deduplication, glass clip arithmetic, and measurement percentile maths.
+  Unit-tested with 100 % coverage and mutation testing.
+- A track marked `failed` in the title stays so until another track is chosen, also when a seek lets it play again:
+  the player sends no event for that.
 - `src/sidecars.rs` — `discover`: lists the film's sidecar subtitle files. Unit-tested on temporary folders.
 - `src/ui.rs`, `src/gpu.rs`, `src/window.rs`, `src/main.rs`, `build.rs` — generated Slint bindings and humble wiring
   files listed in [coverage-exclusions.md](../../docs/testing/coverage-exclusions.md).

@@ -131,7 +131,7 @@ Phase 1 step 6d, tasks 6 to 9 (2026-12-22):
 - `LocalSource::list` reports a symbolic link as a file, so a sidecar link that leads nowhere or to a folder is offered and fails only when it is loaded.
 - A sidecar must repeat the film's stem exactly, case included.
 - `koma-viewer` forgets the last render error at every successful upload or draw, so a subtitle image that is refused every time is logged again at each change.
-- A debug build of `koma-viewer` aborted at exit, after the film was closed, when it ran on Mesa's CPU driver in a virtual X display (2026-12-24): Slint frees the `wgpu` queue with its thread-local data, and the lock tracing of `wgpu-core`, which only debug builds have, is gone by then. Not tried on a real GPU.
+- A debug build of `koma-viewer` aborts at every exit on Mesa's CPU driver in a virtual X display, on `main` as well; release builds exit cleanly (2026-12-24): Slint frees the `wgpu` queue with its thread-local data, and the lock tracing of `wgpu-core`, which only debug builds have, is gone by then. Not tried on a real GPU.
 - libass drops an ASS event whose `ReadOrder` it has seen, so a clip lengthened by stream copy, which repeats the numbers, shows each ASS line only the first time.
 - On the RTX 4060 with the bilinear scaler, convert + scale takes 1.005 ms p50 with the cue box (`measure sub`) against 0.775 ms without (`measure pq`); the bicubic scaler (0.732 against 0.730 ms) and the AMD 780M (within 0.1 ms) show no such rise. The cause is not traced ([results](testing/performance.md#step-6d-subtitle-pass-and-upload-2026-12-22)).
 
