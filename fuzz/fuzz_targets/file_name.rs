@@ -11,4 +11,17 @@ fuzz_target!(|path: &str| {
         file.is_empty() || !name.title.is_empty(),
         "a file name always gives a title"
     );
+    assert!(
+        name.year.is_none_or(|year| (1888..2040).contains(&year)),
+        "a year is one that a film can have"
+    );
+    assert!(
+        name.part.is_none_or(|part| (1..=9).contains(&part)),
+        "a part has one digit and starts at 1"
+    );
+    assert!(
+        name.episodes
+            .is_none_or(|episodes| episodes.first <= episodes.last),
+        "the episodes are in order"
+    );
 });
