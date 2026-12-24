@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn discover_leaves_out_folders_inside_subs() {
         let dir = folder(&[("Subs/English.srt", b"")]);
-        fs::create_dir(dir.path().join("Subs/French.srt")).unwrap();
+        fs::create_dir(dir.path().join("Subs").join("French.srt")).unwrap();
         assert_eq!(found(dir.path()), [sidecar("Subs/English.srt", Some("en"))]);
     }
 
