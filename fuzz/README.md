@@ -1,6 +1,6 @@
 # koma-fuzz
 
-Fuzz targets for `koma-ffmpeg`, `koma-library` and `koma-subs` ([ADR-0026](../docs/adr/0026-security-model.md)), built with
+Fuzz targets for `koma-ffmpeg`, `koma-library`, `koma-metadata` and `koma-subs` ([ADR-0026](../docs/adr/0026-security-model.md)), built with
 `cargo-fuzz` on a dated nightly toolchain. `fuzz/` is a workspace of its own, excluded from the gated one (root
 `Cargo.toml`), so the gates of `cargo xtask ci` (clippy, coverage, mutants, `cargo deny`) do not see it; its
 `Cargo.lock` is committed. `libfuzzer-sys` 0.4.13 is licensed `(MIT OR Apache-2.0) AND NCSA`; NCSA, for the vendored
@@ -35,6 +35,8 @@ FFmpeg/libass build and its environment: `cargo xtask ffmpeg build` followed by 
   1,000 ms chunks, renders at fixed and input-derived timestamps, and ignores typed errors.
 - `file_name`: reads valid UTF-8 inputs as a file's path with `koma_library::name::parse` and checks that a file name
   always gives a title. Its corpus starts from a few made-up names.
+- `nfo`: passes arbitrary bytes to `koma_metadata::parse_nfo` and discards the result. Its corpus starts from synthetic
+  movie, show, and episode NFO documents.
 
 Only Koma's Rust code is instrumented: FFmpeg's C code and libass itself are built without sanitizers or coverage,
 since FFmpeg is fuzzed upstream ([step 3 design](../docs/superpowers/specs/2026-12-09-koma-ffmpeg-step3-design.md#fuzzing-adr-0026)).
@@ -83,7 +85,7 @@ Matroska-style event line after a NUL separator. The explicit target is needed b
 musl binary and would otherwise build for its own target.
 
 `fuzz/target/`, `fuzz/corpus/` and `fuzz/artifacts/` are git-ignored. The weekly `fuzz` job of
-[`scheduled.yml`](../.github/workflows/scheduled.yml) runs all ten targets for 10 minutes each the same way and
+[`scheduled.yml`](../.github/workflows/scheduled.yml) runs all eleven targets for 10 minutes each the same way and
 uploads `fuzz/artifacts/` when it fails.
 
 A 60-second run on the Linux development machine (2026-12-12, seeded with the test clips for `demux`) found no crash:

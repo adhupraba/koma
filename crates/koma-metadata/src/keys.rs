@@ -173,6 +173,9 @@ mod tests {
         assert_eq!(built_in.tmdb().source(), KeySource::BuiltIn);
         assert_eq!(built_in.tmdb().as_str(), Some("BUILTIN_TMDB"));
         assert_eq!(built_in.fanart_project().source(), KeySource::BuiltIn);
+        let blank_override = built_in.clone().with_user_tmdb(Some("   "));
+        assert_eq!(blank_override.tmdb().source(), KeySource::BuiltIn);
+        assert_eq!(blank_override.tmdb().as_str(), Some("BUILTIN_TMDB"));
 
         let overridden = built_in
             .with_user_tmdb(Some("USER_TMDB"))

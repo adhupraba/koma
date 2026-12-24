@@ -16,8 +16,16 @@ pub const MAX_XML_DEPTH: usize = 64;
 /// Maximum accepted XML node count.
 pub const MAX_XML_NODES: u32 = 50_000;
 
-/// Maximum accepted attributes on a single XML element (guards against quadratic duplicate checks in `roxmltree`).
+/// Maximum accepted attributes on a single XML element (`roxmltree 0.21.3` checks duplicate attributes pairwise,
+/// matching `koma-subs::ttml`).
 pub const MAX_XML_ATTRIBUTES: usize = 256;
+
+#[derive(Clone, Copy)]
+enum NfoKind {
+    Film,
+    Show,
+    Episode,
+}
 
 /// Parsed contents of a Kodi-style NFO file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +138,7 @@ fn check_depth(node: Node<'_, '_>, depth: usize) -> Result<(), MetadataError> {
 
 fn parse_film(root: Node<'_, '_>) -> FilmMetadata {
     FilmMetadata {
-        ids: parse_ids(root),
+        ids: parse_ids(root, NfoKind::Film),
         title: child_text(root, "title"),
         original_title: child_text(root, "originaltitle"),
         overview: child_text(root, "plot").or_else(|| child_text(root, "outline")),
@@ -149,7 +157,7 @@ fn parse_film(root: Node<'_, '_>) -> FilmMetadata {
 
 fn parse_show(root: Node<'_, '_>) -> ShowMetadata {
     ShowMetadata {
-        ids: parse_ids(root),
+        ids: parse_ids(root, NfoKind::Show),
         title: child_text(root, "title"),
         original_title: child_text(root, "originaltitle"),
         overview: child_text(root, "plot").or_else(|| child_text(root, "outline")),
@@ -166,12 +174,15 @@ fn parse_show(root: Node<'_, '_>) -> ShowMetadata {
 
 fn parse_episode(root: Node<'_, '_>) -> EpisodeMetadata {
     EpisodeMetadata {
-        ids: parse_ids(root),
+        ids: parse_ids(root, NfoKind::Episode),
         season: child_text(root, "season").and_then(|s| s.parse::<u16>().ok()),
         episode: child_text(root, "episode").and_then(|s| s.parse::<u16>().ok()),
         title: child_text(root, "title"),
         overview: child_text(root, "plot").or_else(|| child_text(root, "outline")),
-        year: child_text(root, "aired").and_then(|s| parse_year(&s)),
+        year: child_text(root, "aired")
+            .and_then(|s| parse_year(&s))
+            .or_else(|| child_text(root, "year").and_then(|s| parse_year(&s)))
+            .or_else(|| child_text(root, "premiered").and_then(|s| parse_year(&s))),
         runtime_secs: child_text(root, "runtime").and_then(|s| parse_runtime_secs(&s)),
         rating_tenths: parse_rating_tenths(root),
         credits: parse_credits(root),
@@ -179,34 +190,81 @@ fn parse_episode(root: Node<'_, '_>) -> EpisodeMetadata {
     }
 }
 
-fn parse_ids(root: Node<'_, '_>) -> ExternalIds {
-    let mut ids = ExternalIds::default();
+fn parse_ids(root: Node<'_, '_>, doc_kind: NfoKind) -> ExternalIds {
+    let mut tmdb: Option<(u64, bool)> = None;
+    let mut imdb: Option<(String, bool)> = None;
+    let mut thetvdb: Option<(u64, bool)> = None;
     for node in root.children().filter(|n| n.has_tag_name("uniqueid")) {
         let Some(value) = node_text(node) else {
             continue;
         };
+        let is_default = is_default_attr(node);
         let kind = node.attribute("type").unwrap_or("");
         match kind.to_ascii_lowercase().as_str() {
-            "tmdb" if ids.tmdb.is_none() => {
-                ids.tmdb = value.parse::<u64>().ok();
+            "tmdb" => {
+                if let Ok(parsed) = value.parse::<u64>()
+                    && should_replace(tmdb.map(|(_, d)| d), is_default)
+                {
+                    tmdb = Some((parsed, is_default));
+                }
             }
-            "imdb" if ids.imdb.is_none() => {
-                ids.imdb = Some(value);
+            "imdb"
+                if is_imdb_id(&value)
+                    && should_replace(imdb.as_ref().map(|(_, d)| *d), is_default) =>
+            {
+                imdb = Some((value, is_default));
             }
-            "tvdb" if ids.tvdb.is_none() => {
-                ids.tvdb = value.parse::<u64>().ok();
+            "tvdb" => {
+                if let Ok(parsed) = value.parse::<u64>()
+                    && should_replace(thetvdb.map(|(_, d)| d), is_default)
+                {
+                    thetvdb = Some((parsed, is_default));
+                }
             }
             _ => {}
         }
     }
+    let mut ids = ExternalIds {
+        tmdb: tmdb.map(|(v, _)| v),
+        imdb: imdb.map(|(v, _)| v),
+        tvdb: thetvdb.map(|(v, _)| v),
+    };
     if let Some(legacy) = child_text(root, "id") {
-        if legacy.starts_with("tt") && ids.imdb.is_none() {
-            ids.imdb = Some(legacy);
-        } else if ids.tmdb.is_none() {
-            ids.tmdb = legacy.parse::<u64>().ok();
+        if is_imdb_id(&legacy) {
+            if ids.imdb.is_none() {
+                ids.imdb = Some(legacy);
+            }
+        } else if let Ok(num) = legacy.parse::<u64>() {
+            if matches!(doc_kind, NfoKind::Show) {
+                if ids.tvdb.is_none() {
+                    ids.tvdb = Some(num);
+                }
+            } else if ids.tmdb.is_none() {
+                ids.tmdb = Some(num);
+            }
         }
     }
     ids
+}
+
+fn should_replace(existing_default: Option<bool>, incoming_default: bool) -> bool {
+    match existing_default {
+        None => true,
+        Some(was_default) => incoming_default && !was_default,
+    }
+}
+
+fn is_default_attr(node: Node<'_, '_>) -> bool {
+    node.attribute("default")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+}
+
+fn is_imdb_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 3
+        && (bytes[0] == b't' || bytes[0] == b'T')
+        && (bytes[1] == b't' || bytes[1] == b'T')
+        && bytes[2..].iter().all(u8::is_ascii_digit)
 }
 
 fn parse_credits(root: Node<'_, '_>) -> Vec<PersonCredit> {
@@ -241,25 +299,45 @@ fn parse_credits(root: Node<'_, '_>) -> Vec<PersonCredit> {
 }
 
 fn parse_rating_tenths(root: Node<'_, '_>) -> Option<u8> {
-    let nested = root
-        .children()
-        .find(|n| n.has_tag_name("ratings"))
-        .and_then(|ratings| ratings.children().find(|n| n.has_tag_name("rating")))
-        .and_then(|rating| child_text(rating, "value"));
-    let text = nested.or_else(|| child_text(root, "rating"))?;
+    let mut first_valid: Option<u8> = None;
+    for ratings in root.children().filter(|n| n.has_tag_name("ratings")) {
+        for rating in ratings.children().filter(|n| n.has_tag_name("rating")) {
+            let max = rating
+                .attribute("max")
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(10.0);
+            let Some(val) = child_text(rating, "value").and_then(|s| scale_rating(&s, max)) else {
+                continue;
+            };
+            if is_default_attr(rating) {
+                return Some(val);
+            }
+            if first_valid.is_none() {
+                first_valid = Some(val);
+            }
+        }
+    }
+    first_valid.or_else(|| child_text(root, "rating").and_then(|s| scale_rating(&s, 10.0)))
+}
+
+fn scale_rating(text: &str, max: f64) -> Option<u8> {
     let val = text.parse::<f64>().ok()?;
     if !val.is_finite() || val < 0.0 {
         return None;
     }
-    let scaled = (val.min(10.0) * 10.0).round();
+    let normalized = (val / max * 10.0).min(10.0);
+    let scaled = (normalized * 10.0).round();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     // Guarded above: `scaled` is finite and clamped to `[0.0, 100.0]`.
     Some(scaled as u8)
 }
 
 fn parse_year(text: &str) -> Option<u16> {
-    let digits = text.get(..4)?;
-    let year = digits.parse::<u16>().ok()?;
+    if !text.is_ascii() || (text.len() != 4 && text.as_bytes().get(4) != Some(&b'-')) {
+        return None;
+    }
+    let year = text[..4].parse::<u16>().ok()?;
     (1888..=2100).contains(&year).then_some(year)
 }
 
@@ -271,8 +349,8 @@ fn parse_runtime_secs(text: &str) -> Option<u32> {
 fn child_text(parent: Node<'_, '_>, tag: &str) -> Option<String> {
     parent
         .children()
-        .find(|n| n.has_tag_name(tag))
-        .and_then(node_text)
+        .filter(|n| n.has_tag_name(tag))
+        .find_map(node_text)
 }
 
 fn child_texts(parent: Node<'_, '_>, tag: &str) -> Vec<String> {
@@ -284,8 +362,16 @@ fn child_texts(parent: Node<'_, '_>, tag: &str) -> Vec<String> {
 }
 
 fn node_text(node: Node<'_, '_>) -> Option<String> {
-    let text = node.text()?.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    let mut combined = String::new();
+    for part in node
+        .children()
+        .filter(Node::is_text)
+        .filter_map(|c| c.text())
+    {
+        combined.push_str(part);
+    }
+    let trimmed = combined.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 #[cfg(test)]
@@ -293,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_movie_show_and_episode_nfo_documents() {
+    fn parses_movie_nfo_document() {
         let movie = b"\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"UTF-8\"?>
             <!-- comment -->
             <?pi ok?>
@@ -322,8 +408,10 @@ mod tests {
                 <uniqueid type=\"tvdb\">88888</uniqueid>
                 <id>77</id>
             </movie>";
+        let parsed = parse_nfo(movie).unwrap();
+        assert!(format!("{parsed:?}").starts_with("Film("));
         assert_eq!(
-            parse_nfo(movie).unwrap(),
+            parsed,
             NfoDocument::Film(FilmMetadata {
                 ids: ExternalIds {
                     tmdb: Some(42),
@@ -364,7 +452,10 @@ mod tests {
                 artwork: Vec::new(),
             })
         );
+    }
 
+    #[test]
+    fn parses_show_nfo_document() {
         let show = b"<tvshow>
             <title>Static Bloom</title>
             <outline><![CDATA[Fallback outline]]></outline>
@@ -389,6 +480,104 @@ mod tests {
                 ..ShowMetadata::default()
             })
         );
+
+        let show_tvdb_id = b"<tvshow><id>81189</id></tvshow>";
+        assert_eq!(
+            parse_nfo(show_tvdb_id).unwrap(),
+            NfoDocument::Show(ShowMetadata {
+                ids: ExternalIds {
+                    tmdb: None,
+                    imdb: None,
+                    tvdb: Some(81189)
+                },
+                ..ShowMetadata::default()
+            })
+        );
+    }
+
+    #[test]
+    fn parses_uniqueid_defaults_ratings_defaults_and_comments() {
+        let xml = b"<movie>
+            <title/><title>Glass <!-- inline -->Harbour</title>
+            <uniqueid type=\"tmdb\">111</uniqueid>
+            <uniqueid type=\"tmdb\" default=\"true\">222</uniqueid>
+            <uniqueid type=\"tmdb\" default=\"true\">invalid</uniqueid>
+            <uniqueid type=\"tmdb\" default=\"true\">333</uniqueid>
+            <uniqueid type=\"imdb\">tt001</uniqueid>
+            <uniqueid type=\"imdb\" default=\"true\">TT002</uniqueid>
+            <uniqueid type=\"tvdb\">10</uniqueid>
+            <uniqueid type=\"tvdb\" default=\"true\">20</uniqueid>
+            <id>tt009</id>
+            <ratings>
+                <rating name=\"empty\"></rating>
+                <rating name=\"imdb\"><value>7.5</value></rating>
+                <rating name=\"stars\" max=\"5\" default=\"true\"><value>4.2</value></rating>
+            </ratings>
+        </movie>";
+        assert_eq!(
+            parse_nfo(xml).unwrap(),
+            NfoDocument::Film(FilmMetadata {
+                ids: ExternalIds {
+                    tmdb: Some(222),
+                    imdb: Some("TT002".to_owned()),
+                    tvdb: Some(20),
+                },
+                title: Some("Glass Harbour".to_owned()),
+                rating_tenths: Some(84),
+                ..FilmMetadata::default()
+            })
+        );
+        // Malformed IMDb legacy id is ignored; non-default rating after empty rating is picked.
+        let xml2 = b"<movie>
+            <title><!-- leading -->Title</title>
+            <id>ttbad</id>
+            <ratings>
+                <rating name=\"empty\"></rating>
+                <rating name=\"first\" max=\"0\"><value>6.1</value></rating>
+                <rating name=\"second\"><value>9.0</value></rating>
+            </ratings>
+        </movie>";
+        assert_eq!(
+            parse_nfo(xml2).unwrap(),
+            NfoDocument::Film(FilmMetadata {
+                title: Some("Title".to_owned()),
+                rating_tenths: Some(61),
+                ..FilmMetadata::default()
+            })
+        );
+        let episode_year = b"<episodedetails><year>2022</year></episodedetails>";
+        assert_eq!(
+            parse_nfo(episode_year).unwrap(),
+            NfoDocument::Episode(EpisodeMetadata {
+                year: Some(2022),
+                ..EpisodeMetadata::default()
+            })
+        );
+        let episode_premiered =
+            b"<episodedetails><premiered>2023-05-01</premiered></episodedetails>";
+        assert_eq!(
+            parse_nfo(episode_premiered).unwrap(),
+            NfoDocument::Episode(EpisodeMetadata {
+                year: Some(2023),
+                ..EpisodeMetadata::default()
+            })
+        );
+        assert_eq!(
+            parse_nfo(b"<tvshow><uniqueid type=\"tvdb\">12</uniqueid><id>99</id></tvshow>")
+                .unwrap(),
+            NfoDocument::Show(ShowMetadata {
+                ids: ExternalIds {
+                    tmdb: None,
+                    imdb: None,
+                    tvdb: Some(12),
+                },
+                ..ShowMetadata::default()
+            })
+        );
+        assert!(!is_imdb_id("tt"));
+        assert!(!is_imdb_id("tt12a"));
+        assert!(is_imdb_id("tt123"));
+        assert!(is_imdb_id("TT123"));
     }
 
     #[test]
@@ -496,6 +685,16 @@ mod tests {
             NfoDocument::Film(FilmMetadata::default())
         );
 
+        let mut too_many_nodes = String::from("<movie>");
+        for _ in 0..MAX_XML_NODES {
+            too_many_nodes.push_str("<a/>");
+        }
+        too_many_nodes.push_str("</movie>");
+        assert_eq!(
+            parse_nfo(too_many_nodes.as_bytes()),
+            Err(MetadataError::NfoLimit)
+        );
+
         assert_eq!(parse_nfo(&[0xff, 0xfe]), Err(MetadataError::InvalidNfo));
         assert_eq!(parse_nfo(b"<movie>"), Err(MetadataError::InvalidNfo));
         assert_eq!(parse_nfo(b"<unknown/>"), Err(MetadataError::InvalidNfo));
@@ -535,6 +734,8 @@ mod tests {
             NfoDocument::Film(FilmMetadata::default())
         );
         assert_eq!(parse_year("2025"), Some(2025));
+        assert_eq!(parse_year("2025-01-02"), Some(2025));
+        assert_eq!(parse_year("20249"), None);
         assert_eq!(parse_year("abcd"), None);
         assert_eq!(parse_year("22"), None);
         assert_eq!(parse_runtime_secs("not-a-number"), None);

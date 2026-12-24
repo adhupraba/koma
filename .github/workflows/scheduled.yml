@@ -218,6 +218,7 @@ jobs:
           mkdir -p fuzz/corpus/nfo
           printf '%s' '<movie><title>Glass Harbour</title><year>1994</year><uniqueid type="tmdb">42</uniqueid></movie>' > fuzz/corpus/nfo/movie.nfo
           printf '%s' '<tvshow><title>Static Bloom</title><uniqueid type="tvdb">99</uniqueid></tvshow>' > fuzz/corpus/nfo/tvshow.nfo
+          printf '%s' '<episodedetails><title>Pilot</title><season>1</season><episode>1</episode></episodedetails>' > fuzz/corpus/nfo/episode.nfo
           cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu nfo -- -max_total_time=600
       - name: Upload the crashing inputs
         if: failure()

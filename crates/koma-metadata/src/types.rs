@@ -326,10 +326,17 @@ mod tests {
         let show = ShowMetadata {
             ids: ids.clone(),
             title: Some("Private Show".to_owned()),
+            original_title: Some("Show Prive".to_owned()),
+            overview: Some("Secret show plot".to_owned()),
+            credits: film.credits.clone(),
+            artwork: film.artwork.clone(),
             ..ShowMetadata::default()
         };
         let show_dbg = format!("{show:?}");
         assert!(!show_dbg.contains("Private Show"));
+        assert!(!show_dbg.contains("Secret show plot"));
+        assert!(!show_dbg.contains("Alice Example"));
+        assert!(!show_dbg.contains("secret-poster"));
         assert!(show_dbg.contains("has_tmdb: true"));
 
         let ep = EpisodeMetadata {
@@ -337,10 +344,16 @@ mod tests {
             season: Some(1),
             episode: Some(2),
             title: Some("Private Episode".to_owned()),
+            overview: Some("Secret episode plot".to_owned()),
+            credits: film.credits,
+            artwork: film.artwork,
             ..EpisodeMetadata::default()
         };
         let ep_dbg = format!("{ep:?}");
         assert!(!ep_dbg.contains("Private Episode"));
+        assert!(!ep_dbg.contains("Secret episode plot"));
+        assert!(!ep_dbg.contains("Alice Example"));
+        assert!(!ep_dbg.contains("secret-poster"));
         assert!(ep_dbg.contains("season: Some(1)"));
     }
 

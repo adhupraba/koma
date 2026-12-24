@@ -109,27 +109,24 @@ pub fn merge_episode(
     }
 }
 
-/// Deduplicates artwork candidates by URL and sorts by language preference, likes descending and pixel area
-/// descending.
+/// Ranks and deduplicates artwork candidates across mixed [`ArtworkKind`] values (callers should filter by kind
+/// first when selecting a single role). Sorting runs before deduplication so richer metadata wins when a URL
+/// appears multiple times.
 #[must_use]
 pub fn rank_artwork(
     mut candidates: Vec<ArtworkCandidate>,
     preferred_lang: &str,
 ) -> Vec<ArtworkCandidate> {
-    let pref = preferred_lang
-        .split('-')
-        .next()
-        .unwrap_or(preferred_lang)
-        .to_ascii_lowercase();
-    let mut seen = HashSet::new();
-    candidates.retain(|item| seen.insert(item.url.clone()));
+    let pref = lang_prefix(preferred_lang);
     candidates.sort_by(|a, b| {
-        language_rank(a.language.as_deref(), &pref)
-            .cmp(&language_rank(b.language.as_deref(), &pref))
+        language_rank(a.language.as_deref(), pref)
+            .cmp(&language_rank(b.language.as_deref(), pref))
             .then_with(|| b.likes.cmp(&a.likes))
             .then_with(|| pixel_area(b).cmp(&pixel_area(a)))
             .then_with(|| a.url.cmp(&b.url))
     });
+    let mut seen = HashSet::new();
+    candidates.retain(|item| seen.insert(item.url.clone()));
     candidates
 }
 
@@ -141,18 +138,23 @@ fn merge_ids(primary: ExternalIds, fallback: ExternalIds) -> ExternalIds {
     }
 }
 
-fn language_rank(candidate_lang: Option<&str>, preferred_prefix: &str) -> u8 {
-    match candidate_lang {
-        Some(lang)
-            if lang
-                .split('-')
-                .next()
-                .is_some_and(|p| p.eq_ignore_ascii_case(preferred_prefix)) =>
-        {
-            0
-        }
-        None => 1,
-        Some(_) => 2,
+fn lang_prefix(lang: &str) -> Option<&str> {
+    let head = match lang.split_once(['-', '_']) {
+        Some((prefix, _)) => prefix,
+        None => lang,
+    };
+    let trimmed = head.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn language_rank(candidate_lang: Option<&str>, preferred_prefix: Option<&str>) -> u8 {
+    let Some(candidate_prefix) = candidate_lang.and_then(lang_prefix) else {
+        return 1;
+    };
+    if preferred_prefix.is_some_and(|pref| candidate_prefix.eq_ignore_ascii_case(pref)) {
+        0
+    } else {
+        2
     }
 }
 
@@ -346,6 +348,37 @@ mod tests {
                 "https://a.test/en-b-small.jpg",
                 "https://a.test/neutral.jpg",
                 "https://a.test/fr.jpg",
+            ]
+        );
+
+        // Duplicate URL keeps the richer entry even when the weaker copy arrives first.
+        let dedup = rank_artwork(
+            vec![
+                art("https://a.test/dup.jpg", Some("en_US"), 0, 0, 0),
+                art("https://a.test/dup.jpg", Some("en_US"), 1000, 1500, 15),
+            ],
+            "en-GB",
+        );
+        assert_eq!(dedup.len(), 1);
+        assert_eq!(dedup[0].likes, 15);
+        assert_eq!(dedup[0].width, Some(1000));
+
+        // Empty preferred_lang must not promote Some("") above real languages or None.
+        let empty_pref = rank_artwork(
+            vec![
+                art("https://a.test/empty.jpg", Some(""), 500, 500, 1),
+                art("https://a.test/en.jpg", Some("en"), 500, 500, 5),
+                art("https://a.test/none.jpg", None, 500, 500, 2),
+            ],
+            "",
+        );
+        let empty_urls: Vec<&str> = empty_pref.iter().map(|c| c.url.as_str()).collect();
+        assert_eq!(
+            empty_urls,
+            vec![
+                "https://a.test/none.jpg",
+                "https://a.test/empty.jpg",
+                "https://a.test/en.jpg",
             ]
         );
     }

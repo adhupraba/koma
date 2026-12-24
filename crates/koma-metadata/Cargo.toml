@@ -12,7 +12,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-koma-core = { path = "../koma-core" }
 koma-net = { path = "../koma-net" }
 roxmltree = "0.21.3"
 thiserror = "2.0.21"

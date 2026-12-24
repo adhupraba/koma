@@ -2799,7 +2799,6 @@ dependencies = [
 name = "koma-metadata"
 version = "0.1.0"
 dependencies = [
- "koma-core",
  "koma-features",
  "koma-net",
  "roxmltree",
