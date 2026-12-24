@@ -2723,8 +2723,12 @@ version = "0.1.0"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+ "koma-core",
+ "koma-db",
  "koma-features",
+ "koma-sources",
  "proptest",
+ "tempfile",
 ]
 
 [[package]]

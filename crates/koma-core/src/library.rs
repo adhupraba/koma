@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::SystemTime;
 
-use crate::{ItemKey, ItemState, Progress, VPath};
+use crate::{ItemKey, ItemState, Progress, SourceFolder, SourceId, VPath};
 
 /// What tells that a file has changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +205,96 @@ impl fmt::Debug for ItemFile {
     }
 }
 
+/// Why a [`LibraryStore`] read or write failed. Messages carry no paths or titles (ADR-0028).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum StoreError {
+    /// A database file is damaged and needs recovery (ADR-0027).
+    #[error("the database is damaged")]
+    Damaged,
+    /// Another storage error, with a safe diagnostic message carrying no paths or titles.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// The library database operations needed by the scanner. Blocking by design; callers run it off the UI thread
+/// (ADR-0031).
+pub trait LibraryStore: Send + Sync {
+    /// The folders of a source for which the user chose settings.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or holds an invalid value.
+    fn source_folders(&self, source: SourceId) -> Result<Vec<SourceFolder>, StoreError>;
+
+    /// The files that the library knows in a source, including gone ones.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or holds an invalid value.
+    fn files(&self, source: SourceId) -> Result<Vec<LibraryFile>, StoreError>;
+
+    /// Runs `change` inside one atomic transaction stamped with `now`.
+    ///
+    /// # Errors
+    /// Returns the error from `change` or from committing the transaction.
+    fn write(
+        &self,
+        now: SystemTime,
+        change: &mut dyn FnMut(&dyn LibraryWrite) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError>;
+}
+
+/// Writes performed inside one [`LibraryStore::write`] transaction.
+pub trait LibraryWrite {
+    /// Stores a file found by a listing, returning its id.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn save_file(&self, path: &VPath, stat: FileStat) -> Result<FileId, StoreError>;
+
+    /// Marks a file as gone without deleting it.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn file_gone(&self, file: FileId) -> Result<(), StoreError>;
+
+    /// Records when a complete listing of `source` started.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn listed(&self, source: SourceId, started: SystemTime) -> Result<(), StoreError>;
+
+    /// Adds a show by its name key, or returns the existing show under that key.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn add_show(&self, key: &ItemKey, title: &str, year: Option<u16>)
+    -> Result<ItemId, StoreError>;
+
+    /// Adds an unmatched film, episode or other video item.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn add_item(
+        &self,
+        kind: ItemKind,
+        title: &str,
+        year: Option<u16>,
+    ) -> Result<ItemId, StoreError>;
+
+    /// Attaches `file` as `part` of `item`.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written or the part constraint is violated.
+    fn add_part(&self, item: ItemId, file: FileId, part: u8) -> Result<(), StoreError>;
+
+    /// Finds an existing film item that contains `file` and can accept `part` (either because that part number is
+    /// gone, or because version 1 has no such part yet).
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read.
+    fn film_for_part(&self, file: FileId, part: u8) -> Result<Option<ItemId>, StoreError>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +339,11 @@ mod tests {
             progress: Progress::Unwatched,
         };
         assert_eq!(format!("{card:?}"), "Card { id: ItemId(4), .. }");
+    }
+
+    #[test]
+    fn store_errors_have_safe_display_messages() {
+        assert!(!StoreError::Damaged.to_string().is_empty());
+        assert_eq!(StoreError::Failed("busy".to_owned()).to_string(), "busy");
     }
 }

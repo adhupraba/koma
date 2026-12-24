@@ -4,7 +4,8 @@ use std::fs::{self, DirEntry, File, FileType, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use koma_core::{FileStat, Interrupt, RandomAccess, SourceError, VPath};
+pub use koma_core::{Entry, EntryKind};
+use koma_core::{FileStat, Interrupt, MediaSource, RandomAccess, SourceError, VPath};
 
 /// Names Windows reserves for devices, compared in upper case with the text after the first `.` removed.
 const RESERVED: [&str; 28] = [
@@ -111,37 +112,27 @@ fn read_positional(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize
     }
 }
 
-/// What a directory entry is. [`LocalSource::list`] does not follow links (symbolic links, and junctions on Windows)
-/// and gives [`EntryKind::Link`]; [`LocalSource::list_with_stat`] gives what they lead to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EntryKind {
-    /// A regular file, or a followed link to one.
-    File,
-    /// A folder.
-    Folder,
-    /// A link that was not followed.
-    Link,
-    /// A followed link to a folder. It can be listed like a folder, but following such links while walking a tree
-    /// can go in circles. On Windows a drive mounted in a folder is one too.
-    LinkedFolder,
-    /// Anything else: a followed link whose target cannot be reached, a socket or device, or an entry whose type
-    /// cannot be read. The name exists, so this never means that a file was deleted: its target may be offline.
-    Other,
-}
-
-/// One entry in a directory listed by [`LocalSource::list`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    /// The entry's name, without a parent path.
-    pub name: String,
-    /// What the entry is.
-    pub kind: EntryKind,
-}
-
 /// Opens files below one root directory.
 #[derive(Clone, Debug)]
 pub struct LocalSource {
     root: PathBuf,
+}
+
+impl MediaSource for LocalSource {
+    fn list_with_stat(
+        &self,
+        dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        LocalSource::list_with_stat(self, dir)
+    }
+
+    fn open(
+        &self,
+        path: &VPath,
+        interrupt: Interrupt,
+    ) -> Result<Box<dyn RandomAccess>, SourceError> {
+        LocalSource::open(self, path, interrupt).map(|file| Box::new(file) as Box<dyn RandomAccess>)
+    }
 }
 
 impl LocalSource {
@@ -893,5 +884,22 @@ mod tests {
             [SourceError::NotFound, SourceError::InvalidPath][usize::from(cfg!(windows))];
         let result = source.open(&vpath("CON.mkv"), Interrupt::new());
         assert_eq!(result.err(), Some(expected));
+    }
+
+    #[test]
+    fn local_source_works_through_media_source_trait() {
+        let (_dir, source) = source_with(&[("clip.mkv", &hundred())]);
+        let media: &dyn MediaSource = &source;
+        let entries = media.list_with_stat(None).expect("list");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0.name, "clip.mkv");
+        assert_eq!(entries[0].0.kind, EntryKind::File);
+        assert_eq!(entries[0].1.expect("stat").size, 100);
+        let mut reader = media
+            .open(&vpath("clip.mkv"), Interrupt::new())
+            .expect("open");
+        let mut buf = [0u8; 4];
+        assert_eq!(reader.read_at(0, &mut buf), Ok(4));
+        assert_eq!(buf, [0, 1, 2, 3]);
     }
 }

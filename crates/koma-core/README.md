@@ -16,6 +16,11 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   default is Medium, White, Outline.
 - `SourceId(i64)` — a source's id in `user.db`. `Source { id, name, root }` is a source, `SourceFolder { path, included, favourite }`
   what the user chose for one of its folders; `leaves_out(path)` compares whole names. The `Debug` of both leaves names and paths out.
+- `Entry { name, kind }` with `EntryKind::{File, Folder, Link, LinkedFolder, Other}` and `MediaSource` (`list_with_stat`, `open`) — the
+  blocking source listing and opening contract used by the scanner.
+- `StoreError` (`Damaged`, `Failed`), `LibraryStore` (`source_folders`, `files`, `write`) and `LibraryWrite` (`save_file`,
+  `file_gone`, `listed`, `add_show`, `add_item`, `add_part`, `film_for_part`) — the object-safe blocking database contract used by
+  the scanner.
 - `ItemKey` ([ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)) — the key of an item's state: `movie(id)`, `show(id)`,
   `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()` and `stored(text)` back from it. Its
   `Debug` leaves the key out, because it can hold a title.
@@ -52,8 +57,9 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `PlayerEvent::Tracks` names the subtitle track too, and `PlayerEvent::Subtitles` asks for one redraw: the subtitles
   to show have changed, also while paused.
   `Speed::new(thousandths)` takes 250 to 2,000. `gain(volume, boost)` turns two percentages into the factor for the samples, at most 4.0.
-- `fakes::MemoryRandomAccess` (feature `fakes`; always built for this crate's tests) — bytes in memory:
-  `new(data, interrupt)`, `with_max_read(n)` for short reads, `failing_at(offset, error)`.
+- `fakes::MemoryRandomAccess` and `fakes::MemorySource` (feature `fakes`; always built for this crate's tests) — bytes and
+  directory trees in memory: `MemoryRandomAccess::{new, with_max_read, failing_at}` and
+  `MemorySource::{new, with_dir, with_dir_error, with_file}`.
 - `hw` ([ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)) — unforgeable capability tokens
   and zero-copy hardware surface descriptors shared between `koma-render` and `koma-ffmpeg`:
   `SemiPlanarFormat` (`Nv12`, `P010` with `bit_depth`, `bytes_per_component`, `chroma_dimensions`),

@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    FileId, FileStat, ItemId, ItemKey, ItemKind, LibraryFile, SourceFolder, SourceId, VPath,
+    FileId, FileStat, ItemId, ItemKey, ItemKind, LibraryFile, LibraryStore, LibraryWrite,
+    SourceFolder, SourceId, StoreError, VPath,
 };
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
@@ -67,23 +68,9 @@ impl Databases {
         change: impl FnOnce(&LibraryBatch<'_>) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
         let mut library = sqlite::lock(&self.library);
-        let transaction = library.transaction_with_behavior(TransactionBehavior::Immediate);
-        let mut batch = LibraryBatch {
-            library: FILE.sqlite(transaction)?,
-            user: &self.user,
-            now: millis(now),
-            missing_since: 0,
-            added: RefCell::default(),
-        };
-        // If the clock was set back, the time of the last listing is the better guess, or what goes missing now would
-        // count as missing for long once the clock is right.
-        let sql = "SELECT max(?1, ifnull((SELECT max(started) FROM listings), 0))";
-        batch.missing_since = batch.value(sql, [batch.now])?;
+        let batch = begin_batch(&mut library, &self.user, now)?;
         let done = change(&batch)?;
-        for item in batch.added.take() {
-            batch.use_choice(item)?;
-        }
-        FILE.sqlite(batch.library.commit()).map(|()| done)
+        finish_batch(batch).map(|()| done)
     }
 
     /// Forgets what has been missing for more than 30 days: files, items without files, and the state of items that the
@@ -457,6 +444,28 @@ impl LibraryBatch<'_> {
         self.set_content_key(item.0)
     }
 
+    /// Finds an existing film item that has `file` and can accept `part`, either because that part number is gone or
+    /// because version 1 has no such part yet.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn film_for_part(&self, file: FileId, part: u8) -> Result<Option<ItemId>, DbError> {
+        let sql = "SELECT f.item FROM item_files f JOIN items i ON i.id = f.item
+            WHERE f.file = ?1 AND i.kind = 'film'
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM item_files o JOIN files fl ON fl.id = o.file
+                      WHERE o.item = f.item AND o.part = ?2 AND fl.gone IS NOT NULL
+                  )
+                  OR NOT EXISTS (
+                      SELECT 1 FROM item_files o
+                      WHERE o.item = f.item AND o.version = 1 AND o.part = ?2
+                  )
+              )
+            ORDER BY f.item LIMIT 1";
+        self.one(sql, (file.0, part), |row| row.get(0).map(ItemId))
+    }
+
     /// Notes which film, show or episode an item is, by the key of its match, and whether the user chose that. What the user did
     /// with it goes along. If another item has the key already, the files become more versions of that one, and the
     /// episodes of a show move to it.
@@ -738,6 +747,101 @@ fn nanos(time: SystemTime) -> i64 {
 fn from_nanos(nanos: i64) -> SystemTime {
     let part = |nanos: i64| Duration::from_nanos(nanos.unsigned_abs());
     UNIX_EPOCH + part(nanos.max(0)) - part(nanos.min(0))
+}
+
+fn begin_batch<'a>(
+    library: &'a mut Connection,
+    user: &'a UserDb,
+    now: SystemTime,
+) -> Result<LibraryBatch<'a>, DbError> {
+    let transaction = library.transaction_with_behavior(TransactionBehavior::Immediate);
+    let mut batch = LibraryBatch {
+        library: FILE.sqlite(transaction)?,
+        user,
+        now: millis(now),
+        missing_since: 0,
+        added: RefCell::default(),
+    };
+    // If the clock was set back, the time of the last listing is the better guess, or what goes missing now would
+    // count as missing for long once the clock is right.
+    let sql = "SELECT max(?1, ifnull((SELECT max(started) FROM listings), 0))";
+    batch.missing_since = batch.value(sql, [batch.now])?;
+    Ok(batch)
+}
+
+fn finish_batch(batch: LibraryBatch<'_>) -> Result<(), DbError> {
+    for item in batch.added.take() {
+        batch.use_choice(item)?;
+    }
+    FILE.sqlite(batch.library.commit())
+}
+
+fn to_store_error(error: DbError) -> StoreError {
+    match error {
+        DbError::Damaged(_) => StoreError::Damaged,
+        other => StoreError::Failed(other.to_string()),
+    }
+}
+
+impl LibraryStore for Databases {
+    fn source_folders(&self, source: SourceId) -> Result<Vec<SourceFolder>, StoreError> {
+        self.user().source_folders(source).map_err(to_store_error)
+    }
+
+    fn files(&self, source: SourceId) -> Result<Vec<LibraryFile>, StoreError> {
+        Databases::files(self, source).map_err(to_store_error)
+    }
+
+    fn write(
+        &self,
+        now: SystemTime,
+        change: &mut dyn FnMut(&dyn LibraryWrite) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let mut library = sqlite::lock(&self.library);
+        let batch = begin_batch(&mut library, &self.user, now).map_err(to_store_error)?;
+        change(&batch)?;
+        finish_batch(batch).map_err(to_store_error)
+    }
+}
+
+impl LibraryWrite for LibraryBatch<'_> {
+    fn save_file(&self, path: &VPath, stat: FileStat) -> Result<FileId, StoreError> {
+        LibraryBatch::save_file(self, path, stat).map_err(to_store_error)
+    }
+
+    fn file_gone(&self, file: FileId) -> Result<(), StoreError> {
+        LibraryBatch::file_gone(self, file).map_err(to_store_error)
+    }
+
+    fn listed(&self, source: SourceId, started: SystemTime) -> Result<(), StoreError> {
+        LibraryBatch::listed(self, source, started).map_err(to_store_error)
+    }
+
+    fn add_show(
+        &self,
+        key: &ItemKey,
+        title: &str,
+        year: Option<u16>,
+    ) -> Result<ItemId, StoreError> {
+        LibraryBatch::add_show(self, key, title, year).map_err(to_store_error)
+    }
+
+    fn add_item(
+        &self,
+        kind: ItemKind,
+        title: &str,
+        year: Option<u16>,
+    ) -> Result<ItemId, StoreError> {
+        LibraryBatch::add_item(self, kind, title, year).map_err(to_store_error)
+    }
+
+    fn add_part(&self, item: ItemId, file: FileId, part: u8) -> Result<(), StoreError> {
+        LibraryBatch::add_part(self, item, file, part).map_err(to_store_error)
+    }
+
+    fn film_for_part(&self, file: FileId, part: u8) -> Result<Option<ItemId>, StoreError> {
+        LibraryBatch::film_for_part(self, file, part).map_err(to_store_error)
+    }
 }
 
 #[cfg(test)]
