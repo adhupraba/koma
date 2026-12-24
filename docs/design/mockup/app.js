@@ -340,10 +340,12 @@ function focusFirst(root) { if (Q.has('shot')) return; const b = $(FOCUSABLE, ro
 function spatial(dir) {
   const cur = document.activeElement, list = candidates();
   if (!cur || !list.includes(cur)) { list[0] && list[0].focus(); return; }
+  // Left and Right stay in a row, so they stop at its ends (UI spec §6).
+  const strip = dir === 'ArrowLeft' || dir === 'ArrowRight' ? cur.closest('.strip') : null;
   const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
   let best = null, bestD = Infinity;
   for (const b of list) {
-    if (b === cur) continue;
+    if (b === cur || (strip && !strip.contains(b))) continue;
     const r = b.getBoundingClientRect(), bx = r.left + r.width / 2, by = r.top + r.height / 2;
     const dx = bx - ax, dy = by - ay;
     let main, cross;

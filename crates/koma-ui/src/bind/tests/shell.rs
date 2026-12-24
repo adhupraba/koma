@@ -752,20 +752,27 @@ fn tab_enters_a_scrolled_shelf_at_its_first_item_and_shift_tab_at_its_last() {
 }
 
 #[test]
-fn right_enters_the_shelf_of_another_row_at_its_first_item_and_left_at_its_last() {
+fn right_and_left_stop_at_the_ends_of_a_row() {
     let stage = Stage::tab(Tab::Home);
     // Items of the first shelf lie beyond the window's right edge, and beyond its left one after scrolling.
     stage.click("second/2");
     stage.press(SlintKey::RightArrow);
     stage.rest();
-    assert_eq!(stage.focused(), "first/0");
-    stage.assert_in_view("first/0");
+    assert_eq!(stage.focused(), "second/2");
     stage.wheel_sideways(500.0, 300.0, -2000.0);
     stage.click("second/0");
     stage.press(SlintKey::LeftArrow);
     stage.rest();
-    assert_eq!(stage.focused(), "first/9999");
-    stage.assert_in_view("first/9999");
+    assert_eq!(stage.focused(), "second/0");
+    // Up and Tab still change rows.
+    stage.press(SlintKey::UpArrow);
+    stage.rest();
+    assert!(stage.focused().starts_with("first/"));
+    stage.click("second/2");
+    stage.press(SlintKey::RightArrow);
+    stage.press(SlintKey::Tab);
+    stage.rest();
+    assert_eq!(stage.focused(), "Low");
 }
 
 #[test]
