@@ -1,10 +1,11 @@
 //! What the screens read. They have a connection of their own to both files, so they never wait for a scan that
-//! writes. Each answer comes from one read snapshot (one statement, or a `Deferred` transaction for
-//! [`Databases::item_details`]).
+//! writes. Each answer comes from one read snapshot (one `Deferred` transaction on the reader connection).
 //!
 //! The answers leave out what is not to be seen: files that are gone or lie in a folder that is left out, items
-//! without any other file, and shows without any other episode. Files of removed sources are left out too. Only
-//! the cards answer for any id they are given, because a page can be open while its files go.
+//! without any other file, and shows without any other episode. Files of removed sources are left out too. Those
+//! hidden sets are cached in memory-backed `TEMP` tables indexed by rowid and refreshed only when `library.db` commits
+//! a write or the set of sources or excluded folders in `user.db` changes. Only the cards answer for any id they are
+//! given, because a page can be open while its files go.
 
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
@@ -14,7 +15,9 @@ use koma_core::{
     SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params_from_iter,
+};
 
 use crate::Databases;
 use crate::error::{DbError, DbFile};
@@ -28,38 +31,58 @@ const FILE: DbFile = DbFile::Library;
 /// How many words of a search text count. `SQLite` refuses expressions that are too deep.
 const WORDS: usize = 16;
 
-/// The start of every statement: the files that are not to be seen, and the items without any other file. Files of a source
-/// that the user removed stay in the library until `clean_up`; `known` steps through the sources in the index. What is
-/// hidden is little, so looking it up first costs less than asking for each item. The character after `/` is `0`, so the
-/// range is what lies in the folder.
-macro_rules! hidden {
-    ($select:literal) => {
-        concat!(
-            "WITH known (source) AS (
-                SELECT min(source) FROM files
-                UNION ALL SELECT (SELECT min(files.source) FROM files WHERE files.source > known.source)
-                FROM known WHERE known.source IS NOT NULL),
-            hidden_files AS MATERIALIZED (
-                SELECT id FROM files WHERE gone IS NOT NULL
-                UNION ALL SELECT files.id FROM source_folders f CROSS JOIN files ON files.source = f.source
-                    AND files.path > f.path || '/' AND files.path < f.path || '0'
-                WHERE NOT included
-                UNION ALL SELECT files.id FROM known CROSS JOIN files ON files.source = known.source
-                WHERE known.source NOT IN (SELECT id FROM sources)),
-            hidden AS MATERIALIZED (
-                SELECT item AS id FROM hidden_files CROSS JOIN item_files l ON l.file = hidden_files.id
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM item_files o WHERE o.item = l.item AND o.file NOT IN hidden_files)) ",
-            $select
-        )
-    };
+/// Creates the per-reader memory `TEMP` tables storing hidden file and item ids indexed by rowid.
+const INIT_HIDDEN_TEMP: &str = "
+    PRAGMA temp_store = MEMORY;
+    CREATE TEMP TABLE hidden_files (id INTEGER PRIMARY KEY);
+    CREATE TEMP TABLE hidden (id INTEGER PRIMARY KEY);
+";
+
+/// Fills `temp.hidden_files` with files that are gone, lie in an excluded folder, or belong to a removed source.
+/// `known` steps through the sources in the index. The character after `/` is `0`, so the range is what lies in the
+/// folder.
+const REFRESH_HIDDEN_FILES: &str = "
+    WITH known (source) AS (
+        SELECT min(source) FROM files
+        UNION ALL SELECT (SELECT min(files.source) FROM files WHERE files.source > known.source)
+        FROM known WHERE known.source IS NOT NULL)
+    INSERT OR IGNORE INTO temp.hidden_files (id)
+    SELECT id FROM files WHERE gone IS NOT NULL
+    UNION ALL SELECT files.id FROM user.source_folders f CROSS JOIN files ON files.source = f.source
+        AND files.path > f.path || '/' AND files.path < f.path || '0'
+    WHERE NOT f.included
+    UNION ALL SELECT files.id FROM known CROSS JOIN files ON files.source = known.source
+    WHERE known.source NOT IN (SELECT id FROM user.sources)
+";
+
+/// Fills `temp.hidden` with items that have no visible file left.
+const REFRESH_HIDDEN_ITEMS: &str = "
+    INSERT OR IGNORE INTO temp.hidden (id)
+    SELECT item FROM temp.hidden_files CROSS JOIN item_files l ON l.file = temp.hidden_files.id
+    WHERE NOT EXISTS (
+        SELECT 1 FROM item_files o WHERE o.item = l.item AND o.file NOT IN temp.hidden_files)
+";
+
+/// The reader connection and its cached visibility snapshot.
+pub(crate) struct Reader {
+    pub(crate) connection: Connection,
+    cache: Option<HiddenCache>,
+    #[cfg(test)]
+    pub(crate) rebuilds: u32,
+}
+
+struct HiddenCache {
+    library_version: i64,
+    user_version: i64,
+    sources: Vec<i64>,
+    excluded: Vec<(i64, String)>,
 }
 
 /// Whether the item `i` is to be seen: it is not hidden, and a show has an episode that is not.
 macro_rules! seen {
     () => {
-        "i.id NOT IN hidden AND (i.kind <> 'show' OR EXISTS (
-            SELECT 1 FROM items e WHERE e.show = i.id AND e.id NOT IN hidden))"
+        "i.id NOT IN temp.hidden AND (i.kind <> 'show' OR EXISTS (
+            SELECT 1 FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden))"
     };
 }
 
@@ -70,7 +93,7 @@ macro_rules! progress {
         "ifnull(CASE i.kind WHEN 'show' THEN (
             SELECT CASE WHEN max(ifnull(position, 0)) > 0 OR min(ifnull(watched, 0)) < max(ifnull(watched, 0)) THEN 1
                 ELSE 2 * min(ifnull(watched, 0)) END
-            FROM items e LEFT JOIN user_state USING (key) WHERE e.show = i.id AND e.id NOT IN hidden)
+            FROM items e LEFT JOIN user_state USING (key) WHERE e.show = i.id AND e.id NOT IN temp.hidden)
         ELSE (
             SELECT CASE WHEN position > 0 THEN 1 ELSE 2 * watched END FROM user_state WHERE key = i.key) END, 0)"
     };
@@ -81,7 +104,7 @@ macro_rules! review {
     () => {
         "FROM items i JOIN files ON files.id = (
             SELECT file FROM items e JOIN item_files ON item = e.id
-            WHERE (e.id = i.id OR e.show = i.id) AND file NOT IN hidden_files
+            WHERE (e.id = i.id OR e.show = i.id) AND file NOT IN temp.hidden_files
             ORDER BY season = 0, season, episode, e.id, version, part LIMIT 1)
         WHERE i.state = 'review'"
     };
@@ -90,10 +113,8 @@ macro_rules! review {
 macro_rules! titles {
     ($order:literal) => {
         concat!(
-            hidden!(
-                "SELECT i.id FROM items i WHERE i.kind IN ('film', 'show')
-                AND (?1 IS NULL OR i.kind = ?1) AND (?2 IS NULL OR ?2 = "
-            ),
+            "SELECT i.id FROM items i WHERE i.kind IN ('film', 'show')
+            AND (?1 IS NULL OR i.kind = ?1) AND (?2 IS NULL OR ?2 = ",
             progress!(),
             ") AND ",
             seen!(),
@@ -108,9 +129,7 @@ macro_rules! titles {
 macro_rules! search {
     ($from:literal) => {
         concat!(
-            hidden!(
-                "SELECT i.id, i.kind, substr(i.sort_title, 1, length(?1)) = ?1 AS starts FROM "
-            ),
+            "SELECT i.id, i.kind, substr(i.sort_title, 1, length(?1)) = ?1 AS starts FROM ",
             $from,
             " LEFT JOIN items s ON s.id = i.show WHERE i.kind <> 'other' AND ",
             seen!()
@@ -118,13 +137,96 @@ macro_rules! search {
     };
 }
 
-/// Opens the connection for reading. Both files are there and have their current version.
-pub(crate) fn open(folder: &Path) -> Result<Connection, DbError> {
-    let reader = sqlite::open_read_only(&folder.join(FILE.name()), FILE)?;
+/// Opens the connection for reading and creates its memory-backed visibility cache tables. Both files are there and
+/// have their current version.
+pub(crate) fn open(folder: &Path) -> Result<Reader, DbError> {
+    let connection = sqlite::open_read_only(&folder.join(FILE.name()), FILE)?;
     let user = folder.join(DbFile::User.name());
     let user = ValueRef::Text(user.as_os_str().as_encoded_bytes());
-    let attached = reader.execute("ATTACH ?1 AS user", [user]);
-    DbFile::User.sqlite(attached).map(|_| reader)
+    let attached = connection.execute("ATTACH ?1 AS user", [user]);
+    DbFile::User
+        .sqlite(attached)
+        .and_then(|_| FILE.sqlite(connection.execute_batch(INIT_HIDDEN_TEMP)))
+        .map(|()| Reader {
+            connection,
+            cache: None,
+            #[cfg(test)]
+            rebuilds: 0,
+        })
+}
+
+fn read_versions(tx: &Transaction<'_>) -> Result<(i64, i64), DbError> {
+    // Pin read snapshots on both attached databases before inspecting `data_version`.
+    FILE.sqlite(tx.query_row(
+        "SELECT (SELECT count(*) FROM main.meta WHERE name = 'user'),
+                (SELECT count(*) FROM user.meta WHERE name = 'id')",
+        [],
+        |_| Ok(()),
+    ))?;
+    FILE.sqlite(
+        tx.query_row("PRAGMA main.data_version", [], |row| row.get(0))
+            .and_then(|library_version| {
+                tx.query_row("PRAGMA user.data_version", [], |row| row.get(0))
+                    .map(|user_version| (library_version, user_version))
+            }),
+    )
+}
+
+fn ensure_hidden(
+    tx: &Transaction<'_>,
+    cache: &mut Option<HiddenCache>,
+    #[cfg(test)] rebuilds: &mut u32,
+) -> Result<(), DbError> {
+    let (library_version, user_version) = read_versions(tx)?;
+    if cache
+        .as_ref()
+        .is_some_and(|c| c.library_version == library_version && c.user_version == user_version)
+    {
+        return Ok(());
+    }
+    let (sources, excluded) = read_visibility(tx)?;
+    if let Some(c) = cache.as_mut()
+        && c.library_version == library_version
+        && c.sources == sources
+        && c.excluded == excluded
+    {
+        c.user_version = user_version;
+        return Ok(());
+    }
+    let refreshed = tx
+        .execute("DELETE FROM temp.hidden", [])
+        .and_then(|_| tx.execute("DELETE FROM temp.hidden_files", []))
+        .and_then(|_| tx.execute(REFRESH_HIDDEN_FILES, []))
+        .and_then(|_| tx.execute(REFRESH_HIDDEN_ITEMS, []));
+    FILE.sqlite(refreshed)?;
+    *cache = Some(HiddenCache {
+        library_version,
+        user_version,
+        sources,
+        excluded,
+    });
+    #[cfg(test)]
+    {
+        *rebuilds += 1;
+    }
+    Ok(())
+}
+
+type Visibility = (Vec<i64>, Vec<(i64, String)>);
+
+fn read_visibility(tx: &Transaction<'_>) -> Result<Visibility, DbError> {
+    crate::library::all(tx, "SELECT id FROM user.sources ORDER BY id", [], |row| {
+        row.get(0)
+    })
+    .and_then(|sources| {
+        crate::library::all(
+            tx,
+            "SELECT source, path FROM user.source_folders WHERE NOT included ORDER BY source, path",
+            [],
+            |row| <(i64, String)>::try_from(row),
+        )
+        .map(|excluded| (sources, excluded))
+    })
 }
 
 /// What the screens show.
@@ -161,10 +263,8 @@ impl Databases {
     /// # Errors
     /// When a file cannot be read.
     pub fn continue_watching(&self, limit: u32) -> Result<Vec<ItemId>, DbError> {
-        let sql = hidden!(
-            "SELECT (SELECT min(id) FROM items WHERE items.key = u.key AND id NOT IN hidden) AS item
-            FROM user_state u WHERE position > 0 AND item IS NOT NULL ORDER BY played DESC LIMIT ?1"
-        );
+        let sql = "SELECT (SELECT min(id) FROM items WHERE items.key = u.key AND id NOT IN temp.hidden) AS item
+            FROM user_state u WHERE position > 0 AND item IS NOT NULL ORDER BY played DESC LIMIT ?1";
         self.read(sql, [limit], id)
     }
 
@@ -173,9 +273,7 @@ impl Databases {
     /// # Errors
     /// When a file cannot be read.
     pub fn episodes(&self, show: ItemId) -> Result<Vec<ItemId>, DbError> {
-        let sql = hidden!(
-            "SELECT id FROM items WHERE show = ?1 AND id NOT IN hidden ORDER BY season = 0, season, episode, id"
-        );
+        let sql = "SELECT id FROM items WHERE show = ?1 AND id NOT IN temp.hidden ORDER BY season = 0, season, episode, id";
         self.read(sql, [show.0], id)
     }
 
@@ -187,14 +285,12 @@ impl Databases {
     /// When a file cannot be read.
     pub fn cards(&self, items: &[ItemId]) -> Result<Vec<Card>, DbError> {
         let sql = concat!(
-            hidden!(
-                "SELECT i.id, i.kind, i.key, i.title, s.title, i.year, i.show, i.season, i.episode,
-                    ifnull(position, 0), ifnull(watched, 0), ifnull(favourite, 0),
-                    (SELECT count(DISTINCT nullif(season, 0)) FROM items e WHERE e.show = i.id AND e.id NOT IN hidden),
-                    (SELECT count(*) FROM items e WHERE e.show = i.id AND e.id NOT IN hidden),
-                    (SELECT count(*) FROM items e JOIN user_state USING (key)
-                        WHERE e.show = i.id AND e.id NOT IN hidden AND watched), "
-            ),
+            "SELECT i.id, i.kind, i.key, i.title, s.title, i.year, i.show, i.season, i.episode,
+                ifnull(position, 0), ifnull(watched, 0), ifnull(favourite, 0),
+                (SELECT count(DISTINCT nullif(season, 0)) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden),
+                (SELECT count(*) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden),
+                (SELECT count(*) FROM items e JOIN user_state USING (key)
+                    WHERE e.show = i.id AND e.id NOT IN temp.hidden AND watched), ",
             progress!(),
             " FROM json_each(?1) wanted CROSS JOIN items i ON i.id = wanted.value
             LEFT JOIN items s ON s.id = i.show LEFT JOIN user_state u ON u.key = i.key ORDER BY wanted.key"
@@ -208,10 +304,9 @@ impl Databases {
     /// # Errors
     /// When a file cannot be read.
     pub fn item_files(&self, item: ItemId) -> Result<Vec<ItemFile>, DbError> {
-        let sql = hidden!(
+        let sql =
             "SELECT version, part, source, path, size FROM item_files JOIN files ON files.id = file
-            WHERE item = ?1 AND file NOT IN hidden_files ORDER BY version, part"
-        );
+            WHERE item = ?1 AND file NOT IN temp.hidden_files ORDER BY version, part";
         let rows = self.read(sql, [item.0], |row| {
             <(u32, u8, i64, String, i64)>::try_from(row)
         })?;
@@ -238,14 +333,12 @@ impl Databases {
         source: SourceId,
         folder: Option<&VPath>,
     ) -> Result<Vec<(VPath, ItemId)>, DbError> {
-        let sql = hidden!(
-            "SELECT DISTINCT path, ifnull(show, items.id)
+        let sql = "SELECT DISTINCT path, ifnull(show, items.id)
             FROM files CROSS JOIN item_files ON file = files.id CROSS JOIN items ON items.id = item
             WHERE source = ?1 AND path > ?2 AND path < ?3 AND NOT instr(substr(path, length(?2) + 1), '/')
-                AND files.id NOT IN hidden_files
-            ORDER BY path"
-        );
-        // Everything that begins with `folder/`, as in `hidden`. Nothing begins with the last character that there is.
+                AND files.id NOT IN temp.hidden_files
+            ORDER BY path";
+        // Everything that begins with `folder/`, as in `REFRESH_HIDDEN_FILES`. Nothing begins with the last character that there is.
         let (from, to) = folder.map_or((String::new(), char::MAX.to_string()), |folder| {
             (format!("{}/", folder.path()), format!("{}0", folder.path()))
         });
@@ -262,9 +355,8 @@ impl Databases {
     /// # Errors
     /// When a file cannot be read.
     pub fn source_files(&self) -> Result<Vec<(SourceId, u32)>, DbError> {
-        let sql = hidden!(
-            "SELECT source, count(*) FROM files WHERE id NOT IN hidden_files GROUP BY source"
-        );
+        let sql =
+            "SELECT source, count(*) FROM files WHERE id NOT IN temp.hidden_files GROUP BY source";
         let rows = self.read(sql, [], |row| <(i64, u32)>::try_from(row));
         rows.map(|rows| {
             rows.into_iter()
@@ -279,26 +371,24 @@ impl Databases {
     /// When a file cannot be read.
     pub fn library_counts(&self) -> Result<LibraryCounts, DbError> {
         let sql = concat!(
-            hidden!(
-                "SELECT count(*) FILTER (WHERE kind = 'film'), count(*) FILTER (WHERE kind = 'episode'),
-                    count(*) FILTER (WHERE kind = 'other'), (SELECT count(*) "
-            ),
+            "SELECT count(*) FILTER (WHERE kind = 'film'), count(*) FILTER (WHERE kind = 'episode'),
+                count(*) FILTER (WHERE kind = 'other'), (SELECT count(*) ",
             review!(),
-            "), (SELECT max(started) FROM listings) FROM items WHERE id NOT IN hidden"
+            "), (SELECT max(started) FROM listings) FROM items WHERE id NOT IN temp.hidden"
         );
-        let row = sqlite::lock(&self.reader).query_one(sql, [], |row| {
-            <(u32, u32, u32, u32, Option<i64>)>::try_from(row)
-        });
+        let row = self.with_hidden(|tx| {
+            FILE.sqlite(tx.query_one(sql, [], |row| {
+                <(u32, u32, u32, u32, Option<i64>)>::try_from(row)
+            }))
+        })?;
         let since = |listed: i64| Duration::from_millis(listed.unsigned_abs());
-        let counts =
-            |(films, episodes, other, review, listed): (_, _, _, _, Option<i64>)| LibraryCounts {
-                films,
-                episodes,
-                other,
-                review,
-                listed: listed.map(|listed| UNIX_EPOCH + since(listed)),
-            };
-        FILE.sqlite(row).map(counts)
+        Ok(LibraryCounts {
+            films: row.0,
+            episodes: row.1,
+            other: row.2,
+            review: row.3,
+            listed: row.4.map(|listed| UNIX_EPOCH + since(listed)),
+        })
     }
 
     /// The titles of which Koma is not sure, by title, each with its first file.
@@ -307,7 +397,7 @@ impl Databases {
     /// When a file cannot be read.
     pub fn to_review(&self) -> Result<Vec<(ItemId, VPath)>, DbError> {
         let sql = concat!(
-            hidden!("SELECT i.id, source, path "),
+            "SELECT i.id, source, path ",
             review!(),
             " ORDER BY i.sort_title, i.year, i.id"
         );
@@ -377,6 +467,7 @@ impl Databases {
     pub fn item_details(&self, item: ItemId) -> Result<Option<ItemDetails>, DbError> {
         let mut reader = sqlite::lock(&self.reader);
         let result = reader
+            .connection
             .transaction_with_behavior(TransactionBehavior::Deferred)
             .and_then(|tx| {
                 let row = tx
@@ -437,6 +528,30 @@ impl Databases {
         }))
     }
 
+    fn with_hidden<T>(
+        &self,
+        run: impl FnOnce(&Transaction<'_>) -> Result<T, DbError>,
+    ) -> Result<T, DbError> {
+        let mut reader = sqlite::lock(&self.reader);
+        let Reader {
+            connection,
+            cache,
+            #[cfg(test)]
+            rebuilds,
+        } = &mut *reader;
+        FILE.sqlite(connection.transaction_with_behavior(TransactionBehavior::Deferred))
+            .and_then(|tx| {
+                ensure_hidden(
+                    &tx,
+                    cache,
+                    #[cfg(test)]
+                    rebuilds,
+                )?;
+                let out = run(&tx)?;
+                FILE.sqlite(tx.commit().map(|()| out))
+            })
+    }
+
     /// All rows of an answer.
     fn read<T>(
         &self,
@@ -444,7 +559,7 @@ impl Databases {
         params: impl Params,
         read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>, DbError> {
-        crate::library::all(&sqlite::lock(&self.reader), sql, params, read)
+        self.with_hidden(|tx| crate::library::all(tx, sql, params, read))
     }
 }
 

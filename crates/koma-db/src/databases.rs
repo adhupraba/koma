@@ -61,7 +61,7 @@ pub struct Backup {
 pub struct Databases {
     /// Reads both files for the screens. The first to close, because the last connection to a file removes its log, and
     /// one that only reads cannot.
-    pub(crate) reader: Mutex<Connection>,
+    pub(crate) reader: Mutex<queries::Reader>,
     pub(crate) library: Mutex<Connection>,
     pub(crate) user: UserDb,
     library_state: LibraryState,

@@ -850,3 +850,27 @@ folders are left out, one with a seventh of the films. The median and the 95th p
 - Every budget is met with headroom at both 10,000 and 50,000 items. `item_details` takes 0.01 ms p95 at both sizes.
 - Database write time during the benchmark was 3.6 s for 10,000 items and 19.3 s for 50,000 items (concurrent batch sizes: 8,079 and 26,514 files).
 - Single run (unlike the three-run median table above). `titles()`, `cards()`, and `search()` do not yet project the new metadata/artwork columns (only `items` row width increased); re-measure when step 11 adds artwork and wash projection to `cards()`.
+
+### Library queries with cached hidden sets (2026-12-25)
+`cargo run --release -p koma-db --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS, release build, 200 iterations per query, single run) after caching hidden file and item ids in per-reader memory `TEMP` tables (`temp.hidden_files`, `temp.hidden` indexed by rowid), invalidated only when `library.db` `data_version` changes or `user.sources` / excluded `user.source_folders` change:
+
+| Query at 50,000 items (ms: p50 / p95 / longest) | Standard (1% gone, 3 excluded folders) | Half-hidden (25,000 files in removed source) |
+|---|---|---|
+| Cold rebuild (`temp.hidden_files` + `temp.hidden`) | — | 17.87 (one time) |
+| Row: recently added (60 cards) | 1.29 / 1.34 / 5.07 | 2.57 / 2.73 / 4.45 |
+| Row: unwatched (60 cards) | 3.45 / 3.68 / 5.67 | 6.05 / 6.49 / 8.31 |
+| Row: shows (60 cards) | 1.33 / 1.38 / 3.05 | 2.56 / 2.60 / 2.79 |
+| Row: continue watching (60 cards) | 0.26 / 0.28 / 1.27 | 0.25 / 0.27 / 0.74 |
+| Row: recently added after `set_position` | — | 2.63 / 3.01 / 5.18 |
+| Grid: `Show, Added, all` | 1.61 / 1.75 / 2.13 | 2.13 / 2.33 / 3.97 |
+| Grid: `Show, Added, Unwatched` | 12.09 / 14.32 / 15.15 | 8.34 / 9.01 / 11.30 |
+| Grid: `Show, Added, InProgress` | 12.11 / 12.92 / 15.19 | 7.31 / 7.86 / 9.48 |
+| Slowest grid (`Show, Title, InProgress`) | 13.82 / 29.94 / 34.65 | — |
+| Library counts | 9.81 / 10.70 / 12.53 | — |
+| Search "s" (12,634 hits) | 14.08 / 15.04 / 17.87 | — |
+| Search with a Chinese letter (232 hits) | 12.51 / 13.62 / 15.58 | — |
+| **Budget for a list, p95** | **30** | **30** |
+
+- All rows and filtered show grids at 50,000 items with 25,000 hidden files now run in **0.25–8.34 ms p50** (down from 60–110 ms p50 before caching), well within the 30 ms budget, including immediately after `set_position` writes to `user.db`.
+- Standard 50,000-item Home rows improved roughly 5×–24× (`recently added` 14.44 → 1.29 ms p50; `continue watching` 6.41 → 0.26 ms p50).
+- Single run; `cards()` does not yet project metadata/artwork columns (re-measure in step 11).

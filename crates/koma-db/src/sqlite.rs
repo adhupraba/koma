@@ -28,8 +28,8 @@ const NEW_ID: &str = concat!(
 
 /// Waits until no other thread uses the connection. A thread that panicked has left nothing half done, because its
 /// transaction was rolled back.
-pub(crate) fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
-    connection.lock().unwrap_or_else(PoisonError::into_inner)
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Marks the file as Koma's and as this one of the two: `KomL` and `KomU` in ASCII.

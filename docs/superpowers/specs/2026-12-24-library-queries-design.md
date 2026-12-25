@@ -62,10 +62,10 @@ later change of a title can forget it. The build script of `libsqlite3-sys` 0.41
 The answers need a connection of their own: a batch of a scan holds the one of `library.db` for as long as it takes. `Databases` opens one that only reads, with both files (`ATTACH`); in
 WAL mode it sees the last committed state and waits for no writer. One is enough: the slowest answer takes about 25 ms at 50,000 items **[Call]**. Each answer is one statement.
 
-- What is hidden is looked up first, through indexes, instead of asking for each item: it is little.
+- What is hidden is cached per reader in memory-backed `TEMP` tables (`temp.hidden_files`, `temp.hidden` indexed by rowid), refreshed only when `library.db` `data_version` changes or `user.sources` / excluded `user.source_folders` change (never on playback-state writes).
 - Three partial indexes hold films and shows in the three orders, with all that a list needs. One index each finds missing files, titles to review and what is in progress.
-- A test checks the plans of the lists, so that a change does not lose an index unnoticed. The counts, and a search in Chinese or Japanese, read all items.
-- [Measured](../../testing/performance.md#library-queries-2026-12-24): all within the budgets, also while a batch is written.
+- A test checks the plans of the lists and `REFRESH_HIDDEN_FILES`, so that a change does not lose an index unnoticed. The counts, and a search in Chinese or Japanese, read all items.
+- [Measured](../../testing/performance.md#library-queries-2026-12-24) and [re-measured with cached hidden sets](../../testing/performance.md#library-queries-with-cached-hidden-sets-2026-12-25): all within the budgets, also while a batch is written and when half of 50,000 files are hidden.
 
 **Changes in version 1 of both files**, which no released Koma has opened: `library.db` gets `items.sort_title`, the table `search` with its triggers and five indexes, `user.db` one index.
 
@@ -74,9 +74,7 @@ WAL mode it sees the last committed state and waits for no writer. One is enough
 - "oceans" does not find "Ocean's", because the sign ends a word. "ocean" does.
 - Thai, Lao, Khmer and Burmese have no spaces between words either; there only the beginning of a run is found.
 - A filter on shows looks at every episode; it is the slowest list.
-- The speed rests on little being hidden. With about half of 50,000 files hidden (a removed source before `clean_up`, or a
-  large folder left out after a scan), the rows and the filtered show grids take 60 to 110 ms at p50, above the budget of 30 ms
-  (measured by the reviewer on 2026-12-24). Settle this before step 11.
+- The speed previously dropped to 60–110 ms p50 when half of 50,000 files were hidden. **Resolved (2026-12-25):** per-reader memory `TEMP` tables (`temp.hidden_files`, `temp.hidden`) keep rows and filtered show grids at 0.25–8.34 ms p50 ([results](../../testing/performance.md#library-queries-with-cached-hidden-sets-2026-12-25)).
 - The titles of episodes are searched, not the titles of their shows; those are in the group of shows.
 
 ## 7. Tests
