@@ -19,6 +19,7 @@ tracing = "0.1.44"
 [dev-dependencies]
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
+tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The timer of the runtime that `zbus` uses here.
@@ -37,6 +38,5 @@ windows-native-keyring-store = { version = "1.1.0", default-features = false }
 apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-tempfile = "3"
 # `bus-impl` lets the tests be the message bus.
 zbus = { version = "5.19.0", default-features = false, features = ["bus-impl"] }
