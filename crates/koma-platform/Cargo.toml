@@ -11,6 +11,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+keyring-core = "1.1.0"
+thiserror = "2"
+tracing = "0.1.44"
+
 [dev-dependencies]
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
@@ -19,9 +24,17 @@ koma-features = { path = "../koma-features" }
 # The timer of the runtime that `zbus` uses here.
 async-io = "2.6.0"
 futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
-tracing = "0.1.44"
 # The version and the runtime that Slint's winit backend uses, so that there is one copy.
 zbus = { version = "5.19.0", default-features = false, features = ["async-io"] }
+# Pure-Rust crypto; shares the sibling `zbus` dependency's `async-io` runtime feature.
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# `search` (default) pulls in `regex` and enumeration APIs that Koma never uses.
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile = "3"

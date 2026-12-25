@@ -35,6 +35,12 @@ pub struct DesktopSettings {
     pub reduced_motion: Option<bool>,
 }
 
+/// Opens Linux's Secret Service credential store via `zbus` (ADR-0029).
+pub(crate) fn credential_store()
+-> keyring_core::Result<std::sync::Arc<zbus_secret_service_keyring_store::Store>> {
+    zbus_secret_service_keyring_store::Store::new()
+}
+
 /// Reads the desktop's settings on a thread of its own and calls `report` there: once when they are read or cannot be,
 /// and again after each change. Until the first call they are unknown.
 ///

@@ -1,13 +1,18 @@
 # koma-platform
 
 Operating system integration that neither Slint nor winit provides
-([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). So far it reads two settings of the Linux desktop:
-the order of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) and reduced motion
-([ADR-0016](../../docs/adr/0016-motion-system.md)). On Windows and macOS the crate is empty until their window code
-(tasks 18 and 19 of the [step 7 plan](../../docs/superpowers/plans/2026-12-23-phase1-step7-koma-ui.md)); credentials and
-media keys come with step 10.
+([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). It reads two settings of the Linux desktop (the
+order of the window buttons per [ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md) and reduced motion per
+[ADR-0016](../../docs/adr/0016-motion-system.md)) and provides cross-platform OS credential storage with an in-memory
+session-only fallback ([ADR-0029](../../docs/adr/0029-network-tls-and-credentials.md)). On Windows and macOS the window
+code (tasks 18 and 19 of the [step 7 plan](../../docs/superpowers/plans/2026-12-23-phase1-step7-koma-ui.md)) waits for
+those machines; media keys come next in step 10.
 
 ## Public API
+- `SERVICE_ID` — fixed application identifier (`io.github.adhupraba.koma`, [ADR-0023](../../docs/adr/0023-release-signing-readiness.md)) used as the service name in OS credential stores.
+- `StorageMode` — `Persistent` (OS credential store) or `SessionOnly` (in-memory fallback).
+- `CredentialError` — static, redacted error variants (`InvalidKey`, `InvalidSecret`, `Rejected`, `TooLong`, `Unavailable`, `Backend`).
+- `CredentialStore` — `open()`, `session_only()`, `mode()`, `set(key, secret)`, `get(key)`, `delete(key)`. On Linux, `open()` synchronously connects to D-Bus Secret Service (call off the UI thread). On Windows and macOS, the native store constructors return `Ok` lazily and unavailability surfaces on the first `set`, `get`, or `delete`.
 - `linux::watch(report)` — starts a thread that reads the settings and calls `report` there: once at the start and again
   after each change that Koma cares about.
 - `linux::DesktopSettings` — `button_layout`, the input for `koma_ui::chrome::button_order`, and `reduced_motion`. `None`
@@ -29,7 +34,11 @@ media keys come with step 10.
   [ADR-0061](../../docs/adr/0061-mutants-of-other-systems-left-out.md)).
 - No `unsafe` code yet; the Windows and macOS window code will need some (ADR-0019).
 
-## Facts (checked 2026-12-23)
+## Facts (checked 2026-12-23, credentials checked 2026-12-25)
+- Credentials use `keyring-core` 1.1.0 with per-OS stores from the `keyring` 4.2.0 ecosystem (all `MIT OR Apache-2.0`):
+  `zbus-secret-service-keyring-store` 1.0.1 (`crypto-rust`, uses `zbus` 5 matching Slint, no `tokio`),
+  `windows-native-keyring-store` 1.1.0 (`windows-sys` 0.61.2), and `apple-native-keyring-store` 1.0.3 (`keychain`).
+  Flatpak Secret portal access remains tracked as V-42.
 - The settings portal's `ReadAll` takes a list of groups and returns their settings in one call, and `SettingChanged`
   tells each change ([portal documentation](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)).
   `ReadAll` avoids the choice between `ReadOne` (version 2 of the portal) and the deprecated `Read`.
@@ -52,7 +61,8 @@ media keys come with step 10.
 `dbus-daemon` and never touch the session's bus: the test of `watch` itself starts the test program again with
 `DBUS_SESSION_BUS_ADDRESS` set to a socket of its own. A test in which the client gives up on the bus uses a bus that has
 written its words before the client starts: the fake bus greets on another thread, so on a busy machine a short patience
-could end in the middle of its greeting (`BrokenPipe`, 2026-12-24). On Windows and macOS there is nothing to test yet.
+could end in the middle of its greeting (`BrokenPipe`, 2026-12-24). Credential tests run on all three operating systems
+using an in-memory fake store and a non-mutating `CredentialStore::open()` smoke test.
 
 The tests switch on `bus-impl` of `zbus`, which `koma-features` does not have
 ([ADR-0055](../../docs/adr/0055-shared-test-build.md)): a test build of this crate alone compiles `zbus` again (about 8 s
