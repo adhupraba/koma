@@ -1,20 +1,70 @@
-# Flatpak manifest (ADR-0034). Build locally with the commands in README.md.
+# Flatpak manifest (ADR-0034, ADR-0037, ADR-0038, ADR-0052). Build locally with the commands in README.md.
 id: io.github.adhupraba.koma
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
 command: koma
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=network
+  - --talk-name=org.freedesktop.FileManager1
+  - --own-name=org.mpris.MediaPlayer2.io.github.adhupraba.koma
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
   env:
     CARGO_HOME: /run/build/koma/cargo
+    FFMPEG_DIR: /app
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
 modules:
-  # Flatpak build module: builds and installs libass into /app against the runtime's libraries (unused until koma-app
-  # links koma-subs); the phase 1 cargo-packager installers still bundle no native library (FFmpeg included, V-44). [Verify] V-104: the 26.08 runtime/SDK provides the
-  # fontconfig, FreeType, HarfBuzz and FriBidi development files and nasm. Fallback if the SDK lacks nasm: add
-  # a pinned nasm build module (URL/SHA-256) before libass rather than dropping --enable-asm.
+  # Header-only Khronos Vulkan-Headers matching xtask/ffmpeg.toml (Apache-2.0).
+  - name: vulkan-headers
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/include /app/lib/pkgconfig
+      - cp -R include/vulkan include/vk_video /app/include
+      - |
+        cat > /app/lib/pkgconfig/vulkan.pc <<'EOF'
+        prefix=/app
+        includedir=${prefix}/include
+
+        Name: Vulkan-Headers
+        Description: Khronos Vulkan API headers
+        Version: 1.4.341
+        Cflags: -I${includedir}
+        Libs:
+        EOF
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.341.0.tar.gz
+        sha256: d73bc5036b6556b741f6985ff600ca720308c5f2850e4a43ceb498bd3de069e7
+  # Pinned dav1d matching xtask/ffmpeg.toml (BSD-2-Clause).
+  - name: dav1d
+    buildsystem: meson
+    config-opts:
+      - --buildtype=release
+      - --libdir=lib
+      - -Ddefault_library=shared
+      - -Denable_tools=false
+      - -Denable_tests=false
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - '*.a'
+    sources:
+      - type: archive
+        url: https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+        sha256: ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+  # Pinned libass matching xtask/ffmpeg.toml with the three carried upstream patches (ISC).
   - name: libass
     buildsystem: autotools
     config-opts:
@@ -44,6 +94,41 @@ modules:
         path: ../../xtask/patches/libass/be773a5a24dcc678fe6c5c89abb8f0468da5cf22.patch
       - type: patch
         path: ../../xtask/patches/libass/587bec52029c73d8f9a5fd8ce1663939d7991639.patch
+  # Pinned LGPL FFmpeg matching xtask/ffmpeg.toml (uses buildsystem: simple because flatpak-builder's
+  # autotools flags are rejected by FFmpeg's configure).
+  - name: ffmpeg
+    buildsystem: simple
+    build-commands:
+      - |
+        ./configure \
+          --prefix=/app \
+          --enable-shared --disable-static --disable-programs --disable-doc \
+          --disable-network --disable-protocols --disable-devices --disable-avdevice \
+          --disable-avfilter --disable-swscale --disable-encoders \
+          --disable-muxers --disable-filters --disable-autodetect --enable-libdav1d \
+          --enable-zlib --extra-version=koma \
+          --enable-pthreads --enable-vulkan --enable-vaapi --enable-libdrm
+      - |
+        for define in CONFIG_LIBDAV1D CONFIG_ZLIB CONFIG_SWRESAMPLE HAVE_PTHREADS CONFIG_VULKAN CONFIG_VULKAN_1_4 CONFIG_VAAPI CONFIG_LIBDRM; do
+          grep -q "^#define $define 1$" config.h || { echo "config.h missing $define"; exit 1; }
+        done
+        grep -q '^#define FFMPEG_LICENSE "LGPL version 2.1 or later"$' config.h || { echo "unexpected FFMPEG_LICENSE"; exit 1; }
+        for forbidden in CONFIG_GPL CONFIG_NONFREE CONFIG_VERSION3; do
+          ! grep -q "^#define $forbidden 1$" config.h || { echo "forbidden define enabled: $forbidden"; exit 1; }
+        done
+        for comp in CONFIG_OPUS_DECODER CONFIG_H264_VULKAN_HWACCEL CONFIG_HEVC_VULKAN_HWACCEL CONFIG_AV1_VULKAN_HWACCEL CONFIG_VP9_VULKAN_HWACCEL CONFIG_H264_VAAPI_HWACCEL CONFIG_HEVC_VAAPI_HWACCEL CONFIG_AV1_VAAPI_HWACCEL CONFIG_VP9_VAAPI_HWACCEL; do
+          grep -q "^#define $comp 1$" config_components.h || { echo "config_components.h missing $comp"; exit 1; }
+        done
+      - make -j"$FLATPAK_BUILDER_N_JOBS"
+      - make install
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - '*.a'
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+        sha256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
   - name: koma
     buildsystem: simple
     build-commands:
@@ -57,6 +142,7 @@ modules:
         path: ../..
         skip:
           - .git
+          - .ffmpeg
           - target
           - spikes
           - mutants.out

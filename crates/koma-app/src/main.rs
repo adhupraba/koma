@@ -13,5 +13,12 @@ fn main() -> ExitCode {
         include_str!("../Cargo.toml"),
         env!("CARGO_PKG_VERSION"),
         &mut std::io::stdout().lock(),
+        || {
+            koma_app::check_runtime_with(
+                &koma_ffmpeg::check_runtime,
+                &koma_subs::library_version,
+                &|| koma_audio::Backend::device(&mut koma_audio::CpalBackend::default()),
+            )
+        },
     )
 }

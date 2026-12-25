@@ -2781,7 +2781,10 @@ name = "koma-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "koma-audio",
  "koma-features",
+ "koma-ffmpeg",
+ "koma-subs",
  "toml",
  "winresource",
 ]

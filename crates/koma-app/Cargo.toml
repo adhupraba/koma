@@ -21,6 +21,9 @@ test = false
 
 [dependencies]
 anyhow = "1.0.105"
+koma-audio = { path = "../koma-audio" }
+koma-ffmpeg = { path = "../koma-ffmpeg" }
+koma-subs = { path = "../koma-subs" }
 toml = "1.2.3"
 
 # Windows only: CI builds natively on each OS, never cross-compiles, so build.rs selects by `cfg` alone.
@@ -35,6 +38,8 @@ publisher = "Koma contributors"
 category = "Video"
 copyright = "Copyright © 2026 Koma contributors"
 licenseFile = "../../LICENSE"
+# Staged Windows DLLs install beside `koma.exe` in `$INSTDIR`; matches nothing on Linux and macOS.
+resources = ["../../target/package-libs/*.dll"]
 icons = [
   "icons/32x32.png",
   "icons/128x128.png",
@@ -43,6 +48,27 @@ icons = [
   "icons/icon.icns",
   "icons/icon.ico",
 ]
+
+[package.metadata.packager.deb]
+depends = [
+  "libasound2t64 | libasound2",
+  "libfontconfig1",
+  "libfreetype6",
+  "libharfbuzz0b",
+  "libfribidi0",
+  "libva2",
+  "libva-drm2",
+  "libdrm2",
+]
+
+[package.metadata.packager.deb.files]
+"../../target/package-libs" = "/usr/lib/koma"
+
+[package.metadata.packager.appimage]
+excludedLibs = ["libva.so*", "libva-drm.so*"]
+
+[package.metadata.packager.appimage.files]
+"../../target/package-libs" = "/usr/lib"
 
 [package.metadata.packager.macos]
 minimumSystemVersion = "14.0"

@@ -28,5 +28,5 @@ pub use colour::{VideoColour, VideoMatrix, video_colour};
 pub use error::ParseError;
 pub use ffi::{
     AssMatrix, Change, FfiError, Frame, Image, ImageKind, Images, MAX_SCRIPT_BYTES, Margins,
-    RendererConfig, Session,
+    RendererConfig, Session, library_version,
 };
