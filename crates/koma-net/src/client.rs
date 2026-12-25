@@ -1296,6 +1296,12 @@ mod tests {
         assert!(!logged.contains("PrivateFilm"), "{logged}");
     }
 
+    fn request_complete(req: &[u8], body_len: usize) -> bool {
+        req.windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .is_some_and(|end| req.len() >= end + 4 + body_len)
+    }
+
     #[test]
     fn net_client_works_against_loopback_http_server() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1303,19 +1309,35 @@ mod tests {
         let handle = thread::spawn(move || {
             for idx in 0..6 {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut req_buf = [0u8; 1024];
-                let _ = stream.read(&mut req_buf).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let expected_body = usize::from(idx == 3) * 2;
+                let mut req = Vec::new();
+                let mut chunk = [0u8; 256];
+                while !request_complete(&req, expected_body) {
+                    let n = stream.read(&mut chunk).unwrap();
+                    req.extend_from_slice(&chunk[..n]);
+                }
                 let response = match idx {
                     0 => {
-                        "HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 10\r\n\r\n0123456789"
+                        "HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789"
                     }
-                    1 => "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Test: yes\r\n\r\nhello",
-                    2 => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
-                    3 => "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\ntoolarge",
-                    4 => "HTTP/1.1 302 Found\r\nContent-Length: 5\r\n\r\nnoloc",
+                    1 => {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Test: yes\r\nConnection: close\r\n\r\nhello"
+                    }
+                    2 => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    3 => {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ntoolarge"
+                    }
+                    4 => {
+                        "HTTP/1.1 302 Found\r\nContent-Length: 5\r\nConnection: close\r\n\r\nnoloc"
+                    }
                     _ => "NOT_HTTP\r\n\r\n",
                 };
                 stream.write_all(response.as_bytes()).unwrap();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
             }
         });
 
