@@ -5,6 +5,7 @@ runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
 command: koma
 finish-args:
   - --socket=wayland
@@ -16,10 +17,11 @@ finish-args:
   - --talk-name=org.freedesktop.FileManager1
   - --own-name=org.mpris.MediaPlayer2.io.github.adhupraba.koma
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
   env:
     CARGO_HOME: /run/build/koma/cargo
     FFMPEG_DIR: /app
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
 modules:
   # Header-only Khronos Vulkan-Headers matching xtask/ffmpeg.toml (Apache-2.0).
   - name: vulkan-headers

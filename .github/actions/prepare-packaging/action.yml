@@ -1,8 +1,8 @@
 # Shared setup for the packaging jobs (ADR-0034, ADR-0037, ADR-0038, ADR-0052): the pinned toolchain,
-# system libraries, cached FFmpeg/libass build, build cache, cargo-packager and the release builds of the
-# app and xtask. Takes no inputs and no secrets. Third-party actions are pinned by commit SHA.
+# system libraries, cached FFmpeg/libass build, build cache, cargo-packager, xtask and the release build of the
+# app. Takes no inputs and no secrets. Third-party actions are pinned by commit SHA.
 name: Prepare packaging
-description: Install the pinned toolchain, FFmpeg/libass build, and cargo-packager, then build koma-app and xtask in release mode.
+description: Install the pinned toolchain, FFmpeg/libass build, and cargo-packager, then build xtask and release koma-app.
 
 runs:
   using: composite

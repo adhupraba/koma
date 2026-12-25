@@ -27,9 +27,9 @@ Checked directly in the published `cargo-packager-0.11.8/src/` crate sources:
   comma-separated `Depends:` line in `DEBIAN/control`.
 - `appimage.files` (`src/package/appimage/mod.rs:110-112`): calls `deb::copy_custom_files` into
   `appimage_deb/data`, which `src/package/appimage/appimage:13` copies into `<app>.AppDir`.
-- `appimage.excludedLibs` (`src/config/mod.rs:384-385`, `src/package/appimage/mod.rs:155-162`):
+- `appimage.excludedLibs` (`src/config/mod.rs:388-390`, `src/package/appimage/mod.rs:155-162`):
   passes `--exclude-library <glob>` to `linuxdeploy`.
-- `resources` (`src/config/mod.rs:1703-1710`, `src/package/nsis/mod.rs:94-110`): supports glob
+- `resources` (`src/config/mod.rs:1703-1710`, `src/package/nsis/mod.rs:85-101`): supports glob
   patterns. For NSIS, matched files are installed directly into `$INSTDIR` next to `koma.exe`. When a
   glob matches no files, `glob::glob` returns an empty list, so `resources = ["../../target/package-libs/*.dll"]`
   adds nothing on Linux or macOS.

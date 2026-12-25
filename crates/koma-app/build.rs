@@ -9,6 +9,8 @@
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=Cargo.toml");
+    println!("cargo::rerun-if-changed=icons/icon.ico");
     let mut resource = winresource::WindowsResource::new();
     resource.set_icon("icons/icon.ico");
     resource.compile()

@@ -6,7 +6,7 @@ identity in `crates/koma-app/Cargo.toml`.
 
 ## Local build
 Needs `flatpak`, `flatpak-builder`, the `org.freedesktop.Platform`/`Sdk` 26.08 runtimes and the
-`org.freedesktop.Sdk.Extension.rust-stable` extension. `cargo-sources.json` is generated from `Cargo.lock` with
+`org.freedesktop.Sdk.Extension.rust-stable` and `org.freedesktop.Sdk.Extension.llvm22` extensions. `cargo-sources.json` is generated from `Cargo.lock` with
 `flatpak-cargo-generator.py` from the flatpak-builder-tools project and is not committed.
 
 ```sh

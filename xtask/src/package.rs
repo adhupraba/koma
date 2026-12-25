@@ -159,9 +159,6 @@ pub fn run_with(
     if let Err(reason) = ffmpeg::env::ready(sys) {
         bail!("FFmpeg is {reason}");
     }
-    for (key, value) in ffmpeg::env::environment(os, sys) {
-        sys.set_child_env(&key, &value);
-    }
     let identity = identity::read(sys)?;
     // cargo-packager canonicalises --out-dir only when it exists (cli/mod.rs:116-121).
     remove_dir_if_present(sys, OUT_DIR)
@@ -182,6 +179,11 @@ pub fn run_with(
         }
     }
     tools::install(os, tools, sys, out)?;
+    // Set FFmpeg's runtime library path only after `tools::install`: on Windows, overriding `PATH`
+    // switches `Command::new("tar")` from `System32\tar.exe` (bsdtar) to Git's GNU `tar`.
+    for (key, value) in ffmpeg::env::environment(os, sys) {
+        sys.set_child_env(&key, &value);
+    }
     run_checked(sys, "cargo", &BUILD)?;
     let expected = format!("{} {version}", identity.product_name);
     match os {
@@ -491,7 +493,8 @@ fn version_info_script(exe: &str) -> String {
 /// PowerShell that runs `exe --check-runtime` with `PATH` restricted to Windows system folders.
 fn runtime_check_script(exe: &str) -> String {
     format!(
-        "$env:PATH = \"$env:SystemRoot\\System32;$env:SystemRoot\"; \
+        "$ErrorActionPreference = 'Stop'; \
+         $env:PATH = \"$env:SystemRoot\\System32;$env:SystemRoot\"; \
          $p = Start-Process -FilePath '{exe}' -ArgumentList '--check-runtime' -Wait -PassThru; \
          exit $p.ExitCode"
     )
@@ -519,12 +522,12 @@ fn expect_equal(what: &str, actual: &str, expected: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// Fails unless `actual` looks like a `--check-runtime` report for FFmpeg and libass.
+/// Fails unless `actual` looks like a `--check-runtime` report for FFmpeg, libass and audio.
 fn expect_runtime_report(what: &str, actual: &str) -> anyhow::Result<()> {
     let actual = actual.trim();
     ensure!(
-        actual.contains("ffmpeg ") && actual.contains("libass="),
-        "{what} printed `{actual}`, expected ffmpeg and libass runtime report"
+        actual.contains("ffmpeg ") && actual.contains("libass=") && actual.contains("audio="),
+        "{what} printed `{actual}`, expected ffmpeg, libass and audio runtime report"
     );
     Ok(())
 }
@@ -860,6 +863,10 @@ publisher = "Koma contributors"
     fn runtime_check_script_restricts_path() {
         let script = runtime_check_script(EXE);
         assert!(
+            script.contains("$ErrorActionPreference = 'Stop'"),
+            "{script}"
+        );
+        assert!(
             script.contains(r#"$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot""#),
             "{script}"
         );
@@ -913,10 +920,8 @@ publisher = "Koma contributors"
         let mut sys = linux();
         package(HostOs::Linux, &mut sys).unwrap();
         assert_eq!(
-            sys.commands[..6],
+            sys.commands[..4],
             [
-                "[env] FFMPEG_DIR=/ws/.ffmpeg/install".to_owned(),
-                "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib".to_owned(),
                 format!("[remove] {P}"),
                 format!("[mkdir] {P}"),
                 format!("[remove] {S}"),
@@ -930,8 +935,6 @@ publisher = "Koma contributors"
         let mut sys = linux();
         package(HostOs::Linux, &mut sys).unwrap();
         let mut expected = vec![
-            "[env] FFMPEG_DIR=/ws/.ffmpeg/install".to_owned(),
-            "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib".to_owned(),
             format!("[remove] {P}"),
             format!("[mkdir] {P}"),
             format!("[remove] {S}"),
@@ -941,6 +944,8 @@ publisher = "Koma contributors"
             expected.push(format!("[copy] .ffmpeg/install/lib/{lib} {S}/{lib}"));
         }
         expected.extend([
+            "[env] FFMPEG_DIR=/ws/.ffmpeg/install".to_owned(),
+            "[env] LD_LIBRARY_PATH=/ws/.ffmpeg/install/lib".to_owned(),
             "cargo build --release --locked -p koma-app".to_owned(),
             format!(
                 "env -u LD_LIBRARY_PATH LDAI_RUNTIME_FILE={RUNTIME} APPIMAGE_EXTRACT_AND_RUN=1 cargo packager --release -p koma-app --out-dir {P} --formats deb,appimage"
@@ -1022,14 +1027,16 @@ publisher = "Koma contributors"
 
     #[test]
     fn appimage_bad_runtime_report_fails() {
-        let sys = linux().with_capture(
-            &format!(
-                "env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {APPIMAGE} --check-runtime"
-            ),
-            "ffmpeg ok\n",
-        );
-        let error = error_of(HostOs::Linux, sys);
-        assert!(error.contains("runtime report"), "{error}");
+        for bad in ["ffmpeg ok\n", "ffmpeg ok; libass=0x1705000\n"] {
+            let sys = linux().with_capture(
+                &format!(
+                    "env -u LD_LIBRARY_PATH APPIMAGE_EXTRACT_AND_RUN=1 {APPIMAGE} --check-runtime"
+                ),
+                bad,
+            );
+            let error = error_of(HostOs::Linux, sys);
+            assert!(error.contains("runtime report"), "{bad}: {error}");
+        }
     }
 
     #[test]
@@ -1158,12 +1165,12 @@ publisher = "Koma contributors"
         let mut sys = macos();
         package(HostOs::MacOs, &mut sys).unwrap();
         let mut expected = vec![
-            "[env] FFMPEG_DIR=/ws/.ffmpeg/install".to_owned(),
-            "[env] DYLD_LIBRARY_PATH=/ws/.ffmpeg/install/lib".to_owned(),
             format!("[remove] {P}"),
             format!("[mkdir] {P}"),
             format!("[remove] {S}"),
             format!("[mkdir] {S}"),
+            "[env] FFMPEG_DIR=/ws/.ffmpeg/install".to_owned(),
+            "[env] DYLD_LIBRARY_PATH=/ws/.ffmpeg/install/lib".to_owned(),
             "cargo build --release --locked -p koma-app".to_owned(),
             format!("cargo packager --release -p koma-app --out-dir {P} --formats app"),
             format!("[mkdir] {P}/Koma.app/Contents/Frameworks"),
@@ -1253,8 +1260,6 @@ publisher = "Koma contributors"
         let mut sys = windows();
         package(HostOs::Windows, &mut sys).unwrap();
         let mut expected = vec![
-            r"[env] FFMPEG_DIR=C:\ws\.ffmpeg\install".to_owned(),
-            r"[env] PATH=C:\ws\.ffmpeg\install\bin".to_owned(),
             format!("[remove] {P}"),
             format!("[mkdir] {P}"),
             format!("[remove] {S}"),
@@ -1264,6 +1269,8 @@ publisher = "Koma contributors"
             expected.push(format!("[copy] .ffmpeg/install/bin/{dll} {S}/{dll}"));
         }
         expected.extend([
+            r"[env] FFMPEG_DIR=C:\ws\.ffmpeg\install".to_owned(),
+            r"[env] PATH=C:\ws\.ffmpeg\install\bin".to_owned(),
             "cargo build --release --locked -p koma-app".to_owned(),
             format!("cargo packager --release -p koma-app --out-dir {P} --formats nsis"),
             format!(
