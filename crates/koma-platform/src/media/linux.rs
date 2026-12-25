@@ -810,6 +810,8 @@ mod tests {
         backend.set_playback(PlaybackStatus::Paused).unwrap();
         assert_props_changed(&wait_reply(&incoming), "PlaybackStatus");
 
+        // Send Position before Metadata so waiting for Metadata's PropertiesChanged guarantees Position was drained.
+        backend.set_position(12_345).unwrap();
         let meta = SanitizedNowPlaying {
             title: Some("Glass Harbour".to_owned()),
             subtitle: Some("Alice".to_owned()),
@@ -820,7 +822,6 @@ mod tests {
         backend.set_metadata(&meta).unwrap();
         assert_props_changed(&wait_reply(&incoming), "Metadata");
 
-        backend.set_position(12_345).unwrap();
         call!(IFACE_PROPS, "Get", (IFACE_PLAYER, "Position"));
         let pos: OwnedValue = wait_reply(&incoming).body().deserialize().unwrap();
         assert_eq!(pos.downcast_ref::<i64>().unwrap(), 12_345);
