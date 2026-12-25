@@ -4,9 +4,10 @@ Operating system integration that neither Slint nor winit provides
 ([ADR-0019](../../docs/adr/0019-workspace-and-crate-boundaries.md)). It reads two settings of the Linux desktop (the
 order of the window buttons per [ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md) and reduced motion per
 [ADR-0016](../../docs/adr/0016-motion-system.md)) and provides cross-platform OS credential storage with an in-memory
-session-only fallback ([ADR-0029](../../docs/adr/0029-network-tls-and-credentials.md)). It also provides a single-instance process lock and OS
-media keys / now-playing controls (MPRIS2 over `zbus 5` on Linux; `Unsupported` stubs on Windows and macOS until those
-machines are available). On Windows and macOS the window code (tasks 18 and 19 of the
+session-only fallback ([ADR-0029](../../docs/adr/0029-network-tls-and-credentials.md)). It also provides a single-instance process lock, OS media keys / now-playing controls (MPRIS2 over `zbus 5` on Linux;
+`Unsupported` stubs on Windows and macOS), sleep inhibition (XDG Desktop Portal Inhibit on Linux; `Unsupported` stubs on
+Windows and macOS), and file-manager reveal (`org.freedesktop.FileManager1` on Linux; `Unsupported` stubs on Windows and
+macOS) until those machines are available. On Windows and macOS the window code (tasks 18 and 19 of the
 [step 7 plan](../../docs/superpowers/plans/2026-12-23-phase1-step7-koma-ui.md)) also waits for those machines.
 
 ## Public API
@@ -16,6 +17,8 @@ machines are available). On Windows and macOS the window code (tasks 18 and 19 o
 - `CredentialStore` — `open()`, `session_only()`, `mode()`, `set(key, secret)`, `get(key)`, `delete(key)`. On Linux, `open()` synchronously connects to D-Bus Secret Service (call off the UI thread). On Windows and macOS, the native store constructors return `Ok` lazily and unavailability surfaces on the first `set`, `get`, or `delete`.
 - `LOCK_FILE_NAME`, `InstanceError`, `InstanceLock::acquire(dir)` — exclusive non-blocking process lock (`std::fs::File::try_lock()` on `koma.lock`) with redacted `Debug` and static errors, held before opening `user.db` and `library.db`.
 - `MPRIS_BUS_NAME`, `MPRIS_OBJECT_PATH`, `DISPLAY_NAME`, `PlaybackStatus`, `NowPlaying`, `MediaCommand`, `MediaControlsError`, `MediaControls` — OS media keys and now-playing controls. Linux exposes MPRIS2 directly over Koma's existing `zbus 5` dependency; Windows and macOS return `Err(MediaControlsError::Unsupported)` until native SMTC and `MPNowPlayingInfoCenter` adapters are tested on those machines.
+- `SleepError`, `SleepInhibit::acquire(reason)` — RAII sleep and idle inhibition guard released on drop. Linux calls `org.freedesktop.portal.Inhibit.Inhibit("", 12, {"reason": reason})` and closes the returned request handle on drop (`zbus 5`); Windows and macOS return `Err(SleepError::Unsupported)`. Call and drop off the UI thread.
+- `RevealError`, `reveal_in_file_manager(path)` — validates an absolute, NUL-free existing path and reveals it in the file manager with redacted errors and logs. Linux calls `org.freedesktop.FileManager1.ShowItems(&[uri], "")` with RFC 3986 percent-encoding over `zbus 5`; Windows and macOS return `Err(RevealError::Unsupported)`. Call off the UI thread.
 - `linux::watch(report)` — starts a thread that reads the settings and calls `report` there: once at the start and again
   after each change that Koma cares about.
 - `linux::DesktopSettings` — `button_layout`, the input for `koma_ui::chrome::button_order`, and `reduced_motion`. `None`
