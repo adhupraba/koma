@@ -111,7 +111,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Measures 50,000 files where a second source holding 25,000 files has been removed before `clean_up`.
+/// Measures 50,000 files where a second source holding 25,000 episodes and other videos has been removed before
+/// `clean_up` (while the kept half also has 1% gone and 3 excluded folders).
 fn half_hidden() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let databases = Databases::open(folder.path())?;

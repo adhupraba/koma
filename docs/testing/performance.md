@@ -854,7 +854,7 @@ folders are left out, one with a seventh of the films. The median and the 95th p
 ### Library queries with cached hidden sets (2026-12-25)
 `cargo run --release -p koma-db --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS, release build, 200 iterations per query, single run) after caching hidden file and item ids in per-reader memory `TEMP` tables (`temp.hidden_files`, `temp.hidden` indexed by rowid), invalidated only when `library.db` `data_version` changes or `user.sources` / excluded `user.source_folders` change:
 
-| Query at 50,000 items (ms: p50 / p95 / longest) | Standard (1% gone, 3 excluded folders) | Half-hidden (25,000 files in removed source) |
+| Query at 50,000 items (ms: p50 / p95 / longest) | Standard (1% gone, 3 excluded folders) | Half-hidden (25,000 files in removed source; episodes/other) |
 |---|---|---|
 | Cold rebuild (`temp.hidden_files` + `temp.hidden`) | — | 17.87 (one time) |
 | Row: recently added (60 cards) | 1.29 / 1.34 / 5.07 | 2.57 / 2.73 / 4.45 |

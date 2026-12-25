@@ -172,26 +172,26 @@ fn read_versions(tx: &Transaction<'_>) -> Result<(i64, i64), DbError> {
     )
 }
 
+enum PendingCache {
+    Unchanged,
+    UserVersion(i64),
+    Rebuilt(HiddenCache),
+}
+
 fn ensure_hidden(
     tx: &Transaction<'_>,
-    cache: &mut Option<HiddenCache>,
-    #[cfg(test)] rebuilds: &mut u32,
-) -> Result<(), DbError> {
+    cache: Option<&HiddenCache>,
+) -> Result<PendingCache, DbError> {
     let (library_version, user_version) = read_versions(tx)?;
-    if cache
-        .as_ref()
-        .is_some_and(|c| c.library_version == library_version && c.user_version == user_version)
+    if cache.is_some_and(|c| c.library_version == library_version && c.user_version == user_version)
     {
-        return Ok(());
+        return Ok(PendingCache::Unchanged);
     }
     let (sources, excluded) = read_visibility(tx)?;
-    if let Some(c) = cache.as_mut()
-        && c.library_version == library_version
-        && c.sources == sources
-        && c.excluded == excluded
-    {
-        c.user_version = user_version;
-        return Ok(());
+    if cache.is_some_and(|c| {
+        c.library_version == library_version && c.sources == sources && c.excluded == excluded
+    }) {
+        return Ok(PendingCache::UserVersion(user_version));
     }
     let refreshed = tx
         .execute("DELETE FROM temp.hidden", [])
@@ -199,17 +199,12 @@ fn ensure_hidden(
         .and_then(|_| tx.execute(REFRESH_HIDDEN_FILES, []))
         .and_then(|_| tx.execute(REFRESH_HIDDEN_ITEMS, []));
     FILE.sqlite(refreshed)?;
-    *cache = Some(HiddenCache {
+    Ok(PendingCache::Rebuilt(HiddenCache {
         library_version,
         user_version,
         sources,
         excluded,
-    });
-    #[cfg(test)]
-    {
-        *rebuilds += 1;
-    }
-    Ok(())
+    }))
 }
 
 type Visibility = (Vec<i64>, Vec<(i64, String)>);
@@ -541,14 +536,22 @@ impl Databases {
         } = &mut *reader;
         FILE.sqlite(connection.transaction_with_behavior(TransactionBehavior::Deferred))
             .and_then(|tx| {
-                ensure_hidden(
-                    &tx,
-                    cache,
-                    #[cfg(test)]
-                    rebuilds,
-                )?;
+                let pending = ensure_hidden(&tx, cache.as_ref())?;
                 let out = run(&tx)?;
-                FILE.sqlite(tx.commit().map(|()| out))
+                FILE.sqlite(tx.commit()).map(|()| {
+                    match (pending, cache.as_mut()) {
+                        (PendingCache::UserVersion(user_version), Some(c)) => {
+                            c.user_version = user_version;
+                        }
+                        (PendingCache::Rebuilt(next), _) => {
+                            *cache = Some(next);
+                            #[cfg(test)]
+                            (*rebuilds += 1);
+                        }
+                        _ => {}
+                    }
+                    out
+                })
             })
     }
 
