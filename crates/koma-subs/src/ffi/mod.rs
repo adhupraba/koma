@@ -289,6 +289,7 @@ pub(super) type MessageCallback =
     unsafe extern "C" fn(level: c_int, fmt: *const c_char, args: *mut c_void, data: *mut c_void);
 
 unsafe extern "C" {
+    fn ass_library_version() -> c_int;
     pub(super) fn ass_library_init() -> *mut AssLibrary;
     pub(super) fn ass_library_done(priv_: *mut AssLibrary);
     pub(super) fn ass_set_message_cb(
@@ -343,6 +344,14 @@ unsafe extern "C" {
     pub(super) fn ass_flush_events(track: *mut AssTrack);
     pub(super) fn ass_set_check_readorder(track: *mut AssTrack, check_readorder: c_int);
     pub(super) fn ass_free_track(track: *mut AssTrack);
+}
+
+/// Returns the version integer reported by the loaded libass library (`LIBASS_VERSION`).
+#[must_use]
+pub fn library_version() -> i32 {
+    // SAFETY: `ass_library_version` takes no arguments, has no preconditions and returns the
+    // compile-time version integer of the loaded libass library.
+    unsafe { ass_library_version() }
 }
 
 // --- Pure boundary helpers ---
@@ -1384,5 +1393,10 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn library_version_reports_pinned_libass_version() {
+        assert_eq!(library_version(), 0x0170_5000);
     }
 }

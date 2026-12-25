@@ -60,6 +60,9 @@ jobs:
           version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml)"
           test -n "$version"
           test "$(cat target/flatpak/version.txt)" = "Koma $version"
+          flatpak run "$APP_ID" --check-runtime | tee target/flatpak/runtime.txt
+          grep -q 'ffmpeg ' target/flatpak/runtime.txt
+          grep -q 'libass=' target/flatpak/runtime.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-06)
         with:
           name: koma-flatpak

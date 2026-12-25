@@ -52,6 +52,7 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
 - libass bridge (re-exported at the crate root; `Library`, `Renderer` and `Track` stay private to `ffi`):
   `Session::{new, add_font, load_script, reset_track, codec_private, chunk, flush_events, configure,
   render}` (`reset_track` gives an empty track with the `ReadOrder` check on and keeps added fonts),
+  `library_version()` (returns the loaded libass `LIBASS_VERSION` integer, `0x0170_5000` for 0.17.5),
   `Frame` (`change`, `matrix`, `images`), `Image` (private fields with `x`, `y`, `width`, `height`,
   `colour`, `opacity`, `kind`, `row`), `Images`, `ImageKind`, `AssMatrix`, `Change`, `RendererConfig`,
   `Margins`, `FfiError` and `MAX_SCRIPT_BYTES` (16 MiB). `Session::render` returns `Frame<'_>`.
