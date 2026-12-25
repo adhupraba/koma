@@ -70,7 +70,6 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-110 | `gilrs` finds gamepads inside Flatpak, and its libudev dependency is met in each Linux package | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | the gamepad task (step 11) | Claude | Open |
 | V-111 | KDE Plasma offers the button order and the reduced-motion setting through the settings portal | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | when a KDE session is available; `koma-platform` reads GNOME's button order and both GNOME's and the shared reduced-motion setting, not yet the shared `button-placement` | Claude | Open |
 | V-37 | Protocol crates per source (SMB first, via S6) | [design §9](superpowers/specs/2026-12-01-koma-design.md#9-sources) | S6, then per source | Claude | Open |
-| V-38 | `souvlaki` for media keys and now playing | [design §10.3](superpowers/specs/2026-12-01-koma-design.md#103-input-and-focus--adr-0013) | phase 1 | Claude | Open |
 | V-39 | `cargo-about` for third-party notices | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 | Claude | Open |
 | | **Network** | | | | |
 | V-41 | System proxy support per OS with `ureq` (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` env vars work; `ureq` offers opt-in `win-system-proxy` for Windows registry proxies without PAC/WPAD, while macOS GUI proxy settings are not read automatically) | [ADR-0029](adr/0029-network-tls-and-credentials.md), [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md) | phase 1/OS check on Windows and macOS | Claude | Open |
@@ -102,11 +101,12 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
 
 ## Closed on 2026-12-25
-Closed by building `koma-net` (phase 1 step 9-1, [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md)).
+Closed by building `koma-net` (phase 1 step 9-1, [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md)) and `koma-platform` media controls (phase 1 step 10-2).
 
 | Former assumption | Outcome | Recorded in |
 |---|---|---|
 | V-30: CDLA-Permissive-2.0 data (`webpki-roots`) if it appears in the tree | `webpki-root-certs 1.0.12` (`CDLA-Permissive-2.0`) appeared only as a `wasm32`-scoped transitive dependency of `rustls-platform-verifier 0.7.1`; never shipped on desktop; crate-scoped exception added in `deny.toml` | [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md) |
+| V-38: `souvlaki` for media keys and now playing | checked 2026-12-25: `souvlaki` 0.9.3 (MIT) calls `.unwrap()` on the Linux `use_zbus` service loop and duration conversion, `config.hwnd.expect(...)` on Windows, and uses legacy `objc` 0.2.7 on macOS; rejected in favour of direct MPRIS2 over Koma's existing `zbus` 5 on Linux (zero new deps) with `Unsupported` stubs on Windows/macOS until those machines are available | [koma-platform README](../crates/koma-platform/README.md), [step 10-2 design](superpowers/specs/2026-12-25-koma-platform-instance-and-media-design.md) |
 | V-40: HTTP client crate on rustls | chose `ureq 3.6` (`rustls-no-provider`, `platform-verifier`, `socks-proxy`, `gzip`) with `rustls 0.23` (`ring`) — blocking to match `TitleSearch`, `koma-library`, and `koma-db`, with OS certificate verification and no Tokio dependency | [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md) |
 
 ## Closed on 2026-12-24
