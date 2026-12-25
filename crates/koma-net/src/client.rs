@@ -1312,11 +1312,13 @@ mod tests {
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();
+                // Request 3 is `POST /p` with the 2-byte body `b"hi"`.
                 let expected_body = usize::from(idx == 3) * 2;
                 let mut req = Vec::new();
                 let mut chunk = [0u8; 256];
                 while !request_complete(&req, expected_body) {
                     let n = stream.read(&mut chunk).unwrap();
+                    assert!(n > 0, "unexpected EOF while reading request {idx}");
                     req.extend_from_slice(&chunk[..n]);
                 }
                 let response = match idx {
