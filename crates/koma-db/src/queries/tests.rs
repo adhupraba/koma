@@ -961,7 +961,8 @@ fn a_file_that_cannot_be_read_is_an_error() {
         _ => Authorization::Allow,
     };
     let mut reader = sqlite::lock(&library.databases.reader);
-    reader.authorizer(Some(deny)).unwrap();
+    reader.connection.authorizer(Some(deny)).unwrap();
+    reader.cache = None;
     drop(reader);
     for (number, question) in QUESTIONS.iter().enumerate() {
         let error = DbError::Sqlite {
@@ -970,6 +971,69 @@ fn a_file_that_cannot_be_read_is_an_error() {
         };
         assert_eq!(question(&library), Err(error), "question {number}");
     }
+    assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 1);
+
+    // Denying visibility reads or temp refreshes on a cold cache fails without advancing `cache`.
+    for denied in ["sources", "source_folders", "hidden_files", "hidden"] {
+        let mut reader = sqlite::lock(&library.databases.reader);
+        reader.cache = None;
+        reader
+            .connection
+            .authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
+                if matches!(context.action, AuthAction::Read { table_name, .. } if table_name == denied)
+                    || matches!(context.action, AuthAction::Delete { table_name } if table_name == denied)
+                {
+                    Authorization::Deny
+                } else {
+                    Authorization::Allow
+                }
+            }))
+            .unwrap();
+        drop(reader);
+        assert_eq!(
+            library.databases.titles(ALL),
+            Err(DbError::Sqlite {
+                file: DbFile::Library,
+                code: 23
+            }),
+            "denied {denied}"
+        );
+        assert!(sqlite::lock(&library.databases.reader).cache.is_none());
+    }
+
+    // Denying `items` on a warm cache bypasses `ensure_hidden` and exercises the query error path.
+    let mut reader = sqlite::lock(&library.databases.reader);
+    reader
+        .connection
+        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    drop(reader);
+    assert_eq!(library.databases.titles(ALL), Ok(vec![]));
+    let mut reader = sqlite::lock(&library.databases.reader);
+    reader
+        .connection
+        .authorizer(Some(|context: rusqlite::hooks::AuthContext<'_>| {
+            if matches!(
+                context.action,
+                AuthAction::Read {
+                    table_name: "items",
+                    ..
+                }
+            ) {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        }))
+        .unwrap();
+    drop(reader);
+    assert_eq!(
+        library.databases.titles(ALL),
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 23
+        })
+    );
 }
 
 #[test]
@@ -1013,6 +1077,7 @@ fn plan(library: &Library, sql: &str) -> String {
     let reader = sqlite::lock(&library.databases.reader);
     // The plan is made before the values are known.
     let mut statement = reader
+        .connection
         .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
         .unwrap();
     let values = vec![0; statement.parameter_count()];
@@ -1035,13 +1100,166 @@ fn lists_come_from_indexes() {
         let scan = format!("SCAN i USING COVERING INDEX {index}\n");
         assert!(plan.starts_with(&scan), "{plan}");
         assert!(!plan.contains("ORDER BY"), "{plan}");
-        assert!(plan.contains("USING COVERING INDEX files_gone"), "{plan}");
         assert!(
             !plan.contains("SCAN files") && !plan.contains("SCAN e"),
             "{plan}"
         );
         assert!(!plan.contains("SCAN user_state"), "{plan}");
     }
+    let refresh_files = plan(&library, REFRESH_HIDDEN_FILES);
+    assert!(
+        refresh_files.contains("USING COVERING INDEX files_gone"),
+        "{refresh_files}"
+    );
+    assert!(!refresh_files.contains("SCAN files"), "{refresh_files}");
+    let refresh_items = plan(&library, REFRESH_HIDDEN_ITEMS);
+    assert!(
+        refresh_items.contains("USING COVERING INDEX item_files_by_file"),
+        "{refresh_items}"
+    );
+    assert!(
+        refresh_items.contains("SEARCH o USING PRIMARY KEY (item=?)"),
+        "{refresh_items}"
+    );
+    assert!(
+        !refresh_items.contains("SCAN item_files"),
+        "{refresh_items}"
+    );
+}
+
+#[test]
+fn hidden_cache_tracks_visibility_without_rebuilding_for_playback_state() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let kept = library.item(
+        ItemKind::Film,
+        "Second Copy",
+        Some(1995),
+        "Excluded/keep.mkv",
+        2,
+    );
+    let kept_other = library.file("Kept/copy.mkv");
+    library.write(2, |batch| {
+        batch.add_part(kept, kept_other, 2).unwrap();
+    });
+    let removed_source = library.databases.user().add_source("Old", "/old").unwrap();
+    let old_stat = stat("old.mkv");
+    let old_film = library.write(3, |batch| {
+        let old_file = batch
+            .save_file(&VPath::new(removed_source, "old.mkv").unwrap(), old_stat)
+            .unwrap();
+        let item = batch
+            .add_item(ItemKind::Film, "Old Film", Some(1990))
+            .unwrap();
+        batch.add_part(item, old_file, 1).unwrap();
+        item
+    });
+
+    assert_eq!(
+        library.databases.titles(ALL).unwrap(),
+        vec![old_film, kept, film]
+    );
+    assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 1);
+
+    // Repeating a query with no database writes hits the data_version fast path.
+    assert_eq!(library.databases.titles(ALL).unwrap().len(), 3);
+    assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 1);
+
+    // Saving position or watched state changes user_db only and must not rebuild temp tables.
+    let v_before = sqlite::lock(&library.databases.reader)
+        .cache
+        .as_ref()
+        .unwrap()
+        .user_version;
+    library.position(film, 42, 4);
+    library.watch(kept);
+    assert_eq!(
+        library.databases.titles(ALL).unwrap(),
+        vec![old_film, kept, film]
+    );
+    assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 1);
+    assert_ne!(
+        sqlite::lock(&library.databases.reader)
+            .cache
+            .as_ref()
+            .unwrap()
+            .user_version,
+        v_before
+    );
+
+    // Excluding a folder invalidates and rebuilds; `kept` stays visible via its second file.
+    library.leave_out("Excluded");
+    assert_eq!(
+        library.databases.titles(ALL).unwrap(),
+        vec![old_film, kept, film]
+    );
+    assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 2);
+
+    // Removing a source invalidates and hides its files immediately before `clean_up`.
+    library
+        .databases
+        .user()
+        .remove_source(removed_source)
+        .unwrap();
+    assert_eq!(library.databases.titles(ALL).unwrap(), vec![kept, film]);
+    assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 3);
+
+    // Marking a file gone in `library.db` invalidates and rebuilds immediately.
+    // Failing the query on a stale or cold cache rolls back temp tables without advancing cache state.
+    library.gone("Glass Harbour 1994.mkv");
+    assert_denied_items_rolls_back(&library, false, 3, kept);
+    assert_denied_items_rolls_back(&library, true, 4, kept);
+}
+
+fn assert_denied_items_rolls_back(
+    library: &Library,
+    cold: bool,
+    rebuilds_before: u32,
+    kept: ItemId,
+) {
+    {
+        let mut reader = sqlite::lock(&library.databases.reader);
+        if cold {
+            reader.cache = None;
+        }
+        reader
+            .connection
+            .authorizer(Some(|context: rusqlite::hooks::AuthContext<'_>| {
+                if matches!(
+                    context.action,
+                    AuthAction::Read {
+                        table_name: "items",
+                        ..
+                    }
+                ) {
+                    Authorization::Deny
+                } else {
+                    Authorization::Allow
+                }
+            }))
+            .unwrap();
+    }
+    assert_eq!(
+        library.databases.titles(ALL),
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 23
+        })
+    );
+    {
+        let reader = sqlite::lock(&library.databases.reader);
+        assert_eq!(reader.cache.is_none(), cold);
+        assert_eq!(reader.rebuilds, rebuilds_before);
+    }
+    sqlite::lock(&library.databases.reader)
+        .connection
+        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    assert_eq!(library.databases.titles(ALL).unwrap(), vec![kept]);
+    assert_eq!(
+        sqlite::lock(&library.databases.reader).rebuilds,
+        rebuilds_before + 1
+    );
 }
 
 #[test]

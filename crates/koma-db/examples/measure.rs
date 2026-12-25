@@ -107,6 +107,78 @@ fn main() -> Result<(), Box<dyn Error>> {
             asked.map_err(Box::<dyn Error>::from)
         })?;
     }
+    half_hidden()?;
+    Ok(())
+}
+
+/// Measures 50,000 files where a second source holding 25,000 episodes and other videos has been removed before
+/// `clean_up` (while the kept half also has 1% gone and 3 excluded folders).
+fn half_hidden() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let databases = Databases::open(folder.path())?;
+    let kept = fill(&databases, folder.path(), 25_000)?;
+    let removed = databases.user().add_source("Archive", "/archive")?;
+    for chunk in 0..50 {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + chunk as u64 * 8640);
+        databases.write(now, |batch| {
+            for offset in chunk * 500..(chunk + 1) * 500 {
+                add(batch, removed, 25_000 + offset, 50_000)?;
+            }
+            Ok(())
+        })?;
+    }
+    databases.user().remove_source(removed)?;
+    println!("\n50000 files, 25000 hidden (removed source before clean_up):");
+    println!(
+        "{:44} {:>7} {:>7} {:>7} {:>7}",
+        "ms", "p50", "p95", "longest", "rows"
+    );
+    // Measure one cold rebuild before steady-state timings.
+    let cold_started = Instant::now();
+    let _ = databases.titles(row(None, None))?;
+    println!(
+        "{:44} {:7.2} ms (cold rebuild)",
+        "cache rebuild",
+        cold_started.elapsed().as_secs_f64() * 1000.0
+    );
+    shelves(&databases)?;
+    for progress in [None, Some(Progress::Unwatched), Some(Progress::InProgress)] {
+        let query = TitleQuery {
+            kind: Some(TitleKind::Show),
+            progress,
+            order: TitleOrder::Added,
+            limit: None,
+        };
+        let name = format!(
+            "grid: Show, Added, {}",
+            progress.map_or("all".to_owned(), |p| format!("{p:?}"))
+        );
+        time(&name, || databases.titles(query).map(|ids| ids.len()))?;
+    }
+    let key = ItemKey::file(size(0), &hash(0));
+    let mut times = Vec::with_capacity(RUNS);
+    let mut rows = 0;
+    for step in 1..=RUNS {
+        databases.user().set_position(
+            &key,
+            koma_core::MediaTime::from_nanos(step as i64 * 1_000_000_000),
+            SystemTime::now(),
+        )?;
+        let started = Instant::now();
+        let ids = databases.titles(row(None, None))?;
+        rows = databases.cards(&ids)?.len();
+        times.push(started.elapsed());
+    }
+    times.sort();
+    let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+    println!(
+        "{:44} {:7.2} {:7.2} {:7.2} {rows:7}",
+        "row: recently added after set_position",
+        ms(times[RUNS / 2]),
+        ms(times[RUNS * 95 / 100]),
+        ms(times[RUNS - 1]),
+    );
+    let _ = kept;
     Ok(())
 }
 

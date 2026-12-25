@@ -56,7 +56,7 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - A database moves together with its `-wal`, `-shm` and `-journal` files (`files::rename`).
 - What the screens read has a third connection, which only reads both files and waits for no batch; it sees what was committed. It must close first (`Databases::reader`).
 - `items.sort_title` is written wherever a title is (`title::sort_title`). Triggers keep the table `search` as `items` is.
-- Every question starts with `hidden!`, or it shows files that are gone or left out.
+- Hidden files and items are cached per reader in memory-backed `TEMP` tables (`temp.hidden_files`, `temp.hidden` indexed by rowid) and refreshed inside the query's `Deferred` transaction only when `library.db` `data_version` changes or `user.sources` / excluded `user.source_folders` change (never on playback-state writes). Every visibility-aware query reads through `with_hidden` and `temp.hidden*`, or it shows files that are gone or left out.
 - Any thread can use `Databases`. Each file has one connection behind its own lock for changes. A batch holds the lock of `library.db` and takes that of
   `user.db` for one change at a time, never the other way round; so saving a position never waits for a scan, and the two cannot block each other.
   Inside `write` neither `write`, `files` nor `clean_up` may be used, because the lock is not reentrant.
