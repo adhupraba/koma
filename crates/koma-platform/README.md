@@ -40,7 +40,16 @@ macOS) until those machines are available. On Windows and macOS the window code 
   [ADR-0061](../../docs/adr/0061-mutants-of-other-systems-left-out.md)).
 - No `unsafe` code yet; the Windows and macOS window code will need some (ADR-0019).
 
-## Facts (checked 2026-12-23, credentials and media checked 2026-12-25)
+## Facts (checked 2026-12-23; credentials, media, sleep and reveal checked 2026-12-25)
+- Sleep inhibition on Linux uses the XDG Desktop Portal
+  ([`org.freedesktop.portal.Inhibit`](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Inhibit.html))
+  with flags `12` (`Suspend | Idle`) over a dedicated `zbus::Connection` and releases via `org.freedesktop.portal.Request.Close()`
+  on drop; dropping the dedicated connection also ends the inhibition if `Close()` fails or times out.
+- File-manager reveal on Linux uses
+  [`org.freedesktop.FileManager1.ShowItems`](https://www.freedesktop.org/wiki/Specifications/file-manager-interface/).
+  Flatpak allows `org.freedesktop.portal.*` automatically, whereas `org.freedesktop.FileManager1` requires
+  `--talk-name=org.freedesktop.FileManager1` in `packaging/flatpak/io.github.adhupraba.koma.yml` once `finish-args:` are
+  added in step 11.
 - Credentials use `keyring-core` 1.1.0 with per-OS stores from the `keyring` 4.2.0 ecosystem (all `MIT OR Apache-2.0`):
   `zbus-secret-service-keyring-store` 1.0.1 (`crypto-rust`, uses `zbus` 5 matching Slint, no `tokio`),
   `windows-native-keyring-store` 1.1.0 (`windows-sys` 0.61.2), and `apple-native-keyring-store` 1.0.3 (`keychain`).

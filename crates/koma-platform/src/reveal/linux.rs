@@ -139,6 +139,18 @@ mod tests {
                             let _ = bus.send(&reply).await;
                         } else {
                             assert_eq!(member, Some("ShowItems"));
+                            assert_eq!(
+                                header.destination().map(zbus::names::BusName::as_str),
+                                Some(SERVICE)
+                            );
+                            assert_eq!(
+                                header.path().map(zbus::zvariant::ObjectPath::as_str),
+                                Some(PATH)
+                            );
+                            assert_eq!(
+                                header.interface().map(zbus::names::InterfaceName::as_str),
+                                Some(IFACE)
+                            );
                             let payload: (Vec<String>, String) = msg.body().deserialize().unwrap();
                             let _ = tx.send(payload);
                             let reply = match mode {
@@ -223,7 +235,7 @@ mod tests {
             reveal_with_bus(
                 Ok(Builder::async_io_unix_stream(client)),
                 path,
-                Duration::from_millis(80)
+                Duration::from_millis(200)
             ),
             Err(RevealError::Unavailable)
         );

@@ -25,8 +25,13 @@ fn validates_path_before_calling_platform() {
     {
         use std::ffi::OsString;
         use std::os::windows::ffi::OsStringExt;
-        let with_nul =
-            OsString::from_wide(&[b'C' as u16, b':' as u16, b'\\' as u16, 0, b'a' as u16]);
+        let with_nul = OsString::from_wide(&[
+            u16::from(b'C'),
+            u16::from(b':'),
+            u16::from(b'\\'),
+            0,
+            u16::from(b'a'),
+        ]);
         assert_eq!(
             reveal_in_file_manager(Path::new(&with_nul)),
             Err(RevealError::InvalidPath)

@@ -241,6 +241,18 @@ mod tests {
                                 let _ = bus.send(&reply).await;
                             }
                             Some("Inhibit") => {
+                                assert_eq!(
+                                    header.destination().map(zbus::names::BusName::as_str),
+                                    Some(SERVICE)
+                                );
+                                assert_eq!(
+                                    header.path().map(zbus::zvariant::ObjectPath::as_str),
+                                    Some(PATH)
+                                );
+                                assert_eq!(
+                                    header.interface().map(zbus::names::InterfaceName::as_str),
+                                    Some(IFACE_INHIBIT)
+                                );
                                 let (window, flags, opts): (
                                     String,
                                     u32,
@@ -259,6 +271,14 @@ mod tests {
                             }
                             _ => {
                                 assert_eq!(member, Some("Close"));
+                                assert_eq!(
+                                    header.destination().map(zbus::names::BusName::as_str),
+                                    Some(SERVICE)
+                                );
+                                assert_eq!(
+                                    header.interface().map(zbus::names::InterfaceName::as_str),
+                                    Some(IFACE_REQUEST)
+                                );
                                 let path = header
                                     .path()
                                     .map(zbus::zvariant::ObjectPath::as_str)
@@ -341,7 +361,7 @@ mod tests {
             acquire_with_bus(
                 Ok(Builder::async_io_unix_stream(client)),
                 "Playing video",
-                Duration::from_millis(80),
+                Duration::from_millis(200),
                 DEADLINE,
             )
             .err(),
@@ -353,7 +373,10 @@ mod tests {
 
     #[test]
     fn drop_tolerates_close_error_and_timeout() {
-        for mode in [CloseMode::Error, CloseMode::Silent] {
+        for (mode, timeout) in [
+            (CloseMode::Error, DEADLINE),
+            (CloseMode::Silent, Duration::from_millis(200)),
+        ] {
             let (client, server) = UnixStream::pair().unwrap();
             let (portal, inhibit_rx, close_rx) = FakePortal::start(server, InhibitMode::Ok, mode);
             let (connection, request_handle) = future::block_on(inhibit(
@@ -363,7 +386,7 @@ mod tests {
             .unwrap();
             let _ = inhibit_rx.recv_timeout(DEADLINE).unwrap();
             assert_eq!(
-                close_with_timeout(&connection, &request_handle, Duration::from_millis(80)),
+                close_with_timeout(&connection, &request_handle, timeout),
                 Err(SleepError::Unavailable)
             );
             assert_eq!(close_rx.recv_timeout(DEADLINE).unwrap(), REQUEST_PATH);

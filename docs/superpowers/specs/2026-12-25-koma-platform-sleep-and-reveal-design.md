@@ -29,7 +29,7 @@ Windows and macOS return explicit `Unsupported` errors until development resumes
 - Specification: [XDG Desktop Portal Inhibit](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Inhibit.html) (checked 2026-12-25).
 - Calls `org.freedesktop.portal.Desktop` at `/org/freedesktop/portal/desktop`, interface `org.freedesktop.portal.Inhibit`, method `Inhibit("", 12, { "reason": reason })`, where `12 = 4 (Suspend) | 8 (Idle)`.
 - Stores the returned `OwnedObjectPath` request handle with the `zbus::Connection`.
-- On `Drop`, calls `org.freedesktop.portal.Request.Close()` on that request handle with a bounded timeout (`2 s`; acquire uses `5 s`). Never panics.
+- On `Drop`, calls `org.freedesktop.portal.Request.Close()` on that request handle with a bounded timeout (`2 s`; acquire uses `5 s`). Never panics. Dropping the dedicated `zbus::Connection` also closes the socket so the portal releases the inhibition automatically even if `Close()` fails or times out.
 - Uses `Value::from(reason)` so option map construction is infallible.
 
 ### Windows and macOS (`sleep/windows.rs`, `sleep/macos.rs`)
@@ -52,6 +52,7 @@ Windows and macOS return explicit `Unsupported` errors until development resumes
 - Encodes the path as a `file://` URI using RFC 3986 unreserved bytes plus `/` (`A-Za-z0-9-._~/`); all other bytes (including spaces, `#`, `?`, `%`, UTF-8, and arbitrary non-UTF-8 Unix bytes) are percent-encoded as uppercase `%XX`.
 - Calls `org.freedesktop.FileManager1` at `/org/freedesktop/FileManager1`, method `ShowItems(&[uri], "")` with a `5 s` bounded timeout.
 - Never logs the path, URI, or raw OS error text.
+- Note for Step 11 Flatpak packaging: unlike `org.freedesktop.portal.*`, calling `org.freedesktop.FileManager1` inside Flatpak requires `--talk-name=org.freedesktop.FileManager1` in `packaging/flatpak/io.github.adhupraba.koma.yml` once `finish-args:` are added.
 
 ### Windows and macOS (`reveal/windows.rs`, `reveal/macos.rs`)
 
