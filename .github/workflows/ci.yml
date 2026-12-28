@@ -90,6 +90,25 @@ jobs:
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           cargo xtask ffmpeg build
+      # "cargo xtask cross-setup" takes this build to run the Windows tests under Wine (ADR-0069).
+      - name: Read the FFmpeg stamp (Windows)
+        id: ffmpeg-stamp
+        if: runner.os == 'Windows' && matrix.job == 'gate'
+        shell: bash
+        run: echo "stamp=$(cat .ffmpeg/install/koma-ffmpeg.stamp)" >> "$GITHUB_OUTPUT"
+      - name: Upload the FFmpeg build (Windows)
+        if: runner.os == 'Windows' && matrix.job == 'gate'
+        # A help for development: its failure must not fail the required check.
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (checked 2026-12-22)
+        with:
+          name: ffmpeg-windows-${{ steps.ffmpeg-stamp.outputs.stamp }}
+          path: .ffmpeg/install
+          # The build is below a hidden folder.
+          include-hidden-files: true
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90
       - name: Save the FFmpeg build
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (checked 2026-12-09)

@@ -49,6 +49,18 @@ pub enum Command {
     FfmpegBuild,
     /// Prints the environment that makes the built FFmpeg usable.
     FfmpegEnv,
+    /// Prepares the checks of Windows and macOS on Linux.
+    CrossSetup {
+        /// Whether Microsoft's licence of the Windows SDK and C runtime is accepted.
+        accept_license: bool,
+    },
+    /// Runs the gates of `ci` for Windows, the tests under Wine.
+    Windows {
+        /// The revision whose merge base with `HEAD` the diff of the mutants starts from.
+        base: String,
+    },
+    /// Runs clippy for macOS.
+    Macos,
     /// Runs one test binary for the mutation gate; cargo calls it as the target runner.
     TestRunner {
         /// The test binary.
@@ -83,6 +95,11 @@ commands:
                      run only the mutation gate of ci
   mutants-full [--shard <k/n>]
                      mutation-test the whole workspace, only shard k of n when given
+  cross-setup [--accept-microsoft-license]
+                     prepare the Windows and macOS checks on Linux (ADR-0069)
+  windows [--base <rev>]
+                     run clippy, tests under Wine, doc tests and mutants for Windows
+  macos              run clippy for macOS
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
   sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set
@@ -123,6 +140,19 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["mutants-full", "--shard", shard] if !shard.starts_with('-') => Ok(Command::MutantsFull {
             shard: Some((*shard).to_owned()),
         }),
+        ["cross-setup"] => Ok(Command::CrossSetup {
+            accept_license: false,
+        }),
+        ["cross-setup", "--accept-microsoft-license"] => Ok(Command::CrossSetup {
+            accept_license: true,
+        }),
+        ["windows"] => Ok(Command::Windows {
+            base: "HEAD".to_owned(),
+        }),
+        ["windows", "--base", base] if !base.starts_with('-') => Ok(Command::Windows {
+            base: (*base).to_owned(),
+        }),
+        ["macos"] => Ok(Command::Macos),
         ["package"] => Ok(Command::Package),
         ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
             tag: (*tag).to_owned(),
@@ -425,6 +455,48 @@ mod tests {
             parse(&args(&["check-identity"])),
             Ok(Command::CheckIdentity)
         );
+    }
+
+    #[test]
+    fn parses_cross_setup_with_and_without_the_licence() {
+        assert_eq!(
+            parse(&args(&["cross-setup"])),
+            Ok(Command::CrossSetup {
+                accept_license: false
+            })
+        );
+        assert_eq!(
+            parse(&args(&["cross-setup", "--accept-microsoft-license"])),
+            Ok(Command::CrossSetup {
+                accept_license: true
+            })
+        );
+        assert!(parse(&args(&["cross-setup", "--accept"])).is_err());
+    }
+
+    #[test]
+    fn parses_windows_with_its_base_and_macos() {
+        assert_eq!(
+            parse(&args(&["windows"])),
+            Ok(Command::Windows {
+                base: "HEAD".to_owned()
+            })
+        );
+        assert_eq!(
+            parse(&args(&["windows", "--base", "origin/main"])),
+            Ok(Command::Windows {
+                base: "origin/main".to_owned()
+            })
+        );
+        assert_eq!(parse(&args(&["macos"])), Ok(Command::Macos));
+        for bad in [
+            &["windows", "--base"][..],
+            &["windows", "--base", "--x"],
+            &["windows", "--shard", "0/2"],
+            &["macos", "--base", "a"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
