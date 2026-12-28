@@ -17,6 +17,16 @@ use super::*;
 
 const SRC: SourceId = SourceId(1);
 
+#[test]
+fn every_video_extension_may_stand_in_a_log() {
+    for extension in VIDEO_EXTENSIONS {
+        assert!(
+            koma_core::redact::LOGGED_EXTENSIONS.contains(extension),
+            "{extension}"
+        );
+    }
+}
+
 fn t(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_700_000_000 + secs)
 }

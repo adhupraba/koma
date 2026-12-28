@@ -13,7 +13,8 @@ platforms.
   `retry_delay`, `is_redirect_status`, `is_retryable_status` (`policy`).
 - `RateLimiter` (`rate_limit`): per-provider request pacing.
 - `DiskCache`, `CachedEntry`, `CacheError` (`cache`): SHA-256-keyed, TTL/LRU on-disk cache with atomic writes.
-- `redact_url`, `short_hash` (`redact`): safe URL redaction helpers (ADR-0028).
+- `redact_url`, `short_hash` (`redact`): safe URL redaction helpers (ADR-0028). `short_hash` is that of `koma-core`,
+  so that one name has one hash in every log line.
 - `fake::FakeHttpClient` (behind feature `fakes` or tests): scripted offline test client.
 
 ## Invariants

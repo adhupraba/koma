@@ -66,6 +66,9 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   tests) — bytes, directory trees, probe results and title search answers in memory:
   `MemoryRandomAccess::{new, with_max_read, failing_at}`, `MemorySource::{new, with_dir, with_dir_error, with_file}`,
   `FakeProbe::{new, with_probe, with_error}` and `FakeSearch::{new, with_results, with_error}`.
+- `redact` ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)) — personal data as a log may show it:
+  `Redacted::{path, file, title, text}` prints `<kind>#<short hash>[.<extension>]`, with an extension only when it is
+  one of `LOGGED_EXTENSIONS`; `short_hash(input)` is the first 8 hexadecimal characters of SHA-256.
 - `hw` ([ADR-0049](../../docs/adr/0049-unforgeable-hardware-tokens-in-core.md)) — unforgeable capability tokens
   and zero-copy hardware surface descriptors shared between `koma-render` and `koma-ffmpeg`:
   `SemiPlanarFormat` (`Nv12`, `P010` with `bit_depth`, `bytes_per_component`, `chroma_dimensions`),

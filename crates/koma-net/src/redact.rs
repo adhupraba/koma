@@ -1,7 +1,8 @@
 //! URL and string redaction helpers (ADR-0028).
 
-use sha2::{Digest, Sha256};
 use url::Url;
+
+pub use koma_core::short_hash;
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
@@ -13,13 +14,6 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
         out.push(HEX[usize::from(byte & 0x0f)] as char);
     }
     out
-}
-
-/// Returns the first 8 lowercase hexadecimal characters of the SHA-256 hash of `input`.
-#[must_use]
-pub fn short_hash(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    hex_lower(&digest[..4])
 }
 
 /// Formats `raw_url` safely for logs and errors: keeps only scheme, host and optional port, followed by a short

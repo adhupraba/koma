@@ -2823,6 +2823,7 @@ version = "0.1.0"
 dependencies = [
  "koma-features",
  "proptest",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
