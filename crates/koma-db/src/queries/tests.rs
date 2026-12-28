@@ -449,6 +449,8 @@ fn favourites_are_films_and_shows_with_the_mark() {
     // A mark on an episode does not count for its show.
     mark(unmarked[0]);
     mark(episodes[0]);
+    // A title with a state is no favourite by that.
+    library.watch(films[1]);
     // A title without a key has no mark.
     library.write(1, |batch| {
         let file = batch.save_file(&library.path("new.mkv"), stat("new.mkv"));
@@ -1123,6 +1125,86 @@ fn genres_come_by_name_with_a_picture() {
         ]
     );
     assert_eq!(genres(TitleKind::Show), [named("Animation", Some(show))]);
+}
+
+#[test]
+fn of_two_films_with_one_key_the_first_stands() {
+    let library = Library::new();
+    let first = library.film("Harbour", 1990, 1);
+    let second = library.film("Harbour again", 1991, 2);
+    let sql = "UPDATE items SET key = (SELECT key FROM items WHERE id = ?1) WHERE id = ?2";
+    sqlite::lock(&library.databases.library)
+        .execute(sql, [first.0, second.0])
+        .unwrap();
+    library.position(first, 60, 3);
+    assert_eq!(library.going(), [first]);
+}
+
+#[test]
+fn an_episode_with_a_state_but_not_watched_is_played_first() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    let key = library.card(episodes[0]).key.unwrap();
+    library.databases.user().set_favourite(&key, true).unwrap();
+    assert_eq!(library.to_play(show), Some(episodes[0]));
+}
+
+#[test]
+fn the_hero_takes_the_unwatched_titles_added_last() {
+    let library = Library::new();
+    let films: Vec<_> = (1..=4)
+        .map(|day| {
+            let film = library.film(&format!("Film {day}"), 1990, day);
+            library.describe(film, &pictured(&[]));
+            film
+        })
+        .collect();
+    assert_eq!(library.databases.featured(1).unwrap(), [films[3]]);
+    // Of two added at the same time, the one added to the library last.
+    let twin = library.film("Twin", 1990, 4);
+    library.describe(twin, &pictured(&[]));
+    assert_eq!(library.databases.featured(1).unwrap(), [twin]);
+    // One that is gone is not shown.
+    library.gone("Film 4 1990.mkv");
+    assert_eq!(library.databases.featured(2).unwrap(), [twin, films[2]]);
+}
+
+#[test]
+fn a_title_of_both_parts_of_the_hero_stands_at_its_first_place() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    library.describe(show, &pictured(&[]));
+    library.finish(episodes[0], 1);
+    // The show counts only what is to be seen, so without the watched episode it is unwatched too.
+    library.gone("Bloom/Some(1) 1.mkv");
+    let film = library.film("Harbour", 1990, 2);
+    library.describe(film, &pictured(&[]));
+    assert_eq!(library.databases.featured(9).unwrap(), [show, film]);
+}
+
+#[test]
+fn a_genre_shows_a_title_of_its_own_kind() {
+    let library = Library::new();
+    let film = library.film("Harbour", 1990, 1);
+    let (show, _) = library.show("Bloom", &[(Some(1), 1)], 1);
+    library.describe(film, &pictured(&["Drama"]));
+    library.describe(show, &pictured(&["Drama"]));
+    let genres = library.databases.genres(TitleKind::Film).unwrap();
+    assert_eq!(genres[0].title, Some(film));
+}
+
+#[test]
+fn titles_that_tie_come_in_the_order_they_were_added() {
+    let library = Library::new();
+    let twins = [library.film("Twin", 1991, 1), library.film("Twin", 1990, 1)];
+    for order in [TitleOrder::Rating, TitleOrder::Length] {
+        let query = TitleQuery { order, ..ALL };
+        assert_eq!(
+            library.databases.titles(&query).unwrap(),
+            twins,
+            "{order:?}"
+        );
+    }
 }
 
 #[test]
@@ -1933,6 +2015,8 @@ fn lists_come_from_indexes() {
     let genres = plan(&library, GENRES);
     assert!(genres.contains("SCAN i"), "{genres}");
     assert!(!genres.contains("SCAN g"), "{genres}");
+    // And the picture of each genre is looked up by the time that the pass found.
+    assert!(genres.contains("titles_by_added (added=?"), "{genres}");
     let others = plan(&library, OTHER_VIDEOS);
     assert!(
         others.starts_with("SCAN i USING COVERING INDEX others_by_title\n"),

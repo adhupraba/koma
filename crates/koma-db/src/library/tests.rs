@@ -2363,6 +2363,124 @@ fn a_show_has_no_length() {
 }
 
 #[test]
+fn a_part_that_moves_or_changes_takes_the_length_with_it() {
+    let library = Library::new();
+    let (first, item) = library.film("a", 1, day(1));
+    let (other, second) = library.film("b", 2, day(1));
+    let (part, spare) = library.write(day(1), |batch| {
+        let part = batch.save_file(&library.path("c"), stat(3))?;
+        batch.add_part(item, part, 2)?;
+        let spare = batch.save_file(&library.path("d"), stat(4))?;
+        Ok((part, spare))
+    });
+    for (file, content, seconds) in [
+        (first, 1, 90),
+        (other, 2, 30),
+        (part, 3, 60),
+        (spare, 4, 500),
+    ] {
+        library.write(day(1), |batch| {
+            batch
+                .set_probe(file, stat(content), &probed(seconds))
+                .map(drop)
+        });
+    }
+    // `lengths` compares each column with the view.
+    let change = |sql: &str, values: [i64; 2]| {
+        sqlite::lock(&library.databases.library)
+            .execute(sql, values)
+            .unwrap();
+        lengths(&library)
+    };
+    let moved = change(
+        "UPDATE item_files SET item = ?2, part = 2 WHERE file = ?1",
+        [part.0, second.0],
+    );
+    assert_eq!(moved, ["1|90000000000", "2|90000000000"]);
+    let replaced = change(
+        "UPDATE item_files SET file = ?2 WHERE file = ?1",
+        [part.0, spare.0],
+    );
+    assert_eq!(replaced, ["1|90000000000", "2|530000000000"]);
+    let later = change(
+        "UPDATE item_files SET version = ?2 WHERE file = ?1",
+        [spare.0, 2],
+    );
+    assert_eq!(later, ["1|90000000000", "2|30000000000"]);
+}
+
+#[test]
+fn a_change_recomputes_only_the_lengths_that_it_touches() {
+    let library = Library::new();
+    let (first, item) = library.film("a", 1, day(1));
+    let (other, second) = library.film("b", 2, day(1));
+    let show = library.write(day(1), |batch| {
+        batch.add_show(&show_key("bloom"), "Bloom", None)
+    });
+    let save = |item, secs| {
+        library.write(day(1), |batch| {
+            batch.save_metadata(item, &running_time(secs)).map(drop)
+        });
+    };
+    save(show, Some(1500));
+    save(second, Some(100));
+    let probe = |file: FileId, content: u64| {
+        library.write(day(1), |batch| {
+            batch.set_probe(file, stat(content), &probed(90)).map(drop)
+        });
+    };
+    probe(other, 2);
+    // Every other item keeps a mark that no recomputing would leave.
+    let mark = || {
+        sqlite::lock(&library.databases.library)
+            .execute_batch("UPDATE items SET length = 1 WHERE kind <> 'show';")
+            .unwrap();
+    };
+    let lengths = || library.rows("SELECT id, length FROM items WHERE length IS NOT 1 ORDER BY id");
+    let untouched = [format!("{}|-", show.0)];
+    mark();
+    probe(first, 1);
+    assert_eq!(
+        lengths(),
+        [&["1|90000000000".to_owned()][..], &untouched].concat()
+    );
+    mark();
+    // The same running time again changes nothing.
+    save(second, Some(100));
+    assert_eq!(lengths(), untouched);
+    save(item, Some(100));
+    assert_eq!(
+        lengths(),
+        [&["1|90000000000".to_owned()][..], &untouched].concat()
+    );
+    mark();
+    let part = library.write(day(1), |batch| {
+        let part = batch.save_file(&library.path("c"), stat(3))?;
+        batch.add_part(item, part, 2).map(|()| part)
+    });
+    assert_eq!(
+        lengths(),
+        [&["1|100000000000".to_owned()][..], &untouched].concat()
+    );
+    mark();
+    sqlite::lock(&library.databases.library)
+        .execute("DELETE FROM item_files WHERE file = ?1", [part.0])
+        .unwrap();
+    assert_eq!(
+        lengths(),
+        [&["1|90000000000".to_owned()][..], &untouched].concat()
+    );
+}
+
+#[test]
+fn a_length_of_nothing_is_refused() {
+    let library = Library::new();
+    library.film("a", 1, day(1));
+    let set = sqlite::lock(&library.databases.library).execute("UPDATE items SET length = 0", []);
+    assert!(set.is_err());
+}
+
+#[test]
 fn a_listing_without_changes_does_not_touch_the_length() {
     let library = Library::new();
     let (file, _) = library.film("a", 1, day(1));

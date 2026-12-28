@@ -216,6 +216,15 @@ fn a_library_of_version_1_is_brought_to_the_current_version() {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     assert_eq!(version, 2);
+    // `episodes_by_show` has taken the place of the index by show.
+    let old: i64 = library
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'items_by_show'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old, 0);
     let mut statement = library
         .prepare("SELECT length FROM items ORDER BY id")
         .unwrap();

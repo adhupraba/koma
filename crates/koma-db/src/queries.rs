@@ -224,8 +224,8 @@ const EPISODE_TO_PLAY: &str = concat!(
 );
 
 /// The hero: the titles of Continue watching, a show for its episode, then unwatched ones, added last first; only those with
-/// a backdrop. A title comes once, at its first place: the second part reads more, because a show whose only watched
-/// episode was deleted is in both.
+/// a backdrop. A title can be in both parts, as a show whose only watched episode was deleted; it comes once, at its first
+/// place. The second part needs no more than `?1` rows for that: what it repeats is already there.
 const FEATURED: &str = concat!(
     "WITH watching (item, played) AS MATERIALIZED (",
     watching!(),
@@ -240,7 +240,7 @@ const FEATURED: &str = concat!(
     progress!(),
     " = 0 AND ",
     seen!(),
-    "       ORDER BY i.added DESC, i.id DESC LIMIT 2 * ?1))
+    "       ORDER BY i.added DESC, i.id DESC LIMIT ?1))
     GROUP BY title ORDER BY min(place) LIMIT ?1"
 );
 
@@ -260,7 +260,7 @@ const GENRES: &str = concat!(
                 AND EXISTS (SELECT 1 FROM item_genres WHERE item = i.id AND genre = l.genre) AND ",
     seen!(),
     "
-            ORDER BY i.added DESC, i.id DESC LIMIT 1)
+            ORDER BY i.id DESC LIMIT 1)
     FROM latest l ORDER BY l.genre"
 );
 
