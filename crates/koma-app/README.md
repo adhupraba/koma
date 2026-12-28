@@ -1,9 +1,11 @@
 # koma-app
 
-The Koma application crate: the `koma` program. So far (phase 1 step 11, pull request 1,
-[plan](../../docs/superpowers/plans/2026-12-28-phase1-step11-1-app-foundation.md)) it starts and ends safely without a
-window: one instance, the folders of the system, a log, crash reports, both databases with recovery and an orderly
-shutdown. The window and the player follow
+The Koma application crate: the `koma` program. Since phase 1 step 11, pull requests 1 and 2
+([plan 1](../../docs/superpowers/plans/2026-12-28-phase1-step11-1-app-foundation.md),
+[plan 2](../../docs/superpowers/plans/2026-12-28-phase1-step11-2-first-window.md)) it opens Koma's first real window
+on a shared `wgpu` device between start-up and shutdown: single instance with second-launch hand-over, system folders,
+rotating log, crash reports (with caught shutdown panics marked non-fatal), splash screen, desktop settings, async
+database opening with the recovery sheet and post-first-frame integrity check, and staged shutdown under a 3 s watchdog
 ([design](../../docs/superpowers/specs/2026-12-28-step11-app-integration-design.md)).
 
 It also verifies that its bundled native libraries (`koma-ffmpeg`, `koma-subs`, and `koma-audio`) load at run time
@@ -32,16 +34,25 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   `unavailable (...)` on headless systems without failing the check).
 - `identity::parse(manifest, version) -> anyhow::Result<Identity>`, `Identity { app_id, product_name, publisher, version }`.
 - `cli::{parse, Action, Launch, UsageError}` — the command line.
-- `run::{run, finish, Host, Ended}` — the whole run: folders, crash hook, single-instance lock, log, session marker,
-  databases, shutdown. `Host` holds what it takes from outside.
+- `run::{run, run_headless, finish, Host, SessionContext, Ended}` — folders, crash hook, single-instance lock with
+  second-launch hand-over (`Ended::HandedOver` exits 0 silently), log, session marker, session runner, end of log, and
+  lock release (kept held on `Ended::Unjoined` per ADR-0066).
+- `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
+  teardown, and future video/artwork hooks.
+- `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT}` —
+  missing-GPU dialog text, restore-question request/reply bridge, and async `koma-startup` worker thread with
+  post-first-frame gate and bounded join.
 - `logfile::LogFiles` — `koma.log` and four older files of 10 MiB (`LOG_FILES`, `LOG_FILE_BYTES`).
 - `logging::{LogThread, LogLines, subscriber, subscribe}` — the thread `koma-log`; only Koma's crates are recorded.
-- `crash::{install_hook, CrashFolder, report, safe_message, safe_place, safe_backtrace}` — crash reports.
+- `crash::{install_hook, catch_non_fatal, CrashFolder, report, safe_message, safe_place, safe_backtrace}` — crash
+  reports; `catch_non_fatal` marks caught main-thread panics (for example in shutdown stages) as non-fatal errors
+  without writing `unseen`.
 - `session::{Session, Previous}` — the marker that tells how the last run ended.
-- `startup::{open_databases, DataFolder, Startup, Question, Answer}` — opening the databases, with the questions about a
-  lost or damaged `user.db`.
+- `startup::{open_databases, open_databases_in, DataFolder, Startup, Question, Answer}` — opening the databases, with
+  the questions about a lost or damaged `user.db`.
 - `shutdown::{Shutdown, Stage, start_watchdog, SHUTDOWN_LIMIT}` — the stages of the end
   ([ADR-0066](../../docs/adr/0066-named-threads-instead-of-tokio.md)).
+- `gpu.rs`, `window.rs`, `main.rs` — logic-free binary wiring (coverage exclusions).
 
 ## Invariants
 - Nothing that opens a database runs without a `DataFolder`, which holds the single-instance lock. A second launch
@@ -57,7 +68,12 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   packaging check reads the program's version resource instead and checks the exit code of `--check-runtime`.
 - `build.rs` sets Linux `DT_RUNPATH` (`$ORIGIN/../lib/koma:$ORIGIN/../lib`) and macOS `LC_RPATH`
   (`@executable_path/../Frameworks`) on the `koma` binary using `cfg` attributes only.
-- `main.rs` and `build.rs` only pass parameters (coverage exclusions); every decision is in the library.
+- `main.rs`, `gpu.rs`, `window.rs` and `build.rs` only pass parameters (coverage exclusions); every decision is in the
+  library.
+- Debug builds on Mesa's CPU driver can abort at exit because `i-slint-core` 1.19.1 holds `Backend` (including its
+  cloned `WGPUConfiguration::Manual` device and queue) inside `GLOBAL_CONTEXT` (`thread_local! OnceCell<SlintContext>`)
+  with no public teardown API, after debug `wgpu-core` lock-tracking TLS is destroyed. Release builds omit lock tracking
+  and exit cleanly.
 - `macos/entitlements.plist` is empty: the hardened runtime with no exceptions (ADR-0023).
 - `icons/` holds placeholders ([icons/README.md](icons/README.md)).
 

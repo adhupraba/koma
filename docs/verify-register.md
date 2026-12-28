@@ -69,10 +69,9 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-110 | `gilrs` finds gamepads inside Flatpak, and its libudev dependency is met in each Linux package | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | the gamepad task (step 11) | Claude | Open |
 | V-111 | KDE Plasma offers the button order and the reduced-motion setting through the settings portal | [step 7 design §14](superpowers/specs/2026-12-23-koma-ui-step7-design.md#14-still-to-verify) | when a KDE session is available; `koma-platform` reads GNOME's button order and both GNOME's and the shared reduced-motion setting, not yet the shared `button-placement` | Claude | Open |
 | V-116 | `rfd` opens a folder picker through the desktop portal on Linux, its licence and dependencies pass `cargo deny`, and a folder chosen inside Flatpak stays readable after a restart | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) | step 11, pull request 7 (sources) | Claude | Open |
-| V-117 | Flatpak gives the program an `XDG_STATE_HOME` of its own that stays between runs, so logs and crash reports are kept there | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) | step 11, pull request 2, or on a machine with `flatpak` | Claude | Open |
-| V-118 | A second launch can raise the window of the first on GNOME Wayland (the activation token of the new process reaches winit) | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) | step 11, pull request 2 (first window) | Claude | Open |
-| V-119 | Inside Flatpak the program may own its application ID as a D-Bus name without a further permission | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) | step 11, pull request 2 (first window) | Claude | Open |
-| V-120 | Koma can tell which GPU drives the display that shows its window before it opens the device, on GNOME Wayland | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) (also in §7) | step 11, pull request 2 (first window) | Claude | Open |
+| V-117 | Flatpak gives the program an `XDG_STATE_HOME` of its own that stays between runs, so logs and crash reports are kept there | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) | on a machine with `flatpak` | Claude | Open |
+| V-118 | A second launch can raise the window of the first on GNOME Wayland (the activation token of the new process reaches winit) | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) | step 11, pull request 2 live GNOME Wayland check (`org.freedesktop.Application` + `xdg_activation_v1` implemented) | Claude | Open |
+| V-119 | Inside Flatpak the program may own its application ID as a D-Bus name without a further permission | [step 11 design §8](superpowers/specs/2026-12-28-step11-app-integration-design.md#8-still-to-verify) | on a machine with `flatpak` | Claude | Open |
 | V-37 | Protocol crates per source (SMB first, via S6) | [design §9](superpowers/specs/2026-12-01-koma-design.md#9-sources) | S6, then per source | Claude | Open |
 | V-39 | `cargo-about` for third-party notices | [design §12](superpowers/specs/2026-12-01-koma-design.md#12-cross-cutting) | phase 1 | Claude | Open |
 | | **Network** | | | | |
@@ -104,6 +103,13 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-114 | Mapped upload memory is slow to read, so the canvas is composed in normal memory | [subtitle upload design §3](superpowers/specs/2026-12-24-subtitle-upload-design.md#3-approach) | only if composing straight into the buffer is considered | Claude | Open |
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
 | V-121 | Koma's own libass patch applies and builds with the system `patch` and compilers on macOS and Windows (MSVC), and its tests pass there | [ADR-0068](adr/0068-koma-patch-bounding-libass-memory.md) | the first CI run of the change that builds FFmpeg and runs `koma-subs` on both | Claude | Open |
+
+## Closed on 2026-12-28
+Closed during step 11, pull request 2 (`feat/app-first-window`).
+
+| Former assumption | Outcome | Recorded in |
+|---|---|---|
+| V-120: Koma can tell which GPU drives the display that shows its window before it opens the device, on GNOME Wayland | no pre-map query exists: Wayland assigns a `wl_output` only after surface mapping; `VK_LAYER_MESA_device_select` enumerates the compositor's default GPU first, which `koma_render::open_device()` preserves; the Settings GPU override (pull request 20) selects a secondary GPU explicitly | [step 11 design §7](superpowers/specs/2026-12-28-step11-app-integration-design.md#7-risks), [koma-render `device_select.rs`](../crates/koma-render/src/device_select.rs) |
 
 ## Closed on 2026-12-25
 Closed by building `koma-net` (phase 1 step 9-1, [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md)), `koma-platform` media controls (phase 1 step 10-2) and the native library packaging (pull request #153).

@@ -22,7 +22,7 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `pages` — `Pages` runs a `Navigation` over time. `push`, `pop`, `switch_tab` and `inserted` start the movements,
   `advance` ends those that are due and returns the scopes of the pages that are gone, `next_wake` says when. `views` gives
   each page's `Place`, which Slint animates to; `current`, `tab`, `at_first_page` and `is_scrolled` are for the top bar.
-- `overlay` — `Overlays`: sheets, the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
+- `overlay` — `Overlays`: sheets (`top_sheet`), the menu with its submenus, toast and tooltip; `overlay::place` positions them. An
   `Item` with `keep_open` leaves the menu open when it is chosen; one with `toggle` has a tick that says on or off, so a
   menu does not open with its focus there.
 - `input` — `command` for keys and `Gamepad` for buttons, stick and repeat; `Press` tells a double click.
@@ -31,20 +31,21 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
   desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
   `bind::show_window_buttons` shows them.
+- `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
-  what it does not do itself. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
+  what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing). `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
   open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
   the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
 
 With Slint types:
 - `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
-  result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons.
+  result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
 - `ui/app.slint` — `ShellWindow`, a window without a frame (except on macOS) that routes keys and draws the window buttons
-  and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set.
+  and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set; `AppWindow` adds the `TopBar`, `Page` host, and database recovery `Sheet` (`Size.sheet-dialog-width`).
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `PressArea` for
   what only keeps presses from what is below it, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
