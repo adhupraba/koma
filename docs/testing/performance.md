@@ -977,7 +977,10 @@ p50 / p95 / longest:
 | **Budget for a list, p95** | **10** | **30** |
 
 - The genres and their pictures come from one pass over the titles, grouped by genre and `added` time, with no lookup
-  for each genre. Neither the spread of `added` nor a genre that few titles have changes their cost.
+  for each genre. A genre that few titles have does not change their cost. Many different `added` times do: in the
+  independent review, with 25,000 films, p95 was 24.5 ms with one shared time and 38.2 ms with a time of its own for each
+  film. The libraries of 50,000 items measured here hold about 21,500 visible films; a library of 50,000 films took
+  about 52 ms at p95 in the review, over the budget.
 - Two forms with a lookup for each genre were over the budget. Among the titles added at the latest time, from the highest
   id down, the genres of films took 18.0 ms at p95 with 10,000 items and 99.5 ms with 50,000 after a first scan (one run;
   the independent review measured up to 467 ms). Through the index `item_genres_by_genre` they took 86.5 ms with 50,000
