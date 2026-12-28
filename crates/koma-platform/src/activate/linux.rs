@@ -143,9 +143,7 @@ fn start_server_with_bus(
                 })
                 .map(|thread| (wake_tx, thread))
         });
-    let Ok((wake_tx, thread)) = started else {
-        return Err(HandoverError::Unavailable);
-    };
+    let (wake_tx, thread) = started.map_err(unavailable)?;
     let ready = ready_rx.recv_timeout(startup_timeout);
     drop(ready_rx);
     if let Ok(Ok(())) = ready {
@@ -261,13 +259,11 @@ async fn handle_message(
     };
     if let Some(activation) = activation {
         handler(activation);
-        if let Ok(reply) = Message::method_return(&header)
-            && let Ok(reply) = reply.build(&())
-        {
+        if let Ok(reply) = Message::method_return(&header).and_then(|builder| builder.build(&())) {
             let _ = connection.send(&reply).await;
         }
     } else if let Ok(reply) = Message::error(&header, "org.freedesktop.DBus.Error.InvalidArgs")
-        && let Ok(reply) = reply.build(&"invalid activation arguments")
+        .and_then(|builder| builder.build(&"invalid activation arguments"))
     {
         let _ = connection.send(&reply).await;
     }
@@ -333,15 +329,13 @@ mod tests {
             let (conn_tx, connection_rx) = mpsc::channel();
             let serving = thread::spawn(move || {
                 future::block_on(async move {
-                    let calls = Builder::async_io_unix_stream(socket)
+                    let mut calls = Builder::async_io_unix_stream(socket)
                         .server(Guid::generate())
                         .unwrap()
                         .p2p()
                         .build_message_stream()
-                        .await;
-                    let Ok(mut calls) = calls else {
-                        return;
-                    };
+                        .await
+                        .unwrap();
                     let bus = Connection::from(&calls);
                     let _ = conn_tx.send(bus.clone());
                     while let Some(Ok(msg)) = calls.next().await {
@@ -400,6 +394,8 @@ mod tests {
     #[test]
     fn server_handles_activate_and_open_and_ignores_others() {
         let (srv, fake, rx) = start_test_server(BusMode::Claim(DBUS_REPLY_PRIMARY_OWNER)).unwrap();
+        let wrapper = super::super::ActivationServer { _inner: srv };
+        assert!(format!("{wrapper:?}").contains("ActivationServer"));
         let conn = fake.connection();
 
         let mut data = HashMap::new();
@@ -471,7 +467,7 @@ mod tests {
         future::block_on(conn.send(&bad_args)).unwrap();
 
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
-        drop(srv);
+        drop(wrapper);
         let _ = future::block_on(conn.close());
         let _ = fake.serving.join();
     }
@@ -515,18 +511,6 @@ mod tests {
                             let (data,): (HashMap<String, zbus::zvariant::OwnedValue>,) =
                                 msg.body().deserialize().unwrap();
                             let _ = tx.send(("Activate".to_owned(), extract_token(&data), None));
-                            let _ = bus.reply(&header, &()).await;
-                        }
-                        Some("Open") => {
-                            let (uris, data): (
-                                Vec<String>,
-                                HashMap<String, zbus::zvariant::OwnedValue>,
-                            ) = msg.body().deserialize().unwrap();
-                            let _ = tx.send((
-                                "Open".to_owned(),
-                                extract_token(&data),
-                                uris.into_iter().next(),
-                            ));
                             let _ = bus.reply(&header, &()).await;
                         }
                         _ => {}
@@ -608,14 +592,10 @@ mod tests {
             Err(HandoverError::Unavailable)
         );
         let (client, server) = UnixStream::pair().unwrap();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let silent = thread::spawn(move || {
-            let _ = future::block_on(
-                Builder::async_io_unix_stream(server)
-                    .server(Guid::generate())
-                    .unwrap()
-                    .p2p()
-                    .build_message_stream(),
-            );
+            let _keep_open = server;
+            let _ = stop_rx.recv();
         });
         assert_eq!(
             notify_with_bus(
@@ -626,6 +606,7 @@ mod tests {
             ),
             Err(HandoverError::Unavailable)
         );
+        let _ = stop_tx.send(());
         let _ = silent.join();
     }
 
@@ -633,7 +614,7 @@ mod tests {
     fn missing_session_bus_returns_unavailable() {
         if env::var_os(CHILD).is_some() {
             assert_eq!(
-                notify_running(Some(Path::new("/films/demo.mkv")), Some("tok")),
+                super::super::notify_running(Some(Path::new("/films/demo.mkv")), Some("tok")),
                 Err(HandoverError::Unavailable)
             );
             assert_eq!(
@@ -664,7 +645,30 @@ mod tests {
         );
         let window =
             raw_window_handle::RawWindowHandle::Xlib(raw_window_handle::XlibWindowHandle::new(1));
-        assert!(!activate_wayland_surface(display, window, "   "));
-        assert!(!activate_wayland_surface(display, window, "tok"));
+        assert!(!super::super::activate_wayland_surface(
+            display, window, "   "
+        ));
+        assert!(!super::super::activate_wayland_surface(
+            display, window, "tok"
+        ));
+    }
+
+    #[test]
+    fn serve_exits_cleanly_when_ready_receiver_is_dropped() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let fake = FakeBus::start_server_bus(server, BusMode::Claim(DBUS_REPLY_PRIMARY_OWNER));
+        let (_wake_tx, wake_rx) = UnixStream::pair().unwrap();
+        let wake_rx = Async::new(wake_rx).unwrap();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        drop(ready_rx);
+        future::block_on(serve(
+            Ok(Builder::async_io_unix_stream(client)),
+            wake_rx,
+            Box::new(|_| {}),
+            ready_tx,
+            DEADLINE,
+        ));
+        let _ = future::block_on(fake.connection().close());
+        let _ = fake.serving.join();
     }
 }

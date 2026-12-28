@@ -24,7 +24,7 @@ mod tests {
     #[test]
     fn returns_false_when_no_dialog_binary_is_on_path() {
         if env::var_os(CHILD).is_some() {
-            assert!(!show_error("Koma", "Body"));
+            assert!(!super::super::show_error("Koma", "Body"));
             return;
         }
         let name = "alert::linux::tests::returns_false_when_no_dialog_binary_is_on_path";
