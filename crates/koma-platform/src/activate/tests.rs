@@ -77,6 +77,8 @@ fn rejects_invalid_file_uris() {
         "file://",
         "file://localhost",
         "file:///a%00.mkv",
+        "file:///a%",
+        "file:///a%2",
         "file:///a%2.mkv",
         "file:///a%ZZ.mkv",
         "file:///a%2G.mkv",

@@ -49,9 +49,7 @@ pub(crate) struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.wake_tx.shutdown(std::net::Shutdown::Write);
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
-        }
+        let _ = self.thread.take().map(JoinHandle::join);
     }
 }
 
@@ -143,7 +141,17 @@ fn start_server_with_bus(
                 })
                 .map(|thread| (wake_tx, thread))
         });
-    let (wake_tx, thread) = started.map_err(unavailable)?;
+    finish_start(started, ready_rx, startup_timeout)
+}
+
+fn finish_start(
+    started: std::io::Result<(UnixStream, JoinHandle<()>)>,
+    ready_rx: mpsc::Receiver<Result<(), HandoverError>>,
+    startup_timeout: Duration,
+) -> Result<Server, HandoverError> {
+    let Ok((wake_tx, thread)) = started else {
+        return Err(HandoverError::Unavailable);
+    };
     let ready = ready_rx.recv_timeout(startup_timeout);
     drop(ready_rx);
     if let Ok(Ok(())) = ready {
@@ -259,13 +267,15 @@ async fn handle_message(
     };
     if let Some(activation) = activation {
         handler(activation);
-        if let Ok(reply) = Message::method_return(&header).and_then(|builder| builder.build(&())) {
-            let _ = connection.send(&reply).await;
-        }
-    } else if let Ok(reply) = Message::error(&header, "org.freedesktop.DBus.Error.InvalidArgs")
-        .and_then(|builder| builder.build(&"invalid activation arguments"))
-    {
-        let _ = connection.send(&reply).await;
+        let _ = connection.reply(&header, &()).await;
+    } else {
+        let _ = connection
+            .reply_error(
+                &header,
+                "org.freedesktop.DBus.Error.InvalidArgs",
+                &"invalid activation arguments",
+            )
+            .await;
     }
 }
 
@@ -311,22 +321,28 @@ mod tests {
 
     const DEADLINE: Duration = Duration::from_secs(10);
     const CHILD: &str = "KOMA_TEST_ACTIVATE";
+    const CHILD_OK: &str = "KOMA_TEST_ACTIVATE_OK";
+
+    fn ignore_activation(_: Activation) {}
 
     #[derive(Clone, Copy)]
     enum BusMode {
         Claim(u32),
+        BadReply,
         Silent,
         Error,
     }
 
     struct FakeBus {
         connection_rx: Receiver<Connection>,
+        done_rx: Receiver<()>,
         serving: JoinHandle<()>,
     }
 
     impl FakeBus {
         fn start_server_bus(socket: UnixStream, mode: BusMode) -> Self {
             let (conn_tx, connection_rx) = mpsc::channel();
+            let (done_tx, done_rx) = mpsc::channel();
             let serving = thread::spawn(move || {
                 future::block_on(async move {
                     let mut calls = Builder::async_io_unix_stream(socket)
@@ -348,6 +364,9 @@ mod tests {
                                 BusMode::Claim(code) => {
                                     let _ = bus.reply(&header, &code).await;
                                 }
+                                BusMode::BadReply => {
+                                    let _ = bus.reply(&header, &"not-a-u32").await;
+                                }
                                 BusMode::Error => {
                                     let _ = bus
                                         .reply_error(
@@ -362,10 +381,12 @@ mod tests {
                             _ => {}
                         }
                     }
+                    let _ = done_tx.send(());
                 });
             });
             Self {
                 connection_rx,
+                done_rx,
                 serving,
             }
         }
@@ -468,22 +489,29 @@ mod tests {
 
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
         drop(wrapper);
-        let _ = future::block_on(conn.close());
+        drop(conn);
+        assert!(fake.done_rx.recv_timeout(Duration::from_secs(2)).is_ok());
         let _ = fake.serving.join();
     }
 
     #[test]
     fn server_start_fails_when_name_refused_or_silent() {
         assert!(start_test_server(BusMode::Claim(2)).is_err());
+        assert!(start_test_server(BusMode::BadReply).is_err());
         assert!(start_test_server(BusMode::Error).is_err());
         assert!(start_test_server(BusMode::Silent).is_err());
         assert!(
             start_server_with_bus(
                 Err(zbus::Error::Failure("no bus".to_owned())),
-                Box::new(|_| {}),
+                Box::new(ignore_activation),
                 DEADLINE
             )
             .is_err()
+        );
+        let (_tx, rx) = mpsc::sync_channel(1);
+        assert_eq!(
+            finish_start(Err(std::io::Error::other("pipe")), rx, DEADLINE).err(),
+            Some(HandoverError::Unavailable)
         );
     }
 
@@ -503,21 +531,18 @@ mod tests {
                 let bus = Connection::from(&calls);
                 while let Some(Ok(msg)) = calls.next().await {
                     let header = msg.header();
-                    match header.member().map(zbus::names::MemberName::as_str) {
-                        Some("Hello") => {
-                            let _ = bus.reply(&header, &":1.8").await;
-                        }
-                        Some("Activate") => {
-                            let (data,): (HashMap<String, zbus::zvariant::OwnedValue>,) =
-                                msg.body().deserialize().unwrap();
-                            let _ = tx.send((
-                                "Activate".to_owned(),
-                                extract_token(&data),
-                                None::<String>,
-                            ));
-                            let _ = bus.reply(&header, &()).await;
-                        }
-                        _ => {}
+                    if header.member().map(zbus::names::MemberName::as_str) == Some("Hello") {
+                        let _ = bus.reply(&header, &":1.8").await;
+                    } else {
+                        assert_eq!(
+                            header.member().map(zbus::names::MemberName::as_str),
+                            Some("Activate")
+                        );
+                        let (data,): (HashMap<String, zbus::zvariant::OwnedValue>,) =
+                            msg.body().deserialize().unwrap();
+                        let _ =
+                            tx.send(("Activate".to_owned(), extract_token(&data), None::<String>));
+                        let _ = bus.reply(&header, &()).await;
                     }
                 }
             });
@@ -554,19 +579,19 @@ mod tests {
                 let bus = Connection::from(&calls);
                 while let Some(Ok(msg)) = calls.next().await {
                     let header = msg.header();
-                    match header.member().map(zbus::names::MemberName::as_str) {
-                        Some("Hello") => {
-                            let _ = bus.reply(&header, &":1.9").await;
-                        }
-                        Some("Open") => {
-                            let (uris, data): (
-                                Vec<String>,
-                                HashMap<String, zbus::zvariant::OwnedValue>,
-                            ) = msg.body().deserialize().unwrap();
-                            let _ = tx.send((extract_token(&data), uris));
-                            let _ = bus.reply(&header, &()).await;
-                        }
-                        _ => {}
+                    if header.member().map(zbus::names::MemberName::as_str) == Some("Hello") {
+                        let _ = bus.reply(&header, &":1.9").await;
+                    } else {
+                        assert_eq!(
+                            header.member().map(zbus::names::MemberName::as_str),
+                            Some("Open")
+                        );
+                        let (uris, data): (
+                            Vec<String>,
+                            HashMap<String, zbus::zvariant::OwnedValue>,
+                        ) = msg.body().deserialize().unwrap();
+                        let _ = tx.send((extract_token(&data), uris));
+                        let _ = bus.reply(&header, &()).await;
                     }
                 }
             });
@@ -622,7 +647,7 @@ mod tests {
                 Err(HandoverError::Unavailable)
             );
             assert_eq!(
-                super::super::ActivationServer::start(|_| {}).unwrap_err(),
+                super::super::ActivationServer::start(ignore_activation).unwrap_err(),
                 HandoverError::Unavailable
             );
             return;
@@ -668,11 +693,49 @@ mod tests {
         future::block_on(serve(
             Ok(Builder::async_io_unix_stream(client)),
             wake_rx,
-            Box::new(|_| {}),
+            Box::new(ignore_activation),
             ready_tx,
             DEADLINE,
         ));
         let _ = future::block_on(fake.connection().close());
         let _ = fake.serving.join();
+    }
+
+    #[test]
+    fn session_bus_env_end_to_end_starts_server_and_notifies() {
+        use std::os::unix::net::UnixListener;
+
+        if env::var_os(CHILD_OK).is_some() {
+            ignore_activation(Activation {
+                file: None,
+                token: None,
+            });
+            let srv = super::super::ActivationServer::start(ignore_activation).unwrap();
+            drop(srv);
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let sock_path = dir.path().join("bus.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let fake_thread = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let fake = FakeBus::start_server_bus(socket, BusMode::Claim(DBUS_REPLY_PRIMARY_OWNER));
+            assert!(fake.done_rx.recv_timeout(DEADLINE).is_ok());
+            let _ = fake.serving.join();
+        });
+
+        let name = "activate::linux::tests::session_bus_env_end_to_end_starts_server_and_notifies";
+        let address = format!("unix:path={}", sock_path.display());
+        let output = Command::new(env::current_exe().unwrap())
+            .args([name, "--exact"])
+            .env(CHILD_OK, "1")
+            .env("DBUS_SESSION_BUS_ADDRESS", address)
+            .output()
+            .unwrap();
+        let _ = fake_thread.join();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
     }
 }
