@@ -27,10 +27,6 @@ pub fn init() -> anyhow::Result<AppGpu> {
     let adapter_label = shared.adapter_label.as_str();
     let is_software = shared.is_software_adapter;
     tracing::info!(adapter_label, is_software, "GPU opened");
-    #[cfg(target_os = "linux")]
-    if let Err(error) = slint::set_xdg_app_id(koma_platform::SERVICE_ID) {
-        tracing::warn!(%error, "could not set XDG application ID");
-    }
     let device = shared.device.clone();
     let config = WGPUConfiguration::Manual {
         instance: shared.instance,
@@ -44,5 +40,9 @@ pub fn init() -> anyhow::Result<AppGpu> {
         .require_wgpu_30(config)
         .select()
         .map_err(|error| anyhow::anyhow!("cannot initialize Slint backend: {error}"))?;
+    #[cfg(target_os = "linux")]
+    if let Err(error) = slint::set_xdg_app_id(koma_platform::SERVICE_ID) {
+        tracing::warn!(%error, "could not set XDG application ID");
+    }
     Ok(AppGpu { device })
 }
