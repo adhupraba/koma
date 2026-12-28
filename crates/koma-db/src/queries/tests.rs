@@ -2096,12 +2096,15 @@ fn lists_come_from_indexes() {
     let by_length = plan(&library, titles!(by_length!()));
     assert_reads_only_the_index(&by_length, "titles_by_length");
     assert!(!by_length.contains("B-TREE FOR ORDER BY"), "{by_length}");
-    // The pass for the genres goes through the titles, not through the genres.
+    // The genres and their pictures come from one pass over the titles. Nothing is looked up for each genre, because
+    // after a first scan all titles share one added time.
     let genres = plan(&library, GENRES);
-    assert!(genres.contains("SCAN i"), "{genres}");
+    let titles: Vec<_> = genres
+        .lines()
+        .filter(|step| step.starts_with("SCAN i ") || step.starts_with("SEARCH i "))
+        .collect();
+    assert_eq!(titles, ["SCAN i USING INDEX titles_by_added"], "{genres}");
     assert!(!genres.contains("SCAN g"), "{genres}");
-    // And the picture of each genre is looked up by the time that the pass found.
-    assert!(genres.contains("titles_by_added (added=?"), "{genres}");
     let others = plan(&library, OTHER_VIDEOS);
     assert!(
         others.starts_with("SCAN i USING COVERING INDEX others_by_title\n"),

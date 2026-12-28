@@ -244,24 +244,24 @@ const FEATURED: &str = concat!(
     GROUP BY title ORDER BY min(place) LIMIT ?1"
 );
 
-/// The genres of the titles of the kind ?1, each with the latest time at which one with a backdrop was added, and then
-/// the title of that time with the highest id. `SQLite` does not say which row a bare column beside `max()` is from in a tie.
-/// The pass goes through the titles in turn (`CROSS JOIN`): through the genres it would look up each title at random, four
-/// times as long.
+/// The genres of the titles of the kind ?1, each with the title added last that has a backdrop, and of several added at the
+/// same time the one with the highest id. One pass, with no lookup for each genre: after a first scan all titles share one
+/// added time, so a lookup by time reads nearly every title for a genre that few have. The inner level gives each genre
+/// each of its times once, with the highest id of that time. The middle level takes the id as a bare column beside
+/// `max(added)`, which is then the id of one row only. The pass goes through the titles (`CROSS JOIN`), not through the
+/// genres.
 const GENRES: &str = concat!(
-    "WITH latest (genre, added) AS MATERIALIZED (
-        SELECT g.genre, max(CASE WHEN i.backdrop_hash IS NOT NULL THEN i.added END)
-        FROM items i CROSS JOIN item_genres g ON g.item = i.id
-        WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND ",
-    seen!(),
-    " GROUP BY g.genre)
-    SELECT l.genre, (SELECT i.id FROM items i
-            WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND i.added = l.added AND i.backdrop_hash IS NOT NULL
-                AND EXISTS (SELECT 1 FROM item_genres WHERE item = i.id AND genre = l.genre) AND ",
+    "SELECT genre, title FROM (
+        SELECT genre, title, max(added) FROM (
+            SELECT g.genre AS genre, CASE WHEN i.backdrop_hash IS NOT NULL THEN i.added END AS added,
+                max(CASE WHEN i.backdrop_hash IS NOT NULL THEN i.id END) AS title
+            FROM items i CROSS JOIN item_genres g ON g.item = i.id
+            WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND ",
     seen!(),
     "
-            ORDER BY i.id DESC LIMIT 1)
-    FROM latest l ORDER BY l.genre"
+            GROUP BY 1, 2)
+        GROUP BY genre)
+    ORDER BY genre"
 );
 
 /// The wanted items of `cards`, `?1` being their ids as a JSON array, each with its show and its state, in the order in
