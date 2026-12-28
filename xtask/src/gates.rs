@@ -49,6 +49,20 @@ static CAUGHT_LOG: LazyLock<Regex> = LazyLock::new(|| {
 /// Where the diff for `cargo mutants --in-diff` is written.
 pub const DIFF_PATH: &str = "target/xtask/mutants.diff";
 
+/// The arguments of the clippy gate, which the checks for other systems run too.
+pub(crate) const CLIPPY_ARGS: &[&str] = &[
+    "clippy",
+    "--workspace",
+    "--all-targets",
+    "--locked",
+    "--",
+    "-D",
+    "warnings",
+];
+
+/// The arguments of the doc test gate.
+pub(crate) const DOC_TEST_ARGS: &[&str] = &["test", "--workspace", "--doc", "--locked"];
+
 type Check = fn(&mut dyn System, &mut dyn Write) -> anyhow::Result<bool>;
 
 enum Gate {
@@ -59,7 +73,8 @@ enum Gate {
     Mutants,
 }
 
-enum Verdict {
+/// How a gate ended.
+pub(crate) enum Verdict {
     Passed(Option<Duration>),
     Failed(Option<String>),
     Skipped(&'static str),
@@ -83,18 +98,7 @@ pub fn ci(
     let mut exclusions = Vec::new();
     let gates = [
         ("fmt", Gate::Cargo(strings(&["fmt", "--all", "--check"]))),
-        (
-            "clippy",
-            Gate::Cargo(strings(&[
-                "clippy",
-                "--workspace",
-                "--all-targets",
-                "--locked",
-                "--",
-                "-D",
-                "warnings",
-            ])),
-        ),
+        ("clippy", Gate::Cargo(strings(CLIPPY_ARGS))),
         ("check-exclusions", Gate::Exclusions),
         ("lint-tokens", Gate::Check(tokens::check)),
         ("check-docs", Gate::Check(docs::check)),
@@ -103,10 +107,7 @@ pub fn ci(
         ("check-os-files", Gate::Check(os_files::check)),
         ("deny", Gate::Cargo(strings(&["deny", "check"]))),
         ("coverage", Gate::Coverage),
-        (
-            "doc tests",
-            Gate::Cargo(strings(&["test", "--workspace", "--doc", "--locked"])),
-        ),
+        ("doc tests", Gate::Cargo(strings(DOC_TEST_ARGS))),
         // Stays last: in CI it leaves the last mutant's build in the shared target folder (docs/testing/strategy.md).
         ("mutants", Gate::Mutants),
     ];
@@ -122,7 +123,7 @@ pub fn ci(
                 None => Verdict::Failed(None),
             },
             Gate::Coverage => cargo(sys, &coverage_args(&exclusions))?,
-            Gate::Mutants => mutants_on_diff(os, sys, base, shard, in_place, &exclusions)?,
+            Gate::Mutants => host_mutants(os, sys, base, shard, in_place, &exclusions)?,
         };
         if !report(out, name, &verdict) {
             return Ok(false);
@@ -148,7 +149,7 @@ pub fn mutants(
         return Ok(false);
     }
     let exclusions = exclusions::load(sys)?;
-    let verdict = mutants_on_diff(os, sys, base, shard, in_place, &exclusions)?;
+    let verdict = host_mutants(os, sys, base, shard, in_place, &exclusions)?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -260,13 +261,33 @@ pub fn check_budget(elapsed: Duration) -> Result<(), String> {
     Ok(())
 }
 
-fn mutants_on_diff(
+/// The mutation gate of this system on the diff against `base`.
+fn host_mutants(
     os: HostOs,
     sys: &mut dyn System,
     base: &str,
     shard: Option<&str>,
     in_place: bool,
     exclusions: &[Exclusion],
+) -> anyhow::Result<Verdict> {
+    mutants_on_diff(sys, base, |sys| {
+        runner::install(os, sys)?;
+        Ok(mutants_args(
+            os,
+            Some(DIFF_PATH),
+            shard,
+            in_place,
+            exclusions,
+        ))
+    })
+}
+
+/// Tests the mutants of the diff against `base` within [`MUTATION_BUDGET`]. `arguments` sets up the test runner and
+/// gives the arguments of cargo-mutants; it is called only when there is something to test.
+pub(crate) fn mutants_on_diff(
+    sys: &mut dyn System,
+    base: &str,
+    arguments: impl FnOnce(&mut dyn System) -> anyhow::Result<Vec<String>>,
 ) -> anyhow::Result<Verdict> {
     let untracked: Vec<String> =
         stdout_of(sys, "git", &["ls-files", "--others", "--exclude-standard"])?
@@ -301,8 +322,7 @@ fn mutants_on_diff(
     }
     sys.write(DIFF_PATH, &diff)
         .with_context(|| format!("cannot write {DIFF_PATH}"))?;
-    runner::install(os, sys)?;
-    let args = mutants_args(os, Some(DIFF_PATH), shard, in_place, exclusions);
+    let args = arguments(sys)?;
     Ok(match run_mutants(sys, &args)? {
         Verdict::Passed(Some(elapsed)) => match check_budget(elapsed) {
             Ok(()) => Verdict::Passed(Some(elapsed)),
@@ -408,10 +428,19 @@ fn read_if_present(sys: &dyn System, path: &str) -> anyhow::Result<Option<String
     }
 }
 
-fn cargo(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict> {
+pub(crate) fn cargo(sys: &mut dyn System, args: &[String]) -> anyhow::Result<Verdict> {
+    run_gate(sys, "cargo", args)
+}
+
+/// Runs a gate that is one command.
+pub(crate) fn run_gate(
+    sys: &mut dyn System,
+    program: &str,
+    args: &[String],
+) -> anyhow::Result<Verdict> {
     let outcome = sys
-        .run("cargo", args)
-        .with_context(|| format!("cannot start `cargo {}`", args.join(" ")))?;
+        .run(program, args)
+        .with_context(|| format!("cannot start `{program} {}`", args.join(" ")))?;
     Ok(passed_if(outcome.success, Some(outcome.elapsed)))
 }
 
@@ -424,7 +453,7 @@ fn passed_if(success: bool, elapsed: Option<Duration>) -> Verdict {
 }
 
 /// Writes one line for the gate and says whether it let the run continue.
-fn report(out: &mut dyn Write, name: &str, verdict: &Verdict) -> bool {
+pub(crate) fn report(out: &mut dyn Write, name: &str, verdict: &Verdict) -> bool {
     let (line, passed) = match verdict {
         Verdict::Passed(Some(elapsed)) => (
             format!("[ok] {name} ({:.1} s)", elapsed.as_secs_f64()),
@@ -446,7 +475,7 @@ fn is_rust_file(path: &str) -> bool {
         .is_some_and(|extension| extension == "rs")
 }
 
-fn strings(args: &[&str]) -> Vec<String> {
+pub(crate) fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 

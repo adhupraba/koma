@@ -3,6 +3,7 @@
 
 pub mod env;
 pub mod gaps;
+pub mod run;
 pub mod setup;
 
 use crate::tools::HostOs;

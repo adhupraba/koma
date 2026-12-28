@@ -207,11 +207,19 @@ fn run_to_download(listing: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
 
     const PINS: &str = "pins";
+
+    /// Adds what a finished setup leaves behind.
+    pub(crate) fn with_setup(sys: FakeSystem) -> FakeSystem {
+        sys.with_file(PINS_PATH, PINS)
+            .with_file(SDK, "x86_64")
+            .with_file(WINE_REGISTRY, "WINE")
+            .with_file(STAMP, &stamp(PINS))
+    }
 
     fn name() -> String {
         format!("ffmpeg-windows-{}", stamp(PINS))

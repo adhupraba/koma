@@ -73,6 +73,12 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::CrossSetup { accept_license } => {
             tools::HostOs::current().and_then(|os| cross::setup::run(os, accept_license, sys, out))
         }
+        cli::Command::Windows { base } => {
+            tools::HostOs::current().and_then(|os| cross::run::windows(os, sys, out, &base))
+        }
+        cli::Command::Macos => {
+            tools::HostOs::current().and_then(|os| cross::run::macos(os, sys, out))
+        }
         cli::Command::Package => tools::HostOs::current()
             .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
             .map(|()| true),
@@ -133,6 +139,17 @@ mod tests {
                 .unwrap()
                 .starts_with("[FAILED] cross-setup: ")
         );
+    }
+
+    #[test]
+    fn run_dispatches_windows_and_macos() {
+        for command in ["windows", "macos"] {
+            let mut out = Vec::new();
+            let code = run(&args(&[command]), &mut FakeSystem::default(), &mut out);
+            assert_eq!(code, ExitCode::FAILURE);
+            // Which reason depends on the system that runs this test.
+            assert!(String::from_utf8(out).unwrap().starts_with("[FAILED] "));
+        }
     }
 
     #[test]

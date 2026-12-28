@@ -175,7 +175,7 @@ fn is_declared(sys: &dyn System, gap: &Gap) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fake_system::FakeSystem;
     use std::collections::BTreeMap;
@@ -189,7 +189,7 @@ mod tests {
     };
 
     /// A system whose files declare every test of the list, except the one named `without`.
-    fn declared(without: &str) -> FakeSystem {
+    pub(crate) fn declared(without: &str) -> FakeSystem {
         let mut files: BTreeMap<&str, String> = BTreeMap::new();
         for gap in GAPS {
             let name = gap.test.rsplit("::").next().unwrap();

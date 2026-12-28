@@ -15,6 +15,9 @@ use std::time::SystemTime;
 /// The xtask command cargo starts test binaries with.
 pub const COMMAND: &str = "test-runner";
 
+/// The program that starts Windows test binaries on Linux; the runner is then given the binary as its first argument.
+pub const WINE: &str = "wine";
+
 /// Where the copy of xtask lives, so that a mutant of xtask cannot replace the runner.
 pub const FOLDER: &str = "target/xtask/runner";
 
@@ -25,25 +28,38 @@ pub const FOLDER: &str = "target/xtask/runner";
 /// # Errors
 /// Fails when the running program or the host triple is unknown, or the program cannot be copied.
 pub fn install(os: HostOs, sys: &mut dyn System) -> anyhow::Result<()> {
-    let exe = sys.current_exe().context("cannot find the xtask program")?;
     let version = stdout_of(sys, "rustc", &["-vV"])?;
     let host = version
         .lines()
         .find_map(|line| line.strip_prefix("host: "))
         .context("`rustc -vV` names no host")?;
-    let variable = format!(
+    let runner = copy(os, sys)?;
+    sys.set_child_env(&variable(host), &runner);
+    Ok(())
+}
+
+/// The variable that names cargo's runner for `target`.
+#[must_use]
+pub fn variable(target: &str) -> String {
+    format!(
         "CARGO_TARGET_{}_RUNNER",
-        host.to_uppercase().replace(['-', '.'], "_")
-    );
+        target.to_uppercase().replace(['-', '.'], "_")
+    )
+}
+
+/// Copies this program out of the build folder and returns the command that starts a test binary through the copy.
+///
+/// # Errors
+/// Fails when the running program is unknown or cannot be copied.
+pub fn copy(os: HostOs, sys: &mut dyn System) -> anyhow::Result<String> {
+    let exe = sys.current_exe().context("cannot find the xtask program")?;
     let suffix = if os == HostOs::Windows { ".exe" } else { "" };
     let copy = format!("{FOLDER}/xtask{suffix}");
     // A new file, not an overwrite: macOS kills a signed program whose file was rewritten in place.
     remove_dir_if_present(sys, FOLDER).with_context(|| format!("cannot remove {FOLDER}"))?;
     sys.copy(&exe, &copy)
         .with_context(|| format!("cannot copy {exe}"))?;
-    let runner = format!("{} {COMMAND}", sys.absolute(&copy));
-    sys.set_child_env(&variable, &runner);
-    Ok(())
+    Ok(format!("{} {COMMAND}", sys.absolute(&copy)))
 }
 
 /// How libtest's summary of a failed run starts.
@@ -68,13 +84,30 @@ pub fn shows_failure(line: &str) -> bool {
 /// The arguments the mutation gate gives every test binary.
 pub const TEST_ARGS: &[&str] = &["-Zunstable-options", "--fail-fast"];
 
+/// Whether these are the arguments of a mutation gate: [`TEST_ARGS`], followed at most by tests left out with
+/// `--skip`, which both runs keep. Under Wine the test binary comes first.
+fn from_the_gate(program: &str, args: &[String]) -> bool {
+    let args = if program == WINE {
+        args.get(1..).unwrap_or_default()
+    } else {
+        args
+    };
+    args.split_at_checked(TEST_ARGS.len())
+        .is_some_and(|(gate, left_out)| {
+            gate == TEST_ARGS
+                && left_out
+                    .chunks(2)
+                    .all(|pair| matches!(pair, [flag, _] if flag == "--skip"))
+        })
+}
+
 /// The argument lists to start a test binary with, one after the other.
 ///
 /// A mutant is mostly caught by the tests of the module it is in, so the gate's arguments become two runs: the tests
 /// of the module written last, then all others. libtest matches the filter and `--skip` the same way, as parts of the
 /// full test name, so the two runs hold every test exactly once. A wrong module only costs time.
-fn runs(sys: &dyn System, args: &[String]) -> Vec<Vec<String>> {
-    let module = (args == TEST_ARGS).then(|| module_to_run_first(sys));
+fn runs(sys: &dyn System, program: &str, args: &[String]) -> Vec<Vec<String>> {
+    let module = from_the_gate(program, args).then(|| module_to_run_first(sys));
     let Some(module) = module.flatten() else {
         return vec![args.to_vec()];
     };
@@ -157,7 +190,7 @@ pub fn run(
     out: &mut dyn Write,
 ) -> anyhow::Result<bool> {
     sys.set_child_env("RUSTC_BOOTSTRAP", "1");
-    for args in runs(sys, args) {
+    for args in runs(sys, program, args) {
         if !run_once(sys, program, &args, out)? {
             return Ok(false);
         }
@@ -478,6 +511,74 @@ mod tests {
             assert!(shows_failure(added.trim_start()), "{command}: {added}");
             assert_eq!(sys.commands.last().unwrap(), &format!("[here] {command}"));
         }
+    }
+
+    fn owned(args: &[&str]) -> Vec<String> {
+        args.iter().map(|&arg| arg.to_owned()).collect()
+    }
+
+    /// The commands of a passing run of `program` in a package whose module `glass` was written last.
+    fn started_with(program: &str, args: &[&str]) -> Vec<String> {
+        let mut sys = package(&[("glass.rs", TESTED)]);
+        assert!(run(&mut sys, program, &owned(args), &mut Vec::new()).unwrap());
+        sys.commands.split_off(1)
+    }
+
+    #[test]
+    fn tests_left_out_keep_the_two_runs() {
+        assert_eq!(
+            started_with(
+                "/ws/t",
+                &[
+                    "-Zunstable-options",
+                    "--fail-fast",
+                    "--skip",
+                    "a",
+                    "--skip",
+                    "b"
+                ]
+            ),
+            [
+                format!("[here] {GATE} --skip a --skip b glass::tests::"),
+                format!("[here] {GATE} --skip a --skip b --skip glass::tests::"),
+            ]
+        );
+    }
+
+    #[test]
+    fn under_wine_the_gates_arguments_follow_the_test_binary() {
+        let start = "[here] wine t.exe -Zunstable-options --fail-fast --skip a";
+        assert_eq!(
+            started_with(
+                WINE,
+                &["t.exe", "-Zunstable-options", "--fail-fast", "--skip", "a"]
+            ),
+            [
+                format!("{start} glass::tests::"),
+                format!("{start} --skip glass::tests::"),
+            ]
+        );
+    }
+
+    #[test]
+    fn anything_but_tests_left_out_after_the_gates_arguments_leaves_one_run() {
+        for args in [
+            &["-Zunstable-options", "--fail-fast", "blur"][..],
+            &["-Zunstable-options", "--fail-fast", "--skip"],
+            &["-Zunstable-options", "--fail-fast", "--exact", "a"],
+            &["-Zunstable-options"],
+        ] {
+            assert_eq!(
+                started_with("/ws/t", args),
+                [format!("[here] /ws/t {}", args.join(" "))],
+                "{args:?}"
+            );
+        }
+        // Without Wine the first argument is one of the test binary's own, and Wine needs the binary.
+        let args = ["x", "-Zunstable-options", "--fail-fast"];
+        assert_eq!(started_with("/ws/t", &args).len(), 1);
+        assert_eq!(started_with(WINE, &args[1..]).len(), 1);
+        assert_eq!(started_with(WINE, &[]), ["[here] wine"]);
     }
 
     #[test]
