@@ -235,7 +235,9 @@ impl Databases {
     /// When a file cannot be read.
     pub fn titles(&self, query: TitleQuery) -> Result<Vec<ItemId>, DbError> {
         let sql = match query.order {
-            TitleOrder::Added => titles!("i.added DESC, i.id DESC"),
+            TitleOrder::Added | TitleOrder::Rating | TitleOrder::Length => {
+                titles!("i.added DESC, i.id DESC")
+            }
             TitleOrder::Title => titles!("i.sort_title, i.year, i.id"),
             TitleOrder::Year => titles!("i.year DESC, i.sort_title, i.id"),
         };
@@ -308,6 +310,7 @@ impl Databases {
         rows.into_iter()
             .map(|(version, part, source, path, size)| {
                 stored_path(source, path).map(|path| ItemFile {
+                    id: koma_core::FileId(0),
                     version,
                     part,
                     path,
@@ -638,6 +641,13 @@ fn card(row: &Row<'_>) -> rusqlite::Result<Card> {
                 1 => Progress::InProgress,
                 _ => Progress::Watched,
             },
+            poster: None,
+            backdrop: None,
+            blurhash: None,
+            wash: None,
+            length: None,
+            rating_tenths: None,
+            genres: Vec::new(),
         }
     })
 }

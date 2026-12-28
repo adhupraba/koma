@@ -21,6 +21,8 @@ fn day(number: u64) -> SystemTime {
 const ALL: TitleQuery = TitleQuery {
     kind: None,
     progress: None,
+    genre: None,
+    favourite: false,
     order: TitleOrder::Added,
     limit: None,
 };
@@ -170,7 +172,7 @@ fn films_and_shows_come_in_every_order() {
             kind,
             order,
             limit,
-            progress: None,
+            ..TitleQuery::default()
         })
     };
     assert_eq!(
@@ -248,7 +250,7 @@ fn a_filter_tells_how_far_the_user_is() {
                 kind: Some(kind),
                 progress: Some(progress),
                 order: TitleOrder::Title,
-                limit: None,
+                ..TitleQuery::default()
             };
             let found = library.databases.titles(query).unwrap();
             assert_eq!(library.names(&found), expected, "{progress:?}");
@@ -289,6 +291,13 @@ fn a_card_holds_what_is_stored() {
             favourite: true,
         },
         progress: Progress::InProgress,
+        poster: None,
+        backdrop: None,
+        blurhash: None,
+        wash: None,
+        length: None,
+        rating_tenths: None,
+        genres: Vec::new(),
     };
     assert_eq!(library.card(film), expected);
 
@@ -591,6 +600,7 @@ fn the_files_of_an_item_come_by_version_and_part() {
         }
     });
     let part_of = |version, part, path: &str| ItemFile {
+        id: FileId(0),
         version,
         part,
         path: library.path(path),

@@ -31,8 +31,10 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `SearchCandidate` and `MatchItem` redact titles, keys and `details_json` from `Debug` (ADR-0028).
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.
-- `Card` with `CardKind::{Film, Show, Episode, Other}` and `Progress::{Unwatched, InProgress, Watched}` — what the screens show of an item; `TitleQuery { kind, progress, order, limit }`,
-  `SearchHits`, `LibraryCounts` and `ItemFile` — what they ask and get. The `Debug` of `Card` and `ItemFile` leaves titles and paths out.
+- `Card` with `CardKind::{Film, Show, Episode, Other}` and `Progress::{Unwatched, InProgress, Watched}` — what the screens show of an item,
+  with its artwork keys, wash colour, length, rating and genres; `TitleQuery { kind, progress, genre, favourite, order, limit }` (everything by
+  default), `TitleOrder::{Added, Title, Year, Rating, Length}`, `Genre { name, title }`, `SearchHits`, `LibraryCounts` and `ItemFile` — what
+  they ask and get. The `Debug` of `Card`, `ItemFile`, `TitleQuery` and `Genre` leaves titles, paths and genres out.
 - `ItemState { position, watched, favourite }` — what the user did with an item; the default for one nobody has touched.
 - `VPath` — a file inside a source: `new(source, path)` (`Err(VPathError)` for an empty path, NUL, a backslash, a
   leading `/`, or an empty, `.` or `..` component), `source()`, `path()`, `is_in(folder)`.

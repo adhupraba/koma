@@ -821,9 +821,8 @@ fn multi_part_films_group_across_part_folders_and_replace_gone_parts() {
         .databases
         .titles(TitleQuery {
             kind: Some(TitleKind::Film),
-            progress: None,
             order: TitleOrder::Title,
-            limit: None,
+            ..TitleQuery::default()
         })
         .unwrap();
     // Harbour (CD1+CD2 in Harbour/), Harbour (different folder Harbour 2/), and Solo.
@@ -879,9 +878,8 @@ fn root_level_multi_part_films_group_together() {
         .databases
         .titles(TitleQuery {
             kind: Some(TitleKind::Film),
-            progress: None,
             order: TitleOrder::Title,
-            limit: None,
+            ..TitleQuery::default()
         })
         .unwrap();
     // Dusk CD1+CD2 merge at root; Dawn CD1 in A/ and Dawn CD2 in B/ stay separate.
@@ -1438,9 +1436,8 @@ fn duplicate_part_one_copies_stay_separate_film_items() {
         .databases
         .titles(TitleQuery {
             kind: Some(TitleKind::Film),
-            progress: None,
             order: TitleOrder::Title,
-            limit: None,
+            ..TitleQuery::default()
         })
         .unwrap();
     assert_eq!(titles.len(), 2);
@@ -1683,9 +1680,8 @@ fn multi_part_films_merge_across_batches_and_replace_gone_part_in_one_scan() {
         .databases
         .titles(TitleQuery {
             kind: Some(TitleKind::Film),
-            progress: None,
             order: TitleOrder::Title,
-            limit: None,
+            ..TitleQuery::default()
         })
         .unwrap();
     assert_eq!(titles.len(), BATCH_SIZE);

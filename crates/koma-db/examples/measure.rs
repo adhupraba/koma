@@ -148,12 +148,15 @@ fn half_hidden() -> Result<(), Box<dyn Error>> {
             progress,
             order: TitleOrder::Added,
             limit: None,
+            ..TitleQuery::default()
         };
         let name = format!(
             "grid: Show, Added, {}",
             progress.map_or("all".to_owned(), |p| format!("{p:?}"))
         );
-        time(&name, || databases.titles(query).map(|ids| ids.len()))?;
+        time(&name, || {
+            databases.titles(query.clone()).map(|ids| ids.len())
+        })?;
     }
     let key = ItemKey::file(size(0), &hash(0));
     let mut times = Vec::with_capacity(RUNS);
@@ -192,12 +195,15 @@ fn questions(databases: &Databases, source: SourceId) -> Result<(), DbError> {
                     progress,
                     order,
                     limit: None,
+                    ..TitleQuery::default()
                 };
                 let name = format!(
                     "grid: {kind:?}, {order:?}, {}",
                     progress.map_or("all".to_owned(), |progress| format!("{progress:?}"))
                 );
-                time(&name, || databases.titles(query).map(|ids| ids.len()))?;
+                time(&name, || {
+                    databases.titles(query.clone()).map(|ids| ids.len())
+                })?;
             }
         }
     }
@@ -263,7 +269,7 @@ fn shelves(databases: &Databases) -> Result<(), DbError> {
         ("shows", row(Some(TitleKind::Show), None)),
     ] {
         time(&format!("row: {name}"), || {
-            let ids = databases.titles(query)?;
+            let ids = databases.titles(query.clone())?;
             databases.cards(&ids).map(|cards| cards.len())
         })?;
     }
@@ -279,6 +285,7 @@ fn row(kind: Option<TitleKind>, progress: Option<Progress>) -> TitleQuery {
         progress,
         order: TitleOrder::Added,
         limit: Some(ROW),
+        ..TitleQuery::default()
     }
 }
 
