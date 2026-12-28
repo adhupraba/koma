@@ -124,8 +124,9 @@ impl Write for LogFiles {
         })
     }
 
+    /// Nothing to do: a `File` keeps nothing back.
     fn flush(&mut self) -> io::Result<()> {
-        self.current.flush()
+        Ok(())
     }
 }
 

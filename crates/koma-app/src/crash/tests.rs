@@ -222,6 +222,9 @@ fn the_hook_reports_panics_of_all_threads() {
     );
     assert!(find("crash-").contains("message: in the interface\n\n"));
     let printed = String::from_utf8_lossy(&child.stderr);
+    // The backtrace goes into the report only.
+    assert!(find("crash-").contains("   0: "), "{}", find("crash-"));
+    assert!(!printed.contains("   0: "), "{printed}");
     assert!(printed.contains("message: in a worker \n"), "{printed}");
     for text in texts
         .iter()

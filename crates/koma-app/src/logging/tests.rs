@@ -1,5 +1,6 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::*;
 
@@ -71,7 +72,8 @@ fn lines_without_room_are_counted_and_never_waited_for() {
     let log = LogThread::start(Box::new(gate), 1).unwrap();
     let mut lines = log.lines();
     lines.write_all(b"one\n").unwrap();
-    was_called.recv().unwrap(); // the thread holds "one", so the queue is empty
+    // The thread holds "one" then, so the queue is empty. The limit only ends a test that would otherwise hang.
+    was_called.recv_timeout(Duration::from_secs(10)).unwrap();
     for line in ["two\n", "three\n", "four\n"] {
         lines.write_all(line.as_bytes()).unwrap();
     }

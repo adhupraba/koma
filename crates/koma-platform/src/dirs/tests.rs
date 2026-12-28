@@ -40,6 +40,24 @@ fn linux_ignores_empty_and_relative_xdg_folders() {
 }
 
 #[test]
+fn linux_needs_a_home_for_each_folder_without_a_variable() {
+    let all = [
+        ("XDG_DATA_HOME", "/x/data"),
+        ("XDG_CACHE_HOME", "/x/cache"),
+        ("XDG_STATE_HOME", "/x/state"),
+    ];
+    for missing in 0..all.len() {
+        let mut vars = all.to_vec();
+        let (name, _) = vars.remove(missing);
+        assert_eq!(
+            resolve("linux", &vars, None).unwrap_err(),
+            DirsError::NoHome,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn windows_keeps_everything_in_the_local_folder() {
     let local = r"C:\Users\someone\AppData\Local";
     let dirs = resolve("windows", &[("LOCALAPPDATA", local)], None).unwrap();
@@ -90,7 +108,7 @@ fn without_a_home_there_are_no_folders() {
 #[test]
 fn debug_shows_no_path() {
     let dirs = resolve("linux", &[], Some("/home/someone")).unwrap();
-    assert!(!format!("{dirs:?}").contains("someone"));
+    assert_eq!(format!("{dirs:?}"), "AppDirs { .. }");
 }
 
 #[test]

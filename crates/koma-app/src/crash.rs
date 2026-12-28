@@ -12,6 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Reports of each kind that are kept **[Call]**.
 pub const REPORTS_KEPT: usize = 10;
 
+/// How many names one kind of report tries for the same second before it gives up.
+const NAMES_PER_SECOND: u32 = 1000;
+
 /// Its presence says that Koma has crashed and nobody has been told.
 const UNSEEN: &str = "unseen";
 
@@ -154,7 +157,7 @@ impl CrashFolder {
                 .open(&path)
                 .map(|file| (file, path))
         };
-        (1..=u32::MAX)
+        (1..=NAMES_PER_SECOND)
             .map(|number| match number {
                 1 => open(format!("{stem}.txt")),
                 number => open(format!("{stem}-{number}.txt")),

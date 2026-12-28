@@ -75,20 +75,20 @@ impl<'a> Redacted<'a> {
 
 /// The entry of [`LOGGED_EXTENSIONS`] that the path ends with, ignoring ASCII case.
 fn logged_extension(path: &Path) -> Option<&'static str> {
-    let extension = path.extension()?.to_str()?;
-    LOGGED_EXTENSIONS
-        .iter()
-        .copied()
-        .find(|known| extension.eq_ignore_ascii_case(known))
+    path.extension().and_then(|extension| {
+        LOGGED_EXTENSIONS
+            .iter()
+            .copied()
+            .find(|known| extension.eq_ignore_ascii_case(known))
+    })
 }
 
 impl fmt::Display for Redacted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}#{}", self.kind, short_hash(self.value))?;
-        match self.extension {
+        write!(f, "{}#{}", self.kind, short_hash(self.value)).and_then(|()| match self.extension {
             Some(extension) => write!(f, ".{extension}"),
             None => Ok(()),
-        }
+        })
     }
 }
 

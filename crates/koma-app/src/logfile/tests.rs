@@ -19,6 +19,11 @@ fn write(files: &mut LogFiles, lines: &[&str]) {
 }
 
 #[test]
+fn five_files_of_ten_mebibytes_are_kept() {
+    assert_eq!((LOG_FILES, LOG_FILE_BYTES), (5, 10_485_760));
+}
+
+#[test]
 fn a_full_file_moves_back_and_the_oldest_goes() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("new").join("logs");

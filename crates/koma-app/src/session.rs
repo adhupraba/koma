@@ -59,7 +59,9 @@ impl Session {
                 cut_short: false,
             },
             Err(error) => {
-                tracing::warn!(kind = ?error.kind(), "could not read the session marker");
+                // Bound first, so that it is read also when warnings are off.
+                let kind = error.kind();
+                tracing::warn!(?kind, "could not read the session marker");
                 left(0)
             }
         };
@@ -74,18 +76,17 @@ impl Session {
 
     /// The run ends in an orderly way.
     pub fn end(self) {
-        report(fs::remove_file(&self.marker));
+        if let Err(error) = fs::remove_file(&self.marker) {
+            let kind = error.kind();
+            tracing::warn!(?kind, "could not remove the session marker");
+        }
     }
 
     fn mark(&self, content: &str) {
-        report(fs::write(&self.marker, content));
-    }
-}
-
-/// Logs that the marker could not be changed.
-fn report(changed: io::Result<()>) {
-    if let Err(error) = changed {
-        tracing::warn!(kind = ?error.kind(), "could not change the session marker");
+        if let Err(error) = fs::write(&self.marker, content) {
+            let kind = error.kind();
+            tracing::warn!(?kind, "could not write the session marker");
+        }
     }
 }
 

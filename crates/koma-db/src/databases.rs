@@ -71,14 +71,17 @@ pub struct UserFile {
 /// # Errors
 /// [`DbError::Io`] when the folder of the backups or the file cannot be read.
 pub fn look_at_user(folder: &Path) -> Result<UserFile, DbError> {
-    let missing = match fs::metadata(folder.join(DbFile::User.name())) {
-        Ok(file) => Ok(file.len() == 0),
-        // `open` puts a restored copy in place only when there is no `user.db`; beside an empty one it deletes it.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            files::exists(&folder.join(RESTORED)).map(|pending| !pending)
-        }
-        Err(error) => Err(error),
-    };
+    let missing = fs::metadata(folder.join(DbFile::User.name()))
+        .map(|file| file.len() == 0)
+        .or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                // `open` puts a restored copy in place only when there is no `user.db`; beside an empty one it
+                // deletes it.
+                files::exists(&folder.join(RESTORED)).map(|pending| !pending)
+            } else {
+                Err(error)
+            }
+        });
     missing
         .and_then(|missing| {
             sqlite::backups(folder).list().map(|backups| UserFile {

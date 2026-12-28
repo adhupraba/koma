@@ -28,6 +28,12 @@ fn an_unknown_extension_is_not_shown() {
 }
 
 #[test]
+fn a_path_without_an_extension_is_only_a_hash() {
+    let shown = Redacted::path(Path::new("/films/Glass Harbour")).to_string();
+    assert_eq!(shown.len(), "path#".len() + 8, "{shown}");
+}
+
+#[test]
 fn a_file_of_a_source_shows_the_hash_of_its_path_there() {
     let file = VPath::new(SourceId(7), "Films/Glass Harbour.mkv").unwrap();
     assert_eq!(Redacted::file(&file).to_string(), "file#19ecec57.mkv");

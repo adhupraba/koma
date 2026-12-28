@@ -203,6 +203,13 @@ fn a_restored_file_that_is_damaged_is_not_restored_again() {
 }
 
 #[test]
+fn an_event_that_no_step_can_cause_ends_in_quit() {
+    for event in [Event::Answered(Answer::Restore), Event::Restored(Err(FULL))] {
+        assert_eq!(steps(&[event]), [Step::Quit]);
+    }
+}
+
+#[test]
 fn other_errors_end_the_start() {
     assert_eq!(steps(&[Event::Looked(Err(FULL))]), [Step::Fail(FULL)]);
     for error in [FULL, newer(), DbError::Damaged(DbFile::Library)] {
@@ -345,7 +352,7 @@ fn only_one_process_takes_the_folder_and_debug_hides_it() {
     let dir = tempfile::tempdir().unwrap();
     let data = DataFolder::take(dir.path()).unwrap();
     assert_eq!(data.path(), dir.path());
-    assert!(!format!("{data:?}").contains(dir.path().to_str().unwrap()));
+    assert_eq!(format!("{data:?}"), "DataFolder { .. }");
     assert_eq!(
         DataFolder::take(dir.path()).unwrap_err(),
         InstanceError::AlreadyRunning
