@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 
 pub mod cli;
+pub mod crash;
 pub mod identity;
 pub mod logfile;
 pub mod logging;
