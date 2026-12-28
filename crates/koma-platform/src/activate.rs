@@ -69,14 +69,21 @@ pub fn launch_activation_token() -> Option<String> {
     pick_activation_token(xdg.as_deref(), startup_id.as_deref())
 }
 
-/// Picks the first non-empty activation token, trimming surrounding whitespace.
+/// Maximum accepted length of a Wayland/X11 activation token in bytes (ADR-0026).
+pub(crate) const MAX_ACTIVATION_TOKEN_BYTES: usize = 1024;
+
+/// Picks the first non-empty activation token within length and control-character limits.
 #[must_use]
 pub fn pick_activation_token(xdg: Option<&str>, startup_id: Option<&str>) -> Option<String> {
     [xdg, startup_id]
         .into_iter()
         .flatten()
         .map(str::trim)
-        .find(|token| !token.is_empty())
+        .find(|token| {
+            !token.is_empty()
+                && token.len() <= MAX_ACTIVATION_TOKEN_BYTES
+                && !token.chars().any(char::is_control)
+        })
         .map(str::to_owned)
 }
 

@@ -1,5 +1,6 @@
 //! Logic-free GPU and Slint backend setup (coverage-excluded, docs/testing/coverage-exclusions.md).
-#![forbid(unsafe_code)]
+// ADR-0019: `activate_wayland_surface` is the sole helper allowed to call `koma_platform`'s unsafe API.
+#![deny(unsafe_code)]
 
 use koma_app::lifecycle::no_gpu_message;
 use koma_render::wgpu;
@@ -45,4 +46,18 @@ pub fn init() -> anyhow::Result<AppGpu> {
         tracing::warn!(%error, "could not set XDG application ID");
     }
     Ok(AppGpu { device })
+}
+
+/// Calls `koma_platform::activate_wayland_surface` using live borrowed handles from winit (ADR-0019).
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub fn activate_wayland_surface(
+    display: raw_window_handle::DisplayHandle<'_>,
+    window: raw_window_handle::WindowHandle<'_>,
+    token: &str,
+) -> bool {
+    // SAFETY: Caller passes borrowed handles obtained from a live winit window inside
+    // `with_winit_window`, so any Wayland `wl_display` and `wl_surface` pointers stay valid
+    // and associated for the duration of this call.
+    unsafe { koma_platform::activate_wayland_surface(display.as_raw(), window.as_raw(), token) }
 }

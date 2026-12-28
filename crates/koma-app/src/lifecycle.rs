@@ -41,6 +41,8 @@ pub enum StartupOutcome {
     Opened(Box<Opened>),
     /// The user quit at the database recovery question, or shutdown cancelled start-up.
     Quit,
+    /// The startup worker panicked before reporting an outcome.
+    Panicked,
     /// Opening the databases failed.
     Failed(DbError),
 }
@@ -171,7 +173,7 @@ impl StartupDriver {
             }
             Err(RecvTimeoutError::Disconnected) => {
                 let _ = handle.join();
-                (true, None)
+                (true, Some(StartupOutcome::Panicked))
             }
             Err(RecvTimeoutError::Timeout) => {
                 self.thread = Some(handle);

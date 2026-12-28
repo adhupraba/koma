@@ -36,18 +36,29 @@ impl Dispatch<XdgActivationV1, ()> for State {
     }
 }
 
+/// Maximum accepted length of a Wayland/X11 activation token in bytes (ADR-0026).
+const MAX_ACTIVATION_TOKEN_BYTES: usize = 1024;
+
 /// Activates an existing Wayland window surface with an `xdg_activation_v1` token (Linux Wayland only).
 ///
 /// Returns `true` when the activation request was sent and flushed, or `false` on non-Wayland handles,
-/// empty tokens, missing protocol support, or compositor errors.
+/// invalid/empty/overlong tokens, missing protocol support, or compositor errors.
+///
+/// # Safety
+/// When `display` and `window` are Wayland handles, `display.display` must be a live `wl_display`
+/// pointer and `window.surface` must be a live `wl_surface` belonging to `display` for the
+/// duration of this call.
 #[must_use]
-pub fn activate_wayland_surface(
+pub unsafe fn activate_wayland_surface(
     display: RawDisplayHandle,
     window: RawWindowHandle,
     token: &str,
 ) -> bool {
     let token = token.trim();
-    if token.is_empty() {
+    if token.is_empty()
+        || token.len() > MAX_ACTIVATION_TOKEN_BYTES
+        || token.chars().any(char::is_control)
+    {
         return false;
     }
     let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) = (display, window)
@@ -78,5 +89,6 @@ pub fn activate_wayland_surface(
         return false;
     };
     activation.activate(token.to_owned(), &surface);
+    activation.destroy();
     conn.flush().is_ok()
 }

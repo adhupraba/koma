@@ -35,6 +35,15 @@ fn picks_first_non_empty_activation_token() {
         pick_activation_token(None, Some(" startup-2 ")),
         Some("startup-2".to_owned())
     );
+    assert_eq!(
+        pick_activation_token(Some("bad\0tok"), Some("good")),
+        Some("good".to_owned())
+    );
+    assert_eq!(pick_activation_token(Some("bad\ntok"), None), None);
+    let exact = "a".repeat(MAX_ACTIVATION_TOKEN_BYTES);
+    assert_eq!(pick_activation_token(Some(&exact), None), Some(exact));
+    let overlong = "a".repeat(MAX_ACTIVATION_TOKEN_BYTES + 1);
+    assert_eq!(pick_activation_token(Some(&overlong), None), None);
     assert_eq!(pick_activation_token(Some(""), Some("")), None);
     assert_eq!(pick_activation_token(None, None), None);
 }

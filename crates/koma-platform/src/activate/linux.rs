@@ -37,6 +37,7 @@ const DBUS_NAME_FLAG_DO_NOT_QUEUE: u32 = 4;
 const DBUS_REPLY_PRIMARY_OWNER: u32 = 1;
 const DBUS_REPLY_ALREADY_OWNER: u32 = 4;
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
+const REPLY_TIMEOUT: Duration = Duration::from_millis(250);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 type ActivationHandler = Box<dyn Fn(Activation) + Send + 'static>;
@@ -58,8 +59,13 @@ pub(crate) fn notify_running(
     token: Option<&str>,
 ) -> Result<(), HandoverError> {
     let uri = file.map(encode_file_uri);
-    let token = token.map(str::trim).filter(|s| !s.is_empty());
-    notify_with_bus(Builder::session(), uri.as_deref(), token, CALL_TIMEOUT)
+    let token = pick_activation_token(token, None);
+    notify_with_bus(
+        Builder::session(),
+        uri.as_deref(),
+        token.as_deref(),
+        CALL_TIMEOUT,
+    )
 }
 
 fn notify_with_bus(
@@ -267,15 +273,29 @@ async fn handle_message(
     };
     if let Some(activation) = activation {
         handler(activation);
-        let _ = connection.reply(&header, &()).await;
+        let _ = future::or(
+            async {
+                let _ = connection.reply(&header, &()).await;
+                Ok(())
+            },
+            timeout_unavailable::<()>(REPLY_TIMEOUT),
+        )
+        .await;
     } else {
-        let _ = connection
-            .reply_error(
-                &header,
-                "org.freedesktop.DBus.Error.InvalidArgs",
-                &"invalid activation arguments",
-            )
-            .await;
+        let _ = future::or(
+            async {
+                let _ = connection
+                    .reply_error(
+                        &header,
+                        "org.freedesktop.DBus.Error.InvalidArgs",
+                        &"invalid activation arguments",
+                    )
+                    .await;
+                Ok(())
+            },
+            timeout_unavailable::<()>(REPLY_TIMEOUT),
+        )
+        .await;
     }
 }
 
@@ -659,18 +679,26 @@ mod tests {
     }
 
     #[test]
+    #[allow(unsafe_code)]
+    // tests non-Wayland and invalid-token guards before touching Wayland pointers
     fn empty_token_is_rejected_before_touching_wayland() {
         let display = raw_window_handle::RawDisplayHandle::Xlib(
             raw_window_handle::XlibDisplayHandle::new(None, 0),
         );
         let window =
             raw_window_handle::RawWindowHandle::Xlib(raw_window_handle::XlibWindowHandle::new(1));
-        assert!(!super::super::activate_wayland_surface(
-            display, window, "   "
-        ));
-        assert!(!super::super::activate_wayland_surface(
-            display, window, "tok"
-        ));
+        // SAFETY: Both handles are Xlib (not Wayland), so no foreign Wayland pointer is dereferenced.
+        unsafe {
+            assert!(!super::super::activate_wayland_surface(
+                display, window, "   "
+            ));
+            assert!(!super::super::activate_wayland_surface(
+                display, window, "bad\0tok"
+            ));
+            assert!(!super::super::activate_wayland_surface(
+                display, window, "tok"
+            ));
+        }
     }
 
     #[test]

@@ -199,5 +199,5 @@ fn startup_driver_reports_timeout_and_panic() {
         StartupDriver::start(|| panic!("simulated startup panic"), |_| {}, |_| {}).unwrap();
     let (joined, outcome) = panicked.join_within(Duration::from_secs(5));
     assert!(joined);
-    assert!(outcome.is_none());
+    assert!(matches!(outcome, Some(StartupOutcome::Panicked)));
 }

@@ -1,6 +1,7 @@
 //! The `koma` program: wiring only (excluded from coverage, see docs/testing/coverage-exclusions.md).
 
-#![forbid(unsafe_code)]
+// ADR-0019: only `gpu::activate_wayland_surface` may contain `unsafe`; `window.rs` forbids it.
+#![deny(unsafe_code)]
 // Release builds are GUI programs on Windows: no console window opens with them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

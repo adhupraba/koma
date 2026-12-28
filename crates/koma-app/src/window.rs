@@ -41,6 +41,7 @@ struct UiState {
     bridge: Bridge,
     strings: Strings,
     prompt: Option<(Scope, RestorePrompt)>,
+    question_bridge: Option<Arc<QuestionBridge>>,
 }
 
 thread_local! {
@@ -154,6 +155,7 @@ fn create_bridge(
             bridge: bridge.clone(),
             strings,
             prompt: None,
+            question_bridge: None,
         });
     });
     bridge
@@ -167,6 +169,13 @@ fn wire_restore(
     let question_bridge = Arc::new(QuestionBridge::new(move |question: Question| {
         let _ = weak.upgrade_in_event_loop(move |window| {
             with_ui(|ui| {
+                if ui
+                    .question_bridge
+                    .as_ref()
+                    .is_some_and(|bridge| bridge.is_cancelled())
+                {
+                    return;
+                }
                 let prompt = to_restore_prompt(question);
                 let view = prompt.view(&ui.strings);
                 ui::PageBridge::get(&window).set_splash(false);
@@ -178,6 +187,9 @@ fn wire_restore(
             });
         });
     }));
+    with_ui(|ui| {
+        ui.question_bridge = Some(Arc::clone(&question_bridge));
+    });
     *question_bridge_cell.borrow_mut() = Some(Arc::clone(&question_bridge));
 
     let restore_qbridge = Arc::clone(&question_bridge);
@@ -227,7 +239,7 @@ fn start_startup(
         move |outcome| {
             let restored = match outcome {
                 StartupOutcome::Opened(opened) => Some(opened.restored),
-                StartupOutcome::Quit | StartupOutcome::Failed(_) => None,
+                StartupOutcome::Quit | StartupOutcome::Panicked | StartupOutcome::Failed(_) => None,
             };
             let _ = weak.upgrade_in_event_loop(move |window| match restored {
                 Some(Some(backup)) => {
@@ -352,6 +364,9 @@ fn finish_shutdown(
                 Ok(Ended::Normally)
             }
             Some(StartupOutcome::Quit) | None => Ok(Ended::Quit),
+            Some(StartupOutcome::Panicked) => {
+                Err(anyhow::anyhow!("database startup worker panicked"))
+            }
             Some(StartupOutcome::Failed(error)) => Err(error).context("cannot open the databases"),
         }
     } else {
@@ -403,7 +418,9 @@ fn follow_desktop(window: &ui::AppWindow) {
             });
         });
     });
-    drop(watching);
+    if let Err(error) = watching {
+        tracing::debug!(%error, "desktop settings watch unavailable");
+    }
 }
 
 fn start_activation_server(window: &ui::AppWindow) -> Option<ActivationServer> {
@@ -421,11 +438,7 @@ fn start_activation_server(window: &ui::AppWindow) -> Option<ActivationServer> {
                     if let (Ok(display), Ok(handle)) =
                         (winit_window.display_handle(), winit_window.window_handle())
                     {
-                        let _ = koma_platform::activate_wayland_surface(
-                            display.as_raw(),
-                            handle.as_raw(),
-                            token,
-                        );
+                        let _ = gpu::activate_wayland_surface(display, handle, token);
                     }
                 }
                 let _ = token;
