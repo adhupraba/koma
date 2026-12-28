@@ -7,7 +7,8 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `args` panics on an argument that is not Unicode.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     koma_app::main_with(
         &args,
         include_str!("../Cargo.toml"),
@@ -19,6 +20,10 @@ fn main() -> ExitCode {
                 &koma_subs::library_version,
                 &|| koma_audio::Backend::device(&mut koma_audio::CpalBackend::default()),
             )
+        },
+        |_, out| {
+            let _ = writeln!(out, "Koma {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
         },
     )
 }

@@ -2781,10 +2781,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "koma-audio",
+ "koma-core",
  "koma-features",
  "koma-ffmpeg",
  "koma-subs",
+ "thiserror 2.0.21",
  "toml",
+ "tracing",
  "winresource",
 ]
 

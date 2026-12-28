@@ -22,9 +22,12 @@ test = false
 [dependencies]
 anyhow = "1.0.105"
 koma-audio = { path = "../koma-audio" }
+koma-core = { path = "../koma-core" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
 koma-subs = { path = "../koma-subs" }
+thiserror = "2.0.21"
 toml = "1.2.3"
+tracing = "0.1.44"
 
 # Windows only: CI builds natively on each OS, never cross-compiles, so build.rs selects by `cfg` alone.
 [target.'cfg(windows)'.build-dependencies]
