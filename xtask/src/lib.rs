@@ -3,6 +3,7 @@
 #![deny(missing_docs)]
 
 pub mod cli;
+pub mod cross;
 pub mod docs;
 pub mod exclusions;
 pub mod features;
