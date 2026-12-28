@@ -175,6 +175,7 @@ jobs:
           cp crates/koma-ffmpeg/tests/media/subs-ass.ass fuzz/corpus/libass_script/
           cp crates/koma-ffmpeg/tests/media/subs-ass.ass fuzz/corpus/libass_chunk/
           printf '%s\0%s' "$(cat crates/koma-ffmpeg/tests/media/subs-ass.ass)" "0,0,Default,,0,0,0,,Hello" > fuzz/corpus/libass_chunk/chunk.bin
+          printf '[Script Info]\nPlayResX: 320\nPlayResY: 2\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Instrument Sans,24\n[Events]\nFormat: ReadOrder, Layer, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\0%s' "0,0,Default,,0,0,0,,Hello" > fuzz/corpus/libass_chunk/scaled.bin
       # The subtitle targets run even when an earlier target found a crash, so one run reports every target.
       - name: Fuzz subtitle_text
         if: ${{ !cancelled() && steps.seed.outcome == 'success' && steps.seed_subs.outcome == 'success' }}

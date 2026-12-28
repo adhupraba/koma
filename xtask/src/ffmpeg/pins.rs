@@ -52,13 +52,21 @@ impl Archive {
     }
 }
 
-/// One carried upstream patch, with its commit and the expected SHA-256 of its patch file.
+/// One carried libass patch, an upstream commit or Koma's own, and the expected SHA-256 of its file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Patch {
-    /// The upstream commit, 40 lowercase hex digits.
-    pub commit: String,
-    /// The expected SHA-256 of `xtask/patches/libass/<commit>.patch`, 64 lowercase hex digits.
+    /// The upstream commit id (`commit`), or the name of a patch of Koma's own (`local`).
+    pub name: String,
+    /// The expected SHA-256 of the patch file, 64 lowercase hex digits.
     pub sha256: String,
+}
+
+impl Patch {
+    /// The patch file, relative to the workspace root.
+    #[must_use]
+    pub fn path(&self) -> String {
+        format!("xtask/patches/libass/{}.patch", self.name)
+    }
 }
 
 /// Everything `xtask/ffmpeg.toml` defines.
@@ -104,7 +112,7 @@ pub struct Pins {
     pub libass_configure_linux: Vec<String>,
     /// Autotools options for libass on macOS.
     pub libass_configure_macos: Vec<String>,
-    /// The carried upstream patches for libass, in application order.
+    /// The carried patches for libass, in application order.
     pub libass_patches: Vec<Patch>,
 }
 
@@ -131,7 +139,8 @@ pub fn stamp(pins_text: &str) -> String {
 ///
 /// # Errors
 /// Fails when the text is not TOML, a key is missing or of the wrong type (the error names the dotted key), a
-/// hash is not 64 lowercase hex digits, a patch commit is not 40 lowercase hex digits, an optional `folder` is
+/// hash is not 64 lowercase hex digits, a patch commit is not 40 lowercase hex digits or a local patch name is not `koma-` and then lowercase letters,
+/// digits or hyphens, an optional `folder` is
 /// empty or not a string, or a URL is not `https://` ending in `.tar.xz` or `.tar.gz`.
 pub fn parse_pins(text: &str) -> anyhow::Result<Pins> {
     let table: toml::Table = text
@@ -197,7 +206,7 @@ fn strings(table: &toml::Table, section: &str, key: &str) -> anyhow::Result<Vec<
         .ok_or_else(|| anyhow!("`{section}.{key}` is not an array of strings in {PINS_PATH}"))
 }
 
-/// The patch list at `[section].patches`, with each commit and hash checked.
+/// The patch list at `[section].patches`, with each name and hash checked.
 fn patches(table: &toml::Table, section: &str) -> anyhow::Result<Vec<Patch>> {
     let items = value(table, section, "patches")?
         .as_array()
@@ -207,14 +216,7 @@ fn patches(table: &toml::Table, section: &str) -> anyhow::Result<Vec<Patch>> {
         let entry = item
             .as_table()
             .ok_or_else(|| anyhow!("`{section}.patches[{index}]` is not a table in {PINS_PATH}"))?;
-        let commit = entry
-            .get("commit")
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| {
-                anyhow!(
-                    "`{section}.patches[{index}].commit` is missing or not a string in {PINS_PATH}"
-                )
-            })?;
+        let name = patch_name(entry, section, index)?;
         let sha256 = entry
             .get("sha256")
             .and_then(toml::Value::as_str)
@@ -223,22 +225,67 @@ fn patches(table: &toml::Table, section: &str) -> anyhow::Result<Vec<Patch>> {
                     "`{section}.patches[{index}].sha256` is missing or not a string in {PINS_PATH}"
                 )
             })?;
-        if !is_lower_hex(commit, 40) {
-            return Err(anyhow!(
-                "`{section}.patches[{index}].commit` must be 40 lowercase hex digits in {PINS_PATH}"
-            ));
-        }
         if !is_lower_hex(sha256, 64) {
             return Err(anyhow!(
                 "`{section}.patches[{index}].sha256` must be 64 lowercase hex digits in {PINS_PATH}"
             ));
         }
         result.push(Patch {
-            commit: commit.to_owned(),
+            name,
             sha256: sha256.to_owned(),
         });
     }
     Ok(result)
+}
+
+/// The name of one patch entry: `local`, a patch of Koma's own, or else the upstream `commit`. A local name is
+/// part of a file path, so only lowercase letters, digits and hyphens may follow its `koma-`.
+fn patch_name(entry: &toml::Table, section: &str, index: usize) -> anyhow::Result<String> {
+    let key = |name: &str| format!("`{section}.patches[{index}].{name}`");
+    if let Some(local) = entry.get("local") {
+        if entry.contains_key("commit") {
+            return Err(anyhow!(
+                "{} cannot go with a `commit` in {PINS_PATH}",
+                key("local")
+            ));
+        }
+        return local
+            .as_str()
+            .filter(|name| is_local_name(name))
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| {
+                anyhow!(
+                    "{} must be `koma-` and then lowercase letters, digits or hyphens in {PINS_PATH}",
+                    key("local")
+                )
+            });
+    }
+    let commit = entry
+        .get("commit")
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| {
+            anyhow!(
+                "{} is missing or not a string in {PINS_PATH}",
+                key("commit")
+            )
+        })?;
+    if !is_lower_hex(commit, 40) {
+        return Err(anyhow!(
+            "{} must be 40 lowercase hex digits in {PINS_PATH}",
+            key("commit")
+        ));
+    }
+    Ok(commit.to_owned())
+}
+
+/// Whether `name` may name a patch of Koma's own.
+fn is_local_name(name: &str) -> bool {
+    name.strip_prefix("koma-").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
 }
 
 /// Whether `text` is exactly `length` lowercase ASCII hex digits.
@@ -354,13 +401,18 @@ mod tests {
         assert_eq!(
             pins.libass_patches
                 .iter()
-                .map(|patch| patch.commit.as_str())
+                .map(|patch| patch.name.as_str())
                 .collect::<Vec<_>>(),
             [
                 "89cc0f4e450d64f74281a17d7f11ed05229665e8",
                 "be773a5a24dcc678fe6c5c89abb8f0468da5cf22",
                 "587bec52029c73d8f9a5fd8ce1663939d7991639",
+                "koma-memory-bounds",
             ]
+        );
+        assert_eq!(
+            pins.libass_patches[3].path(),
+            "xtask/patches/libass/koma-memory-bounds.patch"
         );
         for forbidden in ["--enable-gpl", "--enable-nonfree", "--enable-version3"] {
             assert!(!REAL.contains(forbidden));
@@ -433,13 +485,13 @@ mod tests {
         let pins = parse_pins(REAL).unwrap();
         let first = &pins.libass_patches[0];
         let second = &pins.libass_patches[1];
-        let invalid_commit = REAL.replacen(&first.commit, &first.commit.to_uppercase(), 1);
+        let invalid_commit = REAL.replacen(&first.name, &first.name.to_uppercase(), 1);
         let error = parse_pins(&invalid_commit).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0].commit"), "{error}");
-        let short_commit = REAL.replacen(&first.commit, &first.commit[..39], 1);
+        let short_commit = REAL.replacen(&first.name, &first.name[..39], 1);
         let error = parse_pins(&short_commit).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0].commit"), "{error}");
-        let non_hex_commit = REAL.replacen(&first.commit, &format!("{}g", &first.commit[..39]), 1);
+        let non_hex_commit = REAL.replacen(&first.name, &format!("{}g", &first.name[..39]), 1);
         let error = parse_pins(&non_hex_commit).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0].commit"), "{error}");
 
@@ -453,18 +505,18 @@ mod tests {
         let error = parse_pins(&non_hex_hash).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0].sha256"), "{error}");
 
-        let bad_second_commit = REAL.replacen(&second.commit, &second.commit.to_uppercase(), 1);
+        let bad_second_commit = REAL.replacen(&second.name, &second.name.to_uppercase(), 1);
         let error = parse_pins(&bad_second_commit).unwrap_err().to_string();
         assert!(error.contains("libass.patches[1].commit"), "{error}");
         let second_entry = format!(
             "{{ commit = \"{}\", sha256 = \"{}\" }}",
-            second.commit, second.sha256
+            second.name, second.sha256
         );
         let bad_second_hash = REAL.replacen(
             &second_entry,
             &format!(
                 "{{ commit = \"{}\", sha256 = \"{}\" }}",
-                second.commit,
+                second.name,
                 uppercase_hex(&second.sha256)
             ),
             1,
@@ -483,22 +535,21 @@ mod tests {
 
         let entry = format!(
             "{{ commit = \"{}\", sha256 = \"{}\" }}",
-            first.commit, first.sha256
+            first.name, first.sha256
         );
         let not_table = REAL.replacen(&entry, "\"x\"", 1);
         let error = parse_pins(&not_table).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0]"), "{error}");
 
         let missing_commit = REAL.replacen(
-            &format!("commit = \"{}\"", first.commit),
+            &format!("commit = \"{}\"", first.name),
             "commitx = \"x\"",
             1,
         );
         let error = parse_pins(&missing_commit).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0].commit"), "{error}");
 
-        let wrong_commit =
-            REAL.replacen(&format!("commit = \"{}\"", first.commit), "commit = 7", 1);
+        let wrong_commit = REAL.replacen(&format!("commit = \"{}\"", first.name), "commit = 7", 1);
         let error = parse_pins(&wrong_commit).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0].commit"), "{error}");
 
@@ -506,7 +557,7 @@ mod tests {
             &entry,
             &format!(
                 "{{ commit = \"{}\", shax = \"{}\" }}",
-                first.commit, first.sha256
+                first.name, first.sha256
             ),
             1,
         );
@@ -514,11 +565,48 @@ mod tests {
         assert!(error.contains("libass.patches[0].sha256"), "{error}");
         let wrong_hash = REAL.replacen(
             &entry,
-            &format!("{{ commit = \"{}\", sha256 = 7 }}", first.commit),
+            &format!("{{ commit = \"{}\", sha256 = 7 }}", first.name),
             1,
         );
         let error = parse_pins(&wrong_hash).unwrap_err().to_string();
         assert!(error.contains("libass.patches[0].sha256"), "{error}");
+    }
+
+    #[test]
+    fn a_local_patch_name_is_validated() {
+        let entry = "local = \"koma-memory-bounds\"";
+        for bad in [
+            "local = \"\"",
+            "local = \"memory-bounds\"",
+            "local = \"koma-\"",
+            "local = \"koma-Bounds\"",
+            "local = \"koma-a/../b\"",
+            "local = \"koma-a.b\"",
+            "local = 7",
+            "local = \"koma-a\", commit = \"89cc0f4e450d64f74281a17d7f11ed05229665e8\"",
+        ] {
+            let text = REAL.replacen(entry, bad, 1);
+            let error = parse_pins(&text).unwrap_err().to_string();
+            assert!(error.contains("libass.patches[3].local"), "{bad}: {error}");
+        }
+        let text = REAL.replacen(entry, "local = \"koma-fix-2\"", 1);
+        assert_eq!(
+            parse_pins(&text).unwrap().libass_patches[3].name,
+            "koma-fix-2"
+        );
+    }
+
+    #[test]
+    fn the_flatpak_manifest_applies_every_libass_patch_in_order() {
+        let pins = parse_pins(REAL).unwrap();
+        let manifest = include_str!("../../../packaging/flatpak/io.github.adhupraba.koma.yml");
+        let applied: Vec<&str> = manifest
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("path: ../../"))
+            .filter(|path| path.starts_with("xtask/patches/libass/"))
+            .collect();
+        let pinned: Vec<String> = pins.libass_patches.iter().map(Patch::path).collect();
+        assert_eq!(applied, pinned);
     }
 
     #[test]
@@ -527,7 +615,7 @@ mod tests {
         for patch in &pins.libass_patches {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("patches/libass")
-                .join(format!("{}.patch", patch.commit));
+                .join(format!("{}.patch", patch.name));
             let bytes = std::fs::read(&path).unwrap();
             let shown = path.display().to_string();
             assert_eq!(sha256_hex(&bytes), patch.sha256, "{shown}");

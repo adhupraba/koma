@@ -179,6 +179,11 @@ Learned in CI on 2026-12-09 (runs on GitHub-hosted runners, pull request #14):
   removed from the `From:` header. They are applied in pin order with `patch -p1 --forward --batch --fuzz=0 -i
   <absolute path>` (the patch path is workspace-absolute, MSYS2-form on Windows) in the libass source directory.
   **[Verify] V-107**: the system `patch` on macOS and MSYS2 `patch` on Windows accept these flags.
+- Koma's own libass patch (`local = "koma-memory-bounds"` in the pins,
+  `xtask/patches/libass/koma-memory-bounds.patch`,
+  [ADR-0068](../docs/adr/0068-koma-patch-bounding-libass-memory.md)) is applied after them in the same way. To change
+  it, apply the upstream patches to a clean copy of the pinned source, edit, write the difference back to the file
+  with `diff -ruN a b` and update the pin's hash.
 - libass checks: `config.h` is `{SRC}/libass-0.17.5/config.h` on Linux/macOS and `{BUILD}/libass/config.h` on
   Windows; it must define `CONFIG_FONTCONFIG 1` (Linux), `CONFIG_CORETEXT 1` (macOS) or `CONFIG_DIRECTWRITE 1`
   (Windows) and `CONFIG_ASM 1` on all three, and must not enable another OS's provider. Windows `bin` must contain

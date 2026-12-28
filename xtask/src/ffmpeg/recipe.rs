@@ -247,13 +247,7 @@ pub fn libass_patch_steps(os: HostOs, pins: &Pins, root: &str, shell: &Shell) ->
     pins.libass_patches
         .iter()
         .map(|patch| {
-            let patch_path = msys_on_windows(
-                os,
-                below(
-                    root,
-                    &format!("xtask/patches/libass/{}.patch", patch.commit),
-                ),
-            );
+            let patch_path = msys_on_windows(os, below(root, &patch.path()));
             in_dir(
                 shell,
                 &directory,
@@ -1582,7 +1576,7 @@ Load command 15
         let pins = pins();
         let sh = shell(HostOs::Linux, "");
         let steps = libass_steps(HostOs::Linux, &pins, "/ws", 7, &sh);
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
         assert!(steps.iter().all(|step| step.program == "sh"));
         assert!(steps.iter().all(|step| step.program != "meson"));
         for step in &steps {
@@ -1591,7 +1585,7 @@ Load command 15
                     .contains(&"/ws/.ffmpeg/src/libass-0.17.5".to_owned())
             );
         }
-        let configure = &steps[3].args;
+        let configure = &steps[4].args;
         for flag in [
             "./configure",
             "--prefix=/ws/.ffmpeg/install",
@@ -1602,8 +1596,8 @@ Load command 15
         ] {
             assert!(configure.contains(&flag.to_owned()), "{flag}");
         }
-        assert_eq!(steps[4].args[4..], strings(&["make", "-j7"])[..]);
-        assert_eq!(steps[5].args[4..], strings(&["make", "install"])[..]);
+        assert_eq!(steps[5].args[4..], strings(&["make", "-j7"])[..]);
+        assert_eq!(steps[6].args[4..], strings(&["make", "install"])[..]);
     }
 
     #[test]
@@ -1729,9 +1723,9 @@ Load command 15
             }
         }
         let steps = libass_steps(HostOs::MacOs, &pins, "/ws", 5, &sh);
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
         assert!(steps.iter().all(|step| step.program == "sh"));
-        let configure = &steps[3].args;
+        let configure = &steps[4].args;
         let configure_start = configure
             .iter()
             .position(|arg| arg == "./configure")
@@ -1750,8 +1744,8 @@ Load command 15
         ] {
             assert!(configure.contains(&flag.to_owned()), "{flag}");
         }
-        assert_eq!(steps[4].args[4..], strings(&["make", "-j5"])[..]);
-        assert_eq!(steps[5].args[4..], strings(&["make", "install"])[..]);
+        assert_eq!(steps[5].args[4..], strings(&["make", "-j5"])[..]);
+        assert_eq!(steps[6].args[4..], strings(&["make", "install"])[..]);
         assert_eq!(
             install_name_step("/ws", "libass.9.dylib"),
             Step {
@@ -1787,14 +1781,14 @@ Load command 15
         let linux = shell(HostOs::Linux, "");
         let steps = libass_patch_steps(HostOs::Linux, &pins, "/ws", &linux);
         assert_eq!(steps.len(), pins.libass_patches.len());
-        assert_eq!(steps.len(), 3);
+        assert_eq!(steps.len(), 4);
         for (step, patch) in steps.iter().zip(&pins.libass_patches) {
             assert_eq!(step.program, "sh");
             assert!(
                 step.args
                     .contains(&"/ws/.ffmpeg/src/libass-0.17.5".to_owned())
             );
-            let patch_path = format!("/ws/xtask/patches/libass/{}.patch", patch.commit);
+            let patch_path = format!("/ws/xtask/patches/libass/{}.patch", patch.name);
             let expected = strings(&[
                 "patch",
                 "-p1",
@@ -1810,7 +1804,7 @@ Load command 15
         let steps = libass_patch_steps(HostOs::MacOs, &pins, "/ws", &mac);
         let patch_path = format!(
             "/ws/xtask/patches/libass/{}.patch",
-            pins.libass_patches[0].commit
+            pins.libass_patches[0].name
         );
         assert_eq!(
             tail(&steps[0], 7),
@@ -1826,14 +1820,14 @@ Load command 15
         );
         let windows = shell(HostOs::Windows, r"C:\msys64");
         let steps = libass_patch_steps(HostOs::Windows, &pins, r"C:\ws", &windows);
-        assert_eq!(steps.len(), 3);
+        assert_eq!(steps.len(), 4);
         for (step, patch) in steps.iter().zip(&pins.libass_patches) {
             assert_eq!(step.program, r"C:\msys64\usr\bin\bash.exe");
             assert!(
                 step.args
                     .contains(&"/c/ws/.ffmpeg/src/libass-0.17.5".to_owned())
             );
-            let patch_path = format!("/c/ws/xtask/patches/libass/{}.patch", patch.commit);
+            let patch_path = format!("/c/ws/xtask/patches/libass/{}.patch", patch.name);
             let expected = strings(&[
                 "patch",
                 "-p1",

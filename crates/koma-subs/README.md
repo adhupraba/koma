@@ -99,6 +99,15 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   `ColourRange::Unspecified` means limited.
 - No GPL dependencies; FriBidi is dynamically linked. Installers bundle
   libass since pull request #153 (macOS packaging has not run; V-44).
+- What libass may take in memory is bounded by Koma's patch of it
+  ([ADR-0068](../../docs/adr/0068-koma-patch-bounding-libass-memory.md)): per frame 512 MiB up to 1920 x 1080
+  (scaling with picture area up to 1 GiB) of new bitmaps, outlines, combined bitmap keys and images, 128 alive
+  font faces, 65,536 glyphs per event, single-outline caps (4,194,304 points/segments) and rasterizer line-buffer
+  caps (1,048,576 segments), with caches trimmed (outlines to 64 MiB) or emptied between frames. A frame over a
+  limit is drawn in part, and an event whose vector clip did not fit is left out.
+  `tests/memory_bounds.rs` checks the limits and `tests/memory_peak.rs` (Linux) the process's peak memory, each
+  run inside an address-space-capped child process on Linux (`tests/capped/mod.rs`); both need the libass that
+  `cargo xtask ffmpeg build` made.
 - `text::decode` refuses inputs over `MAX_TEXT_BYTES` (16 MiB) before decoding, so no decoder allocation
   happens for an oversized file.
 - TTML refuses DTDs and entity expansion, documents over `MAX_NODES` nodes, elements deeper than `MAX_DEPTH`
@@ -120,6 +129,7 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
 - Error messages carry no paths, file names or other user data.
 
 ## Known limits
+- The processor time an ASS script costs is not bounded ([ADR-0068](../../docs/adr/0068-koma-patch-bounding-libass-memory.md)).
 - A SRT `{\anN}` override that follows an inline tag, such as `<i>{\an8}Hi</i>`, is ignored and sets no
   placement.
 - A SRT or WebVTT text line containing `-->`, such as dialogue with `Go --> there`, ends the cue and

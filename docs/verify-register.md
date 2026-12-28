@@ -103,6 +103,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-100 | GPG fingerprints of the pinned tarballs on the projects' own pages (keys checked from keyservers only; HarfBuzz/FriBidi publish no signature) | [ffmpeg.toml](../xtask/ffmpeg.toml), [pins.rs](../xtask/src/ffmpeg/pins.rs) | check each project's own key page | Claude | Open |
 | V-114 | Mapped upload memory is slow to read, so the canvas is composed in normal memory | [subtitle upload design §3](superpowers/specs/2026-12-24-subtitle-upload-design.md#3-approach) | only if composing straight into the buffer is considered | Claude | Open |
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
+| V-121 | Koma's own libass patch applies and builds with the system `patch` and compilers on macOS and Windows (MSVC), and its tests pass there | [ADR-0068](adr/0068-koma-patch-bounding-libass-memory.md) | the first CI run of the change that builds FFmpeg and runs `koma-subs` on both | Claude | Open |
 
 ## Closed on 2026-12-25
 Closed by building `koma-net` (phase 1 step 9-1, [ADR-0065](adr/0065-ureq-rustls-and-ring-for-koma-net.md)), `koma-platform` media controls (phase 1 step 10-2) and the native library packaging (pull request #153).
