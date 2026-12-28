@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
     Card, CardKind, Credit, CreditRole, FileId, Genre, ItemDetails, ItemFile, ItemId, ItemKey,
@@ -26,6 +26,7 @@ use crate::error::{DbError, DbFile};
 use crate::library::{stored_path, unpack_rgb};
 use crate::sqlite;
 use crate::title::{clean, sort_title};
+use crate::user::{Marked, MarkedItem};
 
 /// An answer needs both files; this one names the errors, because most of what is read comes from it.
 const FILE: DbFile = DbFile::Library;
@@ -886,6 +887,81 @@ impl Databases {
         read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>, DbError> {
         self.with_hidden(|tx| crate::library::all(tx, sql, params, read))
+    }
+}
+
+/// Marks by hand and at the end of a video. None of these calls waits for a batch: they read the keys through the reader
+/// and write `user.db`.
+impl Databases {
+    /// Marks a film, an episode or another video as watched or not, or all episodes of a show that are to be seen, with the
+    /// specials. The positions of all of them go to zero, also when they are marked as not watched, and no time is stored,
+    /// so a mark does not move a show in Continue watching. The show itself gets no mark.
+    ///
+    /// An item without a key, whose file has not been read yet, cannot be marked: it only counts in
+    /// [`Marked::without_key`], and the caller has to tell the user. Marking an episode does not mark the other one of its
+    /// file. A mark that is made while a batch changes the key of the same item can stay under the old key.
+    ///
+    /// Keep what is returned to undo it with [`Databases::undo`].
+    ///
+    /// # Errors
+    /// See [`UserDb`](crate::UserDb).
+    pub fn set_watched(&self, item: ItemId, watched: bool) -> Result<Marked, DbError> {
+        let sql = "SELECT id, key FROM items i
+            WHERE (i.id = ?1 AND i.kind <> 'show') OR (i.show = ?1 AND i.id NOT IN temp.hidden)";
+        let rows = self.read(sql, [item.0], |row| <(i64, Option<String>)>::try_from(row))?;
+        let without_key = rows.iter().filter(|(_, key)| key.is_none()).count();
+        let keyed = rows
+            .into_iter()
+            .filter_map(|(item, key)| key.map(|key| (item, key)));
+        let (ids, keys): (Vec<_>, Vec<_>) = keyed.unzip();
+        let before = self.user().mark(&keys, watched, None)?;
+        let items = ids.into_iter().zip(keys).zip(before);
+        Ok(Marked {
+            items: items
+                .map(|((item, key), before)| MarkedItem { item, key, before })
+                .collect(),
+            without_key,
+        })
+    }
+
+    /// Puts back the position, time and mark that [`Databases::set_watched`] changed, under the key that was marked and,
+    /// if a match or new content has given the item another one, under that one too. The favourite mark stays as it is now.
+    /// The mark of an item that has gone into another one since stays with that one.
+    ///
+    /// # Errors
+    /// See [`UserDb`](crate::UserDb).
+    pub fn undo(&self, marked: &Marked) -> Result<(), DbError> {
+        let ids: Vec<_> = marked.items.iter().map(|item| item.item).collect();
+        let sql = "SELECT id, key FROM items WHERE id IN (SELECT value FROM json_each(?1))";
+        let rows = self.read(sql, [format!("{ids:?}")], |row| {
+            <(i64, Option<String>)>::try_from(row)
+        })?;
+        let present: HashMap<_, _> = rows.into_iter().collect();
+        let entries: Vec<_> = marked
+            .items
+            .iter()
+            .flat_map(|item| {
+                let now = present.get(&item.item).and_then(Option::as_ref);
+                let now = now.filter(|now| **now != item.key);
+                [Some(&item.key), now]
+                    .into_iter()
+                    .flatten()
+                    .map(move |key| (key.as_str(), item.before))
+            })
+            .collect();
+        self.user().restore(&entries)
+    }
+
+    /// The end of a video: every item of this file is watched, at position zero, played at `now`. Call it with the last file
+    /// of what was played, and save no position for this playback afterwards. Tells whether there was a key to mark.
+    ///
+    /// # Errors
+    /// See [`UserDb`](crate::UserDb).
+    pub fn finish(&self, file: FileId, now: SystemTime) -> Result<bool, DbError> {
+        let sql = "SELECT key FROM item_files JOIN items ON items.id = item WHERE file = ?1 AND key IS NOT NULL";
+        let keys = self.read(sql, [file.0], |row| row.get::<_, String>(0))?;
+        self.user().mark(&keys, true, Some(now))?;
+        Ok(!keys.is_empty())
     }
 }
 

@@ -1401,14 +1401,8 @@ fn rename_during_playback_preserves_watch_history_and_copy_joins() {
     let src_v1 = single_film_source("Glass Harbour (1994).mkv", payload, 1);
     scan_source(db.source, &src_v1, &db.databases, ts(1), &Interrupt::new()).unwrap();
     run(&src_v1, None, RunPolicy::default(), 2);
-    let content_key = db
-        .databases
-        .match_item(ItemId(1))
-        .unwrap()
-        .unwrap()
-        .key
-        .unwrap();
-    db.databases.user().set_watched(&content_key, true).unwrap();
+    let marked = db.databases.set_watched(ItemId(1), true).unwrap();
+    assert_eq!(marked.marked(), 1);
     if let Some(old_job) = db
         .databases
         .next_job(ts(2), &[JobKind::Match], None)

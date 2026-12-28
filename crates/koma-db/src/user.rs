@@ -1,6 +1,7 @@
 //! What `user.db` holds: sources, their folders, the state of items, and settings. Every change happens completely or
 //! not at all, and is on the disk when the call returns.
 
+use std::fmt;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -164,18 +165,6 @@ impl UserDb {
         )
     }
 
-    /// Marks an item as watched or not. Its position stays.
-    ///
-    /// # Errors
-    /// See [`UserDb`].
-    pub fn set_watched(&self, key: &ItemKey, watched: bool) -> Result<(), DbError> {
-        self.execute(
-            "INSERT INTO user_state (key, watched) VALUES (?1, ?2)
-            ON CONFLICT DO UPDATE SET watched = excluded.watched",
-            (key.as_str(), watched),
-        )
-    }
-
     /// Makes an item a favourite or not.
     ///
     /// # Errors
@@ -189,16 +178,130 @@ impl UserDb {
     }
 }
 
+/// What [`Databases::set_watched`](crate::Databases::set_watched) changed, for
+/// [`Databases::undo`](crate::Databases::undo). Its `Debug` shows only how many items were marked and how many have no
+/// key yet (ADR-0028).
+#[derive(Clone, Default)]
+pub struct Marked {
+    pub(crate) items: Vec<MarkedItem>,
+    pub(crate) without_key: usize,
+}
+
+/// An item that was marked, the key that it had and what was stored under it.
+#[derive(Clone)]
+pub(crate) struct MarkedItem {
+    pub(crate) item: i64,
+    pub(crate) key: String,
+    pub(crate) before: Before,
+}
+
+impl Marked {
+    /// How many items were marked.
+    #[must_use]
+    pub fn marked(&self) -> usize {
+        self.items.len()
+    }
+
+    /// How many items have no key yet, because no file of theirs has been read. They could not be marked, and nothing is
+    /// stored for them.
+    #[must_use]
+    pub fn without_key(&self) -> usize {
+        self.without_key
+    }
+}
+
+impl fmt::Debug for Marked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Marked")
+            .field("marked", &self.marked())
+            .field("without_key", &self.without_key)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What was stored under a key before a mark: the default when nothing was.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Before {
+    position: i64,
+    played: Option<i64>,
+    watched: bool,
+}
+
+/// Marks by key.
+impl UserDb {
+    /// Marks the items with these keys as watched or not, clears their positions, and returns what was stored under each
+    /// before. A time `played` is stored with the mark; without one the time stays. All of them change, or none.
+    pub(crate) fn mark(
+        &self,
+        keys: &[String],
+        watched: bool,
+        played: Option<SystemTime>,
+    ) -> Result<Vec<Before>, DbError> {
+        let played = played.map(millis);
+        let mut connection = self.connection();
+        let marked = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .and_then(|transaction| {
+                // Read all first: the two episodes of one file share their key.
+                let sql = "SELECT position, played, watched FROM user_state WHERE key = ?1";
+                let before = keys
+                    .iter()
+                    .map(|key| {
+                        let row = transaction
+                            .query_row(sql, [key], |row| <(i64, Option<i64>, bool)>::try_from(row));
+                        row.optional().map(|row| {
+                            row.map_or_else(Before::default, |(position, played, watched)| Before {
+                                position,
+                                played,
+                                watched,
+                            })
+                        })
+                    })
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let sql = "INSERT INTO user_state (key, watched, played) VALUES (?1, ?2, ?3)
+                    ON CONFLICT DO UPDATE SET position = 0, watched = excluded.watched,
+                        played = ifnull(excluded.played, played)";
+                keys.iter()
+                    .try_for_each(|key| transaction.execute(sql, (key, watched, played)).map(drop))
+                    .and_then(|()| transaction.commit())
+                    .map(|()| before)
+            });
+        DbFile::User.sqlite(marked)
+    }
+
+    /// Stores position, time and mark as they were, for each key. The favourite mark stays.
+    pub(crate) fn restore(&self, entries: &[(&str, Before)]) -> Result<(), DbError> {
+        let mut connection = self.connection();
+        let restored = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .and_then(|transaction| {
+                let sql = "INSERT INTO user_state (key, position, played, watched) VALUES (?1, ?2, ?3, ?4)
+                    ON CONFLICT DO UPDATE SET position = excluded.position, played = excluded.played,
+                        watched = excluded.watched";
+                entries
+                    .iter()
+                    .try_for_each(|(key, before)| {
+                        let params = (key, before.position, before.played, before.watched);
+                        transaction.execute(sql, params).map(drop)
+                    })
+                    .and_then(|()| transaction.commit())
+            });
+        DbFile::User.sqlite(restored)
+    }
+}
+
 /// What the library needs when the key of an item changes or an item is gone (ADR-0062).
 impl UserDb {
     /// Gives the item `to` what is stored for `from`, too. Watched and favourite win over not, and of two positions the one
-    /// that was saved last. Doing it again changes nothing.
+    /// that was saved last; of two that were saved at the same time the smaller one, because only a mark by hand clears a
+    /// position without a new time. Doing it again changes nothing.
     pub(crate) fn copy_state(&self, from: &str, to: &str) -> Result<(), DbError> {
         self.execute(
             "INSERT INTO user_state (key, position, played, watched, favourite)
             SELECT ?2, position, played, watched, favourite FROM user_state WHERE key = ?1
             ON CONFLICT DO UPDATE SET
-                position = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.position ELSE position END,
+                position = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.position
+                    WHEN excluded.played = played THEN min(position, excluded.position) ELSE position END,
                 played = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.played ELSE played END,
                 watched = max(watched, excluded.watched),
                 favourite = max(favourite, excluded.favourite)",

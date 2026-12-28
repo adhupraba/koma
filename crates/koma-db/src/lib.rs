@@ -23,4 +23,4 @@ pub use databases::{
 };
 pub use error::{DbError, DbFile};
 pub use library::LibraryBatch;
-pub use user::UserDb;
+pub use user::{Marked, UserDb};

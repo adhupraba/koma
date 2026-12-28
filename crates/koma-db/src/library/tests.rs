@@ -114,7 +114,12 @@ impl Library {
     }
 
     fn watch(&self, key: &ItemKey) {
-        self.databases.user().set_watched(key, true).unwrap();
+        self.mark(key, true);
+    }
+
+    fn mark(&self, key: &ItemKey, watched: bool) {
+        let keys = [key.as_str().to_owned()];
+        self.databases.user().mark(&keys, watched, None).unwrap();
     }
 
     fn watched(&self, key: &ItemKey) -> bool {
@@ -1420,11 +1425,7 @@ fn a_new_copy_does_not_bring_back_a_mark_that_was_removed() {
     let (_, item) = library.film("a", 1, day(1));
     library.watch(&key(1));
     library.matched(item, &film(7), day(1));
-    library
-        .databases
-        .user()
-        .set_watched(&film(7), false)
-        .unwrap();
+    library.mark(&film(7), false);
     library.film("b", 1, day(2));
     assert_eq!(library.items(), ["a|found|a 1.1, b 2.1"]);
     assert!(!library.watched(&film(7)));
@@ -2135,7 +2136,35 @@ const CHANGES: &[Change] = &[
             batch.enqueue_matches_for_file(&path)
         })
     },
+    // Marks by hand and at the end of a video, with their undo. The second mark is the same as the first, so that it
+    // can be made again when its undo fails.
+    |library| {
+        let item = item_of(library, "d")?;
+        let marked = library.databases.set_watched(item, true)?;
+        assert_eq!(marked.marked(), 1);
+        Ok(())
+    },
+    |library| {
+        let item = item_of(library, "d")?;
+        let marked = library.databases.set_watched(item, true)?;
+        library.databases.undo(&marked)
+    },
+    |library| {
+        let file = file_id(library, "d")?;
+        let finished = library.databases.finish(file, day(206))?;
+        assert!(finished);
+        Ok(())
+    },
 ];
+
+/// The first item of the file at this path.
+fn item_of(library: &Library, path: &str) -> Result<ItemId, DbError> {
+    let file = file_id(library, path)?;
+    let items = library
+        .databases
+        .write(day(206), |batch| batch.items_of(file.0))?;
+    Ok(ItemId(items[0]))
+}
 
 fn file_id(library: &Library, path: &str) -> Result<FileId, DbError> {
     let files = library.databases.files(library.source)?;
@@ -2175,7 +2204,7 @@ fn add_film(library: &Library, path: &str, content: u8) -> Result<(), DbError> {
 
 /// Everything that is stored about the keys of the test above.
 fn states(library: &Library) -> Vec<ItemState> {
-    let mut keys = vec![film(7), show_key("bloom")];
+    let mut keys = vec![film(7), film(10), show_key("bloom")];
     keys.extend((1..=4).map(key));
     keys.iter()
         .map(|key| library.databases.user().item_state(key).unwrap())

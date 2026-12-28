@@ -5,7 +5,7 @@ use rusqlite::hooks::{AuthAction, Authorization};
 use tempfile::TempDir;
 
 use super::*;
-use crate::LibraryBatch;
+use crate::{LibraryBatch, Marked};
 
 struct Library {
     // Before the folder, because Windows deletes no open file.
@@ -135,13 +135,20 @@ impl Library {
 
     fn watch(&self, item: ItemId) {
         let key = self.card(item).key.unwrap();
-        self.databases.user().set_watched(&key, true).unwrap();
+        let keys = [key.as_str().to_owned()];
+        self.databases.user().mark(&keys, true, None).unwrap();
     }
 
     /// What the player does when a video has run to its end.
     fn finish(&self, item: ItemId, now: u64) {
-        self.position(item, 0, now);
-        self.watch(item);
+        let sql = "SELECT file FROM item_files WHERE item = ?1 ORDER BY version, part DESC LIMIT 1";
+        let library = sqlite::lock(&self.databases.library);
+        let file = library
+            .query_row(sql, [item.0], |row| row.get(0))
+            .map(FileId)
+            .unwrap();
+        drop(library);
+        assert_eq!(self.databases.finish(file, day(now)), Ok(true));
     }
 
     /// The row Continue watching.
@@ -1881,7 +1888,7 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 16] = [
+const QUESTIONS: [Question; 19] = [
     |library| library.databases.titles(&ALL).map(drop),
     |library| library.databases.other_videos().map(drop),
     |library| library.databases.featured(5).map(drop),
@@ -1903,6 +1910,9 @@ const QUESTIONS: [Question; 16] = [
     |library| library.databases.to_review().map(drop),
     |library| library.databases.search("a").map(drop),
     |library| library.databases.item_details(ItemId(1)).map(drop),
+    |library| library.databases.set_watched(ItemId(1), true).map(drop),
+    |library| library.databases.undo(&Marked::default()),
+    |library| library.databases.finish(FileId(1), day(1)).map(drop),
 ];
 
 #[test]
@@ -2663,4 +2673,246 @@ fn a_credit_that_cannot_be_written_or_read_is_an_error() {
             code: 1
         })
     );
+}
+
+/// The position in seconds, the time it was saved and the mark that is stored for an item.
+fn stored_of(library: &Library, item: ItemId) -> (i64, Option<i64>, bool) {
+    let key = library.card(item).key.unwrap();
+    stored_under(library, key.as_str())
+}
+
+fn stored_under(library: &Library, key: &str) -> (i64, Option<i64>, bool) {
+    let sql = "SELECT position, played, watched FROM user_state WHERE key = ?1";
+    let connection = library.databases.user().connection();
+    let row = connection.query_row(sql, [key], |row| <(i64, Option<i64>, bool)>::try_from(row));
+    let day = |played: Option<i64>| played.map(|played| played / 86_400_000 - 20_000);
+    row.map_or((0, None, false), |(position, played, watched)| {
+        (position / 1_000_000_000, day(played), watched)
+    })
+}
+
+#[test]
+fn a_show_is_watched_when_it_is_marked() {
+    let library = Library::new();
+    let numbers = [(Some(1), 1), (Some(1), 2), (Some(0), 1), (Some(1), 3)];
+    let (show, episodes) = library.show("Static Bloom", &numbers, 1);
+    let [first, second, special, left_out] = episodes[..] else {
+        unreachable!()
+    };
+    library.finish(first, 1);
+    library.position(second, 60, 2);
+    library.position(left_out, 30, 3);
+    library.gone("Static Bloom/Some(1) 3.mkv");
+    let states = || [first, second, special].map(|item| stored_of(&library, item));
+    let before = states();
+    assert_eq!(library.going(), [second]);
+
+    let marked = library.databases.set_watched(show, true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (3, 0));
+    assert_eq!(library.card(show).progress, Progress::Watched);
+    assert_eq!(library.going(), []);
+    assert_eq!(
+        states(),
+        [(0, Some(1), true), (0, Some(2), true), (0, None, true)]
+    );
+    // The show itself has no mark, and what is left out stays.
+    assert_eq!(stored_of(&library, show), (0, None, false));
+    let key = library.card(left_out).key.unwrap();
+    assert_eq!(stored_under(&library, key.as_str()), (30, Some(3), false));
+
+    let unmarked = library.databases.set_watched(show, false).unwrap();
+    assert_eq!(unmarked.marked(), 3);
+    assert_eq!(library.card(show).progress, Progress::Unwatched);
+    assert_eq!(library.going(), []);
+
+    library.databases.undo(&unmarked).unwrap();
+    assert_eq!(library.card(show).progress, Progress::Watched);
+    library.databases.undo(&marked).unwrap();
+    assert_eq!(states(), before);
+    assert_eq!(library.going(), [second]);
+}
+
+#[test]
+fn marking_a_begun_film_takes_it_out_of_the_row() {
+    let library = Library::new();
+    let films = ["Alpha", "Zeta"].map(|title| library.film(title, 2000, 1));
+    library.position(films[0], 60, 1);
+    library.position(films[1], 60, 2);
+    assert_eq!(library.going(), [films[1], films[0]]);
+    let marked = library.databases.set_watched(films[1], true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (1, 0));
+    assert_eq!(library.going(), [films[0]]);
+    assert_eq!(stored_of(&library, films[1]), (0, Some(2), true));
+    library.databases.undo(&marked).unwrap();
+    assert_eq!(library.going(), [films[1], films[0]]);
+    assert_eq!(stored_of(&library, films[1]), (60, Some(2), false));
+}
+
+#[test]
+fn an_item_without_a_key_cannot_be_marked() {
+    let library = Library::new();
+    // A file whose content is not known yet.
+    let unread = |name: &str| {
+        library.write(1, |batch| {
+            let path = library.path(name);
+            batch.save_file(&path, stat(name)).unwrap()
+        })
+    };
+    let new_file = unread("unread.mkv");
+    let film = library.write(1, |batch| {
+        let item = batch.add_item(ItemKind::Film, "unread", None).unwrap();
+        batch.add_part(item, new_file, 1).unwrap();
+        item
+    });
+    let marked = library.databases.set_watched(film, true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (0, 1));
+    let count = "SELECT count(*) FROM user_state";
+    let count: i64 = library
+        .databases
+        .user()
+        .connection()
+        .query_row(count, [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(library.databases.finish(new_file, day(1)), Ok(false));
+
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    let third = unread("Static Bloom/3.mkv");
+    library.write(1, |batch| {
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(1),
+            episode: 3,
+        };
+        let item = batch.add_item(kind, "Part", None).unwrap();
+        batch.add_part(item, third, 1).unwrap();
+    });
+    let marked = library.databases.set_watched(show, true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (2, 1));
+    let marked = library.databases.set_watched(ItemId(999), true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (0, 0));
+    // An item that has no key any more when a mark is undone is passed over.
+    let (_, episodes) = library.show("Static", &[(Some(1), 1)], 1);
+    let marked = library.databases.set_watched(episodes[0], true).unwrap();
+    let sql = "UPDATE items SET key = NULL WHERE id = ?1";
+    sqlite::lock(&library.databases.library)
+        .execute(sql, [episodes[0].0])
+        .unwrap();
+    assert_eq!(library.databases.undo(&marked), Ok(()));
+}
+
+#[test]
+fn undo_follows_the_item_to_its_match() {
+    // The match is found, or the file gets other content.
+    for case in 0..2 {
+        let library = Library::new();
+        let film = library.film("Glass Harbour", 1994, 1);
+        library.position(film, 60, 1);
+        let old = library.card(film).key.unwrap();
+        let marked = library.databases.set_watched(film, true).unwrap();
+        if case == 0 {
+            let key = ItemKey::movie(7);
+            library.write(1, |batch| batch.set_match(film, &key, false).unwrap());
+        } else {
+            let path = "Glass Harbour 1994.mkv";
+            let same = library.file_id(path);
+            let changed = FileStat {
+                size: 9,
+                ..stat(path)
+            };
+            library.write(1, |batch| {
+                batch.save_file(&library.path(path), changed).unwrap();
+                assert!(batch.set_fingerprint(same, changed, &[9; 32]).unwrap());
+            });
+        }
+        let new = library.card(film).key.unwrap();
+        assert_ne!(new, old);
+        assert_eq!(stored_under(&library, new.as_str()), (0, Some(1), true));
+        library.databases.undo(&marked).unwrap();
+        for key in [old, new] {
+            assert_eq!(
+                stored_under(&library, key.as_str()),
+                (60, Some(1), false),
+                "{case}"
+            );
+        }
+    }
+
+    // An item that went into another one has no key to find, and that is no error.
+    let library = Library::new();
+    let kept = library.film("Glass Harbour", 1994, 1);
+    let other = library.film("Glass Harbour copy", 1994, 1);
+    let marked = library.databases.set_watched(other, true).unwrap();
+    library.write(1, |batch| {
+        batch.set_match(kept, &ItemKey::movie(7), false).unwrap();
+        batch.set_match(other, &ItemKey::movie(7), false).unwrap();
+    });
+    assert_eq!(library.databases.undo(&marked), Ok(()));
+}
+
+#[test]
+fn the_end_of_a_file_is_the_end_of_all_its_episodes() {
+    let library = Library::new();
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 3)], 1);
+    let file = library.file("double.mkv");
+    let double = [1, 2].map(|episode| {
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(1),
+            episode,
+        };
+        library.write(1, |batch| {
+            let item = batch.add_item(kind, "Part", None).unwrap();
+            batch.add_part(item, file, 1).unwrap();
+            item
+        })
+    });
+    let third = library.databases.episodes(show).unwrap()[2];
+    for (item, number) in double.into_iter().zip([1, 2]) {
+        let key = ItemKey::episode(7, 1, number);
+        library.write(1, |batch| batch.set_match(item, &key, false).unwrap());
+    }
+    let done = double.map(|item| stored_of(&library, item).2);
+    assert_eq!(done, [false, false]);
+    assert_eq!(library.databases.finish(file, day(2)), Ok(true));
+    let done = double.map(|item| stored_of(&library, item));
+    assert_eq!(done, [(0, Some(2), true); 2]);
+    assert_eq!(library.going(), [third]);
+
+    // A version of its own for one episode holds only that one.
+    for item in double {
+        let key = library.card(item).key.unwrap();
+        let keys = [key.as_str().to_owned()];
+        library.databases.user().mark(&keys, false, None).unwrap();
+    }
+    let own = library.file("own.mkv");
+    library.second_version(double[0], own);
+    assert_eq!(library.databases.finish(own, day(3)), Ok(true));
+    let done = double.map(|item| stored_of(&library, item).2);
+    assert_eq!(done, [true, false]);
+    assert_eq!(library.databases.finish(FileId(999), day(3)), Ok(false));
+}
+
+#[test]
+fn marks_do_not_wait_for_a_batch() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let played = library.file_id("Glass Harbour 1994.mkv");
+    std::thread::scope(|scope| {
+        library.write(2, |batch| {
+            batch.save_file(&library.path("a"), stat("a")).unwrap();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let databases = &library.databases;
+            scope.spawn(move || {
+                let marked = databases.set_watched(film, true);
+                let done = marked.and_then(|marked| {
+                    databases.undo(&marked)?;
+                    databases.finish(played, day(2))
+                });
+                sender.send(done).unwrap();
+            });
+            let done = receiver.recv_timeout(Duration::from_secs(20));
+            assert_eq!(done, Ok(Ok(true)));
+        });
+    });
 }
