@@ -150,7 +150,7 @@ impl Library {
     }
 
     fn titles(&self, query: TitleQuery) -> Vec<String> {
-        self.names(&self.databases.titles(query).unwrap())
+        self.names(&self.databases.titles(&query).unwrap())
     }
 
     fn names(&self, items: &[ItemId]) -> Vec<String> {
@@ -260,6 +260,173 @@ fn films_and_shows_come_in_every_order() {
     );
 }
 
+fn rated(rating_tenths: Option<u8>) -> ItemMetadata {
+    ItemMetadata {
+        rating_tenths,
+        ..ItemMetadata::default()
+    }
+}
+
+fn running(runtime_secs: u32) -> ItemMetadata {
+    ItemMetadata {
+        runtime_secs: Some(runtime_secs),
+        ..ItemMetadata::default()
+    }
+}
+
+fn of_genres(genres: &[&str]) -> ItemMetadata {
+    ItemMetadata {
+        genres: genres.iter().map(|&genre| genre.to_owned()).collect(),
+        ..ItemMetadata::default()
+    }
+}
+
+#[test]
+fn films_and_shows_come_by_rating() {
+    let library = Library::new();
+    let films = ["Great", "Zeta", "Alpha", "Unrated"].map(|title| library.film(title, 2000, 1));
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    for (item, rating) in [(films[0], 90), (films[1], 70), (films[2], 70)] {
+        library.describe(item, &rated(Some(rating)));
+    }
+    library.describe(show, &rated(Some(80)));
+    let by_rating = TitleQuery {
+        order: TitleOrder::Rating,
+        ..ALL
+    };
+    assert_eq!(
+        library.titles(by_rating),
+        ["Great", "Static Bloom", "Alpha", "Zeta", "Unrated"]
+    );
+}
+
+#[test]
+fn films_and_shows_come_by_length() {
+    let library = Library::new();
+    let long = library.film("Long", 2000, 1);
+    library.film("Short", 2000, 1);
+    library.film("Unknown", 2000, 1);
+    library.describe(long, &running(7200));
+    library.probe("Short 2000.mkv", 3600);
+    library.show("Extra", &[(Some(1), 1), (Some(0), 1)], 1);
+    library.show("Big", &[(Some(1), 1), (Some(1), 2), (Some(1), 3)], 1);
+    library.show("Two", &[(Some(1), 1), (Some(2), 1)], 1);
+    library.show("Alpha", &[(Some(1), 1), (Some(1), 2)], 1);
+    let by_length = |kind| {
+        library.titles(TitleQuery {
+            kind,
+            order: TitleOrder::Length,
+            ..ALL
+        })
+    };
+    assert_eq!(
+        by_length(Some(TitleKind::Film)),
+        ["Long", "Short", "Unknown"]
+    );
+    // By seasons, then episodes; the special is an episode and no season.
+    assert_eq!(
+        by_length(Some(TitleKind::Show)),
+        ["Two", "Big", "Alpha", "Extra"]
+    );
+    assert_eq!(
+        by_length(None),
+        ["Long", "Short", "Two", "Big", "Alpha", "Extra", "Unknown"]
+    );
+}
+
+#[test]
+fn a_genre_filters_films_and_shows() {
+    let library = Library::new();
+    let films = ["One", "Two", "Three"].map(|title| library.film(title, 2000, 1));
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.describe(films[0], &of_genres(&["Drama"]));
+    library.describe(films[1], &of_genres(&["Drama", "Mystery"]));
+    library.describe(films[2], &of_genres(&["Dramatic"]));
+    library.describe(show, &of_genres(&["Drama"]));
+    library.watch(films[0]);
+    let drama = || Some("Drama".to_owned());
+    let of = |query: TitleQuery| {
+        library.titles(TitleQuery {
+            order: TitleOrder::Title,
+            ..query
+        })
+    };
+    let all = TitleQuery {
+        genre: drama(),
+        ..ALL
+    };
+    assert_eq!(of(all.clone()), ["One", "Static Bloom", "Two"]);
+    let kind = TitleQuery {
+        kind: Some(TitleKind::Film),
+        ..all.clone()
+    };
+    assert_eq!(of(kind.clone()), ["One", "Two"]);
+    let unwatched = TitleQuery {
+        progress: Some(Progress::Unwatched),
+        ..kind.clone()
+    };
+    assert_eq!(of(unwatched), ["Two"]);
+    let limited = TitleQuery {
+        limit: Some(1),
+        ..kind
+    };
+    assert_eq!(of(limited), ["One"]);
+    let unknown = TitleQuery {
+        genre: Some("Comedy".to_owned()),
+        ..ALL
+    };
+    assert_eq!(of(unknown), [""; 0]);
+    let cased = TitleQuery {
+        genre: Some("drama".to_owned()),
+        ..ALL
+    };
+    assert_eq!(of(cased), [""; 0]);
+}
+
+#[test]
+fn favourites_are_films_and_shows_with_the_mark() {
+    let library = Library::new();
+    let films = ["Liked", "Other"].map(|title| library.film(title, 2000, 1));
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    let (_, unmarked) = library.show("Glass Harbour", &[(Some(1), 1)], 1);
+    let mark = |item| {
+        let key = library.card(item).key.unwrap();
+        library.databases.user().set_favourite(&key, true).unwrap();
+    };
+    mark(films[0]);
+    mark(show);
+    // A mark on an episode does not count for its show.
+    mark(unmarked[0]);
+    mark(episodes[0]);
+    // A title without a key has no mark.
+    library.write(1, |batch| {
+        let file = batch.save_file(&library.path("new.mkv"), stat("new.mkv"));
+        let item = batch.add_item(ItemKind::Film, "New", None).unwrap();
+        batch.add_part(item, file.unwrap(), 1).unwrap();
+    });
+    let favourites = TitleQuery {
+        favourite: true,
+        order: TitleOrder::Title,
+        ..ALL
+    };
+    assert_eq!(library.titles(favourites), ["Liked", "Static Bloom"]);
+}
+
+#[test]
+fn other_videos_come_by_title() {
+    let library = Library::new();
+    let other = |title: &str, path: &str| library.item(ItemKind::Other, title, None, path, 1);
+    let second = other("The Bee", "b.mp4");
+    let first = other("Ant", "c.mp4");
+    other("Gone", "gone.mp4");
+    other("Left out", "Old/d.mp4");
+    library.film("Glass Harbour", 1994, 1);
+    library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.gone("gone.mp4");
+    library.leave_out("Old");
+    assert_eq!(library.databases.other_videos(), Ok(vec![first, second]));
+}
+
 #[test]
 fn a_filter_tells_how_far_the_user_is() {
     let library = Library::new();
@@ -297,7 +464,7 @@ fn a_filter_tells_how_far_the_user_is() {
                 order: TitleOrder::Title,
                 ..TitleQuery::default()
             };
-            let found = library.databases.titles(query).unwrap();
+            let found = library.databases.titles(&query).unwrap();
             assert_eq!(library.names(&found), expected, "{progress:?}");
             let cards = library.databases.cards(&found).unwrap();
             assert!(cards.iter().all(|card| card.progress == progress));
@@ -1071,8 +1238,9 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 11] = [
-    |library| library.databases.titles(ALL).map(drop),
+const QUESTIONS: [Question; 12] = [
+    |library| library.databases.titles(&ALL).map(drop),
+    |library| library.databases.other_videos().map(drop),
     |library| library.databases.continue_watching(9).map(drop),
     |library| library.databases.episodes(ItemId(1)).map(drop),
     |library| library.databases.cards(&[ItemId(1)]).map(drop),
@@ -1131,7 +1299,7 @@ fn a_file_that_cannot_be_read_is_an_error() {
             .unwrap();
         drop(reader);
         assert_eq!(
-            library.databases.titles(ALL),
+            library.databases.titles(&ALL),
             Err(DbError::Sqlite {
                 file: DbFile::Library,
                 code: 23
@@ -1148,7 +1316,7 @@ fn a_file_that_cannot_be_read_is_an_error() {
         .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
         .unwrap();
     drop(reader);
-    assert_eq!(library.databases.titles(ALL), Ok(vec![]));
+    assert_eq!(library.databases.titles(&ALL), Ok(vec![]));
     let mut reader = sqlite::lock(&library.databases.reader);
     reader
         .connection
@@ -1168,7 +1336,7 @@ fn a_file_that_cannot_be_read_is_an_error() {
         .unwrap();
     drop(reader);
     assert_eq!(
-        library.databases.titles(ALL),
+        library.databases.titles(&ALL),
         Err(DbError::Sqlite {
             file: DbFile::Library,
             code: 23
@@ -1227,6 +1395,21 @@ fn plan(library: &Library, sql: &str) -> String {
     steps.map(|step| step.unwrap() + "\n").collect()
 }
 
+/// That a list of titles reads the index of its order and neither a table nor the genres whole.
+fn assert_reads_only_the_index(plan: &str, index: &str) {
+    let scan = format!("SCAN i USING COVERING INDEX {index}\n");
+    assert!(plan.starts_with(&scan), "{plan}");
+    for read in [
+        "SCAN files",
+        "SEARCH files",
+        "SCAN item_genres",
+        "SCAN e",
+        "SCAN user_state",
+    ] {
+        assert!(!plan.contains(read), "{plan}");
+    }
+}
+
 #[test]
 fn lists_come_from_indexes() {
     let library = Library::new();
@@ -1235,17 +1418,30 @@ fn lists_come_from_indexes() {
         (titles!("i.added DESC, i.id DESC"), "titles_by_added"),
         (titles!("i.sort_title, i.year, i.id"), "titles_by_title"),
         (titles!("i.year DESC, i.sort_title, i.id"), "titles_by_year"),
+        (
+            titles!("i.rating_tenths DESC, i.sort_title, i.id"),
+            "titles_by_rating",
+        ),
     ] {
         let plan = plan(&library, sql);
-        let scan = format!("SCAN i USING COVERING INDEX {index}\n");
-        assert!(plan.starts_with(&scan), "{plan}");
+        assert_reads_only_the_index(&plan, index);
         assert!(!plan.contains("ORDER BY"), "{plan}");
-        assert!(
-            !plan.contains("SCAN files") && !plan.contains("SCAN e"),
-            "{plan}"
-        );
-        assert!(!plan.contains("SCAN user_state"), "{plan}");
     }
+    // Shows are ordered by their seasons and episodes, so only the last terms are sorted anew.
+    let by_length = plan(&library, titles!(by_length!()));
+    assert_reads_only_the_index(&by_length, "titles_by_length");
+    assert!(!by_length.contains("B-TREE FOR ORDER BY"), "{by_length}");
+    let others = plan(&library, OTHER_VIDEOS);
+    assert!(
+        others.starts_with("SCAN i USING COVERING INDEX others_by_title\n"),
+        "{others}"
+    );
+    assert!(!others.contains("ORDER BY"), "{others}");
+    let progress = plan(&library, titles!("i.added DESC, i.id DESC"));
+    assert!(
+        progress.contains("SEARCH e USING COVERING INDEX episodes_by_show (show=?)"),
+        "{progress}"
+    );
     let refresh_files = plan(&library, REFRESH_HIDDEN_FILES);
     assert!(
         refresh_files.contains("USING COVERING INDEX files_gone"),
@@ -1296,13 +1492,13 @@ fn hidden_cache_tracks_visibility_without_rebuilding_for_playback_state() {
     });
 
     assert_eq!(
-        library.databases.titles(ALL).unwrap(),
+        library.databases.titles(&ALL).unwrap(),
         vec![old_film, kept, film]
     );
     assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 1);
 
     // Repeating a query with no database writes hits the data_version fast path.
-    assert_eq!(library.databases.titles(ALL).unwrap().len(), 3);
+    assert_eq!(library.databases.titles(&ALL).unwrap().len(), 3);
     assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 1);
 
     // Saving position or watched state changes user_db only and must not rebuild temp tables.
@@ -1314,7 +1510,7 @@ fn hidden_cache_tracks_visibility_without_rebuilding_for_playback_state() {
     library.position(film, 42, 4);
     library.watch(kept);
     assert_eq!(
-        library.databases.titles(ALL).unwrap(),
+        library.databases.titles(&ALL).unwrap(),
         vec![old_film, kept, film]
     );
     assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 1);
@@ -1330,7 +1526,7 @@ fn hidden_cache_tracks_visibility_without_rebuilding_for_playback_state() {
     // Excluding a folder invalidates and rebuilds; `kept` stays visible via its second file.
     library.leave_out("Excluded");
     assert_eq!(
-        library.databases.titles(ALL).unwrap(),
+        library.databases.titles(&ALL).unwrap(),
         vec![old_film, kept, film]
     );
     assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 2);
@@ -1341,7 +1537,7 @@ fn hidden_cache_tracks_visibility_without_rebuilding_for_playback_state() {
         .user()
         .remove_source(removed_source)
         .unwrap();
-    assert_eq!(library.databases.titles(ALL).unwrap(), vec![kept, film]);
+    assert_eq!(library.databases.titles(&ALL).unwrap(), vec![kept, film]);
     assert_eq!(sqlite::lock(&library.databases.reader).rebuilds, 3);
 
     // Marking a file gone in `library.db` invalidates and rebuilds immediately.
@@ -1380,7 +1576,7 @@ fn assert_denied_items_rolls_back(
             .unwrap();
     }
     assert_eq!(
-        library.databases.titles(ALL),
+        library.databases.titles(&ALL),
         Err(DbError::Sqlite {
             file: DbFile::Library,
             code: 23
@@ -1395,7 +1591,7 @@ fn assert_denied_items_rolls_back(
         .connection
         .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
         .unwrap();
-    assert_eq!(library.databases.titles(ALL).unwrap(), vec![kept]);
+    assert_eq!(library.databases.titles(&ALL).unwrap(), vec![kept]);
     assert_eq!(
         sqlite::lock(&library.databases.reader).rebuilds,
         rebuilds_before + 1

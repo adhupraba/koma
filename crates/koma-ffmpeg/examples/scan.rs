@@ -96,7 +96,7 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
         report.folder_errors
     );
     let shows = databases
-        .titles(TitleQuery {
+        .titles(&TitleQuery {
             kind: Some(TitleKind::Show),
             order: TitleOrder::Title,
             ..TitleQuery::default()
@@ -123,7 +123,7 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
     );
     if list {
         for kind in [TitleKind::Film, TitleKind::Show] {
-            let ids = databases.titles(TitleQuery {
+            let ids = databases.titles(&TitleQuery {
                 kind: Some(kind),
                 order: TitleOrder::Title,
                 limit: Some(1000),

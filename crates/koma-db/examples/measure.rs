@@ -135,7 +135,7 @@ fn half_hidden() -> Result<(), Box<dyn Error>> {
     );
     // Measure one cold rebuild before steady-state timings.
     let cold_started = Instant::now();
-    let _ = databases.titles(row(None, None))?;
+    let _ = databases.titles(&row(None, None))?;
     println!(
         "{:44} {:7.2} ms (cold rebuild)",
         "cache rebuild",
@@ -154,9 +154,7 @@ fn half_hidden() -> Result<(), Box<dyn Error>> {
             "grid: Show, Added, {}",
             progress.map_or("all".to_owned(), |p| format!("{p:?}"))
         );
-        time(&name, || {
-            databases.titles(query.clone()).map(|ids| ids.len())
-        })?;
+        time(&name, || databases.titles(&query).map(|ids| ids.len()))?;
     }
     let key = ItemKey::file(size(0), &hash(0));
     let mut times = Vec::with_capacity(RUNS);
@@ -168,7 +166,7 @@ fn half_hidden() -> Result<(), Box<dyn Error>> {
             SystemTime::now(),
         )?;
         let started = Instant::now();
-        let ids = databases.titles(row(None, None))?;
+        let ids = databases.titles(&row(None, None))?;
         rows = databases.cards(&ids)?.len();
         times.push(started.elapsed());
     }
@@ -201,13 +199,11 @@ fn questions(databases: &Databases, source: SourceId) -> Result<(), DbError> {
                     "grid: {kind:?}, {order:?}, {}",
                     progress.map_or("all".to_owned(), |progress| format!("{progress:?}"))
                 );
-                time(&name, || {
-                    databases.titles(query.clone()).map(|ids| ids.len())
-                })?;
+                time(&name, || databases.titles(&query).map(|ids| ids.len()))?;
             }
         }
     }
-    let shows = databases.titles(row(Some(TitleKind::Show), None))?;
+    let shows = databases.titles(&row(Some(TitleKind::Show), None))?;
     time("episodes of a show, with cards", || {
         let episodes = databases.episodes(shows[0])?;
         databases.cards(&episodes).map(|cards| cards.len())
@@ -269,7 +265,7 @@ fn shelves(databases: &Databases) -> Result<(), DbError> {
         ("shows", row(Some(TitleKind::Show), None)),
     ] {
         time(&format!("row: {name}"), || {
-            let ids = databases.titles(query.clone())?;
+            let ids = databases.titles(&query)?;
             databases.cards(&ids).map(|cards| cards.len())
         })?;
     }

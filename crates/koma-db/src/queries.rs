@@ -120,13 +120,46 @@ macro_rules! review {
     };
 }
 
+/// How many seasons the show `i` has to be seen, without the specials: 0 when there are only specials, or when the episodes
+/// are counted through all seasons.
+macro_rules! seasons_of {
+    () => {
+        "(SELECT count(DISTINCT nullif(season, 0)) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden)"
+    };
+}
+
+/// How many episodes the show `i` has to be seen, with the specials.
+macro_rules! episodes_of {
+    () => {
+        "(SELECT count(*) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden)"
+    };
+}
+
+/// Longest first; a show has no length, so shows come by their seasons and then their episodes. Without either, a title
+/// comes last. All ties are by title.
+macro_rules! by_length {
+    () => {
+        concat!(
+            "i.length DESC, CASE i.kind WHEN 'show' THEN ",
+            seasons_of!(),
+            " END DESC, CASE i.kind WHEN 'show' THEN ",
+            episodes_of!(),
+            " END DESC, i.sort_title, i.id"
+        )
+    };
+}
+
+/// ?1 is the kind, ?2 the progress, ?3 the limit, ?4 the genre and ?5 whether only favourites are wanted.
 macro_rules! titles {
-    ($order:literal) => {
+    ($order:expr) => {
         concat!(
             "SELECT i.id FROM items i WHERE i.kind IN ('film', 'show')
             AND (?1 IS NULL OR i.kind = ?1) AND (?2 IS NULL OR ?2 = ",
             progress!(),
-            ") AND ",
+            ")
+            AND (?4 IS NULL OR i.id IN (SELECT item FROM item_genres WHERE genre = ?4))
+            AND (NOT ?5 OR EXISTS (SELECT 1 FROM user_state WHERE key = i.key AND favourite))
+            AND ",
             seen!(),
             " ORDER BY ",
             $order,
@@ -134,6 +167,10 @@ macro_rules! titles {
         )
     };
 }
+
+const OTHER_VIDEOS: &str =
+    "SELECT i.id FROM items i WHERE i.kind = 'other' AND i.id NOT IN temp.hidden
+    ORDER BY i.sort_title, i.id";
 
 /// The start of a search: ?1 is the search text as a title is sorted.
 macro_rules! search {
@@ -243,13 +280,13 @@ impl Databases {
     ///
     /// # Errors
     /// When a file cannot be read.
-    pub fn titles(&self, query: TitleQuery) -> Result<Vec<ItemId>, DbError> {
+    pub fn titles(&self, query: &TitleQuery) -> Result<Vec<ItemId>, DbError> {
         let sql = match query.order {
-            TitleOrder::Added | TitleOrder::Rating | TitleOrder::Length => {
-                titles!("i.added DESC, i.id DESC")
-            }
+            TitleOrder::Added => titles!("i.added DESC, i.id DESC"),
             TitleOrder::Title => titles!("i.sort_title, i.year, i.id"),
             TitleOrder::Year => titles!("i.year DESC, i.sort_title, i.id"),
+            TitleOrder::Rating => titles!("i.rating_tenths DESC, i.sort_title, i.id"),
+            TitleOrder::Length => titles!(by_length!()),
         };
         let kind = query.kind.map(|kind| match kind {
             TitleKind::Film => "film",
@@ -261,7 +298,16 @@ impl Databases {
             Progress::Watched => 2,
         });
         let limit = query.limit.map_or(-1, i64::from);
-        self.read(sql, (kind, progress, limit), id)
+        let genre = query.genre.as_deref();
+        self.read(sql, (kind, progress, limit, genre, query.favourite), id)
+    }
+
+    /// The videos whose name does not tell what they are, by title.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn other_videos(&self) -> Result<Vec<ItemId>, DbError> {
+        self.read(OTHER_VIDEOS, [], id)
     }
 
     /// Films, episodes and other videos that have a position to go on from, the last played first. Files with the same
@@ -297,8 +343,11 @@ impl Databases {
         let sql = concat!(
             "SELECT i.id, i.kind, i.key, i.title, s.title, i.year, i.show, i.season, i.episode,
                 ifnull(position, 0), ifnull(watched, 0), ifnull(favourite, 0),
-                (SELECT count(DISTINCT nullif(season, 0)) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden),
-                (SELECT count(*) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden),
+                ",
+            seasons_of!(),
+            ", ",
+            episodes_of!(),
+            ",
                 (SELECT count(*) FROM items e JOIN user_state USING (key)
                     WHERE e.show = i.id AND e.id NOT IN temp.hidden AND watched), ",
             progress!(),
