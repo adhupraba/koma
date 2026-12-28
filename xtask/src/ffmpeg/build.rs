@@ -180,17 +180,13 @@ fn archives_for(os: HostOs, pins: &Pins) -> Vec<&Archive> {
 /// built.
 fn verify_patches(pins: &Pins, sys: &dyn System) -> anyhow::Result<()> {
     for patch in &pins.libass_patches {
-        let path = format!("xtask/patches/libass/{}.patch", patch.commit);
+        let path = patch.path();
         let bytes = sys
             .read_bytes(&path)
-            .with_context(|| format!("cannot read patch file {path} (commit {})", patch.commit))?;
+            .with_context(|| format!("cannot read patch file {path}"))?;
         let actual = sha256_hex(&bytes);
         if actual != patch.sha256 {
-            bail!(
-                "{path} (commit {}) has SHA-256 {actual}, expected {}",
-                patch.commit,
-                patch.sha256
-            );
+            bail!("{path} has SHA-256 {actual}, expected {}", patch.sha256);
         }
     }
     Ok(())
@@ -432,8 +428,8 @@ mod tests {
     const GOOD_RUNPATH: &str = " 0x000000000000001d (RUNPATH)  Library runpath: [$ORIGIN]\n";
     const OTOOL_RUN_PATH: &str = "Load command 9\n          cmd LC_RPATH\n      cmdsize 32\n         path @loader_path (offset 12)\n";
 
-    fn fake_patch(commit: &str) -> String {
-        format!("fake patch {commit}")
+    fn fake_patch(name: &str) -> String {
+        format!("fake patch {name}")
     }
 
     fn pins_text() -> String {
@@ -451,15 +447,9 @@ mod tests {
             .replace(&real.fribidi.sha256, &sha256_hex(b"fribidi archive"))
             .replace(&real.libass.sha256, &sha256_hex(b"libass archive"));
         for patch in &real.libass_patches {
-            let hash = sha256_hex(fake_patch(&patch.commit).as_bytes());
-            text = text.replacen(
-                &format!(
-                    "commit = \"{}\", sha256 = \"{}\"",
-                    patch.commit, patch.sha256
-                ),
-                &format!("commit = \"{}\", sha256 = \"{hash}\"", patch.commit),
-                1,
-            );
+            let hash = sha256_hex(fake_patch(&patch.name).as_bytes());
+            // Each hash belongs to one entry.
+            text = text.replacen(&patch.sha256, &hash, 1);
         }
         text
     }
@@ -520,10 +510,7 @@ mod tests {
 
     fn add_fake_patches(mut sys: FakeSystem) -> FakeSystem {
         for patch in pins().libass_patches {
-            sys = sys.with_file(
-                &format!("xtask/patches/libass/{}.patch", patch.commit),
-                &fake_patch(&patch.commit),
-            );
+            sys = sys.with_file(&patch.path(), &fake_patch(&patch.name));
         }
         sys
     }
@@ -1681,15 +1668,14 @@ mod tests {
     fn a_bad_libass_patch_hash_fails_before_building() {
         let pins = pins();
         for entry in &pins.libass_patches {
-            let patch_path = format!("xtask/patches/libass/{}.patch", entry.commit);
+            let patch_path = entry.path();
             let mut sys = complete(HostOs::Linux).with_file(&patch_path, "corrupt");
             let (ok, out) = build_on(HostOs::Linux, &mut sys);
             assert!(!ok);
             assert_eq!(
                 out,
                 format!(
-                    "[FAILED] ffmpeg: {patch_path} (commit {}) has SHA-256 {}, expected {}\n",
-                    entry.commit,
+                    "[FAILED] ffmpeg: {patch_path} has SHA-256 {}, expected {}\n",
                     sha256_hex(b"corrupt"),
                     entry.sha256
                 )
@@ -1700,8 +1686,7 @@ mod tests {
             assert!(!ok);
             assert!(
                 out.starts_with(&format!(
-                    "[FAILED] ffmpeg: cannot read patch file {patch_path} (commit {}",
-                    entry.commit
+                    "[FAILED] ffmpeg: cannot read patch file {patch_path}"
                 )),
                 "{out}"
             );
@@ -1776,7 +1761,7 @@ mod tests {
         assert!(at(&harfbuzz_fix) < at(&fribidi_setup));
         assert_eq!(at(&fribidi_fix), at(&fribidi_install) + 1);
         assert!(at(&fribidi_fix) < at(&libass_lines[0]));
-        assert_eq!(at(&libass_fix), at(&libass_lines[5]) + 1);
+        assert_eq!(at(&libass_fix), at(&libass_lines[6]) + 1);
         assert!(at(&libass_fix) < at(&dav1d_setup));
         assert!(
             sys.commands

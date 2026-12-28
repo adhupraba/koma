@@ -16,8 +16,8 @@ flatpak run io.github.adhupraba.koma
 ```
 
 ## Native libraries and runtime permissions
-The manifest builds pinned `Vulkan-Headers` (`1.4.341.0`), `dav1d` (`1.5.5`), `libass` (`0.17.5` with the three
-carried upstream patches) and LGPL `ffmpeg` (`9.1`, matching `xtask/ffmpeg.toml`) into `/app`, sets
+The manifest builds pinned `Vulkan-Headers` (`1.4.341.0`), `dav1d` (`1.5.5`), `libass` (`0.17.5` with three upstream
+patches and Koma's own) and LGPL `ffmpeg` (`9.1`, matching `xtask/ffmpeg.toml`) into `/app`, sets
 `FFMPEG_DIR=/app`, and requests Wayland/X11, IPC, DRI, PulseAudio, network, `FileManager1` reveal and MPRIS
 ownership permissions.
 

@@ -38,6 +38,7 @@ Still open from earlier steps:
 - HDR10+ and Dolby Vision stay in phase 2, EWA-Lanczos and FSR 1 in phase 3 (owner, 2026-12-19).
 
 ## In flight
+- libass memory bounds (`fix/libass-frame-budget`, 2026-12-28, pull request, [ADR-0068](adr/0068-koma-patch-bounding-libass-memory.md)): Koma's own patch of libass 0.17.5 bounds per-frame allocations (512 MiB up to 1920 x 1080, scaling up to 1 GiB), per-event glyphs (65,536), single-outline and rasterizer sizes, outline cache bytes (64 MiB), composite key accounting, font counts (128 alive, reset above 64), and metrics caches; FFmpeg revision 5. Open: the processor time of a script is not bounded; Windows and macOS not yet built (V-121).
 - Step 11, pull request 1 (`feat/app-foundation`, 2026-12-28, [plan](superpowers/plans/2026-12-28-phase1-step11-1-app-foundation.md)): [`koma-app`](../crates/koma-app/README.md) starts and ends safely without a window. It reads the command line, takes the single-instance lock, writes a rotating log on its own thread and crash reports, marks the session, opens both databases (asking before a lost or damaged `user.db` is replaced, which without a window it answers with quit) and ends in the order of [ADR-0066](adr/0066-named-threads-instead-of-tokio.md) under a 3 s watchdog. [`koma-core`](../crates/koma-core/README.md) adds `Redacted`, [`koma-platform`](../crates/koma-platform/README.md) `AppDirs` and [`koma-db`](../crates/koma-db/README.md) `look_at_user`. From here on version 1 of both database files does not change any more.
 
 The entries below record recent merged work.
@@ -249,7 +250,7 @@ Step 6c, pull request 6c-1 (2026-12-22):
 
 Step 6b completion (2026-12-22):
 - Bitmap canvas blending with bilinear scaling was deferred to step 6c and is done in 6c-2 (`SubtitleCanvas::compose_bitmaps`).
-- The three carried libass 0.17.5 upstream patches remain until libass 0.17.6 ships.
+- The three carried libass 0.17.5 upstream patches remain until libass 0.17.6 ships; Koma's own patch (ADR-0068) stays until upstream libass has limits of its own.
 - Fontconfig first-cache cold render measured 696.29 ms (warm 7.37 ms) on 2026-12-22 on Ubuntu 26.04.1 / Ryzen 7 7840HS with `/tmp/opencode/koma-fontconfig/fonts.conf` (`tests/first_render.rs`, V-103 closed); `Session::new` must stay off the UI thread.
 - `colour.rs` note from PR #85 review: composing `f64` maps once vs an 8-bit intermediate can differ by up to 2 codes on extreme inputs (`[0, 255, 102]` BT.601 TV → BT.709 TV), whereas ADR-0052 text mentions ≤ 1 code.
 - `ass_writer.rs` was left untouched; libass 0.17.5 `ass.c:503-507` trims trailing `' '`, `'\t'` and `'\r'` from `Dialogue:` lines (verified by the 64-case round-trip proptest, V-95 closed).
