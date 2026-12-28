@@ -58,6 +58,8 @@ pub enum Event {
     },
     /// Undo was chosen in the toast with this token.
     Undo(i32),
+    /// A sheet with this name started closing (Esc, Backspace, scrim press, or close button).
+    SheetClosed(String),
 }
 
 /// What Slint needs to know about the focus. The numbers only count up: a change starts something.
@@ -274,10 +276,16 @@ impl Shell {
                 None
             }
             Command::Back => {
+                let top_sheet = self
+                    .overlays
+                    .current_menu()
+                    .is_none()
+                    .then(|| self.overlays.top_sheet())
+                    .flatten();
                 if self.overlays.back(now) {
                     self.update_scopes();
                     self.follow_menu();
-                    None
+                    top_sheet.and_then(|scope| self.sheet_name(scope).map(Event::SheetClosed))
                 } else if self.pages.as_mut().is_some_and(|pages| pages.pop(now)) {
                     self.follow_pages();
                     None
@@ -580,9 +588,21 @@ impl Shell {
     }
 
     /// Closes the sheet with this scope, as [`Overlays::close_sheet`] does: only the top one that is open.
-    pub fn close_sheet(&mut self, sheet: Scope, now: Duration) {
+    /// Returns [`Event::SheetClosed`] when this call starts closing the sheet.
+    pub fn close_sheet(&mut self, sheet: Scope, now: Duration) -> Option<Event> {
+        let closes = self.overlays.top_sheet() == Some(sheet);
         self.overlays.close_sheet(sheet, now);
         self.update_scopes();
+        closes
+            .then_some(sheet)
+            .and_then(|scope| self.sheet_name(scope).map(Event::SheetClosed))
+    }
+
+    fn sheet_name(&self, scope: Scope) -> Option<String> {
+        self.sheets
+            .iter()
+            .find(|(sheet, _)| *sheet == scope)
+            .map(|(_, name)| name.clone())
     }
 
     /// Opens a menu in place of the one that is open.
@@ -1070,7 +1090,10 @@ mod tests {
         let mut shell = shell();
         shell.gained(PAGE, "b", KeyUse::Text);
         shell.open_sheet("s", ms(0));
-        assert_eq!(press(&mut shell, Key::Backspace), (true, None));
+        assert_eq!(
+            press(&mut shell, Key::Backspace),
+            (true, Some(Event::SheetClosed("s".to_owned())))
+        );
     }
 
     #[test]
@@ -1090,7 +1113,10 @@ mod tests {
             assert_eq!(command(ignored), (true, None));
         }
         assert_eq!(command(Command::Activate), (false, None));
-        assert_eq!(command(Command::Back), (true, None));
+        assert_eq!(
+            command(Command::Back),
+            (true, Some(Event::SheetClosed("s".to_owned())))
+        );
         assert_eq!(command(Command::Back), (true, Some(Event::Back)));
     }
 
@@ -1108,7 +1134,7 @@ mod tests {
         assert_eq!(shell.focus_state(), before);
         assert_eq!(
             press(&mut shell, Key::Backspace),
-            (true, None),
+            (true, Some(Event::SheetClosed("s".to_owned()))),
             "not a text"
         );
     }
@@ -1133,14 +1159,18 @@ mod tests {
             ]
         );
         assert!(shell.is_active(second) && !shell.is_active(first));
-        shell.close_sheet(first, ms(100));
+        assert_eq!(shell.close_sheet(first, ms(100)), None);
         assert!(shell.is_active(second), "it is not the top one");
-        shell.close_sheet(second, ms(100));
+        assert_eq!(
+            shell.close_sheet(second, ms(100)),
+            Some(Event::SheetClosed("second".to_owned()))
+        );
         assert!(shell.is_active(first));
         assert_eq!(shell.next_wake(), Some(ms(360)));
         shell.advance(ms(360));
         assert_eq!(shell.sheets(), [view(first, "first", Phase::Open)]);
-        shell.close_sheet(first, ms(400));
+        assert_eq!(press(&mut shell, Key::Escape), (true, Some(Event::SheetClosed("first".to_owned()))));
+        assert_eq!(shell.sheets(), [view(first, "first", Phase::Leaving)]);
         shell.advance(ms(660));
         assert_eq!(shell.sheets(), []);
         census(&mut shell, &WINDOW);
@@ -1633,7 +1663,10 @@ mod tests {
         assert!(shell.is_active(crate::focus::WINDOW));
         shell.open_sheet("s", ms(0));
         assert!(!shell.is_active(crate::focus::WINDOW));
-        assert_eq!(press(&mut shell, Key::Escape), (true, None));
+        assert_eq!(
+            press(&mut shell, Key::Escape),
+            (true, Some(Event::SheetClosed("s".to_owned())))
+        );
         assert!(shell.is_active(Scope(11)), "it closed the sheet");
         assert_eq!(press(&mut shell, Key::Escape), (true, None));
         assert!(shell.is_active(Scope(10)));

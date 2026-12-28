@@ -242,6 +242,10 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
    **OK**. It informs and does not ask: closing it in any way changes nothing. The owner asked for one
    notice that names the services and shows how to turn them off; the sheet, its wording and its buttons are a **[Call]**. What it says
    is sent has to match the [privacy statement](../privacy.md).
+8. **Database recovery** (480 wide), shown in place of the splash when `user.db` is damaged or missing and backups exist:
+   "Your Koma data is damaged" or "Your Koma data is missing", a plain explanation of the options, **Quit**,
+   **Start empty**, and primary **Restore backup** (omitted when no usable backup exists). Closing the sheet with Esc,
+   the scrim or the close button quits without changing anything. After restoring, a toast reports the backup number and date.
 
 ## 4. Menus, tooltips and toasts
 - **Menus** are glass popups (radius 14, 240–340 wide) that fade in and drop 4 px (`motion-menu`) and fade out

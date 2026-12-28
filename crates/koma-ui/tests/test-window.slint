@@ -14,7 +14,7 @@ import { FocusRing } from "../ui/components/focus-ring.slint";
 import { Label } from "../ui/components/label.slint";
 import { Select } from "../ui/components/select.slint";
 import { Glass } from "../ui/components/glass.slint";
-import { Sheet } from "../ui/overlays/sheet.slint";
+import { RestoreBridge, Sheet, SheetAction } from "../ui/overlays/sheet.slint";
 import { OverlayBridge } from "../ui/overlays/bridge.slint";
 import { Control } from "../ui/components/control.slint";
 import { PageBridge, PageKind, PageState } from "../ui/shell/bridge.slint";
@@ -26,6 +26,7 @@ export { FocusBridge, KeyUse } from "../ui/focus.slint";
 export { Motion, Palette, Radius, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
+export { ButtonKind, RestoreBridge, SheetAction }
 export * from "../ui/overlays/bridge.slint";
 
 component FocusPage inherits Rectangle {

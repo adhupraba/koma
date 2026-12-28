@@ -1147,7 +1147,7 @@ fn a_sheet_grows_in_and_gives_the_focus_back() {
     stage.pass(300);
     assert_eq!(stage.sheets(), []);
     assert!(!stage.exists("A sheet"));
-    assert_eq!(stage.events(), []);
+    assert_eq!(stage.events(), [Event::SheetClosed("A sheet".to_owned())]);
 }
 
 #[test]
@@ -2149,4 +2149,37 @@ fn the_window_has_its_texts() {
     assert_eq!(strings.get_wordmark(), "KOMA");
     assert_eq!(strings.get_sheet_close(), "Close");
     assert_eq!(strings.get_menu_about(), "About Koma");
+    assert_eq!(strings.get_app_title(), "Koma");
+    assert_eq!(strings.get_restore_damaged_title(), "Your Koma data is damaged");
+    assert_eq!(strings.get_restore_missing_title(), "Your Koma data is missing");
+    assert_eq!(strings.get_restore_action_restore(), "Restore backup");
+    assert_eq!(strings.get_restore_action_empty(), "Start empty");
+    assert_eq!(strings.get_restore_action_quit(), "Quit");
+}
+
+#[test]
+fn show_restore_and_sheet_close_events_work_through_the_bridge() {
+    let stage = Stage::new();
+    let strings = Strings::english();
+    let prompt = crate::restore::RestorePrompt {
+        cause: crate::restore::RestoreCause::Damaged,
+        can_restore: true,
+    };
+    let view = prompt.view(&strings);
+    show_restore(&stage.window, &view);
+    let restore = ui::RestoreBridge::get(&stage.window);
+    assert_eq!(restore.get_title(), "Your Koma data is damaged");
+    assert_eq!(restore.get_body(), view.body.as_str());
+    assert_eq!(restore.get_actions().row_count(), 3);
+    assert_eq!(
+        restore.get_actions().row_data(2).unwrap().kind,
+        ui::ButtonKind::Primary
+    );
+
+    let scope = stage.open_sheet(crate::restore::RESTORE_SHEET);
+    ui::OverlayBridge::get(&stage.window).invoke_close_sheet(scope.0);
+    assert_eq!(
+        stage.events(),
+        [Event::SheetClosed(crate::restore::RESTORE_SHEET.to_owned())]
+    );
 }

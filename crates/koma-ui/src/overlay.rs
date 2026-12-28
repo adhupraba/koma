@@ -456,6 +456,15 @@ impl Overlays {
         }
     }
 
+    /// The scope of the top open sheet; those on their way out are not included.
+    #[must_use]
+    pub fn top_sheet(&self) -> Option<Scope> {
+        self.sheets
+            .iter()
+            .rfind(|sheet| sheet.stays())
+            .map(|sheet| sheet.scope)
+    }
+
     /// Whether this is the scope of a sheet or menu on its way out, whose controls do nothing. A toast is none of
     /// them: its Undo works until it is gone.
     #[must_use]

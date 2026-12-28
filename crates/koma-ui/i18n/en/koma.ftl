@@ -40,3 +40,17 @@ shelf-right = Scroll right
 
 sheet-close = Close
 toast-undo = Undo
+
+## Window and database recovery
+
+app-title = Koma
+restore-damaged-title = Your Koma data is damaged
+restore-missing-title = Your Koma data is missing
+restore-damaged-body = Koma could not read your watch history, sources and settings. You can restore the newest backup, start with empty data, or quit without changing anything.
+restore-damaged-no-backup-body = Koma could not read your watch history, sources and settings, and no usable backup was found. You can start with empty data, or quit without changing anything.
+restore-missing-body = Your watch history, sources and settings are missing, and a backup is available. You can restore the newest backup, start with empty data, or quit without changing anything.
+restore-missing-no-backup-body = Your watch history, sources and settings are missing, and no usable backup was found. You can start with empty data, or quit without changing anything.
+restore-action-restore = Restore backup
+restore-action-empty = Start empty
+restore-action-quit = Quit
+restore-done = Restored backup { $number } from { $date }.

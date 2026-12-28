@@ -320,7 +320,17 @@ fn the_back_button_closes_one_sheet_at_a_time() {
     stage.pass(300);
     over(place, 1);
     over((20.0, 580.0), 0);
-    assert_eq!((stage.used(), stage.events()), (vec![], vec![]));
+    assert_eq!(
+        (stage.used(), stage.events()),
+        (
+            vec![],
+            vec![
+                Event::SheetClosed("Sheet of controls".to_owned()),
+                Event::SheetClosed("Another sheet".to_owned()),
+                Event::SheetClosed("A sheet".to_owned()),
+            ]
+        )
+    );
 }
 
 /// Opens a menu and its submenu and goes back twice, with the pointer at `place`, given a line that shows.

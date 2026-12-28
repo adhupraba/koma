@@ -10,6 +10,7 @@ use crate::input::{Command, Key, Modifiers};
 use crate::nav::{Route, Tab};
 use crate::overlay::{Item, ItemKind, Menu, Phase, Row, Timings, Toast, Tooltip, place};
 use crate::pages::{self, PageView, Place};
+use crate::restore::RestoreView;
 use crate::scroll::{self, Bar};
 use crate::shell::{Anchor, BAR, Event, KeyUse, MainMenu, Shell, row_id};
 use crate::strings::Strings;
@@ -318,7 +319,7 @@ impl Bridge {
         });
         let bridge = self.clone();
         overlays.on_close_sheet(move |scope| {
-            bridge.update(|shell, now| shell.close_sheet(Scope(scope), now));
+            bridge.change(|shell, now| shell.close_sheet(Scope(scope), now));
         });
         let bridge = self.clone();
         overlays.on_close_menu(move || bridge.update(Shell::close_menu));
@@ -804,6 +805,36 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_shelf_right(text("shelf-right"));
     global.set_sheet_close(text("sheet-close"));
     global.set_toast_undo(text("toast-undo"));
+    global.set_app_title(text("app-title"));
+    global.set_restore_damaged_title(text("restore-damaged-title"));
+    global.set_restore_missing_title(text("restore-missing-title"));
+    global.set_restore_damaged_body(text("restore-damaged-body"));
+    global.set_restore_damaged_no_backup_body(text("restore-damaged-no-backup-body"));
+    global.set_restore_missing_body(text("restore-missing-body"));
+    global.set_restore_missing_no_backup_body(text("restore-missing-no-backup-body"));
+    global.set_restore_action_restore(text("restore-action-restore"));
+    global.set_restore_action_empty(text("restore-action-empty"));
+    global.set_restore_action_quit(text("restore-action-quit"));
+}
+
+/// Fills the database recovery sheet's title, body, and action buttons.
+pub fn show_restore(window: &ui::AppWindow, view: &RestoreView) {
+    let restore = ui::RestoreBridge::get(window);
+    restore.set_title(view.title.as_str().into());
+    restore.set_body(view.body.as_str().into());
+    let actions: VecModel<ui::SheetAction> = view
+        .actions
+        .iter()
+        .map(|action| ui::SheetAction {
+            text: action.label.as_str().into(),
+            kind: if action.primary {
+                ui::ButtonKind::Primary
+            } else {
+                ui::ButtonKind::Ghost
+            },
+        })
+        .collect();
+    restore.set_actions(ModelRc::new(actions));
 }
 
 // The path is spelled out for rustfmt, which follows the gallery's `mod bind` here and would look elsewhere.

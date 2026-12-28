@@ -14,6 +14,14 @@ export struct SheetAction {
     kind: ButtonKind,
 }
 
+// What Rust supplies for the database recovery sheet (UI spec §3).
+export global RestoreBridge {
+    in property <string> title;
+    in property <string> body;
+    in property <[SheetAction]> actions;
+    callback acted(index: int);
+}
+
 // A panel in the middle of the window over a scrim that covers the rest. What is too high for it scrolls below the title.
 // The scrim and the panel are siblings, so that the scrim's fade does not touch the panel's glass.
 export component Sheet inherits Rectangle {

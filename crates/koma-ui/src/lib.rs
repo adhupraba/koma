@@ -11,6 +11,7 @@ pub mod input;
 pub mod nav;
 pub mod overlay;
 pub mod pages;
+pub mod restore;
 pub mod scroll;
 pub mod shell;
 pub mod strings;

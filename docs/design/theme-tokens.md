@@ -214,6 +214,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `menu-row` | 40 high, inset 12 | menu lines; separators inset 8 × 6 and, like every separator, a whole number of display pixels high (1 at scale 1.33), the panel 6 (`menu-inset`) |
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
+| `sheet-dialog-width` | 480 | confirmation, first-start notice and database recovery sheets |
 | `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
 | `scroll-bar-reach`, `scroll-bar-length-min` | 14, 32 | how far from the edge the pointer gets the bar; the least length of its thumb |
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |

@@ -11,12 +11,13 @@
 #![deny(unsafe_code)]
 
 #[path = "../src/bind.rs"]
+#[allow(dead_code)] // gallery uses a subset of bind's public helpers
 mod bind;
 #[path = "gallery/measure.rs"]
 mod measure;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
-use koma_ui::{chrome, focus, input, nav, overlay, pages, scroll, shell, strings};
+use koma_ui::{chrome, focus, input, nav, overlay, pages, restore, scroll, shell, strings};
 
 use bind::{Bridge, show_strings, show_window_buttons};
 use focus::Rect;
@@ -144,6 +145,7 @@ fn follow(bridge: &Bridge, event: Event) {
         Event::ItemMenu(target) => toast(&format!("The menu of {}", target.id)),
         Event::Chosen { token, .. } => toast(&format!("Chose item {token}")),
         Event::Undo(_) => toast("Undone"),
+        Event::SheetClosed(_) => {}
     }
 }
 
