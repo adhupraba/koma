@@ -449,7 +449,7 @@ fn move_file_reconcile_propagates_sqlite_errors() {
     fail_first(&lib.databases, &left);
     for (file, hash) in [(new8, [8; 32]), (new9, [9; 32])] {
         let mut succeeded = false;
-        for step in 1..100 {
+        for step in 1..200 {
             left.store(step, Ordering::SeqCst);
             let result = lib
                 .databases

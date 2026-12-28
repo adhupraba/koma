@@ -130,6 +130,41 @@ pub(crate) const CURRENT: Schemas = Schemas {
             UPDATE jobs SET attempts = 0, not_before = 0
             WHERE kind IN ('fingerprint', 'probe') AND target = new.id;
         END;",
+        "-- length is how long an item plays, in nanoseconds: that of all parts of its first version, else the running time of
+        -- its metadata. NULL when neither is known. A show has none. The view says what it is; the column is what an order reads.
+        ALTER TABLE items ADD COLUMN length INTEGER CHECK (length IS NULL OR length > 0);
+        -- total() cannot overflow as sum() can, and gives 0 without rows, hence the count.
+        CREATE VIEW item_lengths (item, length) AS SELECT i.id, ifnull(
+            (SELECT CASE WHEN count(*) > 0 AND count(*) = count(duration)
+                    THEN CAST(min(total(duration), 9e18) AS INTEGER) END
+                FROM item_files l JOIN files ON files.id = l.file
+                WHERE l.item = i.id AND l.version = (SELECT min(version) FROM item_files o WHERE o.item = i.id)),
+            i.runtime_secs * 1000000000) FROM items i;
+        UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id) WHERE kind <> 'show';
+        CREATE INDEX titles_by_rating ON items (rating_tenths DESC, sort_title, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX titles_by_length ON items (length DESC, sort_title, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX others_by_title ON items (sort_title, id) WHERE kind = 'other';
+        DROP INDEX items_by_show;
+        -- Not partial, so that the foreign key items.show can use it too.
+        CREATE INDEX episodes_by_show ON items (show, season, episode, key);
+        CREATE TRIGGER length_probed AFTER UPDATE OF duration ON files WHEN old.duration IS NOT new.duration BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id)
+            WHERE id IN (SELECT item FROM item_files WHERE file = new.id);
+        END;
+        CREATE TRIGGER length_runtime AFTER UPDATE OF runtime_secs ON items WHEN old.runtime_secs IS NOT new.runtime_secs BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id)
+            WHERE id = new.id AND kind <> 'show';
+        END;
+        CREATE TRIGGER length_part_added AFTER INSERT ON item_files BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id) WHERE id = new.item;
+        END;
+        CREATE TRIGGER length_part_changed AFTER UPDATE OF item, file, version ON item_files BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id)
+            WHERE id IN (old.item, new.item);
+        END;
+        CREATE TRIGGER length_part_dropped AFTER DELETE ON item_files BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id) WHERE id = old.item;
+        END;",
     ],
     user: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;

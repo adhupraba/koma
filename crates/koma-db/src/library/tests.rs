@@ -2204,3 +2204,174 @@ fn databases_work_through_the_library_store_trait() {
     ));
     left.store(0, Ordering::SeqCst);
 }
+
+/// The column of every item that is no show is what the view says. Returns the lengths, by id.
+fn lengths(library: &Library) -> Vec<String> {
+    let differing = library.rows(
+        "SELECT i.id, i.length, l.length FROM items i JOIN item_lengths l ON l.item = i.id
+        WHERE i.kind <> 'show' AND i.length IS NOT l.length",
+    );
+    assert_eq!(differing, [""; 0]);
+    library.rows("SELECT id, length FROM items ORDER BY id")
+}
+
+fn probed(seconds: i64) -> koma_core::ProbeInfo {
+    koma_core::ProbeInfo {
+        duration: Some(MediaTime::from_nanos(seconds * 1_000_000_000)),
+        width: None,
+        height: None,
+        video_codec: None,
+        hdr: koma_core::HdrKind::Sdr,
+        details_json: None,
+    }
+}
+
+fn running_time(secs: Option<u32>) -> ItemMetadata {
+    ItemMetadata {
+        runtime_secs: secs,
+        ..ItemMetadata::default()
+    }
+}
+
+#[test]
+fn the_length_follows_the_files_and_the_metadata() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    assert_eq!(lengths(&library), ["1|-"]);
+    let probe = |file: FileId, content: u64, seconds| {
+        let set = library.write(day(1), |batch| {
+            batch.set_probe(file, stat(content), &probed(seconds))
+        });
+        assert!(set);
+    };
+    probe(file, 1, 90);
+    assert_eq!(lengths(&library), ["1|90000000000"]);
+    // A failed probe takes the length away, and the running time of the metadata stands in.
+    library.write(day(1), |batch| {
+        batch.set_probe_error(file, stat(1), "unreadable").map(drop)
+    });
+    assert_eq!(lengths(&library), ["1|-"]);
+    let save = |item, secs| {
+        library.write(day(1), |batch| {
+            batch.save_metadata(item, &running_time(secs)).map(drop)
+        });
+    };
+    save(item, Some(100));
+    assert_eq!(lengths(&library), ["1|100000000000"]);
+    probe(file, 1, 90);
+    assert_eq!(lengths(&library), ["1|90000000000"]);
+    save(item, None);
+    assert_eq!(lengths(&library), ["1|90000000000"]);
+    save(item, Some(100));
+    // A file that changed has no duration until it is probed again.
+    library.change("a", 2, day(2));
+    assert_eq!(lengths(&library), ["1|100000000000"]);
+    probe(file, 2, 90);
+    // A second part adds to the first.
+    let second = library.write(day(2), |batch| {
+        let second = batch.save_file(&library.path("b"), stat(3))?;
+        batch.add_part(item, second, 2).map(|()| second)
+    });
+    assert_eq!(lengths(&library), ["1|100000000000"]);
+    probe(second, 3, 60);
+    assert_eq!(lengths(&library), ["1|150000000000"]);
+    // A copy joins as a second version and changes nothing.
+    let (copy, other) = library.film("c", 4, day(3));
+    probe(copy, 4, 500);
+    let joined = library.matched(item, &film(7), day(3));
+    library.matched(other, &film(7), day(3));
+    assert_eq!(joined, item);
+    assert_eq!(library.items().len(), 1);
+    assert_eq!(lengths(&library), ["1|150000000000"]);
+    // A part that is gone and comes back elsewhere keeps its duration.
+    library.fingerprint(second, 3, day(3));
+    library.gone(second, day(4));
+    let moved = library.change("d", 3, day(4));
+    library.fingerprint(moved, 3, day(4));
+    assert_eq!(library.databases.files(library.source).unwrap().len(), 3);
+    assert_eq!(lengths(&library), ["1|150000000000"]);
+    // Other content under the name of a chosen file takes it out of its item.
+    library
+        .write(day(5), |batch| batch.set_match(item, &film(7), true))
+        .unwrap();
+    library.change("a", 5, day(5));
+    library.fingerprint(file, 5, day(5));
+    let after = lengths(&library);
+    assert_eq!(after.len(), 2, "{after:?}");
+    // What has been missing for 30 days goes, and with it its part of the length.
+    library.gone(moved, day(6));
+    library.clean_up(day(90));
+    let after = lengths(&library);
+    assert!(after.contains(&"1|500000000000".to_owned()), "{after:?}");
+}
+
+#[test]
+fn two_huge_parts_do_not_overflow() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    let second = library.write(day(1), |batch| {
+        let second = batch.save_file(&library.path("b"), stat(2))?;
+        batch.add_part(item, second, 2).map(|()| second)
+    });
+    let huge = koma_core::ProbeInfo {
+        duration: Some(MediaTime::from_nanos(i64::MAX)),
+        ..probed(1)
+    };
+    for (file, content) in [(file, 1), (second, 2)] {
+        library.write(day(1), |batch| {
+            batch.set_probe(file, stat(content), &huge).map(drop)
+        });
+    }
+    assert_eq!(lengths(&library), ["1|9000000000000000000"]);
+    // Without its parts, the running time of the metadata stands, and without that nothing.
+    library.write(day(1), |batch| {
+        batch
+            .save_metadata(item, &running_time(Some(100)))
+            .map(drop)
+    });
+    let drop_part = |file: FileId| {
+        let sql = "DELETE FROM item_files WHERE file = ?1";
+        sqlite::lock(&library.databases.library)
+            .execute(sql, [file.0])
+            .unwrap();
+    };
+    drop_part(file);
+    assert_eq!(lengths(&library), ["1|9000000000000000000"]);
+    drop_part(second);
+    assert_eq!(lengths(&library), ["1|100000000000"]);
+    library.write(day(1), |batch| {
+        batch.save_metadata(item, &running_time(None)).map(drop)
+    });
+    assert_eq!(lengths(&library), ["1|-"]);
+}
+
+#[test]
+fn a_show_has_no_length() {
+    let library = Library::new();
+    let show = library.write(day(1), |batch| {
+        batch.add_show(&show_key("bloom"), "Bloom", None)
+    });
+    library.write(day(1), |batch| {
+        batch
+            .save_metadata(show, &running_time(Some(1500)))
+            .map(drop)
+    });
+    assert_eq!(
+        library.rows("SELECT kind, runtime_secs, length FROM items"),
+        ["show|1500|-"]
+    );
+}
+
+#[test]
+fn a_listing_without_changes_does_not_touch_the_length() {
+    let library = Library::new();
+    let (file, _) = library.film("a", 1, day(1));
+    library.write(day(1), |batch| {
+        batch.set_probe(file, stat(1), &probed(90)).map(drop)
+    });
+    sqlite::lock(&library.databases.library)
+        .execute_batch("UPDATE items SET length = 1;")
+        .unwrap();
+    library.change("a", 1, day(2));
+    assert_eq!(library.rows("SELECT length FROM items"), ["1"]);
+}
