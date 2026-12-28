@@ -35,6 +35,11 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   with its artwork keys, wash colour, length, rating and genres; `TitleQuery { kind, progress, genre, favourite, order, limit }` (everything by
   default), `TitleOrder::{Added, Title, Year, Rating, Length}`, `Genre { name, title }`, `SearchHits`, `LibraryCounts` and `ItemFile` — what
   they ask and get. The `Debug` of `Card`, `ItemFile`, `TitleQuery` and `Genre` leaves titles, paths and genres out.
+- `ItemMetadata` — what a provider or an NFO file tells about a title: title, year, the ids of `IMDb` and TheTVDB, a release
+  or first air date, texts, rating, running time, artwork keys, wash colour, credits and genres; a title or year of `None`
+  keeps what the name of the file says. `ItemDetails { id, metadata }` is what a detail page reads, and `Credit { name,
+  role, character, photo_hash }` with `CreditRole::{Director, Writer, Music, Editor, Cast}` a person in it. Their `Debug`
+  shows no title, id, date, text, hash, name or genre.
 - `ItemState { position, watched, favourite }` — what the user did with an item; the default for one nobody has touched.
 - `VPath` — a file inside a source: `new(source, path)` (`Err(VPathError)` for an empty path, NUL, a backslash, a
   leading `/`, or an empty, `.` or `..` component), `source()`, `path()`, `is_in(folder)`.

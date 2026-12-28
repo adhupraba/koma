@@ -17,10 +17,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{
-    FileStat, HdrKind, ItemId, ItemKey, ItemKind, MediaTime, ProbeInfo, Progress, SourceId,
-    TitleKind, TitleOrder, TitleQuery, VPath,
+    FileStat, HdrKind, ItemId, ItemKey, ItemKind, ItemMetadata, MediaTime, ProbeInfo, Progress,
+    SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
-use koma_db::{Databases, DbError, ItemMetadata, LibraryBatch};
+use koma_db::{Databases, DbError, LibraryBatch};
 use rusqlite::Connection;
 
 const RUNS: usize = 200;
@@ -598,8 +598,8 @@ fn metadata(number: usize) -> ItemMetadata {
         logo_hash: Some(format!("logo_{number:08x}")),
         blurhash: Some("LGF5]+Yk^6#M@-5c,1J5@[or[Q6.".to_owned()),
         wash_rgb: Some([0x33, 0x2d, 0x30]),
-        credits_json: Some("[{\"name\":\"Synthetic Actor\",\"role\":\"cast\"}]".to_owned()),
         genres: vec![GENRES[first].to_owned(), GENRES[second].to_owned()],
+        ..ItemMetadata::default()
     }
 }
 

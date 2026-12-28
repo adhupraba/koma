@@ -234,8 +234,8 @@ fn full_metadata() -> ItemMetadata {
         logo_hash: Some("logo".to_owned()),
         blurhash: Some("L00000".to_owned()),
         wash_rgb: Some([1, 2, 3]),
-        credits_json: Some("[]".to_owned()),
         genres: vec!["Mystery".to_owned(), "Animation".to_owned()],
+        ..ItemMetadata::default()
     }
 }
 
@@ -2282,7 +2282,7 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
     let film = library.film("Glass Harbour", 1994, 1);
     assert_eq!(library.databases.item_details(ItemId(999)), Ok(None));
 
-    let metadata = crate::ItemMetadata {
+    let metadata = ItemMetadata {
         overview: Some("Secret synopsis.".to_owned()),
         tagline: Some("Secret tagline.".to_owned()),
         rating_tenths: Some(83),
@@ -2293,13 +2293,13 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
         logo_hash: Some("logo_secret".to_owned()),
         blurhash: Some("blur_secret".to_owned()),
         wash_rgb: Some([0x12, 0x34, 0x56]),
-        credits_json: Some("[{\"name\":\"Alice\"}]".to_owned()),
         genres: vec![
             "Mystery".to_owned(),
             "  Drama  ".to_owned(),
             "   ".to_owned(),
             "Drama".to_owned(),
         ],
+        ..ItemMetadata::default()
     };
     let dbg = format!("{metadata:?}");
     for secret in [
@@ -2314,7 +2314,6 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
         "52",
         "86",
         "0x12",
-        "Alice",
         "Mystery",
     ] {
         assert!(!dbg.contains(secret), "leaked {secret} in {dbg}");
@@ -2328,13 +2327,13 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
         assert_eq!(batch.save_metadata(film, &metadata), Ok(true));
     });
     let details = library.databases.item_details(film).unwrap().unwrap();
-    let expected = crate::ItemMetadata {
+    let expected = ItemMetadata {
         genres: vec!["Drama".to_owned(), "Mystery".to_owned()],
         ..metadata
     };
     assert_eq!(
         details,
-        crate::ItemDetails {
+        ItemDetails {
             id: film,
             metadata: expected
         }
@@ -2346,12 +2345,12 @@ fn item_details_checks_boundaries_and_cascade() {
     let library = Library::new();
     let film = library.film("Glass Harbour", 1994, 1);
     for (rating, runtime, wash) in [(0, 1, [0, 0, 0]), (100, 3600, [255, 255, 255])] {
-        let valid = crate::ItemMetadata {
+        let valid = ItemMetadata {
             rating_tenths: Some(rating),
             runtime_secs: Some(runtime),
             wash_rgb: Some(wash),
             genres: vec!["Drama".to_owned()],
-            ..crate::ItemMetadata::default()
+            ..ItemMetadata::default()
         };
         library.write(1, |batch| {
             assert_eq!(batch.save_metadata(film, &valid), Ok(true));
@@ -2404,18 +2403,18 @@ fn item_details_checks_boundaries_and_cascade() {
 fn item_details_validates_constraints_and_errors() {
     let library = Library::new();
     let film = library.film("Glass Harbour", 1994, 1);
-    let seeded = crate::ItemMetadata {
+    let seeded = ItemMetadata {
         genres: vec!["Drama".to_owned()],
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
     library.write(1, |batch| {
         assert_eq!(batch.save_metadata(film, &seeded), Ok(true));
     });
 
     // Overwriting clears old genres; invalid rating/runtime fail constraint check 275.
-    let cleared = crate::ItemMetadata {
+    let cleared = ItemMetadata {
         genres: Vec::new(),
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
     library.write(2, |batch| {
         assert_eq!(batch.save_metadata(film, &cleared), Ok(true));
@@ -2430,13 +2429,13 @@ fn item_details_validates_constraints_and_errors() {
             .genres
             .is_empty()
     );
-    let bad_rating = crate::ItemMetadata {
+    let bad_rating = ItemMetadata {
         rating_tenths: Some(101),
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
-    let bad_runtime = crate::ItemMetadata {
+    let bad_runtime = ItemMetadata {
         runtime_secs: Some(0),
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
     library.write(3, |batch| {
         assert_eq!(

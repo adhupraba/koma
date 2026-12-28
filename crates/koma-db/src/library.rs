@@ -3,12 +3,11 @@
 //! (ADR-0062).
 
 use std::cell::RefCell;
-use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    FileId, FileStat, ItemId, ItemKey, ItemKind, LibraryFile, LibraryStore, LibraryWrite,
-    SourceFolder, SourceId, StoreError, VPath,
+    FileId, FileStat, ItemId, ItemKey, ItemKind, ItemMetadata, LibraryFile, LibraryStore,
+    LibraryWrite, SourceFolder, SourceId, StoreError, VPath,
 };
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
@@ -92,61 +91,6 @@ impl Databases {
             batch.drop_missing(&sources)
         })
     }
-}
-
-/// Metadata and artwork fields persisted for a library item. Its `Debug` omits text, hashes, `BlurHash`,
-/// credits, and genre labels (ADR-0028).
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct ItemMetadata {
-    /// Synopsis / plot summary.
-    pub overview: Option<String>,
-    /// Short marketing tagline.
-    pub tagline: Option<String>,
-    /// Rating scaled to tenths (`0..=100`).
-    pub rating_tenths: Option<u8>,
-    /// Content certification (for example `PG-13`).
-    pub certification: Option<String>,
-    /// Runtime in seconds (`> 0`).
-    pub runtime_secs: Option<u32>,
-    /// Cached poster artwork key (opaque string stored without format validation).
-    pub poster_hash: Option<String>,
-    /// Cached backdrop artwork key (opaque string stored without format validation).
-    pub backdrop_hash: Option<String>,
-    /// Cached logo artwork key (opaque string stored without format validation).
-    pub logo_hash: Option<String>,
-    /// Compact `BlurHash` placeholder string.
-    pub blurhash: Option<String>,
-    /// Clamped artwork colour used to mix `room` (V-28).
-    pub wash_rgb: Option<[u8; 3]>,
-    /// Serialised cast and crew credits JSON.
-    pub credits_json: Option<String>,
-    /// Genre labels associated with the item.
-    pub genres: Vec<String>,
-}
-
-impl fmt::Debug for ItemMetadata {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ItemMetadata")
-            .field("rating_tenths", &self.rating_tenths)
-            .field("runtime_secs", &self.runtime_secs)
-            .field("has_overview", &self.overview.is_some())
-            .field("has_poster", &self.poster_hash.is_some())
-            .field("has_backdrop", &self.backdrop_hash.is_some())
-            .field("has_logo", &self.logo_hash.is_some())
-            .field("has_blurhash", &self.blurhash.is_some())
-            .field("has_wash_rgb", &self.wash_rgb.is_some())
-            .field("genres_len", &self.genres.len())
-            .finish_non_exhaustive()
-    }
-}
-
-/// Full metadata and artwork record returned by [`Databases::item_details`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ItemDetails {
-    /// Library item identifier.
-    pub id: ItemId,
-    /// Stored metadata and artwork fields.
-    pub metadata: ItemMetadata,
 }
 
 /// Packs an sRGB triple into a `24`-bit integer (`0..=0xFF_FFFF`).
@@ -850,7 +794,7 @@ impl LibraryBatch<'_> {
         let sql =
             "UPDATE items SET overview = ?2, tagline = ?3, rating_tenths = ?4, certification = ?5,
             runtime_secs = ?6, poster_hash = ?7, backdrop_hash = ?8, logo_hash = ?9, blurhash = ?10,
-            wash_rgb = ?11, credits_json = ?12 WHERE id = ?1";
+            wash_rgb = ?11 WHERE id = ?1";
         let changed = self.run(
             sql,
             (
@@ -865,7 +809,6 @@ impl LibraryBatch<'_> {
                 metadata.logo_hash.as_deref(),
                 metadata.blurhash.as_deref(),
                 metadata.wash_rgb.map(pack_rgb),
-                metadata.credits_json.as_deref(),
             ),
         )?;
         if changed == 0 {

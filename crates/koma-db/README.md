@@ -48,7 +48,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
-- `DbFile`, `DbError`, `ItemMetadata`, `ItemDetails`, `LibraryState`, `UserState`, `UserFile`, `Backup`.
+- `DbFile`, `DbError`, `LibraryState`, `UserState`, `UserFile`, `Backup`; metadata is the `ItemMetadata` and `ItemDetails` of
+  `koma-core`.
 
 ## Invariants
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.

@@ -22,5 +22,5 @@ pub use databases::{
     restore_backup, set_aside,
 };
 pub use error::{DbError, DbFile};
-pub use library::{ItemDetails, ItemMetadata, LibraryBatch};
+pub use library::LibraryBatch;
 pub use user::UserDb;

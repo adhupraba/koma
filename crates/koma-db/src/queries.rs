@@ -12,8 +12,9 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use koma_core::{
-    Card, CardKind, FileId, Genre, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime,
-    Progress, SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    Card, CardKind, FileId, Genre, ItemDetails, ItemFile, ItemId, ItemKey, ItemMetadata, ItemState,
+    LibraryCounts, MediaTime, Progress, SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery,
+    VPath,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -22,7 +23,7 @@ use rusqlite::{
 
 use crate::Databases;
 use crate::error::{DbError, DbFile};
-use crate::library::{ItemDetails, ItemMetadata, stored_path, unpack_rgb};
+use crate::library::{stored_path, unpack_rgb};
 use crate::sqlite;
 use crate::title::{clean, sort_title};
 
@@ -767,7 +768,7 @@ impl Databases {
                 let row = tx
                     .query_row(
                         "SELECT overview, tagline, rating_tenths, certification, runtime_secs,
-                        poster_hash, backdrop_hash, logo_hash, blurhash, wash_rgb, credits_json
+                        poster_hash, backdrop_hash, logo_hash, blurhash, wash_rgb
                         FROM items WHERE id = ?1",
                         [item.0],
                         |row| DetailsColumns::try_from(row),
@@ -798,7 +799,6 @@ impl Databases {
             logo_hash,
             blurhash,
             wash_rgb,
-            credits_json,
         ) = cols;
         let wash_rgb = wash_rgb
             .map(|raw| unpack_rgb(raw).ok_or(DbError::UnknownValue(FILE)))
@@ -816,8 +816,8 @@ impl Databases {
                 logo_hash,
                 blurhash,
                 wash_rgb,
-                credits_json,
                 genres,
+                ..ItemMetadata::default()
             },
         }))
     }
@@ -904,7 +904,6 @@ type DetailsColumns = (
     Option<String>,
     Option<String>,
     Option<i64>,
-    Option<String>,
 );
 
 /// The columns of `cards`.

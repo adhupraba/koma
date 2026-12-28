@@ -1841,11 +1841,11 @@ const CHANGES: &[Change] = &[
     },
     |library| {
         let file = file_id(library, "d")?;
-        let seeded = crate::ItemMetadata {
+        let seeded = ItemMetadata {
             genres: vec!["Sci-Fi".to_owned()],
-            ..crate::ItemMetadata::default()
+            ..ItemMetadata::default()
         };
-        let metadata = crate::ItemMetadata {
+        let metadata = ItemMetadata {
             overview: Some("A quiet lighthouse.".to_owned()),
             tagline: Some("Light in the fog.".to_owned()),
             rating_tenths: Some(82),
@@ -1856,8 +1856,8 @@ const CHANGES: &[Change] = &[
             logo_hash: Some("logo_sha".to_owned()),
             blurhash: Some("L00000".to_owned()),
             wash_rgb: Some([0x33, 0x2d, 0x30]),
-            credits_json: Some("[]".to_owned()),
             genres: vec!["Drama".to_owned(), "  ".to_owned()],
+            ..ItemMetadata::default()
         };
         library.databases.write(day(204), |batch| {
             let item = batch.items_of(file.0)?[0];
