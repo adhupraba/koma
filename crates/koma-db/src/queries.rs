@@ -100,6 +100,119 @@ macro_rules! progress {
     };
 }
 
+/// The episode of the show `$show` that was played last, as `e` with its state `u`; `$only` narrows which count. One with a
+/// position whose files are gone does not count. Of those played at the same time, the first by season and number stands,
+/// the specials last.
+macro_rules! last_played {
+    ($show:expr, $only:expr) => {
+        concat!(
+            "FROM items e JOIN user_state u ON u.key = e.key
+            WHERE e.show = ",
+            $show,
+            " AND u.played IS NOT NULL AND NOT (u.position > 0 AND e.id IN temp.hidden)",
+            $only,
+            " ORDER BY u.played DESC, e.season IS 0, e.season, e.episode, e.id LIMIT 1"
+        )
+    };
+}
+
+/// The first episode after the episode `e` in the order of its show, of the same kind (regular or special), that is to be
+/// seen and whose first version has no file of the first version of `e`. `$condition` narrows which count, as
+/// `unwatched!` does.
+macro_rules! next_after {
+    ($condition:expr) => {
+        concat!(
+            "(SELECT n.id FROM items n
+            WHERE n.show = e.show AND n.id NOT IN temp.hidden AND (n.season IS 0) = (e.season IS 0)
+                AND (ifnull(n.season, -1), n.episode) > (ifnull(e.season, -1), e.episode)
+                AND NOT EXISTS (SELECT 1 FROM item_files a JOIN item_files b ON b.file = a.file
+                    WHERE a.item = e.id AND b.item = n.id
+                        AND a.version = (SELECT min(version) FROM item_files WHERE item = e.id)
+                        AND b.version = (SELECT min(version) FROM item_files WHERE item = n.id))",
+            $condition,
+            " ORDER BY n.season, n.episode, n.id LIMIT 1)"
+        )
+    };
+}
+
+/// The episode `n` is not watched.
+macro_rules! unwatched {
+    () => {
+        " AND NOT EXISTS (SELECT 1 FROM user_state WHERE key = n.key AND watched)"
+    };
+}
+
+/// What the episode `e` that was played last leads to: itself with a position, else the next unwatched one once it is
+/// watched. `$otherwise` stands in where that gives nothing.
+macro_rules! leads_to {
+    ($otherwise:expr) => {
+        concat!(
+            "SELECT CASE WHEN u.position > 0 THEN e.id WHEN u.watched THEN ifnull(",
+            next_after!(unwatched!()),
+            ", ",
+            $otherwise,
+            ") END "
+        )
+    };
+}
+
+/// Where the show `$show` goes on for a user who has played some of it: from the episode played last and, when that is a
+/// special after which there is none, from the regular one played last. NULL for a show that does not go on. `$show` is
+/// an expression without `e`, because each level has an `e` of its own.
+macro_rules! goes_on {
+    ($show:expr) => {
+        concat!(
+            "(",
+            leads_to!(concat!(
+                "CASE WHEN e.season IS 0 THEN (",
+                leads_to!("NULL"),
+                last_played!($show, " AND e.season IS NOT 0"),
+                ") END"
+            )),
+            last_played!($show, ""),
+            ")"
+        )
+    };
+}
+
+/// What Continue watching holds, unsorted: `(item, played)`. The films and other videos with a position, and for each
+/// show that goes on the episode where it does, played when its last episode was. The `kind IN` lets `SQLite` use an index
+/// of films and shows.
+macro_rules! watching {
+    () => {
+        concat!(
+            "SELECT (SELECT min(id) FROM items WHERE items.key = u.key AND id NOT IN temp.hidden
+                    AND kind <> 'episode') AS item, u.played AS played
+                FROM user_state u WHERE u.position > 0
+            UNION ALL
+            SELECT ",
+            goes_on!("i.id"),
+            ", (SELECT u.played ",
+            last_played!("i.id", ""),
+            ") FROM items i WHERE i.kind IN ('film', 'show') AND i.kind = 'show'"
+        )
+    };
+}
+
+const CONTINUE_WATCHING: &str = concat!(
+    "WITH watching (item, played) AS MATERIALIZED (",
+    watching!(),
+    ") SELECT item FROM watching WHERE item IS NOT NULL ORDER BY played DESC, item LIMIT ?1"
+);
+
+const NEXT_EPISODE: &str = concat!("SELECT ", next_after!(""), " FROM items e WHERE e.id = ?1");
+
+/// Where Play goes on in the show ?1: where the user is, else its first unwatched regular episode, else its first regular
+/// one, else the same among the specials.
+const EPISODE_TO_PLAY: &str = concat!(
+    "SELECT ifnull(",
+    goes_on!("?1"),
+    ", (SELECT id FROM items e WHERE e.show = ?1 AND e.id NOT IN temp.hidden
+        ORDER BY e.season IS 0, EXISTS (SELECT 1 FROM user_state WHERE key = e.key AND watched), e.season, e.episode,
+            e.id
+        LIMIT 1))"
+);
+
 /// The wanted items of `cards`, `?1` being their ids as a JSON array, each with its show and its state, in the order in
 /// which they are wanted.
 macro_rules! wanted {
@@ -310,15 +423,36 @@ impl Databases {
         self.read(OTHER_VIDEOS, [], id)
     }
 
-    /// Films, episodes and other videos that have a position to go on from, the last played first. Files with the same
-    /// content share it, and so do the episodes of one file; the first of them stands for all.
+    /// What to go on with, the last played first: films and other videos that have a position, and for each show one
+    /// episode. The episode of the show that was played last decides: it is shown while it has a position; once it is
+    /// watched, the next unwatched episode is shown; when it is neither, the show is not here. A watched special after
+    /// which there is none leaves it to the regular episode played last. One that was deleted after it was watched still
+    /// tells what comes next. Files with the same content share their state; the first of them stands for all.
     ///
     /// # Errors
     /// When a file cannot be read.
     pub fn continue_watching(&self, limit: u32) -> Result<Vec<ItemId>, DbError> {
-        let sql = "SELECT (SELECT min(id) FROM items WHERE items.key = u.key AND id NOT IN temp.hidden) AS item
-            FROM user_state u WHERE position > 0 AND item IS NOT NULL ORDER BY played DESC LIMIT ?1";
-        self.read(sql, [limit], id)
+        self.read(CONTINUE_WATCHING, [limit], id)
+    }
+
+    /// The episode that follows `episode` in its show, watched or not, for Up next in the player. A special follows only
+    /// a special, and one with the same number or the same file is not the next. `None` after the last one and for an item
+    /// that is no episode.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn next_episode(&self, episode: ItemId) -> Result<Option<ItemId>, DbError> {
+        self.one_episode(NEXT_EPISODE, episode)
+    }
+
+    /// Where Play goes on in `show`: the episode that Continue watching would show, else its first unwatched regular
+    /// episode, else its first regular one, else the same among the specials. `None` for a show without an episode to be
+    /// seen.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn episode_to_play(&self, show: ItemId) -> Result<Option<ItemId>, DbError> {
+        self.one_episode(EPISODE_TO_PLAY, show)
     }
 
     /// The episodes of a show by season and number, the specials last.
@@ -633,6 +767,12 @@ impl Databases {
                     out
                 })
             })
+    }
+
+    /// The episode that a statement with the item ?1 gives.
+    fn one_episode(&self, sql: &str, item: ItemId) -> Result<Option<ItemId>, DbError> {
+        let rows = self.read(sql, [item.0], |row| row.get::<_, Option<i64>>(0));
+        rows.map(|rows| rows.into_iter().flatten().next().map(ItemId))
     }
 
     /// All rows of an answer.

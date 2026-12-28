@@ -138,6 +138,57 @@ impl Library {
         self.databases.user().set_watched(&key, true).unwrap();
     }
 
+    /// What the player does when a video has run to its end.
+    fn finish(&self, item: ItemId, now: u64) {
+        self.position(item, 0, now);
+        self.watch(item);
+    }
+
+    /// The row Continue watching.
+    fn going(&self) -> Vec<ItemId> {
+        self.databases.continue_watching(9).unwrap()
+    }
+
+    fn next(&self, episode: ItemId) -> Option<ItemId> {
+        self.databases.next_episode(episode).unwrap()
+    }
+
+    fn to_play(&self, show: ItemId) -> Option<ItemId> {
+        self.databases.episode_to_play(show).unwrap()
+    }
+
+    /// Adds another episode of the show, with a file of its own at this path.
+    fn episode(&self, show: ItemId, season: u16, episode: u16, path: &str) -> ItemId {
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(season),
+            episode,
+        };
+        self.item(kind, path, None, path, 1)
+    }
+
+    /// Adds another episode of the show whose file is that of an episode that there is.
+    fn episode_of_file(&self, show: ItemId, season: u16, episode: u16, path: &str) -> ItemId {
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(season),
+            episode,
+        };
+        let file = self.file_id(path);
+        self.write(1, |batch| {
+            let item = batch.add_item(kind, "Part", None).unwrap();
+            batch.add_part(item, file, 1).unwrap();
+            item
+        })
+    }
+
+    /// Makes the file a second version of the item, as a copy with the same match becomes.
+    fn second_version(&self, item: ItemId, file: FileId) {
+        let sql = "INSERT INTO item_files (item, file, version, part) VALUES (?1, ?2, 2, 1)";
+        let connection = sqlite::lock(&self.databases.library);
+        connection.execute(sql, [item.0, file.0]).unwrap();
+    }
+
     fn leave_out(&self, folder: &str) {
         let user = self.databases.user();
         user.set_folder_included(&self.path(folder), false).unwrap();
@@ -651,6 +702,314 @@ fn episodes_come_by_number_and_specials_last() {
     library.show("Glass Harbour", &[(Some(1), 1)], 1);
     let order = [4, 3, 2, 1, 0].map(|at: usize| episodes[at]);
     assert_eq!(library.databases.episodes(show), Ok(order.to_vec()));
+}
+
+const SEASONS: [(Option<u16>, u16); 4] = [(Some(1), 1), (Some(1), 2), (Some(1), 3), (Some(2), 1)];
+
+#[test]
+fn after_an_episode_the_next_one_waits() {
+    let library = Library::new();
+    let (_, episodes) = library.show("Static Bloom", &SEASONS, 1);
+    let (_, others) = library.show("Glass Harbour", &[(Some(1), 1)], 1);
+    assert_eq!(library.going(), []);
+    for (finished, next) in [(0, 1), (1, 2), (2, 3)] {
+        library.finish(episodes[finished], 1 + finished as u64);
+        assert_eq!(library.going(), [episodes[next]]);
+    }
+    library.finish(episodes[3], 5);
+    assert_eq!(library.going(), []);
+    // The episode of another show is not the next one.
+    library.finish(others[0], 6);
+    assert_eq!(library.going(), []);
+}
+
+#[test]
+fn a_watched_episode_is_passed_over() {
+    let library = Library::new();
+    let (_, episodes) = library.show("Static Bloom", &SEASONS, 1);
+    library.watch(episodes[2]);
+    library.finish(episodes[1], 1);
+    assert_eq!(library.going(), [episodes[3]]);
+}
+
+#[test]
+fn a_show_has_one_card() {
+    let library = Library::new();
+    let (_, episodes) = library.show("Static Bloom", &SEASONS, 1);
+    library.position(episodes[2], 60, 1);
+    library.position(episodes[0], 60, 2);
+    assert_eq!(library.going(), [episodes[0]]);
+    library.position(episodes[2], 70, 3);
+    assert_eq!(library.going(), [episodes[2]]);
+}
+
+#[test]
+fn taking_a_card_away_takes_the_show_away() {
+    let library = Library::new();
+    let (_, begun) = library.show("Static Bloom", &SEASONS, 1);
+    library.position(begun[0], 60, 1);
+    assert_eq!(library.going(), [begun[0]]);
+    library.position(begun[0], 0, 2);
+    assert_eq!(library.going(), []);
+    library.position(begun[1], 60, 3);
+    assert_eq!(library.going(), [begun[1]]);
+    library.position(begun[1], 0, 4);
+    // One that was only offered.
+    let (_, offered) = library.show("Glass Harbour", &SEASONS, 1);
+    library.finish(offered[0], 5);
+    assert_eq!(library.going(), [offered[1]]);
+    library.position(offered[1], 0, 6);
+    assert_eq!(library.going(), []);
+    library.position(offered[0], 30, 7);
+    assert_eq!(library.going(), [offered[0]]);
+}
+
+#[test]
+fn an_offered_episode_can_be_brought_back() {
+    let library = Library::new();
+    let (_, episodes) = library.show("Static Bloom", &SEASONS, 1);
+    library.finish(episodes[0], 1);
+    library.position(episodes[1], 0, 2);
+    assert_eq!(library.going(), []);
+    let key = library.card(episodes[1]).key.unwrap();
+    let user = library.databases.user();
+    user.set_position(&key, MediaTime::ZERO, UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(library.going(), [episodes[1]]);
+}
+
+#[test]
+fn specials_come_only_after_specials() {
+    let library = Library::new();
+    let numbers = [(Some(1), 1), (Some(0), 1), (Some(0), 2), (Some(1), 2)];
+    let (_, episodes) = library.show("Static Bloom", &numbers, 1);
+    library.finish(episodes[0], 1);
+    assert_eq!(library.going(), [episodes[3]]);
+    assert_eq!(library.next(episodes[3]), None);
+    assert_eq!(library.next(episodes[1]), Some(episodes[2]));
+    library.finish(episodes[3], 2);
+    assert_eq!(library.going(), []);
+    library.finish(episodes[1], 3);
+    assert_eq!(library.going(), [episodes[2]]);
+}
+
+#[test]
+fn a_finished_special_leaves_a_begun_show_in_the_row() {
+    let library = Library::new();
+    let numbers = [(Some(1), 1), (Some(1), 2), (Some(1), 3), (Some(0), 1)];
+    let (_, episodes) = library.show("Static Bloom", &numbers, 1);
+    let film = library.film("Glass Harbour", 1994, 1);
+    library.position(episodes[1], 60, 1);
+    library.position(film, 60, 2);
+    library.finish(episodes[3], 3);
+    // The show is where the special was played.
+    assert_eq!(library.going(), [episodes[1], film]);
+    library.finish(episodes[1], 4);
+    library.finish(episodes[3], 5);
+    assert_eq!(library.going(), [episodes[2], film]);
+
+    let numbers = [(Some(1), 1), (Some(0), 1), (Some(0), 2)];
+    let (_, more) = library.show("Tide", &numbers, 1);
+    library.position(more[0], 60, 6);
+    library.finish(more[1], 7);
+    assert_eq!(library.going()[0], more[2]);
+}
+
+#[test]
+fn a_special_that_is_taken_away_takes_the_show_away() {
+    let library = Library::new();
+    let numbers = [(Some(1), 1), (Some(1), 2), (Some(0), 1)];
+    let (_, episodes) = library.show("Static Bloom", &numbers, 1);
+    library.position(episodes[0], 60, 1);
+    library.position(episodes[2], 60, 2);
+    library.position(episodes[2], 0, 3);
+    assert_eq!(library.going(), []);
+}
+
+#[test]
+fn both_episodes_of_one_file_are_over_together() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 3)], 1);
+    library.episode_of_file(show, 1, 2, "Static Bloom/Some(1) 1.mkv");
+    assert_eq!(library.next(episodes[0]), Some(episodes[1]));
+    library.finish(episodes[0], 1);
+    assert_eq!(library.going(), [episodes[1]]);
+    assert_eq!(library.to_play(show), Some(episodes[1]));
+
+    // After a match each has a key of its own, and both are marked.
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 3)], 1);
+    let other = library.episode_of_file(show, 1, 2, "Static Bloom/Some(1) 1.mkv");
+    library.write(1, |batch| {
+        for (item, number) in [(episodes[0], 1), (other, 2)] {
+            let key = ItemKey::episode(7, 1, number);
+            assert_eq!(batch.set_match(item, &key, false), Ok(Some(item)));
+        }
+    });
+    library.finish(episodes[0], 1);
+    library.watch(other);
+    assert_eq!(library.going(), [episodes[1]]);
+    assert_eq!(library.to_play(show), Some(episodes[1]));
+    let card = library.card(show);
+    let kind = CardKind::Show {
+        seasons: 1,
+        episodes: 3,
+        watched: 2,
+    };
+    assert_eq!((card.kind, card.progress), (kind, Progress::InProgress));
+}
+
+#[test]
+fn a_shared_file_in_a_later_version_does_not_hide_the_next_episode() {
+    // A double file as version 2 of both.
+    let library = Library::new();
+    let (_, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    let double = library.file("double.mkv");
+    for &episode in &episodes {
+        library.second_version(episode, double);
+    }
+    library.finish(episodes[0], 1);
+    assert_eq!(library.going(), [episodes[1]]);
+    assert_eq!(library.next(episodes[0]), Some(episodes[1]));
+
+    // The file of one is version 2 of the other.
+    for (of, other) in [(0, 1), (1, 0)] {
+        let library = Library::new();
+        let (_, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+        let file = library.file_id(&format!("Static Bloom/Some(1) {}.mkv", of + 1));
+        library.second_version(episodes[other], file);
+        assert_eq!(library.next(episodes[0]), Some(episodes[1]), "{of}");
+    }
+}
+
+#[test]
+fn a_copy_with_the_same_number_is_not_next() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    let copy = library.episode(show, 1, 1, "Static Bloom/copy.mkv");
+    assert_eq!(library.next(episodes[0]), None);
+    assert_eq!(library.next(copy), None);
+    library.finish(episodes[0], 1);
+    assert_eq!(library.going(), []);
+}
+
+#[test]
+fn of_two_copies_the_first_one_added_is_next() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    let first = library.episode(show, 1, 2, "Static Bloom/b.mkv");
+    let second = library.episode(show, 1, 2, "Static Bloom/a.mkv");
+    // The keys are in the other order, so it is the id that decides.
+    let key = |item| library.card(item).key.unwrap().as_str().to_owned();
+    assert!(key(first) > key(second), "{} {}", key(first), key(second));
+    assert_eq!(library.next(episodes[0]), Some(first));
+    assert_eq!(library.to_play(show), Some(episodes[0]));
+    library.watch(episodes[0]);
+    assert_eq!(library.to_play(show), Some(first));
+}
+
+#[test]
+fn of_episodes_played_together_the_first_one_stands() {
+    let library = Library::new();
+    let (show, _) = library.show("Static Bloom", &[(Some(3), 9)], 1);
+    let path = "Static Bloom/Some(3) 9.mkv";
+    // Added in another order than that of their numbers.
+    library.episode_of_file(show, 0, 1, path);
+    library.episode_of_file(show, 2, 1, path);
+    library.episode_of_file(show, 1, 2, path);
+    let first = library.episode_of_file(show, 1, 1, path);
+    let again = library.episode_of_file(show, 1, 1, path);
+    library.position(first, 60, 1);
+    assert_eq!(library.going(), [first]);
+    assert!(first.0 < again.0);
+}
+
+#[test]
+fn a_deleted_episode_still_tells_what_comes_next() {
+    let library = Library::new();
+    let (_, episodes) = library.show("Static Bloom", &SEASONS, 1);
+    library.finish(episodes[0], 1);
+    library.gone("Static Bloom/Some(1) 1.mkv");
+    assert_eq!(library.going(), [episodes[1]]);
+    library.position(episodes[1], 60, 2);
+    library.gone("Static Bloom/Some(1) 2.mkv");
+    // What was begun and is gone does not count.
+    assert_eq!(library.going(), [episodes[2]]);
+}
+
+#[test]
+fn episodes_without_seasons_follow_their_numbers() {
+    let library = Library::new();
+    let numbers = [(None, 1), (None, 2), (None, 10)];
+    let (show, episodes) = library.show("Static Bloom", &numbers, 1);
+    library.finish(episodes[0], 1);
+    assert_eq!(library.going(), [episodes[1]]);
+    library.finish(episodes[1], 2);
+    assert_eq!(library.going(), [episodes[2]]);
+    assert_eq!(library.to_play(show), Some(episodes[2]));
+}
+
+#[test]
+fn marking_by_hand_brings_no_show_into_the_row() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &SEASONS, 1);
+    library.watch(episodes[0]);
+    assert_eq!(library.going(), []);
+    assert_eq!(library.to_play(show), Some(episodes[1]));
+}
+
+#[test]
+fn films_played_at_the_same_time_come_by_id() {
+    let library = Library::new();
+    let first = library.film("Zeta", 2000, 1);
+    let second = library.film("Alpha", 2000, 1);
+    library.position(second, 60, 1);
+    library.position(first, 60, 1);
+    assert_eq!(library.going(), [first, second]);
+}
+
+#[test]
+fn the_next_episode_in_the_player_may_be_watched() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &SEASONS, 1);
+    let film = library.film("Glass Harbour", 1994, 1);
+    library.watch(episodes[1]);
+    assert_eq!(library.next(episodes[0]), Some(episodes[1]));
+    assert_eq!(library.next(episodes[2]), Some(episodes[3]));
+    assert_eq!(library.next(episodes[3]), None);
+    assert_eq!(library.next(film), None);
+    assert_eq!(library.next(show), None);
+    assert_eq!(library.next(ItemId(999)), None);
+}
+
+#[test]
+fn a_show_is_played_from_where_the_user_is() {
+    let library = Library::new();
+    // New: the first regular episode, also when a special comes before it by number.
+    let numbers = [(Some(0), 1), (Some(1), 1), (Some(1), 2), (Some(2), 1)];
+    let (show, episodes) = library.show("Static Bloom", &numbers, 1);
+    assert_eq!(library.to_play(show), Some(episodes[1]));
+    library.watch(episodes[1]);
+    assert_eq!(library.to_play(show), Some(episodes[2]));
+    library.watch(episodes[2]);
+    assert_eq!(library.to_play(show), Some(episodes[3]));
+    library.position(episodes[2], 60, 1);
+    assert_eq!(library.to_play(show), Some(episodes[2]));
+    // All regular ones watched: the first of them, though a special is not watched.
+    library.position(episodes[2], 0, 1);
+    library.watch(episodes[3]);
+    assert_eq!(library.to_play(show), Some(episodes[1]));
+
+    // Only specials.
+    let (specials, only) = library.show("Tide", &[(Some(0), 1), (Some(0), 2)], 1);
+    assert_eq!(library.to_play(specials), Some(only[0]));
+    library.watch(only[0]);
+    assert_eq!(library.to_play(specials), Some(only[1]));
+
+    let (hidden, _) = library.show("Bloom", &[(Some(1), 1)], 1);
+    library.gone("Bloom/Some(1) 1.mkv");
+    assert_eq!(library.to_play(hidden), None);
+    assert_eq!(library.to_play(ItemId(999)), None);
 }
 
 #[test]
@@ -1238,10 +1597,12 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 12] = [
+const QUESTIONS: [Question; 14] = [
     |library| library.databases.titles(&ALL).map(drop),
     |library| library.databases.other_videos().map(drop),
     |library| library.databases.continue_watching(9).map(drop),
+    |library| library.databases.next_episode(ItemId(1)).map(drop),
+    |library| library.databases.episode_to_play(ItemId(1)).map(drop),
     |library| library.databases.episodes(ItemId(1)).map(drop),
     |library| library.databases.cards(&[ItemId(1)]).map(drop),
     |library| library.databases.item_files(ItemId(1)).map(drop),
@@ -1413,6 +1774,28 @@ fn assert_reads_only_the_index(plan: &str, index: &str) {
 #[test]
 fn lists_come_from_indexes() {
     let library = Library::new();
+    // Continue watching reads the shows from an index of films and shows, and no table whole.
+    let watching = plan(&library, CONTINUE_WATCHING);
+    assert!(
+        watching.contains("SCAN i USING COVERING INDEX titles_by_"),
+        "{watching}"
+    );
+    for sql in [CONTINUE_WATCHING, NEXT_EPISODE, EPISODE_TO_PLAY] {
+        let plan = plan(&library, sql);
+        for read in [
+            "SCAN e\n",
+            "SCAN n\n",
+            "SCAN items",
+            "SCAN item_files",
+            "SCAN files",
+        ] {
+            assert!(!plan.contains(read), "{plan}");
+        }
+        assert!(
+            plan.contains("SEARCH n USING COVERING INDEX episodes_by_show (show=?)"),
+            "{plan}"
+        );
+    }
     // No order of titles is sorted anew, and no table is read whole.
     for (sql, index) in [
         (titles!("i.added DESC, i.id DESC"), "titles_by_added"),
