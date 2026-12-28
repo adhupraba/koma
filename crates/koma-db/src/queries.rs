@@ -116,6 +116,18 @@ macro_rules! last_played {
     };
 }
 
+/// The episode that was played last, as `e` with its state `u`. It is picked first: what a statement makes of the columns it
+/// works out for every row that it sorts, so a search for the next episode would run for each episode that was played.
+macro_rules! from_last_played {
+    ($show:expr, $only:expr) => {
+        concat!(
+            "FROM items e JOIN user_state u ON u.key = e.key WHERE e.id = (SELECT e.id ",
+            last_played!($show, $only),
+            ")"
+        )
+    };
+}
+
 /// The first episode after the episode `e` in the order of its show, of the same kind (regular or special), that is to be
 /// seen and whose first version has no file of the first version of `e`. `$condition` narrows which count, as
 /// `unwatched!` does.
@@ -147,37 +159,33 @@ macro_rules! unwatched {
 macro_rules! leads_to {
     ($otherwise:expr) => {
         concat!(
-            "SELECT CASE WHEN u.position > 0 THEN e.id WHEN u.watched THEN ifnull(",
+            "CASE WHEN u.position > 0 THEN e.id WHEN u.watched THEN ifnull(",
             next_after!(unwatched!()),
             ", ",
             $otherwise,
-            ") END "
+            ") END"
         )
     };
 }
 
-/// Where the show `$show` goes on for a user who has played some of it: from the episode played last and, when that is a
-/// special after which there is none, from the regular one played last. NULL for a show that does not go on. `$show` is
-/// an expression without `e`, because each level has an `e` of its own.
-macro_rules! goes_on {
+/// Where the show `$show` goes on from the episode `e` that was played last: from that one and, when it is a special after
+/// which there is none, from the regular one played last. `$show` is an expression without `e`, because each level has an
+/// `e` of its own.
+macro_rules! goes_on_from {
     ($show:expr) => {
-        concat!(
-            "(",
-            leads_to!(concat!(
-                "CASE WHEN e.season IS 0 THEN (",
-                leads_to!("NULL"),
-                last_played!($show, " AND e.season IS NOT 0"),
-                ") END"
-            )),
-            last_played!($show, ""),
-            ")"
-        )
+        leads_to!(concat!(
+            "CASE WHEN e.season IS 0 THEN (SELECT ",
+            leads_to!("NULL"),
+            " ",
+            from_last_played!($show, " AND e.season IS NOT 0"),
+            ") END"
+        ))
     };
 }
 
 /// What Continue watching holds, unsorted: `(item, played)`. The films and other videos with a position, and for each
-/// show that goes on the episode where it does, played when its last episode was. The `kind IN` lets `SQLite` use an index
-/// of films and shows.
+/// show that was played the episode where it goes on, if it does, played when its last episode was. The `kind IN` lets
+/// `SQLite` use an index of films and shows.
 macro_rules! watching {
     () => {
         concat!(
@@ -186,10 +194,10 @@ macro_rules! watching {
                 FROM user_state u WHERE u.position > 0
             UNION ALL
             SELECT ",
-            goes_on!("i.id"),
-            ", (SELECT u.played ",
+            goes_on_from!("i.id"),
+            ", u.played FROM items i CROSS JOIN items e ON e.id = (SELECT e.id ",
             last_played!("i.id", ""),
-            ") FROM items i WHERE i.kind IN ('film', 'show') AND i.kind = 'show'"
+            ") CROSS JOIN user_state u ON u.key = e.key WHERE i.kind IN ('film', 'show') AND i.kind = 'show'"
         )
     };
 }
@@ -205,9 +213,11 @@ const NEXT_EPISODE: &str = concat!("SELECT ", next_after!(""), " FROM items e WH
 /// Where Play goes on in the show ?1: where the user is, else its first unwatched regular episode, else its first regular
 /// one, else the same among the specials.
 const EPISODE_TO_PLAY: &str = concat!(
-    "SELECT ifnull(",
-    goes_on!("?1"),
-    ", (SELECT id FROM items e WHERE e.show = ?1 AND e.id NOT IN temp.hidden
+    "SELECT ifnull((SELECT ",
+    goes_on_from!("?1"),
+    " ",
+    from_last_played!("?1", ""),
+    "), (SELECT id FROM items e WHERE e.show = ?1 AND e.id NOT IN temp.hidden
         ORDER BY e.season IS 0, EXISTS (SELECT 1 FROM user_state WHERE key = e.key AND watched), e.season, e.episode,
             e.id
         LIMIT 1))"
@@ -236,10 +246,12 @@ const FEATURED: &str = concat!(
 
 /// The genres of the titles of the kind ?1, each with the latest time at which one with a backdrop was added, and then
 /// the title of that time with the highest id. `SQLite` does not say which row a bare column beside `max()` is from in a tie.
+/// The pass goes through the titles in turn (`CROSS JOIN`): through the genres it would look up each title at random, four
+/// times as long.
 const GENRES: &str = concat!(
     "WITH latest (genre, added) AS MATERIALIZED (
         SELECT g.genre, max(CASE WHEN i.backdrop_hash IS NOT NULL THEN i.added END)
-        FROM items i JOIN item_genres g ON g.item = i.id
+        FROM items i CROSS JOIN item_genres g ON g.item = i.id
         WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND ",
     seen!(),
     " GROUP BY g.genre)

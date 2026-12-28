@@ -200,8 +200,8 @@ impl Library {
         self.write(1, |batch| batch.file_gone(file.id).unwrap());
     }
 
-    fn titles(&self, query: TitleQuery) -> Vec<String> {
-        self.names(&self.databases.titles(&query).unwrap())
+    fn titles(&self, query: &TitleQuery) -> Vec<String> {
+        self.names(&self.databases.titles(query).unwrap())
     }
 
     fn names(&self, items: &[ItemId]) -> Vec<String> {
@@ -264,7 +264,7 @@ fn films_and_shows_come_in_every_order() {
     library.show("Static Bloom", &[(Some(1), 1)], 4);
     library.item(ItemKind::Other, "clip", None, "clip.mp4", 6);
     let titles = |kind, order, limit| {
-        library.titles(TitleQuery {
+        library.titles(&TitleQuery {
             kind,
             order,
             limit,
@@ -346,7 +346,7 @@ fn films_and_shows_come_by_rating() {
         ..ALL
     };
     assert_eq!(
-        library.titles(by_rating),
+        library.titles(&by_rating),
         ["Great", "Static Bloom", "Alpha", "Zeta", "Unrated"]
     );
 }
@@ -364,7 +364,7 @@ fn films_and_shows_come_by_length() {
     library.show("Two", &[(Some(1), 1), (Some(2), 1)], 1);
     library.show("Alpha", &[(Some(1), 1), (Some(1), 2)], 1);
     let by_length = |kind| {
-        library.titles(TitleQuery {
+        library.titles(&TitleQuery {
             kind,
             order: TitleOrder::Length,
             ..ALL
@@ -397,7 +397,7 @@ fn a_genre_filters_films_and_shows() {
     library.watch(films[0]);
     let drama = || Some("Drama".to_owned());
     let of = |query: TitleQuery| {
-        library.titles(TitleQuery {
+        library.titles(&TitleQuery {
             order: TitleOrder::Title,
             ..query
         })
@@ -460,7 +460,7 @@ fn favourites_are_films_and_shows_with_the_mark() {
         order: TitleOrder::Title,
         ..ALL
     };
-    assert_eq!(library.titles(favourites), ["Liked", "Static Bloom"]);
+    assert_eq!(library.titles(&favourites), ["Liked", "Static Bloom"]);
 }
 
 #[test]
@@ -1203,7 +1203,7 @@ fn what_is_gone_or_left_out_is_not_seen() {
     library.gone("Tide/Some(1) 1.mkv");
 
     let databases = &library.databases;
-    assert_eq!(library.titles(ALL), ["Bloom", "Versions", "Shown"]);
+    assert_eq!(library.titles(&ALL), ["Bloom", "Versions", "Shown"]);
     let watched = databases.continue_watching(9).unwrap();
     assert!(watched.contains(&shown) && watched.contains(&episodes[1]));
     assert_eq!(watched.len(), 3);
@@ -1245,7 +1245,7 @@ fn what_is_gone_or_left_out_is_not_seen() {
     // Choosing the folder again brings its films back.
     user.set_folder_included(&library.path("Noir"), true)
         .unwrap();
-    assert!(library.titles(ALL).contains(&"Left out".to_owned()));
+    assert!(library.titles(&ALL).contains(&"Left out".to_owned()));
 }
 
 #[test]
@@ -1271,7 +1271,7 @@ fn a_hidden_item_still_has_a_card() {
         progress: Some(Progress::Unwatched),
         ..ALL
     };
-    assert_eq!(library.titles(unwatched), [""; 0]);
+    assert_eq!(library.titles(&unwatched), [""; 0]);
 }
 
 #[test]
@@ -1332,13 +1332,13 @@ fn the_files_of_a_removed_source_are_not_seen() {
     }
     user.remove_source(others[0]).unwrap();
     user.remove_source(others[2]).unwrap();
-    assert_eq!(library.titles(ALL), ["More 1", "Kept"]);
+    assert_eq!(library.titles(&ALL), ["More 1", "Kept"]);
     let files = vec![(library.source, 1), (others[1], 1)];
     assert_eq!(library.databases.source_files(), Ok(files));
     let folder = library.databases.folder_items(others[0], None);
     assert_eq!(folder, Ok(vec![]));
     user.remove_source(library.source).unwrap();
-    assert_eq!(library.titles(ALL), ["More 1"]);
+    assert_eq!(library.titles(&ALL), ["More 1"]);
     assert_eq!(library.card(kept).title, "Kept");
 }
 
@@ -1353,7 +1353,7 @@ fn a_show_whose_seen_episodes_are_watched_is_watched() {
         progress: Some(Progress::Watched),
         ..ALL
     };
-    assert_eq!(library.titles(watched), ["Static Bloom"]);
+    assert_eq!(library.titles(&watched), ["Static Bloom"]);
 }
 
 #[test]
@@ -1700,7 +1700,7 @@ fn reading_does_not_wait_for_a_batch() {
         batch.add_show(&ItemKey::show(1), "Bloom", None).unwrap();
         batch.listed(library.source, day(1)).unwrap();
         // This thread holds the batch, so a read that waited for it would never end.
-        assert_eq!(library.titles(ALL), ["Glass Harbour"]);
+        assert_eq!(library.titles(&ALL), ["Glass Harbour"]);
         assert_eq!(library.databases.library_counts().unwrap().listed, None);
     });
     let counts = library.databases.library_counts().unwrap();
@@ -1929,6 +1929,10 @@ fn lists_come_from_indexes() {
     let by_length = plan(&library, titles!(by_length!()));
     assert_reads_only_the_index(&by_length, "titles_by_length");
     assert!(!by_length.contains("B-TREE FOR ORDER BY"), "{by_length}");
+    // The pass for the genres goes through the titles, not through the genres.
+    let genres = plan(&library, GENRES);
+    assert!(genres.contains("SCAN i"), "{genres}");
+    assert!(!genres.contains("SCAN g"), "{genres}");
     let others = plan(&library, OTHER_VIDEOS);
     assert!(
         others.starts_with("SCAN i USING COVERING INDEX others_by_title\n"),
