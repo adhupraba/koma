@@ -844,8 +844,8 @@ impl LibraryBatch<'_> {
     /// `set_match` or `set_fingerprint`.
     ///
     /// # Errors
-    /// See [`LibraryBatch`]. Invalid `rating_tenths` (`> 100`), `runtime_secs` (`0`), or out-of-range
-    /// `wash_rgb` returns [`DbError::Sqlite`] with constraint code `275`.
+    /// See [`LibraryBatch`]. Invalid `rating_tenths` (`> 100`) or `runtime_secs` (`0`) returns
+    /// [`DbError::Sqlite`] with constraint code `275`.
     pub fn save_metadata(&self, item: ItemId, metadata: &ItemMetadata) -> Result<bool, DbError> {
         let sql =
             "UPDATE items SET overview = ?2, tagline = ?3, rating_tenths = ?4, certification = ?5,

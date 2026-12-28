@@ -227,7 +227,8 @@ Dependency rules:
   needed for unit tests counts).
 
 ### 6.2 Runtime and GPU model
-- **Tokio** multi-thread runtime for IO (network, DB via `spawn_blocking`, scanning).
+- **Worker threads** of `koma-app`, standard threads with a name, for IO (network, database, scanning, artwork); no async runtime
+  ([ADR-0066](../../adr/0066-named-threads-instead-of-tokio.md), 2026-12-28; before that, Tokio was planned).
 - **Playback threads:** demux, video decode, audio decode, and the real-time audio output callback
   (lock-free SPSC ring).
 - **UI thread:** the Slint event loop. It draws the interface and never blocks.
@@ -263,18 +264,19 @@ cache path, blurhash, dominant colours), `ratings` (source, value, updated_at), 
 keep it ([ADR-0027](../../adr/0027-data-lifecycle.md)).
 
 ### 6.4 Concurrency, lifecycle and frame hand-off
-Summary of [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md) and the hand-off contract in
+Summary of [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md), of [ADR-0066](../../adr/0066-named-threads-instead-of-tokio.md), which replaces its
+Tokio runtime and its shutdown order, and of the hand-off contract in
 [ADR-0005](../../adr/0005-zero-copy-hw-decode-into-wgpu.md):
-- **Tokio ↔ Slint:** results reach the UI through `slint::invoke_from_event_loop`, coalesced to at most one pending
-  update per view-model; UI callbacks only send `Command`s. Workers build `SharedPixelBuffer`s; the UI thread wraps
-  them in `Image`s (`Image` is not `Send`).
+- **Workers ↔ Slint:** results reach the UI through `slint::invoke_from_event_loop`, coalesced to at most one pending
+  update per view-model; UI callbacks only send messages. Workers decode artwork into upload memory and the UI thread records the copy into a
+  texture ([step 11 design](2026-12-28-step11-app-integration-design.md#44-artwork)); `Image` is not `Send`.
 - **Cancellation:** view-scoped jobs carry a generation number and are aborted when the view goes; stale results
   are dropped. Scans stop at item boundaries and resume from the job queue.
 - **Blocking reads:** `RandomAccess::read_at` returns within a bounded time or when its stream's interrupt flag is
   set; FFmpeg's `AVIOInterruptCB` reads the same flag, so stop and seek stay responsive on stalled sources.
 - **Resume position:** saved every 10 s while playing and on pause, seek, stop, end and quit.
-- **Shutdown:** stop commands → save resume position and stop playback threads → cancel tasks and persist jobs →
-  flush and checkpoint the databases → release GPU resources, then the window → exit (hard limit 3 s).
+- **Shutdown:** refuse commands and interrupt the workers → save resume position, wait for the answer, and stop playback → join the workers → drop Slint images and renderer → drop the
+  `Player` → close the databases → drop the window and the device → release the single-instance lock → exit (hard limit 3 s).
 - **Panics:** release builds unwind; worker panics become errors; UI-thread panics write a crash report
   ([ADR-0028](../../adr/0028-diagnostics-without-telemetry.md)); every `extern "C"` callback catches panics and
   returns an error code (an unwind out of `extern "C"` aborts since Rust 1.81).
@@ -738,8 +740,9 @@ and mock-up first; protocol crate choices (ADR each); responsive breakpoints.
 
 ## 19. Pending owner decisions
 Raised 2026-12-01; each is written as a proposal with a recommendation and changes nothing until the owner decides.
-None is needed before phase 1 step 9. The notice about online metadata was settled on 2026-12-24 (§18).
+None is needed before phase 1 step 9. The notice about online metadata was settled on 2026-12-24 (§18). On 2026-12-28 the owner delegated the open questions of step 11 to Claude, who
+keeps 960 px and accepts the offline-mode proposal as drawn ([step 11 design §9](2026-12-28-step11-app-integration-design.md#9-decisions)). The owner can still decide otherwise.
 1. Whether to lower the 960 px minimum window width for Windows 11 snap zones
    ([ADR-0020](../../adr/0020-window-chrome-and-resizing.md); recommended: keep 960 px, the layouts are designed for it).
 2. Design additions for the offline-mode setting and "Export diagnostics…" (UI spec and mock-up first). The notice needed the offline-mode
-   switch, so both show Claude's proposal for it **[Call]**; the owner has not decided it yet.
+   switch, so both show Claude's proposal for it **[Call]**. "Export diagnostics…" is not drawn yet; it comes with the pull request that builds it.
