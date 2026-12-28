@@ -1109,6 +1109,10 @@ fn genres_come_by_name_with_a_picture() {
     library.gone("Hidden twin 2000.mkv");
     let (show, _) = library.show("Static Bloom", &[(Some(1), 1)], 1);
     library.describe(show, &pictured(&["Animation"]));
+    // A show without an episode to be seen gives no genre and no picture.
+    let (empty, _) = library.show("Lost Signal", &[(Some(1), 1)], 7);
+    library.describe(empty, &pictured(&["Animation", "Mystery"]));
+    library.gone("Lost Signal/Some(1) 1.mkv");
     let genres = |kind| {
         let genres = library.databases.genres(kind).unwrap();
         genres
