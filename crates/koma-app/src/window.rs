@@ -94,7 +94,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     );
     install_notifier(
         &window,
-        Rc::clone(&driver_cell),
+        &driver_cell,
         gpu.device.clone(),
         Rc::clone(&pictures_done),
     );
@@ -287,13 +287,13 @@ fn make_early_shutdown(
 
 fn install_notifier(
     window: &ui::AppWindow,
-    driver_cell: Rc<RefCell<Option<StartupDriver>>>,
+    driver_cell: &Rc<RefCell<Option<StartupDriver>>>,
     device: wgpu::Device,
     pictures_done: Rc<Cell<bool>>,
 ) {
     let notifier = Rc::new(RefCell::new(Notifier::new()));
     let weak = window.as_weak();
-    let driver_for_frame = Rc::clone(&driver_cell);
+    let driver_for_frame = Rc::clone(driver_cell);
     let notifier_cb = Rc::clone(&notifier);
     let installed = window.window().set_rendering_notifier(move |state, _api| {
         let phase = match state {
