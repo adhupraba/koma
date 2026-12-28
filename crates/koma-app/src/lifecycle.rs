@@ -135,7 +135,7 @@ impl StartupDriver {
     ) -> io::Result<Self> {
         let (first_frame_tx, first_frame_rx) = mpsc::sync_channel(1);
         let (done_tx, done_rx) = mpsc::sync_channel(1);
-        let thread = thread::Builder::new()
+        thread::Builder::new()
             .name("koma-startup".to_owned())
             .spawn(move || {
                 let outcome = open();
@@ -146,12 +146,12 @@ impl StartupDriver {
                     after_first_frame(opened);
                 }
                 let _ = done_tx.send(outcome);
-            })?;
-        Ok(Self {
-            first_frame_tx: Some(first_frame_tx),
-            done_rx,
-            thread: Some(thread),
-        })
+            })
+            .map(|thread| Self {
+                first_frame_tx: Some(first_frame_tx),
+                done_rx,
+                thread: Some(thread),
+            })
     }
 
     /// Signals that the first frame has been drawn so post-first-frame work (integrity check) may run.

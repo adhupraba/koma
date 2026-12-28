@@ -78,6 +78,8 @@ fn question_bridge_cancel_unblocks_waiting_and_rejects_future_questions() {
     assert!(!bridge.is_cancelled());
     bridge.cancel();
     assert!(bridge.is_cancelled());
+    // Calling cancel again with no pending question is a no-op.
+    bridge.cancel();
     assert_eq!(worker.join().unwrap(), Answer::Quit);
     assert_eq!(
         bridge.ask(Question {
