@@ -1,8 +1,8 @@
 # ADR-0067: Weekly mutation run in six shards
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-28)
 - **Date:** 2026-12-28
-- **Proposed by:** Claude · **Approval:** pending the project owner
+- **Proposed by:** Claude · **Approval:** Claude, under the owner's delegation of 2026-12-28
 - **Supersedes in part:** [ADR-0041](0041-mutation-gate-shards.md) (the weekly run is not sharded) and
   [ADR-0050](0050-mutation-budget-900-s-and-in-place-ci.md) (`mutants-full` remaining unsharded)
 - **Related:** [ADR-0030](0030-supply-chain-and-release-engineering.md) (the weekly schedule),

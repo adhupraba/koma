@@ -76,4 +76,4 @@ Claude with the owner's delegation.
 | [0063](0063-watch-history-follows-the-content.md) | Watch history follows the content and stays with removed sources; refines 0027 and 0062 | Accepted (2026-12-24) |
 | [0064](0064-bsl-1-0-for-xxhash-rust.md) | Boost Software License 1.0 for `xxhash-rust` (`notify 9.0.1`); refines 0010 | Accepted (2026-12-24) |
 | [0065](0065-ureq-rustls-and-ring-for-koma-net.md) | `ureq`, `rustls` with `ring`, and `webpki-root-certs` exception for `koma-net`; refines 0010 and 0029 | Accepted (2026-12-25) |
-| [0067](0067-weekly-mutation-run-in-six-shards.md) | Weekly mutation run in six shards; supersedes 0041 and 0050 in part | Proposed |
+| [0067](0067-weekly-mutation-run-in-six-shards.md) | Weekly mutation run in six shards; supersedes 0041 and 0050 in part | Accepted (Claude, delegated by the owner, 2026-12-28) |
