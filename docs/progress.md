@@ -2,7 +2,7 @@
 
 Where work stands and where to pick up. Read this first; update it in every pull request.
 
-Last updated: 2026-12-25
+Last updated: 2026-12-28
 
 ## Now
 - Phase 1 step 6c (subtitle playback) is complete ([plan](superpowers/plans/2026-12-22-phase1-step6c-subtitle-playback.md), eight pull requests, all merged). 6c-1 (tasks 1 to 3) gives `koma-ffmpeg` attachments, codec headers and `SubtitleDecoder` with PGS, VobSub, DVB and `mov_text` clips (V-102 closed) and `koma-core` the track sources, subtitle commands and events. 6c-2 (tasks 4 and 5) adds the decoded-text ASS header, `Session::reset_track` and bitmap composition with bilinear scaling to `koma-subs`, and sidecar tracks and BCP 47 languages to `koma-player`. 6c-3 (task 6) makes the demux thread read every subtitle track into a bounded packet store, with the font attachments, each track's decoder and the video's geometry, and lets `koma-ffmpeg` give a packet a buffer of its own. 6c-4 (task 7) adds the canvas queue between the subtitle thread and the thread that shows the pictures, the upcoming picture times and the canvas layout; nothing drew through them before plan task 8. 6c-5 (task 8) adds the subtitle worker: it draws ASS and decoded text with libass ahead of the pictures, numbers decoded lines anew and feeds a line read again once; the engine starts the thread since task 11. Task 8 is committed and reviewed. Its diff has 101 `koma-player` mutants against the cap of about 75, and they are kept in one pull request. 6c-6 (task 9) makes the worker read a selected sidecar whole and draw it: ASS as it is, other text formats in the viewer's style. Task 9 is committed and reviewed (32 `koma-player` mutants); the player calls it since task 11. 6c-7 (tasks 10 and 11) adds subtitle selection, delay and style to the player and starts the subtitle thread with the engine: `Player::frame_at` gives the canvas that belongs to the picture, `Player::set_subtitle_output` takes the surface size and a change is told with `PlayerEvent::Subtitles`. Tasks 10 and 11 are committed and reviewed (49 `koma-player` mutants). The viewer draws them from 6d on. 6c-8 (tasks 12 and 13) shows PGS, VobSub and DVB subtitles and measures the render time of one subtitle picture ([results](testing/performance.md#step-6c-subtitle-render-time-2026-12-22)): a typeset picture and a caption are well within a 24 fps frame, a full-frame bitmap that changes every frame is not.
@@ -97,6 +97,10 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Supply chain, RUSTSEC-2026-0724 in `zbus` (`fix/zbus-advisory`, 2026-12-28):
+- **Before 2027-01-11**, remove the ignore of RUSTSEC-2026-0724 from `deny.toml`. zbus 5.19.1, which `Cargo.lock` holds, has the fix ([zbus#2267](https://github.com/z-galaxy/zbus/pull/2267)), but the advisory lists only 6.9.0 and later as patched until [advisory-db#3841](https://github.com/RustSec/advisory-db/pull/3841) is merged. `cargo deny check` then warns `advisory-not-detected` for the ignore. If the pull request is still open on that date, check that zbus has not withdrawn the fix and set a new short date; if it is refused, read why before keeping the ignore. Nothing enforces the date: it is only text in the reason.
+- zbus 6 has to wait for Slint: `i-slint-backend-winit` 1.19.1 (the newest release) and Slint's main branch require zbus 5 (checked 2026-12-28). Move `koma-platform` and `zbus-secret-service-keyring-store` (2.0.0 uses zbus 6) together with Slint, so that there is one copy; the ignores of RUSTSEC-2026-0370, 0371 and 0372 go then too.
+
 Step 8, match scoring (`feat/library-match-score`, 2026-12-24):
 - The points, the threshold (94) and the lead (3) are judgement calls that have seen made-up titles only. Tune them on real answers in step 9; the kinds of titles known to need review are in [section 5 of the design](superpowers/specs/2026-12-24-match-scoring-design.md#5-known-limits).
 
