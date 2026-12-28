@@ -97,8 +97,8 @@ bitmaps into a reusable premultiplied RGBA8 canvas. The input limits follow
   `koma_render::colour::Resolved` (`Matrix::{Bt601, Bt709, Bt2020}`, `full_range`). `Unspecified`,
   `Identity`, `ICtCp` and `Other` return `None` from `video_colour` so the caller resolves them first.
   `ColourRange::Unspecified` means limited.
-- No GPL dependencies; FriBidi is dynamically linked. The Flatpak libass entry is a build module only
-  (phase 1 installers still bundle no native libraries; V-44).
+- No GPL dependencies; FriBidi is dynamically linked. Installers bundle
+  libass since pull request #153 (macOS packaging has not run; V-44).
 - `text::decode` refuses inputs over `MAX_TEXT_BYTES` (16 MiB) before decoding, so no decoder allocation
   happens for an oversized file.
 - TTML refuses DTDs and entity expansion, documents over `MAX_NODES` nodes, elements deeper than `MAX_DEPTH`
