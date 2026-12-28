@@ -880,7 +880,9 @@ folders are left out, one with a seventh of the films. The median and the 95th p
 balanced power profile, load average 1.2 to 2.3 with a desktop session open, bundled SQLite 3.55.0 from
 `libsqlite3-sys` 0.41.0), three runs with 200 questions each. The made-up libraries of
 [2026-12-24](#library-queries-2026-12-24) now also have two of 19 genres for each title, metadata for shows, a probe for
-each file (20 to 150 minutes), favourites, and one film in ten without metadata. The median and the 95th percentile are
+each file (20 to 150 minutes), favourites, and one film in ten without metadata. Titles are added in batches of 500, ten
+batches a day, and the titles of one batch share their `added` time: there are 20 such times at 10,000 items and 100 at
+50,000. A library that one scan has just written is [below](#after-a-first-scan). The median and the 95th percentile are
 the median of the three runs, the longest is that of all. A row includes its cards; a grid is the ids of all titles.
 "Half hidden" is 50,000 files of which 25,000 are in a removed source. ms, p50 / p95 / longest:
 
@@ -929,9 +931,12 @@ While another thread writes one long batch:
 With half of the files hidden, looking up what is hidden takes 20.5 ms once, and the row recently added after
 `set_position` takes 3.8 / 5.8 / 9.2.
 
-- Every list that a screen asks for is within its budget in every run.
-- The unwatched and in-progress grids of both kinds by length, with no limit, are over the budget at 50,000 items (p95 up
-  to 31.5 ms in one run). They are recorded and do not stop the change.
+- In these libraries, with `added` spread as above, every list that a screen asks for is within its budget in every run.
+  This does not hold [after a first scan](#after-a-first-scan).
+- The unwatched and in-progress grids of both kinds, with no limit, were measured only in the order by length. They are
+  over the budget at 50,000 items (p95 up to 31.5 ms in one run), are recorded and do not stop the change. The other
+  orders of these grids were not measured; the trial of the [plan](../superpowers/plans/2026-12-28-phase1-step11-3-db-reads.md)
+  had the order by title at 33.7 ms (p95, SQLite from Python).
 - Continue watching also offers the next episode since step 11 and costs far more than the 0.3 ms of
   [2026-12-25](#library-queries-with-cached-hidden-sets-2026-12-25). The first form of the query was over the budget at
   50,000 items (128 ms at p95 in a first run), because it searched for the next episode once for every played episode. It now picks the last played
@@ -954,5 +959,30 @@ length column, its triggers and the new indexes):
 Version 2 about doubles the time to write a library from nothing. It still writes about 1,000 files a second here, and
 the budget for scanning is 20.
 
-Opening a version 1 library, with its backup and the migration to version 2, took 64 ms at 10,000 items and 330 ms at
-50,000 (median of three, timed by hand with a throwaway program); opening it again took 1 ms.
+Opening a version 1 library, which migrates it to version 2, took 64 ms at 10,000 items and 330 ms at 50,000 (median of
+three, timed by hand with a throwaway program); opening it again took 1 ms. `library.db` is not backed up
+([ADR-0027](../adr/0027-data-lifecycle.md)).
+
+### After a first scan
+A first scan can give every title the same `added` time. `measure` also asks every question on such libraries, in which
+six further genres have one film and one show each, those added to the library first. One run on 2026-12-29 with the
+same query code, on the same laptop. ms, p50 / p95 / longest:
+
+| Question | 10,000 items | 50,000 items |
+|---|---|---|
+| Row: recently added | 1.4 / 2.1 / 4.8 | 1.4 / 1.5 / 4.9 |
+| Row: continue watching | 4.3 / 5.4 / 6.5 | 15.7 / 17.7 / 19.8 |
+| The hero, 5 titles | 4.1 / 5.2 / 7.4 | 16.5 / 18.4 / 21.2 |
+| Genres of films | **16.2 / 18.0 / 19.5** | **94.6 / 99.5 / 103.9** |
+| Genres of shows | 1.6 / 2.4 / 3.1 | 25.2 / 29.1 / 32.5 |
+| **Budget for a list, p95** | **10** | **30** |
+
+- **The genres of films are over the budget. This is open** and has to be fixed before the change goes on. The other
+  lists of a screen are within it.
+- The picture of each genre is looked up among the titles added at the latest time, from the highest id down, until one
+  has the genre. When all titles share that time, a genre whose titles came first is found only after all the others.
+  The independent review measured up to 467 ms at p95 with 50,000 items.
+- Looking the picture up through the index `item_genres_by_genre` was tried and taken back. In three runs it was over the
+  budget here (93.8 ms at p95 with 50,000 items) and also in the libraries above (86.5 ms, and 111.6 ms half hidden,
+  against 23.3 and 12.7 ms before): it walks a genre from the highest id down, and in the made-up library the genres of
+  the episodes come first.
