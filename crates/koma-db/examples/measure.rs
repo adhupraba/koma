@@ -272,7 +272,8 @@ fn questions(databases: &Databases, source: SourceId) -> Result<(), DbError> {
                 .episode_to_play(show)
                 .map(|episode| usize::from(episode.is_some()))
         })?;
-        if let Some(episode) = databases.episode_to_play(show)? {
+        // From the first episode, so that there is one to find.
+        if let Some(&episode) = databases.episodes(show)?.first() {
             time("next episode", || {
                 databases
                     .next_episode(episode)
