@@ -8,6 +8,16 @@
 
 ## 1. Global structure
 
+- **Built in phases:** this text and the mock-up show the finished product. A control that belongs to a later phase of the
+  [roadmap](../roadmap.md) is **hidden** until it is built, never shown disabled; what is left closes the gap. Phase 1 is without:
+  - **All | Synced** and **Library | Synced**, and the text for an empty Synced list;
+  - **Edit Home** (menu, end of Home, settings);
+  - **Trailer**, **Add to playlist**, **Rate**, **Get more…** and picture in picture;
+  - in Settings and the options sheet: match display frame rate, upscaling, passthrough and MDBList;
+  - in **Add files**: From a URL, Downloads, media servers, cloud services, and network shares other than SMB.
+
+  SMB comes later within phase 1. Until then **Add files** has no Network shares and no Saved shares, and an empty library says "Add a folder. Koma finds the films and shows in it and brings
+  their artwork and details here." With SMB the text of §2.1 returns. (Claude under the owner's delegation, 2026-12-28.)
 - **Window:** frameless on Windows and Linux; on macOS a transparent title bar with the system buttons; minimum
   960 × 600 ([ADR-0020](../adr/0020-window-chrome-and-resizing.md)). Background
   `house`; Home and detail pages are washed with the page colour taken from artwork (theme tokens §2).
@@ -152,7 +162,7 @@ grouped rows (title, one-line explanation, control on the right).
   decoding, match display frame rate.
 - **Subtitles:** live preview over artwork, default language, size (Small, Medium, Large), colour (White,
   Yellow), background box.
-- **Audio:** output device, preferred language, passthrough (experimental), night mode.
+- **Audio:** output device, preferred language, passthrough (experimental), night mode (left out of phase 1, not defined yet).
 - **Library:** sources with status, scan schedule, local artwork names only, Add files, Manage library.
 - **Metadata:** language, provider keys (built-in TMDB and Fanart.tv keys unless the user adds one, MDBList with the user's own; keys stored in the
   system keychain), and an **Offline mode** switch:

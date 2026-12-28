@@ -59,10 +59,11 @@ and glass over video shows the video frame blurred once per video frame (spike S
 or a Koma-owned swap chain, decided by spike); ADR-0025 lists the rules that keep that change contained.
 
 ## Threads
-UI (Slint event loop; draws the interface; never blocks) · Tokio pool (IO) and its blocking pool (SQLite, artwork
-decode) · demux · video decode · audio decode · subtitles (renders ahead of the pictures) · audio callback (real-time)
-· background jobs (scan, thumbnails) on Tokio. In phase 1 the video is drawn on the UI thread, in Slint's before-rendering notifier. Bridges, cancellation,
-shutdown order and panic policy: [ADR-0031](../adr/0031-concurrency-and-lifecycle.md).
+UI (Slint event loop; draws the interface; never blocks) · playback: demux, video decode, audio decode, subtitles (renders ahead of the
+pictures) and the audio callback (real-time) · workers of `koma-app`, each a standard thread with a name (database, jobs, scans, folder watching, artwork, online
+requests, log), which arrive with phase 1 step 11 ([design](../superpowers/specs/2026-12-28-step11-app-integration-design.md#42-threads)). There is no async runtime. In
+phase 1 the video is drawn on the UI thread, in Slint's before-rendering notifier. Threads, cancellation and shutdown order:
+[ADR-0066](../adr/0066-named-threads-instead-of-tokio.md); interruptible reads and panic policy: [ADR-0031](../adr/0031-concurrency-and-lifecycle.md).
 
 ## Main flows
 - **Play:** UI command → core resolves item → title resolver builds Playable → player opens segments via
@@ -75,5 +76,6 @@ shutdown order and panic policy: [ADR-0031](../adr/0031-concurrency-and-lifecycl
 - **Media server (phase 2):** server sync job → items with `origin = server` → DB → UI; progress written back.
 - **Fix match:** UI sheet → metadata search → user picks → DB update (user state moves to the new stable key) →
   affected views refresh.
-- **Shutdown:** save resume position → stop playback → cancel jobs → checkpoint databases → release GPU resources
-  and the window ([ADR-0031](../adr/0031-concurrency-and-lifecycle.md)).
+- **Shutdown:** refuse commands and interrupt the workers → save the resume position, wait for the answer of the store worker, and stop playback → join the workers → drop the Slint images and the renderer → drop
+  the `Player` → close the databases → drop the window and the GPU device → release the single-instance lock; at most 3 s
+  ([ADR-0066](../adr/0066-named-threads-instead-of-tokio.md)).

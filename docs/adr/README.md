@@ -37,11 +37,11 @@ Claude with the owner's delegation.
 | [0024](0024-marquee-visual-design.md) | Marquee visual design | Accepted (owner, 2026-12-01); glass over video is rendered per 0025 |
 | [0025](0025-video-and-ui-composition.md) | Video and UI composition (one layer in phase 1; HDR output in phase 2) | Accepted for phase 1 (2026-12-06); HDR output is decided in phase 2 by a superseding ADR (S7 or S8) |
 | [0026](0026-security-model.md) | Security model | Accepted; superseded in part by 0052 (2026-12-20) |
-| [0027](0027-data-lifecycle.md) | Data lifecycle | Accepted |
+| [0027](0027-data-lifecycle.md) | Data lifecycle | Accepted; superseded in part by 0066 (2026-12-28) |
 | [0028](0028-diagnostics-without-telemetry.md) | Diagnostics without telemetry | Accepted |
 | [0029](0029-network-tls-and-credentials.md) | Network, TLS and credentials | Accepted |
 | [0030](0030-supply-chain-and-release-engineering.md) | Supply chain and release engineering | Accepted (superseded in part by 0058, 2026-12-23) |
-| [0031](0031-concurrency-and-lifecycle.md) | Concurrency and lifecycle | Accepted |
+| [0031](0031-concurrency-and-lifecycle.md) | Concurrency and lifecycle | Accepted; superseded in part by 0066 (2026-12-28) |
 | [0032](0032-ffmpeg-build-and-shipping.md) | FFmpeg build and shipping | Superseded by 0038 (2026-12-10) |
 | [0033](0033-ffmpeg-raw-bindings.md) | FFmpeg raw bindings crate | Accepted (2026-12-06) |
 | [0034](0034-packaging-and-installers.md) | Packaging and installers | Accepted (2026-12-06, with plan 1b); superseded in part by 0044 (Flatpak trigger) |
@@ -76,3 +76,4 @@ Claude with the owner's delegation.
 | [0063](0063-watch-history-follows-the-content.md) | Watch history follows the content and stays with removed sources; refines 0027 and 0062 | Accepted (2026-12-24) |
 | [0064](0064-bsl-1-0-for-xxhash-rust.md) | Boost Software License 1.0 for `xxhash-rust` (`notify 9.0.1`); refines 0010 | Accepted (2026-12-24) |
 | [0065](0065-ureq-rustls-and-ring-for-koma-net.md) | `ureq`, `rustls` with `ring`, and `webpki-root-certs` exception for `koma-net`; refines 0010 and 0029 | Accepted (2026-12-25) |
+| [0066](0066-named-threads-instead-of-tokio.md) | Named threads and channels instead of Tokio, and the shutdown order; supersedes 0027 and 0031 in part | Accepted (2026-12-28, Claude under the owner's delegation) |

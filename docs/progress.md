@@ -26,7 +26,7 @@ Last updated: 2026-12-28
 - CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md), budget and in-place mode in [ADR-0050](adr/0050-mutation-budget-900-s-and-in-place-ci.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 900 s budget, both with cargo-mutants `--in-place` in the throwaway checkout, so a pull request may hold more mutants. Since 2026-12-22 every mutant's tests run with `cargo test` and stop at the first failing test ([ADR-0054](adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)), replacing cargo-nextest ([ADR-0042](adr/0042-mutation-tests-with-nextest.md), [ADR-0053](adr/0053-cargo-test-for-fast-mutation-suites.md)); local Linux samples of 776 mutants took 41 % less time with the same outcomes, and the effect on Windows and macOS is not yet measured in CI. Since 2026-12-23 test builds of one crate reuse the workspace build through the dev-only crate `koma-features`, dependencies carry no debug information, and `koma-render` with `naga`, `wgpu-core` and `wgpu-hal` is built with `opt-level = 1` ([ADR-0055](adr/0055-shared-test-build.md)); measured on Linux only.
 
 ## Next action
-The owner decides what comes next: spike S6 (SMB, [roadmap](roadmap.md#phase-0--spikes)), which is blocked because there are no SMB test shares, or starting step 11 (integration in `koma-app`) with local sources while SMB waits.
+Step 11 (integration in `koma-app`) starts with local folders: build pull request 1, the app foundation without a window, from its [plan](superpowers/plans/2026-12-28-phase1-step11-1-app-foundation.md). The [step 11 design](superpowers/specs/2026-12-28-step11-app-integration-design.md) has the order of the 22 pull requests and the [decisions](superpowers/specs/2026-12-28-step11-app-integration-design.md#9-decisions); [ADR-0066](adr/0066-named-threads-instead-of-tokio.md) has the threads and the shutdown order. Claude made these decisions under the owner's delegation of 2026-12-28. Spike S6 (SMB, [roadmap](roadmap.md#phase-0--spikes)) waits for test shares and stays in phase 1.
 
 Still open from earlier steps:
 - Step 7: tasks 18 and 19 of the [plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md) wait for the Windows and macOS machines. The budget of 2 ms for the interface's thread stays and step 11 judges it with the real player ([results](testing/performance.md#step-7-the-interfaces-frames-2026-12-23)).
@@ -75,9 +75,13 @@ No pull request is open (2026-12-28). The entries below record recent merged wor
   once on Windows (2026-12-23).
 
 ## Waiting on the owner
-- Decide between spike S6 (SMB), which needs SMB test shares (a Windows share and a Samba share on the LAN), and starting step 11 (see [Next action](#next-action)).
+- SMB test shares (a Windows share and a Samba share on the LAN) for spike S6. Nothing in step 11 waits for them; the end of phase 1 does.
+- API keys for TMDB and Fanart.tv ([ADR-0009](adr/0009-api-keys.md)). Without them, details and artwork from the network are tested only with recorded answers.
+- Agreement before each full-screen GPU test on the desktop (pull requests 9 and 22 of the [step 11 design](superpowers/specs/2026-12-28-step11-app-integration-design.md#6-pull-requests)).
+- The combined visual check of 5a and 5c (described in the list below), before the player's screens are finished.
 
-Choices that Claude made for the answers of 2026-12-24, drawn in the [UI spec](design/ui-spec.md) and the mock-up, nothing built; say what should change:
+The owner delegated the open questions of step 11 to Claude on 2026-12-28. The answers are Claude's calls, not the owner's, and can be changed: see the [decisions](superpowers/specs/2026-12-28-step11-app-integration-design.md#9-decisions).
+Among them are these choices for the answers of 2026-12-24, drawn in the [UI spec](design/ui-spec.md) and the mock-up, which Claude accepted as drawn:
 - The offline-mode switch is in Settings, Metadata, and says "Stops every request to online services. Your own folders and servers keep working." It is Claude's proposal for a design question that is still open ([design doc §19](superpowers/specs/2026-12-01-koma-design.md#19-pending-owner-decisions)).
 - The notice at the first start is a small sheet over the empty Home, with its wording and the buttons "Open Settings" and "OK" ([UI spec §3](design/ui-spec.md#3-sheets)).
 - The titles that need review have a page of their own, opened from a row on the Library page.
@@ -122,8 +126,8 @@ Step 8, database foundation (`feat/db-foundation`, 2026-12-24):
 - Tested on Linux only so far; CI runs the tests on Windows, where open files cannot be moved. `fullfsync` for macOS is set but has not run there.
 
 Step 8, queries and search (`feat/db-queries`, 2026-12-24, [known limits](superpowers/specs/2026-12-24-library-queries-design.md#6-known-limits)):
-- The UI spec does not say which titles the hero shows, which episode a show goes on with, or whether a new episode brings its show to the front of Recently added (now it does not). Decide with the screens (step 11).
-- "Mark as watched" has to set the position to zero too, because an item with a position counts as in progress (`set_watched` keeps it), and on a show it has to mark its episodes: the progress of a show comes from them. The tile "Other" on Home opens the Files page in the mock-up; a list of all other videos is in neither the UI spec nor `koma-db`. Recent searches are stored nowhere yet (step 11).
+- Which titles the hero shows, which episode a show goes on with, and that a new episode brings its show to the front of Recently added (now it does not) are decided since 2026-12-28 ([step 11 design §9](superpowers/specs/2026-12-28-step11-app-integration-design.md#9-decisions), decisions 3 to 5). Not built; the UI spec gets them with the pull request that builds Home.
+- "Mark as watched" has to set the position to zero too, because an item with a position counts as in progress (`set_watched` keeps it), and on a show it has to mark its episodes: the progress of a show comes from them. The tile "Other" on Home opens the Files page in the mock-up; a list of all other videos is in neither the UI spec nor `koma-db`. Recent searches are stored nowhere yet (step 11). Decided on 2026-12-28, not built: a list page for "Other", and what marking as watched does (decisions 6 and 7 of the [step 11 design](superpowers/specs/2026-12-28-step11-app-integration-design.md#9-decisions)).
 
 Step 8, tables of `library.db` (`feat/db-library-tables`, 2026-12-24, [known limits](superpowers/specs/2026-12-24-library-db-tables-design.md#5-known-limits)):
 - The scanner (8-6) has to mark missing files before it stores fingerprints, and to leave alone the files of folders that are left out. A source whose root is missing, or empty although files are known in it, is unavailable and not listed: the folder of a drive that is not mounted can look empty.
@@ -307,7 +311,7 @@ Phase 1 step 4b (threads, 2026-12-13):
 - A picture that starts exactly where a part starts and claims to last 2 ms or less is dropped (`Playing::sort` in `video.rs`); read in the review of pull request #31, not seen in a file.
 
 Phase 1 step 4 (design, 2026-12-12):
-- Night mode: the UI spec lists it in the audio settings and nothing defines it. Define it before the settings are built (step 11).
+- Night mode: nothing defines it. It is left out of phase 1 since 2026-12-28 (Claude, under the owner's delegation); define it before it is built.
 
 Phase 1 step 3b, PR 3b-6 (whole-branch review, 2026-12-12):
 - Step 4 or 5: `libdav1d` row padding may be uninitialised under `plane`'s `&[u8]` (V-85, see the [koma-ffmpeg README](../crates/koma-ffmpeg/README.md#invariants)).
