@@ -216,8 +216,12 @@ pub fn open_databases(
     open_databases_in(data.path(), ask)
 }
 
-/// Runs [`Startup`] over the real files in `folder` (caller must already hold [`DataFolder`]).
-pub(crate) fn open_databases_in(
+/// Runs [`Startup`] over the real files in `folder`; the caller must already hold [`DataFolder`].
+///
+/// # Errors
+/// What stops the databases from being opened and is not a question for the user, such as a full disk or a file of a
+/// newer Koma.
+pub fn open_databases_in(
     folder: &Path,
     ask: &mut dyn FnMut(Question) -> Answer,
 ) -> Result<Option<Opened>, DbError> {
