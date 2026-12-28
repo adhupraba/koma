@@ -204,7 +204,7 @@ pub struct Opened {
     pub restored: Option<Backup>,
 }
 
-/// Runs [`Startup`] over the real files. `ask` may block. `None`: the user quits.
+/// Runs [`Startup`] over the real files inside `data`. `ask` may block. `None`: the user quits.
 ///
 /// # Errors
 /// What stops the databases from being opened and is not a question for the user, such as a full disk or a file of a
@@ -213,7 +213,14 @@ pub fn open_databases(
     data: &DataFolder,
     ask: &mut dyn FnMut(Question) -> Answer,
 ) -> Result<Option<Opened>, DbError> {
-    let folder = data.path();
+    open_databases_in(data.path(), ask)
+}
+
+/// Runs [`Startup`] over the real files in `folder` (caller must already hold [`DataFolder`]).
+pub(crate) fn open_databases_in(
+    folder: &Path,
+    ask: &mut dyn FnMut(Question) -> Answer,
+) -> Result<Option<Opened>, DbError> {
     let mut startup = Startup::new();
     let mut step = Step::Look;
     let mut opened = None;
