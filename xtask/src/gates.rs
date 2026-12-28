@@ -152,17 +152,23 @@ pub fn mutants(
     Ok(report(out, "mutants", &verdict))
 }
 
-/// Runs mutation testing on the whole workspace, without the time budget (scheduled weekly).
+/// Runs mutation testing on the whole workspace, or only on `shard` of it, without the time budget; the weekly
+/// schedule runs six shards in jobs of their own (ADR-0067).
 ///
 /// # Errors
 /// Fails when the exclusion table cannot be loaded or `cargo mutants` cannot be started.
-pub fn mutants_full(os: HostOs, sys: &mut dyn System, out: &mut dyn Write) -> anyhow::Result<bool> {
+pub fn mutants_full(
+    os: HostOs,
+    sys: &mut dyn System,
+    out: &mut dyn Write,
+    shard: Option<&str>,
+) -> anyhow::Result<bool> {
     if !prepare(os, sys, out) {
         return Ok(false);
     }
     let exclusions = exclusions::load(sys)?;
     runner::install(os, sys)?;
-    let verdict = run_mutants(sys, &mutants_args(os, None, None, false, &exclusions))?;
+    let verdict = run_mutants(sys, &mutants_args(os, None, shard, false, &exclusions))?;
     Ok(report(out, "mutants", &verdict))
 }
 
@@ -855,7 +861,7 @@ pub(crate) mod tests {
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_unwritable(crate::runner::FOLDER);
-        assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
+        assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new(), None).is_err());
     }
 
     #[test]
@@ -1006,7 +1012,7 @@ pub(crate) mod tests {
             .with_file(crate::exclusions::PATH, TABLE)
             .with_run(FULL, true, 3 * 3600);
         let mut out = Vec::new();
-        assert!(mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
+        assert!(mutants_full(HostOs::Linux, &mut sys, &mut out, None).unwrap());
         assert_eq!(
             sys.commands,
             vec![
@@ -1024,12 +1030,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn mutants_full_tests_only_the_given_shard() {
+        const SHARD: &str = "cargo mutants --workspace --output . --shard 1/6 --sharding round-robin --exclude a.rs --exclude macos.rs --exclude windows.rs -- -- -Zunstable-options --fail-fast";
+        let mut sys = runnable(FakeSystem::default())
+            .with_ffmpeg_build()
+            .with_file(crate::exclusions::PATH, TABLE)
+            .with_run(SHARD, true, 3 * 3600);
+        let mut out = Vec::new();
+        assert!(mutants_full(HostOs::Linux, &mut sys, &mut out, Some("1/6")).unwrap());
+        assert_eq!(sys.commands.last().map(String::as_str), Some(SHARD));
+        assert_eq!(output(out), "[ok] mutants (10800.0 s)\n");
+    }
+
+    #[test]
     fn mutants_full_that_cannot_start_is_an_error() {
         let mut sys = runnable(FakeSystem::default())
             .with_ffmpeg_build()
             .with_file(crate::exclusions::PATH, TABLE)
             .with_unstartable(FULL);
-        assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new()).is_err());
+        assert!(mutants_full(HostOs::Linux, &mut sys, &mut Vec::new(), None).is_err());
     }
 
     /// `outcomes.json` as cargo-mutants 27.1.0 writes it, with one caught mutant and these unviable ones.
@@ -1271,7 +1290,7 @@ pub(crate) mod tests {
             .with_run(FULL, true, 1);
         let mut sys = with_unviable(sys, &[("log/a.log", REFUSED)]);
         let mut out = Vec::new();
-        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out, None).unwrap());
         assert!(output(out).starts_with("[FAILED] mutants: a mutant did not build"));
     }
 
@@ -1283,7 +1302,7 @@ pub(crate) mod tests {
             .with_run(FULL, false, 1)
             .with_unreadable("mutants.out/outcomes.json");
         let mut out = Vec::new();
-        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out, None).unwrap());
         assert_eq!(output(out), "[FAILED] mutants\n");
     }
 
@@ -1294,7 +1313,7 @@ pub(crate) mod tests {
             .with_file(crate::exclusions::PATH, TABLE)
             .with_run(FULL, false, 1);
         let mut out = Vec::new();
-        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out, None).unwrap());
         assert_eq!(output(out), "[FAILED] mutants\n");
     }
 
@@ -1331,7 +1350,7 @@ pub(crate) mod tests {
             .with_ffmpeg_build()
             .with_file(STAMP, "stale");
         let mut out = Vec::new();
-        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out).unwrap());
+        assert!(!mutants_full(HostOs::Linux, &mut sys, &mut out, None).unwrap());
         assert_eq!(
             output(out),
             "[FAILED] ffmpeg: not built for the current pins; run cargo xtask ffmpeg build\n"

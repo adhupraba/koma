@@ -51,7 +51,7 @@ Claude with the owner's delegation.
 | [0038](0038-ffmpeg-build-adds-libswresample.md) | FFmpeg build adds libswresample (DSD and Opus decoding); supersedes 0032 | Accepted (owner, 2026-12-10) |
 | [0039](0039-ncsa-for-the-fuzz-crate.md) | NCSA for the fuzz crate (`libfuzzer-sys`, never shipped) | Accepted (2026-12-11) |
 | [0040](0040-pcm-audio-pipeline.md) | PCM audio pipeline: own tempo stage, `rubato` and `rtrb` | Accepted (2026-12-12) |
-| [0041](0041-mutation-gate-shards.md) | Mutation gate split in two shards in CI; refines 0008 and 0030 | Accepted (owner, 2026-12-13); superseded in part by 0050 (2026-12-17) |
+| [0041](0041-mutation-gate-shards.md) | Mutation gate split in two shards in CI; refines 0008 and 0030 | Accepted (owner, 2026-12-13); superseded in part by 0050 (2026-12-17) and 0067 (2026-12-28) |
 | [0042](0042-mutation-tests-with-nextest.md) | Mutants' tests run with cargo-nextest, stopping at the first failure; refines 0008 | Accepted (owner, 2026-12-13); superseded in part by [0053](0053-cargo-test-for-fast-mutation-suites.md) (2026-12-21); superseded in part by [0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) (2026-12-23) |
 | [0043](0043-mutation-gate-checks-unviable-builds.md) | The mutation gate fails when a mutant did not build for another reason than rustc; refines 0008 | Accepted (owner, 2026-12-13) |
 | [0044](0044-flatpak-check-on-every-pull-request.md) | The Flatpak check runs on every pull request and is required; supersedes part of 0034 | Accepted (owner, 2026-12-13) |
@@ -60,7 +60,7 @@ Claude with the owner's delegation.
 | [0047](0047-pr-branch-workflow.md) | Pull-request branch workflow; supersedes 0011 | Accepted (2026-12-14) |
 | [0048](0048-bsl-1-0-for-windows-clipboard-deps.md) | Boost Software License 1.0 for Slint's Windows clipboard crates; refines 0010 | Accepted (2026-12-14) |
 | [0049](0049-unforgeable-hardware-tokens-in-core.md) | Unforgeable hardware tokens in `koma-core` and shared GPU setup in `koma-render`; refines 0019 | Accepted (2026-12-15) |
-| [0050](0050-mutation-budget-900-s-and-in-place-ci.md) | Mutation gate budget of 900 s and in-place CI mutation runs; supersedes 0041 in part | Accepted (owner, 2026-12-17) |
+| [0050](0050-mutation-budget-900-s-and-in-place-ci.md) | Mutation gate budget of 900 s and in-place CI mutation runs; supersedes 0041 in part | Accepted (owner, 2026-12-17); superseded in part by 0067 (2026-12-28) |
 | [0051](0051-slint-backdrop-blur-in-encoded-srgb.md) | Slint backdrop blur in encoded sRGB on UNORM window surfaces | Accepted (2026-12-20, owner delegation 2026-12-20) |
 | [0052](0052-subtitles-rendered-through-libass.md) | Subtitles rendered through libass | Accepted (2026-12-20, owner approval 2026-12-20) |
 | [0053](0053-cargo-test-for-fast-mutation-suites.md) | cargo test for fast crates in the mutation gate; supersedes 0042 in part | Accepted (2026-12-21, owner request 2026-12-21); superseded in part by [0054](0054-cargo-test-with-fail-fast-for-every-mutant.md) (2026-12-23) |
@@ -76,3 +76,4 @@ Claude with the owner's delegation.
 | [0063](0063-watch-history-follows-the-content.md) | Watch history follows the content and stays with removed sources; refines 0027 and 0062 | Accepted (2026-12-24) |
 | [0064](0064-bsl-1-0-for-xxhash-rust.md) | Boost Software License 1.0 for `xxhash-rust` (`notify 9.0.1`); refines 0010 | Accepted (2026-12-24) |
 | [0065](0065-ureq-rustls-and-ring-for-koma-net.md) | `ureq`, `rustls` with `ring`, and `webpki-root-certs` exception for `koma-net`; refines 0010 and 0029 | Accepted (2026-12-25) |
+| [0067](0067-weekly-mutation-run-in-six-shards.md) | Weekly mutation run in six shards; supersedes 0041 and 0050 in part | Proposed |
