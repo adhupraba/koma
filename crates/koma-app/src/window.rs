@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -10,6 +11,7 @@ use anyhow::Context;
 use koma_app::lifecycle::{QuestionBridge, StartupDriver, StartupOutcome, WORKER_JOIN_LIMIT};
 use koma_app::notifier::{Notifier, RenderPhase};
 use koma_app::run::{Ended, SessionContext};
+use koma_app::session::Session;
 use koma_app::shutdown::{SHUTDOWN_LIMIT, Shutdown, Stage, start_watchdog};
 use koma_app::startup::{Answer, Cause, Question, open_databases_in};
 use koma_core::Redacted;
@@ -29,6 +31,9 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::{CloseRequestResponse, ComponentHandle, Global, RenderingState};
 
 use crate::gpu;
+
+type JoinedOutcome = (bool, Option<StartupOutcome>);
+type SharedSession = Arc<Mutex<Option<Session>>>;
 
 /// UI-thread-only state accessed from `upgrade_in_event_loop` closures (which always run on the
 /// UI thread). Cleared before `window::run` drops the window.
@@ -60,8 +65,71 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
 
     let question_bridge_cell: Rc<RefCell<Option<Arc<QuestionBridge>>>> =
         Rc::new(RefCell::new(None));
-    let events_qbridge = Rc::clone(&question_bridge_cell);
-    let bridge = Bridge::new(&window, clock, move |event| {
+    let bridge = create_bridge(&window, clock, Rc::clone(&question_bridge_cell));
+
+    #[cfg(target_os = "linux")]
+    follow_desktop(&window);
+
+    let activation_cell = Rc::new(RefCell::new(start_activation_server(&window)));
+    let question_bridge = wire_restore(&window, &question_bridge_cell);
+    let session = Arc::new(Mutex::new(Some(context.session)));
+    let driver = start_startup(
+        &window,
+        context.data_path,
+        &question_bridge,
+        Arc::clone(&session),
+    )?;
+    let driver_cell = Rc::new(RefCell::new(Some(driver)));
+    let joined_outcome: Rc<RefCell<Option<JoinedOutcome>>> = Rc::new(RefCell::new(None));
+    let pictures_done = Rc::new(Cell::new(false));
+    let shutdown_clock = Rc::new(RefCell::new(None::<Instant>));
+
+    let run_early_shutdown = make_early_shutdown(
+        context.expired,
+        Rc::clone(&shutdown_clock),
+        Arc::clone(&question_bridge),
+        Rc::clone(&activation_cell),
+        Rc::clone(&driver_cell),
+        Rc::clone(&joined_outcome),
+    );
+    install_notifier(
+        &window,
+        Rc::clone(&driver_cell),
+        gpu.device.clone(),
+        Rc::clone(&pictures_done),
+    );
+
+    let close_early = run_early_shutdown.clone();
+    window.window().on_close_requested(move || {
+        close_early();
+        CloseRequestResponse::HideWindow
+    });
+
+    let run_result = window.run().context("cannot run the main window");
+    // Ensure stages 1 to 3 run even when the event loop exited without a close request.
+    run_early_shutdown();
+    let (joined, outcome) = joined_outcome.borrow_mut().take().unwrap_or((true, None));
+    let since = shutdown_clock.borrow().unwrap_or_else(Instant::now);
+    let ended = finish_shutdown(
+        joined,
+        outcome,
+        since,
+        pictures_done.replace(true),
+        gpu.device,
+        bridge,
+        window,
+        session,
+    );
+    run_result?;
+    ended
+}
+
+fn create_bridge(
+    window: &ui::AppWindow,
+    clock: impl Fn() -> std::time::Duration + 'static,
+    question_bridge_cell: Rc<RefCell<Option<Arc<QuestionBridge>>>>,
+) -> Bridge {
+    let bridge = Bridge::new(window, clock, move |event| {
         if let Event::SheetClosed(name) = event
             && name == RESTORE_SHEET
         {
@@ -71,18 +139,16 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
                     .and_then(|state| state.prompt.take())
                     .is_some()
             });
-            if had_prompt && let Some(qbridge) = events_qbridge.borrow().as_ref() {
+            if had_prompt && let Some(qbridge) = question_bridge_cell.borrow().as_ref() {
                 qbridge.answer(Answer::Quit);
             }
         }
     });
-
     let strings = Strings::english();
-    show_strings(&window, &strings);
-    show_window_buttons(&window, &chrome::button_order(None));
-    ui::PageBridge::get(&window).set_splash(true);
+    show_strings(window, &strings);
+    show_window_buttons(window, &chrome::button_order(None));
+    ui::PageBridge::get(window).set_splash(true);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
-
     UI_STATE.with(|slot| {
         *slot.borrow_mut() = Some(UiState {
             bridge: bridge.clone(),
@@ -90,15 +156,16 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
             prompt: None,
         });
     });
+    bridge
+}
 
-    #[cfg(target_os = "linux")]
-    follow_desktop(&window);
-
-    let activation_server = start_activation_server(&window);
-
-    let weak_for_question = window.as_weak();
+fn wire_restore(
+    window: &ui::AppWindow,
+    question_bridge_cell: &Rc<RefCell<Option<Arc<QuestionBridge>>>>,
+) -> Arc<QuestionBridge> {
+    let weak = window.as_weak();
     let question_bridge = Arc::new(QuestionBridge::new(move |question: Question| {
-        let _ = weak_for_question.upgrade_in_event_loop(move |window| {
+        let _ = weak.upgrade_in_event_loop(move |window| {
             with_ui(|ui| {
                 let prompt = to_restore_prompt(question);
                 let view = prompt.view(&ui.strings);
@@ -114,7 +181,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     *question_bridge_cell.borrow_mut() = Some(Arc::clone(&question_bridge));
 
     let restore_qbridge = Arc::clone(&question_bridge);
-    ui::RestoreBridge::get(&window).on_acted(move |index| {
+    ui::RestoreBridge::get(window).on_acted(move |index| {
         let mut answer = None;
         with_ui(|ui| {
             let Some((scope, prompt)) = ui.prompt.take() else {
@@ -135,15 +202,21 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
             restore_qbridge.answer(answer);
         }
     });
+    question_bridge
+}
 
-    let session = Arc::new(Mutex::new(Some(context.session)));
-    let session_for_start = Arc::clone(&session);
-    let data_path = context.data_path.to_path_buf();
+fn start_startup(
+    window: &ui::AppWindow,
+    data_path: &Path,
+    question_bridge: &Arc<QuestionBridge>,
+    session: SharedSession,
+) -> anyhow::Result<StartupDriver> {
+    let data_path = data_path.to_path_buf();
     let check_path = data_path.clone();
-    let qbridge_for_worker = Arc::clone(&question_bridge);
-    let weak_for_ready = window.as_weak();
-    let driver = StartupDriver::start(
-        move || match open_databases_in(&data_path, &mut |q| qbridge_for_worker.ask(q)) {
+    let qbridge = Arc::clone(question_bridge);
+    let weak = window.as_weak();
+    StartupDriver::start(
+        move || match open_databases_in(&data_path, &mut |q| qbridge.ask(q)) {
             Ok(Some(opened)) => StartupOutcome::Opened(Box::new(opened)),
             Ok(None) => StartupOutcome::Quit,
             Err(error) => {
@@ -156,7 +229,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
                 StartupOutcome::Opened(opened) => Some(opened.restored),
                 StartupOutcome::Quit | StartupOutcome::Failed(_) => None,
             };
-            let _ = weak_for_ready.upgrade_in_event_loop(move |window| match restored {
+            let _ = weak.upgrade_in_event_loop(move |window| match restored {
                 Some(Some(backup)) => {
                     with_ui(|ui| {
                         let text = format_restored_toast(&ui.strings, backup.number, backup.made);
@@ -171,7 +244,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
             });
         },
         move |_opened| {
-            if let Ok(guard) = session_for_start.lock()
+            if let Ok(guard) = session.lock()
                 && let Some(session) = guard.as_ref()
             {
                 session.started();
@@ -183,58 +256,44 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
             }
         },
     )
-    .context("cannot start the startup thread")?;
+    .context("cannot start the startup thread")
+}
 
-    let driver_cell = Rc::new(RefCell::new(Some(driver)));
-    let activation_cell = Rc::new(RefCell::new(activation_server));
-    let joined_outcome: Rc<RefCell<Option<(bool, Option<StartupOutcome>)>>> =
-        Rc::new(RefCell::new(None));
-    let shutdown_started = Rc::new(Cell::new(false));
-    let pictures_done = Rc::new(Cell::new(false));
-    let watchdog_started = Rc::new(Cell::new(false));
-    let shutdown_clock_start = Rc::new(RefCell::new(None::<Instant>));
-    let expired_fn = context.expired;
-
-    let start_watchdog_once = {
-        let watchdog_started = Rc::clone(&watchdog_started);
-        let clock_start = Rc::clone(&shutdown_clock_start);
-        move || {
-            if !watchdog_started.replace(true) {
-                *clock_start.borrow_mut() = Some(Instant::now());
-                if let Err(error) = start_watchdog(SHUTDOWN_LIMIT, expired_fn) {
-                    let kind = error.kind();
-                    tracing::warn!(?kind, "could not start shutdown watchdog");
-                }
-            }
+fn make_early_shutdown(
+    expired: fn(),
+    shutdown_clock: Rc<RefCell<Option<Instant>>>,
+    question_bridge: Arc<QuestionBridge>,
+    activation_cell: Rc<RefCell<Option<ActivationServer>>>,
+    driver_cell: Rc<RefCell<Option<StartupDriver>>>,
+    joined_outcome: Rc<RefCell<Option<JoinedOutcome>>>,
+) -> impl Fn() + Clone {
+    let started = Rc::new(Cell::new(false));
+    move || {
+        if started.replace(true) {
+            return;
         }
-    };
-
-    let run_early_shutdown = {
-        let shutdown_started = Rc::clone(&shutdown_started);
-        let start_watchdog_once = start_watchdog_once.clone();
-        let qbridge = Arc::clone(&question_bridge);
-        let activation_cell = Rc::clone(&activation_cell);
-        let driver_cell = Rc::clone(&driver_cell);
-        let joined_outcome = Rc::clone(&joined_outcome);
-        move || {
-            if shutdown_started.replace(true) {
-                return;
-            }
-            start_watchdog_once();
-            qbridge.cancel();
-            drop(activation_cell.borrow_mut().take());
-            if let Some(mut driver) = driver_cell.borrow_mut().take() {
-                let result = driver.join_within(WORKER_JOIN_LIMIT);
-                *joined_outcome.borrow_mut() = Some(result);
-            }
+        *shutdown_clock.borrow_mut() = Some(Instant::now());
+        if let Err(error) = start_watchdog(SHUTDOWN_LIMIT, expired) {
+            let kind = error.kind();
+            tracing::warn!(?kind, "could not start shutdown watchdog");
         }
-    };
+        question_bridge.cancel();
+        drop(activation_cell.borrow_mut().take());
+        if let Some(mut driver) = driver_cell.borrow_mut().take() {
+            *joined_outcome.borrow_mut() = Some(driver.join_within(WORKER_JOIN_LIMIT));
+        }
+    }
+}
 
+fn install_notifier(
+    window: &ui::AppWindow,
+    driver_cell: Rc<RefCell<Option<StartupDriver>>>,
+    device: wgpu::Device,
+    pictures_done: Rc<Cell<bool>>,
+) {
     let notifier = Rc::new(RefCell::new(Notifier::new()));
-    let weak_for_frame = window.as_weak();
+    let weak = window.as_weak();
     let driver_for_frame = Rc::clone(&driver_cell);
-    let device_for_teardown = gpu.device.clone();
-    let pictures_for_teardown = Rc::clone(&pictures_done);
     let notifier_cb = Rc::clone(&notifier);
     let installed = window.window().set_rendering_notifier(move |state, _api| {
         let phase = match state {
@@ -249,45 +308,41 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
             if let Some(driver) = driver_for_frame.borrow_mut().as_mut() {
                 driver.signal_first_frame();
             }
-            let _ = weak_for_frame
-                .upgrade_in_event_loop(|window| ui::PageBridge::get(&window).set_drawn(true));
+            let _ =
+                weak.upgrade_in_event_loop(|window| ui::PageBridge::get(&window).set_drawn(true));
         }
-        if actions.teardown && !pictures_for_teardown.replace(true) {
-            let _ = device_for_teardown.poll(wgpu::PollType::wait_indefinitely());
+        if actions.teardown && !pictures_done.replace(true) {
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
         }
     });
     if installed.is_err() && notifier.borrow_mut().fallback_first_frame() {
         if let Some(driver) = driver_cell.borrow_mut().as_mut() {
             driver.signal_first_frame();
         }
-        ui::PageBridge::get(&window).set_drawn(true);
+        ui::PageBridge::get(window).set_drawn(true);
     }
+}
 
-    let close_early = run_early_shutdown.clone();
-    window.window().on_close_requested(move || {
-        close_early();
-        CloseRequestResponse::HideWindow
-    });
-
-    let run_result = window.run().context("cannot run the main window");
-
-    // Ensure stages 1 to 3 run even when the event loop exited without a close request.
-    run_early_shutdown();
-    let (joined, outcome) = joined_outcome.borrow_mut().take().unwrap_or((true, None));
-
-    let since = shutdown_clock_start.borrow().unwrap_or_else(Instant::now);
+#[allow(clippy::too_many_arguments)] // passes each owned resource into its shutdown stage
+fn finish_shutdown(
+    joined: bool,
+    outcome: Option<StartupOutcome>,
+    since: Instant,
+    pictures_already_done: bool,
+    device: wgpu::Device,
+    bridge: Bridge,
+    window: ui::AppWindow,
+    session: SharedSession,
+) -> anyhow::Result<Ended> {
     let clock = move || since.elapsed();
     let mut shutdown = Shutdown::new(SHUTDOWN_LIMIT, &clock);
-    if !pictures_done.replace(true) {
-        let device = gpu.device.clone();
+    if !pictures_already_done {
+        let device = device.clone();
         shutdown.on(Stage::Pictures, move |_| {
             let _ = device.poll(wgpu::PollType::wait_indefinitely());
         });
     }
-    let ended = if !joined {
-        tracing::warn!("startup worker did not exit in time; keeping databases and lock");
-        Ok(Ended::Unjoined)
-    } else {
+    let ended = if joined {
         match outcome {
             Some(StartupOutcome::Opened(opened)) => {
                 shutdown.on(Stage::Databases, move |_| {
@@ -299,15 +354,17 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
             Some(StartupOutcome::Quit) | None => Ok(Ended::Quit),
             Some(StartupOutcome::Failed(error)) => Err(error).context("cannot open the databases"),
         }
+    } else {
+        tracing::warn!("startup worker did not exit in time; keeping databases and lock");
+        Ok(Ended::Unjoined)
     };
-    let device_for_window_drop = gpu.device;
     shutdown.on(Stage::Window, move |_| {
         UI_STATE.with(|slot| {
             drop(slot.borrow_mut().take());
         });
         drop(bridge);
         drop(window);
-        let _ = device_for_window_drop.poll(wgpu::PollType::wait_indefinitely());
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
     });
     if joined {
         shutdown.on(Stage::End, move |_| {
@@ -320,7 +377,6 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     }
     let panicked = shutdown.run_through(Stage::End);
     tracing::info!(?panicked, "shut down");
-    run_result?;
     ended
 }
 
