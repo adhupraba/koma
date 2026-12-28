@@ -2,7 +2,8 @@
 //!
 //! `cargo run --release -p koma-db --example measure` writes a library of 10,000 and one of 50,000 films and episodes to a
 //! temporary folder, asks every question 200 times, and prints the median, the 95th percentile and the longest time in
-//! milliseconds. It then asks the shelf questions again while another thread writes a long batch.
+//! milliseconds. It then asks the shelf questions again while another thread writes a long batch. Further libraries have
+//! half of their files hidden, or every title added at the same time, as after a first scan.
 
 // A developer benchmark reports on the terminal.
 #![allow(clippy::print_stdout)]
@@ -26,6 +27,10 @@ const RUNS: usize = 200;
 /// How many titles a row of Home asks for, and a page of a grid.
 const ROW: u32 = 60;
 const EPISODES: usize = 24;
+/// Ten batches a day, so that titles are not all equally old: the 500 of one batch share the time they were added.
+const BETWEEN_BATCHES: Duration = Duration::from_mins(144);
+/// How many genres of a first scan have one film and one show each, those added to the library first.
+const RARE: usize = 6;
 /// The genres of films as a provider names them.
 const GENRES: [&str; 19] = [
     "Action",
@@ -116,7 +121,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let folder = tempfile::tempdir()?;
         let databases = Databases::open(folder.path())?;
         let started = Instant::now();
-        let source = fill(&databases, folder.path(), count)?;
+        let source = fill(&databases, folder.path(), count, BETWEEN_BATCHES)?;
         println!(
             "\n{count} films and episodes, written in {:.1?}",
             started.elapsed()
@@ -139,6 +144,39 @@ fn main() -> Result<(), Box<dyn Error>> {
         })?;
     }
     half_hidden()?;
+    for count in [10_000, 50_000] {
+        first_scan(count)?;
+    }
+    Ok(())
+}
+
+/// Measures a library that one scan has just written: every title was added at the same time, and a few genres have only
+/// titles that were added to the library first.
+fn first_scan(count: usize) -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let databases = Databases::open(folder.path())?;
+    let source = fill(&databases, folder.path(), count, Duration::ZERO)?;
+    for kind in [TitleKind::Film, TitleKind::Show] {
+        // Added at the same time, so the last of them were added to the library first.
+        let titles = databases.titles(&TitleQuery {
+            kind: Some(kind),
+            ..TitleQuery::default()
+        })?;
+        databases.write(SystemTime::now(), |batch| {
+            for (number, &title) in titles.iter().rev().take(RARE).enumerate() {
+                let mut rare = metadata(number);
+                rare.genres.push(format!("Rare {number}"));
+                batch.save_metadata(title, &rare)?;
+            }
+            Ok(())
+        })?;
+    }
+    println!("\n{count} films and episodes, all added at one time:");
+    println!(
+        "{:44} {:>7} {:>7} {:>7} {:>7}",
+        "ms", "p50", "p95", "longest", "rows"
+    );
+    questions(&databases, source)?;
     Ok(())
 }
 
@@ -147,7 +185,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn half_hidden() -> Result<(), Box<dyn Error>> {
     let folder = tempfile::tempdir()?;
     let databases = Databases::open(folder.path())?;
-    let kept = fill(&databases, folder.path(), 25_000)?;
+    let kept = fill(&databases, folder.path(), 25_000, BETWEEN_BATCHES)?;
     let removed = databases.user().add_source("Archive", "/archive")?;
     for chunk in 0..50 {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + chunk as u64 * 8640);
@@ -404,13 +442,17 @@ fn time(name: &str, ask: impl Fn() -> Result<usize, DbError>) -> Result<(), DbEr
 
 /// Half films, nearly half episodes, and a few other videos. Of the shows a quarter was never watched and a quarter is watched; of
 /// everything else two in three have a state. One file in a hundred is gone, and three folders are left out, one of them with a
-/// seventh of the films.
-fn fill(databases: &Databases, folder: &Path, count: usize) -> Result<SourceId, Box<dyn Error>> {
+/// seventh of the films. Each batch of 500 is added `apart` after the one before.
+fn fill(
+    databases: &Databases,
+    folder: &Path,
+    count: usize,
+    apart: Duration,
+) -> Result<SourceId, Box<dyn Error>> {
     let source = databases.user().add_source("Films", "/films")?;
     for number in 0..count.div_ceil(500) {
-        // Ten batches a day, so that titles are not all equally old.
         let now =
-            SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + number as u64 * 8640);
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000) + apart * number as u32;
         databases.write(now, |batch| {
             for number in number * 500..((number + 1) * 500).min(count) {
                 let file = add(batch, source, number, count)?;
