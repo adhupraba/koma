@@ -1209,6 +1209,89 @@ fn titles_that_tie_come_in_the_order_they_were_added() {
     }
 }
 
+/// Gives `first` the key that sorts after that of `second`, against the order of their ids.
+fn keys_against_ids(library: &Library, first: ItemId, second: ItemId) {
+    let connection = sqlite::lock(&library.databases.library);
+    let key = |item: ItemId| -> String {
+        let sql = "SELECT key FROM items WHERE id = ?1";
+        connection
+            .query_row(sql, [item.0], |row| row.get(0))
+            .unwrap()
+    };
+    let mut keys = [key(first), key(second)];
+    keys.sort();
+    for (item, key) in [(first, &keys[1]), (second, &keys[0])] {
+        let sql = "UPDATE items SET key = ?2 WHERE id = ?1";
+        connection.execute(sql, (item.0, key)).unwrap();
+    }
+}
+
+#[test]
+fn episodes_go_by_their_numbers_not_by_when_they_came() {
+    let library = Library::new();
+    let numbers = [(Some(1), 1), (Some(1), 3), (Some(1), 2)];
+    let (show, episodes) = library.show("Bloom", &numbers, 1);
+    let (first, second) = (episodes[0], episodes[2]);
+    assert_eq!(library.next(first), Some(second));
+    // Watched by hand, so Play takes the first unwatched one.
+    library.watch(first);
+    assert_eq!(library.to_play(show), Some(second));
+    library.finish(first, 2);
+    assert_eq!(library.going(), [second]);
+    assert_eq!(library.to_play(show), Some(second));
+}
+
+#[test]
+fn of_two_episodes_with_one_number_the_first_added_stands_whatever_their_keys() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Bloom", &[(Some(1), 1)], 1);
+    let first = episodes[0];
+    let copy = library.episode(show, 1, 1, "Bloom/copy.mkv");
+    keys_against_ids(&library, first, copy);
+    library.position(first, 60, 2);
+    library.position(copy, 60, 2);
+    assert_eq!(library.going(), [first]);
+    assert_eq!(library.databases.episodes(show).unwrap(), [first, copy]);
+}
+
+#[test]
+fn a_show_and_a_film_played_at_the_same_time_come_by_id() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Bloom", &[(Some(1), 1)], 1);
+    let film = library.film("Harbour", 1990, 1);
+    for title in [show, film] {
+        library.describe(title, &pictured(&[]));
+    }
+    library.position(episodes[0], 60, 2);
+    library.position(film, 60, 2);
+    assert_eq!(library.going(), [episodes[0], film]);
+    assert_eq!(library.databases.featured(2).unwrap(), [show, film]);
+}
+
+#[test]
+fn the_hero_goes_by_the_time_added_not_by_when_a_title_came() {
+    let library = Library::new();
+    let newer = library.film("Harbour", 1990, 5);
+    let older = library.film("Signal", 1990, 1);
+    for film in [newer, older] {
+        library.describe(film, &pictured(&[]));
+    }
+    assert_eq!(library.databases.featured(1).unwrap(), [newer]);
+    assert_eq!(library.databases.featured(2).unwrap(), [newer, older]);
+}
+
+#[test]
+fn the_year_comes_before_the_title() {
+    let library = Library::new();
+    library.film("Alpha", 1990, 1);
+    library.film("Beta", 2000, 1);
+    let query = TitleQuery {
+        order: TitleOrder::Year,
+        ..ALL
+    };
+    assert_eq!(library.titles(&query), ["Beta", "Alpha"]);
+}
+
 #[test]
 fn what_was_played_last_comes_first() {
     let library = Library::new();
