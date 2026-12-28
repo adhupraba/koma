@@ -15,6 +15,7 @@ pub mod location;
 pub mod media;
 pub mod playable;
 pub mod playback;
+pub mod redact;
 pub mod source;
 pub mod subtitle;
 pub mod time;
@@ -39,6 +40,7 @@ pub use playable::{
     Chapter, Located, Playable, PlayableError, Segment, Track, TrackId, TrackKind, TrackSource,
 };
 pub use playback::{Command, PlaybackError, PlayerEvent, PlayerState, Speed, gain};
+pub use redact::{Redacted, short_hash};
 pub use source::{Entry, EntryKind, Interrupt, MediaSource, RandomAccess, SourceError};
 pub use subtitle::{SubtitleBackground, SubtitleColour, SubtitleSize, TextStyle};
 pub use time::{MediaTime, TimeBase};

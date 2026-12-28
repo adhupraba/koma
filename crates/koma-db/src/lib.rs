@@ -18,7 +18,8 @@ mod title;
 mod user;
 
 pub use databases::{
-    Backup, Databases, LibraryState, UserState, check_files, restore_backup, set_aside,
+    Backup, Databases, LibraryState, UserFile, UserState, check_files, look_at_user,
+    restore_backup, set_aside,
 };
 pub use error::{DbError, DbFile};
 pub use library::{ItemDetails, ItemMetadata, LibraryBatch};

@@ -35,10 +35,12 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
   show of them; `item_details(item)`, `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards` and `item_details`, which answer for any id they are given.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
+- `look_at_user(folder)`: tells before `open` whether `user.db` is missing and how many backups there are, as `UserFile`.
+  It reads names and sizes only, so a program can ask the user first and a kill while it asks loses nothing.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
-- `DbFile`, `DbError`, `ItemMetadata`, `ItemDetails`, `LibraryState`, `UserState`, `Backup`.
+- `DbFile`, `DbError`, `ItemMetadata`, `ItemDetails`, `LibraryState`, `UserState`, `UserFile`, `Backup`.
 
 ## Invariants
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.
@@ -54,6 +56,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `files::rename` refuses a name that is taken.
 - The version is read before any table (`version`): a schema that a newer SQLite wrote looks damaged to this one.
 - A database moves together with its `-wal`, `-shm` and `-journal` files (`files::rename`).
+- `SQLite` deletes the log beside a database that is missing or empty when it opens it, so `open` first sets the files
+  beside such a `user.db` aside to the next damaged name, where they stay.
 - What the screens read has a third connection, which only reads both files and waits for no batch; it sees what was committed. It must close first (`Databases::reader`).
 - `items.sort_title` is written wherever a title is (`title::sort_title`). Triggers keep the table `search` as `items` is.
 - Hidden files and items are cached per reader in memory-backed `TEMP` tables (`temp.hidden_files`, `temp.hidden` indexed by rowid) and refreshed inside the query's `Deferred` transaction only when `library.db` `data_version` changes or `user.sources` / excluded `user.source_folders` change (never on playback-state writes). Every visibility-aware query reads through `with_hidden` and `temp.hidden*`, or it shows files that are gone or left out.

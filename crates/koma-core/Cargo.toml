@@ -16,6 +16,8 @@ workspace = true
 fakes = []
 
 [dependencies]
+# The short hash by which a log tells one title, path or address from another (ADR-0028).
+sha2 = "0.11.3"
 thiserror = "2.0.21"
 
 [dev-dependencies]

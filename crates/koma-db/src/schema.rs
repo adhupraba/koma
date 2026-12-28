@@ -1,7 +1,8 @@
 //! The migrations of both files. The n-th entry brings a file from version n - 1 to version n.
 //!
-//! No released Koma opens the files yet, so version 1 may still change. From the first release that does, an entry is
-//! never edited again, and a test migrates a file of every released version (ADR-0027).
+//! `koma` opens the files since step 11, so a developer's or tester's real `user.db` exists and version 1 no longer
+//! changes. Every later change of either file is a new entry, and a test migrates a file of the version before
+//! (ADR-0027).
 
 /// The migrations of both files.
 #[derive(Clone, Copy)]

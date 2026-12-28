@@ -1,7 +1,7 @@
 //! Single-instance process lock held before opening Koma's databases (ADR-0027).
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
 
@@ -44,7 +44,7 @@ impl InstanceLock {
         if dir.as_os_str().is_empty() {
             return Err(InstanceError::Io(io::ErrorKind::InvalidInput));
         }
-        fs::create_dir_all(dir).map_err(|err| InstanceError::Io(err.kind()))?;
+        crate::dirs::create_private(dir).map_err(|err| InstanceError::Io(err.kind()))?;
         let file = OpenOptions::new()
             .create(true)
             .read(true)

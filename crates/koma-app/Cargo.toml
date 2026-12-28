@@ -22,9 +22,15 @@ test = false
 [dependencies]
 anyhow = "1.0.105"
 koma-audio = { path = "../koma-audio" }
+koma-core = { path = "../koma-core" }
+koma-db = { path = "../koma-db" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
+koma-platform = { path = "../koma-platform" }
 koma-subs = { path = "../koma-subs" }
+thiserror = "2.0.21"
 toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
 
 # Windows only: CI builds natively on each OS, never cross-compiles, so build.rs selects by `cfg` alone.
 [target.'cfg(windows)'.build-dependencies]
@@ -91,3 +97,4 @@ InternalName = "koma"
 [dev-dependencies]
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
+tempfile = "3"

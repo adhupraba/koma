@@ -1,16 +1,26 @@
-//! Koma, the video player: the application crate. For now it reports its name and version and verifies that its
-//! bundled native libraries load at run time (`--check-runtime`).
+//! Koma, the video player: the application crate. So far it starts and ends safely without a window ([`run::run`]) and
+//! verifies that its bundled native libraries load at run time (`--check-runtime`).
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod cli;
+pub mod crash;
 pub mod identity;
+pub mod logfile;
+pub mod logging;
+pub mod run;
+pub mod session;
+pub mod shutdown;
+pub mod startup;
 
 use anyhow::Context;
+use cli::{Action, Launch};
+use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-/// The usage line, printed for `--help` and for arguments Koma does not know.
-const USAGE: &str = "usage: koma [--version | --check-runtime | --help]";
+/// The usage, printed for `--help` and for a command line that cannot be followed.
+const USAGE: &str = "usage: koma [--safe-mode] [--log-level LEVEL] [--] [FILE]\n       koma --version | --check-runtime | --help";
 
 /// Checks that FFmpeg, libass and audio initialisation work at run time and formats a single-line report.
 ///
@@ -41,51 +51,49 @@ pub fn check_runtime_with(
     ))
 }
 
-/// Runs Koma with `args` (after the program name), the embedded `manifest`, the build's `version`, and the
-/// runtime check called for `--check-runtime`.
+/// Runs Koma with `args` (after the program name), the embedded `manifest`, the build's `version`, the runtime check
+/// called for `--check-runtime`, and `run`, which is called to start Koma and gives the exit code.
 ///
-/// No argument or `--version` prints the product name and version; `--check-runtime` prints the native-library
-/// check report; `--help` prints the usage line. Exit codes: 0 on success, 1 when the manifest cannot be read or
-/// the runtime check fails, 2 for an unknown argument. Write errors are ignored.
+/// `--version` prints the product name and version; `--check-runtime` prints the native-library check report;
+/// `--help` prints the usage. These three touch no folder. Exit codes: 0 on success, 1 when the manifest cannot be
+/// read or the runtime check fails, 2 for a command line that cannot be followed. Write errors are ignored.
 pub fn main_with(
-    args: &[String],
+    args: &[OsString],
     manifest: &str,
     version: &str,
     out: &mut dyn Write,
     check_runtime: impl FnOnce() -> anyhow::Result<String>,
+    run: impl FnOnce(&Launch, &mut dyn Write) -> ExitCode,
 ) -> ExitCode {
-    match args {
-        [] => {}
-        [flag] if flag == "--version" => {}
-        [flag] if flag == "--check-runtime" => {
-            return match check_runtime() {
-                Ok(report) => {
-                    let _ = writeln!(out, "{report}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    let _ = writeln!(out, "error: {error:#}");
-                    ExitCode::FAILURE
-                }
-            };
-        }
-        [flag] if flag == "--help" => {
+    match cli::parse(args) {
+        Ok(Action::Run(launch)) => run(&launch, out),
+        Ok(Action::Version) => match identity::parse(manifest, version) {
+            Ok(identity) => {
+                let _ = writeln!(out, "{} {}", identity.product_name, identity.version);
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                let _ = writeln!(out, "error: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(Action::CheckRuntime) => match check_runtime() {
+            Ok(report) => {
+                let _ = writeln!(out, "{report}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                let _ = writeln!(out, "error: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(Action::Help) => {
             let _ = writeln!(out, "{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        _ => {
-            let _ = writeln!(out, "{USAGE}");
-            return ExitCode::from(2);
-        }
-    }
-    match identity::parse(manifest, version) {
-        Ok(identity) => {
-            let _ = writeln!(out, "{} {}", identity.product_name, identity.version);
             ExitCode::SUCCESS
         }
         Err(error) => {
-            let _ = writeln!(out, "error: {error:#}");
-            ExitCode::FAILURE
+            let _ = writeln!(out, "error: {error}\n{USAGE}");
+            ExitCode::from(2)
         }
     }
 }
@@ -97,6 +105,7 @@ mod tests {
     use koma_audio::device::DeviceInfo;
     use koma_audio::layout::HostKind;
     use koma_ffmpeg::{FfmpegError, Versions};
+    use std::ffi::OsString;
     use std::process::ExitCode;
 
     const MANIFEST: &str = include_str!("../Cargo.toml");
@@ -117,35 +126,72 @@ mod tests {
         Err(OutputError::NoDevice)
     }
 
+    /// The exit code and output of a run, and whether the runtime check was called.
     fn call(
         args: &[&str],
         manifest: &str,
         runtime_result: anyhow::Result<String>,
     ) -> (ExitCode, String, bool) {
-        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        let (code, out, checked, _) = call_run(args, manifest, runtime_result);
+        (code, out, checked)
+    }
+
+    /// As `call`, and what `run` was called with.
+    fn call_run(
+        args: &[&str],
+        manifest: &str,
+        runtime_result: anyhow::Result<String>,
+    ) -> (ExitCode, String, bool, Vec<Launch>) {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let mut out = Vec::new();
-        let mut called = false;
-        let code = main_with(&args, manifest, "0.1.0", &mut out, || {
-            called = true;
-            runtime_result
-        });
-        (code, String::from_utf8(out).unwrap(), called)
+        let mut checked = false;
+        let mut runs = Vec::new();
+        let code = main_with(
+            &args,
+            manifest,
+            "0.1.0",
+            &mut out,
+            || {
+                checked = true;
+                runtime_result
+            },
+            |launch, out| {
+                runs.push(Launch {
+                    file: launch.file.clone(),
+                    ..*launch
+                });
+                let _ = writeln!(out, "ran");
+                ExitCode::from(7)
+            },
+        );
+        (code, String::from_utf8(out).unwrap(), checked, runs)
     }
 
     #[test]
-    fn no_arguments_print_name_and_version() {
-        assert_eq!(
-            call(&[], MANIFEST, Ok(String::new())),
-            (ExitCode::SUCCESS, "Koma 0.1.0\n".to_string(), false)
-        );
+    fn no_arguments_run_koma() {
+        let (code, out, checked, runs) = call_run(&[], MANIFEST, Ok(String::new()));
+        assert_eq!(code, ExitCode::from(7));
+        assert_eq!(out, "ran\n");
+        assert!(!checked);
+        assert_eq!(runs, [Launch::default()]);
+    }
+
+    #[test]
+    fn the_run_gets_what_the_command_line_asks_for() {
+        let (.., runs) = call_run(&["--safe-mode", "a.mkv"], MANIFEST, Ok(String::new()));
+        let launch = Launch {
+            file: Some("a.mkv".into()),
+            safe_mode: true,
+            log_level: None,
+        };
+        assert_eq!(runs, [launch]);
     }
 
     #[test]
     fn version_flag_prints_name_and_version() {
-        assert_eq!(
-            call(&["--version"], MANIFEST, Ok(String::new())),
-            (ExitCode::SUCCESS, "Koma 0.1.0\n".to_string(), false)
-        );
+        let (code, out, _, runs) = call_run(&["--version"], MANIFEST, Ok(String::new()));
+        assert_eq!((code, out), (ExitCode::SUCCESS, "Koma 0.1.0\n".to_string()));
+        assert!(runs.is_empty());
     }
 
     #[test]
@@ -154,7 +200,7 @@ mod tests {
             call(&["--help"], MANIFEST, Ok(String::new())),
             (
                 ExitCode::SUCCESS,
-                "usage: koma [--version | --check-runtime | --help]\n".to_string(),
+                "usage: koma [--safe-mode] [--log-level LEVEL] [--] [FILE]\n       koma --version | --check-runtime | --help\n".to_string(),
                 false,
             )
         );
@@ -166,7 +212,7 @@ mod tests {
             call(&["--play"], MANIFEST, Ok(String::new())),
             (
                 ExitCode::from(2),
-                "usage: koma [--version | --check-runtime | --help]\n".to_string(),
+                format!("error: unknown option\n{USAGE}\n"),
                 false,
             )
         );
@@ -174,7 +220,7 @@ mod tests {
 
     #[test]
     fn broken_manifest_fails_with_message() {
-        let (code, out, called) = call(&[], "[package", Ok(String::new()));
+        let (code, out, called) = call(&["--version"], "[package", Ok(String::new()));
         assert_eq!(code, ExitCode::FAILURE);
         assert!(!called);
         assert!(out.starts_with("error: "), "{out}");

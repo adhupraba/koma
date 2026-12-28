@@ -195,7 +195,7 @@ Pull request 9 is early for the same reason: if real cards miss the frame budget
 ## 8. Still to verify
 - **[Verify]** (V-116) `rfd` opens a folder picker through the desktop portal on Linux, its licence and dependencies pass `cargo deny`, and a folder chosen inside Flatpak
   stays readable after a restart. For pull request 7.
-- **[Verify]** (V-117) Flatpak gives the program an `XDG_STATE_HOME` of its own that stays between runs. For pull request 1; without it, logs go to the default folder in the sandbox and may be lost.
+- **[Verify]** (V-117) Flatpak gives the program an `XDG_STATE_HOME` of its own that stays between runs. For pull request 2; without it, logs go to the default folder in the sandbox and may be lost.
 - **[Verify]** (V-118) A second launch can raise the window of the first on GNOME Wayland: the activation token of the new process reaches winit. For pull request 2.
 - **[Verify]** (V-119) Inside Flatpak the program may own its application ID as a D-Bus name without a further permission. For pull request 2.
 - **[Verify]** (V-120) Koma can tell which GPU drives the display that shows its window before it opens the device, on GNOME Wayland. For pull request 2.
