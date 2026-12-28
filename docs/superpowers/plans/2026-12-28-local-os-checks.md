@@ -102,7 +102,8 @@ Share the clippy and doc-test arguments and `report`, `cargo`, `mutants_on_diff`
 - [x] Implement; `cargo test -p xtask` passes; commit.
 
 Changed while building: `cross-setup` also adds the Rust targets and waits for the Wine prefix, which `wineboot` finishes after it has
-returned; the list of what Wine leaves out is one constant; `cargo-zigbuild clippy` is the form that works.
+returned; the list of what Wine leaves out is one constant; `cargo-zigbuild clippy` is the form that works;
+the runner of the mutants has no `timeout`, which would keep a hanging mutant from the kill of cargo-mutants.
 
 ### Task 4: Real runs and documents
 - [x] Run `cross-setup`, `windows --base origin/main` and `macos` on this machine and record output and times.

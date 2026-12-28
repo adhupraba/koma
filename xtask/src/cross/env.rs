@@ -4,8 +4,8 @@ use super::{FFMPEG, PREFIX};
 use crate::system::System;
 use anyhow::Context;
 
-/// Reads the `export NAME=value;` lines of `cargo xwin env`, in order. Blank lines and `unset RUSTFLAGS` are skipped:
-/// `windows` refuses to run with that variable set.
+/// Reads the `export NAME=value;` lines of `cargo xwin env`, in order. Blank lines and `unset` lines are
+/// skipped: cargo-xwin unsets only `RUSTFLAGS`, and `windows` refuses to run with that variable set.
 ///
 /// # Errors
 /// Fails on any other line and names it, so that a new output format cannot go unnoticed.
