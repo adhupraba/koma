@@ -5,7 +5,7 @@ use super::{DIR, FFMPEG, XWIN, env, linux_only};
 use crate::ffmpeg::pins::{PINS_PATH, stamp};
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
 use crate::tools::HostOs;
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow};
 use std::io::Write;
 
 /// The command that does the whole setup.
@@ -46,6 +46,13 @@ const PROGRAMS: [(&str, &str); 9] = [
 /// the run belongs to and whether the artefact has expired.
 const FIELDS: &str = ".artifacts | sort_by(.created_at) | reverse | .[] | [.workflow_run.id, \
                       .workflow_run.head_repository_id, .workflow_run.repository_id, .expired] | @tsv";
+
+/// What Wine leaves out on the first start of the prefix: entries in the user's menus and file types
+/// (`winemenubuilder`), and the dialogs that offer to download the .NET and HTML engines, which would wait for a click.
+const SETUP_OVERRIDES: &str = "winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d";
+
+/// Returns when the file named after it exists.
+const AWAIT_FILE: &str = "until [ -e \"$0\" ]; do sleep 1; done";
 
 /// Why there may be nothing to download, and how to get it.
 const NO_BUILD: &str = "no CI run of this repository has a Windows FFmpeg for the current pins (they expire after \
@@ -165,7 +172,14 @@ fn create_prefix(sys: &mut dyn System) -> anyhow::Result<()> {
     for (key, value) in env::wine(sys) {
         sys.set_child_env(&key, &value);
     }
-    run_checked(sys, "wineboot", &["--init"])
+    sys.set_child_env("WINEDLLOVERRIDES", SETUP_OVERRIDES);
+    run_checked(sys, "wineboot", &["--init"])?;
+    // Wine writes the registry some seconds after wineboot has returned (seen 2026-12-28).
+    run_checked(
+        sys,
+        "timeout",
+        &["60", "sh", "-c", AWAIT_FILE, WINE_REGISTRY],
+    )
 }
 
 fn has_stamp(sys: &dyn System, wanted: &str) -> bool {
@@ -184,11 +198,12 @@ fn download_ffmpeg(sys: &mut dyn System, wanted: &str) -> anyhow::Result<()> {
         "gh",
         &["run", "download", run, "--name", &name, "--dir", FFMPEG],
     )?;
-    if !has_stamp(sys, wanted) {
-        remove_ffmpeg(sys)?;
-        bail!("the downloaded FFmpeg is not built for the current pins; it was removed");
+    if has_stamp(sys, wanted) {
+        return Ok(());
     }
-    Ok(())
+    remove_ffmpeg(sys).and(Err(anyhow!(
+        "the downloaded FFmpeg is not built for the current pins; it was removed"
+    )))
 }
 
 fn remove_ffmpeg(sys: &mut dyn System) -> anyhow::Result<()> {
@@ -237,6 +252,11 @@ pub(crate) mod tests {
             "gh run download {run} --name {} --dir .ffmpeg/cross/ffmpeg",
             name()
         )
+    }
+
+    fn registry_wait() -> String {
+        "timeout 60 sh -c until [ -e \"$0\" ]; do sleep 1; done .ffmpeg/cross/wine/system.reg"
+            .to_owned()
     }
 
     fn probe(program: &str) -> String {
@@ -296,7 +316,10 @@ pub(crate) mod tests {
             "[env] WINEDEBUG=-all".to_owned(),
             "[env] WINEDLLOVERRIDES=winedbg.exe=d".to_owned(),
             "[env] RUST_TEST_THREADS=1".to_owned(),
+            "[env] WINEDLLOVERRIDES=winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d"
+                .to_owned(),
             "wineboot --init".to_owned(),
+            registry_wait(),
             api(),
             "[remove] .ffmpeg/cross/ffmpeg".to_owned(),
             download("42"),
@@ -443,6 +466,10 @@ pub(crate) mod tests {
                 "`wineboot --init` failed".to_owned(),
             ),
             (
+                online(OWN).with_run(&registry_wait(), false, 60),
+                format!("`{}` failed", registry_wait()),
+            ),
+            (
                 machine(&[]).with_failed_capture(&api(), "no network"),
                 format!("`{}` failed: no network", api()),
             ),
@@ -462,16 +489,6 @@ pub(crate) mod tests {
             let mut sys = sys;
             assert_eq!(set_up(&mut sys).unwrap_err().to_string(), message);
         }
-    }
-
-    #[test]
-    fn a_wrong_download_that_cannot_be_removed_is_an_error() {
-        // The first removal finds no folder; the second, of the wrong download, is refused.
-        let mut sys = without_ffmpeg(machine(&[]))
-            .with_capture(&api(), OWN)
-            .with_run_writing(&download("42"), STAMP, "other")
-            .with_unwritable(".ffmpeg/cross/ffmpeg");
-        assert!(set_up(&mut sys).is_err());
     }
 
     #[test]

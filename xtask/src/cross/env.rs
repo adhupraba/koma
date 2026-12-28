@@ -161,6 +161,7 @@ mod tests {
             "export A='open;",
             "export A=\"open;",
             "export A=\"open\\",
+            "export A=\"open\\;",
             "export A=\\;",
             "warning: something",
         ] {
