@@ -136,7 +136,6 @@ modules:
     build-options:
       env:
         SKIA_BINARIES_URL: file:///run/build/koma/skia-binaries/skia-binaries-{key}.tar.gz
-        FORCE_SKIA_BINARIES_DOWNLOAD: '1'
     build-commands:
       - cargo --offline build --release --locked -p koma-app
       - install -Dm755 target/release/koma /app/bin/koma
