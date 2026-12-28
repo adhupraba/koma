@@ -98,6 +98,10 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Supply chain, RUSTSEC-2026-0724 in `zbus` (`fix/zbus-advisory`, 2026-12-28):
+- **Before 2027-01-11**, remove the ignore of RUSTSEC-2026-0724 from `deny.toml`. zbus 5.19.1, which `Cargo.lock` holds, has the fix ([zbus#2267](https://github.com/z-galaxy/zbus/pull/2267)), but the advisory lists only 6.9.0 and later as patched until [advisory-db#3841](https://github.com/RustSec/advisory-db/pull/3841) is merged. `cargo deny check` then warns `advisory-not-detected` for the ignore. If the pull request is still open on that date, check that zbus has not withdrawn the fix and set a new short date; if it is refused, read why before keeping the ignore. Nothing enforces the date: it is only text in the reason.
+- zbus 6 has to wait for Slint: `i-slint-backend-winit` 1.19.1 (the newest release) and Slint's main branch require zbus 5 (checked 2026-12-28). Move `koma-platform` and `zbus-secret-service-keyring-store` (2.0.0 uses zbus 6) together with Slint, so that there is one copy; the ignores of RUSTSEC-2026-0370, 0371 and 0372 go then too.
+
 Step 8, match scoring (`feat/library-match-score`, 2026-12-24):
 - The points, the threshold (94) and the lead (3) are judgement calls that have seen made-up titles only. Tune them on real answers in step 9; the kinds of titles known to need review are in [section 5 of the design](superpowers/specs/2026-12-24-match-scoring-design.md#5-known-limits).
 
