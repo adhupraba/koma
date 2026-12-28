@@ -20,15 +20,19 @@ development machine, before a push.
 | Windows mutants of two files at `3735538` | the same two missed mutants as CI | 53 s |
 | macOS clippy (`aarch64-apple-darwin`), whole workspace | clean; finds a planted error in a `macos.rs` | 33 s |
 
+The finished commands on the same machine (2026-12-28): setup 40 s; `windows` on this change 390 s (2,712 tests, 109 mutants, none
+missed); `macos` 20 s. A planted type error, a failing test and an untested function for Windows, and a type error in a `macos.rs`,
+were each found at the expected step.
+
 ## 3. Commands
 All three run on Linux only and say so elsewhere (on Windows and macOS `cargo xtask ci` does the job).
 
 ### `cargo xtask cross-setup --accept-microsoft-license`
 Prepares `.ffmpeg/cross/` (ignored by git, and shared between worktrees that link `.ffmpeg`):
 1. Names every missing program at once, each with how to install it: `wine`, `wineboot`, `clang-cl`, `lld-link`, `llvm-lib`,
-   `zig`, `gh`, `cargo-xwin`, `cargo-zigbuild`.
+   `zig`, `gh`, `rustup`, `cargo-xwin`, `cargo-zigbuild`.
 2. Without the flag it prints where Microsoft's licence is and stops: `cargo-xwin` downloads the Windows SDK and C runtime
-   without asking.
+   without asking. With it, the two Rust targets are added.
 3. `xwin/`: `cargo xwin cache xwin` for x86_64, once.
 4. `wine/`: a Wine prefix of its own, never the user's `~/.wine`.
 5. `ffmpeg/`: the Windows FFmpeg and libass build that CI made, when its stamp differs from `xtask/ffmpeg.toml`.
@@ -38,7 +42,7 @@ Stops at the first failure: clippy, tests, doc tests, mutants on the diff agains
 are those of `cargo xtask ci`. It refuses to start when the setup is missing or FFmpeg is stale.
 
 ### `cargo xtask macos`
-`cargo zigbuild clippy` for `aarch64-apple-darwin` with the arguments of the clippy gate. No tests.
+`cargo-zigbuild clippy` for `aarch64-apple-darwin` with the arguments of the clippy gate. No tests.
 
 ## 4. How the Windows run works
 - `cargo xwin env` prints the compiler, linker and flags; `xtask` gives them to its child processes with

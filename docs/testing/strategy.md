@@ -119,6 +119,21 @@ Settings that keep the mutation gate inside its budget on the slower runners:
 | Accessibility | screen-reader pass ([accessibility](../accessibility.md)) | no | per release |
 | Manual | owner hardware matrix ([hardware-matrix.md](hardware-matrix.md)) | no | per release |
 
+### Checks for Windows and macOS on Linux
+`cargo xtask windows --base origin/main` and `cargo xtask macos` find most failures of these systems before a push
+([ADR-0069](../adr/0069-local-windows-and-macos-checks.md); set up once with `cargo xtask cross-setup`). They are an early
+warning: they replace neither `cargo xtask ci` nor the checks in CI, and a failure can be Wine's rather than Koma's.
+
+| Check | Windows (Wine) | macOS |
+|---|---|---|
+| clippy, whole workspace | yes | yes |
+| Unit, integration and doc tests | yes, except `koma-render` and the tests in `xtask/src/cross/gaps.rs` | no |
+| Mutants of the diff | yes, except in `koma-render` and the files those tests cover | no |
+| Coverage, installers, GPU | no | no |
+
+On the development laptop (2026-12-28, warm build folder) `windows` took 181 s before the mutants, then about 2 s per mutant, and
+`macos` 20 s.
+
 ## 4. What "untestable" means here
 Generated code (Slint compiler output in `OUT_DIR`, bindgen bindings) is excluded by path and listed in the
 exclusions file. Spike code is outside the workspace and the gates ([ADR-0022](../adr/0022-spikes-outside-the-gated-workspace.md)).

@@ -25,7 +25,7 @@ Linux, so each such failure is found after a push and a long wait.
 - Not found: failures of the GPU tests on WARP, of installers, and of what Wine does not do like Windows. The tests Wine
   cannot run are listed with reasons in `xtask/src/cross/gaps.rs`; the list has to be kept.
 - macOS code is compiled and linted again, but not tested.
-- A developer needs Wine, LLVM, Zig and about 3 GB of disk, besides the build output for each target.
+- A developer needs Wine, LLVM, Zig and about 2 GB of disk, besides the build output for each target.
 - Microsoft's SDK, Wine and the other tools are used for development only and never shipped.
 
 ## Alternatives considered

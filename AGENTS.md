@@ -64,6 +64,9 @@ Do not read the whole codebase to orient yourself — the docs exist so you don'
    check, identity check, `cargo deny`, coverage, doc tests, mutants on diff). `cargo xtask ci` requires a
    current FFmpeg build (`cargo xtask ffmpeg build`; direct `cargo` runs on FFmpeg crates need
    `eval "$(cargo xtask ffmpeg env)"`). Before opening or updating a PR, run `cargo xtask ci --base origin/main`.
+   On Linux, also run `cargo xtask windows --base origin/main` and `cargo xtask macos` first
+   ([ADR-0069](docs/adr/0069-local-windows-and-macos-checks.md); `cargo xtask cross-setup` once): they find most Windows and
+   macOS failures before CI does.
    Before claiming anything is done, report the actual `cargo xtask ci` output. Generated code (Slint output,
    bindgen) is excluded from coverage by path and listed in the exclusions file.
 5. Update docs in the PR: [docs/progress.md](docs/progress.md) (status and deferred findings), crate READMEs,

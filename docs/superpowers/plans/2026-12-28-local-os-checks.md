@@ -44,10 +44,10 @@ LLVM 21, `gh`.
   `test` is the full path such as `watch::tests::folder_watcher_reports_errors_and_detects_new_file`; `file` declares it; `also` are further files
   whose coverage depends on it. `files()` is sorted without duplicates. `stale` names rows whose `file` cannot be read or has no `fn <name>(`.
 
-- [ ] Write failing tests: each quoting form, `unset`, a malformed line; the exact `wine` list; `skip_args` gives `--skip <test>` pairs;
+- [x] Write failing tests: each quoting form, `unset`, a malformed line; the exact `wine` list; `skip_args` gives `--skip <test>` pairs;
   `stale` for a missing file, a missing function and a good row; one test that `GAPS` has no duplicate test and no empty reason.
-- [ ] Run `cargo test -p xtask cross`; expect compile errors, then implement; expect a pass.
-- [ ] Fill `GAPS` with the 16 tests of the trial (below) and commit.
+- [x] Run `cargo test -p xtask cross`; expect compile errors, then implement; expect a pass.
+- [x] Fill `GAPS` with the 16 tests of the trial (below) and commit.
 
 The 16 tests: `koma-library` `folder_watcher_reports_errors_and_detects_new_file`; `koma-sources` `listing_skips_a_name_that_is_not_unicode`,
 `list_does_not_follow_links`, `list_with_stat_tells_what_links_lead_to`; `koma-viewer` `discover_follows_a_linked_subs_folder`,
@@ -67,17 +67,17 @@ The 16 tests: `koma-library` `folder_watcher_reports_errors_and_detects_new_file
 `ffmpeg/koma-ffmpeg.stamp` equal to `stamp(pins)`; the error names `cargo xtask cross-setup --accept-microsoft-license`).
 CLI: `cross-setup [--accept-microsoft-license]`.
 
-- [ ] Write failing tests: not Linux; several programs missing are named together with their install hints; no flag prints the licence address
+- [x] Write failing tests: not Linux; several programs missing are named together with their install hints; no flag prints the licence address
   (https://go.microsoft.com/fwlink/?LinkId=2086102, given by cargo-xwin's README: check it) and returns `false` before any download; the exact
   commands of a full run in order; every finished part is skipped on a second run; a fork's run is not taken; no artefact says how to get one;
   a downloaded stamp that differs fails.
-- [ ] Implement. The artefact: `gh api --paginate` is not needed; ask
+- [x] Implement. The artefact: `gh api --paginate` is not needed; ask
   `repos/{owner}/{repo}/actions/artifacts?name=ffmpeg-windows-<stamp>&per_page=100` with a `--jq` filter on `expired`, `head_repository_id` and
   `repository_id` that prints run ids, newest first; then `gh run download <id> --name <name> --dir .ffmpeg/cross/ffmpeg` into a folder removed before.
-- [ ] CI: after "Build FFmpeg (Windows)", for `matrix.job == 'gate'` on Windows, upload `.ffmpeg/install` as `ffmpeg-windows-<stamp>` with the pinned
+- [x] CI: after "Build FFmpeg (Windows)", for `matrix.job == 'gate'` on Windows, upload `.ffmpeg/install` as `ffmpeg-windows-<stamp>` with the pinned
   `upload-artifact` action, `include-hidden-files: true`, `overwrite: true`, `if-no-files-found: error`, `retention-days: 90`. The name comes from a step
   that reads `.ffmpeg/install/koma-ffmpeg.stamp`.
-- [ ] Run `cargo test -p xtask`; expect a pass; commit.
+- [x] Run `cargo test -p xtask`; expect a pass; commit.
 
 ### Task 3: `windows` and `macos`
 **Files:** create `xtask/src/cross/run.rs`; modify `xtask/src/gates.rs`, `xtask/src/runner.rs`, `xtask/src/cli.rs`, `xtask/src/lib.rs`.
@@ -97,14 +97,17 @@ Share the clippy and doc-test arguments and `report`, `cargo`, `mutants_on_diff`
   `cargo zigbuild clippy --target aarch64-apple-darwin` with the clippy gate's arguments. Check whether `cargo zigbuild clippy` or `cargo-zigbuild clippy`
   is the form that works.
 
-- [ ] Write failing tests: the exact command list and child environment of each command; stops at the first failure; not Linux; setup missing; a stale gap; a
+- [x] Write failing tests: the exact command list and child environment of each command; stops at the first failure; not Linux; setup missing; a stale gap; a
   diff without Rust skips the mutants; the existing tests of `gates` and `runner` pass unchanged.
-- [ ] Implement; `cargo test -p xtask` passes; commit.
+- [x] Implement; `cargo test -p xtask` passes; commit.
+
+Changed while building: `cross-setup` also adds the Rust targets and waits for the Wine prefix, which `wineboot` finishes after it has
+returned; the list of what Wine leaves out is one constant; `cargo-zigbuild clippy` is the form that works.
 
 ### Task 4: Real runs and documents
-- [ ] Run `cross-setup`, `windows --base origin/main` and `macos` on this machine and record output and times.
-- [ ] Prove each finds a failure: `windows` on a planted `#[cfg(windows)]` error, a planted failing test and an untested function; `macos` on a planted error in a
+- [x] Run `cross-setup`, `windows --base origin/main` and `macos` on this machine and record output and times.
+- [x] Prove each finds a failure: `windows` on a planted `#[cfg(windows)]` error, a planted failing test and an untested function; `macos` on a planted error in a
   `macos.rs`. Remove the plants.
-- [ ] Documents: `xtask/README.md` (commands, API, invariants), `docs/testing/strategy.md` (a section "Checks for other systems on Linux"), AGENTS.md section 2 step 4 (run
+- [x] Documents: `xtask/README.md` (commands, API, invariants), `docs/testing/strategy.md` (a section "Checks for other systems on Linux"), AGENTS.md section 2 step 4 (run
   both before opening or updating a pull request, on Linux with the setup), ADR index, `docs/progress.md`, and the design's figures if they differ.
-- [ ] `cargo xtask ci --base origin/main` passes; commit.
+- [x] `cargo xtask ci --base origin/main` passes; commit.

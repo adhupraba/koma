@@ -64,6 +64,9 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
 - Before every commit: `git add` new files, then `cargo xtask ci` (format, lint, tests, coverage, mutation testing
   on the diff, token lint, licence and advisory checks, docs checks). All gates must pass; the order and the
   rules of each are in the [testing strategy](docs/testing/strategy.md#2-gates-run-by-cargo-xtask-ci-before-every-commit-repeated-in-ci).
+- On Linux, `cargo xtask windows` and `cargo xtask macos` check the code for the other two systems before you push, with Wine and
+  `cargo-zigbuild`; `cargo xtask cross-setup` prepares them and names what is missing
+  ([what they cover](docs/testing/strategy.md#checks-for-windows-and-macos-on-linux)).
 
 ## Packaging locally
 `cargo xtask package` builds and checks the installers for the OS you run it on. Install the packager once:
