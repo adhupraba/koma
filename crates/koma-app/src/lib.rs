@@ -1,5 +1,5 @@
-//! Koma, the video player: the application crate. For now it reports its name and version and verifies that its
-//! bundled native libraries load at run time (`--check-runtime`).
+//! Koma, the video player: the application crate. So far it starts and ends safely without a window ([`run::run`]) and
+//! verifies that its bundled native libraries load at run time (`--check-runtime`).
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -8,6 +8,7 @@ pub mod crash;
 pub mod identity;
 pub mod logfile;
 pub mod logging;
+pub mod run;
 pub mod session;
 pub mod shutdown;
 pub mod startup;

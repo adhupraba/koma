@@ -37,5 +37,12 @@ notice says that titles are looked up online, names TMDB and Fanart.tv and point
 - Passwords and tokens in the OS credential store, never in the database ([ADR-0029](adr/0029-network-tls-and-credentials.md)).
 
 Uninstalling leaves these in place (OS convention). Deleting Koma's data, cache and log folders and its entries
-in the credential store (service `io.github.adhupraba.koma`) removes everything; the exact folders per OS are listed
-here when they are fixed in phase 1.
+in the credential store (service `io.github.adhupraba.koma`) removes everything. The folders, with
+`<id>` = `io.github.adhupraba.koma`:
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Data (the databases) | `$XDG_DATA_HOME/<id>`, else `~/.local/share/<id>` | `%LOCALAPPDATA%\<id>\data` | `~/Library/Application Support/<id>` |
+| Cache | `$XDG_CACHE_HOME/<id>`, else `~/.cache/<id>` | `%LOCALAPPDATA%\<id>\cache` | `~/Library/Caches/<id>` |
+| Logs | `$XDG_STATE_HOME/<id>/logs`, else `~/.local/state/<id>/logs` | `%LOCALAPPDATA%\<id>\logs` | `~/Library/Logs/<id>` |
+| Crash reports | `crashes` beside `logs` | `%LOCALAPPDATA%\<id>\crashes` | `~/Library/Logs/<id>/crashes` |
