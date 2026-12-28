@@ -171,10 +171,8 @@ mod tests {
         ] {
             let mut sys = machine(&[]);
             let _ = run(&args(options), &mut sys, &mut Vec::new());
-            let downloads = sys
-                .commands
-                .iter()
-                .any(|command| command.starts_with("cargo xwin cache"));
+            // Without a closure: on other systems there is no command to call it with.
+            let downloads = sys.commands.join("\n").contains("\ncargo xwin cache");
             assert_eq!(downloads, accepted && linux, "{options:?}");
         }
     }
