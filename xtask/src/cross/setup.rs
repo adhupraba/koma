@@ -1,7 +1,7 @@
 //! `cargo xtask cross-setup`: prepares `.ffmpeg/cross` for the checks of Windows and macOS. Every finished part is
 //! left as it is, so running it again finishes an interrupted setup and renews a stale FFmpeg.
 
-use super::{DIR, FFMPEG, XWIN, env, linux_only};
+use super::{DIR, FFMPEG, MACOS_TARGET, WINDOWS_TARGET, XWIN, env, linux_only};
 use crate::ffmpeg::pins::{PINS_PATH, stamp};
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
 use crate::tools::HostOs;
@@ -24,7 +24,8 @@ const STAMP: &str = ".ffmpeg/cross/ffmpeg/koma-ffmpeg.stamp";
 const LICENCE: &str = "https://go.microsoft.com/fwlink/?LinkId=2086102";
 
 /// The programs the setup and the checks start, and how to install each (Ubuntu 26.04).
-const PROGRAMS: [(&str, &str); 9] = [
+const PROGRAMS: [(&str, &str); 10] = [
+    ("rustup", "https://rustup.rs"),
     ("wine", "sudo apt install wine"),
     ("wineboot", "sudo apt install wine"),
     ("clang-cl", "sudo apt install clang"),
@@ -47,10 +48,6 @@ const PROGRAMS: [(&str, &str); 9] = [
 const FIELDS: &str = ".artifacts | sort_by(.created_at) | reverse | .[] | [.workflow_run.id, \
                       .workflow_run.head_repository_id, .workflow_run.repository_id, .expired] | @tsv";
 
-/// What Wine leaves out on the first start of the prefix: entries in the user's menus and file types
-/// (`winemenubuilder`), and the dialogs that offer to download the .NET and HTML engines, which would wait for a click.
-const SETUP_OVERRIDES: &str = "winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d";
-
 /// Returns when the file named after it exists.
 const AWAIT_FILE: &str = "until [ -e \"$0\" ]; do sleep 1; done";
 
@@ -59,7 +56,7 @@ const NO_BUILD: &str = "no CI run of this repository has a Windows FFmpeg for th
                         90 days); the `gate / windows` job uploads one, so open a pull request or push to main and \
                         run this again when it has passed";
 
-/// Downloads the Windows SDK, sets up a Wine prefix and takes CI's Windows build of FFmpeg; false when a program is
+/// Adds the Rust targets, downloads the Windows SDK, sets up a Wine prefix and takes CI's Windows build of FFmpeg; false when a program is
 /// missing or Microsoft's licence is not accepted.
 ///
 /// # Errors
@@ -83,6 +80,14 @@ pub fn run(
         );
         return Ok(false);
     }
+    // rustup leaves a target that is there as it is, so this needs no check.
+    part(sys, out, "Rust targets", false, |sys| {
+        run_checked(
+            sys,
+            "rustup",
+            &["target", "add", WINDOWS_TARGET, MACOS_TARGET],
+        )
+    })?;
     let done = sys.exists(SDK);
     part(sys, out, "Windows SDK", done, download_sdk)?;
     let done = sys.exists(WINE_REGISTRY);
@@ -172,7 +177,6 @@ fn create_prefix(sys: &mut dyn System) -> anyhow::Result<()> {
     for (key, value) in env::wine(sys) {
         sys.set_child_env(&key, &value);
     }
-    sys.set_child_env("WINEDLLOVERRIDES", SETUP_OVERRIDES);
     run_checked(sys, "wineboot", &["--init"])?;
     // Wine writes the registry some seconds after wineboot has returned (seen 2026-12-28).
     run_checked(
@@ -286,6 +290,8 @@ pub(crate) mod tests {
         )
     }
 
+    const TARGETS: &str = "rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin";
+
     const OWN: &str = "42\t7\t7\tfalse\n";
 
     fn set_up(sys: &mut FakeSystem) -> anyhow::Result<(bool, String)> {
@@ -308,16 +314,16 @@ pub(crate) mod tests {
         let mut expected: Vec<String> =
             PROGRAMS.iter().map(|(program, _)| probe(program)).collect();
         expected.extend([
+            TARGETS.to_owned(),
             "[env] XWIN_CACHE_DIR=/ws/.ffmpeg/cross/xwin".to_owned(),
             "cargo xwin cache xwin --xwin-arch x86_64".to_owned(),
             "[mkdir] .ffmpeg/cross".to_owned(),
             "[env] WINEPREFIX=/ws/.ffmpeg/cross/wine".to_owned(),
             "[env] WINEPATH=Z:/ws/.ffmpeg/cross/ffmpeg/bin".to_owned(),
             "[env] WINEDEBUG=-all".to_owned(),
-            "[env] WINEDLLOVERRIDES=winedbg.exe=d".to_owned(),
-            "[env] RUST_TEST_THREADS=1".to_owned(),
             "[env] WINEDLLOVERRIDES=winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d"
                 .to_owned(),
+            "[env] RUST_TEST_THREADS=1".to_owned(),
             "wineboot --init".to_owned(),
             registry_wait(),
             api(),
@@ -327,7 +333,7 @@ pub(crate) mod tests {
         assert_eq!(sys.commands, expected);
         assert_eq!(
             printed,
-            "[ok] Windows SDK\n[ok] Wine prefix\n[ok] FFmpeg for Windows\n"
+            "[ok] Rust targets\n[ok] Windows SDK\n[ok] Wine prefix\n[ok] FFmpeg for Windows\n"
         );
     }
 
@@ -339,10 +345,11 @@ pub(crate) mod tests {
             .with_file(STAMP, &stamp(PINS));
         let (done, printed) = set_up(&mut sys).unwrap();
         assert!(done);
-        assert_eq!(sys.commands.len(), PROGRAMS.len());
+        assert_eq!(sys.commands.len(), PROGRAMS.len() + 1);
+        assert_eq!(sys.commands.last().unwrap(), TARGETS);
         assert_eq!(
             printed,
-            "[skipped] Windows SDK: already there\n[skipped] Wine prefix: already there\n\
+            "[ok] Rust targets\n[skipped] Windows SDK: already there\n[skipped] Wine prefix: already there\n\
              [skipped] FFmpeg for Windows: already there\n"
         );
     }
@@ -453,6 +460,10 @@ pub(crate) mod tests {
     fn every_failing_step_stops_the_setup() {
         let removal = "cannot remove .ffmpeg/cross/ffmpeg";
         for (sys, message) in [
+            (
+                online(OWN).with_run(TARGETS, false, 0),
+                format!("`{TARGETS}` failed"),
+            ),
             (
                 online(OWN).with_unstartable("cargo xwin cache xwin --xwin-arch x86_64"),
                 "cannot start `cargo xwin cache xwin --xwin-arch x86_64`".to_owned(),

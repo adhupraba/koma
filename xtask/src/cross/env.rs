@@ -60,9 +60,13 @@ fn unquote(word: &str) -> Option<String> {
     Some(value)
 }
 
-/// What every program that starts Wine gets: a prefix of its own, the libraries of the build for Windows, no debug
-/// output and no `winedbg`, in which a crashed test would hang. Tests run on one thread: the theme tests of
-/// `koma-ui` crash in `windows-core` under Wine when they run in parallel (seen 2026-12-28).
+/// What Wine leaves out: the debugger, in which a crashed test would hang, entries in the user's menus and file types
+/// (`winemenubuilder`), and the dialogs that offer to download the .NET and HTML engines, which would wait for a click.
+const OVERRIDES: &str = "winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d";
+
+/// What every program that starts Wine gets: a prefix of its own, the libraries of the build for Windows and no debug
+/// output. Tests run on one thread: the theme tests of `koma-ui` crash in `windows-core` under Wine when they run in
+/// parallel (seen 2026-12-28).
 #[must_use]
 pub fn wine(sys: &dyn System) -> Vec<(String, String)> {
     [
@@ -72,7 +76,7 @@ pub fn wine(sys: &dyn System) -> Vec<(String, String)> {
             format!("Z:{}", sys.absolute(&format!("{FFMPEG}/bin"))),
         ),
         ("WINEDEBUG", "-all".to_owned()),
-        ("WINEDLLOVERRIDES", "winedbg.exe=d".to_owned()),
+        ("WINEDLLOVERRIDES", OVERRIDES.to_owned()),
         ("RUST_TEST_THREADS", "1".to_owned()),
     ]
     .into_iter()
@@ -181,7 +185,10 @@ mod tests {
                 ("WINEPREFIX", "/ws/.ffmpeg/cross/wine"),
                 ("WINEPATH", "Z:/ws/.ffmpeg/cross/ffmpeg/bin"),
                 ("WINEDEBUG", "-all"),
-                ("WINEDLLOVERRIDES", "winedbg.exe=d"),
+                (
+                    "WINEDLLOVERRIDES",
+                    "winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d"
+                ),
                 ("RUST_TEST_THREADS", "1"),
             ])
         );

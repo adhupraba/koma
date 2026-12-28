@@ -238,7 +238,7 @@ mod tests {
                 "[env] WINEPREFIX=/ws/.ffmpeg/cross/wine",
                 "[env] WINEPATH=Z:/ws/.ffmpeg/cross/ffmpeg/bin",
                 "[env] WINEDEBUG=-all",
-                "[env] WINEDLLOVERRIDES=winedbg.exe=d",
+                "[env] WINEDLLOVERRIDES=winedbg.exe=d;winemenubuilder.exe=d;mscoree=d;mshtml=d",
                 "[env] RUST_TEST_THREADS=1",
                 "[env] CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER=timeout --kill-after=10 300 wine",
                 CLIPPY,
