@@ -1,6 +1,6 @@
 # ADR-0050: Mutation gate budget of 900 s and in-place CI mutation runs
 
-- **Status:** Accepted (2026-12-17)
+- **Status:** Accepted (2026-12-17); superseded in part by [ADR-0067](0067-weekly-mutation-run-in-six-shards.md) (2026-12-28)
 - **Date:** 2026-12-17
 - **Proposed by:** project owner · **Approval:** project owner, 2026-12-17
 - **Supersedes in part:** [ADR-0041](0041-mutation-gate-shards.md) (the 600 s per-shard budget and copy-mode CI runs)

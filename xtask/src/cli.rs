@@ -34,7 +34,10 @@ pub enum Command {
     /// Lints `.slint` files for literals that must be theme tokens.
     LintTokens,
     /// Runs mutation testing on the whole workspace, without the time budget.
-    MutantsFull,
+    MutantsFull {
+        /// Only this shard of the mutants, such as `1/6` (counted from 0), when given.
+        shard: Option<String>,
+    },
     /// Builds and checks the installable packages for this OS.
     Package,
     /// Checks that a release tag matches the workspace version and is on `origin/main`.
@@ -78,7 +81,8 @@ commands:
   ffmpeg env         print the environment that makes the built FFmpeg usable
   mutants [--base <rev>] [--shard <k/n>] [--in-place]
                      run only the mutation gate of ci
-  mutants-full       mutation-test the whole workspace
+  mutants-full [--shard <k/n>]
+                     mutation-test the whole workspace, only shard k of n when given
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
   sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set
@@ -115,7 +119,10 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["lint-tokens"] => Ok(Command::LintTokens),
         ["ffmpeg", "build"] => Ok(Command::FfmpegBuild),
         ["ffmpeg", "env"] => Ok(Command::FfmpegEnv),
-        ["mutants-full"] => Ok(Command::MutantsFull),
+        ["mutants-full"] => Ok(Command::MutantsFull { shard: None }),
+        ["mutants-full", "--shard", shard] if !shard.starts_with('-') => Ok(Command::MutantsFull {
+            shard: Some((*shard).to_owned()),
+        }),
         ["package"] => Ok(Command::Package),
         ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
             tag: (*tag).to_owned(),
@@ -362,7 +369,33 @@ mod tests {
 
     #[test]
     fn parses_mutants_full() {
-        assert_eq!(parse(&args(&["mutants-full"])), Ok(Command::MutantsFull));
+        assert_eq!(
+            parse(&args(&["mutants-full"])),
+            Ok(Command::MutantsFull { shard: None })
+        );
+    }
+
+    #[test]
+    fn mutants_full_accepts_a_shard() {
+        assert_eq!(
+            parse(&args(&["mutants-full", "--shard", "5/6"])),
+            Ok(Command::MutantsFull {
+                shard: Some("5/6".to_owned())
+            })
+        );
+    }
+
+    #[test]
+    fn mutants_full_takes_one_shard_and_nothing_else() {
+        for bad in [
+            &["mutants-full", "--shard"][..],
+            &["mutants-full", "--shard", "--in-place"],
+            &["mutants-full", "--shard", "0/6", "--shard", "1/6"],
+            &["mutants-full", "--in-place"],
+            &["mutants-full", "--base", "origin/main"],
+        ] {
+            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

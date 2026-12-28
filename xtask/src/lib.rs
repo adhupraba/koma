@@ -60,9 +60,8 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
         cli::Command::CheckFeatures => features::check(sys, out),
         cli::Command::CheckOsFiles => os_files::check(sys, out),
         cli::Command::LintTokens => tokens::check(sys, out),
-        cli::Command::MutantsFull => {
-            tools::HostOs::current().and_then(|os| gates::mutants_full(os, sys, out))
-        }
+        cli::Command::MutantsFull { shard } => tools::HostOs::current()
+            .and_then(|os| gates::mutants_full(os, sys, out, shard.as_deref())),
         cli::Command::FfmpegBuild => {
             tools::HostOs::current().and_then(|os| ffmpeg::build(os, sys, out))
         }
@@ -309,6 +308,19 @@ mod tests {
             assert_eq!(code, ExitCode::SUCCESS, "{command}");
             assert_eq!(sys.commands.last(), Some(&expected(true)), "{command}");
         }
+
+        let mut sys = passing_system(RUST_DIFF);
+        let code = run(
+            &args(&["mutants-full", "--shard", "1/2"]),
+            &mut sys,
+            &mut Vec::new(),
+        );
+        assert_eq!(code, ExitCode::SUCCESS);
+        let full = gates::mutants_args(os, None, Some("1/2"), false, &exclusions);
+        assert_eq!(
+            sys.commands.last(),
+            Some(&format!("cargo {}", full.join(" ")))
+        );
     }
 
     #[test]

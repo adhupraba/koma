@@ -87,7 +87,7 @@ Koma is MIT-licensed. By contributing you agree that your contribution is licens
   the Flatpak check as `flatpak`); the package checks have been required since 2026-12-06, `flatpak` since 2026-12-13
   ([ADR-0044](docs/adr/0044-flatpak-check-on-every-pull-request.md)).
 - `.github/workflows/scheduled.yml` checks RustSec advisories daily (a failure opens an `advisory` issue), and weekly
-  runs `cargo xtask mutants-full` and each fuzz target for 10 minutes (crashing inputs are uploaded as the
+  runs `cargo xtask mutants-full` in six shards and each fuzz target for 10 minutes (crashing inputs are uploaded as the
   `fuzz-artifacts` artefact).
 - Dependabot proposes grouped Cargo and GitHub Actions updates weekly; Slint, wgpu and Skia are upgraded by hand.
 
