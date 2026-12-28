@@ -877,8 +877,9 @@ folders are left out, one with a seventh of the films. The median and the 95th p
 
 ## Library queries of step 11 (2026-12-29)
 `cargo run --release -p koma-db --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS, mains power,
-balanced power profile, load average 1.2 to 2.3 with a desktop session open, bundled SQLite 3.55.0 from
-`libsqlite3-sys` 0.41.0), three runs with 200 questions each. The made-up libraries of
+balanced power profile, a desktop session open with other programs running, load average 9.1 at the start of the first run
+and 2.2 to 2.3 at the start of the others, bundled SQLite 3.55.0 from `libsqlite3-sys` 0.41.0), three runs with 200
+questions each. The made-up libraries of
 [2026-12-24](#library-queries-2026-12-24) now also have two of 19 genres for each title, metadata for shows, a probe for
 each file (20 to 150 minutes), favourites, and one film in ten without metadata. Titles are added in batches of 500, ten
 batches a day, and the titles of one batch share their `added` time: there are 20 such times at 10,000 items and 100 at
@@ -888,65 +889,63 @@ the median of the three runs, the longest is that of all. A row includes its car
 
 | Question | 10,000 items | 50,000 items | 50,000 items, half hidden |
 |---|---|---|---|
-| Row: recently added | 1.4 / 2.0 / 4.1 | 1.4 / 2.1 / 5.7 | 3.7 / 5.5 / 7.7 |
-| Row: unwatched | 2.6 / 3.9 / 7.6 | 3.1 / 4.4 / 7.2 | 6.9 / 9.0 / 11.8 |
-| Row: shows | 1.4 / 1.9 / 4.0 | 1.4 / 2.0 / 4.0 | 3.6 / 5.5 / 9.8 |
-| Row: top rated | 0.4 / 0.6 / 1.4 | 0.5 / 0.6 / 1.9 | 0.5 / 0.8 / 1.8 |
-| Row: documentaries | 0.7 / 0.9 / 2.3 | 1.9 / 2.8 / 4.6 | 1.6 / 2.2 / 4.6 |
-| Row: continue watching | 3.3 / 4.8 / 8.6 | 16.3 / 19.2 / 22.5 | 11.2 / 14.0 / 16.6 |
-| The hero, 5 titles | 3.7 / 5.6 / 8.8 | 17.3 / 20.1 / 23.1 | 17.4 / 20.2 / 23.4 |
-| Films grid, the slowest order and filter | 2.2 / 3.6 / 7.4 | 14.2 / 17.9 / 22.3 | 6.2 / 9.1 / 13.6 |
-| Shows grid, the slowest order and filter | 2.3 / 3.7 / 6.5 | 15.0 / 17.9 / 21.7 | 11.4 / 14.3 / 19.4 |
-| Films of one genre, the slowest order | 0.7 / 1.1 / 2.8 | 3.8 / 5.8 / 9.2 | 1.8 / 3.1 / 7.0 |
-| Favourites | 1.8 / 2.9 / 5.4 | 12.1 / 15.7 / 21.0 | 6.1 / 8.4 / 12.3 |
-| Other videos | 0.0 / 0.0 / 0.2 | 0.0 / 0.1 / 0.2 | 0.1 / 0.1 / 0.9 |
-| Genres of films | 6.0 / 7.7 / 11.6 | 25.3 / 28.7 / 32.9 | 12.6 / 15.6 / 21.0 |
-| Genres of shows | 1.2 / 2.0 / 3.6 | 5.5 / 8.1 / 12.0 | 5.1 / 7.7 / 10.6 |
-| Episode to play | 0.1 / 0.2 / 0.4 | 0.1 / 0.1 / 0.3 | 0.1 / 0.2 / 0.4 |
-| Next episode | 0.0 / 0.0 / 0.1 | 0.0 / 0.0 / 0.1 | 0.0 / 0.0 / 0.1 |
-| Episodes of a show, with cards | 0.1 / 0.2 / 0.6 | 0.1 / 0.2 / 0.3 | 0.1 / 0.2 / 0.5 |
-| Cards of 60 shows | 1.2 / 1.6 / 3.0 | 1.3 / 1.7 / 3.6 | 1.3 / 1.8 / 3.4 |
-| Folder: the root of the source | 0.9 / 1.5 / 2.6 | 5.4 / 7.2 / 10.4 | 2.6 / 3.9 / 5.5 |
-| Counts of the Library page | 1.9 / 3.3 / 6.6 | 11.2 / 14.6 / 17.2 | 9.5 / 12.9 / 16.6 |
+| Row: recently added | 1.3 / 1.4 / 3.5 | 1.4 / 1.5 / 6.0 | 3.8 / 4.1 / 6.6 |
+| Row: unwatched | 2.6 / 2.9 / 4.7 | 3.1 / 3.4 / 5.3 | 6.9 / 7.5 / 9.9 |
+| Row: shows | 1.4 / 1.4 / 3.0 | 1.4 / 1.5 / 3.3 | 3.8 / 4.1 / 6.7 |
+| Row: top rated | 0.4 / 0.5 / 2.2 | 0.5 / 0.6 / 2.0 | 0.5 / 0.5 / 2.1 |
+| Row: documentaries | 0.7 / 0.8 / 2.8 | 1.9 / 2.1 / 3.8 | 1.6 / 1.8 / 3.5 |
+| Row: continue watching | 3.4 / 3.8 / 5.7 | 15.5 / 17.4 / 19.7 | 10.9 / 12.6 / 15.0 |
+| The hero, 5 titles | 3.6 / 4.0 / 6.0 | 16.4 / 18.4 / 20.3 | 16.6 / 18.6 / 21.3 |
+| Films grid, the slowest order and filter | 2.3 / 2.5 / 4.3 | 14.0 / 16.0 / 18.7 | 6.3 / 7.3 / 9.4 |
+| Shows grid, the slowest order and filter | 2.4 / 2.6 / 4.6 | 14.7 / 16.6 / 19.2 | 11.1 / 12.5 / 16.1 |
+| Films of one genre, the slowest order | 0.7 / 0.7 / 2.1 | 3.8 / 4.2 / 6.7 | 1.8 / 2.0 / 3.8 |
+| Favourites | 1.8 / 2.0 / 3.7 | 12.2 / 13.9 / 18.2 | 6.1 / 6.6 / 9.0 |
+| Other videos | 0.0 / 0.0 / 0.2 | 0.0 / 0.1 / 0.1 | 0.1 / 0.1 / 0.1 |
+| Genres of films | 4.5 / 4.8 / 6.5 | 24.1 / 26.4 / 31.0 | 11.5 / 12.9 / 15.0 |
+| Genres of shows | 1.0 / 1.1 / 2.8 | 5.6 / 6.3 / 8.9 | 5.0 / 5.5 / 7.7 |
+| Episode to play | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.2 |
+| Next episode | 0.0 / 0.0 / 0.1 | 0.0 / 0.0 / 0.3 | 0.0 / 0.0 / 0.1 |
+| Episodes of a show, with cards | 0.1 / 0.1 / 0.3 | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.3 |
+| Cards of 60 shows | 1.2 / 1.3 / 3.0 | 1.3 / 1.4 / 3.0 | 1.3 / 1.4 / 3.0 |
+| Folder: the root of the source | 0.9 / 1.0 / 2.6 | 5.4 / 5.9 / 8.1 | 2.7 / 2.9 / 5.5 |
+| Counts of the Library page | 2.0 / 2.1 / 3.9 | 11.0 / 12.6 / 15.1 | 9.4 / 10.2 / 14.6 |
 | **Budget for a list, p95** | **10** | **30** | **30** |
-| Both kinds by length, all (no limit) | 2.5 / 3.7 / 6.9 | 16.4 / 18.9 / 21.3 | 11.1 / 13.5 / 17.6 |
-| Both kinds by length, unwatched (no limit) | 4.0 / 6.1 / 9.7 | 27.8 / 30.4 / 32.8 | 17.9 / 20.8 / 24.3 |
-| Both kinds by length, in progress (no limit) | 4.0 / 5.9 / 8.7 | 28.0 / 30.3 / 33.5 | 16.1 / 19.2 / 23.3 |
-| Search "s" | 2.8 / 4.5 / 7.6 | 16.3 / 19.7 / 23.2 | 13.1 / 16.7 / 20.4 |
-| Search with a Chinese letter | 2.4 / 3.8 / 7.6 | 13.9 / 16.9 / 20.6 | 11.4 / 14.9 / 18.0 |
+| Both kinds by length, all (no limit) | 2.5 / 2.6 / 4.5 | 15.6 / 17.6 / 19.3 | 10.9 / 12.0 / 14.5 |
+| Both kinds by length, unwatched (no limit) | 4.1 / 4.7 / 6.7 | 26.0 / 28.8 / 31.2 | 17.1 / 19.4 / 22.4 |
+| Both kinds by length, in progress (no limit) | 4.0 / 4.6 / 6.6 | 26.6 / 29.1 / 34.6 | 15.8 / 17.7 / 20.3 |
+| Search "s" | 2.9 / 3.3 / 5.0 | 15.8 / 17.7 / 21.3 | 12.9 / 14.1 / 17.9 |
+| Search with a Chinese letter | 2.5 / 2.7 / 4.5 | 13.7 / 15.4 / 17.8 | 11.5 / 12.9 / 17.0 |
 | **Budget for a search, p95** | – | **50** | **50** |
 
 While another thread writes one long batch:
 
 | Question | 10,000 items | 50,000 items |
 |---|---|---|
-| Row: recently added | 1.5 / 2.0 / 4.1 | 1.6 / 2.2 / 3.9 |
-| Row: unwatched | 2.8 / 4.3 / 8.0 | 3.3 / 4.9 / 7.5 |
-| Row: shows | 1.5 / 2.0 / 4.5 | 1.6 / 2.3 / 4.5 |
-| Row: top rated | 0.6 / 0.7 / 2.3 | 0.6 / 0.9 / 2.3 |
-| Row: documentaries | 0.8 / 1.1 / 3.5 | 2.1 / 3.2 / 5.7 |
-| Row: continue watching | 3.8 / 5.4 / 8.4 | 17.0 / 19.8 / 25.0 |
-| The hero, 5 titles | 4.2 / 6.3 / 10.6 | 18.2 / 21.4 / 24.5 |
+| Row: recently added | 1.5 / 1.7 / 5.0 | 1.5 / 1.7 / 3.4 |
+| Row: unwatched | 2.8 / 3.1 / 4.8 | 3.3 / 3.6 / 5.3 |
+| Row: shows | 1.5 / 1.6 / 3.3 | 1.6 / 1.7 / 3.4 |
+| Row: top rated | 0.6 / 0.6 / 2.2 | 0.6 / 0.7 / 1.3 |
+| Row: documentaries | 0.8 / 0.9 / 1.8 | 2.1 / 2.3 / 4.6 |
+| Row: continue watching | 3.8 / 4.4 / 6.1 | 16.1 / 18.2 / 21.9 |
+| The hero, 5 titles | 4.1 / 4.6 / 6.2 | 17.1 / 19.1 / 21.6 |
 
-With half of the files hidden, looking up what is hidden takes 20.5 ms once, and the row recently added after
-`set_position` takes 3.8 / 5.8 / 9.2.
+With half of the files hidden, looking up what is hidden takes 19.5 ms once, and the row recently added after
+`set_position` takes 3.9 / 4.8 / 6.8. With half of 10,000 files hidden, the genres of films take 1.8 / 2.0 / 3.7 and those of
+shows 0.6 / 0.7 / 2.3.
 
-- In these libraries, with `added` spread as above, every list that a screen asks for is within its budget in every run.
-  This does not hold [after a first scan](#after-a-first-scan).
-- The unwatched and in-progress grids of both kinds, with no limit, were measured only in the order by length. They are
-  over the budget at 50,000 items (p95 up to 31.5 ms in one run), are recorded and do not stop the change. The other
-  orders of these grids were not measured; the trial of the [plan](../superpowers/plans/2026-12-28-phase1-step11-3-db-reads.md)
-  had the order by title at 33.7 ms (p95, SQLite from Python).
+- Every list that a screen asks for is within its budget in every run, in these libraries, half hidden and
+  [after a first scan](#after-a-first-scan).
+- The unwatched and in-progress grids of both kinds, with no limit, were measured only in the order by length. They are at
+  the budget of 30 ms with 50,000 items: in these runs their medians are 28.8 to 29.9 ms at p95 with one run at 30.7, and
+  earlier runs of the same day had up to 38.6 ms under load. They are recorded as over the budget and do not stop the
+  change. The other orders of these grids were not measured; the trial of the
+  [plan](../superpowers/plans/2026-12-28-phase1-step11-3-db-reads.md) had the order by title at 33.7 ms (p95, SQLite from
+  Python).
 - Continue watching also offers the next episode since step 11 and costs far more than the 0.3 ms of
   [2026-12-25](#library-queries-with-cached-hidden-sets-2026-12-25). The first form of the query was over the budget at
-  50,000 items (128 ms at p95 in a first run), because it searched for the next episode once for every played episode. It now picks the last played
-  episode of a show first and searches once per show.
-- The genres were over the budget too (130 ms at p95) until the pass went through the titles instead of the genres
-  (`CROSS JOIN`).
-  No index on `user.db` was added.
-- After these runs, two terms that changed no result were taken out of the hero and genres statements. One more run, with
-  other load on the machine, kept every list of a screen within budget (genres of films 27.7 ms and the hero 20.5 ms at
-  p95 with 50,000 items).
+  50,000 items (128 ms at p95 in a first run), because it searched for the next episode once for every played episode. It
+  now picks the last played episode of a show first and searches once per show.
+- No index on `user.db` was added.
 
 Writing the made-up library (median of three runs, taken in turn), without and with version 2 of `library.db` (the
 length column, its triggers and the new indexes):
@@ -965,24 +964,22 @@ three, timed by hand with a throwaway program); opening it again took 1 ms. `lib
 
 ### After a first scan
 A first scan can give every title the same `added` time. `measure` also asks every question on such libraries, in which
-six further genres have one film and one show each, those added to the library first. One run on 2026-12-29 with the
-same query code, on the same laptop. ms, p50 / p95 / longest:
+six further genres have one film and one show each, those added to the library first. The same three runs. ms,
+p50 / p95 / longest:
 
 | Question | 10,000 items | 50,000 items |
 |---|---|---|
-| Row: recently added | 1.4 / 2.1 / 4.8 | 1.4 / 1.5 / 4.9 |
-| Row: continue watching | 4.3 / 5.4 / 6.5 | 15.7 / 17.7 / 19.8 |
-| The hero, 5 titles | 4.1 / 5.2 / 7.4 | 16.5 / 18.4 / 21.2 |
-| Genres of films | **16.2 / 18.0 / 19.5** | **94.6 / 99.5 / 103.9** |
-| Genres of shows | 1.6 / 2.4 / 3.1 | 25.2 / 29.1 / 32.5 |
+| Row: recently added | 1.4 / 1.5 / 3.0 | 1.4 / 1.5 / 5.4 |
+| Row: continue watching | 3.4 / 3.8 / 7.5 | 15.6 / 17.7 / 21.1 |
+| The hero, 5 titles | 3.6 / 4.1 / 7.9 | 16.3 / 18.3 / 22.4 |
+| Genres of films | 4.2 / 4.6 / 6.3 | 23.8 / 26.3 / 40.7 |
+| Genres of shows | 1.0 / 1.1 / 1.9 | 5.4 / 5.9 / 8.9 |
 | **Budget for a list, p95** | **10** | **30** |
 
-- **The genres of films are over the budget. This is open** and has to be fixed before the change goes on. The other
-  lists of a screen are within it.
-- The picture of each genre is looked up among the titles added at the latest time, from the highest id down, until one
-  has the genre. When all titles share that time, a genre whose titles came first is found only after all the others.
-  The independent review measured up to 467 ms at p95 with 50,000 items.
-- Looking the picture up through the index `item_genres_by_genre` was tried and taken back. In three runs it was over the
-  budget here (93.8 ms at p95 with 50,000 items) and also in the libraries above (86.5 ms, and 111.6 ms half hidden,
-  against 23.3 and 12.7 ms before): it walks a genre from the highest id down, and in the made-up library the genres of
-  the episodes come first.
+- The genres and their pictures come from one pass over the titles, grouped by genre and `added` time, with no lookup
+  for each genre. Neither the spread of `added` nor a genre that few titles have changes their cost.
+- Two forms with a lookup for each genre were over the budget. Among the titles added at the latest time, from the highest
+  id down, the genres of films took 18.0 ms at p95 with 10,000 items and 99.5 ms with 50,000 after a first scan (one run;
+  the independent review measured up to 467 ms). Through the index `item_genres_by_genre` they took 86.5 ms with 50,000
+  items in the libraries above and 111.6 ms half hidden (three runs), because a genre was walked from the highest id down
+  and the genres of the episodes came first.
