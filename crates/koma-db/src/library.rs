@@ -6,11 +6,13 @@ use std::cell::RefCell;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    FileId, FileStat, ItemId, ItemKey, ItemKind, ItemMetadata, LibraryFile, LibraryStore,
-    LibraryWrite, SourceFolder, SourceId, StoreError, VPath,
+    Credit, CreditRole, FileId, FileStat, ItemId, ItemKey, ItemKind, ItemMetadata, LibraryFile,
+    LibraryStore, LibraryWrite, SourceFolder, SourceId, StoreError, VPath,
 };
 use rusqlite::types::FromSql;
-use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
+use rusqlite::{
+    Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
+};
 
 use crate::Databases;
 use crate::error::{DbError, DbFile};
@@ -90,6 +92,17 @@ impl Databases {
             let sources = batch.drop_removed_sources()?;
             batch.drop_missing(&sources)
         })
+    }
+}
+
+/// A role as it is stored.
+fn role_name(role: CreditRole) -> &'static str {
+    match role {
+        CreditRole::Director => "director",
+        CreditRole::Writer => "writer",
+        CreditRole::Music => "music",
+        CreditRole::Editor => "editor",
+        CreditRole::Cast => "cast",
     }
 }
 
@@ -283,23 +296,40 @@ impl LibraryBatch<'_> {
         }
         let saved_probe_job = self.reconcile_moved_probe_job(gone, new)?;
         let sql = "DELETE FROM files WHERE id = ?1
-            RETURNING source, path, modified, duration, width, height, codec, hdr, probe_json, probe_error";
-        let (source, path, modified, duration, width, height, codec, hdr, probe_json, probe_error) =
-            self.row(sql, [new], |row| {
-                <(
-                    i64,
-                    String,
-                    i64,
-                    Option<i64>,
-                    Option<i64>,
-                    Option<i64>,
-                    Option<String>,
-                    Option<String>,
-                    Option<String>,
-                    Option<String>,
-                )>::try_from(row)
-            })?;
+            RETURNING source, path, modified, duration, width, height, codec, hdr, probe_json, probe_error,
+                name_title, name_year";
+        let (
+            source,
+            path,
+            modified,
+            duration,
+            width,
+            height,
+            codec,
+            hdr,
+            probe_json,
+            probe_error,
+            name_title,
+            name_year,
+        ) = self.row(sql, [new], |row| {
+            <(
+                i64,
+                String,
+                i64,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<u16>,
+            )>::try_from(row)
+        })?;
+        // The new name is the better one, also when the match stays.
         let sql = "UPDATE files SET source = ?2, path = ?3, modified = ?4, gone = NULL,
+                name_title = ?12, name_year = ?13,
                 duration = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?5 ELSE duration END,
                 width = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?6 ELSE width END,
                 height = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?7 ELSE height END,
@@ -322,6 +352,8 @@ impl LibraryBatch<'_> {
                 hdr,
                 probe_json,
                 probe_error,
+                name_title,
+                name_year,
             ),
         )?;
         if let Some((attempts, not_before)) = saved_probe_job {
@@ -491,8 +523,8 @@ impl LibraryBatch<'_> {
         let title = clean(title);
         let params = (key, &title, sort_title(&title), year, self.now);
         let show = self.value(sql, params)?;
-        let sql = "INSERT INTO show_names (name, show) VALUES (?1, ?2)";
-        self.run(sql, (key, show))?;
+        let sql = "INSERT INTO show_names (name, show, title, year) VALUES (?1, ?2, ?3, ?4)";
+        self.run(sql, (key, show, &title, year))?;
         match self.user.choice(key, ":")? {
             Some(chosen) => self.match_item(show, &chosen, true),
             None => Ok(show),
@@ -527,6 +559,19 @@ impl LibraryBatch<'_> {
         self.value(sql, params).map(ItemId)
     }
 
+    /// What the names say about an item: of a show the title and year of the first of its names, of another item those of
+    /// its first file, and without either what it has now. These are shown without those of a provider. `None` for an
+    /// item that does not exist.
+    fn name_of(&self, item: i64) -> Result<Option<(String, Option<u16>)>, DbError> {
+        let sql = "SELECT title, year FROM (
+                SELECT 0 AS a, 0 AS b, name AS c, title, year FROM show_names WHERE show = ?1
+                UNION ALL SELECT version, part, '', name_title, name_year FROM item_files JOIN files ON files.id = file
+                    WHERE item = ?1 AND name_title IS NOT NULL
+                UNION ALL SELECT 9223372036854775807, 0, '', title, year FROM items WHERE id = ?1)
+            ORDER BY a, b, c LIMIT 1";
+        self.one(sql, [item], |row| <(String, Option<u16>)>::try_from(row))
+    }
+
     /// Makes a file a part of an item: 1 for a film in one file. A file with two episodes is part 1 of both. If the file that was this
     /// part is gone, the new one takes its place in its version. Otherwise it belongs to the first version.
     ///
@@ -534,6 +579,8 @@ impl LibraryBatch<'_> {
     /// See [`LibraryBatch`]. A part that is taken is [`DbError::Sqlite`] with the code 2067, and a file that is in the item
     /// already 1555.
     pub fn add_part(&self, item: ItemId, file: FileId, part: u8) -> Result<(), DbError> {
+        // Before the part that is gone goes, whose name can be the only one.
+        let name = self.name_of(item.0)?;
         let sql = "DELETE FROM item_files WHERE item = ?1 AND part = ?2 AND version = (
                 SELECT min(version) FROM item_files JOIN files ON files.id = file
                 WHERE item = ?1 AND part = ?2 AND gone IS NOT NULL)
@@ -542,6 +589,10 @@ impl LibraryBatch<'_> {
         let (version, gone) = gone.unzip();
         let sql = "INSERT INTO item_files (item, file, version, part) VALUES (?1, ?2, ?3, ?4)";
         self.run(sql, (item.0, file.0, version.unwrap_or(1), part))?;
+        // There is an item, or the file could not have been added to it.
+        let (title, year) = name.unzip();
+        let sql = "UPDATE files SET name_title = ?2, name_year = ?3 WHERE id = ?1";
+        self.run(sql, (file.0, title, year.flatten()))?;
         // Without an item it would be known but shown nowhere if it came back.
         let sql = "DELETE FROM files WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM item_files WHERE file = ?1)";
         self.run(sql, [gone])?;
@@ -782,24 +833,36 @@ impl LibraryBatch<'_> {
 
 /// Statements.
 impl LibraryBatch<'_> {
-    /// Saves metadata, artwork references, and genres for `item`. Returns `false` if `item` does not exist.
+    /// Saves metadata, artwork references, credits and genres for `item`. Returns `false` if `item` does not exist.
     ///
-    /// Replaces any existing genres with the trimmed, non-empty entries in `metadata.genres`.
-    /// Metadata and genres stay attached to `item` and are not carried across item merges triggered by
+    /// It replaces all that was saved before. The title and year that the metadata does not have are those of the name of the
+    /// file, so that a title never becomes empty and saving again has the same result; a title of only spaces counts as
+    /// none. Credits keep their order. Genres and names are trimmed, and empty ones are left out.
+    ///
+    /// Metadata, credits and genres stay attached to `item` and are not carried across item merges triggered by
     /// `set_match` or `set_fingerprint`.
     ///
     /// # Errors
     /// See [`LibraryBatch`]. Invalid `rating_tenths` (`> 100`) or `runtime_secs` (`0`) returns
     /// [`DbError::Sqlite`] with constraint code `275`.
     pub fn save_metadata(&self, item: ItemId, metadata: &ItemMetadata) -> Result<bool, DbError> {
-        let sql =
-            "UPDATE items SET overview = ?2, tagline = ?3, rating_tenths = ?4, certification = ?5,
-            runtime_secs = ?6, poster_hash = ?7, backdrop_hash = ?8, logo_hash = ?9, blurhash = ?10,
-            wash_rgb = ?11 WHERE id = ?1";
-        let changed = self.run(
+        let Some((name, named_year)) = self.name_of(item.0)? else {
+            return Ok(false);
+        };
+        let title = metadata.title.as_deref().map(clean);
+        let title = title
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or(name);
+        let sql = "UPDATE items SET title = ?2, sort_title = ?3, year = ?4, overview = ?5, tagline = ?6,
+            rating_tenths = ?7, certification = ?8, runtime_secs = ?9, poster_hash = ?10, backdrop_hash = ?11,
+            logo_hash = ?12, blurhash = ?13, wash_rgb = ?14, imdb = ?15, tvdb = ?16, released = ?17 WHERE id = ?1";
+        self.run(
             sql,
-            (
+            params![
                 item.0,
+                title,
+                sort_title(&title),
+                metadata.year.or(named_year),
                 metadata.overview.as_deref(),
                 metadata.tagline.as_deref(),
                 metadata.rating_tenths.map(i64::from),
@@ -810,20 +873,47 @@ impl LibraryBatch<'_> {
                 metadata.logo_hash.as_deref(),
                 metadata.blurhash.as_deref(),
                 metadata.wash_rgb.map(pack_rgb),
-            ),
+                metadata.imdb.as_deref(),
+                // The bits stay, as for the size of a file.
+                metadata.tvdb.map(u64::cast_signed),
+                metadata.released.as_deref(),
+            ],
         )?;
-        if changed == 0 {
-            return Ok(false);
-        }
-        self.run("DELETE FROM item_genres WHERE item = ?1", [item.0])?;
+        self.save_genres(item.0, &metadata.genres)?;
+        self.save_credits(item.0, &metadata.credits).map(|()| true)
+    }
+
+    fn save_genres(&self, item: i64, genres: &[String]) -> Result<(), DbError> {
+        self.run("DELETE FROM item_genres WHERE item = ?1", [item])?;
         let insert = "INSERT OR IGNORE INTO item_genres (item, genre) VALUES (?1, ?2)";
-        for genre in &metadata.genres {
+        for genre in genres {
             let trimmed = genre.trim();
             if !trimmed.is_empty() {
-                self.run(insert, (item.0, trimmed))?;
+                self.run(insert, (item, trimmed))?;
             }
         }
-        Ok(true)
+        Ok(())
+    }
+
+    fn save_credits(&self, item: i64, credits: &[Credit]) -> Result<(), DbError> {
+        self.run("DELETE FROM credits WHERE item = ?1", [item])?;
+        let insert = "INSERT INTO credits (item, place, role, name, character, photo_hash)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+        let named = credits
+            .iter()
+            .filter(|credit| !credit.name.trim().is_empty());
+        for (place, credit) in (1_i64..).zip(named) {
+            let params = (
+                item,
+                place,
+                role_name(credit.role),
+                credit.name.trim(),
+                credit.character.as_deref(),
+                credit.photo_hash.as_deref(),
+            );
+            self.run(insert, params)?;
+        }
+        Ok(())
     }
 
     /// Changes rows and tells how many.

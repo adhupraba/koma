@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use koma_core::{FileId, FileStat, ItemKind};
+use koma_core::{Credit, CreditRole, FileId, FileStat, ItemKind};
 use rusqlite::hooks::{AuthAction, Authorization};
 use tempfile::TempDir;
 
@@ -2299,7 +2299,30 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
             "   ".to_owned(),
             "Drama".to_owned(),
         ],
-        ..ItemMetadata::default()
+        // A combining accent, which is stored composed.
+        title: Some("E\u{301}lan".to_owned()),
+        year: Some(2031),
+        imdb: Some("tt0000042".to_owned()),
+        tvdb: Some(u64::MAX),
+        released: Some("2031-03-02".to_owned()),
+        credits: vec![
+            credit("Zed Harrow", CreditRole::Director, None, None),
+            credit(
+                "  Yara Quill ",
+                CreditRole::Writer,
+                None,
+                Some("photo_secret"),
+            ),
+            credit("   ", CreditRole::Cast, Some("Nobody"), None),
+            credit("Xan Moor", CreditRole::Music, None, None),
+            credit("Wren Vale", CreditRole::Editor, None, None),
+            credit(
+                "Alice Reed",
+                CreditRole::Cast,
+                Some("Keeper"),
+                Some("cast_secret"),
+            ),
+        ],
     };
     let dbg = format!("{metadata:?}");
     for secret in [
@@ -2327,8 +2350,13 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
         assert_eq!(batch.save_metadata(film, &metadata), Ok(true));
     });
     let details = library.databases.item_details(film).unwrap().unwrap();
+    let mut credits = metadata.credits.clone();
+    credits[1].name = "Yara Quill".to_owned();
+    credits.remove(2);
     let expected = ItemMetadata {
         genres: vec!["Drama".to_owned(), "Mystery".to_owned()],
+        title: Some("\u{C9}lan".to_owned()),
+        credits,
         ..metadata
     };
     assert_eq!(
@@ -2338,6 +2366,104 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
             metadata: expected
         }
     );
+
+    // Saving again replaces all of it, and what is missing is gone.
+    let again = ItemMetadata {
+        credits: vec![credit("Bo Lind", CreditRole::Cast, None, None)],
+        ..ItemMetadata::default()
+    };
+    library.write(2, |batch| {
+        assert_eq!(batch.save_metadata(film, &again), Ok(true));
+    });
+    let expected = ItemMetadata {
+        title: Some("Glass Harbour".to_owned()),
+        year: Some(1994),
+        ..again
+    };
+    let details = library.databases.item_details(film).unwrap().unwrap();
+    assert_eq!(details.metadata, expected);
+}
+
+fn credit(
+    name: &str,
+    role: CreditRole,
+    character: Option<&str>,
+    photo_hash: Option<&str>,
+) -> Credit {
+    Credit {
+        name: name.to_owned(),
+        role,
+        character: character.map(str::to_owned),
+        photo_hash: photo_hash.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_provider_names_an_item() {
+    let library = Library::new();
+    // The names would put this film last by title and by year.
+    let film = library.film("Zodiac Tide", 1950, 1);
+    library.film("Middle Ground", 2000, 2);
+    let named = ItemMetadata {
+        title: Some("The Aurora".to_owned()),
+        year: Some(2010),
+        ..ItemMetadata::default()
+    };
+    library.describe(film, &named);
+    let card = library.card(film);
+    assert_eq!((card.title.as_str(), card.year), ("The Aurora", Some(2010)));
+    for order in [TitleOrder::Title, TitleOrder::Year] {
+        let query = TitleQuery { order, ..ALL };
+        assert_eq!(library.titles(&query), ["The Aurora", "Middle Ground"]);
+    }
+    assert_eq!(library.search("aurora"), "The Aurora||");
+    assert_eq!(library.search("zodiac"), "||");
+}
+
+#[test]
+fn without_a_title_the_name_stands() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 3)], 1);
+    let names = [
+        (film, "Glass Harbour", Some(1994)),
+        (show, "Static Bloom", None),
+        (episodes[0], "Part 3", None),
+    ];
+    let shown = |item| {
+        let card = library.card(item);
+        (card.title, card.year)
+    };
+    let provider = ItemMetadata {
+        title: Some("Provider".to_owned()),
+        year: Some(2030),
+        ..ItemMetadata::default()
+    };
+    for (item, name, year) in names {
+        for none in [None, Some("  ".to_owned())] {
+            library.describe(item, &provider);
+            assert_eq!(shown(item), ("Provider".to_owned(), Some(2030)));
+            let blank = ItemMetadata {
+                title: none,
+                ..ItemMetadata::default()
+            };
+            library.describe(item, &blank);
+            assert_eq!(shown(item), (name.to_owned(), year));
+        }
+        // The year and the title each on its own.
+        let dated = ItemMetadata {
+            year: Some(1971),
+            ..ItemMetadata::default()
+        };
+        library.describe(item, &dated);
+        assert_eq!(shown(item), (name.to_owned(), Some(1971)));
+        let titled = ItemMetadata {
+            title: Some("Provider".to_owned()),
+            ..ItemMetadata::default()
+        };
+        library.describe(item, &titled);
+        assert_eq!(shown(item), ("Provider".to_owned(), year));
+    }
 }
 
 #[test]
@@ -2385,13 +2511,32 @@ fn item_details_checks_boundaries_and_cascade() {
         Err(DbError::UnknownValue(DbFile::Library))
     );
 
-    // Deleting an item cascades into `item_genres`.
+    // Deleting an item cascades into `item_genres` and `credits`.
+    let cast = ItemMetadata {
+        genres: vec!["Drama".to_owned()],
+        credits: vec![credit("Bo Lind", CreditRole::Cast, None, None)],
+        ..ItemMetadata::default()
+    };
+    sqlite::lock(&library.databases.library)
+        .execute("UPDATE items SET wash_rgb = NULL WHERE id = ?1", [film.0])
+        .unwrap();
+    library.write(2, |batch| {
+        assert_eq!(batch.save_metadata(film, &cast), Ok(true));
+    });
     let conn = sqlite::lock(&library.databases.library);
     conn.execute("DELETE FROM items WHERE id = ?1", [film.0])
         .unwrap();
     let count: i64 = conn
         .query_row(
             "SELECT count(*) FROM item_genres WHERE item = ?1",
+            [film.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM credits WHERE item = ?1",
             [film.0],
             |row| row.get(0),
         )
@@ -2463,6 +2608,53 @@ fn item_details_validates_constraints_and_errors() {
     // Dropping `item_genres` exercises the second SELECT error path in `item_details`.
     sqlite::lock(&library.databases.library)
         .execute_batch("DROP TABLE item_genres;")
+        .unwrap();
+    assert_eq!(
+        library.databases.item_details(film),
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 1
+        })
+    );
+}
+
+#[test]
+fn a_credit_that_cannot_be_written_or_read_is_an_error() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    // A credit that cannot be written leaves nothing of the change.
+    let cast = ItemMetadata {
+        title: Some("Provider".to_owned()),
+        credits: vec![credit("Bo Lind", CreditRole::Cast, None, None)],
+        ..ItemMetadata::default()
+    };
+    let deny = |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+        AuthAction::Insert {
+            table_name: "credits",
+        } => Authorization::Deny,
+        _ => Authorization::Allow,
+    };
+    sqlite::lock(&library.databases.library)
+        .authorizer(Some(deny))
+        .unwrap();
+    let saved = library
+        .databases
+        .write(day(4), |batch| batch.save_metadata(film, &cast));
+    assert_eq!(
+        saved,
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 23
+        })
+    );
+    sqlite::lock(&library.databases.library)
+        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    assert_eq!(library.card(film).title, "Glass Harbour");
+
+    // The third SELECT of `item_details`.
+    sqlite::lock(&library.databases.library)
+        .execute_batch("DROP TABLE credits;")
         .unwrap();
     assert_eq!(
         library.databases.item_details(film),

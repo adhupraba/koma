@@ -166,6 +166,7 @@ impl Library {
             "items",
             "item_files",
             "item_genres",
+            "credits",
             "show_names",
             "listings",
             "old_keys",
@@ -1697,6 +1698,138 @@ fn files_that_cannot_be_read_are_an_error() {
 }
 
 /// Lets the `left`-th statement from now fail, on either file, and none after it.
+/// Gives the item the title of a provider.
+fn titled(library: &Library, item: ItemId, title: &str) {
+    let metadata = ItemMetadata {
+        title: Some(title.to_owned()),
+        ..ItemMetadata::default()
+    };
+    library.write(day(1), |batch| batch.save_metadata(item, &metadata));
+}
+
+/// The title and the name of each file, by path.
+fn names(library: &Library) -> Vec<String> {
+    library.rows(
+        "SELECT path, name_title FROM files LEFT JOIN item_files ON file = files.id ORDER BY path, item",
+    )
+}
+
+#[test]
+fn the_name_of_an_item_is_that_of_its_first_file() {
+    let library = Library::new();
+    // The version that becomes the second one has the lower file id.
+    let (_, second) = library.film("b", 1, day(1));
+    let (_, first) = library.film("a", 2, day(1));
+    library.matched(first, &film(7), day(1));
+    library.matched(second, &film(7), day(1));
+    assert_eq!(library.items(), ["a|found|a 1.1, b 2.1"]);
+    titled(&library, first, "Provider");
+    let blank = ItemMetadata::default();
+    library.write(day(1), |batch| batch.save_metadata(first, &blank));
+    assert_eq!(library.items(), ["a|found|a 1.1, b 2.1"]);
+
+    // The second part was there first and has the lower file id, and a name of its own.
+    let file = library.change("d", 3, day(1));
+    let item = library.write(day(1), |batch| {
+        let item = batch.add_item(ItemKind::Film, "d", None)?;
+        batch.add_part(item, file, 2)?;
+        Ok(item)
+    });
+    let file = library.change("c", 4, day(1));
+    library.write(day(1), |batch| batch.add_part(item, file, 1));
+    // The names are those of the parts as they would have been stored.
+    sqlite::lock(&library.databases.library)
+        .execute(
+            "UPDATE files SET name_title = path WHERE path IN ('c', 'd')",
+            [],
+        )
+        .unwrap();
+    library.write(day(1), |batch| batch.save_metadata(item, &blank));
+    let sql = format!("SELECT title FROM items WHERE id = {}", item.0);
+    assert_eq!(library.rows(&sql), ["c"]);
+    // A file without a name is passed over.
+    sqlite::lock(&library.databases.library)
+        .execute("UPDATE files SET name_title = NULL WHERE path = 'c'", [])
+        .unwrap();
+    library.write(day(1), |batch| batch.save_metadata(item, &blank));
+    assert_eq!(library.rows(&sql), ["d"]);
+}
+
+#[test]
+fn a_show_is_named_by_the_first_of_its_names() {
+    let library = Library::new();
+    let shows = ["zed", "abe"].map(|name| {
+        let key = show_key(name);
+        library.write(day(1), |batch| {
+            let show = batch.add_show(&key, name, None)?;
+            let file = batch.save_file(
+                &library.path(name),
+                stat(name.len() as u64 + u64::from(name.as_bytes()[0])),
+            )?;
+            let kind = ItemKind::Episode {
+                show,
+                season: Some(1),
+                episode: 1,
+            };
+            let item = batch.add_item(kind, "Part", None)?;
+            batch.add_part(item, file, 1)?;
+            Ok(show)
+        })
+    });
+    for show in shows {
+        library.matched(show, &ItemKey::show(7), day(1));
+    }
+    let sql = "SELECT count(*) FROM items WHERE kind = 'show'";
+    assert_eq!(library.rows(sql), ["1"]);
+    let show = ItemId(
+        library.rows("SELECT id FROM items WHERE kind = 'show'")[0]
+            .parse()
+            .unwrap(),
+    );
+    titled(&library, show, "Provider");
+    library.write(day(1), |batch| {
+        batch.save_metadata(show, &ItemMetadata::default())
+    });
+    assert_eq!(
+        library.rows("SELECT title FROM items WHERE kind = 'show'"),
+        ["abe"]
+    );
+}
+
+#[test]
+fn a_later_part_of_a_matched_film_has_the_name_of_the_first() {
+    let library = Library::new();
+    let (_, item) = library.film("a", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    titled(&library, item, "Provider");
+    let second = library.change("b", 2, day(1));
+    library.write(day(1), |batch| batch.add_part(item, second, 2));
+    assert_eq!(names(&library), ["a|a", "b|a"]);
+
+    // Also when the part that it takes the place of was the only one.
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    titled(&library, item, "Provider");
+    library.gone(file, day(2));
+    let new = library.change("b", 2, day(2));
+    library.write(day(2), |batch| batch.add_part(item, new, 1));
+    assert_eq!(names(&library), ["b|a"]);
+}
+
+#[test]
+fn a_moved_file_brings_its_new_name() {
+    let library = Library::new();
+    let (file, item) = library.film("a", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    titled(&library, item, "Provider");
+    library.gone(file, day(2));
+    let (moved, _) = library.add("b", 1, ItemKind::Film, day(2));
+    library.fingerprint(moved, 1, day(2));
+    assert_eq!(library.items(), ["Provider|found|b 1.1"]);
+    assert_eq!(names(&library), ["b|b"]);
+}
+
 fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
     for connection in [&databases.library, &databases.user.0] {
         let left = Arc::clone(left);
@@ -1857,7 +1990,17 @@ const CHANGES: &[Change] = &[
             blurhash: Some("L00000".to_owned()),
             wash_rgb: Some([0x33, 0x2d, 0x30]),
             genres: vec!["Drama".to_owned(), "  ".to_owned()],
-            ..ItemMetadata::default()
+            title: Some("The Quiet Lighthouse".to_owned()),
+            year: Some(2032),
+            imdb: Some("tt0000007".to_owned()),
+            tvdb: Some(70),
+            released: Some("2032-01-02".to_owned()),
+            credits: vec![koma_core::Credit {
+                name: "Mara Quill".to_owned(),
+                role: koma_core::CreditRole::Director,
+                character: None,
+                photo_hash: Some("photo_sha".to_owned()),
+            }],
         };
         library.databases.write(day(204), |batch| {
             let item = batch.items_of(file.0)?[0];
@@ -1989,7 +2132,7 @@ fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
             "Bloom|chosen|-",
             "a|chosen|a 1.1, e 3.1",
             "c|chosen|f 1.1",
-            "a|found|d 1.1, h 2.1"
+            "The Quiet Lighthouse|found|d 1.1, h 2.1"
         ]
     );
     assert!(smooth.watched(&film(9)) && !smooth.watched(&key(3)));

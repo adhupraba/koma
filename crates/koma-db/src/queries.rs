@@ -12,9 +12,9 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use koma_core::{
-    Card, CardKind, FileId, Genre, ItemDetails, ItemFile, ItemId, ItemKey, ItemMetadata, ItemState,
-    LibraryCounts, MediaTime, Progress, SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery,
-    VPath,
+    Card, CardKind, Credit, CreditRole, FileId, Genre, ItemDetails, ItemFile, ItemId, ItemKey,
+    ItemMetadata, ItemState, LibraryCounts, MediaTime, Progress, SearchHits, SourceId, TitleKind,
+    TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -754,8 +754,8 @@ impl Databases {
         Ok(hits)
     }
 
-    /// Reads metadata, artwork references, and sorted genres for `item` from a single read snapshot.
-    /// Returns `None` if no item with `item` exists.
+    /// Reads metadata, artwork references, credits in their order and sorted genres for `item` from a single read
+    /// snapshot. The title and year are those that are shown. Returns `None` if no item with `item` exists.
     ///
     /// # Errors
     /// When the database cannot be read or holds an invalid stored value.
@@ -768,7 +768,8 @@ impl Databases {
                 let row = tx
                     .query_row(
                         "SELECT overview, tagline, rating_tenths, certification, runtime_secs,
-                        poster_hash, backdrop_hash, logo_hash, blurhash, wash_rgb
+                        poster_hash, backdrop_hash, logo_hash, blurhash, wash_rgb, title, year, imdb, tvdb,
+                        released
                         FROM items WHERE id = ?1",
                         [item.0],
                         |row| DetailsColumns::try_from(row),
@@ -783,9 +784,15 @@ impl Databases {
                         stmt.query_map([item.0], |r| r.get::<_, String>(0))
                             .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
                     })?;
-                Ok(Some((cols, genres)))
+                let credits = tx
+                    .prepare("SELECT role, name, character, photo_hash FROM credits WHERE item = ?1 ORDER BY place")
+                    .and_then(|mut stmt| {
+                        stmt.query_map([item.0], credit)
+                            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+                    })?;
+                Ok(Some((cols, genres, credits)))
             });
-        let Some((cols, genres)) = FILE.sqlite(result)? else {
+        let Some((cols, genres, credits)) = FILE.sqlite(result)? else {
             return Ok(None);
         };
         let (
@@ -799,6 +806,11 @@ impl Databases {
             logo_hash,
             blurhash,
             wash_rgb,
+            title,
+            year,
+            imdb,
+            tvdb,
+            released,
         ) = cols;
         let wash_rgb = wash_rgb
             .map(|raw| unpack_rgb(raw).ok_or(DbError::UnknownValue(FILE)))
@@ -816,8 +828,13 @@ impl Databases {
                 logo_hash,
                 blurhash,
                 wash_rgb,
+                title: Some(title),
+                year,
+                imdb,
+                tvdb: tvdb.map(i64::cast_unsigned),
+                released,
+                credits,
                 genres,
-                ..ItemMetadata::default()
             },
         }))
     }
@@ -904,7 +921,31 @@ type DetailsColumns = (
     Option<String>,
     Option<String>,
     Option<i64>,
+    String,
+    Option<u16>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
 );
+
+/// A row of `credits`.
+fn credit(row: &Row<'_>) -> rusqlite::Result<Credit> {
+    <(String, String, Option<String>, Option<String>)>::try_from(row).map(
+        |(role, name, character, photo_hash)| Credit {
+            name,
+            // The table allows no other role.
+            role: match role.as_str() {
+                "director" => CreditRole::Director,
+                "writer" => CreditRole::Writer,
+                "music" => CreditRole::Music,
+                "editor" => CreditRole::Editor,
+                _ => CreditRole::Cast,
+            },
+            character,
+            photo_hash,
+        },
+    )
+}
 
 /// The columns of `cards`.
 type Columns = (
