@@ -98,6 +98,34 @@ impl Library {
         self.databases.cards(&[item]).unwrap().remove(0)
     }
 
+    fn file_id(&self, path: &str) -> FileId {
+        let files = self.databases.files(self.source).unwrap();
+        files
+            .iter()
+            .find(|file| file.path.path() == path)
+            .unwrap()
+            .id
+    }
+
+    fn probe(&self, path: &str, seconds: i64) {
+        let info = koma_core::ProbeInfo {
+            duration: Some(MediaTime::from_nanos(seconds * 1_000_000_000)),
+            width: None,
+            height: None,
+            video_codec: None,
+            hdr: koma_core::HdrKind::Sdr,
+            details_json: None,
+        };
+        let file = self.file_id(path);
+        let set = self.write(1, |batch| batch.set_probe(file, stat(path), &info));
+        assert_eq!(set, Ok(true));
+    }
+
+    fn describe(&self, item: ItemId, metadata: &ItemMetadata) {
+        let saved = self.write(1, |batch| batch.save_metadata(item, metadata));
+        assert_eq!(saved, Ok(true));
+    }
+
     fn position(&self, item: ItemId, seconds: i64, now: u64) {
         let key = self.card(item).key.unwrap();
         let position = MediaTime::from_nanos(seconds * 1_000_000_000);
@@ -140,6 +168,23 @@ impl Library {
             group(&hits.shows),
             group(&hits.episodes)
         )
+    }
+}
+
+fn full_metadata() -> ItemMetadata {
+    ItemMetadata {
+        overview: Some("A synthetic overview.".to_owned()),
+        tagline: Some("A synthetic tagline.".to_owned()),
+        rating_tenths: Some(83),
+        certification: Some("PG-13".to_owned()),
+        runtime_secs: Some(6120),
+        poster_hash: Some("poster".to_owned()),
+        backdrop_hash: Some("backdrop".to_owned()),
+        logo_hash: Some("logo".to_owned()),
+        blurhash: Some("L00000".to_owned()),
+        wash_rgb: Some([1, 2, 3]),
+        credits_json: Some("[]".to_owned()),
+        genres: vec!["Mystery".to_owned(), "Animation".to_owned()],
     }
 }
 
@@ -338,6 +383,91 @@ fn a_card_holds_what_is_stored() {
         ["Static Bloom", "Glass Harbour", "Static Bloom"]
     );
     assert_eq!(library.databases.cards(&[]), Ok(vec![]));
+}
+
+#[test]
+fn a_card_holds_what_the_metadata_and_the_probe_tell() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let bare = library.film("Lantern", 1950, 1);
+    library.describe(film, &full_metadata());
+    library.probe("Glass Harbour 1994.mkv", 75);
+    let card = library.card(film);
+    assert_eq!(card.poster.as_deref(), Some("poster"));
+    assert_eq!(card.backdrop.as_deref(), Some("backdrop"));
+    assert_eq!(card.blurhash.as_deref(), Some("L00000"));
+    assert_eq!(card.wash, Some([1, 2, 3]));
+    // The file's own duration comes before the running time.
+    assert_eq!(card.length, Some(MediaTime::from_nanos(75_000_000_000)));
+    assert_eq!(card.rating_tenths, Some(83));
+    assert_eq!(card.genres, ["Animation", "Mystery"]);
+    let card = library.card(bare);
+    assert_eq!(
+        (card.poster, card.backdrop, card.blurhash, card.wash),
+        (None, None, None, None)
+    );
+    assert_eq!((card.length, card.rating_tenths), (None, None));
+    assert_eq!(card.genres, [""; 0]);
+}
+
+#[test]
+fn an_episode_borrows_the_backdrop_and_colour_of_its_show() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    library.describe(show, &full_metadata());
+    let still = ItemMetadata {
+        backdrop_hash: Some("still".to_owned()),
+        wash_rgb: Some([9, 9, 9]),
+        ..ItemMetadata::default()
+    };
+    library.describe(episodes[1], &still);
+    let card = library.card(episodes[0]);
+    assert_eq!(card.backdrop.as_deref(), Some("backdrop"));
+    assert_eq!(card.wash, Some([1, 2, 3]));
+    assert_eq!(
+        (card.poster, card.blurhash, card.rating_tenths),
+        (None, None, None)
+    );
+    assert_eq!(card.genres, [""; 0]);
+    let card = library.card(episodes[1]);
+    assert_eq!(card.backdrop.as_deref(), Some("still"));
+    assert_eq!(card.wash, Some([9, 9, 9]));
+}
+
+#[test]
+fn cards_that_are_asked_for_twice_are_whole() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.describe(film, &full_metadata());
+    library.describe(show, &full_metadata());
+    let cards = library.databases.cards(&[film, show, film]).unwrap();
+    assert_eq!(cards.len(), 3);
+    assert_eq!(cards[0], cards[2]);
+    assert_eq!(cards[2].genres, ["Animation", "Mystery"]);
+    assert_eq!(cards[1].genres, ["Animation", "Mystery"]);
+    assert_eq!(cards[1].id, show);
+}
+
+#[test]
+fn a_card_needs_each_of_its_statements() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    for column in ["poster_hash", "genre"] {
+        let deny = move |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+            AuthAction::Read { column_name, .. } if column_name == column => Authorization::Deny,
+            _ => Authorization::Allow,
+        };
+        sqlite::lock(&library.databases.reader)
+            .connection
+            .authorizer(Some(deny))
+            .unwrap();
+        let denied = Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 23,
+        });
+        assert_eq!(library.databases.cards(&[film]), denied, "{column}");
+    }
 }
 
 #[test]
@@ -600,7 +730,7 @@ fn the_files_of_an_item_come_by_version_and_part() {
         }
     });
     let part_of = |version, part, path: &str| ItemFile {
-        id: FileId(0),
+        id: library.file_id(path),
         version,
         part,
         path: library.path(path),

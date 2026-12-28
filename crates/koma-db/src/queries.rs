@@ -7,12 +7,13 @@
 //! a write or the set of sources or excluded folders in `user.db` changes. Only the cards answer for any id they are
 //! given, because a page can be open while its files go.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use koma_core::{
-    Card, CardKind, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime, Progress,
-    SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    Card, CardKind, FileId, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime,
+    Progress, SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -96,6 +97,15 @@ macro_rules! progress {
             FROM items e LEFT JOIN user_state USING (key) WHERE e.show = i.id AND e.id NOT IN temp.hidden)
         ELSE (
             SELECT CASE WHEN position > 0 THEN 1 ELSE 2 * watched END FROM user_state WHERE key = i.key) END, 0)"
+    };
+}
+
+/// The wanted items of `cards`, `?1` being their ids as a JSON array, each with its show and its state, in the order in
+/// which they are wanted.
+macro_rules! wanted {
+    () => {
+        " FROM json_each(?1) wanted CROSS JOIN items i ON i.id = wanted.value
+        LEFT JOIN items s ON s.id = i.show LEFT JOIN user_state u ON u.key = i.key ORDER BY wanted.key"
     };
 }
 
@@ -276,11 +286,14 @@ impl Databases {
 
     /// What to show of these items, in this order. One that is not in the library any more is left out. One that is hidden
     /// has a card, because a page can be open while its files go: its state is as before, and a show counts only the
-    /// episodes that are to be seen, so it can have none and is unwatched then.
+    /// episodes that are to be seen, so it can have none and is unwatched then. An episode without a backdrop or wash
+    /// colour of its own has that of its show.
     ///
     /// # Errors
     /// When a file cannot be read.
     pub fn cards(&self, items: &[ItemId]) -> Result<Vec<Card>, DbError> {
+        // A statement converts at most 16 columns into a tuple, so the look and the genres are read on their own. The first
+        // two come in the same order, one row for each wanted item that there is.
         let sql = concat!(
             "SELECT i.id, i.kind, i.key, i.title, s.title, i.year, i.show, i.season, i.episode,
                 ifnull(position, 0), ifnull(watched, 0), ifnull(favourite, 0),
@@ -289,28 +302,43 @@ impl Databases {
                 (SELECT count(*) FROM items e JOIN user_state USING (key)
                     WHERE e.show = i.id AND e.id NOT IN temp.hidden AND watched), ",
             progress!(),
-            " FROM json_each(?1) wanted CROSS JOIN items i ON i.id = wanted.value
-            LEFT JOIN items s ON s.id = i.show LEFT JOIN user_state u ON u.key = i.key ORDER BY wanted.key"
+            wanted!()
         );
+        let look = concat!(
+            "SELECT i.poster_hash, ifnull(i.backdrop_hash, s.backdrop_hash), i.blurhash, ifnull(i.wash_rgb, s.wash_rgb),
+                i.length, i.rating_tenths",
+            wanted!()
+        );
+        let genres =
+            "SELECT item, genre FROM item_genres WHERE item IN (SELECT value FROM json_each(?1))
+            ORDER BY item, genre";
         let ids: Vec<_> = items.iter().map(|item| item.0).collect();
-        self.read(sql, [format!("{ids:?}")], card)
+        let ids = format!("{ids:?}");
+        self.with_hidden(|tx| {
+            crate::library::all(tx, sql, [&ids], card).and_then(|cards| {
+                crate::library::all(tx, look, [&ids], |row| Look::try_from(row)).and_then(|looks| {
+                    crate::library::all(tx, genres, [&ids], |row| <(i64, String)>::try_from(row))
+                        .map(|genres| complete(cards, looks, genres))
+                })
+            })
+        })
     }
 
-    /// The files of an item, by version and part.
+    /// The files of an item, by version and part, each with its id.
     ///
     /// # Errors
     /// When a file cannot be read.
     pub fn item_files(&self, item: ItemId) -> Result<Vec<ItemFile>, DbError> {
         let sql =
-            "SELECT version, part, source, path, size FROM item_files JOIN files ON files.id = file
+            "SELECT files.id, version, part, source, path, size FROM item_files JOIN files ON files.id = file
             WHERE item = ?1 AND file NOT IN temp.hidden_files ORDER BY version, part";
         let rows = self.read(sql, [item.0], |row| {
-            <(u32, u8, i64, String, i64)>::try_from(row)
+            <(i64, u32, u8, i64, String, i64)>::try_from(row)
         })?;
         rows.into_iter()
-            .map(|(version, part, source, path, size)| {
+            .map(|(id, version, part, source, path, size)| {
                 stored_path(source, path).map(|path| ItemFile {
-                    id: koma_core::FileId(0),
+                    id: FileId(id),
                     version,
                     part,
                     path,
@@ -573,6 +601,16 @@ fn id(row: &Row<'_>) -> rusqlite::Result<ItemId> {
     row.get(0).map(ItemId)
 }
 
+/// Poster, backdrop, `BlurHash`, wash colour, length and rating of a card.
+type Look = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<u8>,
+);
+
 type DetailsColumns = (
     Option<String>,
     Option<String>,
@@ -650,6 +688,30 @@ fn card(row: &Row<'_>) -> rusqlite::Result<Card> {
             genres: Vec::new(),
         }
     })
+}
+
+/// Adds to each card its look, in the same order, and its genres, which come by item and name.
+fn complete(cards: Vec<Card>, looks: Vec<Look>, genres: Vec<(i64, String)>) -> Vec<Card> {
+    let mut names = HashMap::<i64, Vec<String>>::new();
+    for (item, genre) in genres {
+        names.entry(item).or_default().push(genre);
+    }
+    cards
+        .into_iter()
+        .zip(looks)
+        .map(
+            |(card, (poster, backdrop, blurhash, wash, length, rating_tenths))| Card {
+                poster,
+                backdrop,
+                blurhash,
+                wash: wash.and_then(unpack_rgb),
+                length: length.map(MediaTime::from_nanos),
+                rating_tenths,
+                genres: names.get(&card.id.0).cloned().unwrap_or_default(),
+                ..card
+            },
+        )
+        .collect()
 }
 
 /// Whether this is a letter of Chinese or Japanese.
