@@ -12,6 +12,10 @@ macOS) until those machines are available. On Windows and macOS the window code 
 
 ## Public API
 - `SERVICE_ID` — fixed application identifier (`io.github.adhupraba.koma`, [ADR-0023](../../docs/adr/0023-release-signing-readiness.md)) used as the service name in OS credential stores.
+- `AppDirs { data, cache, logs, crashes }`, `DirsError` — where Koma keeps its files, named by `SERVICE_ID`:
+  `locate()` for this computer and `resolve(system, var, home)` with the inputs passed in. Linux follows the XDG base
+  directories (logs and crashes under `XDG_STATE_HOME`), Windows keeps all four under `%LOCALAPPDATA%`, macOS uses
+  `~/Library`. Nothing is created, and `Debug` shows no path.
 - `StorageMode` — `Persistent` (OS credential store) or `SessionOnly` (in-memory fallback).
 - `CredentialError` — static, redacted error variants (`InvalidKey`, `InvalidSecret`, `Rejected`, `TooLong`, `Unavailable`, `Backend`).
 - `CredentialStore` — `open()`, `session_only()`, `mode()`, `set(key, secret)`, `get(key)`, `delete(key)`. On Linux, `open()` synchronously connects to D-Bus Secret Service (call off the UI thread). On Windows and macOS, the native store constructors return `Ok` lazily and unavailability surfaces on the first `set`, `get`, or `delete`.
