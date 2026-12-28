@@ -1,7 +1,6 @@
 //! The shutdown sequence (ADR-0066): what has to happen, in the order of its stages, with one time limit for all.
 
 use std::io;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread;
 use std::time::Duration;
 
@@ -69,7 +68,7 @@ impl<'a> Shutdown<'a> {
         for (stage, step) in self.steps.drain(..due) {
             let spent = (self.clock)().saturating_sub(begun);
             let left = self.limit.saturating_sub(spent);
-            if catch_unwind(AssertUnwindSafe(|| step(left))).is_err() {
+            if crate::crash::catch_non_fatal(|| step(left)).is_err() {
                 failed.push(stage);
             }
         }

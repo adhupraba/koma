@@ -2,9 +2,10 @@
 //! leaves the computer only when the user sends it.
 
 use std::backtrace::Backtrace;
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::panic::{self, PanicHookInfo};
+use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -207,7 +208,43 @@ fn fill(file: &mut dyn Write, path: PathBuf, text: &str) -> io::Result<PathBuf> 
     }
 }
 
-/// Replaces the panic hook. A panic of the calling thread is fatal, one of another thread is not.
+thread_local! {
+    /// How many [`catch_non_fatal`] frames wrap the current thread. While non-zero, a panic on the
+    /// main thread is recorded as a non-fatal error instead of a fatal crash.
+    static NON_FATAL_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+struct NonFatalGuard;
+
+impl NonFatalGuard {
+    fn enter() -> Self {
+        NON_FATAL_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
+        Self
+    }
+}
+
+impl Drop for NonFatalGuard {
+    fn drop(&mut self) {
+        NON_FATAL_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+fn in_non_fatal() -> bool {
+    NON_FATAL_DEPTH.with(|depth| depth.get() > 0)
+}
+
+/// Runs `f` and catches any panic, marking panics on the calling thread as non-fatal in the
+/// crash hook while inside `f` (for example during orderly shutdown stages).
+///
+/// # Errors
+/// Returns the caught panic payload when `f` panics.
+pub fn catch_non_fatal<T>(f: impl FnOnce() -> T) -> thread::Result<T> {
+    let _guard = NonFatalGuard::enter();
+    panic::catch_unwind(AssertUnwindSafe(f))
+}
+
+/// Replaces the panic hook. A panic of the calling thread is fatal unless it happens inside
+/// [`catch_non_fatal`]; a panic of another thread is not fatal.
 ///
 /// The hook does not call the one before it: Rust's own prints the whole message, which desktops keep in the system
 /// log.
@@ -220,7 +257,7 @@ pub fn install_hook(folder: CrashFolder, version: &str) {
         let crash = Crash {
             version: &version,
             thread: thread.name().unwrap_or("unnamed"),
-            fatal: thread.id() == main,
+            fatal: thread.id() == main && !in_non_fatal(),
             place: info.location().map(|place| (place.file(), place.line())),
             message: info.payload_as_str().unwrap_or("unknown"),
             backtrace: &backtrace,
