@@ -7,12 +7,13 @@
 //! a write or the set of sources or excluded folders in `user.db` changes. Only the cards answer for any id they are
 //! given, because a page can be open while its files go.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use koma_core::{
-    Card, CardKind, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime, Progress,
-    SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    Card, CardKind, FileId, Genre, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime,
+    Progress, SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -99,6 +100,179 @@ macro_rules! progress {
     };
 }
 
+/// The episode of the show `$show` that was played last, as `e` with its state `u`; `$only` narrows which count. One with a
+/// position whose files are gone does not count. Of those played at the same time, the first by season and number stands,
+/// the specials last.
+macro_rules! last_played {
+    ($show:expr, $only:expr) => {
+        concat!(
+            "FROM items e JOIN user_state u ON u.key = e.key
+            WHERE e.show = ",
+            $show,
+            " AND u.played IS NOT NULL AND NOT (u.position > 0 AND e.id IN temp.hidden)",
+            $only,
+            " ORDER BY u.played DESC, e.season IS 0, e.season, e.episode, e.id LIMIT 1"
+        )
+    };
+}
+
+/// The episode that was played last, as `e` with its state `u`. It is picked first: what a statement makes of the columns it
+/// works out for every row that it sorts, so a search for the next episode would run for each episode that was played.
+macro_rules! from_last_played {
+    ($show:expr, $only:expr) => {
+        concat!(
+            "FROM items e JOIN user_state u ON u.key = e.key WHERE e.id = (SELECT e.id ",
+            last_played!($show, $only),
+            ")"
+        )
+    };
+}
+
+/// The first episode after the episode `e` in the order of its show, of the same kind (regular or special), that is to be
+/// seen and whose first version has no file of the first version of `e`. `$condition` narrows which count, as
+/// `unwatched!` does.
+macro_rules! next_after {
+    ($condition:expr) => {
+        concat!(
+            "(SELECT n.id FROM items n
+            WHERE n.show = e.show AND n.id NOT IN temp.hidden AND (n.season IS 0) = (e.season IS 0)
+                AND (ifnull(n.season, -1), n.episode) > (ifnull(e.season, -1), e.episode)
+                AND NOT EXISTS (SELECT 1 FROM item_files a JOIN item_files b ON b.file = a.file
+                    WHERE a.item = e.id AND b.item = n.id
+                        AND a.version = (SELECT min(version) FROM item_files WHERE item = e.id)
+                        AND b.version = (SELECT min(version) FROM item_files WHERE item = n.id))",
+            $condition,
+            " ORDER BY n.season, n.episode, n.id LIMIT 1)"
+        )
+    };
+}
+
+/// The episode `n` is not watched.
+macro_rules! unwatched {
+    () => {
+        " AND NOT EXISTS (SELECT 1 FROM user_state WHERE key = n.key AND watched)"
+    };
+}
+
+/// What the episode `e` that was played last leads to: itself with a position, else the next unwatched one once it is
+/// watched. `$otherwise` stands in where that gives nothing.
+macro_rules! leads_to {
+    ($otherwise:expr) => {
+        concat!(
+            "CASE WHEN u.position > 0 THEN e.id WHEN u.watched THEN ifnull(",
+            next_after!(unwatched!()),
+            ", ",
+            $otherwise,
+            ") END"
+        )
+    };
+}
+
+/// Where the show `$show` goes on from the episode `e` that was played last: from that one and, when it is a special after
+/// which there is none, from the regular one played last. `$show` is an expression without `e`, because each level has an
+/// `e` of its own.
+macro_rules! goes_on_from {
+    ($show:expr) => {
+        leads_to!(concat!(
+            "CASE WHEN e.season IS 0 THEN (SELECT ",
+            leads_to!("NULL"),
+            " ",
+            from_last_played!($show, " AND e.season IS NOT 0"),
+            ") END"
+        ))
+    };
+}
+
+/// What Continue watching holds, unsorted: `(item, played)`. The films and other videos with a position, and for each
+/// show that was played the episode where it goes on, if it does, played when its last episode was. The `kind IN` lets
+/// `SQLite` use an index of films and shows.
+macro_rules! watching {
+    () => {
+        concat!(
+            "SELECT (SELECT min(id) FROM items WHERE items.key = u.key AND id NOT IN temp.hidden
+                    AND kind <> 'episode') AS item, u.played AS played
+                FROM user_state u WHERE u.position > 0
+            UNION ALL
+            SELECT ",
+            goes_on_from!("i.id"),
+            ", u.played FROM items i CROSS JOIN items e ON e.id = (SELECT e.id ",
+            last_played!("i.id", ""),
+            ") CROSS JOIN user_state u ON u.key = e.key WHERE i.kind IN ('film', 'show') AND i.kind = 'show'"
+        )
+    };
+}
+
+const CONTINUE_WATCHING: &str = concat!(
+    "WITH watching (item, played) AS MATERIALIZED (",
+    watching!(),
+    ") SELECT item FROM watching WHERE item IS NOT NULL ORDER BY played DESC, item LIMIT ?1"
+);
+
+const NEXT_EPISODE: &str = concat!("SELECT ", next_after!(""), " FROM items e WHERE e.id = ?1");
+
+/// Where Play goes on in the show ?1: where the user is, else its first unwatched regular episode, else its first regular
+/// one, else the same among the specials.
+const EPISODE_TO_PLAY: &str = concat!(
+    "SELECT ifnull((SELECT ",
+    goes_on_from!("?1"),
+    " ",
+    from_last_played!("?1", ""),
+    "), (SELECT id FROM items e WHERE e.show = ?1 AND e.id NOT IN temp.hidden
+        ORDER BY e.season IS 0, EXISTS (SELECT 1 FROM user_state WHERE key = e.key AND watched), e.season, e.episode,
+            e.id
+        LIMIT 1))"
+);
+
+/// The hero: the titles of Continue watching, a show for its episode, then unwatched ones, added last first; only those with
+/// a backdrop. A title can be in both parts, as a show whose only watched episode was deleted; it comes once, at its first
+/// place. The second part needs no more than `?1` rows for that: what it repeats is already there.
+const FEATURED: &str = concat!(
+    "WITH watching (item, played) AS MATERIALIZED (",
+    watching!(),
+    ")
+    SELECT title FROM (
+        SELECT t.id AS title, row_number() OVER (ORDER BY w.played DESC, w.item) AS place
+        FROM watching w JOIN items e ON e.id = w.item JOIN items t ON t.id = ifnull(e.show, e.id)
+        WHERE t.kind IN ('film', 'show') AND t.backdrop_hash IS NOT NULL
+        UNION ALL
+        SELECT id, ?1 + row_number() OVER (ORDER BY added DESC, id DESC) FROM (
+            SELECT i.id, i.added FROM items i WHERE i.kind IN ('film', 'show') AND i.backdrop_hash IS NOT NULL AND ",
+    progress!(),
+    " = 0 AND ",
+    seen!(),
+    "       ORDER BY i.added DESC, i.id DESC LIMIT ?1))
+    GROUP BY title ORDER BY min(place) LIMIT ?1"
+);
+
+/// The genres of the titles of the kind ?1, each with the title added last that has a backdrop, and of several added at the
+/// same time the one with the highest id. One pass, with no lookup for each genre: after a first scan all titles share one
+/// added time, so a lookup by time reads nearly every title for a genre that few have. The inner level gives each genre
+/// each of its times once, with the highest id of that time. The middle level takes the id as a bare column beside
+/// `max(added)`, which is then the id of one row only. The pass goes through the titles (`CROSS JOIN`), not through the
+/// genres.
+const GENRES: &str = concat!(
+    "SELECT genre, title FROM (
+        SELECT genre, title, max(added) FROM (
+            SELECT g.genre AS genre, CASE WHEN i.backdrop_hash IS NOT NULL THEN i.added END AS added,
+                max(CASE WHEN i.backdrop_hash IS NOT NULL THEN i.id END) AS title
+            FROM items i CROSS JOIN item_genres g ON g.item = i.id
+            WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND ",
+    seen!(),
+    "
+            GROUP BY 1, 2)
+        GROUP BY genre)
+    ORDER BY genre"
+);
+
+/// The wanted items of `cards`, `?1` being their ids as a JSON array, each with its show and its state, in the order in
+/// which they are wanted.
+macro_rules! wanted {
+    () => {
+        " FROM json_each(?1) wanted CROSS JOIN items i ON i.id = wanted.value
+        LEFT JOIN items s ON s.id = i.show LEFT JOIN user_state u ON u.key = i.key ORDER BY wanted.key"
+    };
+}
+
 /// The titles to review with their first file; the specials of a show come last. One without a file to be seen is no row.
 macro_rules! review {
     () => {
@@ -110,13 +284,46 @@ macro_rules! review {
     };
 }
 
+/// How many seasons the show `i` has to be seen, without the specials: 0 when there are only specials, or when the episodes
+/// are counted through all seasons.
+macro_rules! seasons_of {
+    () => {
+        "(SELECT count(DISTINCT nullif(season, 0)) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden)"
+    };
+}
+
+/// How many episodes the show `i` has to be seen, with the specials.
+macro_rules! episodes_of {
+    () => {
+        "(SELECT count(*) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden)"
+    };
+}
+
+/// Longest first; a show has no length, so shows come by their seasons and then their episodes. Without either, a title
+/// comes last. All ties are by title.
+macro_rules! by_length {
+    () => {
+        concat!(
+            "i.length DESC, CASE i.kind WHEN 'show' THEN ",
+            seasons_of!(),
+            " END DESC, CASE i.kind WHEN 'show' THEN ",
+            episodes_of!(),
+            " END DESC, i.sort_title, i.id"
+        )
+    };
+}
+
+/// ?1 is the kind, ?2 the progress, ?3 the limit, ?4 the genre and ?5 whether only favourites are wanted.
 macro_rules! titles {
-    ($order:literal) => {
+    ($order:expr) => {
         concat!(
             "SELECT i.id FROM items i WHERE i.kind IN ('film', 'show')
             AND (?1 IS NULL OR i.kind = ?1) AND (?2 IS NULL OR ?2 = ",
             progress!(),
-            ") AND ",
+            ")
+            AND (?4 IS NULL OR i.id IN (SELECT item FROM item_genres WHERE genre = ?4))
+            AND (NOT ?5 OR EXISTS (SELECT 1 FROM user_state WHERE key = i.key AND favourite))
+            AND ",
             seen!(),
             " ORDER BY ",
             $order,
@@ -124,6 +331,10 @@ macro_rules! titles {
         )
     };
 }
+
+const OTHER_VIDEOS: &str =
+    "SELECT i.id FROM items i WHERE i.kind = 'other' AND i.id NOT IN temp.hidden
+    ORDER BY i.sort_title, i.id";
 
 /// The start of a search: ?1 is the search text as a title is sorted.
 macro_rules! search {
@@ -231,36 +442,102 @@ fn read_visibility(tx: &Transaction<'_>) -> Result<Visibility, DbError> {
 impl Databases {
     /// Films and shows for a grid or a row. Read the cards of those near the visible part with [`Databases::cards`].
     ///
+    /// The other rows of Home and the search page need no call of their own:
+    ///
+    /// | Row | Query |
+    /// |---|---|
+    /// | Recently added, Unwatched, Shows | a `limit`, with `progress` or `kind` |
+    /// | Top rated | `order: Rating`, up to the first card without a rating |
+    /// | Documentaries | `genre` |
+    /// | Try one of these (search) | `order: Rating` |
+    ///
     /// # Errors
     /// When a file cannot be read.
-    pub fn titles(&self, query: TitleQuery) -> Result<Vec<ItemId>, DbError> {
+    pub fn titles(&self, query: &TitleQuery) -> Result<Vec<ItemId>, DbError> {
         let sql = match query.order {
             TitleOrder::Added => titles!("i.added DESC, i.id DESC"),
             TitleOrder::Title => titles!("i.sort_title, i.year, i.id"),
             TitleOrder::Year => titles!("i.year DESC, i.sort_title, i.id"),
+            TitleOrder::Rating => titles!("i.rating_tenths DESC, i.sort_title, i.id"),
+            TitleOrder::Length => titles!(by_length!()),
         };
-        let kind = query.kind.map(|kind| match kind {
-            TitleKind::Film => "film",
-            TitleKind::Show => "show",
-        });
+        let kind = query.kind.map(kind_name);
         let progress = query.progress.map(|progress| match progress {
             Progress::Unwatched => 0,
             Progress::InProgress => 1,
             Progress::Watched => 2,
         });
         let limit = query.limit.map_or(-1, i64::from);
-        self.read(sql, (kind, progress, limit), id)
+        let genre = query.genre.as_deref();
+        self.read(sql, (kind, progress, limit, genre, query.favourite), id)
     }
 
-    /// Films, episodes and other videos that have a position to go on from, the last played first. Files with the same
-    /// content share it, and so do the episodes of one file; the first of them stands for all.
+    /// Up to `limit` films and shows for the hero: what Continue watching holds, a show for its episode, then unwatched
+    /// titles, added last first. Each has a backdrop.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn featured(&self, limit: u32) -> Result<Vec<ItemId>, DbError> {
+        self.read(FEATURED, [limit], id)
+    }
+
+    /// The genres of the films or of the shows, by name, each with a title to show for it: the one added last that has a
+    /// backdrop, and of several added at the same time the one added to the library last.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn genres(&self, kind: TitleKind) -> Result<Vec<Genre>, DbError> {
+        let rows = self.read(GENRES, [kind_name(kind)], |row| {
+            <(String, Option<i64>)>::try_from(row)
+        });
+        rows.map(|rows| {
+            rows.into_iter()
+                .map(|(name, title)| Genre {
+                    name,
+                    title: title.map(ItemId),
+                })
+                .collect()
+        })
+    }
+
+    /// The videos whose name does not tell what they are, by title.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn other_videos(&self) -> Result<Vec<ItemId>, DbError> {
+        self.read(OTHER_VIDEOS, [], id)
+    }
+
+    /// What to go on with, the last played first: films and other videos that have a position, and for each show one
+    /// episode. The episode of the show that was played last decides: it is shown while it has a position; once it is
+    /// watched, the next unwatched episode is shown; when it is neither, the show is not here. A watched special after
+    /// which there is none leaves it to the regular episode played last. One that was deleted after it was watched still
+    /// tells what comes next. Files with the same content share their state; the first of them stands for all.
     ///
     /// # Errors
     /// When a file cannot be read.
     pub fn continue_watching(&self, limit: u32) -> Result<Vec<ItemId>, DbError> {
-        let sql = "SELECT (SELECT min(id) FROM items WHERE items.key = u.key AND id NOT IN temp.hidden) AS item
-            FROM user_state u WHERE position > 0 AND item IS NOT NULL ORDER BY played DESC LIMIT ?1";
-        self.read(sql, [limit], id)
+        self.read(CONTINUE_WATCHING, [limit], id)
+    }
+
+    /// The episode that follows `episode` in its show, watched or not, for Up next in the player. A special follows only
+    /// a special, and one with the same number or the same file is not the next. `None` after the last one and for an item
+    /// that is no episode.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn next_episode(&self, episode: ItemId) -> Result<Option<ItemId>, DbError> {
+        self.one_episode(NEXT_EPISODE, episode)
+    }
+
+    /// Where Play goes on in `show`: the episode that Continue watching would show, else its first unwatched regular
+    /// episode, else its first regular one, else the same among the specials. `None` for a show without an episode to be
+    /// seen.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn episode_to_play(&self, show: ItemId) -> Result<Option<ItemId>, DbError> {
+        self.one_episode(EPISODE_TO_PLAY, show)
     }
 
     /// The episodes of a show by season and number, the specials last.
@@ -274,40 +551,62 @@ impl Databases {
 
     /// What to show of these items, in this order. One that is not in the library any more is left out. One that is hidden
     /// has a card, because a page can be open while its files go: its state is as before, and a show counts only the
-    /// episodes that are to be seen, so it can have none and is unwatched then.
+    /// episodes that are to be seen, so it can have none and is unwatched then. An episode without a backdrop or wash
+    /// colour of its own has that of its show.
     ///
     /// # Errors
     /// When a file cannot be read.
     pub fn cards(&self, items: &[ItemId]) -> Result<Vec<Card>, DbError> {
+        // A statement converts at most 16 columns into a tuple, so the look and the genres are read on their own. The first
+        // two come in the same order, one row for each wanted item that there is.
         let sql = concat!(
             "SELECT i.id, i.kind, i.key, i.title, s.title, i.year, i.show, i.season, i.episode,
                 ifnull(position, 0), ifnull(watched, 0), ifnull(favourite, 0),
-                (SELECT count(DISTINCT nullif(season, 0)) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden),
-                (SELECT count(*) FROM items e WHERE e.show = i.id AND e.id NOT IN temp.hidden),
+                ",
+            seasons_of!(),
+            ", ",
+            episodes_of!(),
+            ",
                 (SELECT count(*) FROM items e JOIN user_state USING (key)
                     WHERE e.show = i.id AND e.id NOT IN temp.hidden AND watched), ",
             progress!(),
-            " FROM json_each(?1) wanted CROSS JOIN items i ON i.id = wanted.value
-            LEFT JOIN items s ON s.id = i.show LEFT JOIN user_state u ON u.key = i.key ORDER BY wanted.key"
+            wanted!()
         );
+        let look = concat!(
+            "SELECT i.poster_hash, ifnull(i.backdrop_hash, s.backdrop_hash), i.blurhash, ifnull(i.wash_rgb, s.wash_rgb),
+                i.length, i.rating_tenths",
+            wanted!()
+        );
+        let genres =
+            "SELECT item, genre FROM item_genres WHERE item IN (SELECT value FROM json_each(?1))
+            ORDER BY item, genre";
         let ids: Vec<_> = items.iter().map(|item| item.0).collect();
-        self.read(sql, [format!("{ids:?}")], card)
+        let ids = format!("{ids:?}");
+        self.with_hidden(|tx| {
+            crate::library::all(tx, sql, [&ids], card).and_then(|cards| {
+                crate::library::all(tx, look, [&ids], |row| Look::try_from(row)).and_then(|looks| {
+                    crate::library::all(tx, genres, [&ids], |row| <(i64, String)>::try_from(row))
+                        .map(|genres| complete(cards, looks, genres))
+                })
+            })
+        })
     }
 
-    /// The files of an item, by version and part.
+    /// The files of an item, by version and part, each with its id.
     ///
     /// # Errors
     /// When a file cannot be read.
     pub fn item_files(&self, item: ItemId) -> Result<Vec<ItemFile>, DbError> {
         let sql =
-            "SELECT version, part, source, path, size FROM item_files JOIN files ON files.id = file
+            "SELECT files.id, version, part, source, path, size FROM item_files JOIN files ON files.id = file
             WHERE item = ?1 AND file NOT IN temp.hidden_files ORDER BY version, part";
         let rows = self.read(sql, [item.0], |row| {
-            <(u32, u8, i64, String, i64)>::try_from(row)
+            <(i64, u32, u8, i64, String, i64)>::try_from(row)
         })?;
         rows.into_iter()
-            .map(|(version, part, source, path, size)| {
+            .map(|(id, version, part, source, path, size)| {
                 stored_path(source, path).map(|path| ItemFile {
+                    id: FileId(id),
                     version,
                     part,
                     path,
@@ -555,6 +854,12 @@ impl Databases {
             })
     }
 
+    /// The episode that a statement with the item ?1 gives.
+    fn one_episode(&self, sql: &str, item: ItemId) -> Result<Option<ItemId>, DbError> {
+        let rows = self.read(sql, [item.0], |row| row.get::<_, Option<i64>>(0));
+        rows.map(|rows| rows.into_iter().flatten().next().map(ItemId))
+    }
+
     /// All rows of an answer.
     fn read<T>(
         &self,
@@ -566,9 +871,27 @@ impl Databases {
     }
 }
 
+/// The kind as it is stored.
+fn kind_name(kind: TitleKind) -> &'static str {
+    match kind {
+        TitleKind::Film => "film",
+        TitleKind::Show => "show",
+    }
+}
+
 fn id(row: &Row<'_>) -> rusqlite::Result<ItemId> {
     row.get(0).map(ItemId)
 }
+
+/// Poster, backdrop, `BlurHash`, wash colour, length and rating of a card.
+type Look = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<u8>,
+);
 
 type DetailsColumns = (
     Option<String>,
@@ -638,8 +961,39 @@ fn card(row: &Row<'_>) -> rusqlite::Result<Card> {
                 1 => Progress::InProgress,
                 _ => Progress::Watched,
             },
+            poster: None,
+            backdrop: None,
+            blurhash: None,
+            wash: None,
+            length: None,
+            rating_tenths: None,
+            genres: Vec::new(),
         }
     })
+}
+
+/// Adds to each card its look, in the same order, and its genres, which come by item and name.
+fn complete(cards: Vec<Card>, looks: Vec<Look>, genres: Vec<(i64, String)>) -> Vec<Card> {
+    let mut names = HashMap::<i64, Vec<String>>::new();
+    for (item, genre) in genres {
+        names.entry(item).or_default().push(genre);
+    }
+    cards
+        .into_iter()
+        .zip(looks)
+        .map(
+            |(card, (poster, backdrop, blurhash, wash, length, rating_tenths))| Card {
+                poster,
+                backdrop,
+                blurhash,
+                wash: wash.and_then(unpack_rgb),
+                length: length.map(MediaTime::from_nanos),
+                rating_tenths,
+                genres: names.get(&card.id.0).cloned().unwrap_or_default(),
+                ..card
+            },
+        )
+        .collect()
 }
 
 /// Whether this is a letter of Chinese or Japanese.

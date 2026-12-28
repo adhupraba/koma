@@ -27,8 +27,9 @@ pub use jobs::{
     SearchKind, TitleSearch, job_priority,
 };
 pub use library::{
-    Card, CardKind, FileId, FileStat, ItemFile, ItemId, ItemKind, LibraryCounts, LibraryFile,
-    LibraryStore, LibraryWrite, SearchHits, StoreError, TitleKind, TitleOrder, TitleQuery,
+    Card, CardKind, FileId, FileStat, Genre, ItemFile, ItemId, ItemKind, LibraryCounts,
+    LibraryFile, LibraryStore, LibraryWrite, SearchHits, StoreError, TitleKind, TitleOrder,
+    TitleQuery,
 };
 pub use location::{Source, SourceFolder, SourceId, VPath, VPathError};
 pub use media::{

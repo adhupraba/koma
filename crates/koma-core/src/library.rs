@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::SystemTime;
 
-use crate::{ItemKey, ItemState, JobTarget, Progress, SourceFolder, SourceId, VPath};
+use crate::{ItemKey, ItemState, JobTarget, MediaTime, Progress, SourceFolder, SourceId, VPath};
 
 /// What tells that a file has changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +85,21 @@ pub struct Card {
     pub state: ItemState,
     /// How far the user is with it.
     pub progress: Progress,
+    /// The key of its poster in the artwork cache; `None` without one.
+    pub poster: Option<String>,
+    /// The key of its backdrop, or of the still of an episode. An episode without one has its show's.
+    pub backdrop: Option<String>,
+    /// The `BlurHash` that stands for the poster while it loads.
+    pub blurhash: Option<String>,
+    /// The colour of its artwork as sRGB; an episode without one has its show's.
+    pub wash: Option<[u8; 3]>,
+    /// How long it plays: that of all parts of its first version, else the running time of its metadata. `None` when
+    /// neither is known, and for a show.
+    pub length: Option<MediaTime>,
+    /// Its rating in tenths, 0 to 100.
+    pub rating_tenths: Option<u8>,
+    /// Its genres, by name. An episode has only its own.
+    pub genres: Vec<String>,
 }
 
 impl fmt::Debug for Card {
@@ -123,17 +138,51 @@ pub enum CardKind {
     Other,
 }
 
-/// Which films and shows a grid or row holds, and in which order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which films and shows a grid or row holds, and in which order. Its `Debug` leaves the genre out (ADR-0028).
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct TitleQuery {
     /// Only films or only shows; `None` for both.
     pub kind: Option<TitleKind>,
     /// Only those with which the user is this far; `None` for all.
     pub progress: Option<Progress>,
+    /// Only those of this genre, by its exact name as `Genre` gives it; `None` for all.
+    pub genre: Option<String>,
+    /// Only favourites.
+    pub favourite: bool,
     /// The order.
     pub order: TitleOrder,
     /// At most so many; `None` for all.
     pub limit: Option<u32>,
+}
+
+impl fmt::Debug for TitleQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TitleQuery")
+            .field("kind", &self.kind)
+            .field("progress", &self.progress)
+            .field("has_genre", &self.genre.is_some())
+            .field("favourite", &self.favourite)
+            .field("order", &self.order)
+            .field("limit", &self.limit)
+            .finish()
+    }
+}
+
+/// A genre of the films or of the shows, with a title to show for it. Its `Debug` leaves the name out (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Genre {
+    /// Its name, as the metadata gives it.
+    pub name: String,
+    /// The title of this genre that was added last and has a backdrop; `None` when none has one.
+    pub title: Option<ItemId>,
+}
+
+impl fmt::Debug for Genre {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Genre")
+            .field("title", &self.title)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A kind of title with a page of its own.
@@ -146,14 +195,20 @@ pub enum TitleKind {
 }
 
 /// An order of films and shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TitleOrder {
     /// Added last first.
+    #[default]
     Added,
     /// By title, without the article in front.
     Title,
     /// Newest first, then by title; those without a year last.
     Year,
+    /// Highest rating first, then by title; those without a rating last.
+    Rating,
+    /// Longest first; shows by their seasons and then their episodes, most first. Those without a length come after
+    /// those with one, then by title.
+    Length,
 }
 
 /// What a search found, in groups, each with the titles that begin with the search text first.
@@ -185,6 +240,8 @@ pub struct LibraryCounts {
 /// A file of an item. Its `Debug` leaves the path out (ADR-0028).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ItemFile {
+    /// The id of the file.
+    pub id: FileId,
     /// Which version of the item it belongs to. The numbers can have gaps.
     pub version: u32,
     /// Which part of that version it is, from 1.
@@ -198,6 +255,7 @@ pub struct ItemFile {
 impl fmt::Debug for ItemFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ItemFile")
+            .field("id", &self.id)
             .field("version", &self.version)
             .field("part", &self.part)
             .field("size", &self.size)
@@ -304,7 +362,7 @@ pub trait LibraryWrite {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SourceId;
+    use crate::{MediaTime, SourceId};
 
     #[test]
     fn debug_output_of_a_file_holds_no_path() {
@@ -323,12 +381,13 @@ mod tests {
         assert!(text.starts_with("LibraryFile { id: FileId(3), stat: FileStat { size: 5,"));
         assert!(text.ends_with("gone: false, fingerprinted: true, .. }"));
         let file = ItemFile {
+            id: FileId(3),
             version: 2,
             part: 1,
             path: file.path,
             size: 5,
         };
-        let text = "ItemFile { version: 2, part: 1, size: 5, .. }";
+        let text = "ItemFile { id: FileId(3), version: 2, part: 1, size: 5, .. }";
         assert_eq!(format!("{file:?}"), text);
     }
 
@@ -343,8 +402,48 @@ mod tests {
             year: Some(1994),
             state: ItemState::default(),
             progress: Progress::Unwatched,
+            poster: Some("poster".to_owned()),
+            backdrop: Some("backdrop".to_owned()),
+            blurhash: Some("L00000".to_owned()),
+            wash: Some([1, 2, 3]),
+            length: Some(MediaTime::from_nanos(7)),
+            rating_tenths: Some(83),
+            genres: vec!["Mystery".to_owned()],
         };
         assert_eq!(format!("{card:?}"), "Card { id: ItemId(4), .. }");
+    }
+
+    #[test]
+    fn debug_output_of_a_query_holds_no_genre() {
+        let query = TitleQuery {
+            genre: Some("Mystery".to_owned()),
+            ..TitleQuery::default()
+        };
+        let text = format!("{query:?}");
+        assert!(text.contains("has_genre: true"), "{text}");
+        assert!(!text.contains("Mystery"), "{text}");
+    }
+
+    #[test]
+    fn debug_output_of_a_genre_holds_no_name() {
+        let genre = Genre {
+            name: "Mystery".to_owned(),
+            title: Some(ItemId(4)),
+        };
+        assert_eq!(format!("{genre:?}"), "Genre { title: Some(ItemId(4)), .. }");
+    }
+
+    #[test]
+    fn a_query_asks_for_everything_by_default() {
+        let everything = TitleQuery {
+            kind: None,
+            progress: None,
+            genre: None,
+            favourite: false,
+            order: TitleOrder::Added,
+            limit: None,
+        };
+        assert_eq!(TitleQuery::default(), everything);
     }
 
     #[test]

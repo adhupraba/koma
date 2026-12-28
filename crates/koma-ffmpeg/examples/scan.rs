@@ -96,11 +96,10 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
         report.folder_errors
     );
     let shows = databases
-        .titles(TitleQuery {
+        .titles(&TitleQuery {
             kind: Some(TitleKind::Show),
-            progress: None,
             order: TitleOrder::Title,
-            limit: None,
+            ..TitleQuery::default()
         })?
         .len();
     println!(
@@ -124,11 +123,11 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
     );
     if list {
         for kind in [TitleKind::Film, TitleKind::Show] {
-            let ids = databases.titles(TitleQuery {
+            let ids = databases.titles(&TitleQuery {
                 kind: Some(kind),
-                progress: None,
                 order: TitleOrder::Title,
                 limit: Some(1000),
+                ..TitleQuery::default()
             })?;
             for card in databases.cards(&ids)? {
                 println!("{kind:?}: {} ({:?})", card.title, card.year);

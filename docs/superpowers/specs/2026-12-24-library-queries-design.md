@@ -4,6 +4,11 @@ Status: built on `feat/db-queries` under the owner's delegation, 2026-12-24. Par
 judgement call. Basis: [UI spec §2](../../design/ui-spec.md#2-screens), [budgets](../../testing/performance.md#budgets),
 the [tables of library.db](2026-12-24-library-db-tables-design.md) and [of user.db](2026-12-24-user-db-tables-design.md).
 
+**Note, 2026-12-29:** step 11, pull request 3 ([plan](../plans/2026-12-28-phase1-step11-3-db-reads.md)) replaces the rule
+for Continue watching below: a watched episode now brings the next unwatched episode of its show into the row. It also
+closes four rows of the table "Not here": sort by rating, length, a list of all other videos, and which titles the hero
+shows. Which episode a show goes on with is decided there too.
+
 ## 1. Scope
 `koma-db` answers what the screens ask, from the data that exists by now. Nothing calls it yet.
 

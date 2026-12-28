@@ -4,6 +4,10 @@ Status: built on `feat/db-library-tables` under the owner's delegation, 2026-12-
 judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md), [ADR-0027](../../adr/0027-data-lifecycle.md),
 [ADR-0062](../../adr/0062-item-keys-and-file-identity.md), [ADR-0063](../../adr/0063-watch-history-follows-the-content.md) and the [tables of user.db](2026-12-24-user-db-tables-design.md).
 
+**Note, 2026-12-29:** step 11, pull request 3 ([plan](../plans/2026-12-28-phase1-step11-3-db-reads.md)) adds version 2 of
+`library.db`: `items.length`, the view `item_lengths` with triggers that keep the column, and indexes for the orders by
+rating and length, for the other videos and for the episodes of a show. Version 1 does not change any more.
+
 ## 1. Scope
 `library.db` gets its tables for files, items, versions and parts, and `koma-db` the calls that change them, move the state of an item to a new
 key and forget what has been missing for 30 days. Both files can be used from any thread. Nothing calls it yet.

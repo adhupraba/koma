@@ -17,7 +17,7 @@ Values marked **[Call]** are Claude's starting proposals; spikes may adjust them
 | Start-up | first interactive frame ≤ 1.5 s cold, ≤ 0.8 s warm **[Call]** | timestamp from process start to first presented frame |
 | Open to first video frame | ≤ 500 ms local, ≤ 1.5 s SMB on wired LAN **[Call]** | command to first presented frame |
 | Seek | keyframe seek ≤ 150 ms; accurate seek on release ≤ 500 ms for local 4K HEVC **[Call]** | command to first presented frame at the target |
-| Library queries | shelf query p95 ≤ 10 ms at 10,000 items and ≤ 30 ms at 50,000; search results ≤ 50 ms p95 at 50,000 **[Call]** | the example `measure` of `koma-db` on generated databases ([results](#library-queries-2026-12-24)) |
+| Library queries | shelf query p95 ≤ 10 ms at 10,000 items and ≤ 30 ms at 50,000; search results ≤ 50 ms p95 at 50,000 **[Call]** | the example `measure` of `koma-db` on generated databases ([results](#library-queries-2026-12-24), [step 11](#library-queries-of-step-11-2026-12-29)) |
 | Scanning | ≥ 20 files/s parse and probe on a local SSD **[Call]** | scan of a generated folder tree |
 | Memory | RSS ≤ 400 MB browsing a 10,000-item library **[Call]** | OS memory sampling |
 | VRAM | artwork texture cache ≤ 256 MiB **[Call]** | cache byte counter |
@@ -874,3 +874,115 @@ folders are left out, one with a seventh of the films. The median and the 95th p
 - All rows and filtered show grids at 50,000 items with 25,000 hidden files now run in **0.25–8.34 ms p50** (down from 60–110 ms p50 before caching), well within the 30 ms budget, including immediately after `set_position` writes to `user.db`.
 - Standard 50,000-item Home rows improved roughly 5×–24× (`recently added` 14.44 → 1.29 ms p50; `continue watching` 6.41 → 0.26 ms p50).
 - Single run; `cards()` does not yet project metadata/artwork columns (re-measure in step 11).
+
+## Library queries of step 11 (2026-12-29)
+`cargo run --release -p koma-db --example measure` on the Linux development laptop (AMD Ryzen 7 7840HS, mains power,
+balanced power profile, a desktop session open with other programs running, load average 9.1 at the start of the first run
+and 2.2 to 2.3 at the start of the others, bundled SQLite 3.55.0 from `libsqlite3-sys` 0.41.0), three runs with 200
+questions each. The made-up libraries of
+[2026-12-24](#library-queries-2026-12-24) now also have two of 19 genres for each title, metadata for shows, a probe for
+each file (20 to 150 minutes), favourites, and one film in ten without metadata. Titles are added in batches of 500, ten
+batches a day, and the titles of one batch share their `added` time: there are 20 such times at 10,000 items and 100 at
+50,000. A library that one scan has just written is [below](#after-a-first-scan). The median and the 95th percentile are
+the median of the three runs, the longest is that of all. A row includes its cards; a grid is the ids of all titles.
+"Half hidden" is 50,000 files of which 25,000 are in a removed source. ms, p50 / p95 / longest:
+
+| Question | 10,000 items | 50,000 items | 50,000 items, half hidden |
+|---|---|---|---|
+| Row: recently added | 1.3 / 1.4 / 3.5 | 1.4 / 1.5 / 6.0 | 3.8 / 4.1 / 6.6 |
+| Row: unwatched | 2.6 / 2.9 / 4.7 | 3.1 / 3.4 / 5.3 | 6.9 / 7.5 / 9.9 |
+| Row: shows | 1.4 / 1.4 / 3.0 | 1.4 / 1.5 / 3.3 | 3.8 / 4.1 / 6.7 |
+| Row: top rated | 0.4 / 0.5 / 2.2 | 0.5 / 0.6 / 2.0 | 0.5 / 0.5 / 2.1 |
+| Row: documentaries | 0.7 / 0.8 / 2.8 | 1.9 / 2.1 / 3.8 | 1.6 / 1.8 / 3.5 |
+| Row: continue watching | 3.4 / 3.8 / 5.7 | 15.5 / 17.4 / 19.7 | 10.9 / 12.6 / 15.0 |
+| The hero, 5 titles | 3.6 / 4.0 / 6.0 | 16.4 / 18.4 / 20.3 | 16.6 / 18.6 / 21.3 |
+| Films grid, the slowest order and filter | 2.3 / 2.5 / 4.3 | 14.0 / 16.0 / 18.7 | 6.3 / 7.3 / 9.4 |
+| Shows grid, the slowest order and filter | 2.4 / 2.6 / 4.6 | 14.7 / 16.6 / 19.2 | 11.1 / 12.5 / 16.1 |
+| Films of one genre, the slowest order | 0.7 / 0.7 / 2.1 | 3.8 / 4.2 / 6.7 | 1.8 / 2.0 / 3.8 |
+| Favourites | 1.8 / 2.0 / 3.7 | 12.2 / 13.9 / 18.2 | 6.1 / 6.6 / 9.0 |
+| Other videos | 0.0 / 0.0 / 0.2 | 0.0 / 0.1 / 0.1 | 0.1 / 0.1 / 0.1 |
+| Genres of films | 4.5 / 4.8 / 6.5 | 24.1 / 26.4 / 31.0 | 11.5 / 12.9 / 15.0 |
+| Genres of shows | 1.0 / 1.1 / 2.8 | 5.6 / 6.3 / 8.9 | 5.0 / 5.5 / 7.7 |
+| Episode to play | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.2 |
+| Next episode | 0.0 / 0.0 / 0.1 | 0.0 / 0.0 / 0.3 | 0.0 / 0.0 / 0.1 |
+| Episodes of a show, with cards | 0.1 / 0.1 / 0.3 | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.3 |
+| Cards of 60 shows | 1.2 / 1.3 / 3.0 | 1.3 / 1.4 / 3.0 | 1.3 / 1.4 / 3.0 |
+| Folder: the root of the source | 0.9 / 1.0 / 2.6 | 5.4 / 5.9 / 8.1 | 2.7 / 2.9 / 5.5 |
+| Counts of the Library page | 2.0 / 2.1 / 3.9 | 11.0 / 12.6 / 15.1 | 9.4 / 10.2 / 14.6 |
+| **Budget for a list, p95** | **10** | **30** | **30** |
+| Both kinds by length, all (no limit) | 2.5 / 2.6 / 4.5 | 15.6 / 17.6 / 19.3 | 10.9 / 12.0 / 14.5 |
+| Both kinds by length, unwatched (no limit) | 4.1 / 4.7 / 6.7 | 26.0 / 28.8 / 31.2 | 17.1 / 19.4 / 22.4 |
+| Both kinds by length, in progress (no limit) | 4.0 / 4.6 / 6.6 | 26.6 / 29.1 / 34.6 | 15.8 / 17.7 / 20.3 |
+| Search "s" | 2.9 / 3.3 / 5.0 | 15.8 / 17.7 / 21.3 | 12.9 / 14.1 / 17.9 |
+| Search with a Chinese letter | 2.5 / 2.7 / 4.5 | 13.7 / 15.4 / 17.8 | 11.5 / 12.9 / 17.0 |
+| **Budget for a search, p95** | – | **50** | **50** |
+
+While another thread writes one long batch:
+
+| Question | 10,000 items | 50,000 items |
+|---|---|---|
+| Row: recently added | 1.5 / 1.7 / 5.0 | 1.5 / 1.7 / 3.4 |
+| Row: unwatched | 2.8 / 3.1 / 4.8 | 3.3 / 3.6 / 5.3 |
+| Row: shows | 1.5 / 1.6 / 3.3 | 1.6 / 1.7 / 3.4 |
+| Row: top rated | 0.6 / 0.6 / 2.2 | 0.6 / 0.7 / 1.3 |
+| Row: documentaries | 0.8 / 0.9 / 1.8 | 2.1 / 2.3 / 4.6 |
+| Row: continue watching | 3.8 / 4.4 / 6.1 | 16.1 / 18.2 / 21.9 |
+| The hero, 5 titles | 4.1 / 4.6 / 6.2 | 17.1 / 19.1 / 21.6 |
+
+With half of the files hidden, looking up what is hidden takes 19.5 ms once, and the row recently added after
+`set_position` takes 3.9 / 4.8 / 6.8. With half of 10,000 files hidden, the genres of films take 1.8 / 2.0 / 3.7 and those of
+shows 0.6 / 0.7 / 2.3.
+
+- Every list that a screen asks for is within its budget in every run, in these libraries, half hidden and
+  [after a first scan](#after-a-first-scan).
+- The unwatched and in-progress grids of both kinds, with no limit, were measured only in the order by length. They are at
+  the budget of 30 ms with 50,000 items: in these runs their medians are 28.8 to 29.9 ms at p95 with one run at 30.7, and
+  earlier runs of the same day had up to 38.6 ms under load. They are recorded as over the budget and do not stop the
+  change. The other orders of these grids were not measured; the trial of the
+  [plan](../superpowers/plans/2026-12-28-phase1-step11-3-db-reads.md) had the order by title at 33.7 ms (p95, SQLite from
+  Python).
+- Continue watching also offers the next episode since step 11 and costs far more than the 0.3 ms of
+  [2026-12-25](#library-queries-with-cached-hidden-sets-2026-12-25). The first form of the query was over the budget at
+  50,000 items (128 ms at p95 in a first run), because it searched for the next episode once for every played episode. It
+  now picks the last played episode of a show first and searches once per show.
+- No index on `user.db` was added.
+
+Writing the made-up library (median of three runs, taken in turn), without and with version 2 of `library.db` (the
+length column, its triggers and the new indexes):
+
+| Items | Version 1, as on `main` | Version 2 |
+|---|---|---|
+| 10,000 | 3.8 s | 8.2 s |
+| 50,000 | 25.5 s | 49.6 s |
+
+Version 2 about doubles the time to write a library from nothing. It still writes about 1,000 files a second here, and
+the budget for scanning is 20.
+
+Opening a version 1 library, which migrates it to version 2, took 64 ms at 10,000 items and 330 ms at 50,000 (median of
+three, timed by hand with a throwaway program); opening it again took 1 ms. `library.db` is not backed up
+([ADR-0027](../adr/0027-data-lifecycle.md)).
+
+### After a first scan
+A first scan can give every title the same `added` time. `measure` also asks every question on such libraries, in which
+six further genres have one film and one show each, those added to the library first. The same three runs. ms,
+p50 / p95 / longest:
+
+| Question | 10,000 items | 50,000 items |
+|---|---|---|
+| Row: recently added | 1.4 / 1.5 / 3.0 | 1.4 / 1.5 / 5.4 |
+| Row: continue watching | 3.4 / 3.8 / 7.5 | 15.6 / 17.7 / 21.1 |
+| The hero, 5 titles | 3.6 / 4.1 / 7.9 | 16.3 / 18.3 / 22.4 |
+| Genres of films | 4.2 / 4.6 / 6.3 | 23.8 / 26.3 / 40.7 |
+| Genres of shows | 1.0 / 1.1 / 1.9 | 5.4 / 5.9 / 8.9 |
+| **Budget for a list, p95** | **10** | **30** |
+
+- The genres and their pictures come from one pass over the titles, grouped by genre and `added` time, with no lookup
+  for each genre. A genre that few titles have does not change their cost. Many different `added` times do: in the
+  independent review, with 25,000 films, p95 was 24.5 ms with one shared time and 38.2 ms with a time of its own for each
+  film. The libraries of 50,000 items measured here hold about 21,500 visible films; a library of 50,000 films took
+  about 52 ms at p95 in the review, over the budget.
+- Two forms with a lookup for each genre were over the budget. Among the titles added at the latest time, from the highest
+  id down, the genres of films took 18.0 ms at p95 with 10,000 items and 99.5 ms with 50,000 after a first scan (one run;
+  the independent review measured up to 467 ms). Through the index `item_genres_by_genre` they took 86.5 ms with 50,000
+  items in the libraries above and 111.6 ms half hidden (three runs), because a genre was walked from the highest id down
+  and the genres of the episodes came first.

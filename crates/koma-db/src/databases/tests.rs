@@ -6,10 +6,12 @@ use super::*;
 
 /// One more version of both files, as a later Koma would bring.
 const LATER: Schemas = Schemas {
-    library: &[CURRENT.library[0], FILMS],
+    library: &[CURRENT.library[0], CURRENT.library[1], FILMS],
     user: &[CURRENT.user[0], FILMS],
 };
 const FILMS: &str = "CREATE TABLE films (title TEXT);";
+/// A `library.db` of version 1, as it was released, with synthetic rows.
+const VERSION_1: &str = include_str!("../../tests/fixtures/library-v1.sql");
 
 struct Folder(TempDir);
 
@@ -161,11 +163,96 @@ fn a_newer_library_is_refused() {
     let error = Databases::open_with(&folder.data(), current_user).err();
     let newer = DbError::Newer {
         file: DbFile::Library,
-        schema: 2,
+        schema: 3,
         koma: env!("CARGO_PKG_VERSION").to_owned(),
     };
     assert_eq!(error, Some(newer));
     assert!(folder.path("library.db").exists());
+}
+
+/// The name and the text of everything in the schema.
+fn schema_of(sql: &str) -> Vec<(String, Option<String>)> {
+    let connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch(sql).unwrap();
+    let mut statement = connection
+        .prepare("SELECT name, sql FROM sqlite_schema ORDER BY name")
+        .unwrap();
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    rows.unwrap().map(Result::unwrap).collect()
+}
+
+#[test]
+fn version_1_of_the_library_is_what_was_released() {
+    assert_eq!(schema_of(VERSION_1), schema_of(CURRENT.library[0]));
+}
+
+#[test]
+fn a_library_of_version_1_is_brought_to_the_current_version() {
+    let folder = Folder::new();
+    // The source of the rows of the fixture.
+    let source = folder.open().user().add_source("Films", "/films").unwrap();
+    assert_eq!(source.0, 1);
+    let id = sqlite::meta(&folder.open().user.connection(), DbFile::User, "id")
+        .unwrap()
+        .unwrap();
+    for name in ["library.db", "library.db-wal", "library.db-shm"] {
+        files::remove(&folder.path(name)).unwrap();
+    }
+    let connection = Connection::open(folder.path("library.db")).unwrap();
+    connection.execute_batch(VERSION_1).unwrap();
+    sqlite::set_meta(&connection, DbFile::Library, "user", &id).unwrap();
+    let count = |connection: &Connection, table: &str| -> i64 {
+        let sql = format!("SELECT count(*) FROM {table}");
+        connection.query_row(&sql, [], |row| row.get(0)).unwrap()
+    };
+    let tables = ["items", "files", "item_files", "item_genres"];
+    let before = tables.map(|table| count(&connection, table));
+    drop(connection);
+
+    let databases = folder.open();
+    assert_eq!(databases.library_state(), LibraryState::Kept);
+    let library = sqlite::lock(&databases.library);
+    let version: u32 = library
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    // `episodes_by_show` has taken the place of the index by show.
+    let old: i64 = library
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'items_by_show'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old, 0);
+    let mut statement = library
+        .prepare("SELECT length FROM items ORDER BY id")
+        .unwrap();
+    let lengths: Vec<Option<i64>> = statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let seconds = |seconds: i64| Some(seconds * 1_000_000_000);
+    // The parts of a film add up, a part without a duration leaves the running time, and a show has none.
+    assert_eq!(
+        lengths,
+        [
+            seconds(6200),
+            seconds(5500),
+            seconds(5400),
+            None,
+            seconds(42),
+            None,
+            seconds(1400),
+            seconds(900)
+        ]
+    );
+    assert_eq!(tables.map(|table| count(&library, table)), before);
+    drop(statement);
+    drop(library);
+    assert_eq!(databases.search("harbour").unwrap().films.len(), 1);
+    assert!(!folder.path("backups").exists());
 }
 
 #[test]
@@ -408,7 +495,10 @@ fn a_newer_file_with_unknown_syntax_is_newer_and_not_damaged() {
         let error = Databases::open_with(&folder.data(), schemas).err();
         let newer = DbError::Newer {
             file,
-            schema: 2,
+            schema: match file {
+                DbFile::Library => 3,
+                DbFile::User => 2,
+            },
             koma: "unknown".to_owned(),
         };
         assert_eq!(error, Some(newer));
