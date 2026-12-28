@@ -35,10 +35,12 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
   show of them; `item_details(item)`, `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards` and `item_details`, which answer for any id they are given.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
+- `look_at_user(folder)`: tells before `open` whether `user.db` is missing and how many backups there are, as `UserFile`.
+  It reads names and sizes only, so a program can ask the user first and a kill while it asks loses nothing.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
-- `DbFile`, `DbError`, `ItemMetadata`, `ItemDetails`, `LibraryState`, `UserState`, `Backup`.
+- `DbFile`, `DbError`, `ItemMetadata`, `ItemDetails`, `LibraryState`, `UserState`, `UserFile`, `Backup`.
 
 ## Invariants
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.

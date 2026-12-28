@@ -575,3 +575,65 @@ fn a_restored_copy_that_is_not_needed_is_deleted() {
     // Otherwise it would come back when `user.db` is missing one day.
     assert!(!folder.path(RESTORED).exists());
 }
+
+#[test]
+fn looking_creates_nothing() {
+    let folder = Folder::new();
+    assert_eq!(
+        look_at_user(&folder.data()),
+        Ok(UserFile {
+            missing: true,
+            backups: 0
+        })
+    );
+    assert!(!folder.data().exists());
+}
+
+#[test]
+fn a_user_file_that_is_gone_or_empty_is_missing() {
+    let folder = Folder::with_backup("old");
+    assert_eq!(
+        look_at_user(&folder.data()),
+        Ok(UserFile {
+            missing: false,
+            backups: 1
+        })
+    );
+    fs::write(folder.path("user.db"), "").unwrap();
+    assert_eq!(
+        look_at_user(&folder.data()),
+        Ok(UserFile {
+            missing: true,
+            backups: 1
+        })
+    );
+    fs::write(folder.path(RESTORED), "x").unwrap();
+    assert_eq!(
+        look_at_user(&folder.data()).map(|user| user.missing),
+        Ok(true)
+    );
+    fs::remove_file(folder.path("user.db")).unwrap();
+    assert_eq!(
+        look_at_user(&folder.data()).map(|user| user.missing),
+        Ok(false)
+    );
+    fs::remove_file(folder.path(RESTORED)).unwrap();
+    assert_eq!(
+        look_at_user(&folder.data()).map(|user| user.missing),
+        Ok(true)
+    );
+}
+
+#[test]
+fn backups_that_cannot_be_listed_are_an_error_and_not_none() {
+    let folder = Folder::new();
+    fs::create_dir_all(folder.data()).unwrap();
+    fs::write(folder.path("backups"), "").unwrap();
+    assert!(matches!(look_at_user(&folder.data()), Err(DbError::Io(_))));
+}
+
+#[test]
+fn a_file_that_cannot_be_looked_at_is_an_error_and_not_missing() {
+    let error = look_at_user(Path::new("a\0b"));
+    assert_eq!(error, Err(DbError::Io(io::ErrorKind::InvalidInput)));
+}

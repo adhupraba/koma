@@ -54,6 +54,41 @@ pub struct Backup {
     pub made: SystemTime,
 }
 
+/// What lies in the place of `user.db` before [`Databases::open`] touches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserFile {
+    /// There is no file, or an empty one, and no restored one that waits to take its place.
+    pub missing: bool,
+    /// How many backups there are.
+    pub backups: usize,
+}
+
+/// Looks at `user.db` in `folder` before it is opened. It reads names and sizes only, and changes and creates nothing.
+///
+/// [`Databases::open`] creates a missing `user.db` and tells only that one time that backups exist, so whether to ask
+/// the user has to be settled before it.
+///
+/// # Errors
+/// [`DbError::Io`] when the folder of the backups or the file cannot be read.
+pub fn look_at_user(folder: &Path) -> Result<UserFile, DbError> {
+    let missing = match fs::metadata(folder.join(DbFile::User.name())) {
+        Ok(file) => Ok(file.len() == 0),
+        // `open` puts a restored copy in place only when there is no `user.db`; beside an empty one it deletes it.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            files::exists(&folder.join(RESTORED)).map(|pending| !pending)
+        }
+        Err(error) => Err(error),
+    };
+    missing
+        .and_then(|missing| {
+            sqlite::backups(folder).list().map(|backups| UserFile {
+                missing,
+                backups: backups.len(),
+            })
+        })
+        .map_err(DbError::from)
+}
+
 /// The two open databases. No `Debug`, because a `Connection` prints its path.
 ///
 /// Any thread can use them. Each file has a lock of its own, so what is saved in `user.db` never waits for a scan that writes
