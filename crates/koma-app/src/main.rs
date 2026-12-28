@@ -1,13 +1,16 @@
 //! The `koma` program: wiring only (excluded from coverage, see docs/testing/coverage-exclusions.md).
 
-#![forbid(unsafe_code)]
+// ADR-0019: only `gpu::activate_wayland_surface` may contain `unsafe`; `window.rs` forbids it.
+#![deny(unsafe_code)]
 // Release builds are GUI programs on Windows: no console window opens with them.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod gpu;
+mod window;
 
 use std::process::ExitCode;
 
 use koma_app::run::{self, Host};
-use koma_app::startup::Answer;
 
 fn main() -> ExitCode {
     // `args` panics on an argument that is not Unicode.
@@ -30,8 +33,9 @@ fn main() -> ExitCode {
                 dirs: &koma_platform::AppDirs::locate,
                 on_panic: &koma_app::crash::install_hook,
                 subscribe: &koma_app::logging::subscribe,
-                // There is no window to ask in yet, and nothing may be replaced without an answer.
-                ask: &|_| Answer::Quit,
+                activation_token: &koma_platform::launch_activation_token,
+                notify_running: &koma_platform::notify_running,
+                run_session: &window::run,
                 expired: || std::process::abort(),
             };
             run::finish(run::run(launch, version, &host), version, out)

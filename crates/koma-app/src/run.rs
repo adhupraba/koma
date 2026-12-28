@@ -1,12 +1,13 @@
-//! Joins the parts: Koma starts and ends safely. Pull request 2 of step 11 shows the window between the two.
+//! Joins the parts: Koma starts, opens its window (or runs headlessly in tests), and ends safely.
 
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use anyhow::Context;
 use koma_core::Redacted;
-use koma_platform::{AppDirs, DirsError, InstanceError};
+use koma_platform::{AppDirs, DirsError, HandoverError, InstanceError, resolve_launch_path};
 use tracing::Level;
 
 use crate::cli::Launch;
@@ -15,7 +16,24 @@ use crate::logfile::{LOG_FILE_BYTES, LOG_FILES, LogFiles};
 use crate::logging::{LogLines, LogThread, WAITING_LINES};
 use crate::session::Session;
 use crate::shutdown::{SHUTDOWN_LIMIT, Shutdown, Stage, start_watchdog};
-use crate::startup::{Answer, DataFolder, Question, open_databases};
+use crate::startup::{Answer, DataFolder, Question, open_databases_in};
+
+/// Context passed to the session runner once folders, lock, log, and session marker are ready.
+pub struct SessionContext<'a> {
+    /// Path to the locked data folder.
+    pub data_path: &'a Path,
+    /// Product version string.
+    pub version: &'a str,
+    /// Command-line launch options.
+    pub launch: &'a Launch,
+    /// Marks the start-up as succeeded after databases open and the first frame renders.
+    pub session: Session,
+    /// Called on the watchdog thread if shutdown exceeds 3 s.
+    pub expired: fn(),
+}
+
+/// Callback that notifies an already-running Koma instance of a second launch.
+type NotifyFn<'a> = &'a dyn Fn(Option<&Path>, Option<&str>) -> Result<(), HandoverError>;
 
 /// What the program takes from outside, so that a test can give its own.
 pub struct Host<'a> {
@@ -25,8 +43,12 @@ pub struct Host<'a> {
     pub on_panic: &'a dyn Fn(CrashFolder, &str),
     /// Makes these lines the log of the program, up to this level.
     pub subscribe: &'a dyn Fn(LogLines, Level),
-    /// Asks the user about `user.db`.
-    pub ask: &'a dyn Fn(Question) -> Answer,
+    /// Reads the activation token from the launching environment.
+    pub activation_token: &'a dyn Fn() -> Option<String>,
+    /// Notifies an already-running Koma instance to raise its window and optionally open `file`.
+    pub notify_running: NotifyFn<'a>,
+    /// Runs the application session (real window or headless fake).
+    pub run_session: &'a dyn Fn(SessionContext<'_>) -> anyhow::Result<Ended>,
     /// Called on the watchdog's thread 3 s after the shutdown began, unless the process has ended by then.
     pub expired: fn(),
 }
@@ -34,18 +56,23 @@ pub struct Host<'a> {
 /// How a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// Koma started and ended.
+    /// Koma started and ended cleanly.
     Normally,
-    /// Another Koma runs. Nothing was touched.
+    /// Another Koma runs and could not be reached. Nothing was touched.
     AlreadyRunning,
+    /// Another Koma runs and received the activation request. Nothing was touched.
+    HandedOver,
     /// The user quit at the question about `user.db`.
     Quit,
+    /// A worker did not exit within the shutdown limit; databases and lock stay held until exit.
+    Unjoined,
 }
 
 /// Starts Koma and ends it again.
 ///
-/// The order is fixed: folders, crash reporter, the single-instance lock, log, session marker, databases; then the
-/// shutdown, the end of the log, and last the lock.
+/// The order is fixed: folders, crash reporter, the single-instance lock (handing over to the
+/// running instance when already held), log, session marker, session runner, end of the log, and
+/// last the lock (kept held when a worker could not be joined per ADR-0066).
 ///
 /// # Errors
 /// What stops Koma from starting. The messages hold no path.
@@ -55,7 +82,19 @@ pub fn run(launch: &Launch, version: &str, host: &Host<'_>) -> anyhow::Result<En
     (host.on_panic)(reports.clone(), version);
     let data = match DataFolder::take(&dirs.data) {
         Ok(data) => data,
-        Err(InstanceError::AlreadyRunning) => return Ok(Ended::AlreadyRunning),
+        Err(InstanceError::AlreadyRunning) => {
+            let cwd = std::env::current_dir().ok();
+            let file = launch
+                .file
+                .as_deref()
+                .map(|path| resolve_launch_path(path, cwd.as_deref()));
+            let token = (host.activation_token)();
+            return if (host.notify_running)(file.as_deref(), token.as_deref()).is_ok() {
+                Ok(Ended::HandedOver)
+            } else {
+                Ok(Ended::AlreadyRunning)
+            };
+        }
         Err(error) => return Err(error).context("cannot use the data folder"),
     };
     // Without a usable log folder Koma goes on without a log.
@@ -65,17 +104,21 @@ pub fn run(launch: &Launch, version: &str, host: &Host<'_>) -> anyhow::Result<En
     if let Some(log) = &log {
         (host.subscribe)(log.lines(), launch.log_level.unwrap_or(Level::INFO));
     }
-    let ended = session(launch, version, host, &data, &reports);
+    let ended = run_in_session(launch, version, host, &data, &reports);
     if let Some(log) = log {
         log.finish();
     }
-    // The lock is the last to go.
-    drop(data);
+    // The lock is the last to go; an unjoined worker keeps it until process exit (ADR-0066).
+    if matches!(ended, Ok(Ended::Unjoined)) {
+        std::mem::forget(data);
+    } else {
+        drop(data);
+    }
     ended
 }
 
-/// The part of the run that has a session marker: from the start of the databases to the end of the shutdown.
-fn session(
+/// The part of the run that has a session marker.
+fn run_in_session(
     launch: &Launch,
     version: &str,
     host: &Host<'_>,
@@ -95,10 +138,30 @@ fn session(
         crashed,
         "starting"
     );
+    let context = SessionContext {
+        data_path: data.path(),
+        version,
+        launch,
+        session,
+        expired: host.expired,
+    };
+    (host.run_session)(context)
+}
+
+/// Runs the database start-up and orderly shutdown without opening a window (used by tests and
+/// headless callers).
+///
+/// # Errors
+/// Returns an error when the databases cannot be opened.
+pub fn run_headless(
+    context: SessionContext<'_>,
+    ask: &dyn Fn(Question) -> Answer,
+) -> anyhow::Result<Ended> {
     let since = Instant::now();
     let clock = move || since.elapsed();
     let mut shutdown = Shutdown::new(SHUTDOWN_LIMIT, &clock);
-    let ended = match open_databases(data, &mut |question| (host.ask)(question)) {
+    let session = context.session;
+    let ended = match open_databases_in(context.data_path, &mut |question| ask(question)) {
         Ok(Some(opened)) => {
             session.started();
             shutdown.on(Stage::Databases, move |_| {
@@ -116,25 +179,38 @@ fn session(
     };
     // Also when the start failed: only a crash leaves the marker.
     shutdown.on(Stage::End, move |_| session.end());
-    let watchdog = start_watchdog(SHUTDOWN_LIMIT, host.expired).err();
+    let watchdog = start_watchdog(SHUTDOWN_LIMIT, context.expired).err();
     let panicked = shutdown.run_through(Stage::End);
     let watchdog_failed = watchdog.as_ref().map(io::Error::kind);
     tracing::info!(?panicked, ?watchdog_failed, "shut down");
     ended
 }
 
-/// The exit code and the line for the terminal: `Koma <version>`, or why it did not start (exit code 1).
+/// The exit code and optional line for the terminal.
 pub fn finish(ended: anyhow::Result<Ended>, version: &str, out: &mut dyn Write) -> ExitCode {
     let (code, line) = match ended {
-        Ok(Ended::Normally) => (ExitCode::SUCCESS, format!("Koma {version}")),
-        Ok(Ended::AlreadyRunning) => (ExitCode::FAILURE, "Koma is already running.".to_owned()),
+        Ok(Ended::Normally) => (ExitCode::SUCCESS, Some(format!("Koma {version}"))),
+        Ok(Ended::HandedOver) => (ExitCode::SUCCESS, None),
+        Ok(Ended::AlreadyRunning) => (
+            ExitCode::FAILURE,
+            Some("Koma is already running.".to_owned()),
+        ),
         Ok(Ended::Quit) => (
             ExitCode::FAILURE,
-            "Koma did not start: user.db is missing or damaged. Nothing was changed.".to_owned(),
+            Some(
+                "Koma did not start: user.db is missing or damaged. Nothing was changed."
+                    .to_owned(),
+            ),
         ),
-        Err(error) => (ExitCode::FAILURE, format!("error: {error:#}")),
+        Ok(Ended::Unjoined) => (
+            ExitCode::FAILURE,
+            Some("Koma did not finish shutting down cleanly.".to_owned()),
+        ),
+        Err(error) => (ExitCode::FAILURE, Some(format!("error: {error:#}"))),
     };
-    let _ = writeln!(out, "{line}");
+    if let Some(line) = line {
+        let _ = writeln!(out, "{line}");
+    }
     code
 }
 

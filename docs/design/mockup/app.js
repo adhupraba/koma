@@ -797,6 +797,11 @@ function onlineSheet() {
   openSheet({title: 'Titles are looked up online', width: 480, body: '<p style="color:var(--ivory-2);line-height:calc(var(--nlh-u) * 1.27)">Koma looks up your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never your files. To stop this, turn on Offline mode in Settings, Metadata.</p>',
     foot: '<button class="btn sm ghost" data-act="online-settings">Open Settings</button><button class="btn sm primary" data-close>OK</button>'});
 }
+// Shown at start-up when user.db is damaged or missing with backups (UI spec §3).
+function restoreSheet() {
+  openSheet({title: 'Your Koma data is damaged', width: 480, body: '<p style="color:var(--ivory-2);line-height:calc(var(--nlh-u) * 1.27)">Koma could not read your watch history, sources and settings. You can restore the newest backup, start with empty data, or quit without changing anything.</p>',
+    foot: '<button class="btn sm ghost" data-close>Quit</button><button class="btn sm ghost" data-close>Start empty</button><button class="btn sm primary" data-close>Restore backup</button>'});
+}
 // For a title that needs review there is no current match; any choice settles it.
 function editMetaSheet(x, review) {
   const cands = review ? review.ids.map(byId) : [x, ...CATALOGUE.filter(o => o !== x && o.motif === x.motif).slice(0, 2)];
@@ -1165,7 +1170,7 @@ document.addEventListener('keydown', e => {
 const MOCK = [
   ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Shows', 'shows'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Drive not connected', 'folder:travel'], ['Empty folder', 'folder:nas/Home video'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
   ['Player', [['Player', 'player:lantern'], ['Paused', 'player-paused'], ['Gear menu', 'player-menu'], ['Advanced options', 'player-adv'], ['Chapters', 'player-chapters'], ['Playback stats', 'player-stats'], ['Up next', 'player-upnext'], ['Picture in picture', 'player-pip']]],
-  ['Sheets and menus', [['Add files', 'sheet:add-share'], ['Add an SMB share', 'sheet:add-smb'], ['Connecting', 'sheet:add-smb-connecting'], ['Edit Home', 'sheet:edit-home'], ['Search metadata', 'sheet:edit-meta'], ['Confirm', 'sheet:confirm'], ['First start notice', 'sheet:online'], ['About Koma', 'sheet:about'], ['Get more subtitles', 'sheet:subs'], ['App menu', 'menu:app'], ['Sort and filter', 'menu:sort'], ['Card context menu', 'menu:ctx'], ['Season picker', 'menu:season'], ['Toast', 'toast']]],
+  ['Sheets and menus', [['Add files', 'sheet:add-share'], ['Add an SMB share', 'sheet:add-smb'], ['Connecting', 'sheet:add-smb-connecting'], ['Edit Home', 'sheet:edit-home'], ['Search metadata', 'sheet:edit-meta'], ['Confirm', 'sheet:confirm'], ['First start notice', 'sheet:online'], ['Database recovery', 'sheet:restore'], ['About Koma', 'sheet:about'], ['Get more subtitles', 'sheet:subs'], ['App menu', 'menu:app'], ['Sort and filter', 'menu:sort'], ['Card context menu', 'menu:ctx'], ['Season picker', 'menu:season'], ['Toast', 'toast']]],
 ];
 function syncMock() { $$('#mock [data-pref]').forEach(b => b.classList.toggle('on', ({bg: prefs.bg, m: prefs.reduced ? 'reduced' : 'full', os})[b.dataset.pref] === b.dataset.v)); }
 function buildMock() {
@@ -1217,7 +1222,7 @@ function runScreen(s) {
     case 'player-upnext': tab('home'); openPlayer('static'); return after(() => { V.currentTime = (V.duration || 160.45) - 19; syncTime(); }, 700);
     case 'player-pip': tab('home'); openPlayer('lantern'); return after(() => togglePip(true), 600);
     case 'sheet': if (arg === 'online') prefs.empty = true; tab('home');
-      return after(() => ({'add-share': () => addShareSheet(), 'add-smb': () => addShareSheet('SMB (Windows share)'), 'add-smb-connecting': () => addShareSheet('SMB (Windows share)'), 'edit-home': editHomeSheet, 'edit-meta': () => editMetaSheet(byId('lantern')), confirm: () => confirmSheet('Refresh all metadata?', 'Koma downloads details and artwork again for every film and show. Your watched state, ratings and edits are kept.', 'Refresh', () => {}), online: onlineSheet, about: aboutSheet, subs: subsSearchSheet})[arg](), 300);
+      return after(() => ({'add-share': () => addShareSheet(), 'add-smb': () => addShareSheet('SMB (Windows share)'), 'add-smb-connecting': () => addShareSheet('SMB (Windows share)'), 'edit-home': editHomeSheet, 'edit-meta': () => editMetaSheet(byId('lantern')), confirm: () => confirmSheet('Refresh all metadata?', 'Koma downloads details and artwork again for every film and show. Your watched state, ratings and edits are kept.', 'Refresh', () => {}), online: onlineSheet, restore: restoreSheet, about: aboutSheet, subs: subsSearchSheet})[arg](), 300);
     case 'menu': {
       if (arg === 'app') { tab('home'); return after(() => appMenu($('[data-act=app-menu]')), 300); }
       if (arg === 'sort') { tab('films'); return after(() => sortMenu($('[data-act=sort-menu]', topPage().el), 'films'), 300); }

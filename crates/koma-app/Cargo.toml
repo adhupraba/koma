@@ -26,11 +26,27 @@ koma-core = { path = "../koma-core" }
 koma-db = { path = "../koma-db" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
 koma-platform = { path = "../koma-platform" }
+koma-render = { path = "../koma-render" }
 koma-subs = { path = "../koma-subs" }
+koma-ui = { path = "../koma-ui" }
+slint = { version = "~1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-skia",
+    "unstable-wgpu-30",
+    "unstable-winit-030",
+] }
 thiserror = "2.0.21"
 toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Load libfontconfig.so.1 at run time when its pkg-config file is absent (matches koma-ui and koma-viewer).
+i-slint-common = { version = "~1.19.1", features = ["fontconfig-dlopen"] }
+# Extract live Wayland display/surface handles from winit to activate the existing window (V-118).
+raw-window-handle = "0.6.2"
 
 # Windows only: CI builds natively on each OS, never cross-compiles, so build.rs selects by `cfg` alone.
 [target.'cfg(windows)'.build-dependencies]

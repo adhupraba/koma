@@ -21,6 +21,7 @@ struct Case {
     dir: TempDir,
     subscribed: RefCell<Vec<Level>>,
     asked: Cell<u32>,
+    notified: RefCell<Vec<(Option<PathBuf>, Option<String>)>>,
 }
 
 impl Case {
@@ -29,6 +30,7 @@ impl Case {
             dir: tempfile::tempdir().unwrap(),
             subscribed: RefCell::new(Vec::new()),
             asked: Cell::new(0),
+            notified: RefCell::new(Vec::new()),
         }
     }
 
@@ -36,25 +38,44 @@ impl Case {
         dirs_below(self.dir.path())
     }
 
-    /// Runs with fakes that record; `ask` answers Quit and `expired` does nothing.
-    fn run(&self, launch: &Launch) -> anyhow::Result<Ended> {
+    /// Runs headlessly with fakes that record.
+    fn run_with_handover(
+        &self,
+        launch: &Launch,
+        handover: Result<(), HandoverError>,
+    ) -> anyhow::Result<Ended> {
         let dirs = || Ok(self.dirs());
         let on_panic = |_: CrashFolder, _: &str| {};
         let subscribe = |_: LogLines, level: Level| self.subscribed.borrow_mut().push(level);
-        let ask = |_: Question| {
-            self.asked.set(self.asked.get() + 1);
-            // A mistake that asks again and again must fail here and not run for ever.
-            assert_eq!(self.asked.get(), 1);
-            Answer::Quit
+        let activation_token = || Some("tok-1".to_owned());
+        let notify_running = |file: Option<&Path>, token: Option<&str>| {
+            self.notified
+                .borrow_mut()
+                .push((file.map(Path::to_path_buf), token.map(str::to_owned)));
+            handover
+        };
+        let run_session = |context: SessionContext<'_>| {
+            run_headless(context, &|_: Question| {
+                self.asked.set(self.asked.get() + 1);
+                // A mistake that asks again and again must fail here and not run for ever.
+                assert_eq!(self.asked.get(), 1);
+                Answer::Quit
+            })
         };
         let host = Host {
             dirs: &dirs,
             on_panic: &on_panic,
             subscribe: &subscribe,
-            ask: &ask,
+            activation_token: &activation_token,
+            notify_running: &notify_running,
+            run_session: &run_session,
             expired: || {},
         };
         run(launch, "0.1.0", &host)
+    }
+
+    fn run(&self, launch: &Launch) -> anyhow::Result<Ended> {
+        self.run_with_handover(launch, Err(HandoverError::Unsupported))
     }
 }
 
@@ -84,12 +105,30 @@ fn the_log_level_comes_from_the_command_line() {
 }
 
 #[test]
-fn a_second_launch_touches_nothing() {
+fn a_second_launch_hands_over_or_fails_without_touching_anything() {
     let case = Case::new();
     let dirs = case.dirs();
     let first = DataFolder::take(&dirs.data).unwrap();
     fs::write(dirs.data.join("session"), "running").unwrap();
-    assert_eq!(case.run(&Launch::default()).unwrap(), Ended::AlreadyRunning);
+    let launch = Launch {
+        file: Some(PathBuf::from("rel/film.mkv")),
+        ..Launch::default()
+    };
+    assert_eq!(
+        case.run_with_handover(&launch, Ok(())).unwrap(),
+        Ended::HandedOver
+    );
+    let sent = case.notified.borrow();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].0.as_ref().unwrap().is_absolute());
+    assert!(sent[0].0.as_ref().unwrap().ends_with("rel/film.mkv"));
+    assert_eq!(sent[0].1.as_deref(), Some("tok-1"));
+    drop(sent);
+    assert_eq!(
+        case.run_with_handover(&Launch::default(), Err(HandoverError::Unavailable))
+            .unwrap(),
+        Ended::AlreadyRunning
+    );
     assert_eq!(
         fs::read_to_string(dirs.data.join("session")).unwrap(),
         "running"
@@ -145,11 +184,36 @@ fn without_folders_koma_does_not_start() {
         dirs: &dirs,
         on_panic: &|_, _| unreachable!(),
         subscribe: &|_, _| unreachable!(),
-        ask: &|_| unreachable!(),
+        activation_token: &|| unreachable!(),
+        notify_running: &|_, _| unreachable!(),
+        run_session: &|_| unreachable!(),
         expired: || {},
     };
     let error = run(&Launch::default(), "0.1.0", &host).unwrap_err();
     assert_eq!(format!("{error:#}"), "the user's home folder is not known");
+}
+
+#[test]
+fn an_unjoined_worker_keeps_the_lock_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dirs_below(dir.path()).data;
+    let host = Host {
+        dirs: &|| Ok(dirs_below(dir.path())),
+        on_panic: &|_, _| {},
+        subscribe: &|_, _| {},
+        activation_token: &|| None,
+        notify_running: &|_, _| Err(HandoverError::Unsupported),
+        run_session: &|_| Ok(Ended::Unjoined),
+        expired: || {},
+    };
+    assert_eq!(
+        run(&Launch::default(), "0.1.0", &host).unwrap(),
+        Ended::Unjoined
+    );
+    assert_eq!(
+        DataFolder::take(&data).unwrap_err(),
+        InstanceError::AlreadyRunning
+    );
 }
 
 #[test]
@@ -164,11 +228,22 @@ fn the_terminal_hears_how_it_ended() {
         (ExitCode::SUCCESS, "Koma 0.1.0\n".to_owned())
     );
     assert_eq!(
+        said(Ok(Ended::HandedOver)),
+        (ExitCode::SUCCESS, String::new())
+    );
+    assert_eq!(
         said(Ok(Ended::AlreadyRunning)),
         (ExitCode::FAILURE, "Koma is already running.\n".to_owned())
     );
     let quit = "Koma did not start: user.db is missing or damaged. Nothing was changed.\n";
     assert_eq!(said(Ok(Ended::Quit)), (ExitCode::FAILURE, quit.to_owned()));
+    assert_eq!(
+        said(Ok(Ended::Unjoined)),
+        (
+            ExitCode::FAILURE,
+            "Koma did not finish shutting down cleanly.\n".to_owned()
+        )
+    );
     assert_eq!(
         said(Err(anyhow::anyhow!("made up"))),
         (ExitCode::FAILURE, "error: made up\n".to_owned())
@@ -187,7 +262,9 @@ fn the_real_log_holds_no_file_name() {
             dirs: &dirs,
             on_panic: &|_, _| {},
             subscribe: &crate::logging::subscribe,
-            ask: &|_| Answer::Quit,
+            activation_token: &|| None,
+            notify_running: &|_, _| Err(HandoverError::Unsupported),
+            run_session: &|context| run_headless(context, &|_| Answer::Quit),
             expired: || {},
         };
         let launch = Launch {

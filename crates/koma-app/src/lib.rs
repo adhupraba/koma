@@ -6,8 +6,10 @@
 pub mod cli;
 pub mod crash;
 pub mod identity;
+pub mod lifecycle;
 pub mod logfile;
 pub mod logging;
+pub mod notifier;
 pub mod run;
 pub mod session;
 pub mod shutdown;

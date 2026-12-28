@@ -240,6 +240,13 @@ fn the_hook_reports_panics_of_all_threads() {
             .unwrap()
             .join()
             .unwrap_err();
+        catch_non_fatal(|| {
+            catch_non_fatal(|| panic!("nested shutdown step")).unwrap_err();
+            assert!(in_non_fatal());
+            panic!("during shutdown");
+        })
+        .unwrap_err();
+        assert!(!in_non_fatal());
         catch_unwind(|| panic!("in the interface")).unwrap_err();
         return;
     }
@@ -272,15 +279,45 @@ fn the_hook_reports_panics_of_all_threads() {
             .1
             .as_str()
     };
+    let find_containing = |needle: &str| {
+        texts
+            .iter()
+            .find(|(_, text)| text.contains(needle))
+            .unwrap()
+            .clone()
+    };
     assert!(
-        find("error-").contains("thread: koma-jobs\nended Koma: no\n"),
+        find("error-").contains("ended Koma: no\n"),
         "{}",
         find("error-")
+    );
+    let (worker_name, worker_text) = find_containing("thread: koma-jobs\n");
+    assert!(
+        worker_name.starts_with("error-") && worker_text.contains("ended Koma: no\n"),
+        "{worker_name}: {worker_text}"
+    );
+    let (nested_name, nested_text) = find_containing("message: nested shutdown step\n");
+    assert!(
+        nested_name.starts_with("error-") && nested_text.contains("ended Koma: no\n"),
+        "{nested_name}: {nested_text}"
+    );
+    let (shutdown_name, shutdown_text) = find_containing("message: during shutdown\n");
+    assert!(
+        shutdown_name.starts_with("error-") && shutdown_text.contains("ended Koma: no\n"),
+        "{shutdown_name}: {shutdown_text}"
     );
     assert!(
         find("crash-").contains("ended Koma: yes\n"),
         "{}",
         find("crash-")
+    );
+    assert_eq!(
+        texts
+            .iter()
+            .filter(|(name, _)| name.starts_with("crash-"))
+            .count(),
+        1,
+        "only the uncaught main-thread panic is fatal"
     );
     assert!(find("crash-").contains("message: in the interface\n\n"));
     let printed = String::from_utf8_lossy(&child.stderr);
@@ -295,4 +332,34 @@ fn the_hook_reports_panics_of_all_threads() {
     {
         assert!(!text.contains("Glass Harbour"), "{text}");
     }
+}
+
+const CHILD_NON_FATAL: &str = "KOMA_TEST_CRASH_NON_FATAL";
+
+#[test]
+fn a_caught_non_fatal_main_thread_panic_sets_no_unseen_marker() {
+    if let Some(folder) = env::var_os(CHILD_NON_FATAL) {
+        install_hook(CrashFolder::new(Path::new(&folder)), "0.1.0");
+        catch_non_fatal(|| panic!("caught shutdown panic")).unwrap_err();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let child = Command::new(env::current_exe().unwrap())
+        .args([
+            "crash::tests::a_caught_non_fatal_main_thread_panic_sets_no_unseen_marker",
+            "--exact",
+            "--nocapture",
+        ])
+        .env(CHILD_NON_FATAL, dir.path())
+        .output()
+        .unwrap();
+    assert!(child.status.success());
+    let folder = CrashFolder::new(dir.path());
+    assert!(!folder.take_unseen());
+    let names: Vec<String> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names[0].starts_with("error-"), "{names:?}");
 }

@@ -20,8 +20,10 @@ fn acquires_rejects_second_holder_and_releases_on_drop() {
     assert_eq!(err, InstanceError::AlreadyRunning);
     assert_eq!(err.to_string(), "another Koma instance is already running");
 
+    let dup = first.file.try_clone().unwrap();
     drop(first);
     let second = InstanceLock::acquire(&nested).unwrap();
+    drop(dup);
     drop(second);
 }
 

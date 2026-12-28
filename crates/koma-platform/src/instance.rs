@@ -25,7 +25,15 @@ pub enum InstanceError {
 
 /// Exclusive process lock released automatically when dropped or when the process exits.
 pub struct InstanceLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        // Release the lock explicitly before closing the descriptor so a concurrent
+        // `fork()` before `exec()` holding a duplicated fd cannot keep the lock alive.
+        let _ = self.file.unlock();
+    }
 }
 
 impl fmt::Debug for InstanceLock {
@@ -53,7 +61,7 @@ impl InstanceLock {
             .open(dir.join(LOCK_FILE_NAME))
             .map_err(|err| InstanceError::Io(err.kind()))?;
         file.try_lock().map_err(map_try_lock_error)?;
-        Ok(Self { _file: file })
+        Ok(Self { file })
     }
 }
 

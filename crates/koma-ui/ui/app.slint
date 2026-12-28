@@ -1,15 +1,23 @@
 // The root of the interface: what Rust can reach, and the window.
 import { FocusBridge, KeyRoot } from "focus.slint";
 import { Layers } from "overlays/layers.slint";
+import { OverlayBridge } from "overlays/bridge.slint";
+import { RestoreBridge, Sheet } from "overlays/sheet.slint";
 import { CaptionStyle, PageBridge, WindowBridge } from "shell/bridge.slint";
+import { Page } from "shell/page.slint";
 import { Splash } from "shell/splash.slint";
+import { TopBar } from "shell/top-bar.slint";
 import { WindowButtons } from "shell/window-buttons.slint";
+import { Label } from "components/label.slint";
+import { Strings } from "strings.slint";
 import { Palette, Size, Space, Type } from "theme/theme.slint";
 
 export { FocusBridge, KeyUse } from "focus.slint";
 export { Motion, Palette, Size, Space } from "theme/theme.slint";
 export { Strings } from "strings.slint";
 export * from "overlays/bridge.slint";
+export { ButtonKind } from "components/button.slint";
+export { RestoreBridge, SheetAction } from "overlays/sheet.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "shell/bridge.slint";
 
 // The window without its content. Everything in it receives keys through the shell; the window buttons and the overlays
@@ -47,4 +55,34 @@ export component ShellWindow inherits Window {
     }
 }
 
-export component AppWindow inherits ShellWindow { }
+export component AppWindow inherits ShellWindow {
+    title: Strings.app-title;
+    preferred-width: 1.5 * Size.window-min-width;
+    preferred-height: 1.5 * Size.window-min-height;
+
+    for state in PageBridge.pages: Page {
+        page: state;
+    }
+    TopBar { }
+    for state in OverlayBridge.sheets: Rectangle {
+        width: 100%;
+        height: 100%;
+        if state.name == "restore": Sheet {
+            width: 100%;
+            height: 100%;
+            sheet: state;
+            title: RestoreBridge.title;
+            sheet-width: Size.sheet-dialog-width;
+            actions: RestoreBridge.actions;
+            acted(index) => {
+                RestoreBridge.acted(index);
+            }
+            Label {
+                style: Type.body;
+                text: RestoreBridge.body;
+                color: Palette.text-body;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

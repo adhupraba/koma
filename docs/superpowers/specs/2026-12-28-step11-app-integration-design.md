@@ -190,15 +190,15 @@ Pull request 9 is early for the same reason: if real cards miss the frame budget
 | Exact seeks take more than 500 ms on the AMD GPU | show the keyframe picture first; a known limit of the decoder, not of step 11 |
 | Shutdown freezes in a driver or on a dead mount | the watchdog; the user's changes are saved in stage 2, before anything that can hang in a driver (ADR-0066) |
 | A debug build of `koma-viewer` aborts at exit on Mesa's CPU driver, because Slint frees the queue with its thread-local data | look at it in pull request 2, which owns the order at the end |
-| A hybrid laptop starts on the GPU that does not drive the display | see the decision on the GPU below; whether Koma can tell the display's GPU before it opens the device is open **[Verify]** (V-120) |
+| A hybrid laptop starts on the GPU that does not drive the display | Wayland assigns a `wl_output` only after surface mapping; `VK_LAYER_MESA_device_select` enumerates the compositor's default GPU first, which `koma_render::open_device()` preserves; Settings GPU override (pull request 20) picks a secondary GPU (V-120 closed) |
 
 ## 8. Still to verify
 - **[Verify]** (V-116) `rfd` opens a folder picker through the desktop portal on Linux, its licence and dependencies pass `cargo deny`, and a folder chosen inside Flatpak
   stays readable after a restart. For pull request 7.
 - **[Verify]** (V-117) Flatpak gives the program an `XDG_STATE_HOME` of its own that stays between runs. For pull request 2; without it, logs go to the default folder in the sandbox and may be lost.
 - **[Verify]** (V-118) A second launch can raise the window of the first on GNOME Wayland: the activation token of the new process reaches winit. For pull request 2.
-- **[Verify]** (V-119) Inside Flatpak the program may own its application ID as a D-Bus name without a further permission. For pull request 2.
-- **[Verify]** (V-120) Koma can tell which GPU drives the display that shows its window before it opens the device, on GNOME Wayland. For pull request 2.
+- **[Verify]** (V-119) Inside Flatpak the program may own its application ID as a D-Bus name without a further permission. For a machine with `flatpak`.
+- V-120 (closed 2026-12-28): Wayland assigns a `wl_output` only after surface mapping, so Koma relies on `VK_LAYER_MESA_device_select` ordering (preserved by `koma_render::open_device()`) and the Settings GPU override in pull request 20.
 
 ## 9. Decisions
 The owner delegated these to Claude on 2026-12-28 ("check and merge it yourself"). They are **Claude's calls**; the owner can change each of them.

@@ -25,6 +25,10 @@ tempfile = "3"
 # The timer of the runtime that `zbus` uses here.
 async-io = "2.6.0"
 futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
+# Raw display/window handles and Wayland `xdg_activation_v1` for raising an existing window (V-118).
+raw-window-handle = "0.6.2"
+wayland-client = { version = "0.31.15", features = ["dlopen", "system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # The major version and the runtime that Slint's winit backend uses, so that there is one copy. 5.19.1 is the first
 # 5.x release with the fix of RUSTSEC-2026-0724.
 zbus = { version = "5.19.1", default-features = false, features = ["async-io"] }
