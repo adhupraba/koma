@@ -2785,6 +2785,7 @@ dependencies = [
  "koma-features",
  "koma-ffmpeg",
  "koma-subs",
+ "tempfile",
  "thiserror 2.0.21",
  "toml",
  "tracing",

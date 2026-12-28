@@ -94,3 +94,4 @@ InternalName = "koma"
 [dev-dependencies]
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
+tempfile = "3"

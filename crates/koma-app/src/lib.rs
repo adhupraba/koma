@@ -5,6 +5,7 @@
 
 pub mod cli;
 pub mod identity;
+pub mod logfile;
 
 use anyhow::Context;
 use cli::{Action, Launch};
