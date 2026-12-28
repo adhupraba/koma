@@ -70,6 +70,9 @@ pub fn run(args: &[String], sys: &mut dyn System, out: &mut dyn Write) -> ExitCo
             let _ = write!(out, "{}", ffmpeg::render(os, &ffmpeg::environment(os, sys)));
             true
         }),
+        cli::Command::CrossSetup { accept_license } => {
+            tools::HostOs::current().and_then(|os| cross::setup::run(os, accept_license, sys, out))
+        }
         cli::Command::Package => tools::HostOs::current()
             .and_then(|os| package::run(os, env!("CARGO_PKG_VERSION"), sys, out))
             .map(|()| true),
@@ -113,6 +116,23 @@ mod tests {
         );
         assert_eq!(code, ExitCode::FAILURE);
         assert!(String::from_utf8(out).unwrap().starts_with("error: "));
+    }
+
+    #[test]
+    fn run_dispatches_cross_setup() {
+        let mut out = Vec::new();
+        let code = run(
+            &args(&["cross-setup"]),
+            &mut FakeSystem::default(),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        // Which reason depends on the system that runs this test.
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .starts_with("[FAILED] cross-setup: ")
+        );
     }
 
     #[test]

@@ -49,6 +49,11 @@ pub enum Command {
     FfmpegBuild,
     /// Prints the environment that makes the built FFmpeg usable.
     FfmpegEnv,
+    /// Prepares the checks of Windows and macOS on Linux.
+    CrossSetup {
+        /// Whether Microsoft's licence of the Windows SDK and C runtime is accepted.
+        accept_license: bool,
+    },
     /// Runs one test binary for the mutation gate; cargo calls it as the target runner.
     TestRunner {
         /// The test binary.
@@ -83,6 +88,8 @@ commands:
                      run only the mutation gate of ci
   mutants-full [--shard <k/n>]
                      mutation-test the whole workspace, only shard k of n when given
+  cross-setup [--accept-microsoft-license]
+                     prepare the Windows and macOS checks on Linux (ADR-0069)
   package            build and check the installable packages for this OS
   release-check --tag <tag>  check the tag names the workspace version and is on origin/main
   sign-windows <path>  sign a Windows file when KOMA_WINDOWS_* variables are set
@@ -122,6 +129,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["mutants-full"] => Ok(Command::MutantsFull { shard: None }),
         ["mutants-full", "--shard", shard] if !shard.starts_with('-') => Ok(Command::MutantsFull {
             shard: Some((*shard).to_owned()),
+        }),
+        ["cross-setup"] => Ok(Command::CrossSetup {
+            accept_license: false,
+        }),
+        ["cross-setup", "--accept-microsoft-license"] => Ok(Command::CrossSetup {
+            accept_license: true,
         }),
         ["package"] => Ok(Command::Package),
         ["release-check", "--tag", tag] => Ok(Command::ReleaseCheck {
@@ -425,6 +438,23 @@ mod tests {
             parse(&args(&["check-identity"])),
             Ok(Command::CheckIdentity)
         );
+    }
+
+    #[test]
+    fn parses_cross_setup_with_and_without_the_licence() {
+        assert_eq!(
+            parse(&args(&["cross-setup"])),
+            Ok(Command::CrossSetup {
+                accept_license: false
+            })
+        );
+        assert_eq!(
+            parse(&args(&["cross-setup", "--accept-microsoft-license"])),
+            Ok(Command::CrossSetup {
+                accept_license: true
+            })
+        );
+        assert!(parse(&args(&["cross-setup", "--accept"])).is_err());
     }
 
     #[test]

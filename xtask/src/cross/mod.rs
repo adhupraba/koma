@@ -3,6 +3,9 @@
 
 pub mod env;
 pub mod gaps;
+pub mod setup;
+
+use crate::tools::HostOs;
 
 /// The folder of everything the cross commands need; worktrees that link `.ffmpeg` share it.
 pub const DIR: &str = ".ffmpeg/cross";
@@ -18,3 +21,15 @@ const PREFIX: &str = ".ffmpeg/cross/wine";
 
 /// The build of FFmpeg and libass for Windows that CI made.
 const FFMPEG: &str = ".ffmpeg/cross/ffmpeg";
+
+/// cargo-xwin's cache, which holds Microsoft's SDK and C runtime.
+const XWIN: &str = ".ffmpeg/cross/xwin";
+
+/// Says why the cross commands cannot run on `os`.
+fn linux_only(os: HostOs) -> Result<(), String> {
+    if os == HostOs::Linux {
+        Ok(())
+    } else {
+        Err("runs on Linux only; on this system `cargo xtask ci` does the job".to_owned())
+    }
+}
