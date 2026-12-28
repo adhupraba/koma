@@ -15,7 +15,6 @@ pub(crate) fn show_error(title: &str, body: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::env;
     use std::process::Command as ProcCommand;
 

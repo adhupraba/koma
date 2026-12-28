@@ -510,7 +510,11 @@ mod tests {
                         Some("Activate") => {
                             let (data,): (HashMap<String, zbus::zvariant::OwnedValue>,) =
                                 msg.body().deserialize().unwrap();
-                            let _ = tx.send(("Activate".to_owned(), extract_token(&data), None));
+                            let _ = tx.send((
+                                "Activate".to_owned(),
+                                extract_token(&data),
+                                None::<String>,
+                            ));
                             let _ = bus.reply(&header, &()).await;
                         }
                         _ => {}
