@@ -151,11 +151,8 @@ mod tests {
             let mut out = Vec::new();
             let code = run(&args(&[command]), &mut FakeSystem::default(), &mut out);
             assert_eq!(code, ExitCode::FAILURE);
-            let expected = if linux {
-                reason
-            } else {
-                "cross: runs on Linux only"
-            };
+            // One line, because one of the two never runs on a system.
+            let expected = ["cross: runs on Linux only", reason][usize::from(linux)];
             let printed = String::from_utf8(out).unwrap();
             assert!(
                 printed.starts_with(&format!("[FAILED] {expected}")),
