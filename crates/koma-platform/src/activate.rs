@@ -198,7 +198,13 @@ impl ActivationServer {
     /// Returns [`HandoverError::Unsupported`] on platforms without an adapter, or
     /// [`HandoverError::Unavailable`] when the OS IPC name cannot be claimed or the thread fails to start.
     pub fn start(handler: impl Fn(Activation) + Send + 'static) -> Result<Self, HandoverError> {
-        platform::start_server(Box::new(handler)).map(|inner| Self { _inner: inner })
+        Self::from_server_result(platform::start_server(Box::new(handler)))
+    }
+
+    pub(crate) fn from_server_result(
+        result: Result<platform::Server, HandoverError>,
+    ) -> Result<Self, HandoverError> {
+        result.map(|inner| Self { _inner: inner })
     }
 }
 

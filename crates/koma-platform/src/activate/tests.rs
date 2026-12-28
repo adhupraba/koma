@@ -50,12 +50,17 @@ fn picks_first_non_empty_activation_token() {
 
 #[test]
 fn resolves_relative_and_absolute_launch_paths() {
-    let abs = Path::new("/media/film.mkv");
-    assert_eq!(resolve_launch_path(abs, Some(Path::new("/work"))), abs);
+    #[cfg(windows)]
+    let (abs_str, work_str, expected_joined) =
+        (r"C:\media\film.mkv", r"C:\work", r"C:\work\sub/film.mkv");
+    #[cfg(not(windows))]
+    let (abs_str, work_str, expected_joined) = ("/media/film.mkv", "/work", "/work/sub/film.mkv");
+    let abs = Path::new(abs_str);
+    assert_eq!(resolve_launch_path(abs, Some(Path::new(work_str))), abs);
     let rel = Path::new("sub/film.mkv");
     assert_eq!(
-        resolve_launch_path(rel, Some(Path::new("/work"))),
-        PathBuf::from("/work/sub/film.mkv")
+        resolve_launch_path(rel, Some(Path::new(work_str))),
+        PathBuf::from(expected_joined)
     );
     assert_eq!(
         resolve_launch_path(rel, None),
@@ -152,9 +157,17 @@ fn launch_activation_token_reads_environment() {
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn unsupported_platforms_return_unsupported() {
+    fn noop(_: Activation) {}
+
+    noop(Activation {
+        file: None,
+        token: None,
+    });
     assert_eq!(notify_running(None, None), Err(HandoverError::Unsupported));
     assert_eq!(
-        ActivationServer::start(|_| {}).unwrap_err(),
+        ActivationServer::start(noop).unwrap_err(),
         HandoverError::Unsupported
     );
+    let server = ActivationServer::from_server_result(Ok(platform::Server)).unwrap();
+    assert!(format!("{server:?}").contains("ActivationServer"));
 }

@@ -56,8 +56,20 @@ fn returns_false_when_all_dialogs_fail_or_decline() {
     assert_eq!(tried, ["zenity", "kdialog", "xmessage"]);
 }
 
+#[test]
+fn alert_error_messages_are_static() {
+    assert_eq!(
+        AlertError::Unsupported.to_string(),
+        "native error dialogs are not supported on this platform yet"
+    );
+    assert_eq!(
+        AlertError::Unavailable.to_string(),
+        "no native error dialog is available"
+    );
+}
+
 #[cfg(not(target_os = "linux"))]
 #[test]
-fn unsupported_platforms_return_false() {
-    assert!(!show_error("Koma", "Body"));
+fn unsupported_platforms_return_unsupported() {
+    assert_eq!(show_error("Koma", "Body"), Err(AlertError::Unsupported));
 }

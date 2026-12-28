@@ -3,14 +3,18 @@
 
 use std::process::Command;
 
-use super::{linux_dialog_commands, try_dialog_commands};
+use super::{AlertError, linux_dialog_commands, try_dialog_commands};
 
-pub(crate) fn show_error(title: &str, body: &str) -> bool {
+pub(crate) fn show_error(title: &str, body: &str) -> Result<(), AlertError> {
     let commands = linux_dialog_commands(title, body);
     // Any completed process means the user saw the dialog (closing it with the window button may exit non-zero).
-    try_dialog_commands(&commands, &mut |program, args| {
+    if try_dialog_commands(&commands, &mut |program, args| {
         Command::new(program).args(args).status().map(|_| true)
-    })
+    }) {
+        Ok(())
+    } else {
+        Err(AlertError::Unavailable)
+    }
 }
 
 #[cfg(test)]
@@ -18,13 +22,18 @@ mod tests {
     use std::env;
     use std::process::Command as ProcCommand;
 
+    use super::AlertError;
+
     const CHILD: &str = "KOMA_TEST_ALERT_EMPTY_PATH";
     const CHILD_OK: &str = "KOMA_TEST_ALERT_STUB_PATH";
 
     #[test]
     fn returns_false_when_no_dialog_binary_is_on_path() {
         if env::var_os(CHILD).is_some() {
-            assert!(!super::super::show_error("Koma", "Body"));
+            assert_eq!(
+                super::super::show_error("Koma", "Body"),
+                Err(AlertError::Unavailable)
+            );
             return;
         }
         let name = "alert::linux::tests::returns_false_when_no_dialog_binary_is_on_path";
@@ -44,7 +53,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         if env::var_os(CHILD_OK).is_some() {
-            assert!(super::super::show_error("Koma", "Body"));
+            assert_eq!(super::super::show_error("Koma", "Body"), Ok(()));
             return;
         }
         let dir = tempfile::tempdir().unwrap();

@@ -1,10 +1,12 @@
 //! Native modal error message box shown when Koma cannot open a window (ADR-0028, docs/platforms.md).
 //!
 //! Callers pass static text with no file paths, titles, or personal data. Windows and macOS return
-//! `false` until native adapters are built and tested on those machines.
+//! [`AlertError::Unsupported`] until native adapters are built and tested on those machines.
 #![forbid(unsafe_code)]
 
 use std::io;
+
+use thiserror::Error;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -74,10 +76,25 @@ pub(crate) fn try_dialog_commands(
     false
 }
 
-/// Shows a native modal error message box. Returns `true` when a dialog was presented, or `false`
-/// when none was available (the caller still reports the error to standard output/error).
-#[must_use]
-pub fn show_error(title: &str, body: &str) -> bool {
+/// Errors returned by [`show_error`].
+///
+/// Messages are static and never contain dialog text or OS error text (ADR-0028).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum AlertError {
+    /// This operating system's native error dialog adapter is not implemented yet.
+    #[error("native error dialogs are not supported on this platform yet")]
+    Unsupported,
+    /// No native error dialog tool could be run.
+    #[error("no native error dialog is available")]
+    Unavailable,
+}
+
+/// Shows a native modal error message box.
+///
+/// # Errors
+/// Returns [`AlertError::Unsupported`] on platforms without an adapter, or
+/// [`AlertError::Unavailable`] when no dialog binary could be run.
+pub fn show_error(title: &str, body: &str) -> Result<(), AlertError> {
     platform::show_error(title, body)
 }
 

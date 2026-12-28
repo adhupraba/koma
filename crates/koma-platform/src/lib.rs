@@ -27,7 +27,7 @@ pub use activate::{
     APP_OBJECT_PATH, Activation, ActivationServer, HandoverError, launch_activation_token,
     notify_running, resolve_launch_path,
 };
-pub use alert::show_error;
+pub use alert::{AlertError, show_error};
 
 pub use credentials::{CredentialError, CredentialStore, SERVICE_ID, StorageMode};
 pub use dirs::{AppDirs, DirsError, create_private};
