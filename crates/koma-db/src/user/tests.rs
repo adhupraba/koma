@@ -628,3 +628,38 @@ fn debug_output_of_a_mark_holds_no_key() {
     );
     assert_eq!((marked.marked(), marked.without_key()), (1, 2));
 }
+
+#[test]
+fn a_match_is_taken_back_as_a_whole_or_not_at_all() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let film = ItemKey::movie(1);
+    mark(user, &film, true);
+    user.choose("file:1:aa", ":", film.as_str()).unwrap();
+    let back = TakenBack {
+        choices: vec![("file:1:aa".to_owned(), ":".to_owned())],
+        states: vec![(film.as_str().to_owned(), "file:1:aa".to_owned())],
+    };
+    let deny = |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+        rusqlite::hooks::AuthAction::Insert { .. } => rusqlite::hooks::Authorization::Deny,
+        _ => rusqlite::hooks::Authorization::Allow,
+    };
+    user.connection().authorizer(Some(deny)).unwrap();
+    assert_eq!(
+        user.take_back(&back),
+        Err(DbError::Sqlite {
+            file: DbFile::User,
+            code: 23
+        })
+    );
+    user.connection()
+        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>)
+        .unwrap();
+    let choice = |user: &UserDb| user.choice("file:1:aa", ":").unwrap();
+    assert_eq!(choice(user).as_deref(), Some(film.as_str()));
+    assert_eq!(count(user), 1);
+    user.take_back(&back).unwrap();
+    assert_eq!(choice(user), None);
+    assert_eq!(count(user), 2);
+}

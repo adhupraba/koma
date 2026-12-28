@@ -1,6 +1,6 @@
 # ADR-0063: Watch history follows the content and stays with removed sources
 
-- **Status:** Accepted
+- **Status:** Accepted; superseded in part by [ADR-0070](0070-the-files-own-details-as-a-choice.md) (2026-12-29)
 - **Date:** 2026-12-24
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-24, for the two numbered points; the points marked **[Call]** are Claude's
 - **Refines:** [ADR-0062](0062-item-keys-and-file-identity.md) (item keys and file identity) and [ADR-0027](0027-data-lifecycle.md) (data lifecycle)

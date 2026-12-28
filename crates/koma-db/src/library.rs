@@ -18,7 +18,7 @@ use crate::Databases;
 use crate::error::{DbError, DbFile};
 use crate::sqlite;
 use crate::title::{clean, sort_title};
-use crate::user::{UserDb, millis};
+use crate::user::{TakenBack, UserDb, millis};
 
 pub(crate) const FILE: DbFile = DbFile::Library;
 
@@ -189,8 +189,8 @@ impl LibraryBatch<'_> {
     /// whether that was still the file: if it has changed or is gone, nothing is stored.
     ///
     /// A new file with the content of one that is gone is that file, moved: it takes its row and its match. A copy of a file that
-    /// has a match joins its items as another version. The state of an item without a match goes with its key. So the id of
-    /// the file and those of its items may be gone after this.
+    /// has a match, or that the user kept as its name has it, joins its items as another version. The state of an item without
+    /// a match goes with its key. So the id of the file and those of its items may be gone after this.
     ///
     /// # Errors
     /// See [`LibraryBatch`].
@@ -229,10 +229,17 @@ impl LibraryBatch<'_> {
             self.set_content_key(item)?;
             self.use_choice(item)?;
         }
+        // One that the user keeps as its name has it may only now have a key, or a file with a new content.
+        let sql = "SELECT item FROM item_files JOIN items ON items.id = item
+            WHERE file = ?1 AND chosen AND key GLOB 'file:*'";
+        for item in self.column(sql, [file])? {
+            self.keep(item)?;
+        }
         let sql = concat!(
             "SELECT ",
             episode!(),
-            ", key FROM item_files JOIN items ON items.id = item WHERE file = ?1 AND chosen"
+            ", key FROM item_files JOIN items ON items.id = item
+            WHERE file = ?1 AND chosen AND key IS NOT NULL"
         );
         for (episode, key) in all(&self.library, sql, [file], |row| {
             <(String, String)>::try_from(row)
@@ -245,33 +252,47 @@ impl LibraryBatch<'_> {
         Ok(true)
     }
 
-    /// Takes a file with new content out of the items that the user chose for its old content. It can be another film under the same
-    /// name, so the user is asked again. In a film in several parts the first one decides.
+    /// Takes a file with new content out of the items that the user chose a match for with its old content. It can be another
+    /// film under the same name, so the user is asked again. In a film in several parts the first one decides. What the user
+    /// kept as its name has it stays kept.
     fn leave_chosen(&self, file: i64) -> Result<(), DbError> {
-        let sql =
-            "SELECT item, version FROM item_files f WHERE file = ?1 AND chosen AND NOT EXISTS (
+        let sql = "SELECT item, version FROM item_files f JOIN items ON items.id = item
+            WHERE file = ?1 AND chosen AND key GLOB 'tmdb:*' AND NOT EXISTS (
                 SELECT 1 FROM item_files o
                 WHERE o.item = f.item AND o.version = f.version AND o.part < f.part)";
         let places = all(&self.library, sql, [file], |row| {
             <(i64, i64)>::try_from(row)
         })?;
         for (item, version) in places {
-            let sql = "INSERT INTO items (kind, title, sort_title, year, show, season, episode, added, state)
-                SELECT kind, title, sort_title, year, show, season, episode, added, 'review' FROM items WHERE id = ?1
-                RETURNING id";
-            let new: i64 = self.value(sql, [item])?;
-            let sql =
-                "UPDATE item_files SET item = ?3, version = 1 WHERE item = ?1 AND version = ?2";
-            self.run(sql, [item, version, new])?;
-            self.run("UPDATE item_files SET chosen = 0 WHERE item = ?1", [new])?;
+            self.split_off(item, version, "review")?;
             // What is left may only have been found.
             let sql = "UPDATE items SET state = 'found' WHERE id = ?1
                 AND NOT EXISTS (SELECT 1 FROM item_files WHERE item = ?1 AND chosen)";
             self.run(sql, [item])?;
             self.drop_empty(&[item], Some(self.missing_since))?;
         }
-        let sql = "UPDATE item_files SET chosen = 0 WHERE file = ?1";
+        let sql = "UPDATE item_files SET chosen = 0
+            WHERE file = ?1 AND item IN (SELECT id FROM items WHERE key GLOB 'tmdb:*')";
         self.run(sql, [file]).map(drop)
+    }
+
+    /// Makes an item of its own from a version of one: of the same kind, show, season, episode and time, in the given state,
+    /// not chosen, and with what the names of its files say.
+    fn split_off(&self, item: i64, version: i64, state: &str) -> Result<i64, DbError> {
+        let sql = "INSERT INTO items (kind, title, sort_title, year, show, season, episode, added, state)
+            SELECT kind, title, sort_title, year, show, season, episode, added, ?2 FROM items WHERE id = ?1
+            RETURNING id";
+        let new: i64 = self.value(sql, (item, state))?;
+        let sql = "UPDATE item_files SET item = ?3, version = 1 WHERE item = ?1 AND version = ?2";
+        self.run(sql, [item, version, new])?;
+        self.run("UPDATE item_files SET chosen = 0 WHERE item = ?1", [new])?;
+        self.forget_details(new).map(|()| new)
+    }
+
+    /// Leaves of an item only what the names say about it: no provider's title, ids, details, credits or genres.
+    fn forget_details(&self, item: i64) -> Result<(), DbError> {
+        self.save_metadata(ItemId(item), &ItemMetadata::default())
+            .map(drop)
     }
 
     fn items_of(&self, file: i64) -> Result<Vec<i64>, DbError> {
@@ -283,7 +304,7 @@ impl LibraryBatch<'_> {
         let sql = "SELECT DISTINCT item FROM item_files WHERE file IN (?1, ?2)";
         let items = self.column::<i64>(sql, [gone, new])?;
         let sql = "SELECT EXISTS (SELECT 1 FROM item_files JOIN items ON items.id = item
-            WHERE file = ?1 AND state IN ('found', 'chosen'))";
+            WHERE file = ?1 AND key GLOB 'tmdb:*')";
         if !self.value::<bool>(sql, [gone])? {
             // Only the name tells what the file is, and the new name is the better one.
             let sql = "UPDATE items SET added = ifnull(
@@ -455,7 +476,7 @@ impl LibraryBatch<'_> {
     /// Gives an item without a match the key of the content of its first file, if that is known.
     fn set_content_key(&self, item: i64) -> Result<(), DbError> {
         let sql = "SELECT key, size, hash FROM item_files f JOIN files ON files.id = file JOIN items ON items.id = item
-            WHERE item = ?1 AND state IN ('none', 'review') AND hash IS NOT NULL
+            WHERE item = ?1 AND (key IS NULL OR key GLOB 'file:*') AND hash IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM item_files o
                     WHERE o.item = f.item AND (o.version, o.part) < (f.version, f.part))";
         let first = self.one(sql, [item], |row| {
@@ -494,8 +515,98 @@ impl LibraryBatch<'_> {
         };
         self.user
             .choice(&key, &episode)?
-            .map(|chosen| self.match_item(item, &chosen, true))
+            .map(|chosen| {
+                if chosen.starts_with("file:") {
+                    // The user chose what the name of the file says (ADR-0070).
+                    self.keep(item).map(|()| item)
+                } else {
+                    self.match_item(item, &chosen, true)
+                }
+            })
             .transpose()
+    }
+
+    /// Notes that the user wants an item as the names of its files have it: chosen, with the choice of its key stored for
+    /// the content of its files, and with its copies.
+    fn keep(&self, item: i64) -> Result<(), DbError> {
+        self.run("UPDATE item_files SET chosen = 1 WHERE item = ?1", [item])?;
+        self.run("UPDATE items SET state = 'chosen' WHERE id = ?1", [item])?;
+        let sql = concat!(
+            "SELECT content, ",
+            episode!(),
+            ", key FROM item_files JOIN files ON files.id = file JOIN items ON items.id = item
+            WHERE item = ?1 AND content IS NOT NULL AND key IS NOT NULL"
+        );
+        let files = all(&self.library, sql, [item], |row| {
+            <(String, String, String)>::try_from(row)
+        })?;
+        for (content, episode, key) in files {
+            self.user.choose(&content, &episode, &key)?;
+        }
+        self.join_copies(item)
+    }
+
+    /// Takes the match of a film, an episode or another video away: each version becomes an item of its own again, with
+    /// the key of its content. Notes in `back` what goes with it in `user.db`. Returns those items; the first is `item`,
+    /// which keeps a version whose files are there if there is one. An item without a match stays as it is.
+    fn unmatch(&self, item: i64, back: &mut TakenBack) -> Result<Vec<i64>, DbError> {
+        let sql = "SELECT key FROM items WHERE id = ?1 AND key GLOB 'tmdb:*'";
+        let Some(old) = self.one(sql, [item], |row| row.get::<_, String>(0))? else {
+            return Ok(vec![item]);
+        };
+        let sql = "SELECT version FROM item_files JOIN files ON files.id = file WHERE item = ?1
+            GROUP BY version ORDER BY min(gone IS NOT NULL), version";
+        let mut items = vec![item];
+        for version in self.column(sql, [item])?.into_iter().skip(1) {
+            items.push(self.split_off(item, version, "none")?);
+        }
+        // A part that is added later goes to the first version.
+        self.run("UPDATE item_files SET version = 1 WHERE item = ?1", [item])?;
+        self.run("UPDATE item_files SET chosen = 0 WHERE item = ?1", [item])?;
+        for &item in &items {
+            let sql = concat!(
+                "SELECT content, ",
+                episode!(),
+                " FROM item_files JOIN files ON files.id = file JOIN items ON items.id = item
+                WHERE item = ?1 AND content IS NOT NULL ORDER BY version, part"
+            );
+            let contents = all(&self.library, sql, [item], |row| {
+                <(String, String)>::try_from(row)
+            })?;
+            let key = contents.first().map(|(content, _)| content.clone());
+            let sql = "UPDATE items SET key = ?2, state = 'none' WHERE id = ?1";
+            self.run(sql, (item, &key))?;
+            back.states.extend(key.map(|key| (old.clone(), key)));
+            back.choices.extend(contents);
+        }
+        self.forget_details(item)?;
+        self.retire(Some(&old), Some(self.missing_since))?;
+        Ok(items)
+    }
+
+    /// Takes the match of a show and of the episodes of that match away, and keeps the show as its names have it. Episodes
+    /// that the user matched to another show keep their match.
+    fn keep_show(&self, show: i64) -> Result<(), DbError> {
+        let sql = "SELECT key FROM items WHERE id = ?1 AND key GLOB 'tmdb:show:*'";
+        if let Some(old) = self.one(sql, [show], |row| row.get::<_, String>(0))? {
+            let mut back = TakenBack::default();
+            let sql = "SELECT id FROM items WHERE show = ?1 AND key GLOB ?2";
+            let episodes = format!("{}:*", old.replacen("show", "episode", 1));
+            for episode in self.column(sql, (show, episodes))? {
+                self.unmatch(episode, &mut back)?;
+            }
+            // The first of its names is its key again.
+            let sql = "UPDATE items SET key = (SELECT min(name) FROM show_names WHERE show = ?1)
+                WHERE id = ?1 RETURNING key";
+            let key = self.value(sql, [show])?;
+            back.states.push((old.clone(), key));
+            self.retire(Some(&old), Some(self.missing_since))?;
+            self.forget_details(show)?;
+            self.user.take_back(&back)?;
+        }
+        self.run("UPDATE items SET state = 'chosen' WHERE id = ?1", [show])?;
+        let key: String = self.value("SELECT key FROM items WHERE id = ?1", [show])?;
+        self.remember_choice(show, &key)
     }
 }
 
@@ -654,6 +765,40 @@ impl LibraryBatch<'_> {
             .map(|item| Some(ItemId(item)))
     }
 
+    /// The user wants what the name of the file says, and no match (ADR-0070). A match that the item has is taken back:
+    /// each version becomes an item of its own, and what was watched under the match stays with them. A show takes back
+    /// the episodes of its match. Returns the items that have the files of `item` now, `item` first, or nothing when it
+    /// does not exist.
+    ///
+    /// The item must not be playing, as for [`LibraryBatch::set_match`].
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn keep_name(&self, item: ItemId) -> Result<Vec<ItemId>, DbError> {
+        let sql = "SELECT kind = 'show' FROM items WHERE id = ?1";
+        let Some(show) = self.one(sql, [item.0], |row| row.get::<_, bool>(0))? else {
+            return Ok(Vec::new());
+        };
+        if show {
+            return self.keep_show(item.0).map(|()| vec![item]);
+        }
+        let mut back = TakenBack::default();
+        let items = self.unmatch(item.0, &mut back)?;
+        // Before the items are kept, which stores choices again.
+        self.user.take_back(&back)?;
+        for &item in &items {
+            self.keep(item)?;
+        }
+        let mut kept = Vec::new();
+        for item in items {
+            // A copy of an earlier one has joined that.
+            let sql = "SELECT id FROM items WHERE id = ?1";
+            let there = self.one(sql, [item], |row| row.get(0))?;
+            kept.extend(there.map(ItemId));
+        }
+        Ok(kept)
+    }
+
     /// Stores in `user.db` that the user chose this match for the files of an item, or for the names of a show.
     fn remember_choice(&self, item: i64, key: &str) -> Result<(), DbError> {
         for name in self.column::<String>("SELECT name FROM show_names WHERE show = ?1", [item])? {
@@ -692,6 +837,10 @@ impl LibraryBatch<'_> {
         } else {
             self.run("UPDATE items SET key = ?2 WHERE id = ?1", (item, key))?;
             self.retire(old.as_deref(), Some(self.missing_since))?;
+            if old.is_some_and(|old| old.starts_with("tmdb:")) {
+                // What was saved was about the other match.
+                self.forget_details(item)?;
+            }
             item
         };
         let sql =

@@ -219,6 +219,25 @@ impl fmt::Debug for Marked {
     }
 }
 
+/// What goes from `user.db` when a match is taken back (ADR-0070).
+#[derive(Default)]
+pub(crate) struct TakenBack {
+    /// The content and episode of each choice that goes.
+    pub(crate) choices: Vec<(String, String)>,
+    /// The old and the new key of each item.
+    pub(crate) states: Vec<(String, String)>,
+}
+
+/// Gives the item `?2` what is stored for `?1`, too.
+const COPY_STATE: &str = "INSERT INTO user_state (key, position, played, watched, favourite)
+    SELECT ?2, position, played, watched, favourite FROM user_state WHERE key = ?1
+    ON CONFLICT DO UPDATE SET
+        position = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.position
+            WHEN excluded.played = played THEN min(position, excluded.position) ELSE position END,
+        played = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.played ELSE played END,
+        watched = max(watched, excluded.watched),
+        favourite = max(favourite, excluded.favourite)";
+
 /// What was stored under a key before a mark: the default when nothing was.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Before {
@@ -296,17 +315,30 @@ impl UserDb {
     /// that was saved last; of two that were saved at the same time the smaller one, because only a mark by hand clears a
     /// position without a new time. Doing it again changes nothing.
     pub(crate) fn copy_state(&self, from: &str, to: &str) -> Result<(), DbError> {
-        self.execute(
-            "INSERT INTO user_state (key, position, played, watched, favourite)
-            SELECT ?2, position, played, watched, favourite FROM user_state WHERE key = ?1
-            ON CONFLICT DO UPDATE SET
-                position = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.position
-                    WHEN excluded.played = played THEN min(position, excluded.position) ELSE position END,
-                played = CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.played ELSE played END,
-                watched = max(watched, excluded.watched),
-                favourite = max(favourite, excluded.favourite)",
-            [from, to],
-        )
+        self.execute(COPY_STATE, [from, to])
+    }
+
+    /// Forgets the choices in `back` and gives each of its new keys what is stored for the old one, as
+    /// [`UserDb::copy_state`] does. All of it happens, or nothing.
+    pub(crate) fn take_back(&self, back: &TakenBack) -> Result<(), DbError> {
+        let mut connection = self.connection();
+        let taken = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .and_then(|transaction| {
+                let sql = "DELETE FROM choices WHERE item = ?1 AND episode = ?2";
+                back.choices
+                    .iter()
+                    .try_for_each(|(item, episode)| {
+                        transaction.execute(sql, [item, episode]).map(drop)
+                    })
+                    .and_then(|()| {
+                        back.states.iter().try_for_each(|(from, to)| {
+                            transaction.execute(COPY_STATE, [from, to]).map(drop)
+                        })
+                    })
+                    .and_then(|()| transaction.commit())
+            });
+        DbFile::User.sqlite(taken)
     }
 
     /// The match that the user chose for this content or name.
