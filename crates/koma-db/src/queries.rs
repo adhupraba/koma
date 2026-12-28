@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use koma_core::{
-    Card, CardKind, FileId, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime,
+    Card, CardKind, FileId, Genre, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime,
     Progress, SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
@@ -213,6 +213,45 @@ const EPISODE_TO_PLAY: &str = concat!(
         LIMIT 1))"
 );
 
+/// The hero: the titles of Continue watching, a show for its episode, then unwatched ones, added last first; only those with
+/// a backdrop. A title comes once, at its first place: the second part reads more, because a show whose only watched
+/// episode was deleted is in both.
+const FEATURED: &str = concat!(
+    "WITH watching (item, played) AS MATERIALIZED (",
+    watching!(),
+    ")
+    SELECT title FROM (
+        SELECT t.id AS title, row_number() OVER (ORDER BY w.played DESC, w.item) AS place
+        FROM watching w JOIN items e ON e.id = w.item JOIN items t ON t.id = ifnull(e.show, e.id)
+        WHERE t.kind IN ('film', 'show') AND t.backdrop_hash IS NOT NULL
+        UNION ALL
+        SELECT id, ?1 + row_number() OVER (ORDER BY added DESC, id DESC) FROM (
+            SELECT i.id, i.added FROM items i WHERE i.kind IN ('film', 'show') AND i.backdrop_hash IS NOT NULL AND ",
+    progress!(),
+    " = 0 AND ",
+    seen!(),
+    "       ORDER BY i.added DESC, i.id DESC LIMIT 2 * ?1))
+    GROUP BY title ORDER BY min(place) LIMIT ?1"
+);
+
+/// The genres of the titles of the kind ?1, each with the latest time at which one with a backdrop was added, and then
+/// the title of that time with the highest id. `SQLite` does not say which row a bare column beside `max()` is from in a tie.
+const GENRES: &str = concat!(
+    "WITH latest (genre, added) AS MATERIALIZED (
+        SELECT g.genre, max(CASE WHEN i.backdrop_hash IS NOT NULL THEN i.added END)
+        FROM items i JOIN item_genres g ON g.item = i.id
+        WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND ",
+    seen!(),
+    " GROUP BY g.genre)
+    SELECT l.genre, (SELECT i.id FROM items i
+            WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND i.added = l.added AND i.backdrop_hash IS NOT NULL
+                AND EXISTS (SELECT 1 FROM item_genres WHERE item = i.id AND genre = l.genre) AND ",
+    seen!(),
+    "
+            ORDER BY i.added DESC, i.id DESC LIMIT 1)
+    FROM latest l ORDER BY l.genre"
+);
+
 /// The wanted items of `cards`, `?1` being their ids as a JSON array, each with its show and its state, in the order in
 /// which they are wanted.
 macro_rules! wanted {
@@ -391,6 +430,15 @@ fn read_visibility(tx: &Transaction<'_>) -> Result<Visibility, DbError> {
 impl Databases {
     /// Films and shows for a grid or a row. Read the cards of those near the visible part with [`Databases::cards`].
     ///
+    /// The other rows of Home and the search page need no call of their own:
+    ///
+    /// | Row | Query |
+    /// |---|---|
+    /// | Recently added, Unwatched, Shows | a `limit`, with `progress` or `kind` |
+    /// | Top rated | `order: Rating`, up to the first card without a rating |
+    /// | Documentaries | `genre` |
+    /// | Try one of these (search) | `order: Rating` |
+    ///
     /// # Errors
     /// When a file cannot be read.
     pub fn titles(&self, query: &TitleQuery) -> Result<Vec<ItemId>, DbError> {
@@ -401,10 +449,7 @@ impl Databases {
             TitleOrder::Rating => titles!("i.rating_tenths DESC, i.sort_title, i.id"),
             TitleOrder::Length => titles!(by_length!()),
         };
-        let kind = query.kind.map(|kind| match kind {
-            TitleKind::Film => "film",
-            TitleKind::Show => "show",
-        });
+        let kind = query.kind.map(kind_name);
         let progress = query.progress.map(|progress| match progress {
             Progress::Unwatched => 0,
             Progress::InProgress => 1,
@@ -413,6 +458,34 @@ impl Databases {
         let limit = query.limit.map_or(-1, i64::from);
         let genre = query.genre.as_deref();
         self.read(sql, (kind, progress, limit, genre, query.favourite), id)
+    }
+
+    /// Up to `limit` films and shows for the hero: what Continue watching holds, a show for its episode, then unwatched
+    /// titles, added last first. Each has a backdrop.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn featured(&self, limit: u32) -> Result<Vec<ItemId>, DbError> {
+        self.read(FEATURED, [limit], id)
+    }
+
+    /// The genres of the films or of the shows, by name, each with a title to show for it: the one added last that has a
+    /// backdrop, and of several added at the same time the one added to the library last.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn genres(&self, kind: TitleKind) -> Result<Vec<Genre>, DbError> {
+        let rows = self.read(GENRES, [kind_name(kind)], |row| {
+            <(String, Option<i64>)>::try_from(row)
+        });
+        rows.map(|rows| {
+            rows.into_iter()
+                .map(|(name, title)| Genre {
+                    name,
+                    title: title.map(ItemId),
+                })
+                .collect()
+        })
     }
 
     /// The videos whose name does not tell what they are, by title.
@@ -783,6 +856,14 @@ impl Databases {
         read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>, DbError> {
         self.with_hidden(|tx| crate::library::all(tx, sql, params, read))
+    }
+}
+
+/// The kind as it is stored.
+fn kind_name(kind: TitleKind) -> &'static str {
+    match kind {
+        TitleKind::Film => "film",
+        TitleKind::Show => "show",
     }
 }
 

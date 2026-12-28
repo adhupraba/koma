@@ -1012,6 +1012,119 @@ fn a_show_is_played_from_where_the_user_is() {
     assert_eq!(library.to_play(ItemId(999)), None);
 }
 
+/// A backdrop and these genres.
+fn pictured(genres: &[&str]) -> ItemMetadata {
+    ItemMetadata {
+        backdrop_hash: Some("backdrop".to_owned()),
+        ..of_genres(genres)
+    }
+}
+
+#[test]
+fn the_hero_shows_what_is_in_progress_first() {
+    let library = Library::new();
+    let films = [
+        ("Begun", 1),
+        ("Plain begun", 1),
+        ("Old", 3),
+        ("New", 4),
+        ("Seen", 9),
+        ("Plain new", 9),
+        ("Same day", 4),
+    ]
+    .map(|(title, added)| library.film(title, 2000, added));
+    let [begun, plain_begun, old, new, seen, _, same_day] = films;
+    let other = library.item(ItemKind::Other, "clip", None, "clip.mp4", 9);
+    let (going, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    let (_, plain) = library.show("Tide", &[(Some(1), 1)], 1);
+    let (fresh, _) = library.show("Glass Harbour", &[(Some(1), 1)], 5);
+    for item in [begun, old, new, seen, same_day, other, going, fresh] {
+        library.describe(item, &pictured(&[]));
+    }
+    // Only the show counts, not the still of its episode.
+    library.describe(plain[0], &pictured(&[]));
+    library.position(begun, 60, 2);
+    library.position(plain_begun, 60, 8);
+    library.position(other, 60, 8);
+    library.position(plain[0], 60, 8);
+    library.position(episodes[1], 60, 3);
+    library.watch(seen);
+    let hero = |limit| library.databases.featured(limit).unwrap();
+    assert_eq!(hero(9), [going, begun, fresh, same_day, new, old]);
+    assert_eq!(hero(3), [going, begun, fresh]);
+    assert_eq!(hero(1), [going]);
+    assert_eq!(hero(0), []);
+}
+
+#[test]
+fn what_was_played_at_the_same_time_comes_by_id_in_the_hero() {
+    let library = Library::new();
+    let films = ["Zeta", "Alpha"].map(|title| library.film(title, 2000, 1));
+    for film in films {
+        library.describe(film, &pictured(&[]));
+        library.position(film, 60, 2);
+    }
+    assert_eq!(library.databases.featured(9), Ok(films.to_vec()));
+}
+
+#[test]
+fn the_hero_shows_no_title_twice() {
+    let library = Library::new();
+    let films = [1, 2, 3].map(|added| library.film(&format!("Film {added}"), 2000, added));
+    // Only the watched episode is deleted, so the show counts as unwatched and still goes on.
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 4);
+    for item in films.into_iter().chain([show]) {
+        library.describe(item, &pictured(&[]));
+    }
+    library.finish(episodes[0], 5);
+    library.gone("Static Bloom/Some(1) 1.mkv");
+    assert_eq!(library.card(show).progress, Progress::Unwatched);
+    let hero = |limit| library.databases.featured(limit).unwrap();
+    assert_eq!(hero(2), [show, films[2]]);
+    assert_eq!(hero(9), [show, films[2], films[1], films[0]]);
+}
+
+#[test]
+fn genres_come_by_name_with_a_picture() {
+    let library = Library::new();
+    let add = |title: &str, added, metadata: ItemMetadata| {
+        let film = library.film(title, 2000, added);
+        library.describe(film, &metadata);
+        film
+    };
+    add("Old drama", 1, pictured(&["Drama"]));
+    let drama = add("Drama", 2, pictured(&["Drama"]));
+    add("Newer drama without", 3, of_genres(&["Drama"]));
+    let first = add("First", 4, pictured(&["Mystery", "Action"]));
+    let second = add("Second", 4, pictured(&["Mystery"]));
+    add("Third", 4, of_genres(&["Mystery"]));
+    add("Plain", 5, of_genres(&["Western"]));
+    add("Gone", 6, pictured(&["Drama", "Lost"]));
+    add("Hidden twin", 4, pictured(&["Action"]));
+    library.gone("Gone 2000.mkv");
+    library.gone("Hidden twin 2000.mkv");
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 1)], 1);
+    library.describe(show, &pictured(&["Animation"]));
+    let genres = |kind| {
+        let genres = library.databases.genres(kind).unwrap();
+        genres
+            .into_iter()
+            .map(|genre| (genre.name, genre.title))
+            .collect::<Vec<_>>()
+    };
+    let named = |name: &str, title| (name.to_owned(), title);
+    assert_eq!(
+        genres(TitleKind::Film),
+        [
+            named("Action", Some(first)),
+            named("Drama", Some(drama)),
+            named("Mystery", Some(second)),
+            named("Western", None),
+        ]
+    );
+    assert_eq!(genres(TitleKind::Show), [named("Animation", Some(show))]);
+}
+
 #[test]
 fn what_was_played_last_comes_first() {
     let library = Library::new();
@@ -1597,9 +1710,11 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 14] = [
+const QUESTIONS: [Question; 16] = [
     |library| library.databases.titles(&ALL).map(drop),
     |library| library.databases.other_videos().map(drop),
+    |library| library.databases.featured(5).map(drop),
+    |library| library.databases.genres(TitleKind::Film).map(drop),
     |library| library.databases.continue_watching(9).map(drop),
     |library| library.databases.next_episode(ItemId(1)).map(drop),
     |library| library.databases.episode_to_play(ItemId(1)).map(drop),
