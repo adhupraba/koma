@@ -127,7 +127,7 @@ pub(crate) fn decode_file_uri(uri: &str) -> Option<PathBuf> {
         let decoded = if byte == b'%' {
             let high = hex_digit(raw.next()?)?;
             let low = hex_digit(raw.next()?)?;
-            (high << 4) | low
+            (high << 4) + low
         } else {
             byte
         };
@@ -149,20 +149,19 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
-#[cfg(unix)]
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-#[allow(clippy::unnecessary_wraps)] // matches the fallible non-Unix UTF-8 conversion signature
+#[cfg_attr(unix, allow(clippy::unnecessary_wraps))] // matches the fallible non-Unix UTF-8 conversion signature
 fn bytes_to_path(bytes: Vec<u8>) -> Option<PathBuf> {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-    Some(PathBuf::from(OsString::from_vec(bytes)))
-}
-
-#[cfg(not(unix))]
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-fn bytes_to_path(bytes: Vec<u8>) -> Option<PathBuf> {
-    let text = String::from_utf8(bytes).ok()?;
-    Some(PathBuf::from(text))
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        Some(PathBuf::from(OsString::from_vec(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(bytes).ok().map(PathBuf::from)
+    }
 }
 
 /// Notifies an already-running Koma instance over OS IPC to raise its window and optionally open `file`.
@@ -196,19 +195,8 @@ impl ActivationServer {
     }
 }
 
-/// Activates an existing Wayland window surface with an `xdg_activation_v1` token (Linux Wayland only).
-///
-/// Returns `true` when the activation request was sent and flushed, or `false` on non-Wayland handles,
-/// empty tokens, missing protocol support, or compositor errors.
 #[cfg(target_os = "linux")]
-#[must_use]
-pub fn activate_wayland_surface(
-    display: raw_window_handle::RawDisplayHandle,
-    window: raw_window_handle::RawWindowHandle,
-    token: &str,
-) -> bool {
-    platform::activate_wayland_surface(display, window, token)
-}
+pub use linux::activate_wayland_surface;
 
 #[cfg(test)]
 mod tests;

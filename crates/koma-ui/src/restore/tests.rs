@@ -85,12 +85,16 @@ fn formats_utc_dates_across_epoch_leap_year_and_year_rollover() {
         "1970-01-01"
     );
     assert_eq!(format_utc_date(at(0)), "1970-01-01");
+    assert_eq!(format_utc_date(at(951_782_400)), "2000-02-29");
+    assert_eq!(format_utc_date(at(951_868_800)), "2000-03-01");
     assert_eq!(format_utc_date(at(1_709_164_800)), "2024-02-29");
     assert_eq!(format_utc_date(at(1_709_251_199)), "2024-02-29");
     assert_eq!(format_utc_date(at(1_709_251_200)), "2024-03-01");
     assert_eq!(format_utc_date(at(1_735_689_599)), "2024-12-31");
     assert_eq!(format_utc_date(at(1_735_689_600)), "2025-01-01");
     assert_eq!(format_utc_date(at(1_798_416_000)), "2026-12-28");
+    assert_eq!(format_utc_date(at(4_107_456_000)), "2100-02-28");
+    assert_eq!(format_utc_date(at(4_107_542_400)), "2100-03-01");
 }
 
 #[test]

@@ -19,6 +19,7 @@ mod tests {
     use std::process::Command as ProcCommand;
 
     const CHILD: &str = "KOMA_TEST_ALERT_EMPTY_PATH";
+    const CHILD_OK: &str = "KOMA_TEST_ALERT_STUB_PATH";
 
     #[test]
     fn returns_false_when_no_dialog_binary_is_on_path() {
@@ -31,6 +32,31 @@ mod tests {
             .args([name, "--exact"])
             .env(CHILD, "1")
             .env("PATH", "")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    #[test]
+    fn returns_true_when_a_dialog_binary_is_on_path() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if env::var_os(CHILD_OK).is_some() {
+            assert!(super::super::show_error("Koma", "Body"));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let zenity = dir.path().join("zenity");
+        std::fs::write(&zenity, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&zenity, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let name = "alert::linux::tests::returns_true_when_a_dialog_binary_is_on_path";
+        let output = ProcCommand::new(env::current_exe().unwrap())
+            .args([name, "--exact"])
+            .env(CHILD_OK, "1")
+            .env("PATH", dir.path())
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);

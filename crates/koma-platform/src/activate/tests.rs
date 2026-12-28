@@ -98,9 +98,46 @@ fn preserves_non_utf8_paths_in_file_uris() {
     assert_eq!(decode_file_uri(&uri).as_deref(), Some(raw));
 }
 
+#[cfg(not(unix))]
 #[test]
-fn launch_activation_token_reads_environment_without_panicking() {
-    let _ = launch_activation_token();
+fn rejects_non_utf8_paths_in_file_uris() {
+    assert_eq!(decode_file_uri("file:///%FF%80.mkv"), None);
+}
+
+#[test]
+fn launch_activation_token_reads_environment() {
+    use std::env;
+    use std::process::Command;
+
+    const CHILD: &str = "KOMA_TEST_LAUNCH_TOKEN";
+    if let Ok(mode) = env::var(CHILD) {
+        let expected = (mode == "set").then(|| "xdg-env-tok".to_owned());
+        assert_eq!(launch_activation_token(), expected);
+        return;
+    }
+
+    let name = "activate::tests::launch_activation_token_reads_environment";
+    let output_set = Command::new(env::current_exe().unwrap())
+        .args([name, "--exact"])
+        .env(CHILD, "set")
+        .env("XDG_ACTIVATION_TOKEN", "  xdg-env-tok  ")
+        .env_remove("DESKTOP_STARTUP_ID")
+        .output()
+        .unwrap();
+    let stdout_set = String::from_utf8_lossy(&output_set.stdout);
+    assert!(output_set.status.success(), "{stdout_set}");
+    assert!(stdout_set.contains("1 passed"), "{stdout_set}");
+
+    let output_empty = Command::new(env::current_exe().unwrap())
+        .args([name, "--exact"])
+        .env(CHILD, "empty")
+        .env_remove("XDG_ACTIVATION_TOKEN")
+        .env_remove("DESKTOP_STARTUP_ID")
+        .output()
+        .unwrap();
+    let stdout_empty = String::from_utf8_lossy(&output_empty.stdout);
+    assert!(output_empty.status.success(), "{stdout_empty}");
+    assert!(stdout_empty.contains("1 passed"), "{stdout_empty}");
 }
 
 #[cfg(not(target_os = "linux"))]

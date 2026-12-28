@@ -289,16 +289,7 @@ fn extract_token(data: &HashMap<String, zbus::zvariant::OwnedValue>) -> Option<S
     pick_activation_token(xdg.as_deref(), startup_id.as_deref())
 }
 
-pub(crate) fn activate_wayland_surface(
-    display: raw_window_handle::RawDisplayHandle,
-    window: raw_window_handle::RawWindowHandle,
-    token: &str,
-) -> bool {
-    if token.trim().is_empty() {
-        return false;
-    }
-    wayland_shim::activate_wayland_surface(display, window, token)
-}
+pub use wayland_shim::activate_wayland_surface;
 
 async fn timeout_unavailable<T>(timeout: Duration) -> Result<T, HandoverError> {
     Timer::after(timeout).await;
@@ -702,6 +693,99 @@ mod tests {
     }
 
     #[test]
+    fn dropping_server_wakes_and_joins_worker_thread_before_returning() {
+        use std::io::Read;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (wake_tx, mut wake_rx) = UnixStream::pair().unwrap();
+        let finished = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&finished);
+        let thread = thread::spawn(move || {
+            let mut buf = [0_u8; 8];
+            let _ = wake_rx.read(&mut buf);
+            thread::sleep(Duration::from_millis(50));
+            done.store(true, Ordering::SeqCst);
+        });
+        let server = Server {
+            wake_tx,
+            thread: Some(thread),
+        };
+        drop(server);
+        assert!(finished.load(Ordering::SeqCst));
+    }
+
+    fn serve_notify_open(socket: UnixStream) -> (Vec<String>, Option<String>) {
+        let (tx, rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            future::block_on(async move {
+                let mut calls = Builder::async_io_unix_stream(socket)
+                    .server(Guid::generate())
+                    .unwrap()
+                    .p2p()
+                    .build_message_stream()
+                    .await
+                    .unwrap();
+                let bus = Connection::from(&calls);
+                while let Some(Ok(msg)) = calls.next().await {
+                    let header = msg.header();
+                    if header.member().map(zbus::names::MemberName::as_str) == Some("Hello") {
+                        let _ = bus.reply(&header, &":1.10").await;
+                    } else {
+                        assert_eq!(
+                            header.member().map(zbus::names::MemberName::as_str),
+                            Some("Open")
+                        );
+                        let (uris, data): (
+                            Vec<String>,
+                            HashMap<String, zbus::zvariant::OwnedValue>,
+                        ) = msg.body().deserialize().unwrap();
+                        let _ = tx.send((uris, extract_token(&data)));
+                        let _ = bus.reply(&header, &()).await;
+                    }
+                }
+            });
+        });
+        let received = rx.recv_timeout(DEADLINE).unwrap();
+        let _ = worker.join();
+        received
+    }
+
+    fn serve_notify_activate(socket: UnixStream) -> Option<String> {
+        let (tx, rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            future::block_on(async move {
+                let mut calls = Builder::async_io_unix_stream(socket)
+                    .server(Guid::generate())
+                    .unwrap()
+                    .p2p()
+                    .build_message_stream()
+                    .await
+                    .unwrap();
+                let bus = Connection::from(&calls);
+                while let Some(Ok(msg)) = calls.next().await {
+                    let header = msg.header();
+                    if header.member().map(zbus::names::MemberName::as_str) == Some("Hello") {
+                        let _ = bus.reply(&header, &":1.11").await;
+                    } else {
+                        assert_eq!(
+                            header.member().map(zbus::names::MemberName::as_str),
+                            Some("Activate")
+                        );
+                        let (data,): (HashMap<String, zbus::zvariant::OwnedValue>,) =
+                            msg.body().deserialize().unwrap();
+                        let _ = tx.send(extract_token(&data));
+                        let _ = bus.reply(&header, &()).await;
+                    }
+                }
+            });
+        });
+        let received = rx.recv_timeout(DEADLINE).unwrap();
+        let _ = worker.join();
+        received
+    }
+
+    #[test]
     fn session_bus_env_end_to_end_starts_server_and_notifies() {
         use std::os::unix::net::UnixListener;
 
@@ -712,6 +796,9 @@ mod tests {
             });
             let srv = super::super::ActivationServer::start(ignore_activation).unwrap();
             drop(srv);
+            super::super::notify_running(Some(Path::new("/films/a b.mkv")), Some("  tok-e2e  "))
+                .unwrap();
+            super::super::notify_running(None, Some("   ")).unwrap();
             return;
         }
 
@@ -723,6 +810,17 @@ mod tests {
             let fake = FakeBus::start_server_bus(socket, BusMode::Claim(DBUS_REPLY_PRIMARY_OWNER));
             assert!(fake.done_rx.recv_timeout(DEADLINE).is_ok());
             let _ = fake.serving.join();
+
+            let (open_sock, _) = listener.accept().unwrap();
+            assert_eq!(
+                serve_notify_open(open_sock),
+                (
+                    vec!["file:///films/a%20b.mkv".to_owned()],
+                    Some("tok-e2e".to_owned())
+                )
+            );
+            let (act_sock, _) = listener.accept().unwrap();
+            assert_eq!(serve_notify_activate(act_sock), None);
         });
 
         let name = "activate::linux::tests::session_bus_env_end_to_end_starts_server_and_notifies";

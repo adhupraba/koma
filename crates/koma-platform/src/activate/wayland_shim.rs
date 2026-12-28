@@ -36,11 +36,20 @@ impl Dispatch<XdgActivationV1, ()> for State {
     }
 }
 
-pub(crate) fn activate_wayland_surface(
+/// Activates an existing Wayland window surface with an `xdg_activation_v1` token (Linux Wayland only).
+///
+/// Returns `true` when the activation request was sent and flushed, or `false` on non-Wayland handles,
+/// empty tokens, missing protocol support, or compositor errors.
+#[must_use]
+pub fn activate_wayland_surface(
     display: RawDisplayHandle,
     window: RawWindowHandle,
     token: &str,
 ) -> bool {
+    let token = token.trim();
+    if token.is_empty() {
+        return false;
+    }
     let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) = (display, window)
     else {
         return false;
