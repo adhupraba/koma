@@ -1830,6 +1830,108 @@ fn a_moved_file_brings_its_new_name() {
     assert_eq!(names(&library), ["b|b"]);
 }
 
+/// The day on which each show was added, by id. It must be the day of its latest episode.
+fn show_days(library: &Library) -> Vec<String> {
+    library.rows(
+        "SELECT added / 86400000 - 20000 FROM items i WHERE kind = 'show'
+            AND added = (SELECT max(added) FROM items e WHERE e.show = i.id) ORDER BY id",
+    )
+}
+
+/// Adds an episode of the show, in a file of its own with this content, and its fingerprint.
+fn episode_of(
+    library: &Library,
+    show: ItemId,
+    number: u16,
+    path: &str,
+    content: u8,
+    now: SystemTime,
+) -> (FileId, ItemId) {
+    let kind = ItemKind::Episode {
+        show,
+        season: Some(1),
+        episode: number,
+    };
+    let added = library.add(path, content, kind, now);
+    library.fingerprint(added.0, content, now);
+    added
+}
+
+#[test]
+fn the_time_of_a_show_is_that_of_its_latest_episode() {
+    let library = Library::new();
+    let add_show =
+        |name: &str, now| library.write(now, |batch| batch.add_show(&show_key(name), name, None));
+    let show = add_show("bloom", day(1));
+    let (_, first) = episode_of(&library, show, 1, "e1", 1, day(1));
+    assert_eq!(show_days(&library), ["1"]);
+    let (second, _) = episode_of(&library, show, 2, "e2", 2, day(3));
+    assert_eq!(show_days(&library), ["3"]);
+    episode_of(&library, show, 3, "e3", 3, day(3));
+    episode_of(&library, show, 4, "e4", 4, day(2));
+    assert_eq!(show_days(&library), ["3"]);
+
+    // A renamed file is a new item until its fingerprint is known, and is not news.
+    library.gone(second, day(5));
+    let kind = ItemKind::Episode {
+        show,
+        season: Some(1),
+        episode: 2,
+    };
+    let (renamed, _) = library.add("e2 renamed", 2, kind, day(5));
+    assert_eq!(show_days(&library), ["5"]);
+    library.fingerprint(renamed, 2, day(5));
+    assert_eq!(show_days(&library), ["3"]);
+
+    // Nor is a better copy of an episode that joins it.
+    let key = ItemKey::episode(7, 1, 1);
+    library.matched(first, &key, day(5));
+    let (_, copy) = episode_of(&library, show, 1, "e1 better", 11, day(7));
+    assert_eq!(show_days(&library), ["7"]);
+    library.matched(copy, &key, day(7));
+    assert_eq!(show_days(&library), ["3"]);
+
+    // Two shows that become one have the time of the latest episode of both.
+    let other = add_show("static", day(9));
+    let (last, _) = episode_of(&library, other, 9, "s9", 9, day(9));
+    assert_eq!(show_days(&library), ["3", "9"]);
+    library.matched(show, &ItemKey::show(7), day(9));
+    library.matched(other, &ItemKey::show(7), day(9));
+    assert_eq!(show_days(&library), ["9"]);
+
+    // An episode that is forgotten takes its time with it.
+    library.gone(last, day(10));
+    library.clean_up(day(90));
+    assert_eq!(show_days(&library), ["3"]);
+}
+
+#[test]
+fn an_episode_of_the_same_scan_writes_no_show() {
+    let library = Library::new();
+    let show = library.write(day(1), |batch| {
+        batch.add_show(&show_key("bloom"), "Bloom", None)
+    });
+    episode_of(&library, show, 1, "e1", 1, day(1));
+    sqlite::lock(&library.databases.library)
+        .execute_batch(
+            "CREATE TEMP TABLE written (show INTEGER);
+            CREATE TEMP TRIGGER watch AFTER UPDATE ON items WHEN new.kind = 'show' BEGIN
+                INSERT INTO written VALUES (new.id);
+            END;",
+        )
+        .unwrap();
+    let written = || library.rows("SELECT count(*) FROM temp.written")[0].clone();
+    episode_of(&library, show, 2, "e2", 2, day(1));
+    // An episode of an earlier time, and one that is given the time that it has.
+    episode_of(&library, show, 3, "e3", 3, day(0));
+    sqlite::lock(&library.databases.library)
+        .execute("UPDATE items SET added = added WHERE kind = 'episode'", [])
+        .unwrap();
+    assert_eq!(written(), "0");
+    episode_of(&library, show, 4, "e4", 4, day(2));
+    assert_eq!(written(), "1");
+}
+
 fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
     for connection in [&databases.library, &databases.user.0] {
         let left = Arc::clone(left);

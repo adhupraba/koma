@@ -197,7 +197,7 @@ pub enum TitleKind {
 /// An order of films and shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TitleOrder {
-    /// Added last first.
+    /// Added last first. A show counts from the time of its latest episode, so a new one brings it to the front.
     #[default]
     Added,
     /// By title, without the article in front.

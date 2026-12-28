@@ -441,7 +441,8 @@ fn read_visibility(tx: &Transaction<'_>) -> Result<Visibility, DbError> {
 /// Every call fails with [`DbError::Sqlite`] or [`DbError::Damaged`] when a file cannot be read. The error names
 /// `library.db`, but the cause can be in `user.db` too: ask [`check_files`](crate::check_files) before replacing one.
 impl Databases {
-    /// Films and shows for a grid or a row. Read the cards of those near the visible part with [`Databases::cards`].
+    /// Films and shows for a grid or a row. Read the cards of those near the visible part with [`Databases::cards`]. In
+    /// the order [`TitleOrder::Added`] a show counts from the time of its latest episode.
     ///
     /// The other rows of Home and the search page need no call of their own:
     ///
