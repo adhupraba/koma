@@ -24,7 +24,7 @@ use koma_ui::nav::Tab;
 use koma_ui::restore::{
     RESTORE_SHEET, RestoreCause, RestoreChoice, RestorePrompt, format_restored_toast,
 };
-use koma_ui::shell::{Event, reduced};
+use koma_ui::shell::Event;
 use koma_ui::strings::Strings;
 use koma_ui::ui;
 use slint::winit_030::WinitWindowAccessor;
@@ -290,7 +290,7 @@ fn make_early_shutdown(
             tracing::warn!(?kind, "could not start shutdown watchdog");
         }
         question_bridge.cancel();
-        drop(activation_cell.borrow_mut().take());
+        let _ = activation_cell.borrow_mut().take();
         if let Some(mut driver) = driver_cell.borrow_mut().take() {
             *joined_outcome.borrow_mut() = Some(driver.join_within(WORKER_JOIN_LIMIT));
         }
@@ -413,8 +413,10 @@ fn follow_desktop(window: &ui::AppWindow) {
             let order = chrome::button_order(settings.button_layout.as_deref());
             show_window_buttons(&window, &order);
             with_ui(|ui| {
-                ui.bridge
-                    .set_reduced_motion(reduced(false, settings.reduced_motion == Some(true)));
+                ui.bridge.set_reduced_motion(koma_ui::shell::reduced(
+                    false,
+                    settings.reduced_motion == Some(true),
+                ));
             });
         });
     });
