@@ -16,8 +16,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{
-    FileStat, ItemId, ItemKey, ItemKind, Progress, SourceId, TitleKind, TitleOrder, TitleQuery,
-    VPath,
+    FileStat, HdrKind, ItemId, ItemKey, ItemKind, MediaTime, ProbeInfo, Progress, SourceId,
+    TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use koma_db::{Databases, DbError, ItemMetadata, LibraryBatch};
 use rusqlite::Connection;
@@ -26,6 +26,37 @@ const RUNS: usize = 200;
 /// How many titles a row of Home asks for, and a page of a grid.
 const ROW: u32 = 60;
 const EPISODES: usize = 24;
+/// The genres of films as a provider names them.
+const GENRES: [&str; 19] = [
+    "Action",
+    "Adventure",
+    "Animation",
+    "Comedy",
+    "Crime",
+    "Documentary",
+    "Drama",
+    "Family",
+    "Fantasy",
+    "History",
+    "Horror",
+    "Music",
+    "Mystery",
+    "Romance",
+    "Science Fiction",
+    "TV Movie",
+    "Thriller",
+    "War",
+    "Western",
+];
+const ORDERS: [TitleOrder; 5] = [
+    TitleOrder::Added,
+    TitleOrder::Title,
+    TitleOrder::Year,
+    TitleOrder::Rating,
+    TitleOrder::Length,
+];
+const PROGRESS: [Option<Progress>; 3] =
+    [None, Some(Progress::Unwatched), Some(Progress::InProgress)];
 
 const FIRST: [&str; 24] = [
     "Glass",
@@ -141,21 +172,7 @@ fn half_hidden() -> Result<(), Box<dyn Error>> {
         "cache rebuild",
         cold_started.elapsed().as_secs_f64() * 1000.0
     );
-    shelves(&databases)?;
-    for progress in [None, Some(Progress::Unwatched), Some(Progress::InProgress)] {
-        let query = TitleQuery {
-            kind: Some(TitleKind::Show),
-            progress,
-            order: TitleOrder::Added,
-            limit: None,
-            ..TitleQuery::default()
-        };
-        let name = format!(
-            "grid: Show, Added, {}",
-            progress.map_or("all".to_owned(), |p| format!("{p:?}"))
-        );
-        time(&name, || databases.titles(&query).map(|ids| ids.len()))?;
-    }
+    questions(&databases, kept)?;
     let key = ItemKey::file(size(0), &hash(0));
     let mut times = Vec::with_capacity(RUNS);
     let mut rows = 0;
@@ -179,28 +196,88 @@ fn half_hidden() -> Result<(), Box<dyn Error>> {
         ms(times[RUNS * 95 / 100]),
         ms(times[RUNS - 1]),
     );
-    let _ = kept;
+    Ok(())
+}
+
+/// Every order of the grids, and the filters.
+fn grids(databases: &Databases) -> Result<(), DbError> {
+    let grid = |name: String, query: TitleQuery| {
+        time(&name, || databases.titles(&query).map(|ids| ids.len()))
+    };
+    let named = |progress: Option<Progress>| {
+        progress.map_or("all".to_owned(), |progress| format!("{progress:?}"))
+    };
+    for kind in [TitleKind::Film, TitleKind::Show] {
+        for order in ORDERS {
+            for progress in PROGRESS {
+                let query = TitleQuery {
+                    kind: Some(kind),
+                    progress,
+                    order,
+                    ..TitleQuery::default()
+                };
+                grid(
+                    format!("grid: {kind:?}, {order:?}, {}", named(progress)),
+                    query,
+                )?;
+            }
+        }
+    }
+    for progress in PROGRESS {
+        let query = TitleQuery {
+            progress,
+            order: TitleOrder::Length,
+            ..TitleQuery::default()
+        };
+        grid(format!("grid: both, Length, {}", named(progress)), query)?;
+    }
+    for order in ORDERS {
+        let query = TitleQuery {
+            kind: Some(TitleKind::Film),
+            genre: Some("Drama".to_owned()),
+            order,
+            ..TitleQuery::default()
+        };
+        grid(format!("grid: films of one genre, {order:?}"), query)?;
+    }
+    let favourites = TitleQuery {
+        favourite: true,
+        order: TitleOrder::Title,
+        ..TitleQuery::default()
+    };
+    grid("grid: favourites".to_owned(), favourites)?;
     Ok(())
 }
 
 fn questions(databases: &Databases, source: SourceId) -> Result<(), DbError> {
     shelves(databases)?;
+    grids(databases)?;
+    time("other videos", || {
+        databases.other_videos().map(|ids| ids.len())
+    })?;
     for kind in [TitleKind::Film, TitleKind::Show] {
-        for order in [TitleOrder::Added, TitleOrder::Title, TitleOrder::Year] {
-            for progress in [None, Some(Progress::Unwatched), Some(Progress::InProgress)] {
-                let query = TitleQuery {
-                    kind: Some(kind),
-                    progress,
-                    order,
-                    limit: None,
-                    ..TitleQuery::default()
-                };
-                let name = format!(
-                    "grid: {kind:?}, {order:?}, {}",
-                    progress.map_or("all".to_owned(), |progress| format!("{progress:?}"))
-                );
-                time(&name, || databases.titles(&query).map(|ids| ids.len()))?;
-            }
+        time(&format!("genres: {kind:?}"), || {
+            databases.genres(kind).map(|genres| genres.len())
+        })?;
+    }
+    let begun = TitleQuery {
+        kind: Some(TitleKind::Show),
+        progress: Some(Progress::InProgress),
+        limit: Some(1),
+        ..TitleQuery::default()
+    };
+    if let Some(&show) = databases.titles(&begun)?.first() {
+        time("episode to play", || {
+            databases
+                .episode_to_play(show)
+                .map(|episode| usize::from(episode.is_some()))
+        })?;
+        if let Some(episode) = databases.episode_to_play(show)? {
+            time("next episode", || {
+                databases
+                    .next_episode(episode)
+                    .map(|next| usize::from(next.is_some()))
+            })?;
         }
     }
     let shows = databases.titles(&row(Some(TitleKind::Show), None))?;
@@ -263,6 +340,22 @@ fn shelves(databases: &Databases) -> Result<(), DbError> {
         ("recently added", row(None, None)),
         ("unwatched", row(None, Some(Progress::Unwatched))),
         ("shows", row(Some(TitleKind::Show), None)),
+        (
+            "top rated",
+            TitleQuery {
+                order: TitleOrder::Rating,
+                limit: Some(ROW),
+                ..TitleQuery::default()
+            },
+        ),
+        (
+            "documentaries",
+            TitleQuery {
+                genre: Some("Documentary".to_owned()),
+                limit: Some(ROW),
+                ..TitleQuery::default()
+            },
+        ),
     ] {
         time(&format!("row: {name}"), || {
             let ids = databases.titles(&query)?;
@@ -271,6 +364,10 @@ fn shelves(databases: &Databases) -> Result<(), DbError> {
     }
     time("row: continue watching", || {
         let ids = databases.continue_watching(ROW)?;
+        databases.cards(&ids).map(|cards| cards.len())
+    })?;
+    time("row: the hero, 5", || {
+        let ids = databases.featured(5)?;
         databases.cards(&ids).map(|cards| cards.len())
     })
 }
@@ -346,10 +443,19 @@ fn fill(databases: &Databases, folder: &Path, count: usize) -> Result<SourceId, 
             0
         };
         let played = 1_700_000_000_000_i64 + number as i64;
+        let favourite = number.is_multiple_of(10);
         states.execute(
-            "INSERT INTO user_state (key, position, played, watched) VALUES (?1, ?2, ?3, ?4)",
-            (key.as_str(), position, played, position == 0),
+            "INSERT INTO user_state (key, position, played, watched, favourite) VALUES (?1, ?2, ?3, ?4, ?5)",
+            (key.as_str(), position, played, position == 0, favourite),
         )?;
+    }
+    for number in (count / 2..count).step_by(EPISODES * 10) {
+        if let Some(key) = ItemKey::unmatched_show(&title(number / EPISODES), None) {
+            states.execute(
+                "INSERT OR IGNORE INTO user_state (key, favourite) VALUES (?1, 1)",
+                [key.as_str()],
+            )?;
+        }
     }
     states.execute_batch("COMMIT")?;
     Ok(source)
@@ -385,8 +491,17 @@ fn add(
         let key = ItemKey::unmatched_show(&show, None);
         let key = key.unwrap_or_else(|| ItemKey::show(1));
         let (season, episode) = (number % EPISODES / 8 + 1, number % 8 + 1);
+        let id = batch.add_show(&key, &show, None)?;
+        // Once for each show, at its first episode.
+        if number.is_multiple_of(EPISODES) || number == count / 2 {
+            let show_metadata = ItemMetadata {
+                runtime_secs: None,
+                ..metadata(number)
+            };
+            batch.save_metadata(id, &show_metadata)?;
+        }
         let kind = ItemKind::Episode {
-            show: batch.add_show(&key, &show, None)?,
+            show: id,
             season: Some(season as u16),
             episode: episode as u16,
         };
@@ -400,7 +515,33 @@ fn add(
     };
     let file = batch.save_file(&path(source, &file), stat)?;
     let item = batch.add_item(kind, &title, Some(year))?;
-    let metadata = ItemMetadata {
+    // One film in ten has no match, so no metadata: no running time and no backdrop.
+    if number >= count / 2 || number % 10 != 9 {
+        batch.save_metadata(item, &metadata(number))?;
+    }
+    batch.add_part(item, file, 1)?;
+    batch.set_fingerprint(file, stat, &hash(number))?;
+    let minutes = 20 + (number * 13 % 131) as i64;
+    let info = ProbeInfo {
+        duration: Some(MediaTime::from_nanos(minutes * 60_000_000_000)),
+        width: Some(1920),
+        height: Some(1080),
+        video_codec: Some("hevc".to_owned()),
+        hdr: HdrKind::Sdr,
+        details_json: None,
+    };
+    batch.set_probe(file, stat, &info)?;
+    if number % 1000 == 500 {
+        batch.needs_review(item)?;
+    }
+    Ok(file)
+}
+
+/// What a match gives a title, with two of the genres.
+fn metadata(number: usize) -> ItemMetadata {
+    let first = number % GENRES.len();
+    let second = (first + 1 + number / GENRES.len() % (GENRES.len() - 1)) % GENRES.len();
+    ItemMetadata {
         overview: Some("A short synthetic overview stored for query timing checks.".to_owned()),
         tagline: Some("Synthetic tagline.".to_owned()),
         rating_tenths: Some((number % 101) as u8),
@@ -412,15 +553,8 @@ fn add(
         blurhash: Some("LGF5]+Yk^6#M@-5c,1J5@[or[Q6.".to_owned()),
         wash_rgb: Some([0x33, 0x2d, 0x30]),
         credits_json: Some("[{\"name\":\"Synthetic Actor\",\"role\":\"cast\"}]".to_owned()),
-        genres: vec!["Drama".to_owned(), "Mystery".to_owned()],
-    };
-    batch.save_metadata(item, &metadata)?;
-    batch.add_part(item, file, 1)?;
-    batch.set_fingerprint(file, stat, &hash(number))?;
-    if number % 1000 == 500 {
-        batch.needs_review(item)?;
+        genres: vec![GENRES[first].to_owned(), GENRES[second].to_owned()],
     }
-    Ok(file)
 }
 
 /// Adds files in one batch until it is told to stop.
