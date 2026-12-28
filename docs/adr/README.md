@@ -79,3 +79,4 @@ Claude with the owner's delegation.
 | [0066](0066-named-threads-instead-of-tokio.md) | Named threads and channels instead of Tokio, and the shutdown order; supersedes 0027 and 0031 in part | Accepted (2026-12-28, Claude under the owner's delegation) |
 | [0067](0067-weekly-mutation-run-in-six-shards.md) | Weekly mutation run in six shards; supersedes 0041 and 0050 in part | Accepted (Claude, delegated by the owner, 2026-12-28) |
 | [0068](0068-koma-patch-bounding-libass-memory.md) | A patch of Koma's own bounds the memory libass takes; refines 0052 | Proposed (2026-12-28) |
+| [0069](0069-local-windows-and-macos-checks.md) | Local Windows and macOS checks with Wine and `cargo-zigbuild` | Accepted (owner, 2026-12-28) |
