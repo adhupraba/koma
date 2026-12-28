@@ -32,8 +32,16 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
     `fail_job(job, not_before)`.
 - `Databases` implements `koma_core::LibraryStore` and `koma_core::JobStore`; `LibraryBatch` implements
   `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`).
-- What the screens show: `titles(TitleQuery)`, `continue_watching(limit)`, `episodes(show)`, `search(text)`, which give ids, and `cards(ids)` with what to
-  show of them; `item_details(item)`, `item_files(item)`, `folder_items(source, folder)`, `source_files()`, `library_counts()`, `to_review()`. None of them shows what is gone, left out or of a removed source, except `cards` and `item_details`, which answer for any id they are given.
+- What the screens show, as ids:
+  - `titles(&TitleQuery)`: films and shows by kind, progress, genre and favourite, ordered by added, title, year, rating
+    or length; `other_videos()`;
+  - `continue_watching(limit)`, `featured(limit)` for the hero, `episodes(show)`;
+  - `next_episode(episode)` for Up next, `episode_to_play(show)` for Play on a show;
+  - `search(text)`, `folder_items(source, folder)`, `to_review()`.
+- And what to show of them: `cards(ids)`, `genres(kind)` with a title for each, `item_details(item)`,
+  `item_files(item)` with the id of each file, `source_files()`, `library_counts()`. Of all these questions only
+  `cards` and `item_details` answer for an item that is gone, left out or of a removed source, because they answer for
+  any id they are given.
 - `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
 - `look_at_user(folder)`: tells before `open` whether `user.db` is missing and how many backups there are, as `UserFile`.
   It reads names and sizes only, so a program can ask the user first and a kill while it asks loses nothing.
@@ -60,6 +68,9 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   beside such a `user.db` aside to the next damaged name, where they stay.
 - What the screens read has a third connection, which only reads both files and waits for no batch; it sees what was committed. It must close first (`Databases::reader`).
 - `items.sort_title` is written wherever a title is (`title::sort_title`). Triggers keep the table `search` as `items` is.
+- `items.length` is what the view `item_lengths` says; triggers keep it. A show has none.
+- `user_state.played` decides where a show goes on: the episode played last says which one Continue watching and
+  `episode_to_play` offer. A change that stores no time does not move a show.
 - Hidden files and items are cached per reader in memory-backed `TEMP` tables (`temp.hidden_files`, `temp.hidden` indexed by rowid) and refreshed inside the query's `Deferred` transaction only when `library.db` `data_version` changes or `user.sources` / excluded `user.source_folders` change (never on playback-state writes). Every visibility-aware query reads through `with_hidden` and `temp.hidden*`, or it shows files that are gone or left out.
 - Any thread can use `Databases`. Each file has one connection behind its own lock for changes. A batch holds the lock of `library.db` and takes that of
   `user.db` for one change at a time, never the other way round; so saving a position never waits for a scan, and the two cannot block each other.
@@ -85,5 +96,10 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 compiler. A test lets every statement of every change fail once, through the authorizer of SQLite (feature `hooks` of `rusqlite`, in tests only). A new
 change gets a line there, and a new question one in `QUESTIONS`. The mutation gate does not change SQL text, so check by hand that a test fails for each condition in a statement. From the first release that opens these files, a new migration needs a test with a file of every released version.
 
+A migration is tested with the schema of the version before it, kept as SQL in `tests/fixtures` (`library-v1.sql` is
+version 1 of `library.db`, with a few made-up rows and the header values). The test builds the file from that text, opens
+it with `Databases::open` and compares what was made. A second test holds the text against the first entry of
+`schema.rs`, so that a released migration cannot change unseen. For a new version, add its fixture and leave the old ones.
+
 `cargo run --release -p koma-db --example measure` measures the questions on made-up libraries of 10,000 and 50,000 items
-([results](../../docs/testing/performance.md#library-queries-2026-12-24)).
+([results](../../docs/testing/performance.md#library-queries-of-step-11-2026-12-29)).
