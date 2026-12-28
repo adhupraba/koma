@@ -143,7 +143,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             asked.map_err(Box::<dyn Error>::from)
         })?;
     }
-    half_hidden()?;
+    for count in [10_000, 50_000] {
+        half_hidden(count)?;
+    }
     for count in [10_000, 50_000] {
         first_scan(count)?;
     }
@@ -180,24 +182,25 @@ fn first_scan(count: usize) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Measures 50,000 files where a second source holding 25,000 episodes and other videos has been removed before
-/// `clean_up` (while the kept half also has 1% gone and 3 excluded folders).
-fn half_hidden() -> Result<(), Box<dyn Error>> {
+/// Measures `count` files where a second source holding the half with the episodes and other videos has been removed
+/// before `clean_up` (while the kept half also has 1% gone and 3 excluded folders).
+fn half_hidden(count: usize) -> Result<(), Box<dyn Error>> {
+    let half = count / 2;
     let folder = tempfile::tempdir()?;
     let databases = Databases::open(folder.path())?;
-    let kept = fill(&databases, folder.path(), 25_000, BETWEEN_BATCHES)?;
+    let kept = fill(&databases, folder.path(), half, BETWEEN_BATCHES)?;
     let removed = databases.user().add_source("Archive", "/archive")?;
-    for chunk in 0..50 {
+    for chunk in 0..half / 500 {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + chunk as u64 * 8640);
         databases.write(now, |batch| {
             for offset in chunk * 500..(chunk + 1) * 500 {
-                add(batch, removed, 25_000 + offset, 50_000)?;
+                add(batch, removed, half + offset, count)?;
             }
             Ok(())
         })?;
     }
     databases.user().remove_source(removed)?;
-    println!("\n50000 files, 25000 hidden (removed source before clean_up):");
+    println!("\n{count} files, {half} hidden (removed source before clean_up):");
     println!(
         "{:44} {:>7} {:>7} {:>7} {:>7}",
         "ms", "p50", "p95", "longest", "rows"
