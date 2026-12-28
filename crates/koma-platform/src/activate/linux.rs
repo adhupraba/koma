@@ -26,7 +26,8 @@ use super::{
 use crate::SERVICE_ID;
 
 #[path = "wayland_shim.rs"]
-#[allow(unsafe_code)] // ADR-0019: wraps live foreign Wayland display and surface handles for xdg_activation_v1
+#[allow(unsafe_code)]
+// ADR-0019: wraps live foreign Wayland display and surface handles for xdg_activation_v1
 mod wayland_shim;
 
 const IFACE_APP: &str = "org.freedesktop.Application";
@@ -54,7 +55,10 @@ impl Drop for Server {
     }
 }
 
-pub(crate) fn notify_running(file: Option<&Path>, token: Option<&str>) -> Result<(), HandoverError> {
+pub(crate) fn notify_running(
+    file: Option<&Path>,
+    token: Option<&str>,
+) -> Result<(), HandoverError> {
     let uri = file.map(encode_file_uri);
     let token = token.map(str::trim).filter(|s| !s.is_empty());
     notify_with_bus(Builder::session(), uri.as_deref(), token, CALL_TIMEOUT)
@@ -192,7 +196,9 @@ async fn serve(
 ) {
     let startup = future::or(connect_and_claim(bus), async {
         Timer::after(startup_timeout).await;
-        Err(zbus::Error::Failure("activation startup timeout".to_owned()))
+        Err(zbus::Error::Failure(
+            "activation startup timeout".to_owned(),
+        ))
     })
     .await;
     let Ok((connection, mut messages)) = startup else {
@@ -229,9 +235,7 @@ async fn handle_message(
         return;
     }
     let path = header.path().map(zbus::zvariant::ObjectPath::as_str);
-    let iface = header
-        .interface()
-        .map(zbus::names::InterfaceName::as_str);
+    let iface = header.interface().map(zbus::names::InterfaceName::as_str);
     if path != Some(APP_OBJECT_PATH) || iface != Some(IFACE_APP) {
         return;
     }
@@ -518,8 +522,11 @@ mod tests {
                                 Vec<String>,
                                 HashMap<String, zbus::zvariant::OwnedValue>,
                             ) = msg.body().deserialize().unwrap();
-                            let _ =
-                                tx.send(("Open".to_owned(), extract_token(&data), uris.into_iter().next()));
+                            let _ = tx.send((
+                                "Open".to_owned(),
+                                extract_token(&data),
+                                uris.into_iter().next(),
+                            ));
                             let _ = bus.reply(&header, &()).await;
                         }
                         _ => {}
@@ -652,9 +659,8 @@ mod tests {
         let display = raw_window_handle::RawDisplayHandle::Xlib(
             raw_window_handle::XlibDisplayHandle::new(None, 0),
         );
-        let window = raw_window_handle::RawWindowHandle::Xlib(
-            raw_window_handle::XlibWindowHandle::new(1),
-        );
+        let window =
+            raw_window_handle::RawWindowHandle::Xlib(raw_window_handle::XlibWindowHandle::new(1));
         assert!(!activate_wayland_surface(display, window, "   "));
         assert!(!activate_wayland_surface(display, window, "tok"));
     }

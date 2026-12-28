@@ -48,7 +48,10 @@ fn resolves_relative_and_absolute_launch_paths() {
         resolve_launch_path(rel, Some(Path::new("/work"))),
         PathBuf::from("/work/sub/film.mkv")
     );
-    assert_eq!(resolve_launch_path(rel, None), PathBuf::from("sub/film.mkv"));
+    assert_eq!(
+        resolve_launch_path(rel, None),
+        PathBuf::from("sub/film.mkv")
+    );
 }
 
 #[test]

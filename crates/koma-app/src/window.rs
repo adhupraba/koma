@@ -104,7 +104,9 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
                 let view = prompt.view(&ui.strings);
                 ui::PageBridge::get(&window).set_splash(false);
                 show_restore(&window, &view);
-                let scope = ui.bridge.update(|shell, now| shell.open_sheet(RESTORE_SHEET, now));
+                let scope = ui
+                    .bridge
+                    .update(|shell, now| shell.open_sheet(RESTORE_SHEET, now));
                 ui.prompt = Some((scope, prompt));
             });
         });
@@ -158,7 +160,8 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
                 Some(Some(backup)) => {
                     with_ui(|ui| {
                         let text = format_restored_toast(&ui.strings, backup.number, backup.made);
-                        ui.bridge.update(|shell, now| shell.show_toast(&text, None, now));
+                        ui.bridge
+                            .update(|shell, now| shell.show_toast(&text, None, now));
                     });
                 }
                 Some(None) => {}
@@ -270,14 +273,9 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
 
     // Ensure stages 1 to 3 run even when the event loop exited without a close request.
     run_early_shutdown();
-    let (joined, outcome) = joined_outcome
-        .borrow_mut()
-        .take()
-        .unwrap_or((true, None));
+    let (joined, outcome) = joined_outcome.borrow_mut().take().unwrap_or((true, None));
 
-    let since = shutdown_clock_start
-        .borrow()
-        .unwrap_or_else(Instant::now);
+    let since = shutdown_clock_start.borrow().unwrap_or_else(Instant::now);
     let clock = move || since.elapsed();
     let mut shutdown = Shutdown::new(SHUTDOWN_LIMIT, &clock);
     if !pictures_done.replace(true) {
@@ -299,9 +297,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
                 Ok(Ended::Normally)
             }
             Some(StartupOutcome::Quit) | None => Ok(Ended::Quit),
-            Some(StartupOutcome::Failed(error)) => {
-                Err(error).context("cannot open the databases")
-            }
+            Some(StartupOutcome::Failed(error)) => Err(error).context("cannot open the databases"),
         }
     };
     let device_for_window_drop = gpu.device;

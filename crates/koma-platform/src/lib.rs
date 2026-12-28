@@ -21,12 +21,12 @@ pub mod sleep;
 #[cfg(target_os = "windows")]
 mod windows;
 
+#[cfg(target_os = "linux")]
+pub use activate::activate_wayland_surface;
 pub use activate::{
     APP_OBJECT_PATH, Activation, ActivationServer, HandoverError, launch_activation_token,
     notify_running, resolve_launch_path,
 };
-#[cfg(target_os = "linux")]
-pub use activate::activate_wayland_surface;
 pub use alert::show_error;
 
 pub use credentials::{CredentialError, CredentialStore, SERVICE_ID, StorageMode};

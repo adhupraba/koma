@@ -1169,7 +1169,10 @@ mod tests {
         assert_eq!(shell.next_wake(), Some(ms(360)));
         shell.advance(ms(360));
         assert_eq!(shell.sheets(), [view(first, "first", Phase::Open)]);
-        assert_eq!(press(&mut shell, Key::Escape), (true, Some(Event::SheetClosed("first".to_owned()))));
+        assert_eq!(
+            press(&mut shell, Key::Escape),
+            (true, Some(Event::SheetClosed("first".to_owned())))
+        );
         assert_eq!(shell.sheets(), [view(first, "first", Phase::Leaving)]);
         shell.advance(ms(660));
         assert_eq!(shell.sheets(), []);

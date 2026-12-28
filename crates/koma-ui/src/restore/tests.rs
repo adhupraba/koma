@@ -80,7 +80,10 @@ fn missing_prompt_with_backup_uses_missing_copy() {
 #[test]
 fn formats_utc_dates_across_epoch_leap_year_and_year_rollover() {
     let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
-    assert_eq!(format_utc_date(UNIX_EPOCH - Duration::from_secs(5)), "1970-01-01");
+    assert_eq!(
+        format_utc_date(UNIX_EPOCH - Duration::from_secs(5)),
+        "1970-01-01"
+    );
     assert_eq!(format_utc_date(at(0)), "1970-01-01");
     assert_eq!(format_utc_date(at(1_709_164_800)), "2024-02-29");
     assert_eq!(format_utc_date(at(1_709_251_199)), "2024-02-29");

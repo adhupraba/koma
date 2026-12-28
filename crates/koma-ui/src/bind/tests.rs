@@ -2150,8 +2150,14 @@ fn the_window_has_its_texts() {
     assert_eq!(strings.get_sheet_close(), "Close");
     assert_eq!(strings.get_menu_about(), "About Koma");
     assert_eq!(strings.get_app_title(), "Koma");
-    assert_eq!(strings.get_restore_damaged_title(), "Your Koma data is damaged");
-    assert_eq!(strings.get_restore_missing_title(), "Your Koma data is missing");
+    assert_eq!(
+        strings.get_restore_damaged_title(),
+        "Your Koma data is damaged"
+    );
+    assert_eq!(
+        strings.get_restore_missing_title(),
+        "Your Koma data is missing"
+    );
     assert_eq!(strings.get_restore_action_restore(), "Restore backup");
     assert_eq!(strings.get_restore_action_empty(), "Start empty");
     assert_eq!(strings.get_restore_action_quit(), "Quit");

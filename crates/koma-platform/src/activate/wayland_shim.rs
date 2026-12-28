@@ -59,7 +59,10 @@ pub(crate) fn activate_wayland_surface(
     };
     // SAFETY: `window.surface` is a live `wl_surface` proxy belonging to `display`.
     let Ok(surface_id) = (unsafe {
-        ObjectId::from_ptr(wl_surface::WlSurface::interface(), window.surface.as_ptr().cast())
+        ObjectId::from_ptr(
+            wl_surface::WlSurface::interface(),
+            window.surface.as_ptr().cast(),
+        )
     }) else {
         return false;
     };

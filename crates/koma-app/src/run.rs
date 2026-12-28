@@ -194,7 +194,10 @@ pub fn finish(ended: anyhow::Result<Ended>, version: &str, out: &mut dyn Write) 
         ),
         Ok(Ended::Quit) => (
             ExitCode::FAILURE,
-            Some("Koma did not start: user.db is missing or damaged. Nothing was changed.".to_owned()),
+            Some(
+                "Koma did not start: user.db is missing or damaged. Nothing was changed."
+                    .to_owned(),
+            ),
         ),
         Ok(Ended::Unjoined) => (
             ExitCode::FAILURE,

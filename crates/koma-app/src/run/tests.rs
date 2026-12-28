@@ -206,7 +206,10 @@ fn an_unjoined_worker_keeps_the_lock_held() {
         run_session: &|_| Ok(Ended::Unjoined),
         expired: || {},
     };
-    assert_eq!(run(&Launch::default(), "0.1.0", &host).unwrap(), Ended::Unjoined);
+    assert_eq!(
+        run(&Launch::default(), "0.1.0", &host).unwrap(),
+        Ended::Unjoined
+    );
     assert_eq!(
         DataFolder::take(&data).unwrap_err(),
         InstanceError::AlreadyRunning
@@ -224,7 +227,10 @@ fn the_terminal_hears_how_it_ended() {
         said(Ok(Ended::Normally)),
         (ExitCode::SUCCESS, "Koma 0.1.0\n".to_owned())
     );
-    assert_eq!(said(Ok(Ended::HandedOver)), (ExitCode::SUCCESS, String::new()));
+    assert_eq!(
+        said(Ok(Ended::HandedOver)),
+        (ExitCode::SUCCESS, String::new())
+    );
     assert_eq!(
         said(Ok(Ended::AlreadyRunning)),
         (ExitCode::FAILURE, "Koma is already running.\n".to_owned())

@@ -50,7 +50,10 @@ fn question_bridge_answers_sequential_questions() {
         thread::yield_now();
     }
     bridge.answer(Answer::StartEmpty);
-    assert_eq!(worker.join().unwrap(), (Answer::Restore, Answer::StartEmpty));
+    assert_eq!(
+        worker.join().unwrap(),
+        (Answer::Restore, Answer::StartEmpty)
+    );
     // Extra answer with no pending question is a no-op.
     bridge.answer(Answer::Quit);
 }
@@ -181,12 +184,8 @@ fn startup_driver_reports_timeout_and_panic() {
     assert!(joined);
     assert!(matches!(outcome, Some(StartupOutcome::Quit)));
 
-    let mut panicked = StartupDriver::start(
-        || panic!("simulated startup panic"),
-        |_| {},
-        |_| {},
-    )
-    .unwrap();
+    let mut panicked =
+        StartupDriver::start(|| panic!("simulated startup panic"), |_| {}, |_| {}).unwrap();
     let (joined, outcome) = panicked.join_within(Duration::from_secs(5));
     assert!(joined);
     assert!(outcome.is_none());
