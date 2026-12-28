@@ -133,25 +133,11 @@ impl StartupDriver {
         on_ready: impl FnOnce(&StartupOutcome) + Send + 'static,
         after_first_frame: impl FnOnce(&Opened) + Send + 'static,
     ) -> io::Result<Self> {
-        let (first_frame_tx, first_frame_rx) = mpsc::sync_channel(1);
-        let (done_tx, done_rx) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .name("koma-startup".to_owned())
-            .spawn(move || {
-                let outcome = open();
-                on_ready(&outcome);
-                if let StartupOutcome::Opened(ref opened) = outcome
-                    && first_frame_rx.recv() == Ok(true)
-                {
-                    after_first_frame(opened);
-                }
-                let _ = done_tx.send(outcome);
-            })
-            .map(|thread| Self {
-                first_frame_tx: Some(first_frame_tx),
-                done_rx,
-                thread: Some(thread),
-            })
+        start_boxed(
+            Box::new(open),
+            Box::new(on_ready),
+            Box::new(after_first_frame),
+        )
     }
 
     /// Signals that the first frame has been drawn so post-first-frame work (integrity check) may run.
@@ -193,6 +179,36 @@ impl StartupDriver {
             }
         }
     }
+}
+
+type OpenFn = Box<dyn FnOnce() -> StartupOutcome + Send>;
+type ReadyFn = Box<dyn FnOnce(&StartupOutcome) + Send>;
+type AfterFrameFn = Box<dyn FnOnce(&Opened) + Send>;
+
+fn start_boxed(
+    open: OpenFn,
+    on_ready: ReadyFn,
+    after_first_frame: AfterFrameFn,
+) -> io::Result<StartupDriver> {
+    let (first_frame_tx, first_frame_rx) = mpsc::sync_channel(1);
+    let (done_tx, done_rx) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("koma-startup".to_owned())
+        .spawn(move || {
+            let outcome = open();
+            on_ready(&outcome);
+            if let StartupOutcome::Opened(ref opened) = outcome
+                && first_frame_rx.recv() == Ok(true)
+            {
+                after_first_frame(opened);
+            }
+            let _ = done_tx.send(outcome);
+        })
+        .map(|thread| StartupDriver {
+            first_frame_tx: Some(first_frame_tx),
+            done_rx,
+            thread: Some(thread),
+        })
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
