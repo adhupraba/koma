@@ -247,7 +247,8 @@ const FEATURED: &str = concat!(
 /// The genres of the titles of the kind ?1, each with the latest time at which one with a backdrop was added, and then
 /// the title of that time with the highest id. `SQLite` does not say which row a bare column beside `max()` is from in a tie.
 /// The pass goes through the titles in turn (`CROSS JOIN`): through the genres it would look up each title at random, four
-/// times as long.
+/// times as long. The title of each genre is looked up through the genres, from the highest id down: after a first scan all
+/// titles were added at the same time, so a lookup by that time would read the titles of every other genre first.
 const GENRES: &str = concat!(
     "WITH latest (genre, added) AS MATERIALIZED (
         SELECT g.genre, max(CASE WHEN i.backdrop_hash IS NOT NULL THEN i.added END)
@@ -255,12 +256,11 @@ const GENRES: &str = concat!(
         WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND ",
     seen!(),
     " GROUP BY g.genre)
-    SELECT l.genre, (SELECT i.id FROM items i
-            WHERE i.kind IN ('film', 'show') AND i.kind = ?1 AND i.added = l.added AND i.backdrop_hash IS NOT NULL
-                AND EXISTS (SELECT 1 FROM item_genres WHERE item = i.id AND genre = l.genre) AND ",
+    SELECT l.genre, (SELECT i.id FROM item_genres g CROSS JOIN items i ON i.id = g.item
+            WHERE g.genre = l.genre AND i.kind = ?1 AND i.added = l.added AND i.backdrop_hash IS NOT NULL AND ",
     seen!(),
     "
-            ORDER BY i.id DESC LIMIT 1)
+            ORDER BY g.item DESC LIMIT 1)
     FROM latest l ORDER BY l.genre"
 );
 

@@ -1103,6 +1103,8 @@ fn genres_come_by_name_with_a_picture() {
     add("Plain", 5, of_genres(&["Western"]));
     add("Gone", 6, pictured(&["Drama", "Lost"]));
     add("Hidden twin", 4, pictured(&["Action"]));
+    // Added to the library after the others, at an earlier time.
+    add("Older find", 1, pictured(&["Mystery"]));
     library.gone("Gone 2000.mkv");
     library.gone("Hidden twin 2000.mkv");
     let (show, _) = library.show("Static Bloom", &[(Some(1), 1)], 1);
@@ -2015,8 +2017,12 @@ fn lists_come_from_indexes() {
     let genres = plan(&library, GENRES);
     assert!(genres.contains("SCAN i"), "{genres}");
     assert!(!genres.contains("SCAN g"), "{genres}");
-    // And the picture of each genre is looked up by the time that the pass found.
-    assert!(genres.contains("titles_by_added (added=?"), "{genres}");
+    // And the picture of each genre is looked up among the titles of that genre. After a first scan every title was added
+    // at the time that the pass found.
+    assert!(
+        genres.contains("SEARCH g USING COVERING INDEX item_genres_by_genre (genre=?)"),
+        "{genres}"
+    );
     let others = plan(&library, OTHER_VIDEOS);
     assert!(
         others.starts_with("SCAN i USING COVERING INDEX others_by_title\n"),
