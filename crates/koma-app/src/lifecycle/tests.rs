@@ -24,12 +24,12 @@ fn no_gpu_message_names_each_platform_api_and_links_docs() {
 
 #[test]
 fn question_bridge_answers_sequential_questions() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let seen_cb = Arc::clone(&seen);
+    let (asked_tx, asked_rx) = mpsc::channel();
     let bridge = Arc::new(QuestionBridge::new(move |q| {
-        seen_cb.lock().unwrap().push(q);
+        let _ = asked_tx.send(q);
     }));
     let worker_bridge = Arc::clone(&bridge);
+    let (done_tx, done_rx) = mpsc::channel();
     let worker = thread::spawn(move || {
         let first = worker_bridge.ask(Question {
             cause: Cause::Damaged,
@@ -39,21 +39,30 @@ fn question_bridge_answers_sequential_questions() {
             cause: Cause::Damaged,
             can_restore: false,
         });
-        (first, second)
+        let _ = done_tx.send((first, second));
     });
 
-    while seen.lock().unwrap().is_empty() {
-        thread::yield_now();
-    }
+    assert_eq!(
+        asked_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Question {
+            cause: Cause::Damaged,
+            can_restore: true,
+        }
+    );
     bridge.answer(Answer::Restore);
-    while seen.lock().unwrap().len() < 2 {
-        thread::yield_now();
-    }
+    assert_eq!(
+        asked_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Question {
+            cause: Cause::Damaged,
+            can_restore: false,
+        }
+    );
     bridge.answer(Answer::StartEmpty);
     assert_eq!(
-        worker.join().unwrap(),
+        done_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
         (Answer::Restore, Answer::StartEmpty)
     );
+    worker.join().unwrap();
     // Extra answer with no pending question is a no-op.
     bridge.answer(Answer::Quit);
 }
