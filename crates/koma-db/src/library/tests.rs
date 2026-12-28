@@ -1937,6 +1937,9 @@ fn states(library: &Library) -> Vec<ItemState> {
         .collect()
 }
 
+/// More statements than any change of `CHANGES` makes, with those of the triggers.
+const LIMIT: usize = 1000;
+
 #[test]
 fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
     let (smooth, rough) = (Library::new(), Library::new());
@@ -1956,7 +1959,7 @@ fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
         change(&smooth).unwrap();
         let before = rough.dump();
         let mut failures = 0;
-        for statement in 1..200 {
+        for statement in 1..LIMIT {
             left.store(statement, Ordering::SeqCst);
             let result = change(&rough);
             left.store(0, Ordering::SeqCst);
@@ -1973,7 +1976,10 @@ fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
             failures = statement;
         }
         // At least the start, one statement and the commit, and it did succeed in the end.
-        assert!((3..199).contains(&failures), "change {number}: {failures}");
+        assert!(
+            (3..LIMIT - 1).contains(&failures),
+            "change {number}: {failures}"
+        );
         assert_eq!(rough.dump(), smooth.dump(), "change {number}");
         assert_eq!(states(&rough), states(&smooth), "change {number}");
     }

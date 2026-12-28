@@ -491,7 +491,8 @@ impl LibraryBatch<'_> {
         let title = clean(title);
         let params = (key, &title, sort_title(&title), year, self.now);
         let show = self.value(sql, params)?;
-        self.run("INSERT INTO show_names VALUES (?1, ?2)", (key, show))?;
+        let sql = "INSERT INTO show_names (name, show) VALUES (?1, ?2)";
+        self.run(sql, (key, show))?;
         match self.user.choice(key, ":")? {
             Some(chosen) => self.match_item(show, &chosen, true),
             None => Ok(show),
