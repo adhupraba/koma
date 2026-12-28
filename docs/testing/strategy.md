@@ -67,7 +67,8 @@ cargo-mutants settings, which would otherwise pass without testing anything.
 Files that only one system compiles are named `linux.rs`, `macos.rs` or `windows.rs`; `xtask` leaves out those of the
 other systems, because cargo-mutants does not read `cfg` and would report their mutants as missed
 ([ADR-0061](../adr/0061-mutants-of-other-systems-left-out.md)).
-`cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule, on Ubuntu only: `windows.rs` and `macos.rs` get no full run. A timed-out mutant fails
+`cargo xtask mutants-full` tests the whole workspace without the budget on a weekly schedule, on Ubuntu only: `windows.rs` and `macos.rs` get no full run. The schedule runs it as six jobs, `--shard 0/6` to `5/6`, because one job no longer
+finished in 180 minutes; a failing shard does not cancel the others ([ADR-0067](../adr/0067-weekly-mutation-run-in-six-shards.md)). A timed-out mutant fails
 the gate like a missed one, so tests bound every loop that a mutant could make endless.
 
 Settings that keep the mutation gate inside its budget on the slower runners:
