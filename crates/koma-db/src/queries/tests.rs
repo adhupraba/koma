@@ -2100,12 +2100,8 @@ fn lists_come_from_indexes() {
     let genres = plan(&library, GENRES);
     assert!(genres.contains("SCAN i"), "{genres}");
     assert!(!genres.contains("SCAN g"), "{genres}");
-    // And the picture of each genre is looked up among the titles of that genre. After a first scan every title was added
-    // at the time that the pass found.
-    assert!(
-        genres.contains("SEARCH g USING COVERING INDEX item_genres_by_genre (genre=?)"),
-        "{genres}"
-    );
+    // And the picture of each genre is looked up by the time that the pass found.
+    assert!(genres.contains("titles_by_added (added=?"), "{genres}");
     let others = plan(&library, OTHER_VIDEOS);
     assert!(
         others.starts_with("SCAN i USING COVERING INDEX others_by_title\n"),
