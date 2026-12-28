@@ -23,7 +23,9 @@ test = false
 anyhow = "1.0.105"
 koma-audio = { path = "../koma-audio" }
 koma-core = { path = "../koma-core" }
+koma-db = { path = "../koma-db" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
+koma-platform = { path = "../koma-platform" }
 koma-subs = { path = "../koma-subs" }
 thiserror = "2.0.21"
 toml = "1.2.3"

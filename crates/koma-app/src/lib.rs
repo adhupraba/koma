@@ -9,6 +9,7 @@ pub mod identity;
 pub mod logfile;
 pub mod logging;
 pub mod session;
+pub mod startup;
 
 use anyhow::Context;
 use cli::{Action, Launch};
