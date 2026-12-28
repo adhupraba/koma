@@ -101,8 +101,10 @@ gate every commit passes ([testing strategy](../docs/testing/strategy.md), [ADR-
   started itself.
 - `cross-setup` takes FFmpeg only from an unexpired artefact of a CI run whose commit came from this repository, never from a
   fork: its DLLs run on the developer's machine. The stamp in it must match `xtask/ffmpeg.toml`.
-- `windows` uses the Wine prefix `.ffmpeg/cross/wine`, never the user's own. `timeout` stops a test binary after 300 s; for
-  mutants it stands outside the test runner, so that the runner's kill reaches Wine itself.
+- `windows` uses the Wine prefix `.ffmpeg/cross/wine`, never the user's own. `timeout` stops a test binary of the
+  tests step after 300 s; mutants have the limit of cargo-mutants, whose kill would not reach a program behind `timeout`.
+  The command refuses to run with `RUSTFLAGS` set, because cargo would take it instead of the flags of cargo-xwin. Wine links
+  `Documents` and similar folders of the prefix to those of the user, so no test may write there.
 - A row of `cross::gaps::GAPS` whose test is gone fails `windows`. Add a row only for something Wine does not do, never
   for a test that fails on Windows too.
 - Untracked `.rs` files fail the mutation gate, because `git diff` cannot see them.

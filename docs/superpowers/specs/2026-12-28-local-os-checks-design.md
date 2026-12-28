@@ -51,7 +51,8 @@ are those of `cargo xtask ci`. It refuses to start when the setup is missing or 
   hangs in the debugger (seen 2026-12-28).
 - Tests run on one thread. The theme tests of `koma-ui` crash under Wine when they run in parallel (in `windows-core`; five of
   five runs on one thread pass).
-- A test binary is stopped after 300 s.
+- A test binary is stopped after 300 s; for a mutant the limit of cargo-mutants holds.
+- Every run says first what it leaves out.
 
 ## 5. What is left out
 - `koma-render`: its tests need a D3D12 device, which Wine does not open here. clippy still checks the crate.

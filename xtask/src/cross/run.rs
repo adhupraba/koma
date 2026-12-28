@@ -13,7 +13,8 @@ use crate::system::{System, stdout_of};
 use crate::tools::HostOs;
 use std::io::Write;
 
-/// Stops a test binary that hangs after 300 s, and kills it ten seconds later when it ignores that.
+/// Stops a test binary of the tests step that hangs after 300 s, and kills it ten seconds later when it ignores that.
+/// Mutants have cargo-mutants' own limit, which `timeout` would defeat: it leaves the process group that is killed.
 const TIMEOUT: &str = "timeout --kill-after=10 300";
 
 /// The crate whose tests need a D3D12 device, which Wine does not open; clippy still checks it.
@@ -35,10 +36,20 @@ pub fn windows(
 ) -> anyhow::Result<bool> {
     let usable = linux_only(os)
         .and_then(|()| setup::ready(sys))
-        .and_then(|()| gaps_current(sys));
+        .and_then(|()| gaps_current(sys))
+        .and_then(|()| no_flags_of_the_user(sys));
     if let Err(reason) = usable {
         return Ok(report(out, "cross", &Verdict::Failed(Some(reason))));
     }
+    let left_out = format!(
+        "{RENDER}, {} tests and the mutants of the files they cover",
+        gaps::GAPS.len()
+    );
+    report(
+        out,
+        &left_out,
+        &Verdict::Skipped("Wine cannot run them, see xtask/src/cross/gaps.rs"),
+    );
     let table = exclusions::load(sys)?;
     set_windows_environment(sys)?;
     for (name, args) in [
@@ -84,6 +95,16 @@ fn gaps_current(sys: &dyn System) -> Result<(), String> {
             "the gap list in xtask/src/cross/gaps.rs names tests that are gone: {}",
             stale.join(", ")
         ))
+    }
+}
+
+/// cargo prefers `RUSTFLAGS` to the variable of one target, in which cargo-xwin passes the linker and its libraries.
+fn no_flags_of_the_user(sys: &dyn System) -> Result<(), String> {
+    match sys.env_var("RUSTFLAGS") {
+        Some(_) => {
+            Err("RUSTFLAGS is set and would replace the flags for Windows; unset it".to_owned())
+        }
+        None => Ok(()),
     }
 }
 
@@ -137,10 +158,9 @@ fn test_args() -> Vec<String> {
 /// Puts the test runner of the mutation gate between cargo and Wine and gives the arguments of cargo-mutants.
 fn mutant_run(sys: &mut dyn System, table: &[Exclusion]) -> anyhow::Result<Vec<String>> {
     let test_runner = runner::copy(HostOs::Linux, sys)?;
-    // `timeout` outside the test runner, so that the runner's own kill reaches Wine itself.
     sys.set_child_env(
         &runner::variable(WINDOWS_TARGET),
-        &format!("{TIMEOUT} {test_runner} {WINE}"),
+        &format!("{test_runner} {WINE}"),
     );
     let left_out = gaps::files()
         .into_iter()
@@ -179,6 +199,10 @@ mod tests {
     const CLIPPY: &str = "cargo clippy --workspace --all-targets --locked -- -D warnings";
     const DOC_TESTS: &str = "cargo test --workspace --doc --locked";
     const MACOS: &str = "cargo-zigbuild clippy --target aarch64-apple-darwin --workspace --all-targets --locked -- -D warnings";
+
+    /// What every run says first.
+    const LEFT_OUT: &str = "[skipped] koma-render, 16 tests and the mutants of the files they cover: \
+                            Wine cannot run them, see xtask/src/cross/gaps.rs\n";
 
     fn tests_command() -> String {
         format!(
@@ -248,15 +272,16 @@ mod tests {
                 DIFF,
                 "[remove] target/xtask/runner",
                 "[copy] /ws/target/debug/xtask target/xtask/runner/xtask",
-                "[env] CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER=timeout --kill-after=10 300 \
-                 /ws/target/xtask/runner/xtask test-runner wine",
+                "[env] CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER=/ws/target/xtask/runner/xtask test-runner wine",
                 "[remove] mutants.out",
                 &mutants_command(),
             ]
         );
         assert_eq!(
             printed,
-            "[ok] clippy (0.0 s)\n[ok] tests (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
+            format!(
+                "{LEFT_OUT}[ok] clippy (0.0 s)\n[ok] tests (0.0 s)\n[ok] doc tests (0.0 s)\n[ok] mutants (0.0 s)\n"
+            )
         );
     }
 
@@ -294,7 +319,7 @@ mod tests {
             ),
         ] {
             let mut sys = machine(RUST_DIFF).with_run(&command, false, 1);
-            assert_eq!(check(&mut sys), (false, printed.to_owned()));
+            assert_eq!(check(&mut sys), (false, format!("{LEFT_OUT}{printed}")));
             assert!(!ran(&sys, &later), "{later}");
         }
         let mut sys = machine(RUST_DIFF).with_run(&mutants_command(), false, 1);
@@ -321,6 +346,20 @@ mod tests {
         assert_eq!(
             printed,
             "[FAILED] cross: the Windows SDK is missing; run cargo xtask cross-setup --accept-microsoft-license\n"
+        );
+        assert!(sys.commands.is_empty());
+    }
+
+    #[test]
+    fn windows_refuses_flags_that_would_replace_those_for_windows() {
+        let mut sys = machine(RUST_DIFF).with_env("RUSTFLAGS", "-Cdebuginfo=0");
+        assert_eq!(
+            check(&mut sys),
+            (
+                false,
+                "[FAILED] cross: RUSTFLAGS is set and would replace the flags for Windows; unset it\n"
+                    .to_owned()
+            )
         );
         assert!(sys.commands.is_empty());
     }

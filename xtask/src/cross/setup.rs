@@ -5,7 +5,7 @@ use super::{DIR, FFMPEG, MACOS_TARGET, WINDOWS_TARGET, XWIN, env, linux_only};
 use crate::ffmpeg::pins::{PINS_PATH, stamp};
 use crate::system::{System, remove_dir_if_present, run_checked, stdout_of};
 use crate::tools::HostOs;
-use anyhow::{Context, anyhow};
+use anyhow::{Context, bail};
 use std::io::Write;
 
 /// The command that does the whole setup.
@@ -18,7 +18,10 @@ const SDK: &str = ".ffmpeg/cross/xwin/xwin/DONE";
 const WINE_REGISTRY: &str = ".ffmpeg/cross/wine/system.reg";
 
 /// The pins that the build for Windows was made from, as `cargo xtask ffmpeg build` records them.
-const STAMP: &str = ".ffmpeg/cross/ffmpeg/koma-ffmpeg.stamp";
+const STAMP: &str = "koma-ffmpeg.stamp";
+
+/// Where FFmpeg is downloaded to before it takes its place.
+const DOWNLOAD: &str = ".ffmpeg/cross/ffmpeg-download";
 
 /// Where Microsoft's licence is, as cargo-xwin 0.25.0's README gives it (read 2026-12-28).
 const LICENCE: &str = "https://go.microsoft.com/fwlink/?LinkId=2086102";
@@ -96,7 +99,7 @@ pub fn run(
         .read_to_string(PINS_PATH)
         .with_context(|| format!("cannot read {PINS_PATH}"))?;
     let wanted = stamp(&pins);
-    let done = has_stamp(sys, &wanted);
+    let done = has_stamp(sys, FFMPEG, &wanted);
     part(sys, out, "FFmpeg for Windows", done, |sys| {
         download_ffmpeg(sys, &wanted)
     })?;
@@ -110,7 +113,7 @@ pub fn run(
 pub fn ready(sys: &dyn System) -> Result<(), String> {
     let current = sys
         .read_to_string(PINS_PATH)
-        .is_ok_and(|pins| has_stamp(sys, &stamp(&pins)));
+        .is_ok_and(|pins| has_stamp(sys, FFMPEG, &stamp(&pins)));
     let parts = [
         (sys.exists(SDK), "the Windows SDK is missing"),
         (sys.exists(WINE_REGISTRY), "the Wine prefix is missing"),
@@ -186,8 +189,10 @@ fn create_prefix(sys: &mut dyn System) -> anyhow::Result<()> {
     )
 }
 
-fn has_stamp(sys: &dyn System, wanted: &str) -> bool {
-    sys.read_to_string(STAMP).is_ok_and(|have| have == wanted)
+/// Whether the build of FFmpeg in `folder` is of the pins with the stamp `wanted`.
+fn has_stamp(sys: &dyn System, folder: &str, wanted: &str) -> bool {
+    sys.read_to_string(&format!("{folder}/{STAMP}"))
+        .is_ok_and(|have| have == wanted)
 }
 
 /// Downloads the artefact of the newest CI run that may be trusted, and keeps it only when it is of these pins.
@@ -196,22 +201,22 @@ fn download_ffmpeg(sys: &mut dyn System, wanted: &str) -> anyhow::Result<()> {
     let query = format!("repos/{{owner}}/{{repo}}/actions/artifacts?name={name}&per_page=100");
     let listing = stdout_of(sys, "gh", &["api", &query, "--jq", FIELDS])?;
     let run = run_to_download(&listing).context(NO_BUILD)?;
-    remove_ffmpeg(sys)?;
+    // Downloaded beside its place, so that an interrupted download never looks finished.
+    remove(sys, DOWNLOAD)?;
     run_checked(
         sys,
         "gh",
-        &["run", "download", run, "--name", &name, "--dir", FFMPEG],
+        &["run", "download", run, "--name", &name, "--dir", DOWNLOAD],
     )?;
-    if has_stamp(sys, wanted) {
-        return Ok(());
+    if !has_stamp(sys, DOWNLOAD, wanted) {
+        bail!("the FFmpeg of CI run {run} is not built for the current pins");
     }
-    remove_ffmpeg(sys).and(Err(anyhow!(
-        "the downloaded FFmpeg is not built for the current pins; it was removed"
-    )))
+    remove(sys, FFMPEG)?;
+    run_checked(sys, "mv", &[DOWNLOAD, FFMPEG])
 }
 
-fn remove_ffmpeg(sys: &mut dyn System) -> anyhow::Result<()> {
-    remove_dir_if_present(sys, FFMPEG).with_context(|| format!("cannot remove {FFMPEG}"))
+fn remove(sys: &mut dyn System, folder: &str) -> anyhow::Result<()> {
+    remove_dir_if_present(sys, folder).with_context(|| format!("cannot remove {folder}"))
 }
 
 /// The newest run in `gh`'s lines whose artefact may be used: not expired, and from this repository rather than a
@@ -231,13 +236,16 @@ pub(crate) mod tests {
     use crate::fake_system::FakeSystem;
 
     const PINS: &str = "pins";
+    const FFMPEG_STAMP: &str = ".ffmpeg/cross/ffmpeg/koma-ffmpeg.stamp";
+    const DOWNLOADED_STAMP: &str = ".ffmpeg/cross/ffmpeg-download/koma-ffmpeg.stamp";
+    const MOVE: &str = "mv .ffmpeg/cross/ffmpeg-download .ffmpeg/cross/ffmpeg";
 
     /// Adds what a finished setup leaves behind.
     pub(crate) fn with_setup(sys: FakeSystem) -> FakeSystem {
         sys.with_file(PINS_PATH, PINS)
             .with_file(SDK, "x86_64")
             .with_file(WINE_REGISTRY, "WINE")
-            .with_file(STAMP, &stamp(PINS))
+            .with_file(FFMPEG_STAMP, &stamp(PINS))
     }
 
     fn name() -> String {
@@ -253,7 +261,7 @@ pub(crate) mod tests {
 
     fn download(run: &str) -> String {
         format!(
-            "gh run download {run} --name {} --dir .ffmpeg/cross/ffmpeg",
+            "gh run download {run} --name {} --dir .ffmpeg/cross/ffmpeg-download",
             name()
         )
     }
@@ -268,7 +276,7 @@ pub(crate) mod tests {
     }
 
     /// A machine with every program but those in `missing`.
-    fn machine(missing: &[&str]) -> FakeSystem {
+    pub(crate) fn machine(missing: &[&str]) -> FakeSystem {
         PROGRAMS
             .iter()
             .fold(FakeSystem::default(), |sys, (program, _)| {
@@ -285,7 +293,7 @@ pub(crate) mod tests {
     fn online(listing: &str) -> FakeSystem {
         machine(&[]).with_capture(&api(), listing).with_run_writing(
             &download("42"),
-            STAMP,
+            DOWNLOADED_STAMP,
             &stamp(PINS),
         )
     }
@@ -327,8 +335,10 @@ pub(crate) mod tests {
             "wineboot --init".to_owned(),
             registry_wait(),
             api(),
-            "[remove] .ffmpeg/cross/ffmpeg".to_owned(),
+            "[remove] .ffmpeg/cross/ffmpeg-download".to_owned(),
             download("42"),
+            "[remove] .ffmpeg/cross/ffmpeg".to_owned(),
+            MOVE.to_owned(),
         ]);
         assert_eq!(sys.commands, expected);
         assert_eq!(
@@ -342,7 +352,7 @@ pub(crate) mod tests {
         let mut sys = machine(&[])
             .with_file(SDK, "x86_64")
             .with_file(WINE_REGISTRY, "WINE")
-            .with_file(STAMP, &stamp(PINS));
+            .with_file(FFMPEG_STAMP, &stamp(PINS));
         let (done, printed) = set_up(&mut sys).unwrap();
         assert!(done);
         assert_eq!(sys.commands.len(), PROGRAMS.len() + 1);
@@ -359,9 +369,10 @@ pub(crate) mod tests {
         let mut sys = online(OWN)
             .with_file(SDK, "x86_64")
             .with_file(WINE_REGISTRY, "WINE")
-            .with_file(STAMP, &stamp("old pins"));
+            .with_file(FFMPEG_STAMP, &stamp("old pins"));
         assert!(set_up(&mut sys).unwrap().0);
-        assert_eq!(sys.commands.last(), Some(&download("42")));
+        assert!(sys.commands.contains(&download("42")));
+        assert_eq!(sys.commands.last().unwrap(), MOVE);
     }
 
     #[test]
@@ -441,24 +452,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_download_of_other_pins_is_removed_and_fails() {
+    fn a_download_of_other_pins_does_not_replace_the_build_that_is_there() {
         let mut sys = without_ffmpeg(machine(&[]))
             .with_capture(&api(), OWN)
-            .with_run_writing(&download("42"), STAMP, &stamp("other pins"));
+            .with_run_writing(&download("42"), DOWNLOADED_STAMP, &stamp("other pins"));
         let error = set_up(&mut sys).unwrap_err().to_string();
         assert_eq!(
             error,
-            "the downloaded FFmpeg is not built for the current pins; it was removed"
+            "the FFmpeg of CI run 42 is not built for the current pins"
         );
-        assert_eq!(
-            sys.commands.last().unwrap(),
-            "[remove] .ffmpeg/cross/ffmpeg"
-        );
+        assert_eq!(sys.commands.last(), Some(&download("42")));
     }
 
     #[test]
     fn every_failing_step_stops_the_setup() {
-        let removal = "cannot remove .ffmpeg/cross/ffmpeg";
         for (sys, message) in [
             (
                 online(OWN).with_run(TARGETS, false, 0),
@@ -485,8 +492,16 @@ pub(crate) mod tests {
                 format!("`{}` failed: no network", api()),
             ),
             (
-                online(OWN).with_unwritable(".ffmpeg/cross/ffmpeg"),
-                removal.to_owned(),
+                online(OWN).with_unwritable(DOWNLOAD),
+                "cannot remove .ffmpeg/cross/ffmpeg-download".to_owned(),
+            ),
+            (
+                online(OWN).with_unwritable(FFMPEG),
+                "cannot remove .ffmpeg/cross/ffmpeg".to_owned(),
+            ),
+            (
+                online(OWN).with_run(MOVE, false, 0),
+                format!("`{MOVE}` failed"),
             ),
             (
                 online(OWN).with_run(&download("42"), false, 0),
@@ -509,7 +524,7 @@ pub(crate) mod tests {
             [
                 (SDK, "x86_64".to_owned()),
                 (WINE_REGISTRY, "WINE".to_owned()),
-                (STAMP, stamp(PINS)),
+                (FFMPEG_STAMP, stamp(PINS)),
             ]
             .into_iter()
             .take(count)
@@ -529,7 +544,7 @@ pub(crate) mod tests {
             assert_eq!(ready(&parts(count)), Err(format!("{what}; run {command}")));
         }
         assert_eq!(ready(&parts(3)), Ok(()));
-        let stale = parts(3).with_file(STAMP, &stamp("old pins"));
+        let stale = parts(3).with_file(FFMPEG_STAMP, &stamp("old pins"));
         assert!(ready(&stale).is_err());
         let unreadable = parts(3).with_unreadable(PINS_PATH);
         assert!(ready(&unreadable).is_err());

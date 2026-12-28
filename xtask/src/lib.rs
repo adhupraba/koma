@@ -143,12 +143,42 @@ mod tests {
 
     #[test]
     fn run_dispatches_windows_and_macos() {
-        for command in ["windows", "macos"] {
+        let linux = tools::HostOs::current().unwrap() == tools::HostOs::Linux;
+        for (command, reason) in [
+            ("windows", "cross: the Windows SDK is missing"),
+            ("macos", "ffmpeg: cannot read xtask/ffmpeg.toml"),
+        ] {
             let mut out = Vec::new();
             let code = run(&args(&[command]), &mut FakeSystem::default(), &mut out);
             assert_eq!(code, ExitCode::FAILURE);
-            // Which reason depends on the system that runs this test.
-            assert!(String::from_utf8(out).unwrap().starts_with("[FAILED] "));
+            let expected = if linux {
+                reason
+            } else {
+                "cross: runs on Linux only"
+            };
+            let printed = String::from_utf8(out).unwrap();
+            assert!(
+                printed.starts_with(&format!("[FAILED] {expected}")),
+                "{printed}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_passes_the_accepted_licence_on() {
+        use crate::cross::setup::tests::machine;
+        let linux = tools::HostOs::current().unwrap() == tools::HostOs::Linux;
+        for (options, accepted) in [
+            (&["cross-setup"][..], false),
+            (&["cross-setup", "--accept-microsoft-license"], true),
+        ] {
+            let mut sys = machine(&[]);
+            let _ = run(&args(options), &mut sys, &mut Vec::new());
+            let downloads = sys
+                .commands
+                .iter()
+                .any(|command| command.starts_with("cargo xwin cache"));
+            assert_eq!(downloads, accepted && linux, "{options:?}");
         }
     }
 
