@@ -102,10 +102,10 @@ fn startup_driver_runs_after_first_frame_and_joins_cleanly() {
     let mut driver = StartupDriver::start(
         move || {
             let databases = Databases::open(&path).unwrap();
-            StartupOutcome::Opened(Opened {
+            StartupOutcome::Opened(Box::new(Opened {
                 databases,
                 restored: None,
-            })
+            }))
         },
         move |outcome| {
             assert!(matches!(outcome, StartupOutcome::Opened(_)));
@@ -143,10 +143,10 @@ fn startup_driver_cancel_skips_after_first_frame() {
     let mut driver = StartupDriver::start(
         move || {
             let databases = Databases::open(&path).unwrap();
-            StartupOutcome::Opened(Opened {
+            StartupOutcome::Opened(Box::new(Opened {
                 databases,
                 restored: None,
-            })
+            }))
         },
         move |_| {
             let _ = ready_tx.send(());

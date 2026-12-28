@@ -144,7 +144,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let weak_for_ready = window.as_weak();
     let driver = StartupDriver::start(
         move || match open_databases_in(&data_path, &mut |q| qbridge_for_worker.ask(q)) {
-            Ok(Some(opened)) => StartupOutcome::Opened(opened),
+            Ok(Some(opened)) => StartupOutcome::Opened(Box::new(opened)),
             Ok(None) => StartupOutcome::Quit,
             Err(error) => {
                 tracing::error!(%error, "cannot open the databases");

@@ -548,7 +548,10 @@ mod tests {
         assert_eq!(rx.recv_timeout(DEADLINE).unwrap().0, "Activate");
         drop(client);
         let _ = serving.join();
+    }
 
+    #[test]
+    fn notify_sends_open_and_handles_errors() {
         let (client, server) = UnixStream::pair().unwrap();
         let (tx, rx) = mpsc::channel();
         let serving = thread::spawn(move || {

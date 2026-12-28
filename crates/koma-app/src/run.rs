@@ -32,6 +32,9 @@ pub struct SessionContext<'a> {
     pub expired: fn(),
 }
 
+/// Callback that notifies an already-running Koma instance of a second launch.
+type NotifyFn<'a> = &'a dyn Fn(Option<&Path>, Option<&str>) -> Result<(), HandoverError>;
+
 /// What the program takes from outside, so that a test can give its own.
 pub struct Host<'a> {
     /// Where the folders are.
@@ -43,7 +46,7 @@ pub struct Host<'a> {
     /// Reads the activation token from the launching environment.
     pub activation_token: &'a dyn Fn() -> Option<String>,
     /// Notifies an already-running Koma instance to raise its window and optionally open `file`.
-    pub notify_running: &'a dyn Fn(Option<&Path>, Option<&str>) -> Result<(), HandoverError>,
+    pub notify_running: NotifyFn<'a>,
     /// Runs the application session (real window or headless fake).
     pub run_session: &'a dyn Fn(SessionContext<'_>) -> anyhow::Result<Ended>,
     /// Called on the watchdog's thread 3 s after the shutdown began, unless the process has ended by then.

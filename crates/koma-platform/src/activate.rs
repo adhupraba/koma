@@ -151,6 +151,7 @@ fn hex_digit(byte: u8) -> Option<u8> {
 
 #[cfg(unix)]
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[allow(clippy::unnecessary_wraps)] // matches the fallible non-Unix UTF-8 conversion signature
 fn bytes_to_path(bytes: Vec<u8>) -> Option<PathBuf> {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;

@@ -2,7 +2,6 @@
 //!
 //! Uses `wayland-client`'s foreign display wrapper so it owns its own event queue and never closes
 //! or dispatches winit's `wl_display`.
-#![allow(unsafe_code)]
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use wayland_client::backend::{Backend, ObjectId};

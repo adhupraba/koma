@@ -38,7 +38,7 @@ pub fn no_gpu_message(os: &str) -> (&'static str, String) {
 /// Outcome returned by the `koma-startup` worker thread.
 pub enum StartupOutcome {
     /// Both databases opened successfully.
-    Opened(Opened),
+    Opened(Box<Opened>),
     /// The user quit at the database recovery question, or shutdown cancelled start-up.
     Quit,
     /// Opening the databases failed.

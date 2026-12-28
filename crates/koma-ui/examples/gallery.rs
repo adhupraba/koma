@@ -135,7 +135,7 @@ fn follow(bridge: &Bridge, event: Event) {
     };
     let toast = |text: &str| bridge.update(|shell, now| shell.show_toast(text, None, now));
     match event {
-        Event::Back => {}
+        Event::Back | Event::SheetClosed(_) => {}
         Event::Search => page(Route::Search),
         Event::Settings | Event::Shortcuts => page(Route::Settings),
         Event::Library => page(Route::Library),
@@ -145,7 +145,6 @@ fn follow(bridge: &Bridge, event: Event) {
         Event::ItemMenu(target) => toast(&format!("The menu of {}", target.id)),
         Event::Chosen { token, .. } => toast(&format!("Chose item {token}")),
         Event::Undo(_) => toast("Undone"),
-        Event::SheetClosed(_) => {}
     }
 }
 

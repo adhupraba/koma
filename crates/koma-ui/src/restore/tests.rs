@@ -96,7 +96,7 @@ fn formats_utc_dates_across_epoch_leap_year_and_year_rollover() {
 #[test]
 fn formats_restored_toast_message() {
     let strings = Strings::english();
-    let made = UNIX_EPOCH + Duration::from_secs(1_798_416_000);
+    let made = UNIX_EPOCH + Duration::from_hours(499_560);
     assert_eq!(
         format_restored_toast(&strings, 3, made),
         "Restored backup 3 from 2026-12-28."
