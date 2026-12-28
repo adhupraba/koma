@@ -637,3 +637,46 @@ fn a_file_that_cannot_be_looked_at_is_an_error_and_not_missing() {
     let error = look_at_user(Path::new("a\0b"));
     assert_eq!(error, Err(DbError::Io(io::ErrorKind::InvalidInput)));
 }
+
+#[test]
+fn a_log_beside_a_missing_or_empty_user_file_is_set_aside_and_kept() {
+    for emptied in [false, true] {
+        let folder = Folder::new();
+        folder.set_mark("mine");
+        fs::write(folder.path("user.db-wal"), "the last changes").unwrap();
+        if emptied {
+            fs::write(folder.path("user.db"), "").unwrap();
+        } else {
+            fs::remove_file(folder.path("user.db")).unwrap();
+        }
+        drop(folder.open());
+        let kept = fs::read_to_string(folder.path("user-1.corrupt-wal"));
+        assert_eq!(kept.ok().as_deref(), Some("the last changes"), "{emptied}");
+    }
+}
+
+#[test]
+fn only_a_missing_or_empty_file_is_blank() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name);
+    assert!(is_blank(&path("missing")).unwrap());
+    fs::write(path("empty"), "").unwrap();
+    assert!(is_blank(&path("empty")).unwrap());
+    fs::write(path("full"), "a").unwrap();
+    assert!(!is_blank(&path("full")).unwrap());
+    let error = is_blank(Path::new("a\0b")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn an_empty_log_and_the_log_of_a_user_file_stay() {
+    let folder = Folder::new();
+    folder.set_mark("mine");
+    fs::write(folder.path("user.db-wal"), "not a log of SQLite").unwrap();
+    assert_eq!(folder.mark().as_deref(), Some("mine"));
+    assert!(!folder.path("user-1.corrupt-wal").exists());
+    fs::remove_file(folder.path("user.db")).unwrap();
+    fs::write(folder.path("user.db-wal"), "").unwrap();
+    drop(folder.open());
+    assert!(!folder.path("user-1.corrupt-wal").exists());
+}

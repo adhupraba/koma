@@ -141,6 +141,17 @@ fn a_missing_file_is_only_created() {
     assert_eq!(read(dir.path(), "koma.log").as_deref(), Some("cccc\n"));
 }
 
+#[cfg(unix)]
+#[test]
+fn the_folder_of_the_logs_is_only_for_its_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("logs");
+    LogFiles::open(&folder, 10, 3).unwrap();
+    let mode = fs::metadata(folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
 #[test]
 fn a_folder_that_cannot_be_made_is_an_error() {
     let dir = tempfile::tempdir().unwrap();

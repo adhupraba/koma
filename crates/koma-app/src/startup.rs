@@ -221,11 +221,10 @@ pub fn open_databases(
         let event = match step {
             Step::Look => Event::Looked(look_at_user(folder)),
             Step::Open => Event::Opened(Databases::open(folder).map(|databases| {
-                tracing::info!(
-                    library_state = ?databases.library_state(),
-                    user_state = ?databases.user_state(),
-                    "databases open"
-                );
+                // Bound first, as in `run`: the coverage gate.
+                let (library_state, user_state) =
+                    (databases.library_state(), databases.user_state());
+                tracing::info!(?library_state, ?user_state, "databases open");
                 opened = Some(databases);
             })),
             Step::Ask(question) => {

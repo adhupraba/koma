@@ -16,7 +16,7 @@ fn main() -> ExitCode {
         &args,
         include_str!("../Cargo.toml"),
         env!("CARGO_PKG_VERSION"),
-        &mut std::io::stdout().lock(),
+        &mut std::io::stdout(),
         || {
             koma_app::check_runtime_with(
                 &koma_ffmpeg::check_runtime,

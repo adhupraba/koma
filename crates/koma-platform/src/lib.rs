@@ -19,7 +19,7 @@ pub mod sleep;
 mod windows;
 
 pub use credentials::{CredentialError, CredentialStore, SERVICE_ID, StorageMode};
-pub use dirs::{AppDirs, DirsError};
+pub use dirs::{AppDirs, DirsError, create_private};
 pub use instance::{InstanceError, InstanceLock, LOCK_FILE_NAME};
 pub use media::{
     DISPLAY_NAME, MPRIS_BUS_NAME, MPRIS_OBJECT_PATH, MediaCommand, MediaControls,

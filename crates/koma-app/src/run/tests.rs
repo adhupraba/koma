@@ -211,4 +211,5 @@ fn the_real_log_holds_no_file_name() {
     assert!(!log.contains(dir.path().to_str().unwrap()), "{log}");
     // The end is logged too: the log ends after the shutdown.
     assert!(log.contains("shut down"), "{log}");
+    assert!(log.contains("watchdog_failed=None"), "{log}");
 }

@@ -3,6 +3,8 @@
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
@@ -29,6 +31,19 @@ impl fmt::Debug for AppDirs {
     }
 }
 
+/// Creates `folder` and the parents that are missing. On Unix only their user can open those that it makes; a folder
+/// that exists stays as it is.
+///
+/// # Errors
+/// When a folder cannot be made.
+pub fn create_private(folder: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder)
+}
+
 /// Why there are no folders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum DirsError {
@@ -50,14 +65,15 @@ impl AppDirs {
     /// other system follows the rules of Linux.
     ///
     /// # Errors
-    /// [`DirsError::NoHome`] when a folder needs the home folder, and it is `None` or empty.
+    /// [`DirsError::NoHome`] when a folder needs the home folder, and it is `None` or has no root.
     pub fn resolve(
         system: &str,
         var: &dyn Fn(&str) -> Option<OsString>,
         home: Option<PathBuf>,
     ) -> Result<AppDirs, DirsError> {
         let home = home
-            .filter(|home| !home.as_os_str().is_empty())
+            // Koma's folders never depend on the folder that it is started from.
+            .filter(|home| home.has_root())
             .ok_or(DirsError::NoHome);
         match system {
             "windows" => windows(var, home),
@@ -71,8 +87,11 @@ fn windows(
     var: &dyn Fn(&str) -> Option<OsString>,
     home: Result<PathBuf, DirsError>,
 ) -> Result<AppDirs, DirsError> {
-    let local = match var("LOCALAPPDATA").filter(|local| !local.is_empty()) {
-        Some(local) => PathBuf::from(local),
+    let local = match var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|local| local.has_root())
+    {
+        Some(local) => local,
         None => home?.join("AppData").join("Local"),
     };
     let base = local.join(SERVICE_ID);

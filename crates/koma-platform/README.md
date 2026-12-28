@@ -15,7 +15,9 @@ macOS) until those machines are available. On Windows and macOS the window code 
 - `AppDirs { data, cache, logs, crashes }`, `DirsError` — where Koma keeps its files, named by `SERVICE_ID`:
   `locate()` for this computer and `resolve(system, var, home)` with the inputs passed in. Linux follows the XDG base
   directories (logs and crashes under `XDG_STATE_HOME`), Windows keeps all four under `%LOCALAPPDATA%`, macOS uses
-  `~/Library`. Nothing is created, and `Debug` shows no path.
+  `~/Library`. A variable or a home folder without a root is not used. Nothing is created, and `Debug` shows no path.
+- `create_private(folder)` — creates a folder with its missing parents; on Unix those that it makes are for their user
+  alone (0700). `InstanceLock::acquire` uses it.
 - `StorageMode` — `Persistent` (OS credential store) or `SessionOnly` (in-memory fallback).
 - `CredentialError` — static, redacted error variants (`InvalidKey`, `InvalidSecret`, `Rejected`, `TooLong`, `Unavailable`, `Backend`).
 - `CredentialStore` — `open()`, `session_only()`, `mode()`, `set(key, secret)`, `get(key)`, `delete(key)`. On Linux, `open()` synchronously connects to D-Bus Secret Service (call off the UI thread). On Windows and macOS, the native store constructors return `Ok` lazily and unavailability surfaces on the first `set`, `get`, or `delete`.

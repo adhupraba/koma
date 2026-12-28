@@ -147,6 +147,68 @@ fn files_that_are_no_reports_stay() {
 }
 
 #[test]
+fn the_report_just_written_stays_when_the_clock_was_set_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = CrashFolder::new(dir.path());
+    let at = |seconds: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    for seconds in 100..110 {
+        folder.save("old", true, at(seconds)).unwrap();
+    }
+    let new = folder.save("new", true, at(1)).unwrap();
+    assert_eq!(fs::read_to_string(new).unwrap(), "new");
+    assert!(!dir.path().join("crash-100.txt").exists());
+    assert!(dir.path().join("crash-101.txt").exists());
+}
+
+#[test]
+fn old_reports_go_also_when_a_report_cannot_be_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    // Every name for this second is taken.
+    fs::write(dir.path().join("error-5.txt"), "").unwrap();
+    for number in 2..=NAMES_PER_SECOND {
+        fs::write(dir.path().join(format!("error-5-{number}.txt")), "").unwrap();
+    }
+    let folder = CrashFolder::new(dir.path());
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(5);
+    let error = folder.save("a", false, now).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), REPORTS_KEPT);
+}
+
+#[test]
+fn a_report_that_cannot_be_written_is_removed() {
+    struct Full;
+    impl Write for Full {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::StorageFull.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("crash-1.txt");
+    fs::write(&path, "").unwrap();
+    let error = fill(&mut Full, path.clone(), "a").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_folder_of_the_reports_is_only_for_its_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("crashes");
+    CrashFolder::new(&folder)
+        .save("a", false, SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let mode = fs::metadata(folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[test]
 fn a_folder_that_cannot_be_made_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("crashes"), "").unwrap();

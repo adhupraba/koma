@@ -347,6 +347,19 @@ fn quitting_at_the_question_changes_nothing() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn the_data_folder_is_only_for_its_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("new").join("data");
+    DataFolder::take(&folder).unwrap();
+    for made in [&folder, &dir.path().join("new")] {
+        let mode = fs::metadata(made).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", made.display());
+    }
+}
+
 #[test]
 fn only_one_process_takes_the_folder_and_debug_hides_it() {
     let dir = tempfile::tempdir().unwrap();

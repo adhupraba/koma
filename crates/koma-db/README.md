@@ -56,6 +56,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `files::rename` refuses a name that is taken.
 - The version is read before any table (`version`): a schema that a newer SQLite wrote looks damaged to this one.
 - A database moves together with its `-wal`, `-shm` and `-journal` files (`files::rename`).
+- `SQLite` deletes the log beside a database that is missing or empty when it opens it, so `open` first sets the files
+  beside such a `user.db` aside to the next damaged name, where they stay.
 - What the screens read has a third connection, which only reads both files and waits for no batch; it sees what was committed. It must close first (`Databases::reader`).
 - `items.sort_title` is written wherever a title is (`title::sort_title`). Triggers keep the table `search` as `items` is.
 - Hidden files and items are cached per reader in memory-backed `TEMP` tables (`temp.hidden_files`, `temp.hidden` indexed by rowid) and refreshed inside the query's `Deferred` transaction only when `library.db` `data_version` changes or `user.sources` / excluded `user.source_folders` change (never on playback-state writes). Every visibility-aware query reads through `with_hidden` and `temp.hidden*`, or it shows files that are gone or left out.

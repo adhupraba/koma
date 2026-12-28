@@ -122,7 +122,11 @@ impl Databases {
     fn open_with(folder: &Path, schemas: Schemas) -> Result<Databases, DbError> {
         let _lock = fs::create_dir_all(folder)
             .and_then(|()| files::lock(folder))
-            .and_then(|lock| finish_restore(folder).map(|()| lock))?;
+            .and_then(|lock| {
+                finish_restore(folder)
+                    .and_then(|()| keep_stray_log(folder))
+                    .map(|()| lock)
+            })?;
         let (user, version) = sqlite::open(folder, DbFile::User, schemas.user)?;
         // A restored copy that is still there was made for a `user.db` that is in use after all.
         files::remove(&folder.join(RESTORED)).ok();
@@ -331,6 +335,33 @@ fn finish_restore(folder: &Path) -> io::Result<()> {
                 .next()
                 .and_then(|aside| files::rename_siblings(&user, &aside))
                 .and_then(|()| files::rename(&restored, &user))
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// Whether there is nothing in the file of this name: it is missing, or holds no byte.
+fn is_blank(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(data) => Ok(data.len() == 0),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// `SQLite` deletes the log beside a database that is missing or empty when it opens it, and with the log the changes
+/// that are only there. So the files beside such a `user.db` go to the next damaged name first, and stay.
+fn keep_stray_log(folder: &Path) -> io::Result<()> {
+    let user = folder.join(DbFile::User.name());
+    let due = is_blank(&user).and_then(|user_blank| {
+        is_blank(&folder.join("user.db-wal")).map(|log_blank| user_blank && !log_blank)
+    });
+    due.and_then(|due| {
+        if due {
+            damaged(folder, DbFile::User)
+                .next()
+                .and_then(|aside| files::rename_siblings(&user, &aside))
         } else {
             Ok(())
         }

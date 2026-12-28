@@ -4,6 +4,8 @@ use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use koma_platform::create_private;
+
 /// Five files of 10 MiB (ADR-0028).
 pub const LOG_FILES: usize = 5;
 /// The size at which a log file is left for a new one.
@@ -30,7 +32,7 @@ impl LogFiles {
     /// # Errors
     /// When the folder cannot be made or `koma.log` cannot be opened.
     pub fn open(folder: &Path, limit: u64, files: usize) -> io::Result<LogFiles> {
-        fs::create_dir_all(folder)
+        create_private(folder)
             .and_then(|()| append(folder))
             .map(|(current, written)| LogFiles {
                 folder: folder.to_path_buf(),

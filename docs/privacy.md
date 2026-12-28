@@ -38,7 +38,8 @@ notice says that titles are looked up online, names TMDB and Fanart.tv and point
 
 Uninstalling leaves these in place (OS convention). Deleting Koma's data, cache and log folders and its entries
 in the credential store (service `io.github.adhupraba.koma`) removes everything. The folders, with
-`<id>` = `io.github.adhupraba.koma`:
+`<id>` = `io.github.adhupraba.koma`. On Linux and macOS
+the folders that Koma makes are readable by their user alone (mode 0700):
 
 | | Linux | Windows | macOS |
 |---|---|---|---|

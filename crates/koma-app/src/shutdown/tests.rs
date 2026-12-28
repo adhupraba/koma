@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 
 use super::*;
 
@@ -87,6 +87,15 @@ fn a_panic_in_a_stage_does_not_stop_the_rest() {
     shutdown.on(Stage::Databases, |_| ran.set(true));
     assert_eq!(shutdown.run_through(Stage::End), [Stage::Player]);
     assert!(ran.get());
+}
+
+#[test]
+fn a_watchdog_waits_for_its_limit() {
+    let (tell, told) = channel();
+    start_watchdog(Duration::from_hours(1), move || tell.send(()).unwrap()).unwrap();
+    // Waits a little, so that one that does not wait for its limit is seen.
+    let early = told.recv_timeout(Duration::from_millis(200));
+    assert_eq!(early, Err(RecvTimeoutError::Timeout));
 }
 
 #[test]

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use koma_platform::create_private;
+
 /// Reports of each kind that are kept **[Call]**.
 pub const REPORTS_KEPT: usize = 10;
 
@@ -127,18 +129,19 @@ impl CrashFolder {
         let seconds = now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        fs::create_dir_all(&self.folder)
+        let saved = create_private(&self.folder)
             .and_then(|()| self.create(&format!("{kind}-{seconds}")))
-            .and_then(|(mut file, path)| file.write_all(text.as_bytes()).map(|()| path))
-            .and_then(|path| {
-                let told = if fatal {
-                    fs::write(self.folder.join(UNSEEN), "")
-                } else {
-                    Ok(())
-                };
-                self.prune(kind);
-                told.map(|()| path)
-            })
+            .and_then(|(mut file, path)| fill(&mut file, path, text));
+        // Also after a failure, so that old reports do not fill a full disk.
+        self.prune(kind, saved.as_deref().ok());
+        saved.and_then(|path| {
+            let told = if fatal {
+                fs::write(self.folder.join(UNSEEN), "")
+            } else {
+                Ok(())
+            };
+            told.map(|()| path)
+        })
     }
 
     /// Whether Koma crashed since the last call.
@@ -168,8 +171,9 @@ impl CrashFolder {
             .unwrap_or(Err(io::ErrorKind::AlreadyExists.into()))
     }
 
-    /// Deletes all reports of `kind` but the newest [`REPORTS_KEPT`]. What cannot be deleted is tried again next time.
-    fn prune(&self, kind: &str) {
+    /// Deletes all reports of `kind` but [`REPORTS_KEPT`]: the one just written, whatever the clock said, and the newest
+    /// of the others. What cannot be deleted is tried again next time.
+    fn prune(&self, kind: &str, written: Option<&Path>) {
         let prefix = format!("{kind}-");
         let mut reports: Vec<((u64, u32), PathBuf)> = fs::read_dir(&self.folder)
             .into_iter()
@@ -183,9 +187,22 @@ impl CrashFolder {
                 Some((age, entry.path()))
             })
             .collect();
+        reports.retain(|(_, path)| Some(path.as_path()) != written);
         reports.sort_unstable();
-        for (_, path) in reports.iter().rev().skip(REPORTS_KEPT) {
+        let kept = REPORTS_KEPT - usize::from(written.is_some());
+        for (_, path) in reports.iter().rev().skip(kept) {
             fs::remove_file(path).ok();
+        }
+    }
+}
+
+/// Writes the report into its new file. A report that cannot be written whole is not left behind.
+fn fill(file: &mut dyn Write, path: PathBuf, text: &str) -> io::Result<PathBuf> {
+    match file.write_all(text.as_bytes()) {
+        Ok(()) => Ok(path),
+        Err(error) => {
+            fs::remove_file(&path).ok();
+            Err(error)
         }
     }
 }

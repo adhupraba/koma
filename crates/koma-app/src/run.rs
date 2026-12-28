@@ -84,10 +84,13 @@ fn session(
 ) -> anyhow::Result<Ended> {
     let (session, previous) = Session::begin(data.path());
     let crashed = reports.take_unseen();
+    // Values are worked out before the macros: with tracing's `log` feature, which the workspace build turns on, a field
+    // expression is written out twice and the coverage gate counts the copy that never runs.
+    let file = launch.file.as_deref().map(Redacted::path);
     tracing::info!(
         version,
         safe_mode = launch.safe_mode,
-        file = ?launch.file.as_deref().map(Redacted::path),
+        ?file,
         ?previous,
         crashed,
         "starting"
@@ -115,11 +118,8 @@ fn session(
     shutdown.on(Stage::End, move |_| session.end());
     let watchdog = start_watchdog(SHUTDOWN_LIMIT, host.expired).err();
     let panicked = shutdown.run_through(Stage::End);
-    tracing::info!(
-        ?panicked,
-        watchdog_failed = ?watchdog.as_ref().map(io::Error::kind),
-        "shut down"
-    );
+    let watchdog_failed = watchdog.as_ref().map(io::Error::kind);
+    tracing::info!(?panicked, ?watchdog_failed, "shut down");
     ended
 }
 
