@@ -939,6 +939,9 @@ With half of the files hidden, looking up what is hidden takes 20.5 ms once, and
 - The genres were over the budget too (130 ms at p95) until the pass went through the titles instead of the genres
   (`CROSS JOIN`).
   No index on `user.db` was added.
+- After these runs, two terms that changed no result were taken out of the hero and genres statements. One more run, with
+  other load on the machine, kept every list of a screen within budget (genres of films 27.7 ms and the hero 20.5 ms at
+  p95 with 50,000 items).
 
 Writing the made-up library (median of three runs, taken in turn), without and with version 2 of `library.db` (the
 length column, its triggers and the new indexes):
