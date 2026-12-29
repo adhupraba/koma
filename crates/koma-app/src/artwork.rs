@@ -2,11 +2,25 @@
 //! design, sections 4.1 to 4.4; ADR-0031, ADR-0066).
 #![forbid(unsafe_code)]
 
-use std::time::SystemTime;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::convert::Infallible;
+use std::io;
+use std::mem;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime};
 
-use koma_artwork::{DecodedImage, Wanted, decode_full};
-use koma_core::Interrupt;
+use koma_artwork::{
+    DecodedImage, PictureCache, PictureId, PictureQueue, TEXTURE_BYTES, Wanted, decode_full,
+};
+use koma_core::{Interrupt, ItemId};
 use koma_net::DiskCache;
+
+use crate::crash::catch_non_fatal;
+
+/// How many threads load pictures.
+const WORKERS: usize = 2;
 
 /// How the load of a picture ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,6 +84,343 @@ fn load_until<S>(
         staged,
         bytes: picture.rgba.len() as u64,
     })
+}
+
+/// Where what the GPU has finished with is sent to be dropped, away from the UI thread (D13).
+#[derive(Clone)]
+pub struct Bin(Arc<dyn Fn(Box<dyn Send>) + Send + Sync>);
+
+impl Bin {
+    /// Gives the value to a worker, which drops it before it loads another picture. When the workers have ended, it is
+    /// dropped here.
+    pub fn drop_later(&self, value: Box<dyn Send>) {
+        (self.0)(value);
+    }
+}
+
+type Load<S> = Box<dyn Fn(&Wanted, &Interrupt) -> Loaded<S> + Send + Sync>;
+type Wake = Box<dyn Fn() + Send + Sync>;
+type Missing = Box<dyn Fn(ItemId) + Send + Sync>;
+type Spawn<'a> = dyn FnMut(String, Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> + 'a;
+
+/// What the UI thread and the workers share, behind one lock.
+struct State<S> {
+    queue: PictureQueue<S>,
+    /// What each worker loads now.
+    running: [Option<(PictureId, Interrupt)>; WORKERS],
+    /// The items that were told as being without the picture of a key (D15).
+    reported: HashMap<Arc<str>, HashSet<ItemId>>,
+    /// A frame was asked for and has not begun.
+    woken: bool,
+    stopped: bool,
+    /// What waits to be dropped.
+    bin: Vec<Box<dyn Send>>,
+    /// The workers that have not ended. Without one, nothing is put into the bin.
+    alive: usize,
+    /// The workers that wait, so that a test knows that only a notification wakes them.
+    #[cfg(test)]
+    asleep: usize,
+}
+
+struct Shared<S> {
+    state: Mutex<State<S>>,
+    /// Told whenever there may be something for a worker to do.
+    work: Condvar,
+    load: Load<S>,
+    wake: Wake,
+    missing: Missing,
+}
+
+impl<S> Shared<S> {
+    /// A lock that a panic has poisoned is used as it is: no callback runs under it.
+    fn lock(&self) -> MutexGuard<'_, State<S>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn sleep<'a>(&self, state: MutexGuard<'a, State<S>>) -> MutexGuard<'a, State<S>> {
+        #[cfg(test)]
+        let mut state = state;
+        #[cfg(test)]
+        {
+            state.asleep += 1;
+        }
+        let state = self.work.wait(state);
+        #[allow(unused_mut)] // changed by the count of the tests
+        let mut state = state.unwrap_or_else(PoisonError::into_inner);
+        #[cfg(test)]
+        {
+            state.asleep -= 1;
+        }
+        state
+    }
+
+    /// A worker: drops what is in the bin, then loads the next picture, until it is stopped.
+    fn work(&self, worker: usize) {
+        let mut state = self.lock();
+        loop {
+            if !state.bin.is_empty() {
+                let values = mem::take(&mut state.bin);
+                drop(state);
+                drop(values);
+                state = self.lock();
+            } else if state.stopped {
+                break;
+            } else if let Some(wanted) = state.queue.next() {
+                let interrupt = Interrupt::new();
+                state.running[worker] = Some((wanted.id.clone(), interrupt.clone()));
+                drop(state);
+                self.load_one(worker, &wanted, &interrupt);
+                state = self.lock();
+            } else {
+                state = self.sleep(state);
+            }
+        }
+        state.alive -= 1;
+    }
+
+    /// Loads one picture and tells what came of it.
+    fn load_one(&self, worker: usize, wanted: &Wanted, interrupt: &Interrupt) {
+        let loaded = catch_non_fatal(|| (self.load)(wanted, interrupt)).unwrap_or(Loaded::Failed);
+        let mut state = self.lock();
+        state.running[worker] = None;
+        // The end of an interrupted load says nothing: the entry may be that of a newer load of this picture (D16).
+        if interrupt.is_triggered() {
+            drop(state);
+            drop(loaded);
+            return;
+        }
+        let mut wake = false;
+        let mut lost = Vec::new();
+        let unused = match loaded {
+            Loaded::Ready { staged, bytes } => {
+                state.reported.remove(wanted.id.key());
+                wake = !mem::replace(&mut state.woken, true);
+                state.queue.finish(&wanted.id, Some((staged, bytes)))
+            }
+            Loaded::Missing => {
+                let items = state.queue.items(&wanted.id).to_vec();
+                let key = Arc::clone(wanted.id.key());
+                let reported = state.reported.entry(key).or_default();
+                lost = items;
+                lost.retain(|item| reported.insert(*item));
+                state.queue.finish(&wanted.id, None)
+            }
+            Loaded::Failed => state.queue.finish(&wanted.id, None),
+        };
+        drop(state);
+        drop(unused);
+        if wake {
+            (self.wake)();
+        }
+        for item in lost {
+            (self.missing)(item);
+        }
+    }
+
+    fn drop_later(&self, value: Box<dyn Send>) {
+        let mut state = self.lock();
+        if state.alive > 0 {
+            state.bin.push(value);
+            drop(state);
+            self.work.notify_all();
+        } else {
+            drop(state);
+            drop(value);
+        }
+    }
+
+    fn stop(&self) {
+        let mut state = self.lock();
+        state.stopped = true;
+        for (_, interrupt) in state.running.iter().flatten() {
+            interrupt.trigger();
+        }
+        drop(state);
+        self.work.notify_all();
+    }
+}
+
+/// The artwork service, used by the UI thread. `S` is a picture in upload memory, `T` one that can be shown.
+pub struct Artwork<S, T> {
+    shared: Arc<Shared<S>>,
+    cache: PictureCache<T>,
+    /// What each page wants. The page with the highest number goes first.
+    pages: BTreeMap<u64, Vec<Wanted>>,
+    /// The pictures of all pages: what the cache keeps.
+    wanted: HashSet<PictureId>,
+    /// Wanted pictures that are not asked for until a picture leaves the wanted ones (D9).
+    set_aside: HashSet<PictureId>,
+    handles: Vec<JoinHandle<()>>,
+    /// Nothing is sent: it closes when the last worker has ended.
+    ended: Receiver<Infallible>,
+}
+
+impl<S: Send + 'static, T> Artwork<S, T> {
+    /// Starts the threads `koma-art-1` and `koma-art-2`. `load` loads one picture on one of them, `wake` asks for a
+    /// frame, and `missing` names an item without its picture. None of them is called under the lock, and `missing`
+    /// only sends a message.
+    ///
+    /// # Errors
+    /// When a thread cannot be started; the other one is stopped.
+    pub fn start(
+        load: impl Fn(&Wanted, &Interrupt) -> Loaded<S> + Send + Sync + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+        missing: impl Fn(ItemId) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::start_with(
+            TEXTURE_BYTES,
+            Box::new(load),
+            Box::new(wake),
+            Box::new(missing),
+            &mut |name, run| thread::Builder::new().name(name).spawn(run),
+        )
+    }
+
+    /// [`Self::start`] with a texture budget of `limit` bytes and its own way to start a thread.
+    fn start_with(
+        limit: u64,
+        load: Load<S>,
+        wake: Wake,
+        missing: Missing,
+        spawn: &mut Spawn<'_>,
+    ) -> io::Result<Self> {
+        let state = State {
+            queue: PictureQueue::new(),
+            running: [const { None }; WORKERS],
+            reported: HashMap::new(),
+            woken: false,
+            stopped: false,
+            bin: Vec::new(),
+            alive: WORKERS,
+            #[cfg(test)]
+            asleep: 0,
+        };
+        let shared = Arc::new(Shared {
+            state: Mutex::new(state),
+            work: Condvar::new(),
+            load,
+            wake,
+            missing,
+        });
+        let (alive, ended) = mpsc::channel::<Infallible>();
+        let mut service = Self {
+            shared,
+            cache: PictureCache::new(limit),
+            pages: BTreeMap::new(),
+            wanted: HashSet::new(),
+            set_aside: HashSet::new(),
+            handles: Vec::new(),
+            ended,
+        };
+        for worker in 0..WORKERS {
+            let shared = Arc::clone(&service.shared);
+            let alive = alive.clone();
+            let run = Box::new(move || {
+                shared.work(worker);
+                drop(alive);
+            });
+            // Dropping the service stops the thread that runs already.
+            service
+                .handles
+                .push(spawn(format!("koma-art-{}", worker + 1), run)?);
+        }
+        Ok(service)
+    }
+
+    /// All pictures that the page wants now, the most important first. An empty list: the page is gone. Pages with a
+    /// higher number are loaded first.
+    pub fn want(&mut self, page: u64, wanted: Vec<Wanted>) {
+        if wanted.is_empty() {
+            self.pages.remove(&page);
+        } else {
+            self.pages.insert(page, wanted);
+        }
+        let now: HashSet<PictureId> = self
+            .pages
+            .values()
+            .flatten()
+            .map(|wanted| wanted.id.clone())
+            .collect();
+        // A picture that leaves can make room for one that was set aside.
+        if !self.wanted.is_subset(&now) {
+            self.set_aside.clear();
+        }
+        self.wanted = now;
+        self.ask();
+    }
+
+    /// Marks what the cache has as used, gives the queue the rest, and interrupts the loads that nobody wants.
+    fn ask(&mut self) {
+        let mut list = Vec::new();
+        for wanted in self.pages.values().rev().flatten() {
+            if !self.cache.touch(&wanted.id) && !self.set_aside.contains(&wanted.id) {
+                list.push(wanted.clone());
+            }
+        }
+        let mut state = self.shared.lock();
+        let dropped = state.queue.ask(list);
+        for (id, interrupt) in state.running.iter().flatten() {
+            if !state.queue.is_asked(id) {
+                interrupt.trigger();
+            }
+        }
+        drop(state);
+        self.shared.work.notify_all();
+        drop(dropped);
+    }
+
+    /// The picture that can be shown, when it is there.
+    #[must_use]
+    pub fn picture(&self, id: &PictureId) -> Option<&T> {
+        self.cache.get(id)
+    }
+
+    /// Where what the GPU has finished with is sent to be dropped (D13).
+    #[must_use]
+    pub fn bin(&self) -> Bin {
+        let shared = Arc::clone(&self.shared);
+        Bin(Arc::new(move |value| shared.drop_later(value)))
+    }
+
+    /// The item's enrichment has ended: its missing pictures are loaded again.
+    pub fn retry(&self, item: ItemId) {
+        self.shared.lock().queue.retry(item);
+        self.shared.work.notify_all();
+    }
+}
+
+impl<S, T> Artwork<S, T> {
+    /// Shutdown stage 1: starts nothing new and interrupts what runs.
+    pub fn stop(&self) {
+        self.shared.stop();
+    }
+
+    /// Shutdown stage 3: whether both threads ended within the limit. A late one is logged by its name.
+    pub fn join_within(&mut self, limit: Duration) -> bool {
+        // Nothing is ever sent: this returns when the last worker has ended, or with the limit.
+        if self.ended.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+            let late: Vec<&str> = self
+                .handles
+                .iter()
+                .filter(|handle| !handle.is_finished())
+                .filter_map(|handle| handle.thread().name())
+                .collect();
+            tracing::warn!(?late, "artwork workers did not exit in time");
+            return false;
+        }
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
+        tracing::info!("artwork workers ended");
+        true
+    }
+}
+
+/// Dropping the service stops the threads without waiting for them.
+impl<S, T> Drop for Artwork<S, T> {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 #[cfg(test)]

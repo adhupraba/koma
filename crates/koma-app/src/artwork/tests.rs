@@ -1,6 +1,9 @@
 use std::cell::Cell;
-use std::io::Cursor;
-use std::time::{Duration, UNIX_EPOCH};
+use std::io::{self, Cursor, Write};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::thread;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use image::{ImageBuffer, ImageFormat, Rgba};
 use koma_artwork::{PictureId, SizeBucket};
@@ -8,6 +11,7 @@ use koma_core::ItemId;
 use tempfile::TempDir;
 
 use super::*;
+use crate::logging::{self, LogThread};
 
 fn png(width: u32, height: u32) -> Vec<u8> {
     let picture = ImageBuffer::from_pixel(width, height, Rgba([200u8, 10, 20, 255]));
@@ -176,4 +180,679 @@ fn an_interrupt_stops_between_the_steps() {
     assert_eq!(stop_at(&broken, 2), (Loaded::Failed, 2, false));
     // Decoded before the third question.
     assert_eq!(stop_at(&broken, 3), (Loaded::Missing, 2, false));
+}
+
+/// How long a test waits for what has to happen.
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// A load that waits until the test ends it.
+struct Call {
+    wanted: Wanted,
+    interrupt: Interrupt,
+    thread: String,
+    /// The end of the load; None makes it panic.
+    end: Sender<Option<Loaded<u32>>>,
+}
+
+impl Call {
+    fn key(&self) -> &str {
+        self.wanted.id.key()
+    }
+
+    fn end(&self, loaded: Loaded<u32>) {
+        self.end.send(Some(loaded)).unwrap();
+    }
+
+    fn ready(&self) {
+        self.ready_with(4);
+    }
+
+    fn ready_with(&self, bytes: u64) {
+        self.end(Loaded::Ready { staged: 0, bytes });
+    }
+
+    fn panic(&self) {
+        self.end.send(None).unwrap();
+    }
+}
+
+/// A load for the service that hands every call to the test.
+fn gated() -> (
+    impl Fn(&Wanted, &Interrupt) -> Loaded<u32> + Send + Sync + 'static,
+    Receiver<Call>,
+) {
+    let (calls, received) = mpsc::channel();
+    let load = move |wanted: &Wanted, interrupt: &Interrupt| {
+        let (end, ended) = mpsc::channel();
+        let _ = calls.send(Call {
+            wanted: wanted.clone(),
+            interrupt: interrupt.clone(),
+            thread: thread::current().name().unwrap_or_default().to_owned(),
+            end,
+        });
+        // A test that has ended drops the call, and the load ends with it.
+        match ended.recv_timeout(LIMIT) {
+            Ok(Some(loaded)) => loaded,
+            Ok(None) => std::panic::panic_any("a load that panics"),
+            Err(_) => Loaded::Failed,
+        }
+    };
+    (load, received)
+}
+
+/// A service whose loads, wakes and missing items the test sees.
+struct Harness {
+    service: Artwork<u32, u32>,
+    calls: Receiver<Call>,
+    wakes: Receiver<()>,
+    missed: Receiver<ItemId>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let (load, calls) = gated();
+        let (wake, wakes) = mpsc::channel();
+        let (missing, missed) = mpsc::channel();
+        let service = Artwork::start(
+            load,
+            move || {
+                let _ = wake.send(());
+            },
+            move |item| {
+                let _ = missing.send(item);
+            },
+        )
+        .unwrap();
+        Self {
+            service,
+            calls,
+            wakes,
+            missed,
+        }
+    }
+
+    fn call(&self) -> Call {
+        self.calls.recv_timeout(LIMIT).expect("a load")
+    }
+
+    /// The two loads that run now, in the order of their keys.
+    fn two_calls(&self) -> [Call; 2] {
+        let mut calls = [self.call(), self.call()];
+        calls.sort_by(|a, b| a.key().cmp(b.key()));
+        calls
+    }
+
+    fn woken(&self) {
+        self.wakes.recv_timeout(LIMIT).expect("a wake");
+    }
+
+    fn missed(&self) -> i64 {
+        self.missed.recv_timeout(LIMIT).expect("a missing item").0
+    }
+
+    /// Waits until both workers are asleep: what they have to do is done, and only a notification wakes them.
+    fn asleep(&self) {
+        wait_until(|| self.service.shared.lock().asleep == WORKERS);
+    }
+
+    /// Waits until one worker is asleep, while the other one is busy.
+    fn one_asleep(&self) {
+        wait_until(|| self.service.shared.lock().asleep == 1);
+    }
+
+    fn no_call(&self) {
+        self.asleep();
+        assert!(self.calls.try_recv().is_err(), "a load that must not be");
+    }
+
+    fn has_ready(&self) -> bool {
+        self.service.shared.lock().queue.has_ready()
+    }
+}
+
+/// Waits for what another thread does, within the limit.
+fn wait_until(done: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < LIMIT, "it does not happen");
+        thread::yield_now();
+    }
+}
+
+/// Posters of list rows, one item each.
+fn rows(keys: &[&str]) -> Vec<Wanted> {
+    keys.iter()
+        .zip(1..)
+        .map(|(key, item)| of_item(key, item))
+        .collect()
+}
+
+fn of_item(key: &str, item: i64) -> Wanted {
+    Wanted {
+        item: ItemId(item),
+        ..row(key)
+    }
+}
+
+fn keys(calls: &[Call]) -> Vec<&str> {
+    calls.iter().map(Call::key).collect()
+}
+
+/// Sends a word when it is dropped: the name of the thread that does it.
+struct Told(Sender<String>);
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .send(thread::current().name().unwrap_or_default().to_owned());
+    }
+}
+
+#[test]
+fn wanted_pictures_get_ready() {
+    let mut h = Harness::new();
+    h.asleep();
+    h.service.want(1, rows(&["b", "a"]));
+    let [a, b] = h.two_calls();
+    assert_eq!([a.key(), b.key()], ["a", "b"]);
+    a.ready();
+    h.woken();
+    b.ready();
+    h.asleep();
+    assert!(h.has_ready());
+}
+
+#[test]
+fn two_pictures_load_at_once_and_not_three() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    // Both are held while the rest is looked at.
+    let running = h.two_calls();
+    assert_eq!(keys(&running), ["a", "b"]);
+    assert_eq!(h.service.handles.len(), 2);
+    assert!(h.calls.try_recv().is_err());
+}
+
+#[test]
+fn a_picture_scrolled_away_is_never_loaded() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "gone", "c"]));
+    let [a, b] = h.two_calls();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    a.ready();
+    let c = h.call();
+    assert_eq!(c.key(), "c");
+    b.ready();
+    c.ready();
+    h.no_call();
+}
+
+#[test]
+fn a_running_picture_scrolled_away_is_interrupted() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b"]));
+    let [a, b] = h.two_calls();
+    h.service.want(1, rows(&["b"]));
+    assert!(a.interrupt.is_triggered());
+    assert!(!b.interrupt.is_triggered());
+}
+
+#[test]
+fn a_picture_wanted_again_after_an_interrupt_is_loaded() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a"]));
+    let first = h.call();
+    h.service.want(1, Vec::new());
+    h.service.want(1, rows(&["a"]));
+    let second = h.call();
+    h.service.want(1, rows(&["a", "b"]));
+    // The first load ends late, without a picture: that says nothing about the second one.
+    first.end(Loaded::Failed);
+    let b = h.call();
+    assert_eq!(b.key(), "b");
+    second.ready();
+    h.woken();
+    assert!(h.has_ready());
+}
+
+#[test]
+fn the_newest_page_comes_first() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b"]));
+    let [a, b] = h.two_calls();
+    // The highest number goes first, not the one that asked last.
+    h.service.want(7, rows(&["seven"]));
+    h.service.want(3, rows(&["three"]));
+    a.ready();
+    let next = h.call();
+    assert_eq!(next.key(), "seven");
+    b.ready();
+    assert_eq!(h.call().key(), "three");
+}
+
+#[test]
+fn a_page_that_left_is_forgotten() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b"]));
+    let [a, _b] = h.two_calls();
+    h.service.want(7, rows(&["seven"]));
+    h.service.want(7, Vec::new());
+    h.service.want(3, rows(&["three"]));
+    a.ready();
+    assert_eq!(h.call().key(), "three");
+}
+
+#[test]
+fn one_wake_for_many_pictures() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c", "d", "e"]));
+    let [a, b] = h.two_calls();
+    a.ready();
+    let third = h.call();
+    b.ready();
+    let fourth = h.call();
+    third.ready();
+    let fifth = h.call();
+    fourth.ready();
+    fifth.ready();
+    h.asleep();
+    h.woken();
+    assert!(h.wakes.try_recv().is_err(), "a second wake");
+}
+
+/// One worker is held with a load, so that the other one does the rest one after the other.
+fn one_worker_held(h: &mut Harness) -> Call {
+    h.service.want(9, rows(&["held"]));
+    h.call()
+}
+
+#[test]
+fn a_missing_picture_is_reported_once() {
+    let mut h = Harness::new();
+    let _held = one_worker_held(&mut h);
+    let row = of_item("k", 1);
+    let grid = Wanted {
+        id: PictureId::new("k".into(), SizeBucket::Grid, 1.0),
+        item: ItemId(1),
+    };
+    h.service.want(1, vec![row.clone(), grid, of_item("s1", 5)]);
+    h.call().end(Loaded::Missing);
+    assert_eq!(h.missed(), 1);
+    h.call().end(Loaded::Missing);
+    let next = h.call();
+    assert_eq!(next.key(), "s1");
+    assert!(h.missed.try_recv().is_err(), "the second size");
+    next.ready();
+
+    // Scrolled away and back.
+    h.service.want(1, Vec::new());
+    h.service.want(1, vec![row, of_item("s2", 5)]);
+    h.call().end(Loaded::Missing);
+    let next = h.call();
+    assert_eq!(next.key(), "s2");
+    assert!(h.missed.try_recv().is_err(), "after scrolling");
+    next.ready();
+
+    // The same picture of another item.
+    h.service.want(1, vec![of_item("k", 2), of_item("s3", 5)]);
+    h.call().end(Loaded::Missing);
+    assert_eq!(h.missed(), 2);
+    assert_eq!(h.call().key(), "s3");
+    assert!(h.missed.try_recv().is_err());
+}
+
+#[test]
+fn every_item_of_a_missing_picture_is_reported() {
+    let mut h = Harness::new();
+    let _held = one_worker_held(&mut h);
+    h.service.want(1, vec![of_item("k", 1), of_item("k", 2)]);
+    h.call().end(Loaded::Missing);
+    assert_eq!([h.missed(), h.missed()], [1, 2]);
+}
+
+#[test]
+fn a_picture_lost_again_is_reported_again() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["k"]));
+    h.call().end(Loaded::Missing);
+    assert_eq!(h.missed(), 1);
+    h.service.retry(ItemId(1));
+    h.call().ready();
+    h.woken();
+    // It leaves the list and, as a later frame would, the queue.
+    h.service.want(1, Vec::new());
+    h.service.want(1, rows(&["k"]));
+    h.call().end(Loaded::Missing);
+    assert_eq!(h.missed(), 1);
+}
+
+#[test]
+fn a_failed_picture_is_not_reported() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["k"]));
+    h.call().end(Loaded::Failed);
+    h.asleep();
+    assert!(h.missed.try_recv().is_err());
+    assert!(h.wakes.try_recv().is_err());
+}
+
+#[test]
+fn retry_loads_again() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["k"]));
+    h.call().end(Loaded::Missing);
+    h.asleep();
+    h.service.retry(ItemId(1));
+    assert_eq!(h.call().key(), "k");
+}
+
+#[test]
+fn retry_during_a_load_is_not_lost() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["k"]));
+    let first = h.call();
+    h.service.retry(ItemId(1));
+    first.end(Loaded::Missing);
+    assert_eq!(h.call().key(), "k");
+}
+
+#[test]
+fn a_panic_leaves_the_worker_alive() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c", "d", "e"]));
+    let [a, b] = h.two_calls();
+    a.panic();
+    let third = h.call();
+    b.panic();
+    let fourth = h.call();
+    third.panic();
+    let fifth = h.call();
+    assert_eq!([fourth.key(), fifth.key()], ["d", "e"]);
+    fourth.ready();
+    h.woken();
+    assert!(h.missed.try_recv().is_err(), "a panic is a failure");
+}
+
+#[test]
+fn stop_interrupts_and_starts_nothing() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    let [a, b] = h.two_calls();
+    h.service.stop();
+    assert!(a.interrupt.is_triggered() && b.interrupt.is_triggered());
+    a.ready();
+    b.end(Loaded::Missing);
+    assert!(h.service.join_within(LIMIT));
+    // The threads are gone, and the sender of the calls with the load.
+    assert!(h.calls.try_recv().is_err(), "a load after stop");
+    assert!(
+        h.missed.try_recv().is_err(),
+        "an interrupted load says nothing"
+    );
+    assert!(h.wakes.try_recv().is_err());
+}
+
+#[test]
+fn stop_wakes_workers_that_sleep() {
+    let mut h = Harness::new();
+    h.asleep();
+    h.service.stop();
+    assert!(h.service.join_within(LIMIT));
+}
+
+#[test]
+fn dropping_the_service_stops_the_threads() {
+    let h = Harness::new();
+    h.asleep();
+    drop(h.service);
+    // The load goes with the last thread, and the sender of its calls with it.
+    assert_eq!(
+        h.calls.recv_timeout(LIMIT).map(|_| ()),
+        Err(RecvTimeoutError::Disconnected)
+    );
+}
+
+/// What the log of a test holds.
+#[derive(Clone, Default)]
+struct Text(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Text {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn join_reports_a_stuck_worker() {
+    let mut h = Harness::new();
+    let held = one_worker_held(&mut h);
+    h.service.stop();
+    // The other one has ended.
+    wait_until(|| h.service.handles.iter().any(JoinHandle::is_finished));
+    let text = Text::default();
+    let log = LogThread::start(Box::new(text.clone()), 16).unwrap();
+    let ended = tracing::subscriber::with_default(
+        logging::subscriber(log.lines(), tracing::Level::INFO),
+        || h.service.join_within(Duration::from_millis(50)),
+    );
+    log.finish();
+    assert!(!ended);
+    // The stuck one is named, and only it.
+    let written = String::from_utf8(text.0.lock().unwrap().clone()).unwrap();
+    assert!(written.contains(&held.thread), "{written}");
+    let other = if held.thread == "koma-art-1" {
+        "koma-art-2"
+    } else {
+        "koma-art-1"
+    };
+    assert!(!written.contains(other), "{written}");
+    held.ready();
+    assert!(h.service.join_within(LIMIT));
+}
+
+#[test]
+fn join_twice_is_fine() {
+    let mut h = Harness::new();
+    h.service.stop();
+    assert!(h.service.join_within(LIMIT));
+    assert!(h.service.join_within(LIMIT));
+}
+
+#[test]
+fn the_threads_have_their_names() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b"]));
+    let [a, b] = h.two_calls();
+    let mut names = [a.thread.as_str(), b.thread.as_str()];
+    names.sort_unstable();
+    assert_eq!(names, ["koma-art-1", "koma-art-2"]);
+}
+
+#[test]
+fn a_worker_drops_what_the_bin_gets() {
+    let h = Harness::new();
+    h.asleep();
+    let (told, dropped) = mpsc::channel();
+    h.service.bin().drop_later(Box::new(Told(told)));
+    let by = dropped.recv_timeout(LIMIT).unwrap();
+    assert!(by.starts_with("koma-art-"), "{by}");
+}
+
+#[test]
+fn the_bin_is_emptied_while_enough_is_ready() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    let [a, b] = h.two_calls();
+    a.ready_with(koma_artwork::READY_BYTES);
+    // Its worker has stopped before the other one is free: "c" would else start beside it.
+    h.one_asleep();
+    b.ready();
+    h.no_call();
+    let (told, dropped) = mpsc::channel();
+    h.service.bin().drop_later(Box::new(Told(told)));
+    let by = dropped.recv_timeout(LIMIT).unwrap();
+    assert!(by.starts_with("koma-art-"), "{by}");
+}
+
+#[test]
+fn what_is_in_the_bin_is_dropped_before_the_workers_end() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b"]));
+    let [a, b] = h.two_calls();
+    let (told, dropped) = mpsc::channel();
+    h.service.bin().clone().drop_later(Box::new(Told(told)));
+    h.service.stop();
+    assert!(dropped.try_recv().is_err(), "both workers are busy");
+    a.ready();
+    b.ready();
+    assert!(h.service.join_within(LIMIT));
+    let by = dropped.try_recv().expect("dropped by now");
+    assert!(by.starts_with("koma-art-"), "{by}");
+}
+
+#[test]
+fn the_bin_of_ended_workers_drops_at_once() {
+    let mut h = Harness::new();
+    let bin = h.service.bin();
+    h.service.stop();
+    assert!(h.service.join_within(LIMIT));
+    let (told, dropped) = mpsc::channel();
+    bin.drop_later(Box::new(Told(told)));
+    let by = dropped.try_recv().expect("dropped at once");
+    assert_eq!(Some(by.as_str()), thread::current().name());
+}
+
+/// Tells whether the lock of the service was free when it was called or dropped.
+#[derive(Clone)]
+struct Probe {
+    shared: Arc<OnceLock<Weak<Shared<Probed>>>>,
+    free: Sender<(&'static str, bool)>,
+}
+
+impl Probe {
+    fn look(&self, here: &'static str) {
+        if let Some(shared) = self.shared.get().and_then(Weak::upgrade) {
+            let _ = self.free.send((here, shared.state.try_lock().is_ok()));
+        }
+    }
+}
+
+/// Upload memory that looks at the lock when it is dropped.
+struct Probed(Probe, &'static str);
+
+impl Drop for Probed {
+    fn drop(&mut self) {
+        self.0.look(self.1);
+    }
+}
+
+#[test]
+fn nothing_is_called_or_dropped_under_the_lock() {
+    let (free, looked) = mpsc::channel();
+    let probe = Probe {
+        shared: Arc::new(OnceLock::new()),
+        free,
+    };
+    let (calls, called) = mpsc::channel::<Sender<bool>>();
+    let load = {
+        let probe = probe.clone();
+        move |wanted: &Wanted, _: &Interrupt| {
+            probe.look("load");
+            let (end, ended) = mpsc::channel();
+            let _ = calls.send(end);
+            let dropped_as = match wanted.id.key().as_ref() {
+                "b" => "dropped by a new list",
+                _ => "the result of an interrupted load",
+            };
+            match ended.recv_timeout(LIMIT) {
+                Ok(true) => Loaded::Ready {
+                    staged: Probed(probe.clone(), dropped_as),
+                    bytes: 4,
+                },
+                _ => Loaded::Missing,
+            }
+        }
+    };
+    let wake = probe.clone();
+    let missing = probe.clone();
+    let mut service: Artwork<Probed, ()> = Artwork::start(
+        load,
+        move || wake.look("wake"),
+        move |_| missing.look("missing"),
+    )
+    .unwrap();
+    probe
+        .shared
+        .set(Arc::downgrade(&service.shared))
+        .ok()
+        .unwrap();
+    let call = || called.recv_timeout(LIMIT).expect("a load");
+    // Whether the lock was free there. One worker is held in a load all the time and the test holds nothing while it
+    // waits, so only the worker that looks can hold the lock.
+    let seen = |here: &str| loop {
+        let (at, free) = looked.recv_timeout(LIMIT).expect("a look at the lock");
+        if at == here {
+            break free;
+        }
+    };
+    service.want(9, rows(&["held"]));
+    let held = call();
+    wait_until(|| service.shared.lock().asleep == 1);
+    // What the two looked at while they could meet at the lock.
+    while looked.try_recv().is_ok() {}
+
+    service.want(1, rows(&["a"]));
+    let a = call();
+    assert!(seen("load"));
+    a.send(false).unwrap();
+    assert!(seen("missing"));
+    service.want(1, rows(&["b"]));
+    call().send(true).unwrap();
+    assert!(seen("wake"));
+    // The other worker is the only one that moves, and it is done when it sleeps.
+    wait_until(|| service.shared.lock().asleep == 1);
+    service.want(1, rows(&["c"]));
+    assert!(seen("dropped by a new list"));
+    let c = call();
+    service.want(1, Vec::new());
+    c.send(true).unwrap();
+    assert!(seen("the result of an interrupted load"));
+    service
+        .bin()
+        .drop_later(Box::new(Probed(probe.clone(), "bin")));
+    assert!(seen("bin"));
+    drop(held);
+}
+
+#[test]
+fn a_second_thread_that_cannot_start_ends_the_first() {
+    let (ended, first) = mpsc::channel();
+    let mut spawned = 0;
+    let started = Artwork::<u32, u32>::start_with(
+        TEXTURE_BYTES,
+        Box::new(|_, _| Loaded::Failed),
+        Box::new(|| {}),
+        Box::new(|_| {}),
+        &mut |name, run| {
+            spawned += 1;
+            if spawned == 2 {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let ended = ended.clone();
+            thread::Builder::new().name(name).spawn(move || {
+                run();
+                let _ = ended.send(());
+            })
+        },
+    );
+    assert_eq!(
+        started.err().map(|error| error.kind()),
+        Some(io::ErrorKind::WouldBlock)
+    );
+    first.recv_timeout(LIMIT).expect("the first thread ends");
 }
