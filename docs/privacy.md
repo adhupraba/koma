@@ -9,8 +9,8 @@ request that leaves the device, so users can decide. The app shows the same info
 
 | Service | What is sent | When | How to stop it |
 |---|---|---|---|
-| TMDB (API and image CDN) | search titles and years, TMDB ids, language; image paths | matching, enriching and showing artwork | offline mode, or remove the TMDB key |
-| Fanart.tv | TMDB/TVDB ids, the project key and the user's personal key if set; picture paths | enriching artwork | offline mode |
+| TMDB (API and image CDN) | search titles and years from file names and NFO files, TMDB ids (also those in NFO files), IMDb and TheTVDB ids from NFO files, language; image paths | matching, enriching and showing artwork | offline mode, or remove the TMDB key |
+| Fanart.tv | the TMDB id of a film or the TheTVDB id of a show (from TMDB), only when TMDB lacks a poster, a backdrop or a logo in the language of the texts; the project key and the user's personal key if set; picture paths | enriching artwork | offline mode |
 | MDBList | TMDB/IMDb ids and the user's account token | showing ratings, only after the user connects an account | disconnect the account, or offline mode |
 | OpenSubtitles | a hash computed from the file's size and its first and last 64 KiB **[Verify]** against OpenSubtitles' documentation, the title, languages, the user's token if signed in | only when the user searches for subtitles ("Get more…") | do not use the search, or offline mode |
 | GitHub Releases | the Koma version and OS in the `User-Agent` | "Check for updates", about once a day when on **[Call]** | turn the setting off, or offline mode |

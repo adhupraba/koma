@@ -65,6 +65,18 @@ used factually. Logos appear only where the trademark holder's terms permit (TMD
   at most one minute.
 - **Fanart.tv:** its terms about keeping pictures are not checked **[Verify]** (V-122).
 
+## NFO files and the match
+An NFO file beside a video decides the match before any search (decision D14 of the
+[enrichment plan](../superpowers/plans/2026-12-29-phase1-step11-5-enrichment.md)), in this order:
+
+1. its TMDB id, once TMDB has answered for it;
+2. else its IMDb id, or for a show without one its TheTVDB id, through TMDB's
+   [`/find`](https://developer.themoviedb.org/reference/find-by-id), if that gives exactly one title of the kind;
+3. else a search for its title and year, and when that finds nothing certain, for those of the file name.
+
+What the user chose stays above the file. [`koma-metadata`](../../crates/koma-metadata/README.md) does steps 1 and 2 and
+reads the title and year. The search of step 3 belongs to the matching job, which does not read NFO files yet.
+
 ## Network etiquette
 Per-provider rate limiters and retry with backoff (`koma-net`); responses cached on disk with provider-
 appropriate TTLs; images fetched at the size actually displayed; HTTPS only, with the OS certificate verifier

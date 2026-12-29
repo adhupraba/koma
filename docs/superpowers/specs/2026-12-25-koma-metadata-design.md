@@ -1,5 +1,14 @@
 # `koma-metadata` design
 
+> **Changed 2026-12-29 (step 11, pull request 5b,
+> [plan](../plans/2026-12-29-phase1-step11-5-enrichment.md)):** `parse_nfo` gives every document of a file (several films
+> in `<movies>`, or documents one after another), ignores what follows the last `>` and cuts long texts and lists.
+> `PersonRole` is gone: credits use `CreditRole` of `koma-core` and carry the address of a photo. The metadata records keep
+> the full release date. The people of an NFO file replace those of TMDB role by role and take their photos, and a rating
+> of 0 is none. `TmdbClient` also finds a title by its IMDb or TheTVDB id. Artwork is ranked by language, source
+> and likes, no longer by size. The new module `catalogue` joins the three sources as the `DetailsSource` of `koma-core`.
+> Where the text below says otherwise, this note counts.
+
 Date: 2026-12-25
 Status: Accepted (implemented in phase 1 steps 9-2a and 9-2b)
 Related: [ADR-0009](../../adr/0009-api-keys.md), [ADR-0019](../../adr/0019-workspace-and-crate-boundaries.md), [ADR-0026](../../adr/0026-security-model.md), [ADR-0028](../../adr/0028-diagnostics-without-telemetry.md), [third-party services](../../integrations/third-party-services.md)
