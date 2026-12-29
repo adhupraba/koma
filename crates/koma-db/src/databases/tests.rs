@@ -10,6 +10,7 @@ const LATER: Schemas = Schemas {
         CURRENT.library[0],
         CURRENT.library[1],
         CURRENT.library[2],
+        CURRENT.library[3],
         FILMS,
     ],
     user: &[CURRENT.user[0], FILMS],
@@ -18,6 +19,7 @@ const FILMS: &str = "CREATE TABLE films (title TEXT);";
 /// A `library.db` of version 1, as it was released, with synthetic rows.
 const VERSION_1: &str = include_str!("../../tests/fixtures/library-v1.sql");
 const VERSION_2: &str = include_str!("../../tests/fixtures/library-v2.sql");
+const VERSION_3: &str = include_str!("../../tests/fixtures/library-v3.sql");
 
 struct Folder(TempDir);
 
@@ -169,7 +171,7 @@ fn a_newer_library_is_refused() {
     let error = Databases::open_with(&folder.data(), current_user).err();
     let newer = DbError::Newer {
         file: DbFile::Library,
-        schema: 4,
+        schema: 5,
         koma: env!("CARGO_PKG_VERSION").to_owned(),
     };
     assert_eq!(error, Some(newer));
@@ -255,7 +257,7 @@ fn a_library_of_version_1_is_brought_to_the_current_version() {
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
     let library = sqlite::lock(&databases.library);
-    assert_eq!(version_of(&library), 3);
+    assert_eq!(version_of(&library), 4);
     // `episodes_by_show` has taken the place of the index by show.
     let old: i64 = library
         .query_row(
@@ -315,7 +317,7 @@ fn a_library_of_version_2_is_brought_to_the_current_version() {
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
     let library = sqlite::lock(&databases.library);
-    assert_eq!(version_of(&library), 3);
+    assert_eq!(version_of(&library), 4);
     let names = "SELECT id, name_title, name_year FROM files ORDER BY id";
     assert_eq!(
         table(&library, names),
@@ -361,6 +363,89 @@ fn a_library_of_version_2_is_brought_to_the_current_version() {
     drop(library);
     assert_eq!(databases.search("harbour").unwrap().films.len(), 1);
     assert!(!folder.path("backups").exists());
+}
+
+#[test]
+fn version_3_of_the_library_is_what_was_released() {
+    let released = format!(
+        "{}\n{}\n{}",
+        CURRENT.library[0], CURRENT.library[1], CURRENT.library[2]
+    );
+    assert_eq!(schema_of(VERSION_3), schema_of(&released));
+}
+
+const JOBS: &str = "SELECT id, kind, target, priority, attempts, not_before FROM jobs
+    WHERE kind <> 'enrich' ORDER BY id";
+
+#[test]
+fn version_3_keeps_its_jobs() {
+    let tables = ["items", "files", "item_files", "item_genres", "credits"];
+    let (folder, before) = released(VERSION_3, &tables);
+    let databases = folder.open();
+    assert_eq!(databases.library_state(), LibraryState::Kept);
+    let library = sqlite::lock(&databases.library);
+    assert_eq!(version_of(&library), 4);
+    assert_eq!(
+        table(&library, JOBS),
+        [
+            "2|fingerprint|12|10|0|0",
+            "5|probe|13|0|3|1700000000000",
+            "6|match|9|0|0|0",
+            "9|match|3|100|1|1600000000000",
+        ]
+    );
+    let after: Vec<_> = tables.iter().map(|name| count(&library, name)).collect();
+    assert_eq!(after, before);
+    // No details were saved yet, and the ids of new jobs go on after the old ones.
+    let saved = "SELECT count(enriched), count(*) FROM items";
+    assert_eq!(table(&library, saved), ["0|7"]);
+    let older = "SELECT count(*) FROM jobs WHERE kind = 'enrich' AND id <= 9";
+    assert_eq!(table(&library, older), ["0"]);
+    let index = "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = 'jobs_order'";
+    assert_eq!(table(&library, index), ["1"]);
+}
+
+#[test]
+fn version_4_queues_what_has_no_details_yet() {
+    let (folder, _) = released(VERSION_3, &[]);
+    let databases = folder.open();
+    let library = sqlite::lock(&databases.library);
+    let queued = "SELECT target, priority, attempts, not_before FROM jobs
+        WHERE kind = 'enrich' ORDER BY target";
+    // The "other" video, the kept show, the matched film and the episode; not the show and the films that are in review
+    // or have no match.
+    assert_eq!(
+        table(&library, queued),
+        ["2|-10|0|0", "5|-10|0|0", "7|-10|0|0", "8|-10|0|0"]
+    );
+}
+
+#[test]
+fn old_jobs_still_go_with_their_file_and_item() {
+    let (folder, _) = released(VERSION_3, &[]);
+    let databases = folder.open();
+    let library = sqlite::lock(&databases.library);
+    library
+        .execute_batch("DELETE FROM files WHERE id IN (12, 13); DELETE FROM items WHERE id = 9;")
+        .unwrap();
+    // The fingerprint and probe jobs went with their files and the match job with its item.
+    assert_eq!(table(&library, JOBS), ["9|match|3|100|1|1600000000000"]);
+    library
+        .execute_batch("DELETE FROM items WHERE id = 7;")
+        .unwrap();
+    let left = "SELECT target FROM jobs WHERE kind = 'enrich' ORDER BY target";
+    assert_eq!(table(&library, left), ["2", "5", "8"]);
+}
+
+#[test]
+fn a_changed_file_still_starts_its_jobs_anew() {
+    let (folder, _) = released(VERSION_3, &[]);
+    let databases = folder.open();
+    let library = sqlite::lock(&databases.library);
+    library
+        .execute_batch("UPDATE files SET size = 9000 WHERE id = 13;")
+        .unwrap();
+    assert_eq!(table(&library, JOBS)[1], "5|probe|13|0|0|0");
 }
 
 #[test]
@@ -604,7 +689,7 @@ fn a_newer_file_with_unknown_syntax_is_newer_and_not_damaged() {
         let newer = DbError::Newer {
             file,
             schema: match file {
-                DbFile::Library => 4,
+                DbFile::Library => 5,
                 DbFile::User => 2,
             },
             koma: "unknown".to_owned(),

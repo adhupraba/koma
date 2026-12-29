@@ -2951,6 +2951,7 @@ const CHANGES: &[Change] = &[
         let path = library.path("d");
         library.databases.write(day(205), |batch| {
             let _ = batch.item_key(ItemId(1))?;
+            let _ = batch.item_is(ItemId(1), None, koma_core::MatchState::None)?;
             batch.enqueue_matches_for_file(&path)
         })
     },
@@ -3031,6 +3032,28 @@ const CHANGES: &[Change] = &[
         })
     },
     |library| fingerprint(library, "two3", 21, 210),
+    // Details of a match, and the job that fetches them again when they are old.
+    |library| {
+        let item = item_of(library, "d")?;
+        library.databases.write(day(211), |batch| {
+            let metadata = ItemMetadata {
+                title: Some("The Quiet Lighthouse".to_owned()),
+                overview: Some("An overview.".to_owned()),
+                ..ItemMetadata::default()
+            };
+            batch.save_details(item, &metadata, Saved::Provider(day(211)))
+        })
+    },
+    |library| library.databases.queue_old_details(day(400)),
+    |library| {
+        let job = library
+            .databases
+            .next_job(day(400), &[koma_core::JobKind::Enrich], None)?
+            .unwrap();
+        library
+            .databases
+            .write(day(400), |batch| batch.count_miss(job.id))
+    },
 ];
 
 /// Gives the item of the file at this path a match that the user chose.

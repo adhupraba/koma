@@ -2042,6 +2042,7 @@ fn fingerprint_all(db: &TestDb, media: &MemorySource, now: SystemTime) {
         source: &lookup,
         probe: None,
         search: None,
+        enrich: None,
     };
     let policy = RunPolicy::default();
     let interrupt = Interrupt::new();

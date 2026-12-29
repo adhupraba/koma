@@ -1,4 +1,4 @@
-//! Koma's artwork pipeline: recognised local filenames, bounded decode, crop and scale, `BlurHash`, room wash colours,
+//! Koma's artwork pipeline: bounded decode, crop and scale, `BlurHash`, room wash colours,
 //! the queue of the pictures that pages ask for, the cache of those on the GPU, and the store that fetches, checks and
 //! keeps pictures (ADR-0026, ADR-0028, ADR-0029, ADR-0071).
 #![forbid(unsafe_code)]
@@ -8,7 +8,6 @@ pub mod blurhash;
 pub mod cache;
 pub mod colour;
 pub mod decode;
-pub mod local;
 pub mod queue;
 pub mod store;
 
@@ -19,7 +18,6 @@ pub use decode::{
     DecodedImage, FullPicture, MAX_DECODED_BYTES, MAX_IMAGE_DIM, SizeBucket, decode_full,
     decode_to, decode_whole, target_pixels,
 };
-pub use local::{LocalArtworkRole, classify_local_artwork, find_local_artwork};
 pub use queue::{FRAME_BYTES, FRAME_PICTURES, PictureQueue, READY_BYTES, Wanted};
 pub use store::{ArtworkAsset, Pictures, STORE_BYTES, process_bytes};
 

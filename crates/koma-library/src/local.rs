@@ -66,22 +66,6 @@ pub fn classify_local_artwork(
     None
 }
 
-/// Filters directory entry names to recognised artwork files, sorted by filename.
-#[must_use]
-pub fn find_local_artwork(
-    entries: &[&str],
-    video_stem: Option<&str>,
-) -> Vec<(String, LocalArtworkRole)> {
-    let mut matches: Vec<(String, LocalArtworkRole)> = entries
-        .iter()
-        .filter_map(|name| {
-            classify_local_artwork(name, video_stem).map(|role| ((*name).to_owned(), role))
-        })
-        .collect();
-    matches.sort_by(|a, b| a.0.cmp(&b.0));
-    matches
-}
-
 fn is_supported_ext(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
@@ -167,26 +151,5 @@ mod tests {
         }
         assert_eq!(classify_local_artwork("Film-poster.jpg", Some("   ")), None);
         assert_eq!(classify_local_artwork("Film-poster.jpg", None), None);
-    }
-
-    #[test]
-    fn find_local_artwork_filters_and_sorts() {
-        let found = find_local_artwork(
-            &[
-                "poster.jpg",
-                "vacation.jpg",
-                "fanart.png",
-                "Film-thumb.webp",
-            ],
-            Some("Film"),
-        );
-        assert_eq!(
-            found,
-            vec![
-                ("Film-thumb.webp".to_owned(), LocalArtworkRole::Thumb),
-                ("fanart.png".to_owned(), LocalArtworkRole::Backdrop),
-                ("poster.jpg".to_owned(), LocalArtworkRole::Poster),
-            ]
-        );
     }
 }

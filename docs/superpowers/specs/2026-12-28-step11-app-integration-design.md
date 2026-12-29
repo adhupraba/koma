@@ -159,8 +159,8 @@ Read in the code on 2026-12-28. Each gap is closed in the pull request that firs
 | `koma-core` | no `Redacted`; `Card` has no poster, `BlurHash`, wash colour, runtime, rating or genres; `ItemFile` has no `FileId`; `PlayerEvent` tells neither duration nor buffered range | 1, 3, 11 |
 | `koma-platform` | no application folders, folder picker, gamepads or second-launch hand-over | 1, 2, 7, 21 |
 | `koma-db` | no order by rating or length; no filter by genre, favourite or "other"; no next episode; the title and external ids from a provider cannot be stored (`ItemMetadata` has neither); a match cannot be taken back, split or dismissed; `set_watched` keeps the position | 3, 4, 14 |
-| `koma-library` | no enrichment job (`JobKind` is `Fingerprint`, `Probe` or `Match`); matching ignores NFO files | 5 |
-| `koma-artwork` | only the 7-day network cache; no store, no upload | 5, 6 |
+| `koma-library` | closed in pull request 5c: the enrichment job, and matching by NFO files | 5 |
+| `koma-artwork` | the store is closed (pull request 5a); no upload | 5, 6 |
 | `koma-render` | `Output` has no zoom, aspect ratio or vertical shift; no texture copy for artwork | 6, 16 |
 | `koma-player` | no thumbnails; the opener and the sidecar search live in `koma-viewer` | 10, 11, 19 |
 | `koma-ui` | the shell, but no screen and no view-model | 2, 8 to 20 |

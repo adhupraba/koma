@@ -33,12 +33,13 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   (`keep_url`, `keep_file`) with `Picture` and `PictureError::{Unusable, Unavailable, Interrupted}`; and the times of
   [ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md): `REFRESH_DETAILS_AFTER`,
   `KEEP_DETAILS_FOR`, `REFRESH_INCOMPLETE_AFTER` and `CLOCK_TOLERANCE`. Their `Debug` shows no id, address, title or
-  content of an NFO file. `koma-metadata` will implement `DetailsSource` (step 11, pull request 5b); `koma-artwork`
-  implements `PictureStore`.
+  content of an NFO file. `koma-metadata` implements `DetailsSource`; `koma-artwork` implements `PictureStore`.
 - `jobs` — media probe summary (`HdrKind`, `ProbeInfo`, `FileProbe`, `ProbeError`, `MediaProbe`), title search
   (`SearchKind`, `SearchCandidate`, `SearchError` (also the error of `DetailsSource`), `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
   `job_priority`, `Job`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
-  `JobStore` / `JobWrite` contracts (including `item_key` and `enqueue_matches_for_file`). `ProbeInfo`,
+  `JobStore` / `JobWrite` contracts (including `item_key` and `enqueue_matches_for_file`; for enrichment
+  `JobKind::Enrich`, `DetailsItem`, `Saved`, `details_item`, `item_metadata`, `folder_is_shared`, `item_is`,
+  `save_details` and `count_miss`). `ProbeInfo`,
   `SearchCandidate` and `MatchItem` redact titles, keys and `details_json` from `Debug` (ADR-0028).
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.

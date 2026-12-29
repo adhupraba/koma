@@ -2,17 +2,20 @@
 //! ADR-0028, ADR-0031, ADR-0062).
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
 use koma_core::{
-    FileId, FileStat, Interrupt, ItemId, ItemKey, Job, JobKind, JobStore, JobTarget, LibraryFile,
-    MatchItemKind, MatchState, MediaProbe, MediaSource, ProbeError, SearchError, SearchKind,
-    SourceError, SourceId, StoreError, TitleSearch, job_priority,
+    DetailsSource, FileId, FileStat, Interrupt, ItemId, ItemKey, Job, JobKind, JobStore, JobTarget,
+    LibraryFile, MatchItemKind, MatchState, MediaProbe, MediaSource, NfoHint, PictureStore,
+    ProbeError, SearchError, SearchKind, SourceError, SourceId, StoreError, TitleSearch,
+    job_priority,
 };
 
+use crate::beside::{self, LookError};
+use crate::enrich::{self, Enrichment};
 use crate::fingerprint;
 use crate::name::{Episodes, ParsedName};
 use crate::score::{self, Candidate, Decision, Kind};
@@ -33,6 +36,9 @@ pub fn backoff_delay(prior_attempts: u32) -> Duration {
         })
 }
 
+/// How the jobs get to a source; `None` for one that is not there.
+pub(crate) type SourceLookup<'f, 'a> = &'f dyn Fn(SourceId) -> Option<&'a dyn MediaSource>;
+
 /// Trait adapters supplied to the job runner.
 pub struct JobServices<'a> {
     /// Looks up the [`MediaSource`] for a [`SourceId`], returning `None` when the source is unavailable.
@@ -41,13 +47,24 @@ pub struct JobServices<'a> {
     pub probe: Option<&'a dyn MediaProbe>,
     /// Optional title search adapter; when `None`, match jobs remain queued.
     pub search: Option<&'a dyn TitleSearch>,
+    /// What the enrichment needs. Without it, enrichment jobs stay queued and matching ignores NFO files.
+    pub enrich: Option<EnrichServices<'a>>,
+}
+
+/// The adapters of the enrichment.
+#[derive(Clone, Copy)]
+pub struct EnrichServices<'a> {
+    /// Says what NFO files and providers know about an item.
+    pub details: &'a dyn DetailsSource,
+    /// Keeps the pictures.
+    pub pictures: &'a dyn PictureStore,
 }
 
 /// Policy controlling which background jobs may run right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunPolicy {
-    /// Item currently playing, if any. While playback is active, fingerprinting and probing pause and this item's
-    /// key is never changed.
+    /// Item currently playing, if any. While playback is active, fingerprinting, probing and enrichment pause and this
+    /// item's key is never changed.
     pub playing_item: Option<ItemId>,
 }
 
@@ -89,11 +106,15 @@ pub fn run_next_job(
     if interrupt.is_triggered() {
         return Ok(StepOutcome::Idle);
     }
-    let mut kinds = Vec::with_capacity(3);
+    let mut kinds = Vec::with_capacity(4);
     if policy.playing_item.is_none() {
         kinds.push(JobKind::Fingerprint);
         if services.probe.is_some() {
             kinds.push(JobKind::Probe);
+        }
+        // It decodes pictures and uses the network, and playback comes first.
+        if services.enrich.is_some() {
+            kinds.push(JobKind::Enrich);
         }
     }
     if services.search.is_some() {
@@ -121,13 +142,31 @@ pub fn run_next_job(
         JobTarget::Match(item_id) => match services.search {
             Some(search) if policy.playing_item != Some(item_id) => run_match(
                 store,
-                search,
+                &Matcher {
+                    source: services.source,
+                    search,
+                    enrich: services.enrich,
+                },
                 job,
                 item_id,
                 policy.playing_item,
                 now,
                 interrupt,
             ),
+            _ => Ok(StepOutcome::Idle),
+        },
+        JobTarget::Enrich(item_id) => match services.enrich {
+            Some(enrich_services) if policy.playing_item.is_none() => {
+                let work = Enrichment {
+                    store,
+                    source: services.source,
+                    services: enrich_services,
+                    job,
+                    now,
+                    interrupt,
+                };
+                enrich::run(&work, item_id)
+            }
             _ => Ok(StepOutcome::Idle),
         },
     }
@@ -257,9 +296,16 @@ fn run_probe<'a>(
     })
 }
 
+/// What matching asks.
+struct Matcher<'f, 'a> {
+    source: SourceLookup<'f, 'a>,
+    search: &'f dyn TitleSearch,
+    enrich: Option<EnrichServices<'f>>,
+}
+
 fn run_match(
     store: &dyn JobStore,
-    search: &dyn TitleSearch,
+    matcher: &Matcher<'_, '_>,
     job: Job,
     item_id: ItemId,
     playing_item: Option<ItemId>,
@@ -272,21 +318,102 @@ fn run_match(
     if matches!(item.state, MatchState::Found | MatchState::Chosen) {
         return complete_job(store, job, now);
     }
-    let (search_kind, is_show) = match item.kind {
+    let search_kind = match item.kind {
         MatchItemKind::Other => return complete_job(store, job, now),
         MatchItemKind::Episode {
             show,
             season,
             episode,
         } => return match_episode(store, job, item.id, show, season, episode, now),
-        MatchItemKind::Film => (SearchKind::Film, false),
-        MatchItemKind::Show => (SearchKind::Show, true),
+        MatchItemKind::Film => SearchKind::Film,
+        MatchItemKind::Show => SearchKind::Show,
     };
-    let candidates = match search.search(&item.title, item.year, search_kind, interrupt) {
-        Ok(candidates) => candidates,
-        Err(SearchError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
-        Err(_) => return defer_job(store, job, now),
+    let hint = matcher.enrich.map_or_else(
+        || Ok(NfoHint::default()),
+        |enrich| {
+            let source = matcher.source;
+            nfo_hint(
+                store,
+                source,
+                enrich.details,
+                item.id,
+                search_kind,
+                interrupt,
+            )
+        },
+    );
+    let hint = match hint {
+        Ok(hint) => hint,
+        Err(LookError::Away) => return defer_job(store, job, now),
+        Err(LookError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
+        Err(LookError::Store(error)) => return Err(error),
     };
+    let is_show = search_kind == SearchKind::Show;
+    if let Some(key) = &hint.key {
+        return accept(store, job, item.id, is_show, key, playing_item, now);
+    }
+    // The title in the NFO file first, then the one in the name of the file. A file without a year means the item's.
+    let own = (item.title, item.year);
+    let from_nfo = hint.title.map(|title| (title, hint.year.or(item.year)));
+    let from_nfo = from_nfo.filter(|name| *name != own);
+    for (title, year) in from_nfo.into_iter().chain([own]) {
+        match search_title(matcher.search, &title, year, search_kind, interrupt) {
+            Ok(Some(key)) => {
+                return accept(store, job, item.id, is_show, &key, playing_item, now);
+            }
+            Ok(None) => {}
+            Err(SearchError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
+            Err(_) => return defer_job(store, job, now),
+        }
+    }
+    store.write_jobs(now, &mut |batch| {
+        batch.needs_review(item.id)?;
+        batch.complete_job(job.id)
+    })?;
+    Ok(StepOutcome::Completed(job.target))
+}
+
+/// What the NFO file beside `item` says about its match. A file or folder that cannot be read says nothing. A source that
+/// is not there, or a provider that cannot be asked, is [`LookError::Away`]: the match has to wait.
+fn nfo_hint(
+    store: &dyn JobStore,
+    source: SourceLookup<'_, '_>,
+    details: &dyn DetailsSource,
+    item: ItemId,
+    kind: SearchKind,
+    interrupt: &Interrupt,
+) -> Result<NfoHint, LookError> {
+    let Some(item) = store.details_item(item)? else {
+        return Ok(NfoHint::default());
+    };
+    let Some(path) = beside::look(store, source, &item)?.nfo else {
+        return Ok(NfoHint::default());
+    };
+    let Some(nfo) = beside::read_small(source, &path, beside::MAX_NFO_BYTES, interrupt)? else {
+        return Ok(NfoHint::default());
+    };
+    details
+        .hint(&nfo, kind, interrupt)
+        .map_err(|error| stop(&error))
+}
+
+/// What a provider that failed means for a job: stop, or wait.
+pub(crate) fn stop(error: &SearchError) -> LookError {
+    match error {
+        SearchError::Interrupted => LookError::Interrupted,
+        _ => LookError::Away,
+    }
+}
+
+/// The key of the result of a search for `title` that is good enough to take without asking.
+fn search_title(
+    search: &dyn TitleSearch,
+    title: &str,
+    year: Option<u16>,
+    kind: SearchKind,
+    interrupt: &Interrupt,
+) -> Result<Option<ItemKey>, SearchError> {
+    let candidates = search.search(title, year, kind, interrupt)?;
     let mut seen_keys = HashSet::new();
     let deduped: Vec<_> = candidates
         .into_iter()
@@ -305,50 +432,55 @@ fn run_match(
         })
         .collect();
     let parsed = ParsedName {
-        title: item.title,
-        year: item.year,
-        episodes: is_show.then_some(Episodes {
+        title: title.to_owned(),
+        year,
+        episodes: (kind == SearchKind::Show).then_some(Episodes {
             season: None,
             first: 1,
             last: 1,
         }),
         ..ParsedName::default()
     };
-    match score::decide(&parsed, &score_candidates) {
-        Decision::Accepted(index) => {
-            let key = &deduped[index].key;
-            let episodes = if is_show {
-                store.show_episodes_to_match(item.id)?
-            } else {
-                Vec::new()
-            };
-            store.write_jobs(now, &mut |batch| {
-                let matched = batch.set_match(item.id, key, false)?;
-                if is_show
-                    && let Some(matched_id) = matched
-                    && let Some(show_id) = batch
-                        .item_key(matched_id)?
-                        .and_then(|stored| stored.tmdb_show_id())
-                {
-                    for &(ep_id, season, episode) in &episodes {
-                        if Some(ep_id) == playing_item {
-                            batch.enqueue_job(JobTarget::Match(ep_id), job_priority::NORMAL)?;
-                        } else {
-                            let ep_key = ItemKey::episode(show_id, season, episode);
-                            batch.set_match(ep_id, &ep_key, false)?;
-                        }
-                    }
+    Ok(match score::decide(&parsed, &score_candidates) {
+        Decision::Accepted(index) => Some(deduped[index].key.clone()),
+        Decision::NeedsReview => None,
+    })
+}
+
+/// Matches `item` with `key`, and the episodes of a show with those of the show it is now.
+fn accept(
+    store: &dyn JobStore,
+    job: Job,
+    item: ItemId,
+    is_show: bool,
+    key: &ItemKey,
+    playing_item: Option<ItemId>,
+    now: SystemTime,
+) -> Result<StepOutcome, StoreError> {
+    let episodes = if is_show {
+        store.show_episodes_to_match(item)?
+    } else {
+        Vec::new()
+    };
+    store.write_jobs(now, &mut |batch| {
+        let matched = batch.set_match(item, key, false)?;
+        if is_show
+            && let Some(matched_id) = matched
+            && let Some(show_id) = batch
+                .item_key(matched_id)?
+                .and_then(|stored| stored.tmdb_show_id())
+        {
+            for &(ep_id, season, episode) in &episodes {
+                if Some(ep_id) == playing_item {
+                    batch.enqueue_job(JobTarget::Match(ep_id), job_priority::NORMAL)?;
+                } else {
+                    let ep_key = ItemKey::episode(show_id, season, episode);
+                    batch.set_match(ep_id, &ep_key, false)?;
                 }
-                batch.complete_job(job.id)
-            })?;
+            }
         }
-        Decision::NeedsReview => {
-            store.write_jobs(now, &mut |batch| {
-                batch.needs_review(item.id)?;
-                batch.complete_job(job.id)
-            })?;
-        }
-    }
+        batch.complete_job(job.id)
+    })?;
     Ok(StepOutcome::Completed(job.target))
 }
 
@@ -412,7 +544,7 @@ fn finish_file_write(
     }
 }
 
-fn complete_job(
+pub(crate) fn complete_job(
     store: &dyn JobStore,
     job: Job,
     now: SystemTime,
