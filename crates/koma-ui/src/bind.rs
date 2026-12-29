@@ -19,9 +19,13 @@ use crate::ui;
 use slint::platform::{Key as SlintKey, PointerEventButton};
 use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
+
+#[path = "bind/files.rs"]
+mod files;
 
 /// A window with its shell. Dropping it leaves the window working: the window's callbacks keep it alive.
 #[derive(Clone)]
@@ -40,6 +44,8 @@ struct Inner {
     menus: Rc<VecModel<ui::MenuState>>,
     toasts: Rc<VecModel<ui::ToastState>>,
     tooltips: Rc<VecModel<ui::TooltipState>>,
+    /// The state of each folder page, by its scope.
+    folders: RefCell<HashMap<i32, Rc<VecModel<ui::FolderState>>>>,
 }
 
 impl Bridge {
@@ -62,6 +68,7 @@ impl Bridge {
             menus: Rc::default(),
             toasts: Rc::default(),
             tooltips: Rc::default(),
+            folders: RefCell::default(),
         }));
         connect_window(window);
         let pages = ui::PageBridge::get(window);
@@ -76,6 +83,7 @@ impl Bridge {
         bridge.connect_lists(window);
         bridge.connect_pages(window);
         bridge.connect_overlays(window);
+        bridge.connect_files(window);
         bridge
     }
 
@@ -458,7 +466,11 @@ fn show_pages(inner: &Inner, window: &ui::AppWindow, shell: &Shell) {
         return;
     };
     let views = pages.views().into_iter().map(page_state);
-    replace(&inner.pages, views.collect(), |a, b| a.scope == b.scope);
+    let views: Vec<ui::PageState> = views.collect();
+    let mut folders = inner.folders.borrow_mut();
+    folders.retain(|scope, _| views.iter().any(|view| view.scope == *scope));
+    drop(folders);
+    replace(&inner.pages, views, |a, b| a.scope == b.scope);
     let bridge = ui::PageBridge::get(window);
     bridge.set_tab(match pages.tab() {
         Tab::Home => ui::TabName::Home,
@@ -826,6 +838,29 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_notice_body(text("notice-body"));
     global.set_notice_open_settings(text("notice-open-settings"));
     global.set_notice_ok(text("notice-ok"));
+    global.set_files_title(text("files-title"));
+    global.set_files_add(text("files-add"));
+    global.set_files_sources(text("files-sources"));
+    global.set_files_favourites(text("files-favourites"));
+    global.set_files_empty(text("files-empty"));
+    global.set_source_kind_local(text("source-kind-local"));
+    global.set_source_looking(text("source-looking"));
+    global.set_source_scanning(text("source-scanning"));
+    global.set_source_away(text("source-away"));
+    global.set_source_empty(text("source-empty"));
+    global.set_favourite_add(text("favourite-add"));
+    global.set_favourite_remove(text("favourite-remove"));
+    global.set_folder_folders(text("folder-folders"));
+    global.set_folder_titles(text("folder-titles"));
+    global.set_folder_videos(text("folder-videos"));
+    global.set_folder_kind(text("folder-kind"));
+    global.set_video_unclear(text("video-unclear"));
+    global.set_folder_hourly(text("folder-hourly"));
+    global.set_folder_away_body(text("folder-away-body"));
+    global.set_folder_try_again(text("folder-try-again"));
+    global.set_folder_remove(text("folder-remove"));
+    global.set_folder_empty_title(text("folder-empty-title"));
+    global.set_folder_empty_body(text("folder-empty-body"));
 }
 
 /// Fills the confirm sheet with the question of `prompt`.

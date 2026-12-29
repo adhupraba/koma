@@ -23,6 +23,7 @@ import { Control } from "../ui/components/control.slint";
 import { PageBridge, PageKind, PageState } from "../ui/shell/bridge.slint";
 import { Grid, Shelf } from "../ui/shell/list.slint";
 import { Page } from "../ui/shell/page.slint";
+import { Screen } from "../ui/pages/screen.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
 import { Icons, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.slint";
 export { FocusBridge, KeyUse } from "../ui/focus.slint";
@@ -30,6 +31,7 @@ export { Motion, Palette, Radius, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
 export { ButtonKind, ConfirmBridge, NoticeBridge, RestoreBridge, SheetAction }
+export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, SourceCell, TitleCell, VideoCell } from "../ui/pages/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
 
 component FocusPage inherits Rectangle {
@@ -217,6 +219,11 @@ component TestPage inherits Page {
     callback used(name: string);
     property <int> scope: root.page.scope;
 
+    // Empty for every kind of page that it does not build.
+    Screen {
+        page: root.page;
+        viewport: root.height;
+    }
     if root.page.kind == PageKind.home: VerticalLayout {
         padding-top: Size.topbar-height;
         spacing: Space.row-gap;

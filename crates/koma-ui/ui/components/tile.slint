@@ -1,0 +1,105 @@
+// A tile without a picture and a list row: what the Files and folder pages are made of.
+import { Hairline } from "../theme/hairline.slint";
+import { Palette, Radius, Size, Space, TextStyle, Type } from "../theme/theme.slint";
+import { Control } from "control.slint";
+import { Icon } from "icon.slint";
+import { Label } from "label.slint";
+
+// A tile with a name, and perhaps a line, below it. All of it is one button; the focus ring goes around the tile only.
+// What lies on the tile goes in as children.
+export component Tile inherits Control {
+    in property <length> art-height;
+    in property <string> name;
+    in property <string> line;
+    in property <TextStyle> name-style: Type.nav;
+
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-description: root.line;
+    ring-radius: root.art-radius;
+    ring-height: root.art-height;
+    in property <length> art-radius: Radius.print;
+
+    Rectangle {
+        y: 0px;
+        height: root.art-height;
+        background: Palette.tile-fill;
+        border-width: Size.hairline;
+        border-color: Palette.line;
+        border-radius: root.art-radius;
+        @children
+    }
+    VerticalLayout {
+        y: root.art-height;
+        height: root.height - root.art-height;
+        padding-top: Space.card-gap;
+        alignment: start;
+        spacing: Space.card-line-gap;
+        Label {
+            style: root.name-style;
+            text: root.name;
+            color: Palette.text-primary;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.line != "": Label {
+            style: Type.card-subtitle;
+            text: root.line;
+            color: Palette.text-secondary;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+// A line of a list: an icon, a title and a line below it. `first` has no separator above it.
+export component ListRow inherits Control {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> line;
+    in property <bool> first;
+
+    accessible-role: list-item;
+    accessible-label: root.title;
+    accessible-description: root.line;
+    ring-radius: Radius.field;
+    background: root.hovered ? Palette.surface-hover-row : Palette.surface-hover-row.with-alpha(0%);
+
+    if !root.first: Hairline {
+        y: 0px;
+        width: root.width;
+    }
+    box := Rectangle {
+        x: Space.list-inset;
+        y: (root.height - self.height) / 2;
+        width: Size.list-row-icon;
+        height: Size.list-row-icon;
+        border-radius: Radius.field;
+        background: Palette.surface-control;
+        Icon {
+            size: Size.icon-list-row;
+            source: root.icon;
+            color: Palette.text-secondary;
+        }
+    }
+    VerticalLayout {
+        x: box.x + box.width + Space.list-gap;
+        width: root.width - self.x - Space.list-inset;
+        alignment: center;
+        spacing: Space.list-line-gap;
+        Label {
+            style: Type.button;
+            text: root.title;
+            color: Palette.text-primary;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.line != "": Label {
+            style: Type.card-subtitle;
+            text: root.line;
+            color: Palette.text-secondary;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}

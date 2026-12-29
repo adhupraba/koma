@@ -7,6 +7,7 @@ use std::time::Duration;
 use koma_core::SourceId;
 
 use crate::focus::Scope;
+use crate::names::shortened;
 use crate::shell::Shell;
 use crate::strings::Strings;
 
@@ -20,21 +21,6 @@ pub enum ConfirmKind {
     RemoveSource(SourceId),
     /// Asking the providers again for all details.
     RefreshDetails,
-}
-
-/// The most characters of a source's name that a question shows. The title stays above what scrolls, so an endless name
-/// would push the buttons off the sheet.
-const NAME_LIMIT: usize = 80;
-
-/// A name as a question shows it: on one line, and cut after [`NAME_LIMIT`] characters.
-fn shortened(name: &str) -> String {
-    let breaks =
-        |character: char| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}');
-    let name = name.replace(breaks, " ");
-    if name.chars().nth(NAME_LIMIT).is_none() {
-        return name;
-    }
-    name.chars().take(NAME_LIMIT - 1).chain(['…']).collect()
 }
 
 /// A question, ready to show.

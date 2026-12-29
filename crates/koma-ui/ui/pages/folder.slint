@@ -1,0 +1,277 @@
+// The page of a folder, or of the root of a source (UI spec §2.3).
+import { Button, ButtonKind, RoundButton, RoundKind } from "../components/button.slint";
+import { Control } from "../components/control.slint";
+import { Icon } from "../components/icon.slint";
+import { Label } from "../components/label.slint";
+import { ListRow, Tile } from "../components/tile.slint";
+import { PageBridge, TabName } from "../shell/bridge.slint";
+import { Grid, Rows } from "../shell/list.slint";
+import { Strings } from "../strings.slint";
+import { Icons, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { CrumbCell, FilesBridge, FolderState } from "bridge.slint";
+import { Heading } from "heading.slint";
+
+// An entry of the breadcrumb that leads somewhere.
+component CrumbLink inherits Control {
+    in property <string> text;
+    accessible-role: button;
+    accessible-label: root.text;
+    ring-radius: Radius.print;
+    horizontal-stretch: 0;
+    preferred-width: label.preferred-width;
+    height: label.preferred-height;
+    label := Label {
+        width: parent.width;
+        style: Type.nav;
+        text: root.text;
+        color: root.hovered ? Palette.text-primary : Palette.text-secondary;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+// The panel around the rows of a list.
+component Panel inherits Rectangle {
+    x: Space.page-inset;
+    y: 0px;
+    border-width: Size.hairline;
+    border-color: Palette.line;
+    border-radius: Radius.panel;
+}
+
+export component FolderScreen inherits VerticalLayout {
+    in property <int> scope;
+    // The height of the page.
+    in property <length> viewport;
+    in property <FolderState> folder;
+    alignment: start;
+    padding-bottom: Space.page-bottom;
+
+    HorizontalLayout {
+        padding-top: Space.folder-top;
+        padding-left: Space.page-inset;
+        padding-right: Space.page-inset;
+        spacing: Space.head-gap;
+        Label {
+            horizontal-stretch: 1;
+            style: Type.page-title-folder;
+            text: root.folder.name.to-uppercase();
+            color: Palette.text-primary;
+            overflow: elide;
+        }
+        if root.folder.can-favourite: VerticalLayout {
+            alignment: end;
+            padding-bottom: Space.tools-bottom;
+            RoundButton {
+                kind: RoundKind.detail;
+                scope: root.scope;
+                node: "favourite";
+                label: root.folder.favourite ? Strings.favourite-remove : Strings.favourite-add;
+                icon: root.folder.favourite ? Icons.star-fill : Icons.star;
+                lit: root.folder.favourite;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-top: Space.row-head-gap;
+        padding-left: Space.page-inset;
+        padding-right: Space.page-inset;
+        spacing: Space.card-gap;
+        alignment: start;
+        CrumbLink {
+            scope: root.scope;
+            node: "crumb-files";
+            text: Strings.tab-files;
+            clicked => {
+                PageBridge.open-tab(TabName.files);
+            }
+        }
+        for crumb[index] in root.folder.crumbs: HorizontalLayout {
+            spacing: Space.card-gap;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    size: Size.icon-caret;
+                    source: Icons.caret-right;
+                    color: Palette.text-secondary;
+                }
+            }
+            if crumb.opens: CrumbLink {
+                scope: root.scope;
+                node: "crumb-" + index;
+                text: crumb.text;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+            }
+            if !crumb.opens: Label {
+                style: crumb.current ? Type.card-title : Type.nav;
+                text: crumb.text;
+                color: crumb.current ? Palette.text-primary : Palette.text-secondary;
+                overflow: elide;
+            }
+        }
+    }
+    if root.folder.hourly: HorizontalLayout {
+        padding-top: Space.list-inset;
+        padding-left: Space.page-inset;
+        Label {
+            style: Type.card-subtitle;
+            text: Strings.folder-hourly;
+            color: Palette.text-secondary;
+        }
+    }
+    if root.folder.note: VerticalLayout {
+        padding-top: Space.note-top;
+        padding-left: Space.page-inset;
+        padding-right: Space.page-inset;
+        spacing: Space.status-gap;
+        if root.folder.prohibited: HorizontalLayout {
+            alignment: start;
+            Icon {
+                size: Size.icon-note;
+                source: Icons.prohibit;
+                color: Palette.text-tertiary;
+            }
+        }
+        if root.folder.note-title != "": Label {
+            style: Type.section;
+            text: root.folder.note-title;
+            color: Palette.text-primary;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Label {
+                width: Size.note-width;
+                style: Type.body;
+                text: root.folder.note-body;
+                color: Palette.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        if root.folder.actions: HorizontalLayout {
+            padding-top: Space.list-inset;
+            alignment: start;
+            spacing: Space.list-inset;
+            Button {
+                kind: ButtonKind.primary;
+                scope: root.scope;
+                node: "try-again";
+                text: Strings.folder-try-again;
+                icon: Icons.arrow-clockwise;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+            }
+            Button {
+                kind: ButtonKind.ghost;
+                scope: root.scope;
+                node: "remove";
+                text: Strings.folder-remove;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+            }
+        }
+    }
+    if root.folder.folders.length > 0: VerticalLayout {
+        padding-top: Space.section-top;
+        // The rows of a grid keep their distance from what follows.
+        padding-bottom: Space.section-top;
+        spacing: Space.section-gap;
+        Heading {
+            text: Strings.folder-folders;
+        }
+        folders := Grid {
+            scope: root.scope;
+            node: "folders";
+            count: root.folder.folders.length;
+            viewport: root.viewport;
+            cell-width: Size.folder-tile-width;
+            cell-height: Size.folder-tile-height + Size.tile-texts-height;
+            for index in folders.cells: Tile {
+                x: folders.cell-x(index);
+                y: folders.cell-y(index);
+                width: folders.cell-width;
+                height: folders.cell-height;
+                art-height: Size.folder-tile-height;
+                scope: root.scope;
+                node: folders.id(index);
+                name: root.folder.folders[index].name;
+                line: Strings.folder-kind;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+                Icon {
+                    size: Size.icon-tile;
+                    source: Icons.folder-simple;
+                    color: Palette.accent;
+                }
+            }
+        }
+    }
+    if root.folder.titles.length > 0: VerticalLayout {
+        padding-top: Space.section-top;
+        spacing: Space.list-head-gap;
+        Heading {
+            text: Strings.folder-titles;
+        }
+        titles := Rows {
+            scope: root.scope;
+            node: "titles";
+            count: root.folder.titles.length;
+            viewport: root.viewport;
+            cell-height: Size.list-row-height;
+            Panel {
+                width: titles.cell-width;
+                height: titles.height;
+            }
+            for index in titles.cells: ListRow {
+                x: titles.cell-x(index);
+                y: titles.cell-y(index);
+                width: titles.cell-width;
+                height: titles.cell-height;
+                first: index == 0;
+                scope: root.scope;
+                node: titles.id(index);
+                icon: Icons.film-strip;
+                title: root.folder.titles[index].title;
+                line: root.folder.titles[index].year;
+            }
+        }
+    }
+    if root.folder.videos.length > 0: VerticalLayout {
+        padding-top: Space.section-top;
+        spacing: Space.list-head-gap;
+        Heading {
+            text: Strings.folder-videos;
+        }
+        videos := Rows {
+            scope: root.scope;
+            node: "videos";
+            count: root.folder.videos.length;
+            viewport: root.viewport;
+            cell-height: Size.list-row-height;
+            Panel {
+                width: videos.cell-width;
+                height: videos.height;
+            }
+            for index in videos.cells: ListRow {
+                x: videos.cell-x(index);
+                y: videos.cell-y(index);
+                width: videos.cell-width;
+                height: videos.cell-height;
+                first: index == 0;
+                scope: root.scope;
+                node: videos.id(index);
+                icon: Icons.file-video;
+                title: root.folder.videos[index].name;
+                line: Strings.video-unclear;
+            }
+        }
+    }
+}

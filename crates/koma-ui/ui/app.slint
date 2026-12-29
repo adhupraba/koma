@@ -9,6 +9,7 @@ import { RestoreBridge, Sheet } from "overlays/sheet.slint";
 import { CaptionStyle, PageBridge, WindowBridge } from "shell/bridge.slint";
 import { Page } from "shell/page.slint";
 import { Splash } from "shell/splash.slint";
+import { Screen } from "pages/screen.slint";
 import { TopBar } from "shell/top-bar.slint";
 import { WindowButtons } from "shell/window-buttons.slint";
 import { Label } from "components/label.slint";
@@ -23,6 +24,7 @@ export { ButtonKind } from "components/button.slint";
 export { RestoreBridge, SheetAction } from "overlays/sheet.slint";
 export { ConfirmBridge } from "overlays/confirm.slint";
 export { NoticeBridge } from "overlays/notice.slint";
+export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, SourceCell, TitleCell, VideoCell } from "pages/bridge.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "shell/bridge.slint";
 
 // The window without its content. Everything in it receives keys through the shell; the window buttons and the overlays
@@ -65,8 +67,12 @@ export component AppWindow inherits ShellWindow {
     preferred-width: 1.5 * Size.window-min-width;
     preferred-height: 1.5 * Size.window-min-height;
 
-    for state in PageBridge.pages: Page {
+    for state in PageBridge.pages: shown := Page {
         page: state;
+        Screen {
+            page: state;
+            viewport: shown.height;
+        }
     }
     TopBar { }
     for state in OverlayBridge.sheets: Rectangle {

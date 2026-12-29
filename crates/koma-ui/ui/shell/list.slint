@@ -205,6 +205,30 @@ export component Shelf inherits CellList {
     }
 }
 
+// Rows as wide as the page without its insets, one below the other. It scrolls with its page.
+export component Rows inherits CellList {
+    // The height of the page.
+    in property <length> viewport;
+
+    columns: 1;
+    cell-width: root.width - 2 * Space.page-inset;
+    span: ListBridge.span(-root.absolute-position.y, root.viewport, root.cell-height, 0px, root.count, 1);
+    height: root.count * root.cell-height;
+
+    pure public function cell-x(index: int) -> length {
+        Space.page-inset
+    }
+    pure public function cell-y(index: int) -> length {
+        index * root.cell-height
+    }
+
+    reveal(index) => {
+        FocusBridge.reveal(root.scope, root.absolute-position.y + root.cell-y(index) - root.reach, root.cell-height + 2 * root.reach);
+    }
+
+    @children
+}
+
 // Items in as many columns as fit the width. It scrolls with its page.
 export component Grid inherits CellList {
     // The height of the page.

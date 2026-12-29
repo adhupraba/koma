@@ -71,3 +71,45 @@ notice-title = Titles are looked up online
 notice-body = Koma looks up your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never your files. To stop this, turn on Offline mode in Settings, Metadata.
 notice-open-settings = Open Settings
 notice-ok = OK
+
+## Files and folder pages
+
+files-title = Files
+files-add = Add files
+files-sources = Sources
+files-favourites = Favourite folders
+files-empty = Add a folder. Koma finds the films and shows in it and brings their artwork and details here.
+files-count =
+    { $count ->
+        [0] No sources
+        [one] { $count } source
+       *[other] { $count } sources
+    }
+source-kind-local = Folder
+source-looking = Looking…
+source-scanning = Scanning…
+source-away = Not connected
+source-empty = No files found
+source-videos =
+    { $count ->
+        [0] No videos
+        [one] { $count } video
+       *[other] { $count } videos
+    }
+favourite-add = Add to favourites
+favourite-remove = Remove from favourites
+folder-folders = Folders
+folder-titles = Films and shows
+folder-videos = Other videos
+folder-kind = Folder
+video-unclear = No clear title in the name
+folder-hourly = Koma checks this folder every hour.
+folder-away-title = { $name } isn’t connected
+folder-away-body = Connect the drive to this computer, then try again. Its films stay in your library while it’s away.
+folder-no-files-body = Koma finds no files in { $name }. If it is on a drive, connect the drive and try again. Its titles stay in your library until you remove the source.
+folder-try-again = Try again
+folder-remove = Remove source
+folder-empty-title = Empty folder
+folder-empty-body = Videos you put in this folder appear here after the next scan.
+toast-still-away = { $name } is still not connected
+toast-still-empty = Koma still finds no files in { $name }

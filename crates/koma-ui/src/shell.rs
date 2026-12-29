@@ -521,6 +521,14 @@ impl Shell {
         });
     }
 
+    /// The items of a list that have an element. An element out of the window is not found by the tests.
+    #[cfg(test)]
+    pub(crate) fn with_elements(&self, scope: Scope, id: &str) -> Range<usize> {
+        let mut lists = self.lists.iter();
+        let list = lists.find(|list| list.scope == scope && list.id == id);
+        list.map_or(0..0, |list| list.shown.clone())
+    }
+
     /// The element of `scope` that has the focus, or had it last, also in a page that is covered.
     #[must_use]
     pub fn focused_in(&self, scope: Scope) -> Option<&str> {

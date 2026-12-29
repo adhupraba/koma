@@ -24,7 +24,7 @@ pub struct SourceTile {
     pub kind: SourceKind,
     /// What it is called.
     pub name: String,
-    /// How many titles it has.
+    /// How many videos it has.
     pub items: u32,
 }
 

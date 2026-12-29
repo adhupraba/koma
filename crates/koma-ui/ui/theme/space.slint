@@ -2,6 +2,27 @@
 export global Space {
     out property <length> page-inset: 48px;
     out property <length> row-gap: 52px;
+    // Between the title, the count and the tools at the head of a page, then down to its first row, and below its last.
+    out property <length> head-gap: 24px;
+    out property <length> page-head-gap: 36px;
+    out property <length> page-bottom: 72px;
+    // Above the title of a folder, above the heading of each of its sections and below it, and above what it says
+    // in their place.
+    out property <length> folder-top: 96px;
+    out property <length> section-top: 28px;
+    out property <length> section-gap: 18px;
+    out property <length> note-top: 56px;
+    // From a source tile's edge to its icon and status line; between the status dot and its text.
+    out property <length> tile-inset: 18px;
+    out property <length> status-gap: 8px;
+    // Between the heading of a list and its rows.
+    out property <length> list-head-gap: 8px;
+    // What stands below the buttons beside a page title, so that they end a little above it.
+    out property <length> tools-bottom: 4px;
+    // In a row of a list: at its ends, between icon and text, and between its two lines.
+    out property <length> list-inset: 12px;
+    out property <length> list-gap: 20px;
+    out property <length> list-line-gap: 4px;
     // Between a row's heading and its shelf.
     out property <length> row-head-gap: 16px;
     // Above the title of a page, and between that and a grid.

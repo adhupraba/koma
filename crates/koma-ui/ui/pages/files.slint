@@ -1,0 +1,165 @@
+// The Files page (UI spec §2.3).
+import { Button, ButtonKind } from "../components/button.slint";
+import { Icon } from "../components/icon.slint";
+import { Label } from "../components/label.slint";
+import { Tile } from "../components/tile.slint";
+import { Shelf } from "../shell/list.slint";
+import { Strings } from "../strings.slint";
+import { Elevation, Icons, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { FilesBridge, SourceCell } from "bridge.slint";
+import { Heading } from "heading.slint";
+
+export component FilesScreen inherits VerticalLayout {
+    in property <int> scope;
+    alignment: start;
+    padding-bottom: Space.page-bottom;
+
+    HorizontalLayout {
+        padding-top: Space.page-top;
+        padding-left: Space.page-inset;
+        padding-right: Space.page-inset;
+        spacing: Space.head-gap;
+        Label {
+            style: Type.page-title;
+            text: Strings.files-title.to-uppercase();
+            color: Palette.text-primary;
+        }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: Space.card-gap;
+            Label {
+                style: Type.meta;
+                text: FilesBridge.files.count;
+                color: Palette.text-secondary;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: Space.tools-bottom;
+            Button {
+                kind: ButtonKind.primary;
+                small: true;
+                scope: root.scope;
+                node: "add-files";
+                text: Strings.files-add;
+                icon: Icons.plus;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+            }
+        }
+    }
+    if FilesBridge.files.no-sources: HorizontalLayout {
+        padding-top: Space.note-top;
+        padding-left: Space.page-inset;
+        alignment: start;
+        Label {
+            width: Size.note-width;
+            style: Type.body;
+            text: Strings.files-empty;
+            color: Palette.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+    if FilesBridge.files.sources.length > 0: VerticalLayout {
+        padding-top: Space.page-head-gap;
+        spacing: Space.row-head-gap;
+        Heading {
+            text: Strings.files-sources;
+        }
+        sources := Shelf {
+            scope: root.scope;
+            node: "sources";
+            count: FilesBridge.files.sources.length;
+            cell-width: Size.source-tile-width;
+            cell-height: Size.source-tile-height + Size.tile-texts-height;
+            art-height: Size.source-tile-height;
+            for index in sources.cells: tile := Tile {
+                property <SourceCell> source: FilesBridge.files.sources[index];
+                x: sources.cell-x(index);
+                y: sources.cell-y(index);
+                width: sources.cell-width;
+                height: sources.cell-height;
+                art-height: Size.source-tile-height;
+                art-radius: Radius.panel;
+                scope: root.scope;
+                node: sources.id(index);
+                name: self.source.name;
+                name-style: Type.card-title;
+                line: Strings.source-kind-local;
+                accessible-description: self.source.status;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+                Icon {
+                    x: Space.tile-inset;
+                    y: Space.tile-inset;
+                    size: Size.icon-source;
+                    source: Icons.desktop;
+                    color: tile.source.away ? Palette.text-tertiary : Palette.accent;
+                }
+                HorizontalLayout {
+                    x: Space.tile-inset;
+                    y: tile.art-height - self.height - Space.tile-inset;
+                    width: tile.width - 2 * Space.tile-inset;
+                    height: self.preferred-height;
+                    spacing: Space.status-gap;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: Size.status-dot;
+                            height: Size.status-dot;
+                            border-radius: self.height / 2;
+                            background: tile.source.lit ? Palette.accent : Palette.bulb-off;
+                            drop-shadow-blur: tile.source.lit ? Elevation.glow-bulb.blur : 0px;
+                            drop-shadow-color: Elevation.glow-bulb.color;
+                        }
+                    }
+                    Label {
+                        style: Type.card-subtitle;
+                        text: tile.source.status;
+                        color: Palette.text-secondary;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+    }
+    if FilesBridge.files.favourites.length > 0: VerticalLayout {
+        padding-top: Space.row-gap;
+        spacing: Space.row-head-gap;
+        Heading {
+            text: Strings.files-favourites;
+        }
+        favourites := Shelf {
+            scope: root.scope;
+            node: "favourites";
+            count: FilesBridge.files.favourites.length;
+            cell-width: Size.shelf-tile-width;
+            cell-height: Size.shelf-tile-height + Size.tile-name-height;
+            art-height: Size.shelf-tile-height;
+            for index in favourites.cells: Tile {
+                x: favourites.cell-x(index);
+                y: favourites.cell-y(index);
+                width: favourites.cell-width;
+                height: favourites.cell-height;
+                art-height: Size.shelf-tile-height;
+                scope: root.scope;
+                node: favourites.id(index);
+                name: FilesBridge.files.favourites[index].name;
+                clicked => {
+                    FilesBridge.chosen(root.scope, self.node);
+                }
+                Icon {
+                    size: Size.icon-tile;
+                    source: Icons.folder-star;
+                    color: Palette.accent;
+                }
+            }
+        }
+    }
+}

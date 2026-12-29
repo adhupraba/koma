@@ -13,12 +13,15 @@
 #[path = "../src/bind.rs"]
 #[allow(dead_code)] // gallery uses a subset of bind's public helpers
 mod bind;
+#[path = "gallery/files.rs"]
+mod demo;
 #[path = "gallery/measure.rs"]
 mod measure;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
 use koma_ui::{
-    chrome, confirm, focus, input, nav, notice, overlay, pages, restore, scroll, shell, strings,
+    chrome, confirm, files, focus, input, nav, notice, overlay, pages, restore, scroll, shell,
+    strings,
 };
 
 use bind::{Bridge, show_confirm, show_strings, show_window_buttons};
@@ -121,6 +124,7 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     show_window_buttons(&window, &chrome::button_order(None));
     connect(&window, &bridge);
     connect_questions(&window, &bridge, &sheets);
+    demo::connect(&window, &bridge);
     ui::PageBridge::get(&window).set_splash(splash);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
     Ok((window, bridge))
