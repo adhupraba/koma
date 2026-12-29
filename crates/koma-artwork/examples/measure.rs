@@ -1,11 +1,14 @@
 //! Measures what the artwork service costs away from the GPU (step 11, pull request 6): decoding a picture into each
 //! box, and adding a frame's pictures to a full cache. Run it on an otherwise idle machine, in release:
 //!
-//! - `cargo run --release -p koma-artwork --example measure -- make <folder>` writes the test pictures, all of noise,
-//!   which is hard to decode. The progressive JPEG files need `python3` with Pillow, because `image` writes none.
+//! - `cargo run --release -p koma-artwork --example measure -- make <folder>` writes the test pictures: of noise, which
+//!   gives a JPEG or lossy WebP decoder the most to do, and as PNG also of gradients with a little noise, like a photo.
+//!   Noise does not compress, so its PNG leaves the decoder little to undo. The progressive JPEG and the WebP files need
+//!   `python3` with Pillow, because `image` writes neither.
 //! - `... -- decode <folder>` times every picture of that folder into every box at the scales 1, 1.33 and 2, on one
-//!   thread and on two at once, and reports the process's peak memory for each picture (Linux).
-//! - `... -- cache` times [`PictureCache::add`] of one frame of list rows into a full cache.
+//!   thread and on two at once, each in a process of its own, whose peak memory it reports (Linux).
+//! - `... -- cache` times [`PictureCache::add`] of one frame of list rows into a full cache, the same sequence five
+//!   times. Each step counts with its shortest time, which leaves out the pauses of the system.
 //!
 //! The pictures are written by a run of their own, so that making them is not in the peak memory.
 
@@ -33,6 +36,8 @@ use koma_artwork::{
 const RUNS: usize = 10;
 /// Timed calls of `add`.
 const ADDS: usize = 2000;
+/// How often the same calls of `add` are timed.
+const REPEATS: usize = 5;
 /// The quality of the JPEG test pictures.
 const QUALITY: u8 = 90;
 
@@ -63,24 +68,39 @@ fn noise(length: usize) -> Vec<u8> {
     .collect()
 }
 
-fn jpeg(folder: &Path, name: &str, width: u32, height: u32) -> Result<(), Box<dyn Error>> {
+/// Saves `source` again as `target` with Pillow, with the arguments of its `save`.
+fn pillow(source: &Path, target: &Path, save: &str) -> Result<(), Box<dyn Error>> {
+    let script = format!(
+        "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], {save})"
+    );
+    let status = Command::new("python3")
+        .args(["-I", "-c", &script])
+        .args([source, target])
+        .status()?;
+    if !status.success() {
+        return Err("python3 with Pillow is needed for the progressive JPEG and the WebP".into());
+    }
+    Ok(())
+}
+
+/// Noise as JPEG, as progressive JPEG and as lossy WebP.
+fn lossy(folder: &Path, name: &str, width: u32, height: u32) -> Result<(), Box<dyn Error>> {
     let pixels = RgbImage::from_raw(width, height, noise(width as usize * height as usize * 3))
         .ok_or("the noise has the wrong length")?;
     let mut bytes = Vec::new();
     pixels.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, QUALITY))?;
     let baseline = folder.join(format!("{name}-{width}x{height}.jpg"));
     fs::write(&baseline, bytes)?;
-    let progressive = folder.join(format!("{name}-{width}x{height}-progressive.jpg"));
-    let script = "import sys; from PIL import Image; \
-                  Image.open(sys.argv[1]).save(sys.argv[2], 'JPEG', quality=90, progressive=True)";
-    let status = Command::new("python3")
-        .args(["-I", "-c", script])
-        .args([&baseline, &progressive])
-        .status()?;
-    if !status.success() {
-        return Err("python3 with Pillow is needed for the progressive JPEG".into());
-    }
-    Ok(())
+    pillow(
+        &baseline,
+        &folder.join(format!("{name}-{width}x{height}-progressive.jpg")),
+        "'JPEG', quality=90, progressive=True",
+    )?;
+    pillow(
+        &baseline,
+        &folder.join(format!("{name}-{width}x{height}.webp")),
+        "'WEBP', quality=90",
+    )
 }
 
 fn png(folder: &Path, name: &str, width: u32, height: u32) -> Result<(), Box<dyn Error>> {
@@ -95,14 +115,40 @@ fn png(folder: &Path, name: &str, width: u32, height: u32) -> Result<(), Box<dyn
     Ok(())
 }
 
+/// Gradients with a little noise, as PNG: it compresses, as a photo does.
+fn photo(folder: &Path, name: &str, width: u32, height: u32) -> Result<(), Box<dyn Error>> {
+    let mut grain = noise(width as usize * height as usize * 3).into_iter();
+    let shade = |at: u32, of: u32| u8::try_from(at * 248 / of).unwrap_or(u8::MAX);
+    let mut pixels = RgbImage::new(width, height);
+    for (x, y, pixel) in pixels.enumerate_pixels_mut() {
+        let smooth = [
+            shade(x, width),
+            shade(y, height),
+            shade(x + y, width + height),
+        ];
+        for (channel, value) in pixel.0.iter_mut().zip(smooth) {
+            *channel = value + grain.next().unwrap_or_default() % 8;
+        }
+    }
+    let mut bytes = Cursor::new(Vec::new());
+    pixels.write_to(&mut bytes, ImageFormat::Png)?;
+    fs::write(
+        folder.join(format!("{name}-{width}x{height}-photo.png")),
+        bytes.into_inner(),
+    )?;
+    Ok(())
+}
+
 /// A poster and a backdrop as the providers send them, and the largest picture the decoder accepts (32 MiB as RGBA).
 fn make(folder: &Path) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(folder)?;
-    jpeg(folder, "poster", 780, 1170)?;
-    jpeg(folder, "backdrop", 1920, 1080)?;
+    lossy(folder, "poster", 780, 1170)?;
+    lossy(folder, "backdrop", 1920, 1080)?;
     png(folder, "backdrop", 1920, 1080)?;
-    jpeg(folder, "largest", 4096, 2048)?;
+    photo(folder, "backdrop", 1920, 1080)?;
+    lossy(folder, "largest", 4096, 2048)?;
     png(folder, "largest", 4096, 2048)?;
+    photo(folder, "largest", 4096, 2048)?;
     println!("wrote the test pictures");
     Ok(())
 }
@@ -154,11 +200,20 @@ fn time_decodes(
     Ok(times)
 }
 
+/// The run of its own for one picture, size and number of threads: prints the median, the maximum and the peak memory.
+fn one(file: &Path, size: (u32, u32), threads: usize) -> Result<(), Box<dyn Error>> {
+    let times = time_decodes(&fs::read(file)?, size, threads)?;
+    let peak = peak_mib().map_or_else(|| "unknown".to_owned(), |peak| peak.to_string());
+    println!("{} {} {peak}", at(&times, 50), at(&times, 100));
+    Ok(())
+}
+
 fn decode(folder: &Path) -> Result<(), Box<dyn Error>> {
     let mut files: Vec<PathBuf> = fs::read_dir(folder)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<_, _>>()?;
     files.sort();
+    let program = std::env::current_exe()?;
     let (mut worst, mut worst_of) = (0.0_f64, String::new());
     for file in &files {
         let name = file
@@ -171,30 +226,33 @@ fn decode(folder: &Path) -> Result<(), Box<dyn Error>> {
             continue;
         }
         for threads in [1, 2] {
-            // Sets the peak back to what is resident now. It does nothing where there is no such file.
-            let reset = fs::write("/proc/self/clear_refs", "5").is_ok();
             println!(
                 "\n=== {name} ({} KiB), {threads} thread(s), {RUNS} runs each ===",
                 bytes.len() / 1024
             );
             for scale in SCALES {
                 for bucket in BUCKETS {
-                    let size = target_pixels(bucket, scale);
-                    let times = time_decodes(&bytes, size, threads)?;
-                    let (median, max) = (at(&times, 50), at(&times, 100));
+                    let (width, height) = target_pixels(bucket, scale);
+                    let run = Command::new(&program)
+                        .arg("one")
+                        .arg(file)
+                        .args([width.to_string(), height.to_string(), threads.to_string()])
+                        .output()?;
+                    let line = String::from_utf8(run.stdout)?;
+                    let [median, max, peak] = line.split_whitespace().collect::<Vec<_>>()[..]
+                    else {
+                        return Err(format!("the run for {name} failed: {}", run.status).into());
+                    };
+                    let (median, max): (f64, f64) = (median.parse()?, max.parse()?);
                     println!(
-                        "  {bucket:?} at {scale}: {} x {}: median {median:.1} ms, max {max:.1} ms",
-                        size.0, size.1
+                        "  {bucket:?} at {scale}: {width} x {height}: median {median:.1} ms, max {max:.1} ms, \
+                         peak {peak} MiB"
                     );
                     if max > worst {
                         worst = max;
                         worst_of = format!("{name}, {bucket:?} at {scale}, {threads} thread(s)");
                     }
                 }
-            }
-            match peak_mib().filter(|_| reset) {
-                Some(peak) => println!("  peak memory of the process: {peak} MiB"),
-                None => println!("  peak memory: not measured on this system"),
             }
         }
     }
@@ -207,39 +265,57 @@ fn row(number: usize) -> PictureId {
     PictureId::new(Arc::from(format!("{number:064x}")), SizeBucket::Row, 1.33)
 }
 
+/// Times [`ADDS`] frames of new rows into a full cache, of which the `kept` oldest are wanted too. The same calls in the
+/// same order each time. Also returns how many rows were refused while filling.
+fn time_adds(full: usize, bytes: u64, kept: usize) -> (Vec<f64>, usize) {
+    let mut cache = PictureCache::new(TEXTURE_BYTES);
+    let rows: Vec<_> = (0..full).map(|n| (row(n), n, bytes)).collect();
+    let filled = cache.add(rows, &HashSet::new());
+    let mut times = Vec::with_capacity(ADDS);
+    let mut next = full;
+    for _ in 0..ADDS {
+        let new: Vec<_> = (next..next + FRAME_PICTURES)
+            .map(|n| (row(n), n, bytes))
+            .collect();
+        next += FRAME_PICTURES;
+        // The wanted set: what was wanted before, and the new ones.
+        let keep: HashSet<PictureId> = (0..kept)
+            .map(row)
+            .chain(new.iter().map(|(id, _, _)| id.clone()))
+            .collect();
+        let t0 = Instant::now();
+        let added = cache.add(black_box(new), &keep);
+        times.push(t0.elapsed().as_secs_f64() * 1000.0);
+        black_box(added);
+    }
+    (times, filled.refused.len())
+}
+
+/// The criterion is a p99 of 0.2 ms over the steps, each with its shortest time of [`REPEATS`] runs. The largest of
+/// these shows a step that is slow every time; the longest single call also shows one that is slow once.
 fn cache() {
     let (width, height) = target_pixels(SizeBucket::Row, 1.33);
     let bytes = u64::from(width) * u64::from(height) * 4;
     let full = usize::try_from(TEXTURE_BYTES / bytes).unwrap_or_default();
     for (case, kept) in [("nothing kept", 0), ("the oldest kept", FRAME_PICTURES)] {
-        let mut cache = PictureCache::new(TEXTURE_BYTES);
-        let rows: Vec<_> = (0..full).map(|n| (row(n), n, bytes)).collect();
-        let filled = cache.add(rows, &HashSet::new());
-        let mut times = Vec::with_capacity(ADDS);
-        let mut next = full;
-        for _ in 0..ADDS {
-            let new: Vec<_> = (next..next + FRAME_PICTURES)
-                .map(|n| (row(n), n, bytes))
-                .collect();
-            next += FRAME_PICTURES;
-            // The wanted set: what was wanted before, and the new ones.
-            let keep: HashSet<PictureId> = (0..kept)
-                .map(row)
-                .chain(new.iter().map(|(id, _, _)| id.clone()))
-                .collect();
-            let t0 = Instant::now();
-            let added = cache.add(black_box(new), &keep);
-            times.push(t0.elapsed().as_secs_f64() * 1000.0);
-            black_box(added);
+        let mut least = vec![f64::INFINITY; ADDS];
+        let (mut longest, mut refused) = (0.0_f64, 0);
+        for _ in 0..REPEATS {
+            let (times, filled_refused) = time_adds(full, bytes, kept);
+            for (least, time) in least.iter_mut().zip(times) {
+                *least = least.min(time);
+                longest = longest.max(time);
+            }
+            refused += filled_refused;
         }
-        times.sort_by(f64::total_cmp);
+        least.sort_by(f64::total_cmp);
         println!(
-            "add {FRAME_PICTURES} rows of {width} x {height} into {full} ({case}, {} refused while filling): \
-             median {:.3} ms, p99 {:.3} ms, max {:.3} ms",
-            filled.refused.len(),
-            at(&times, 50),
-            at(&times, 99),
-            at(&times, 100)
+            "add {FRAME_PICTURES} rows of {width} x {height} into {full} ({case}, {refused} refused while filling), \
+             shortest of {REPEATS} runs for each step: median {:.3} ms, p99 {:.3} ms (at most 0.2), largest {:.3} ms; \
+             longest single call {longest:.3} ms",
+            at(&least, 50),
+            at(&least, 99),
+            at(&least, 100)
         );
     }
 }
@@ -249,6 +325,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["make", folder] => make(Path::new(folder)),
         ["decode", folder] => decode(Path::new(folder)),
+        // Started by `decode`.
+        ["one", file, width, height, threads] => one(
+            Path::new(file),
+            (width.parse()?, height.parse()?),
+            threads.parse()?,
+        ),
         ["cache"] => {
             cache();
             Ok(())
