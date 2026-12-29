@@ -180,6 +180,15 @@ fn an_interrupt_stops_between_the_steps() {
     assert_eq!(stop_at(&broken, 2), (Loaded::Failed, 2, false));
     // Decoded before the third question.
     assert_eq!(stop_at(&broken, 3), (Loaded::Missing, 2, false));
+    // With no interrupt, the four questions are asked and the picture is staged.
+    let staged = Loaded::Ready {
+        staged: (),
+        bytes: 48 * 72 * 4,
+    };
+    assert_eq!(stop_at(&picture, 0), (staged, 4, true));
+    // A file that is not there is found out right after the first question.
+    let gone = row("not there");
+    assert_eq!(stop_at(&gone, 0), (Loaded::Missing, 1, false));
 }
 
 /// How long a test waits for what has to happen.

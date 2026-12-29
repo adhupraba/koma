@@ -494,10 +494,10 @@ pub(crate) mod tests {
         let shown = full.fit_to((48, 72));
         assert_eq!(size_of(&shown), (48, 72));
         assert_eq!(pixel(&shown, 47, 71), RED);
-        assert!(matches!(
-            decode_full(b"not a picture"),
-            Err(ArtworkError::InvalidImage)
-        ));
+        assert_eq!(
+            decode_full(b"not a picture").err(),
+            Some(ArtworkError::InvalidImage)
+        );
     }
 
     #[test]
