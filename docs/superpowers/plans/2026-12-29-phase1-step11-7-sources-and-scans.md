@@ -375,12 +375,12 @@ impl FolderWatcher {
 }
 ```
 
-- [ ] `DEFAULT_DEBOUNCE`, `drain_batch`, `recv_batch` and the channel go. The rules of `WatchBatcher` for paths stay with their tests.
-- [ ] The callback takes the lock for one event, calls no other code under it, and wakes the thread only when `next_due` gets earlier than the thread waits for. A long copy so causes one wake-up per due time and not one per event.
-- [ ] A folder inside another waiting one joins it with the earliest first and the latest last change. The 17th folder turns all into the whole source.
-- [ ] An event with the path of the root itself sets `look` and the whole source; `rewatch` too, but only for `Remove(_)` and `Modify(Name(_))`, and not from an **older** watcher. Any other event on the root, such as new rights, needs no new watcher. `MaxFilesWatch` sets `incomplete`; any other error means the whole source.
-- [ ] `ended` is set when the callback is dropped, which also happens when notify's thread panics. The callback knows the number of its watcher, and the end of an **older** one is ignored.
-- [ ] Changed left-out folders ask for the whole source.
+- [x] `DEFAULT_DEBOUNCE`, `drain_batch`, `recv_batch` and the channel go. The rules of `WatchBatcher` for paths stay with their tests.
+- [x] The callback takes the lock for one event, calls no other code under it, and wakes the thread only when `next_due` gets earlier than the thread waits for. A long copy so causes one wake-up per due time and not one per event.
+- [x] A folder inside another waiting one joins it with the earliest first and the latest last change. The 17th folder turns all into the whole source.
+- [x] An event with the path of the root itself sets `look` and the whole source; `rewatch` too, but only for `Remove(_)` and `Modify(Name(_))`, and not from an **older** watcher. Any other event on the root, such as new rights, needs no new watcher. `MaxFilesWatch` sets `incomplete`; any other error means the whole source.
+- [x] `ended` is set when the callback is dropped, which also happens when notify's thread panics. The callback knows the number of its watcher, and the end of an **older** one is ignored.
+- [x] Changed left-out folders ask for the whole source.
 
 **Tests:** `a_folder_is_due_when_quiet` (one millisecond before and at the time), `a_long_copy_is_scanned_every_five_minutes`, `a_quiet_folder_does_not_wait_for_a_busy_one`, `a_folder_joins_its_parent` (both orders), `a_sibling_with_a_longer_name_does_not_join` (`Show` and `Show 2`), `many_folders_become_one_scan` (16 and 17), `a_hundred_thousand_events_keep_sixteen_folders`, `a_wish_is_answered_during_a_quiet_wait` (wait until in one hour; a listing, a look and a stop each arrive at once), `a_newer_wish_replaces_the_older`, `events_of_one_folder_wake_once`, `a_dead_watcher_is_told_from_silence`, `the_end_of_an_old_watcher_is_ignored`, `the_limit_is_reported_and_changes_go_on`, `an_event_on_the_root_asks_for_a_look`, `only_a_moved_or_deleted_root_asks_for_a_new_watcher` (also a file moved directly below the root, and an old watcher). One test with real folders: copy, rename, delete.
 

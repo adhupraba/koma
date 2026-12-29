@@ -11,3 +11,4 @@ pub mod scan;
 pub mod score;
 mod title;
 pub mod watch;
+pub mod watch_plan;

@@ -31,10 +31,15 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing and matching through `koma_core::JobStore`,
   `MediaSource`, `MediaProbe` and `TitleSearch`, retrying transient failures with exponential backoff up to one hour
   ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)).
-- `watch::{DEFAULT_DEBOUNCE, WatchError, WatchAction, WatchBatcher, drain_batch, FolderWatcher}`: watches a local source
-  recursively via `notify` 9.0.1, ignores non-write access events, skips ignored/excluded folders, collapses nested
-  directories into kept ancestors, escalates lost-event/error signals to `WatchAction::FullRescan`, and maps errors by
-  `ErrorKind` without leaking OS paths (ADR-0028).
+- `watch_plan::WatchPlan` collects the changes of one source until they are worth a scan: a folder is due when it was
+  quiet for `SETTLE` (10 s), and at the latest `LONGEST_DELAY` (5 minutes) after its first change. A folder inside a
+  waiting one joins it, and more than `MOST_FOLDERS` (16) waiting folders become a scan of the whole source. The time is
+  passed in.
+- `watch::{WatchInbox, FolderWatcher, WatchWork, WatchAction, ListWish, WatchError}`: `FolderWatcher` watches a local
+  source recursively via `notify` 9.0.1 and writes into a `WatchInbox`, which holds the plan and one slot for each wish
+  (look, listing, left-out folders, stop). One thread waits on it with `wait(until)`. The inbox tells when the root itself
+  was moved or deleted (`rewatch`), when the system's watch limit left folders out (`incomplete`) and when the watcher
+  reports nothing any more (`ended`). Errors are mapped by `ErrorKind` without OS paths (ADR-0028).
 
 ## Invariants
 - `name`, `score` and `title` are pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
@@ -50,6 +55,10 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - An empty root listing on a source with known files, or a failed root listing, is treated as unavailable and writes
   nothing. Links and `Other` entries are never followed and never treated as deleted. Missing files are marked gone
   before returned, changed or new files are saved.
+- `watch` keeps no queue of events: whatever `notify` reports goes into the plan, which holds at most 16 folders. No
+  lock of the inbox is held while anything else is called, and the waiting thread is woken only for an earlier time than
+  it sleeps for. A new watcher drops what the older one had to say about itself. `Debug` of `WatchAction` and `ListWish`
+  leaves folders out.
 - Never panics. `title` is empty only when the path names nothing.
 - The file's own name wins over its folders, except for a short form of a film or episode that its folder names in full;
   a bonus file takes nothing from them.
