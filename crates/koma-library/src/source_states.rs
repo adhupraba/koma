@@ -11,8 +11,20 @@ pub const LONGEST_LOOK: Duration = Duration::from_secs(10);
 /// A scan is stuck when one listing has been running this long.
 pub const LONGEST_LISTING: Duration = Duration::from_secs(30);
 
+/// Setting up a recursive folder watcher may take this long before the source counts as away.
+pub const LONGEST_WATCH: Duration = Duration::from_mins(1);
+
 /// Another device under a root counts at most this often: some file systems may give a new number each time.
 pub const BETWEEN_REPLACEMENTS: Duration = Duration::from_hours(1);
+
+/// A call that a watch thread makes outside a look, and that can hang in a dead mount.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchCall {
+    /// Listing one folder for the Files page.
+    List,
+    /// Setting up the recursive folder watcher.
+    Watch,
+}
 
 /// What the end of a look means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,10 +43,11 @@ struct Known {
     state: SourceState,
     has_files: bool,
     hourly: bool,
-    looking_since: Option<Instant>,
+    busy: Option<(Instant, Duration)>,
     /// The device of the watched folder.
     device: Option<u64>,
     replaced_at: Option<Instant>,
+    slow_back_at: Option<Instant>,
 }
 
 impl Known {
@@ -44,21 +57,26 @@ impl Known {
             state: SourceState::Checking,
             has_files: false,
             hourly: false,
-            looking_since: None,
+            busy: None,
             device: None,
             replaced_at: None,
+            slow_back_at: None,
         }
     }
 
     fn state(&self, now: Instant) -> SourceState {
         if self
-            .looking_since
-            .is_some_and(|since| now.saturating_duration_since(since) >= LONGEST_LOOK)
+            .busy
+            .is_some_and(|(since, limit)| now.saturating_duration_since(since) >= limit)
         {
             SourceState::Away
         } else {
             self.state
         }
+    }
+
+    fn may_count(at: Option<Instant>, now: Instant) -> bool {
+        at.is_none_or(|since| now.saturating_duration_since(since) >= BETWEEN_REPLACEMENTS)
     }
 }
 
@@ -88,7 +106,25 @@ impl SourceStates {
     /// A look at the root of `source` begins.
     pub fn look_begins(&mut self, source: SourceId, now: Instant) {
         if let Some(known) = self.known(source) {
-            known.looking_since = Some(now);
+            known.busy = Some((now, LONGEST_LOOK));
+        }
+    }
+
+    /// A watch thread begins a call other than a look. If it hangs past its limit, the source counts as Away.
+    pub fn call_begins(&mut self, source: SourceId, call: WatchCall, now: Instant) {
+        let limit = match call {
+            WatchCall::List => LONGEST_LISTING,
+            WatchCall::Watch => LONGEST_WATCH,
+        };
+        if let Some(known) = self.known(source) {
+            known.busy = Some((now, limit));
+        }
+    }
+
+    /// The call of [`SourceStates::call_begins`] came back.
+    pub fn call_ended(&mut self, source: SourceId) {
+        if let Some(known) = self.known(source) {
+            known.busy = None;
         }
     }
 
@@ -97,8 +133,9 @@ impl SourceStates {
         let Some(known) = self.known(source) else {
             return Seen::AsBefore;
         };
+        let last = known.state;
         let before = known.state(now);
-        known.looking_since = None;
+        known.busy = None;
         let Some(look) = look else {
             known.state = SourceState::Away;
             return Seen::AsBefore;
@@ -108,14 +145,26 @@ impl SourceStates {
             return Seen::AsBefore;
         }
         known.state = SourceState::Connected;
-        if before != SourceState::Connected {
+        if last != SourceState::Connected {
             known.device = look.device;
             return Seen::Back;
         }
-        let may_count = known
-            .replaced_at
-            .is_none_or(|at| now.saturating_duration_since(at) >= BETWEEN_REPLACEMENTS);
-        if look.device != known.device && may_count {
+        if before != SourceState::Connected {
+            if look.device != known.device {
+                if Known::may_count(known.replaced_at, now) {
+                    known.device = look.device;
+                    known.replaced_at = Some(now);
+                    return Seen::Back;
+                }
+                return Seen::AsBefore;
+            }
+            if Known::may_count(known.slow_back_at, now) {
+                known.slow_back_at = Some(now);
+                return Seen::Back;
+            }
+            return Seen::AsBefore;
+        }
+        if look.device != known.device && Known::may_count(known.replaced_at, now) {
             known.device = look.device;
             known.replaced_at = Some(now);
             return Seen::Replaced;
@@ -427,5 +476,113 @@ mod tests {
             Seen::AsBefore
         );
         assert_eq!(look(&mut states, on(42), at(3_630)), Seen::Replaced);
+    }
+
+    #[test]
+    fn a_slow_source_is_back_at_most_once_an_hour() {
+        let at = clock();
+        let mut states = states();
+        look(&mut states, on(40), at(0));
+
+        // 120 looks of 11 s each, starting every 30 s, all on the same device.
+        let mut backs = Vec::new();
+        for index in 1..=120_u64 {
+            let start = index * 30;
+            states.look_begins(SEVEN, at(start));
+            if states.look_ended(SEVEN, on(40), at(start + 11)) == Seen::Back {
+                backs.push(index);
+            }
+        }
+        // Only at look 1 (end at 41 s), then not until 3,641 s (look 121).
+        assert_eq!(backs, [1]);
+
+        // Boundary just before and at one hour after the first slow Back (at 41 s).
+        states.look_begins(SEVEN, at(3_629));
+        assert_eq!(
+            states.look_ended(SEVEN, on(40), just_before(at(3_641))),
+            Seen::AsBefore
+        );
+        states.look_begins(SEVEN, at(3_630));
+        assert_eq!(states.look_ended(SEVEN, on(40), at(3_641)), Seen::Back);
+
+        // A look that actually failed (Away) returns Back immediately even within the hour.
+        assert_eq!(look(&mut states, None, at(3_670)), Seen::AsBefore);
+        assert_eq!(states.state(SEVEN, at(3_670)), SourceState::Away);
+        assert_eq!(look(&mut states, on(40), at(3_700)), Seen::Back);
+    }
+
+    #[test]
+    fn a_slow_source_with_a_new_device_is_also_bounded() {
+        let at = clock();
+        let mut states = states();
+        look(&mut states, on(40), at(0));
+
+        states.look_begins(SEVEN, at(30));
+        assert_eq!(states.look_ended(SEVEN, on(41), at(41)), Seen::Back);
+
+        states.look_begins(SEVEN, at(60));
+        assert_eq!(states.look_ended(SEVEN, on(42), at(71)), Seen::AsBefore);
+        // Old device (41) was kept because the change within the hour was suppressed.
+        assert_eq!(look(&mut states, on(41), at(90)), Seen::AsBefore);
+
+        states.look_begins(SEVEN, at(3_630));
+        assert_eq!(
+            states.look_ended(SEVEN, on(42), just_before(at(3_641))),
+            Seen::AsBefore
+        );
+        states.look_begins(SEVEN, at(3_630));
+        assert_eq!(states.look_ended(SEVEN, on(42), at(3_641)), Seen::Back);
+        // After the next hour, a fast look on 42 returns AsBefore only if known.device was updated to 42.
+        assert_eq!(look(&mut states, on(42), at(7_241)), Seen::AsBefore);
+        assert_eq!(look(&mut states, on(41), at(7_242)), Seen::Replaced);
+    }
+
+    #[test]
+    fn a_slow_source_on_the_same_device_then_a_new_device_is_reported() {
+        let at = clock();
+        let mut states = states();
+        look(&mut states, on(40), at(0));
+
+        // Slow look on the same device uses slow_back_at.
+        states.look_begins(SEVEN, at(30));
+        assert_eq!(states.look_ended(SEVEN, on(40), at(41)), Seen::Back);
+
+        // Slow look on a different device uses replaced_at, not slow_back_at.
+        states.look_begins(SEVEN, at(60));
+        assert_eq!(states.look_ended(SEVEN, on(41), at(71)), Seen::Back);
+        assert_eq!(look(&mut states, on(41), at(90)), Seen::AsBefore);
+    }
+
+    #[test]
+    fn a_watch_call_that_hangs_makes_the_source_away() {
+        let at = clock();
+        let mut states = states();
+        look(&mut states, on(40), at(0));
+        states.set_scanning(Some(SEVEN));
+
+        states.call_begins(SEVEN, WatchCall::List, at(10));
+        assert_eq!(
+            states.state(SEVEN, just_before(at(40))),
+            SourceState::Connected
+        );
+        assert_eq!(states.state(SEVEN, at(40)), SourceState::Away);
+        assert_eq!(now_of(&mut states, SEVEN, at(40)).scan, ScanNow::Stuck);
+        states.call_ended(SEVEN);
+        assert_eq!(states.state(SEVEN, at(40)), SourceState::Connected);
+        assert_eq!(now_of(&mut states, SEVEN, at(40)).scan, ScanNow::Runs);
+
+        states.call_begins(SEVEN, WatchCall::Watch, at(50));
+        assert_eq!(
+            states.state(SEVEN, just_before(at(110))),
+            SourceState::Connected
+        );
+        assert_eq!(states.state(SEVEN, at(110)), SourceState::Away);
+        states.call_ended(SEVEN);
+        assert_eq!(states.state(SEVEN, at(110)), SourceState::Connected);
+
+        // Unknown source is ignored.
+        states.call_begins(SourceId(99), WatchCall::List, at(0));
+        states.call_ended(SourceId(99));
+        assert_eq!(states.state(SourceId(99), at(100)), SourceState::Checking);
     }
 }
