@@ -2012,6 +2012,61 @@ fn a_kept_title_is_not_searched_again() {
 }
 
 #[test]
+fn a_copy_of_a_film_with_equal_parts_does_not_stop_the_jobs() {
+    let db = TestDb::new();
+    let third = db
+        .databases
+        .write(ts(1), |batch| {
+            let item = batch.add_item(ItemKind::Film, "parts", None)?;
+            for (part, name) in [(1, "cd1.mkv"), (2, "cd2.mkv")] {
+                let file = batch.save_file(&db.path(name), stat(3, 1))?;
+                batch.add_part(item, file, part)?;
+                batch.enqueue_job(JobTarget::Fingerprint(file), job_priority::NORMAL)?;
+            }
+            batch.set_match(item, &ItemKey::movie(7), false)?;
+            let mut files = Vec::new();
+            for name in ["copy.mkv", "other.mkv"] {
+                let file = batch.save_file(&db.path(name), stat(3, 1))?;
+                let item = batch.add_item(ItemKind::Film, name, None)?;
+                batch.add_part(item, file, 1)?;
+                batch.enqueue_job(JobTarget::Fingerprint(file), job_priority::NORMAL)?;
+                files.push(file);
+            }
+            Ok(files[1])
+        })
+        .unwrap();
+    let source = MemorySource::new()
+        .with_file("cd1.mkv", b"abc".to_vec())
+        .with_file("cd2.mkv", b"abc".to_vec())
+        .with_file("copy.mkv", b"abc".to_vec())
+        .with_file("other.mkv", b"oth".to_vec());
+    let lookup = |_| Some(&source as &dyn MediaSource);
+    let services = JobServices {
+        source: &lookup,
+        probe: None,
+        search: None,
+    };
+    let policy = RunPolicy::default();
+    let report = run_ready_jobs(
+        &db.databases,
+        &services,
+        policy,
+        ts(2),
+        9,
+        &Interrupt::new(),
+    );
+    assert_eq!(
+        report,
+        Ok(RunReport {
+            completed: 4,
+            deferred: 0,
+            interrupted: false
+        })
+    );
+    assert!(db.databases.file(third).unwrap().unwrap().fingerprinted);
+}
+
+#[test]
 fn a_kept_film_with_an_unreadable_part_does_not_stop_the_jobs() {
     let db = TestDb::new();
     let other = db

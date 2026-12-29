@@ -2058,6 +2058,58 @@ fn only(title: &str, year: u16) -> ItemMetadata {
     }
 }
 
+/// A name that says no title, as that of an episode may, does not take away what the old name said about a film that
+/// has a match.
+#[test]
+fn a_film_that_moves_to_a_name_without_a_title_keeps_one() {
+    // The new name can also be one that no item was made for yet.
+    for (matched, added) in [(true, true), (true, false), (false, true)] {
+        let library = Library::new();
+        let (file, item) = named(&library, ItemKind::Film, "Glass Harbour", 2001, 1);
+        if matched {
+            library.matched(item, &film(7), day(1));
+        }
+        library.gone(file, day(2));
+        let moved = library.write(day(2), |batch| {
+            let file = batch.save_file(&library.path("e"), stat(1))?;
+            if added {
+                let show = batch.add_show(&show_key("lantern"), "Lantern", None)?;
+                let kind = ItemKind::Episode {
+                    show,
+                    season: Some(1),
+                    episode: 2,
+                };
+                let item = batch.add_item(kind, "", None)?;
+                batch.add_part(item, file, 1)?;
+            }
+            Ok(file)
+        });
+        library.fingerprint(moved, 1, day(2));
+        let names = library.rows("SELECT name_title, name_year FROM files");
+        if matched {
+            assert_eq!(names, ["Glass Harbour|2001"]);
+            keep(&library, item);
+            assert_eq!(details(&library, item), only("Glass Harbour", 2001));
+        } else {
+            // The episode that took its place has no title, as its name says.
+            assert_eq!(names, ["|-"]);
+        }
+    }
+}
+
+/// A new name with a title and no year says that there is no year.
+#[test]
+fn a_moved_file_with_a_match_takes_the_year_of_its_new_name() {
+    let library = Library::new();
+    let (file, item) = named(&library, ItemKind::Film, "Glass Harbour", 2001, 1);
+    library.matched(item, &film(7), day(1));
+    library.gone(file, day(2));
+    let (moved, _) = library.add("Lantern", 1, ItemKind::Film, day(2));
+    library.fingerprint(moved, 1, day(2));
+    let names = library.rows("SELECT name_title, name_year FROM files");
+    assert_eq!(names, ["Lantern|-"]);
+}
+
 #[test]
 fn a_match_that_is_taken_back_leaves_what_the_name_says() {
     for (by_user, kind) in [
@@ -2223,6 +2275,91 @@ fn the_version_that_is_there_keeps_the_item() {
     assert_eq!(
         library.items(),
         ["parts|chosen|-p1 1.1, p2 1.2", "b|chosen|b 1.1"]
+    );
+}
+
+/// Two versions of a film, the first of which is not to be seen because its folder is left out or its source is gone.
+#[test]
+fn a_version_that_is_to_be_seen_keeps_the_item() {
+    for case in ["folder", "source"] {
+        let library = Library::new();
+        let user = library.databases.user();
+        let first = if case == "source" {
+            user.add_source("Old", "/old").unwrap()
+        } else {
+            library.source
+        };
+        let path = VPath::new(first, "out/a").unwrap();
+        let item = library.write(day(1), |batch| {
+            let file = batch.save_file(&path, stat(1))?;
+            let item = batch.add_item(ItemKind::Film, "a", None)?;
+            batch.add_part(item, file, 1)?;
+            batch.set_fingerprint(file, stat(1), &[1; 32])?;
+            Ok(item)
+        });
+        // A folder of the same name in the other source is left out, which says nothing about this one.
+        let (_, other) = library.film("outer/b", 2, day(1));
+        library.matched(item, &film(7), day(1));
+        library.matched(other, &film(7), day(1));
+        if case == "source" {
+            user.remove_source(first).unwrap();
+        } else {
+            let out = library.path("out");
+            user.set_folder_included(&out, false).unwrap();
+        }
+        let kept = keep(&library, item);
+        assert_eq!(kept[0], item, "{case}");
+        let items = ["outer/b|chosen|outer/b 1.1", "a|chosen|out/a 1.1"];
+        assert_eq!(library.items(), items, "{case}");
+    }
+}
+
+#[test]
+fn a_path_that_koma_does_not_write_stops_none() {
+    let library = Library::new();
+    let (_, item) = library.film("a", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    let sql = "UPDATE files SET path = '../up'";
+    sqlite::lock(&library.databases.library)
+        .execute(sql, [])
+        .unwrap();
+    let kept = library
+        .databases
+        .write(day(2), |batch| batch.keep_name(item));
+    assert!(
+        matches!(kept, Err(DbError::UnknownValue { .. })),
+        "{kept:?}"
+    );
+}
+
+/// Two parts of a film with the same content: a copy of one of them cannot join a version that has that part.
+#[test]
+fn a_copy_of_equal_parts_becomes_a_version_of_its_own() {
+    let library = Library::new();
+    let item = film_in_parts(&library, ["p1", "p2"], [1, 1], "parts", 2000);
+    library.matched(item, &film(7), day(1));
+    for name in ["c", "d"] {
+        library.film(name, 1, day(2));
+    }
+    assert_eq!(
+        library.items(),
+        ["parts|found|p1 1.1, p2 1.2, c 2.1, d 3.1"]
+    );
+}
+
+#[test]
+fn the_versions_of_another_film_take_no_part_away() {
+    let library = Library::new();
+    // The other film has a version 2 with a second part.
+    let other = film_in_parts(&library, ["o1", "o2"], [6, 7], "other", 2000);
+    library.matched(other, &film(8), day(1));
+    film_in_parts(&library, ["p1", "p2"], [6, 7], "copy of other", 2000);
+    let item = film_in_parts(&library, ["a1", "a2"], [1, 2], "parts", 2000);
+    library.matched(item, &film(7), day(1));
+    film_in_parts(&library, ["b1", "b2"], [1, 2], "copy", 2000);
+    assert_eq!(
+        library.items()[1],
+        "parts|found|a1 1.1, a2 1.2, b1 2.1, b2 2.2"
     );
 }
 

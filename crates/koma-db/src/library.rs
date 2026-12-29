@@ -3,6 +3,7 @@
 //! (ADR-0062).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
@@ -305,7 +306,8 @@ impl LibraryBatch<'_> {
         let items = self.column::<i64>(sql, [gone, new])?;
         let sql = "SELECT EXISTS (SELECT 1 FROM item_files JOIN items ON items.id = item
             WHERE file = ?1 AND key GLOB 'tmdb:*')";
-        if !self.value::<bool>(sql, [gone])? {
+        let matched = self.value::<bool>(sql, [gone])?;
+        if !matched {
             // Only the name tells what the file is, and the new name is the better one.
             let sql = "UPDATE items SET added = ifnull(
                     (SELECT min(i.added) FROM items i JOIN item_files ON i.id = item WHERE file = ?1), added)
@@ -348,9 +350,11 @@ impl LibraryBatch<'_> {
                 Option<u16>,
             )>::try_from(row)
         })?;
-        // The new name is the better one, also when the match stays.
+        // The new name is the better one, also when the match stays. But a match can be taken back, so a name without a
+        // title does not replace what the old one said about a file that has one.
         let sql = "UPDATE files SET source = ?2, path = ?3, modified = ?4, gone = NULL,
-                name_title = ?12, name_year = ?13,
+                name_title = CASE WHEN ?14 AND ifnull(?12, '') = '' THEN name_title ELSE ?12 END,
+                name_year = CASE WHEN ?14 AND ifnull(?12, '') = '' THEN name_year ELSE ?13 END,
                 duration = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?5 ELSE duration END,
                 width = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?6 ELSE width END,
                 height = CASE WHEN hdr IS NULL AND probe_error IS NULL THEN ?7 ELSE height END,
@@ -375,6 +379,7 @@ impl LibraryBatch<'_> {
                 probe_error,
                 name_title,
                 name_year,
+                matched,
             ),
         )?;
         if let Some((attempts, not_before)) = saved_probe_job {
@@ -458,11 +463,13 @@ impl LibraryBatch<'_> {
             if let (Some(old), Some(key), true) = (&old, &key, first) {
                 self.user.copy_state(old, key)?;
             }
-            // The copies of the parts of one version make one version again: the first whose files are all copies of other
-            // parts of that version. Otherwise a new one.
+            // The copies of the parts of one version make one version again: the first that lacks this part and whose files
+            // are all copies of other parts of that version. Otherwise a new one.
             let sql = "INSERT INTO item_files SELECT ?1, ?2, ifnull(min(version),
                     (SELECT max(version) + 1 FROM item_files WHERE item = ?1)), ?4, ?5
-                FROM item_files candidate WHERE item = ?1 AND NOT EXISTS (
+                FROM item_files candidate WHERE item = ?1
+                AND version NOT IN (SELECT version FROM item_files WHERE item = ?1 AND part = ?4)
+                AND NOT EXISTS (
                     SELECT 1 FROM item_files f JOIN files ON files.id = f.file
                     WHERE f.item = ?1 AND f.version = candidate.version AND NOT EXISTS (
                         SELECT 1 FROM item_files o JOIN files original ON original.id = o.file
@@ -548,16 +555,14 @@ impl LibraryBatch<'_> {
 
     /// Takes the match of a film, an episode or another video away: each version becomes an item of its own again, with
     /// the key of its content. Notes in `back` what goes with it in `user.db`. Returns those items; the first is `item`,
-    /// which keeps a version whose files are there if there is one. An item without a match stays as it is.
+    /// which keeps a version with a file that is to be seen if there is one. An item without a match stays as it is.
     fn unmatch(&self, item: i64, back: &mut TakenBack) -> Result<Vec<i64>, DbError> {
         let sql = "SELECT key FROM items WHERE id = ?1 AND key GLOB 'tmdb:*'";
         let Some(old) = self.one(sql, [item], |row| row.get::<_, String>(0))? else {
             return Ok(vec![item]);
         };
-        let sql = "SELECT version FROM item_files JOIN files ON files.id = file WHERE item = ?1
-            GROUP BY version ORDER BY min(gone IS NOT NULL), version";
         let mut items = vec![item];
-        for version in self.column(sql, [item])?.into_iter().skip(1) {
+        for version in self.versions_to_see_first(item)?.into_iter().skip(1) {
             items.push(self.split_off(item, version, "none")?);
         }
         // A part that is added later goes to the first version.
@@ -582,6 +587,29 @@ impl LibraryBatch<'_> {
         self.forget_details(item)?;
         self.retire(Some(&old), Some(self.missing_since))?;
         Ok(items)
+    }
+
+    /// The versions of an item, those with a file that is to be seen first, each group by number. A file is not to be
+    /// seen when it is gone, lies in a folder that is left out, or belongs to a source that was removed.
+    fn versions_to_see_first(&self, item: i64) -> Result<Vec<i64>, DbError> {
+        let sql = "SELECT version, source, path, gone IS NULL FROM item_files JOIN files ON files.id = file
+            WHERE item = ?1";
+        let files = all(&self.library, sql, [item], |row| {
+            <(i64, i64, String, bool)>::try_from(row)
+        })?;
+        let sources = self.user.sources()?;
+        let mut versions = BTreeMap::new();
+        for (version, source, path, here) in files {
+            let folders = self.user.source_folders(SourceId(source))?;
+            let path = stored_path(source, path)?;
+            let seen = here
+                && sources.iter().any(|known| known.id.0 == source)
+                && !folders.iter().any(|folder| folder.leaves_out(&path));
+            *versions.entry(version).or_insert(false) |= seen;
+        }
+        let mut versions: Vec<_> = versions.into_iter().collect();
+        versions.sort_by_key(|&(_, seen)| !seen);
+        Ok(versions.into_iter().map(|(version, _)| version).collect())
     }
 
     /// Takes the match of a show and of the episodes of that match away, and keeps the show as its names have it. Episodes
@@ -769,6 +797,10 @@ impl LibraryBatch<'_> {
     /// each version becomes an item of its own, and what was watched under the match stays with them. A show takes back
     /// the episodes of its match. Returns the items that have the files of `item` now, `item` first, or nothing when it
     /// does not exist.
+    ///
+    /// The history goes to the key of the content, where watched wins over not watched (ADR-0062). So a film that was
+    /// marked as not watched under the match is watched again if its content had that mark from before. The two episodes
+    /// of one file have one key then, and with it one mark and one position.
     ///
     /// The item must not be playing, as for [`LibraryBatch::set_match`].
     ///
