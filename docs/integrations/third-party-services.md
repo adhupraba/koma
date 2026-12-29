@@ -55,6 +55,16 @@ each provider's current terms and limits when implementing it** and update this 
 Third-party names (TMDB, IMDb, Rotten Tomatoes, Metacritic, Dolby Vision, Dolby Atmos, DTS, Plex, …) are
 used factually. Logos appear only where the trademark holder's terms permit (TMDB approved logos); otherwise text.
 
+## TMDB: how long, and how often (checked 2026-12-29)
+- **Caching:** the [terms](https://www.themoviedb.org/api-terms-of-use) (last changed 2023-10-20) forbid to "Cache, for
+  longer than 6 months, any information obtained through or from TMDB or the TMDB APIs". Koma keeps at most 180 days
+  ([ADR-0071](../adr/0071-details-and-pictures-kept-for-180-days.md)).
+- **Rate limit:** the [documentation](https://developer.themoviedb.org/docs/rate-limiting) gives about 40 requests a
+  second, which can change at any time, and asks to respect a `429`. Koma's pause of 25 ms between requests to TMDB is
+  exactly 40 a second and leaves nothing spare; what protects it is that it waits after a `429` as `Retry-After` says,
+  at most one minute.
+- **Fanart.tv:** its terms about keeping pictures are not checked **[Verify]** (V-122).
+
 ## Network etiquette
 Per-provider rate limiters and retry with backoff (`koma-net`); responses cached on disk with provider-
 appropriate TTLs; images fetched at the size actually displayed; HTTPS only, with the OS certificate verifier

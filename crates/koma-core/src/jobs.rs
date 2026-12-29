@@ -121,17 +121,18 @@ impl fmt::Debug for SearchCandidate {
     }
 }
 
-/// Why a [`TitleSearch`] request failed. Messages carry no paths or titles (ADR-0028).
+/// Why a request to a catalogue failed: of a [`TitleSearch`] or a [`DetailsSource`](crate::DetailsSource). Messages
+/// carry no paths or titles (ADR-0028).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SearchError {
-    /// The search service cannot be reached or offline mode is enabled.
-    #[error("search is unavailable")]
+    /// The provider cannot be reached or offline mode is enabled.
+    #[error("the provider is unavailable")]
     Unavailable,
-    /// The search service asked the caller to slow down.
+    /// The provider asked the caller to slow down.
     #[error("rate limited")]
     RateLimited,
-    /// The search was interrupted before completion.
+    /// The request was interrupted before completion.
     #[error("interrupted")]
     Interrupted,
     /// Any other failure with a safe diagnostic message.
@@ -487,7 +488,7 @@ mod tests {
         );
         assert_eq!(
             SearchError::Unavailable.to_string(),
-            "search is unavailable"
+            "the provider is unavailable"
         );
         assert_eq!(SearchError::RateLimited.to_string(), "rate limited");
         assert_eq!(SearchError::Interrupted.to_string(), "interrupted");

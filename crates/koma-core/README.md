@@ -23,9 +23,17 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   database contract used by the scanner.
 - `ItemKey` ([ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)) — the key of an item's state: `movie(id)`, `show(id)`,
   `tmdb_show_id()`, `episode(show, season, episode)`, `unmatched_show(plain_title, year)` (`None` without a title), `file(size, sha256)`, `as_str()` and `stored(text)` back from it. Its
-  `Debug` leaves the key out, because it can hold a title.
+  `Debug` leaves the key out, because it can hold a title. `tmdb()` reads a key of TMDB back as `TmdbId::{Movie, Show,
+  Episode}`, and gives `None` for any other key and for one that Koma would not have written.
+- `details` — the contracts of enrichment: `DetailsSource` (`hint`: what an NFO file says about the match;
+  `details`: the NFO file and the providers joined) with `DetailsRequest`, `Details` and `NfoHint`; `PictureStore`
+  (`keep_url`, `keep_file`) with `Picture` and `PictureError::{Unusable, Unavailable, Interrupted}`; and the times of
+  [ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md): `REFRESH_DETAILS_AFTER`,
+  `KEEP_DETAILS_FOR`, `REFRESH_INCOMPLETE_AFTER` and `CLOCK_TOLERANCE`. Their `Debug` shows no id, address, title or
+  content of an NFO file. `koma-metadata` will implement `DetailsSource` (step 11, pull request 5b); `koma-artwork`
+  implements `PictureStore`.
 - `jobs` — media probe summary (`HdrKind`, `ProbeInfo`, `FileProbe`, `ProbeError`, `MediaProbe`), title search
-  (`SearchKind`, `SearchCandidate`, `SearchError`, `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
+  (`SearchKind`, `SearchCandidate`, `SearchError` (also the error of `DetailsSource`), `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
   `job_priority`, `Job`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
   `JobStore` / `JobWrite` contracts (including `item_key` and `enqueue_matches_for_file`). `ProbeInfo`,
   `SearchCandidate` and `MatchItem` redact titles, keys and `details_json` from `Debug` (ADR-0028).
@@ -69,10 +77,14 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `PlayerEvent::Tracks` names the subtitle track too, and `PlayerEvent::Subtitles` asks for one redraw: the subtitles
   to show have changed, also while paused.
   `Speed::new(thousandths)` takes 250 to 2,000. `gain(volume, boost)` turns two percentages into the factor for the samples, at most 4.0.
-- `fakes::{MemoryRandomAccess, MemorySource, FakeProbe, FakeSearch}` (feature `fakes`; always built for this crate's
-  tests) — bytes, directory trees, probe results and title search answers in memory:
-  `MemoryRandomAccess::{new, with_max_read, failing_at}`, `MemorySource::{new, with_dir, with_dir_error, with_file}`,
-  `FakeProbe::{new, with_probe, with_error}` and `FakeSearch::{new, with_results, with_error}`.
+- `fakes::{MemoryRandomAccess, MemorySource, FakeProbe, FakeSearch, FakeDetails, FakePictures}` (feature `fakes`;
+  always built for this crate's tests) — bytes, directory trees, probe results, title search answers, details and
+  pictures in memory: `MemoryRandomAccess::{new, with_max_read, failing_at}`,
+  `MemorySource::{new, with_dir, with_dir_error, with_file}`, `FakeProbe::{new, with_probe, with_error}`,
+  `FakeSearch::{new, with_results, with_error}`,
+  `FakeDetails::{new, with_details, with_hint, with_error, requests, hints_asked}` (`SeenRequest`; a request that asks
+  no provider is answered by what was set for no id and fails only when interrupted) and
+  `FakePictures::{new, with_url_error, with_file_error, asked}` (`AskedPicture`; keys as in the real store).
 - `redact` ([ADR-0028](../../docs/adr/0028-diagnostics-without-telemetry.md)) — personal data as a log may show it:
   `Redacted::{path, file, title, text}` prints `<kind>#<short hash>[.<extension>]`, with an extension only when it is
   one of `LOGGED_EXTENSIONS`; `short_hash(input)` is the first 8 hexadecimal characters of SHA-256.

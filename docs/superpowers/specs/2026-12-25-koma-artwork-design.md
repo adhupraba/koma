@@ -1,5 +1,10 @@
 # `koma-artwork` design
 
+> **Note, 2026-12-29:** `ArtworkPipeline`, `fetch_remote` and the 7-day disk cache (module `fetch` below) are gone.
+> `Pictures` (module `store`) fetches, checks and keeps pictures in a store of 2 GiB, a picture from the network for
+> at most 180 days ([ADR-0071](../../adr/0071-details-and-pictures-kept-for-180-days.md),
+> [crate README](../../../crates/koma-artwork/README.md)).
+
 Date: 2026-12-25
 Status: Accepted (implemented in phase 1 step 9-3)
 Related: [design doc §8.4](2026-12-01-koma-design.md#84-artwork), [theme tokens §2 & §4](../../design/theme-tokens.md),

@@ -2,8 +2,9 @@
 
 use std::io::Cursor;
 
+use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{ImageError, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageError, ImageFormat, ImageReader, Limits};
 
 use crate::ArtworkError;
 
@@ -112,18 +113,8 @@ fn map_image_error(err: &ImageError) -> ArtworkError {
     }
 }
 
-/// Decodes JPEG, PNG, or WebP bytes with header-first ADR-0026 limits and downscales to fit `bucket` at `scale`.
-///
-/// Never upscales smaller images.
-///
-/// # Errors
-/// Returns [`ArtworkError::Limit`] when dimensions or decoded RGBA8 size exceed limits, and
-/// [`ArtworkError::InvalidImage`] for unsupported formats or corrupt data.
-pub fn decode_and_resize(
-    bytes: &[u8],
-    bucket: SizeBucket,
-    scale: f32,
-) -> Result<DecodedImage, ArtworkError> {
+/// Decodes JPEG, PNG or WebP bytes, after their size was checked from the header (ADR-0026).
+fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
     let Some((mut reader, format)) = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()
@@ -147,7 +138,22 @@ pub fn decode_and_resize(
     decoder.set_format(format);
     decoder.limits(strict_limits());
 
-    let img = decoder.decode().map_err(|err| map_image_error(&err))?;
+    decoder.decode().map_err(|err| map_image_error(&err))
+}
+
+/// Decodes JPEG, PNG, or WebP bytes with header-first ADR-0026 limits and downscales to fit `bucket` at `scale`.
+///
+/// Never upscales smaller images.
+///
+/// # Errors
+/// Returns [`ArtworkError::Limit`] when dimensions or decoded RGBA8 size exceed limits, and
+/// [`ArtworkError::InvalidImage`] for unsupported formats or corrupt data.
+pub fn decode_and_resize(
+    bytes: &[u8],
+    bucket: SizeBucket,
+    scale: f32,
+) -> Result<DecodedImage, ArtworkError> {
+    let img = decode(bytes)?;
     let (tw, th) = target_pixels(bucket, scale);
     let resized = if img.width().saturating_sub(tw) != 0 || img.height().saturating_sub(th) != 0 {
         img.resize(tw, th, FilterType::Triangle)
@@ -162,16 +168,172 @@ pub fn decode_and_resize(
     })
 }
 
+/// A picture that is wider or higher than this is stored smaller.
+const KEPT_DIM: u32 = 1920;
+
+/// A picture of more bytes than this is written again.
+const KEPT_BYTES: usize = 2 * 1024 * 1024;
+
+/// The quality of a picture that is written again as JPEG.
+const KEPT_QUALITY: u8 = 90;
+
+/// A smaller copy of a picture that is too large to store as it is: `None` when it fits into 1920 x 1920 px and has at
+/// most 2 MiB, or when the copy would not be shorter.
+///
+/// # Errors
+/// As [`decode_and_resize`].
+pub(crate) fn shrink(bytes: &[u8]) -> Result<Option<Vec<u8>>, ArtworkError> {
+    let image = decode(bytes)?;
+    let too_large = image.width() > KEPT_DIM || image.height() > KEPT_DIM;
+    if !too_large && bytes.len() <= KEPT_BYTES {
+        return Ok(None);
+    }
+    // `resize` would also make a small picture larger.
+    let image = if too_large {
+        image.resize(KEPT_DIM, KEPT_DIM, FilterType::Triangle)
+    } else {
+        image
+    };
+    Ok(write_small(&image).filter(|smaller| smaller.len() < bytes.len()))
+}
+
+/// The picture as JPEG, or as PNG when a pixel of it lets what is behind it shine through.
+fn write_small(image: &DynamicImage) -> Option<Vec<u8>> {
+    let mut out = Cursor::new(Vec::new());
+    let pixels = image.to_rgba8();
+    let written = if pixels.pixels().any(|pixel| pixel.0[3] < u8::MAX) {
+        pixels.write_to(&mut out, ImageFormat::Png)
+    } else {
+        image
+            .to_rgb8()
+            .write_with_encoder(JpegEncoder::new_with_quality(&mut out, KEPT_QUALITY))
+    };
+    written.ok().map(|()| out.into_inner())
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use image::{ImageBuffer, Rgba};
+    use image::{ImageBuffer, Rgb, Rgba};
+
+    /// `bytes` with zeros behind them up to `len`, which decoders do not read.
+    pub(crate) fn padded(mut bytes: Vec<u8>, len: usize) -> Vec<u8> {
+        assert!(bytes.len() <= len);
+        bytes.resize(len, 0);
+        bytes
+    }
+
+    const MIB_2: usize = 2 * 1024 * 1024;
+
+    fn shrunk(bytes: &[u8]) -> (ImageFormat, image::DynamicImage) {
+        let smaller = shrink(bytes).unwrap().expect("a smaller copy");
+        assert!(smaller.len() < bytes.len());
+        (
+            image::guess_format(&smaller).unwrap(),
+            image::load_from_memory(&smaller).unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_picture_larger_than_1920_px_is_made_to_fit() {
+        for (width, height) in [(1920, 16), (16, 1920)] {
+            let bytes = padded(make_png(width, height, [9, 9, 9, 255]), 20_000);
+            assert_eq!(shrink(&bytes), Ok(None), "{width} x {height}");
+        }
+        for (size, fitted) in [
+            ((1921, 16), (1920, 16)),
+            ((16, 1921), (16, 1920)),
+            ((3840, 32), (1920, 16)),
+        ] {
+            let bytes = padded(make_png(size.0, size.1, [9, 9, 9, 255]), 20_000);
+            let (format, image) = shrunk(&bytes);
+            assert_eq!(format, ImageFormat::Jpeg);
+            assert_eq!((image.width(), image.height()), fitted, "{size:?}");
+        }
+        // The longest and thinnest that is accepted.
+        let thin = padded(make_png(8192, 1, [9, 9, 9, 255]), 20_000);
+        assert_eq!(shrunk(&thin).1.width(), 1920);
+    }
+
+    #[test]
+    fn a_picture_of_more_than_2_mib_is_written_again_in_its_size() {
+        let small = make_png(64, 32, [200, 100, 50, 255]);
+        assert_eq!(shrink(&padded(small.clone(), MIB_2)), Ok(None));
+        let bytes = padded(small, MIB_2 + 1);
+        let pixels = image::load_from_memory(&bytes).unwrap().to_rgb8();
+        let mut expected = Vec::new();
+        pixels
+            .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut expected,
+                90,
+            ))
+            .unwrap();
+        assert_eq!(shrink(&bytes), Ok(Some(expected)));
+    }
+
+    #[test]
+    fn a_transparent_picture_stays_transparent() {
+        // The right half lets the room shine through, and a picture that only could is written as JPEG.
+        for (alpha, format) in [(254, ImageFormat::Png), (255, ImageFormat::Jpeg)] {
+            let pixels = ImageBuffer::from_fn(1921, 16, |x, _| {
+                Rgba([200u8, 100, 50, if x < 960 { 255 } else { alpha }])
+            });
+            let mut bytes = Cursor::new(Vec::new());
+            pixels.write_to(&mut bytes, ImageFormat::Png).unwrap();
+            let (written, image) = shrunk(&padded(bytes.into_inner(), 100_000));
+            assert_eq!(written, format);
+            assert_eq!(image.to_rgba8().get_pixel(1900, 8).0[3], alpha);
+        }
+    }
+
+    #[test]
+    fn a_smaller_copy_that_is_longer_is_not_used() {
+        // A few hundred bytes as PNG, more as JPEG.
+        let bytes = make_png(4000, 1, [9, 9, 9, 255]);
+        assert!(bytes.len() < 300);
+        assert_eq!(shrink(&bytes), Ok(None));
+    }
+
+    #[test]
+    fn a_copy_that_is_as_long_as_the_picture_is_not_used() {
+        let large = make_png(1921, 16, [9, 9, 9, 255]);
+        let copy = shrink(&padded(large.clone(), 20_000)).unwrap().unwrap();
+        assert_eq!(shrink(&padded(large.clone(), copy.len())), Ok(None));
+        assert_eq!(shrink(&padded(large, copy.len() + 1)), Ok(Some(copy)));
+    }
+
+    #[test]
+    fn what_cannot_be_decoded_is_not_shrunk() {
+        let mut jpeg = Cursor::new(Vec::new());
+        ImageBuffer::from_pixel(16, 16, Rgb([30u8, 60, 90]))
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        assert_eq!(shrink(&jpeg.into_inner()), Ok(None));
+        assert_eq!(shrink(b"not a picture"), Err(ArtworkError::InvalidImage));
+        assert_eq!(
+            shrink(&make_png(8193, 1, [9, 9, 9, 255])),
+            Err(ArtworkError::Limit)
+        );
+    }
 
     pub(crate) fn make_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
         let img = ImageBuffer::from_pixel(width, height, Rgba(color));
         let mut out = Cursor::new(Vec::new());
         img.write_to(&mut out, ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn a_picture_that_would_need_more_than_32_mib_is_refused() {
+        // One byte a pixel as it is read from the file, four when it is shown.
+        let mut bytes = Cursor::new(Vec::new());
+        image::GrayImage::new(3600, 2600)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        assert_eq!(shrink(&bytes).err(), Some(ArtworkError::Limit));
+        let shown = decode_and_resize(&bytes, SizeBucket::Shelf, 1.0);
+        assert_eq!(shown.err(), Some(ArtworkError::Limit));
     }
 
     #[test]

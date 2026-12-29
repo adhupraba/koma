@@ -1,5 +1,10 @@
 # Step 11 design: integration in `koma-app`
 
+> **Note, 2026-12-29:** in [section 4.4](#44-artwork), "without a time limit" and 1 GiB are replaced by
+> [ADR-0071](../../adr/0071-details-and-pictures-kept-for-180-days.md): details and pictures of TMDB and Fanart.tv are
+> kept for at most 180 days, and the store holds 2 GiB. In [section 6](#6-pull-requests), pull request 5 is split into
+> 5a, 5b and 5c ([plan](../plans/2026-12-29-phase1-step11-5-enrichment.md)).
+
 - **Date:** 2026-12-28
 - **Status:** Accepted by Claude under the project owner's delegation of 2026-12-28 ("check and merge it yourself"). The decisions in
   [section 9](#9-decisions) are Claude's calls made under it, not the owner's own choices.

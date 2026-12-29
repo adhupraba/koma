@@ -10,7 +10,7 @@ request that leaves the device, so users can decide. The app shows the same info
 | Service | What is sent | When | How to stop it |
 |---|---|---|---|
 | TMDB (API and image CDN) | search titles and years, TMDB ids, language; image paths | matching, enriching and showing artwork | offline mode, or remove the TMDB key |
-| Fanart.tv | TMDB/TVDB ids, the project key and the user's personal key if set | enriching artwork | offline mode |
+| Fanart.tv | TMDB/TVDB ids, the project key and the user's personal key if set; picture paths | enriching artwork | offline mode |
 | MDBList | TMDB/IMDb ids and the user's account token | showing ratings, only after the user connects an account | disconnect the account, or offline mode |
 | OpenSubtitles | a hash computed from the file's size and its first and last 64 KiB **[Verify]** against OpenSubtitles' documentation, the title, languages, the user's token if signed in | only when the user searches for subtitles ("Get more…") | do not use the search, or offline mode |
 | GitHub Releases | the Koma version and OS in the `User-Agent` | "Check for updates", about once a day when on **[Call]** | turn the setting off, or offline mode |
@@ -19,6 +19,9 @@ request that leaves the device, so users can decide. The app shows the same info
 Every request reveals the computer's IP address to the service, like any internet request. Requests carry a
 descriptive `User-Agent` with the Koma version and no user identifier. Phase 3 services (for example intro
 markers) are added here before they ship.
+
+The address that Koma asks for a picture is always one of `image.tmdb.org` or `assets.fanart.tv`. Only that first
+address is checked: a redirect from there is followed, to any `https` address.
 
 ## Offline mode
 A setting that stops every request to third-party services in the table above; local files and the user's own
@@ -32,6 +35,12 @@ notice says that titles are looked up online, names TMDB and Fanart.tv and point
   ([ADR-0063](adr/0063-watch-history-follows-the-content.md)). Up to three
   older copies are in `backups/` (made before an update changes the file) and up to three damaged ones beside it (`user-<n>.corrupt`).
 - `library.db` and caches: scan results, metadata, artwork and thumbnails (rebuildable).
+- Details and pictures from TMDB and Fanart.tv are kept for at most 180 days
+  ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)). The pictures lie in the folder `artwork` of the
+  cache folder, at most 2 GiB; a copy of your own picture files is kept there too, without a time limit. The TMDB
+  numbers in the keys of `library.db` and `user.db` stay. The 180 days hold only while Koma runs and sweeps the
+  cache: what has grown old on a computer where Koma is not started stays there. The app itself does not fetch, store
+  or sweep any of this yet (step 11).
 - Logs and crash reports, with file names, titles, addresses and secrets redacted
   ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).
 - Passwords and tokens in the OS credential store, never in the database ([ADR-0029](adr/0029-network-tls-and-credentials.md)).

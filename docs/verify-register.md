@@ -4,7 +4,7 @@ Every open **[Verify]** in the repository, in one table (AGENTS.md §8). When yo
 when a fact is confirmed, record the source and date where the marker was, remove the marker and move the row to
 "Closed". "Owner" is who resolves it: the project owner (hardware, accounts, decisions) or Claude (research,
 spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#phase-0--spikes). Last reviewed
-2026-12-24.
+2026-12-29.
 
 ## Open
 
@@ -97,6 +97,7 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-59 | API access for the phase 4 cloud services | design §5 | phase 4 | Claude | Open |
 | V-60 | Feasibility and terms of AirPlay and Google Cast sending from desktop | design §5 | phase 4 | Claude | Open |
 | V-61 | OpenSubtitles hash definition (size plus first and last 64 KiB) | [privacy](privacy.md) | phase 2 | Claude | Open |
+| V-122 | Whether Fanart.tv limits how long its pictures may be kept; its site refuses automated reading, so the 180 days of TMDB are used for it too | [ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md), [third-party services](integrations/third-party-services.md) | the owner or Claude reads the terms in a browser | Claude | Open |
 | | **Subtitles** | | | | |
 | V-96 | `chardetng` 1.0.0 detects real-world legacy subtitle files (Windows-1252, CP1251, Shift_JIS, GBK, Big5) as reliably as the generated multi-sentence test texts; UTF-16 BOM/NUL handling is test-covered | [text](../crates/koma-subs/src/text.rs), [README](../crates/koma-subs/README.md) | resolved on the owner's real subtitle samples (not run in step 6d, which used synthetic clips only) | Claude | Open |
 | V-100 | GPG fingerprints of the pinned tarballs on the projects' own pages (keys checked from keyservers only; HarfBuzz/FriBidi publish no signature) | [ffmpeg.toml](../xtask/ffmpeg.toml), [pins.rs](../xtask/src/ffmpeg/pins.rs) | check each project's own key page | Claude | Open |

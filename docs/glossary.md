@@ -17,6 +17,7 @@
 | Source | A configured location (local folder, SMB share, cloud drive…) exposed through the VFS |
 | Media server | Plex/Emby/Jellyfin: a library provider with its own metadata and watch state ([ADR-0021](adr/0021-media-server-libraries.md)) |
 | Origin | Whether a library item comes from a scanned file or a media server |
+| Picture store | The pictures of titles on disk, in the folder `artwork` of the cache folder, each named by the SHA-256 of its address or of its bytes ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)) |
 | RandomAccess | Koma's blocking, seekable byte-stream trait that FFmpeg reads through (`koma-core`) |
 | Interrupt | The flag that stops a stream's blocking reads on stop, seek and close; FFmpeg's interrupt callback reads it too ([ADR-0031](adr/0031-concurrency-and-lifecycle.md)) |
 | MediaTime | Koma's time on a media timeline, in nanoseconds; converted from container time bases with FFmpeg's rounding (`koma-core`) |

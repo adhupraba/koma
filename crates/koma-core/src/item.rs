@@ -5,6 +5,34 @@ use std::fmt;
 
 use crate::MediaTime;
 
+/// What a key of TMDB stands for. Its `Debug` names only the variant (ADR-0028).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TmdbId {
+    /// A film.
+    Movie(u64),
+    /// A show.
+    Show(u64),
+    /// An episode, by its show and its numbers.
+    Episode {
+        /// The id of the show.
+        show: u64,
+        /// The season number (0 for specials).
+        season: u16,
+        /// The episode number.
+        episode: u16,
+    },
+}
+
+impl fmt::Debug for TmdbId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TmdbId::Movie(_) => "Movie(..)",
+            TmdbId::Show(_) => "Show(..)",
+            TmdbId::Episode { .. } => "Episode(..)",
+        })
+    }
+}
+
 /// The key under which the state of an item is stored (ADR-0027, ADR-0062).
 ///
 /// It can hold a title, so it never goes into a log or an error message (ADR-0028); its `Debug` leaves the key out.
@@ -24,17 +52,38 @@ impl ItemKey {
         ItemKey(format!("tmdb:show:{id}"))
     }
 
+    /// The match that this key stands for; `None` for a key without a match or one that Koma would not have written.
+    #[must_use]
+    pub fn tmdb(&self) -> Option<TmdbId> {
+        let mut parts = self.0.split(':').skip(1);
+        let kind = parts.next()?;
+        let id = parts.next()?.parse().ok()?;
+        let (found, written) = match kind {
+            "movie" => (TmdbId::Movie(id), ItemKey::movie(id)),
+            "show" => (TmdbId::Show(id), ItemKey::show(id)),
+            "episode" => {
+                let season = parts.next()?.parse().ok()?;
+                let episode = parts.next()?.parse().ok()?;
+                let found = TmdbId::Episode {
+                    show: id,
+                    season,
+                    episode,
+                };
+                (found, ItemKey::episode(id, season, episode))
+            }
+            _ => return None,
+        };
+        // Writing the key again refuses another start, leading zeros, signs and further parts.
+        (written == *self).then_some(found)
+    }
+
     /// The TMDB show id when this key has the canonical form `tmdb:show:<id>`.
     #[must_use]
     pub fn tmdb_show_id(&self) -> Option<u64> {
-        let rest = self.0.strip_prefix("tmdb:show:")?;
-        if rest.is_empty()
-            || !rest.bytes().all(|byte| byte.is_ascii_digit())
-            || (rest.len() > 1 && rest.starts_with('0'))
-        {
-            return None;
+        match self.tmdb()? {
+            TmdbId::Show(id) => Some(id),
+            _ => None,
         }
-        rest.parse().ok()
     }
 
     /// An episode of a show found at TMDB.
@@ -152,6 +201,84 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn tmdb_keys_are_read_back() {
+        let episode = |show, season, episode| TmdbId::Episode {
+            show,
+            season,
+            episode,
+        };
+        let cases = [
+            (ItemKey::episode(34, 2, 5), episode(34, 2, 5)),
+            (ItemKey::show(34), TmdbId::Show(34)),
+            (ItemKey::movie(12), TmdbId::Movie(12)),
+            (ItemKey::movie(0), TmdbId::Movie(0)),
+            (ItemKey::show(u64::MAX), TmdbId::Show(u64::MAX)),
+            (
+                ItemKey::episode(u64::MAX, u16::MAX, u16::MAX),
+                episode(u64::MAX, u16::MAX, u16::MAX),
+            ),
+            (ItemKey::episode(0, 0, 0), episode(0, 0, 0)),
+        ];
+        for (key, id) in cases {
+            let text = key.as_str();
+            assert!(key.tmdb() == Some(id), "{text}");
+        }
+    }
+
+    #[test]
+    fn keys_koma_would_not_write_are_no_match() {
+        for bad in [
+            "",
+            "tmdb",
+            "tmdb:movie",
+            "tmdb:movie:",
+            "tmdb:movie:x",
+            "tmdb:movie:01",
+            "tmdb:movie:+1",
+            "tmdb:movie:-1",
+            "tmdb:movie: 1",
+            "tmdb:movie:1 ",
+            "tmdb:movie:1:2",
+            "tmdb:movie:18446744073709551616",
+            "tmdb:person:1",
+            "tmdb:Movie:1",
+            "TMDB:movie:1",
+            "imdb:movie:1",
+            ":movie:1",
+            "tmdb:episode:1",
+            "tmdb:episode:1:2",
+            "tmdb:episode:1:x:3",
+            "tmdb:episode:1:2:x",
+            "tmdb:episode:1:2:3:4",
+            "tmdb:episode:1:02:3",
+            "tmdb:episode:1:2:03",
+            "tmdb:episode:1:65536:3",
+            "tmdb:episode:1:2:65536",
+        ] {
+            assert!(ItemKey::stored(bad.to_owned()).tmdb().is_none(), "{bad}");
+        }
+        for key in [
+            ItemKey::unmatched_show("static bloom", Some(2019)).unwrap(),
+            ItemKey::file(70_000, &[0xAB; 32]),
+            ItemKey::stored("name:show:tmdb:movie:1".to_owned()),
+        ] {
+            assert!(key.tmdb().is_none());
+        }
+    }
+
+    #[test]
+    fn a_tmdb_id_names_only_its_kind() {
+        let episode = TmdbId::Episode {
+            show: 4321,
+            season: 2,
+            episode: 5,
+        };
+        assert_eq!(format!("{:?}", TmdbId::Movie(4321)), "Movie(..)");
+        assert_eq!(format!("{:?}", TmdbId::Show(4321)), "Show(..)");
+        assert_eq!(format!("{episode:?}"), "Episode(..)");
     }
 
     #[test]
