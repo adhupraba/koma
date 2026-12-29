@@ -14,7 +14,7 @@ use super::*;
 use crate::beside::tests::{Faulty, faulty};
 use crate::scan::scan_source;
 
-fn ts(secs: u64) -> SystemTime {
+pub(crate) fn ts(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_700_000_000 + secs)
 }
 
@@ -46,15 +46,15 @@ fn probe_info(hdr: HdrKind) -> ProbeInfo {
     }
 }
 
-struct TestDb {
+pub(crate) struct TestDb {
     // Dropped before `_dir` so Windows can remove the temporary directory.
-    databases: Databases,
+    pub(crate) databases: Databases,
     _dir: TempDir,
     source: SourceId,
 }
 
 impl TestDb {
-    fn new() -> TestDb {
+    pub(crate) fn new() -> TestDb {
         let dir = tempfile::tempdir().unwrap();
         let databases = Databases::open(dir.path()).ok().unwrap();
         let source = databases.user().add_source("Local", "/local").unwrap();
@@ -65,7 +65,7 @@ impl TestDb {
         }
     }
 
-    fn path(&self, p: &str) -> VPath {
+    pub(crate) fn path(&self, p: &str) -> VPath {
         VPath::new(self.source, p).unwrap()
     }
 
@@ -112,7 +112,7 @@ enum AfterFalse {
 
 /// Wraps a real `Databases` to simulate concurrent file changes (`set_*` returning `false`) or misbehaving
 /// `next_job` responses returning unrequested job kinds.
-struct InterceptStore<'a> {
+pub(crate) struct InterceptStore<'a> {
     inner: &'a Databases,
     override_next: Mutex<Option<Job>>,
     force_write_false: bool,
@@ -125,7 +125,7 @@ struct InterceptStore<'a> {
 }
 
 impl<'a> InterceptStore<'a> {
-    fn new(inner: &'a Databases) -> InterceptStore<'a> {
+    pub(crate) fn new(inner: &'a Databases) -> InterceptStore<'a> {
         InterceptStore {
             inner,
             override_next: Mutex::new(None),
@@ -177,12 +177,12 @@ impl<'a> InterceptStore<'a> {
         self
     }
 
-    fn with_next_job(self, job: Job) -> InterceptStore<'a> {
+    pub(crate) fn with_next_job(self, job: Job) -> InterceptStore<'a> {
         *self.override_next.lock().unwrap() = Some(job);
         self
     }
 
-    fn fail_on_call(&self, n: usize) {
+    pub(crate) fn fail_on_call(&self, n: usize) {
         *self.fail_op.lock().unwrap() = Some(n);
     }
 

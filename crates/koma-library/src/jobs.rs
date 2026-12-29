@@ -2,7 +2,7 @@
 //! ADR-0028, ADR-0031, ADR-0062).
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
@@ -15,6 +15,7 @@ use koma_core::{
 };
 
 use crate::beside::{self, LookError};
+use crate::enrich::{self, Enrichment};
 use crate::fingerprint;
 use crate::name::{Episodes, ParsedName};
 use crate::score::{self, Candidate, Decision, Kind};
@@ -105,11 +106,15 @@ pub fn run_next_job(
     if interrupt.is_triggered() {
         return Ok(StepOutcome::Idle);
     }
-    let mut kinds = Vec::with_capacity(3);
+    let mut kinds = Vec::with_capacity(4);
     if policy.playing_item.is_none() {
         kinds.push(JobKind::Fingerprint);
         if services.probe.is_some() {
             kinds.push(JobKind::Probe);
+        }
+        // It decodes pictures and uses the network, and playback comes first.
+        if services.enrich.is_some() {
+            kinds.push(JobKind::Enrich);
         }
     }
     if services.search.is_some() {
@@ -150,8 +155,20 @@ pub fn run_next_job(
             ),
             _ => Ok(StepOutcome::Idle),
         },
-        // Not asked for.
-        JobTarget::Enrich(_) => Ok(StepOutcome::Idle),
+        JobTarget::Enrich(item_id) => match services.enrich {
+            Some(enrich_services) if policy.playing_item.is_none() => {
+                let work = Enrichment {
+                    store,
+                    source: services.source,
+                    services: enrich_services,
+                    job,
+                    now,
+                    interrupt,
+                };
+                enrich::run(&work, item_id)
+            }
+            _ => Ok(StepOutcome::Idle),
+        },
     }
 }
 
@@ -377,10 +394,15 @@ fn nfo_hint(
     };
     details
         .hint(&nfo, kind, interrupt)
-        .map_err(|error| match error {
-            SearchError::Interrupted => LookError::Interrupted,
-            _ => LookError::Away,
-        })
+        .map_err(|error| stop(&error))
+}
+
+/// What a provider that failed means for a job: stop, or wait.
+pub(crate) fn stop(error: &SearchError) -> LookError {
+    match error {
+        SearchError::Interrupted => LookError::Interrupted,
+        _ => LookError::Away,
+    }
 }
 
 /// The key of the result of a search for `title` that is good enough to take without asking.
@@ -522,7 +544,7 @@ fn finish_file_write(
     }
 }
 
-fn complete_job(
+pub(crate) fn complete_job(
     store: &dyn JobStore,
     job: Job,
     now: SystemTime,
@@ -531,7 +553,11 @@ fn complete_job(
     Ok(StepOutcome::Completed(job.target))
 }
 
-fn defer_job(store: &dyn JobStore, job: Job, now: SystemTime) -> Result<StepOutcome, StoreError> {
+pub(crate) fn defer_job(
+    store: &dyn JobStore,
+    job: Job,
+    now: SystemTime,
+) -> Result<StepOutcome, StoreError> {
     let not_before = now.checked_add(backoff_delay(job.attempts)).unwrap_or(now);
     store.write_jobs(now, &mut |batch| batch.fail_job(job.id, not_before))?;
     Ok(StepOutcome::Deferred(job.target))

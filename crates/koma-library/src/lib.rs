@@ -5,6 +5,7 @@
 #![deny(missing_docs)]
 
 mod beside;
+mod enrich;
 pub mod fingerprint;
 pub mod jobs;
 pub mod local;
