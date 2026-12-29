@@ -598,6 +598,13 @@ impl Shell {
             .and_then(|scope| self.sheet_name(scope).map(Event::SheetClosed))
     }
 
+    /// Whether this sheet is there and not on its way out, for an owner that may have missed that it closed.
+    #[must_use]
+    pub fn sheet_is_open(&self, sheet: Scope) -> bool {
+        let mut layers = self.overlays.sheets().iter();
+        layers.any(|layer| layer.scope == sheet && layer.phase != Phase::Leaving)
+    }
+
     fn sheet_name(&self, scope: Scope) -> Option<String> {
         self.sheets
             .iter()

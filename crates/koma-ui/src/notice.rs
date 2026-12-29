@@ -63,6 +63,15 @@ impl Notice {
         })
     }
 
+    /// Finds out that the sheet closed although [`closed`](Self::closed) was never called, and tells it once. The
+    /// owner looks at each of its turns: no request goes out before the notice was closed.
+    pub fn look(&mut self, shell: &Shell) -> Option<NoticeClosed> {
+        match self.0 {
+            State::Up(scope) if !shell.sheet_is_open(scope) => self.closed(),
+            _ => None,
+        }
+    }
+
     /// The sheet closed in another way ([`Event::SheetClosed`](crate::shell::Event::SheetClosed)).
     pub fn closed(&mut self) -> Option<NoticeClosed> {
         let State::Up(_) = self.0 else {

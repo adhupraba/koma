@@ -245,8 +245,8 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
 7. **First start notice** (480 wide), shown once, over the empty Home after the splash: "Titles are looked up online", "Koma looks up
    your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never
    your files. To stop this, turn on Offline mode in Settings, Metadata.", ghost **Open Settings** (opens Settings at Metadata) and primary
-   **OK**. It informs and does not ask: closing it in any way changes nothing, counts as seen, and it does not come back.
-   While another sheet is open, such as database recovery, it waits and comes after that one. The owner asked for one
+   **OK**. It informs and does not ask: closing it in any way counts as seen, and only then does Koma ask online. It does
+   not come back. While another sheet is open, such as database recovery, it waits and comes after that one. The owner asked for one
    notice that names the services and shows how to turn them off; the sheet, its wording and its buttons are a **[Call]**. What it says
    is sent has to match the [privacy statement](../privacy.md).
 8. **Database recovery** (480 wide), shown in place of the splash when `user.db` is damaged or missing and backups exist:

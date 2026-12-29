@@ -107,6 +107,33 @@ fn an_open_question_is_not_replaced() {
     );
 }
 
+/// The message that a sheet closed is lost: the sheet goes in the shell and `closed` is not called.
+#[test]
+fn a_lost_close_message_does_not_keep_the_next_question_away() {
+    // While the sheet is on its way out, and after it has gone.
+    for wait in [20, 1000] {
+        let (mut shell, mut confirm) = (shell(), Confirm::default());
+        assert!(confirm.ask(&remove(7, "Travel drive"), &mut shell, ms(0)));
+        let top = shell.overlays().top_sheet().unwrap();
+        shell.close_sheet(top, ms(10));
+        shell.advance(ms(wait));
+        assert!(confirm.ask(&remove(3, "Attic disk"), &mut shell, ms(wait)));
+        assert_eq!(
+            confirm.acted(1, &mut shell, ms(wait + 10)),
+            Some(ConfirmKind::RemoveSource(SourceId(3)))
+        );
+    }
+}
+
+#[test]
+fn a_sheet_that_closed_confirms_nothing_also_without_the_message() {
+    let (mut shell, mut confirm) = (shell(), Confirm::default());
+    assert!(confirm.ask(&remove(7, "Travel drive"), &mut shell, ms(0)));
+    let top = shell.overlays().top_sheet().unwrap();
+    shell.close_sheet(top, ms(10));
+    assert_eq!(confirm.acted(1, &mut shell, ms(20)), None);
+}
+
 #[test]
 fn a_closed_sheet_leaves_nothing_to_answer() {
     let (mut shell, mut confirm) = (shell(), Confirm::default());

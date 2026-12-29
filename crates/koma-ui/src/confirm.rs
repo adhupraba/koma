@@ -76,10 +76,14 @@ pub struct Confirm {
 
 impl Confirm {
     /// Opens the sheet for `prompt` and gives true; the caller then fills it with `bind::show_confirm`. While a question
-    /// is open it gives false and changes nothing.
+    /// is open it gives false and changes nothing. A sheet that closed does not count, also if [`closed`](Self::closed)
+    /// was never called.
     #[must_use]
     pub fn ask(&mut self, prompt: &ConfirmPrompt, shell: &mut Shell, now: Duration) -> bool {
-        if self.shown.is_some() {
+        if self
+            .shown
+            .is_some_and(|(scope, _)| shell.sheet_is_open(scope))
+        {
             return false;
         }
         let scope = shell.open_sheet(CONFIRM_SHEET, now);
@@ -88,12 +92,14 @@ impl Confirm {
     }
 
     /// A button at the foot of the sheet was chosen: 0 is Cancel, 1 the action. Both close the sheet. Gives what was
-    /// shown if the action was chosen, and nothing once the question is answered.
+    /// shown if the action was chosen, and nothing once the question is answered or its sheet has closed.
     pub fn acted(&mut self, index: usize, shell: &mut Shell, now: Duration) -> Option<ConfirmKind> {
         let (scope, kind) = self.shown.take()?;
+        // A sheet that closed meanwhile was cancelled, also if nobody said so.
+        let open = shell.sheet_is_open(scope);
         // The event is for a sheet that the user closed.
         let _ = shell.close_sheet(scope, now);
-        (index == 1).then_some(kind)
+        (open && index == 1).then_some(kind)
     }
 
     /// The sheet closed in another way ([`Event::SheetClosed`](crate::shell::Event::SheetClosed)): that is Cancel.

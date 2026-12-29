@@ -55,10 +55,37 @@ fn a_notice_that_is_up_is_not_opened_again() {
     let (mut shell, mut notice) = (shell(), Notice::new(false));
     assert!(notice.show_if_due(&mut shell, ms(0)));
     assert!(!notice.show_if_due(&mut shell, ms(0)));
-    // Also with no sheet in the shell, as before the owner has heard that it closed.
-    let top = shell.overlays().top_sheet().unwrap();
-    shell.close_sheet(top, ms(10));
-    assert!(!notice.show_if_due(&mut shell, ms(10)));
+    assert_eq!(names(&shell), [NOTICE_SHEET]);
+}
+
+/// The message that the sheet closed is lost: the sheet goes in the shell and `closed` is not called.
+#[test]
+fn a_lost_close_message_is_made_up_for_by_the_next_look() {
+    // While the sheet is on its way out, and after it has gone.
+    for wait in [20, 1000] {
+        let (mut shell, mut notice) = (shell(), Notice::new(false));
+        assert!(notice.show_if_due(&mut shell, ms(0)));
+        assert_eq!(notice.look(&shell), None, "it is up");
+        let top = shell.overlays().top_sheet().unwrap();
+        shell.close_sheet(top, ms(10));
+        shell.advance(ms(wait));
+        let closed = NoticeClosed {
+            open_settings: false,
+        };
+        assert_eq!(notice.look(&shell), Some(closed));
+        assert_eq!(notice.look(&shell), None);
+        // The message that comes late tells nothing twice.
+        assert_eq!(notice.closed(), None);
+        assert!(!notice.show_if_due(&mut shell, ms(wait)));
+    }
+}
+
+#[test]
+fn a_look_tells_nothing_of_a_notice_that_never_came() {
+    let shell = shell();
+    for seen in [false, true] {
+        assert_eq!(Notice::new(seen).look(&shell), None);
+    }
 }
 
 #[test]
