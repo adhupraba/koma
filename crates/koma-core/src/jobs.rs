@@ -337,6 +337,9 @@ impl fmt::Debug for DetailsItem {
 /// The library database operations needed by the job runner and workers. Blocking by design; callers run it off
 /// the UI thread (ADR-0031).
 pub trait JobStore: Send + Sync {
+    /// Returns the item currently playing, if any.
+    fn playing_item(&self) -> Option<ItemId>;
+
     /// Loads the file row for `file`, including gone files.
     ///
     /// # Errors
@@ -413,6 +416,9 @@ pub trait JobStore: Send + Sync {
 
 /// Writes performed inside one [`JobStore::write_jobs`] transaction.
 pub trait JobWrite {
+    /// Returns the item currently playing, if any, as read under the library lock of this transaction.
+    fn playing_item(&self) -> Option<ItemId>;
+
     /// Stores the SHA-256 fingerprint for `file` if it still has `stat` and is not gone.
     ///
     /// # Errors

@@ -38,7 +38,7 @@ impl Databases {
         let sql = "SELECT id, path, size, modified, gone IS NOT NULL, hash IS NOT NULL
             FROM files WHERE source = ?1 ORDER BY path";
         let library = sqlite::lock(&self.library);
-        let rows = all(&library, sql, [source.0], |row| {
+        let rows = all(&library.connection, sql, [source.0], |row| {
             <(i64, String, i64, i64, bool, bool)>::try_from(row)
         })?;
         rows.into_iter()
@@ -75,7 +75,8 @@ impl Databases {
         change: impl FnOnce(&LibraryBatch<'_>) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
         let mut library = sqlite::lock(&self.library);
-        let batch = begin_batch(&mut library, &self.user, now)?;
+        let playing = library.playing;
+        let batch = begin_batch(&mut library.connection, playing, &self.user, now)?;
         let done = change(&batch)?;
         finish_batch(batch).map(|()| done)
     }
@@ -128,6 +129,8 @@ pub(crate) fn unpack_rgb(packed: i64) -> Option<[u8; 3]> {
 pub struct LibraryBatch<'a> {
     library: Transaction<'a>,
     user: &'a UserDb,
+    /// The item currently playing, captured under the library lock when this batch began.
+    pub(crate) playing: Option<ItemId>,
     /// In milliseconds since 1970.
     now: i64,
     /// The time from which on something counts as missing that goes now.
@@ -1199,6 +1202,7 @@ pub(crate) fn from_nanos(nanos: i64) -> SystemTime {
 
 pub(crate) fn begin_batch<'a>(
     library: &'a mut Connection,
+    playing: Option<ItemId>,
     user: &'a UserDb,
     now: SystemTime,
 ) -> Result<LibraryBatch<'a>, DbError> {
@@ -1206,6 +1210,7 @@ pub(crate) fn begin_batch<'a>(
     let mut batch = LibraryBatch {
         library: FILE.sqlite(transaction)?,
         user,
+        playing,
         now: millis(now),
         missing_since: 0,
         added: RefCell::default(),
@@ -1246,7 +1251,9 @@ impl LibraryStore for Databases {
         change: &mut dyn FnMut(&dyn LibraryWrite) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
         let mut library = sqlite::lock(&self.library);
-        let batch = begin_batch(&mut library, &self.user, now).map_err(to_store_error)?;
+        let playing = library.playing;
+        let batch = begin_batch(&mut library.connection, playing, &self.user, now)
+            .map_err(to_store_error)?;
         change(&batch)?;
         finish_batch(batch).map_err(to_store_error)
     }

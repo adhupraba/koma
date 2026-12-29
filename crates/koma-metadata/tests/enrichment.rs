@@ -14,7 +14,7 @@ use koma_core::{
     JobStore, JobTarget, MediaSource, SourceId, TitleQuery, job_priority,
 };
 use koma_db::Databases;
-use koma_library::jobs::{EnrichServices, JobServices, RunPolicy, RunReport, run_ready_jobs};
+use koma_library::jobs::{EnrichServices, JobServices, RunReport, run_ready_jobs};
 use koma_library::scan::scan_source;
 use koma_metadata::{ApiKeys, Catalogue, FanartClient, TmdbClient};
 use koma_net::fake::FakeHttpClient;
@@ -178,7 +178,6 @@ impl Koma {
         run_ready_jobs(
             &self.databases,
             &services,
-            RunPolicy::default(),
             SystemTime::now() + later,
             100,
             &Interrupt::new(),

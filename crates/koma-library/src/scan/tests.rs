@@ -14,7 +14,7 @@ use koma_sources::LocalSource;
 use tempfile::TempDir;
 
 use super::*;
-use crate::jobs::{JobServices, RunPolicy, run_ready_jobs};
+use crate::jobs::{JobServices, run_ready_jobs};
 
 const SRC: SourceId = SourceId(1);
 
@@ -1918,17 +1918,8 @@ fn fingerprint_all(db: &TestDb, media: &MemorySource, now: SystemTime) {
         search: None,
         enrich: None,
     };
-    let policy = RunPolicy::default();
     let interrupt = Interrupt::new();
-    run_ready_jobs(
-        &db.databases,
-        &services,
-        policy,
-        now,
-        usize::MAX,
-        &interrupt,
-    )
-    .unwrap();
+    run_ready_jobs(&db.databases, &services, now, usize::MAX, &interrupt).unwrap();
 }
 
 /// The titles of the films and shows, added last first.

@@ -14,7 +14,7 @@ use koma_core::{
 
 use crate::beside::tests::{Faulty, faulty, source};
 use crate::jobs::tests::{InterceptStore, TestDb, ts};
-use crate::jobs::{EnrichServices, JobServices, RunPolicy, StepOutcome, run_next_job};
+use crate::jobs::{EnrichServices, JobServices, StepOutcome, run_next_job};
 
 const DAY: Duration = Duration::from_hours(24);
 const SECOND: Duration = Duration::from_secs(1);
@@ -157,7 +157,6 @@ impl Run<'_> {
     fn on(
         &self,
         store: &dyn JobStore,
-        policy: RunPolicy,
         now: SystemTime,
     ) -> Result<StepOutcome, koma_core::StoreError> {
         let lookup = |_: SourceId| self.media;
@@ -170,11 +169,11 @@ impl Run<'_> {
                 pictures: self.pictures,
             }),
         };
-        run_next_job(store, &services, policy, now, &Interrupt::new())
+        run_next_job(store, &services, now, &Interrupt::new())
     }
 
     fn at(&self, db: &TestDb, now: SystemTime) -> StepOutcome {
-        self.on(&db.databases, RunPolicy::default(), now).unwrap()
+        self.on(&db.databases, now).unwrap()
     }
 }
 
@@ -1092,7 +1091,7 @@ fn what_a_run_keeps_and_gets() {
         let details = Table(says);
         let run = run(media, &details, &pictures);
         let store = InterceptStore::new(&db.databases);
-        let outcome = run.on(&store, RunPolicy::default(), now).unwrap();
+        let outcome = run.on(&store, now).unwrap();
         let (shown, saved_now, stays) = row(before, says, drive, poster, now);
         let expected = if stays {
             deferred(item)
@@ -1123,7 +1122,7 @@ fn what_a_run_keeps_and_gets() {
         // An hour later nothing has changed, so nothing is written again.
         if stays {
             let writes = store.saves.load(Ordering::SeqCst);
-            let again = run.on(&store, RunPolicy::default(), now + DAY / 24);
+            let again = run.on(&store, now + DAY / 24);
             assert_eq!(again, Ok(deferred(item)), "{case:?}");
             assert_eq!(store.saves.load(Ordering::SeqCst), writes, "{case:?}");
         }
@@ -1225,7 +1224,7 @@ fn a_match_made_while_a_title_in_review_is_read_keeps_its_job() {
     });
     let (media, details, pictures) = (beside(&[]), knows(), FakePictures::new());
     let run = run(&media, &details, &pictures);
-    let outcome = run.on(&store, RunPolicy::default(), ts(9));
+    let outcome = run.on(&store, ts(9));
     assert_eq!(outcome, Ok(deferred(item)));
     assert_eq!(run.at(&db, ts(9)), completed(item));
     assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
@@ -1487,10 +1486,8 @@ fn nothing_is_fetched_while_a_video_plays() {
     let item = matched(&db);
     let (media, details, pictures) = (beside(&[]), knows(), FakePictures::new());
     let run = run(&media, &details, &pictures);
-    let playing = RunPolicy {
-        playing_item: Some(ItemId(999)),
-    };
-    let outcome = run.on(&db.databases, playing, ts(9));
+    db.databases.set_playing(Some(ItemId(999))).unwrap();
+    let outcome = run.on(&db.databases, ts(9));
     assert_eq!(outcome, Ok(StepOutcome::Idle));
     assert_eq!(details.requests(), []);
     assert_eq!(attempts(&db, item), Some(0));
@@ -1513,9 +1510,10 @@ fn nothing_is_fetched_while_a_video_plays() {
         details: &details,
         pictures: &pictures,
     }));
-    for (services, policy) in [(all, playing), (services(None), RunPolicy::default())] {
+    for (services, playing) in [(all, Some(ItemId(999))), (services(None), None)] {
+        db.databases.set_playing(playing).unwrap();
         let misbehaving = InterceptStore::new(&db.databases).with_next_job(job);
-        let outcome = run_next_job(&misbehaving, &services, policy, ts(9), &interrupt);
+        let outcome = run_next_job(&misbehaving, &services, ts(9), &interrupt);
         assert_eq!(outcome, Ok(StepOutcome::Idle));
     }
     assert_eq!(details.requests(), []);
@@ -1543,10 +1541,8 @@ fn a_waiting_picture_job_does_not_hold_up_others_while_a_video_plays() {
             pictures: &pictures,
         }),
     };
-    let playing = RunPolicy {
-        playing_item: Some(ItemId(999)),
-    };
-    let outcome = run_next_job(&db.databases, &services, playing, ts(9), &Interrupt::new());
+    db.databases.set_playing(Some(ItemId(999))).unwrap();
+    let outcome = run_next_job(&db.databases, &services, ts(9), &Interrupt::new());
     assert_eq!(outcome, Ok(StepOutcome::Completed(JobTarget::Match(item))));
 }
 
@@ -1695,7 +1691,7 @@ fn every_store_call_of_an_enrichment_can_fail() {
             setup(&db);
             let store = InterceptStore::new(&db.databases);
             store.fail_on_call(call);
-            let outcome = run(&media, &details, &pictures).on(&store, RunPolicy::default(), ts(9));
+            let outcome = run(&media, &details, &pictures).on(&store, ts(9));
             if outcome.is_ok() {
                 break;
             }

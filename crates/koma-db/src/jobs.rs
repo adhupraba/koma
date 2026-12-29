@@ -32,6 +32,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [file.0], |row| {
                     <(i64, i64, String, i64, i64, bool, bool)>::try_from(row)
                 })
@@ -62,6 +63,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [file.0], |row| {
                     <(
                         Option<i64>,
@@ -105,6 +107,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [item.0], |row| {
                     <(
                         i64,
@@ -143,6 +146,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [item.0], |row| {
                     <(
                         String,
@@ -164,7 +168,7 @@ impl Databases {
             JOIN files f ON f.id = l.file
             WHERE (i.id = ?1 OR i.show = ?1) AND f.gone IS NULL
             GROUP BY f.id ORDER BY min(l.version), min(l.part), f.path";
-        let files = all(&library, sql, [item.0], |row| {
+        let files = all(&library.connection, sql, [item.0], |row| {
             <(i64, String)>::try_from(row)
         })?;
         Ok(Some(DetailsItem {
@@ -209,7 +213,7 @@ impl Databases {
                     WHERE m.item = ?1 AND n.name_title = f.name_title AND n.name_year IS f.name_year)))";
         let library = sqlite::lock(&self.library);
         let params = (item.0, source.0, first, after, by_shows);
-        FILE.sqlite(library.query_one(sql, params, |row| row.get(0)))
+        FILE.sqlite(library.connection.query_one(sql, params, |row| row.get(0)))
     }
 
     /// Queues the enrichment of every matched title whose details are due: older than [`REFRESH_DETAILS_AFTER`] or
@@ -261,7 +265,7 @@ impl Databases {
               )
             ORDER BY i.season, i.episode, i.id";
         let library = sqlite::lock(&self.library);
-        let rows = all(&library, sql, [show.0], |row| {
+        let rows = all(&library.connection, sql, [show.0], |row| {
             <(i64, u16, u16)>::try_from(row)
         })?;
         Ok(rows
@@ -301,6 +305,7 @@ impl Databases {
         let skip = skip_item.map(|item| item.0);
         FILE.sqlite(
             library
+                .connection
                 .query_one(
                     sql,
                     (
@@ -340,7 +345,7 @@ impl Databases {
                         JOIN files f ON f.id = l.file
                         WHERE f.source = ?1 AND i.show IS NOT NULL))))";
         let library = sqlite::lock(&self.library);
-        FILE.sqlite(library.execute(sql, [source.0]).map(drop))
+        FILE.sqlite(library.connection.execute(sql, [source.0]).map(drop))
     }
 }
 
@@ -530,6 +535,10 @@ impl LibraryBatch<'_> {
 }
 
 impl JobStore for Databases {
+    fn playing_item(&self) -> Option<ItemId> {
+        sqlite::lock(&self.library).playing
+    }
+
     fn item_metadata(&self, item: ItemId) -> Result<Option<ItemMetadata>, StoreError> {
         let details = Databases::item_details(self, item).map_err(to_store_error)?;
         Ok(details.map(|details| details.metadata))
@@ -581,13 +590,19 @@ impl JobStore for Databases {
         change: &mut dyn FnMut(&dyn JobWrite) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
         let mut library = sqlite::lock(&self.library);
-        let batch = begin_batch(&mut library, &self.user, now).map_err(to_store_error)?;
+        let playing = library.playing;
+        let batch = begin_batch(&mut library.connection, playing, &self.user, now)
+            .map_err(to_store_error)?;
         change(&batch)?;
         finish_batch(batch).map_err(to_store_error)
     }
 }
 
 impl JobWrite for LibraryBatch<'_> {
+    fn playing_item(&self) -> Option<ItemId> {
+        self.playing
+    }
+
     fn item_is(
         &self,
         item: ItemId,

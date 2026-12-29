@@ -2752,7 +2752,7 @@ fn another_match_brings_no_details_of_the_first() {
 }
 
 fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
-    for connection in [&databases.library, &databases.user.0] {
+    let install = |connection: &mut rusqlite::Connection| {
         let left = Arc::clone(left);
         let hook = move |context: rusqlite::hooks::AuthContext<'_>| {
             let counts = matches!(
@@ -2769,8 +2769,10 @@ fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
                 _ => Authorization::Allow,
             }
         };
-        sqlite::lock(connection).authorizer(Some(hook)).unwrap();
-    }
+        connection.authorizer(Some(hook)).unwrap();
+    };
+    install(&mut sqlite::lock(&databases.library));
+    install(&mut sqlite::lock(&databases.user.0));
 }
 
 /// One of every change, each a batch or call of its own.

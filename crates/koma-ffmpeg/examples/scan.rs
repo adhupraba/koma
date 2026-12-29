@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use koma_core::{Interrupt, MediaSource, SourceId, TitleKind, TitleOrder, TitleQuery};
 use koma_db::Databases;
 use koma_ffmpeg::FfmpegProbe;
-use koma_library::jobs::{JobServices, RunPolicy, run_ready_jobs};
+use koma_library::jobs::{JobServices, run_ready_jobs};
 use koma_library::scan::{scan_folder, scan_source};
 use koma_library::watch::{DEFAULT_DEBOUNCE, FolderWatcher, WatchAction};
 use koma_sources::LocalSource;
@@ -74,14 +74,7 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
         search: None,
         enrich: None,
     };
-    let jobs = run_ready_jobs(
-        &databases,
-        &services,
-        RunPolicy::default(),
-        SystemTime::now(),
-        usize::MAX,
-        &interrupt,
-    )?;
+    let jobs = run_ready_jobs(&databases, &services, SystemTime::now(), usize::MAX, &interrupt)?;
     let total_elapsed = scan_elapsed + job_start.elapsed();
     let counts = databases.library_counts()?;
 
@@ -184,14 +177,7 @@ fn watch_loop(
                 }
             }
         }
-        let _ = run_ready_jobs(
-            databases,
-            services,
-            RunPolicy::default(),
-            SystemTime::now(),
-            usize::MAX,
-            interrupt,
-        )?;
+        let _ = run_ready_jobs(databases, services, SystemTime::now(), usize::MAX, interrupt)?;
     }
     println!("watch stopped (timeout, interrupt, or disconnect)");
     Ok(())
@@ -232,14 +218,7 @@ fn run_bench(count: usize) -> Result<(), Box<dyn Error>> {
             search: None,
             enrich: None,
         };
-        let jobs = run_ready_jobs(
-            &databases,
-            &services,
-            RunPolicy::default(),
-            SystemTime::now(),
-            usize::MAX,
-            &interrupt,
-        )?;
+        let jobs = run_ready_jobs(&databases, &services, SystemTime::now(), usize::MAX, &interrupt)?;
         let job_elapsed = job_start.elapsed();
         let total = scan_elapsed + job_elapsed;
         println!(
