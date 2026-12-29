@@ -10,6 +10,7 @@ pub mod name;
 pub mod scan;
 pub mod scan_queue;
 pub mod score;
+pub mod source_states;
 mod title;
 pub mod watch;
 pub mod watch_plan;

@@ -34,6 +34,11 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing and matching through `koma_core::JobStore`,
   `MediaSource`, `MediaProbe` and `TitleSearch`, retrying transient failures with exponential backoff up to one hour
   ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)).
+- `source_states::{SourceStates, Seen}`: which source can be used. A source is `Checking` until a look at its root has
+  ended, then `Connected`, `Empty` (the root is empty and the library knows files of it) or `Away` (it cannot be
+  listed, or a look has been running for 10 s). A look that ends says whether the source is `Back` or whether another
+  device lies at its root (`Replaced`, at most once an hour). `all(now)` gives a `SourcesNow` in which the scanned
+  source is `Stuck` when it is away or one listing has been running for 30 s. The time is passed in.
 - `scan_queue::{ScanQueue, ScanTask}`: one waiting request for each source. The whole source takes in folders, and more
   than 16 folders become the whole source. `next(playing, usable)` gives the clean-up first, then what the user asked
   for, then the oldest; a source that cannot be used keeps its request, and while a video plays only what the user asked

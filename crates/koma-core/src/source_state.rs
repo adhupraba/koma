@@ -2,6 +2,16 @@
 
 use crate::SourceId;
 
+/// What a look at the root of a source finds. `koma-sources` makes it; it is here because `koma-library`, which decides
+/// with it, reaches sources only through types of this crate (ADR-0019).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootLook {
+    /// Whether the root has no entry at all.
+    pub empty: bool,
+    /// The device that the root lies on, `None` on systems that are not Unix.
+    pub device: Option<u64>,
+}
+
 /// Whether a source can be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceState {

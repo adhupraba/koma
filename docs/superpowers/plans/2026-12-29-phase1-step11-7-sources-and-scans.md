@@ -451,9 +451,9 @@ impl SourceStates {
 }
 ```
 
-- [ ] The rules of D17. `device` needs only `std::os::unix::fs::MetadataExt`.
-- [ ] The device number is taken over only by a look that says `Back` or `Replaced`, which is when the scan is asked for. A look within the hour says `AsBefore` and keeps the old number.
-- [ ] A look that ends for a removed source is ignored.
+- [x] The rules of D17. `device` needs only `std::os::unix::fs::MetadataExt`.
+- [x] The device number is taken over only by a look that says `Back` or `Replaced`, which is when the scan is asked for. A look within the hour says `AsBefore` and keeps the old number.
+- [x] A look that ends for a removed source is ignored.
 
 **Tests:** `an_empty_root_with_known_files_is_empty`, `an_empty_new_folder_is_connected`, `a_look_that_hangs_makes_it_away` (after 10 s, without any message; it comes back when the look ends), `a_scan_of_a_source_that_hangs_is_stuck`, `a_listing_that_hangs_is_stuck_although_the_root_answers` (one millisecond before 30 s and at 30 s; many short listings that take longer together are not; it runs again when the listing ends), `each_snapshot_has_a_higher_revision`, `another_device_is_replaced`, `a_device_that_changes_each_time_counts_once_an_hour`, `a_change_of_device_within_the_hour_is_made_up_for` (the look after the hour says `Replaced`), `the_first_look_counts_as_back`, `a_late_look_of_a_removed_source_is_ignored`; in `koma-sources` `a_root_that_is_a_file_is_an_error`, `a_look_reads_no_whole_folder` (a private part takes the iterator).
 

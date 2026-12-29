@@ -6,6 +6,10 @@ judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md
 [ADR-0028](../../adr/0028-diagnostics-without-telemetry.md), [ADR-0062](../../adr/0062-item-keys-and-file-identity.md),
 [ADR-0063](../../adr/0063-watch-history-follows-the-content.md), and [tables of library.db](2026-12-24-library-db-tables-design.md).
 
+> **Note, 2026-12-29:** since step 11, pull request 7b, `scan_folder` is `scan_folders`, which scans several folders of one
+> source and reads its files once, and a scan remembers at most 500,000 video files
+> ([plan of pull request 7](../plans/2026-12-29-phase1-step11-7-sources-and-scans.md), Task 7 and D21).
+
 ## 1. Scope
 `koma-core` gets the blocking traits `MediaSource`, `LibraryStore` and `LibraryWrite`, plus `Entry`, `EntryKind` and
 `fakes::MemorySource`. `koma-sources` implements `MediaSource` for `LocalSource`. `koma-db` adds `film_for_part` and
