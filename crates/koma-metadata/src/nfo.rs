@@ -21,6 +21,10 @@ pub const MAX_XML_NODES: u32 = 50_000;
 /// matching `koma-subs::ttml`).
 pub const MAX_XML_ATTRIBUTES: usize = 256;
 
+// `roxmltree 0.21.3` copies all inherited namespaces into every element that declares one, so that the memory grows with
+// the square of the declarations. Depth is only checked after parsing, so the declarations are counted before it.
+const MAX_XML_NAMESPACES: usize = 64;
+
 // What is kept of a file goes into the database and onto pages, so it has limits of its own, in letters and entries.
 const MAX_NAME_LETTERS: usize = 500;
 const MAX_OVERVIEW_LETTERS: usize = 10_000;
@@ -53,8 +57,8 @@ pub enum NfoDocument {
 /// long lists shortened.
 ///
 /// Rejects inputs larger than [`MAX_NFO_BYTES`], DTD declarations, entity expansion, documents deeper than
-/// [`MAX_XML_DEPTH`], documents exceeding [`MAX_XML_NODES`], or elements with more than [`MAX_XML_ATTRIBUTES`]
-/// attributes (ADR-0026). The limits count for the whole file.
+/// [`MAX_XML_DEPTH`], documents exceeding [`MAX_XML_NODES`], elements with more than [`MAX_XML_ATTRIBUTES`]
+/// attributes, or files with the word `xmlns` more than 64 times (ADR-0026). The limits count for the whole file.
 ///
 /// # Errors
 /// Returns [`MetadataError::NfoLimit`] when a security limit is exceeded, and [`MetadataError::InvalidNfo`] for
@@ -67,6 +71,10 @@ pub fn parse_nfo(bytes: &[u8]) -> Result<Vec<NfoDocument>, MetadataError> {
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let text = &text[..text.rfind('>').map_or(0, |last| last + 1)];
     check_attribute_count(text)?;
+    // A declaration cannot be written without this word, so counting it anywhere in the file is enough.
+    if text.matches("xmlns").nth(MAX_XML_NAMESPACES).is_some() {
+        return Err(MetadataError::NfoLimit);
+    }
     match parse_xml(text) {
         Ok(doc) => read_root(doc.root_element()),
         Err(MetadataError::NfoLimit) => Err(MetadataError::NfoLimit),
@@ -812,6 +820,39 @@ mod tests {
         let mut long = b"<movie/><movie/>".to_vec();
         long.resize(MAX_NFO_BYTES + 1, b' ');
         assert_eq!(parse_nfo(&long), limit);
+    }
+
+    #[test]
+    fn many_namespaces_are_refused_before_parsing() {
+        // Every element that declares a namespace copies all that it inherits, so that a small file takes hundreds of
+        // megabytes. One shape nests such elements, however deep: the file need not even be complete.
+        let deep: String = (0..=MAX_XML_NAMESPACES)
+            .map(|number| format!("<a xmlns:n{number}='u'>"))
+            .collect::<Vec<_>>()
+            .concat();
+        assert_eq!(parse_nfo(deep.as_bytes()), Err(MetadataError::NfoLimit));
+        // The other stays within the depth limit: many namespaces above many elements that declare one.
+        let declarations: String = (0..40)
+            .map(|number| format!(" xmlns:n{number}='u'"))
+            .collect::<Vec<_>>()
+            .concat();
+        let wide = format!(
+            "<movie{declarations}>{}</movie>",
+            "<a xmlns:m='u'/>".repeat(40)
+        );
+        assert_eq!(parse_nfo(wide.as_bytes()), Err(MetadataError::NfoLimit));
+        // At the limit and one more, also when the documents stand one after another.
+        assert_eq!(MAX_XML_NAMESPACES, 64);
+        let children = |count: usize| "<a xmlns:m='u'/>".repeat(count);
+        let at = format!("<movie>{}</movie>", children(MAX_XML_NAMESPACES));
+        assert_eq!(parse_nfo(at.as_bytes()).unwrap().len(), 1);
+        let over = format!("<movie>{}</movie>", children(MAX_XML_NAMESPACES + 1));
+        assert_eq!(parse_nfo(over.as_bytes()), Err(MetadataError::NfoLimit));
+        let two = format!(
+            "<movie>{}</movie><movie/>",
+            children(MAX_XML_NAMESPACES + 1)
+        );
+        assert_eq!(parse_nfo(two.as_bytes()), Err(MetadataError::NfoLimit));
     }
 
     #[test]
