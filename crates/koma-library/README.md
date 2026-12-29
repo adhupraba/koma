@@ -30,12 +30,13 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - `fingerprint::WINDOW` (64 KiB) and `fingerprint::compute(stream, expected_size) -> Result<Option<[u8; 32]>, SourceError>`:
   computes the SHA-256 fingerprint over the first and last 64 KiB (whole file up to 128 KiB, `Ok(None)` for 0-byte
   files or size mismatches, [ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)).
-- `jobs::{INITIAL_BACKOFF, MAX_BACKOFF, backoff_delay, JobServices, EnrichServices, RunPolicy, StepOutcome, RunReport,
-  run_next_job, run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing, matching and enrichment
-  through `koma_core::JobStore`, `MediaSource`, `MediaProbe`, `TitleSearch`, `DetailsSource` and `PictureStore`,
-  retrying transient failures with exponential backoff up to one hour
-  ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)). Without `EnrichServices` enrichment jobs stay queued and
-  matching reads no NFO file.
+- `jobs::{INITIAL_BACKOFF, PROVIDER_BACKOFF, backoff_delay, JobServices, EnrichServices, StepOutcome, RunReport,
+  pick_job, run_job, run_next_job, run_ready_jobs, defer_job}`: runs persistent priority jobs for fingerprinting,
+  probing, matching and enrichment through `koma_core::JobStore`, `MediaSource`, `MediaProbe`, `TitleSearch`,
+  `DetailsSource` and `PictureStore`, retrying transient failures with exponential backoff up to `LONGEST_WAIT`
+  (one hour, [ADR-0027](../../docs/adr/0027-data-lifecycle.md)) and waiting at least `PROVIDER_BACKOFF` (five minutes)
+  when an enrichment hits a provider outage. Without `EnrichServices` enrichment jobs stay queued and matching reads no
+  NFO file.
 - With them a match reads the NFO file first: its ids, then its title, then the file name. The enrichment of an item
   ([step 11 design](../../docs/superpowers/specs/2026-12-28-step11-app-integration-design.md), §4.4) takes the NFO
   file and the pictures beside the video, asks the provider for the details of its match, and saves details and pictures
@@ -75,10 +76,13 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   stat-changed and returned un-fingerprinted files, `Probe` for new and stat-changed files, and `Match` immediately
   only for 0-byte new films (not extra parts) and episodes; non-empty files enqueue `Match` after fingerprinting so
   watch history on the content key is preserved (ADR-0063).
-- `jobs` pauses fingerprinting and probing while `RunPolicy::playing_item` is set, never rekeys the playing item (it
-  re-enqueues its `Match` job when its parent show matches), propagates the show's actual stored TMDB key inside the
-  match transaction, preserves `jobs_file_changed` backoff resets on concurrent stat changes, deduplicates search
-  candidates by `ItemKey`, and leaves interrupted jobs ready without bumping retry attempts.
+- `jobs` checks `JobWrite::playing_item` inside the write transaction for `run_fingerprint` and `write_match` (and
+  checks `JobStore::playing_item` before running `probe` and `enrich`), pauses
+  fingerprinting, probing and enrichment while playback is active, never rekeys or drops the playing item (rolling back
+  and deferring if another copy's match would change or remove its key), propagates the show's actual stored TMDB key
+  inside the match transaction, preserves `jobs_file_changed` backoff resets on concurrent stat changes, deduplicates
+  search candidates by `ItemKey`, and leaves interrupted jobs ready without bumping retry attempts. `defer_job` passes
+  `job.attempts` so a reset triggered meanwhile wins.
 - An empty root listing on a source with known files, or a failed root listing, is treated as unavailable and writes
   nothing. Links and `Other` entries are never followed and never treated as deleted. Missing files are marked gone
   before returned, changed or new files are saved.

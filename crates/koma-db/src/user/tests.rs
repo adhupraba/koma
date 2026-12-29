@@ -365,27 +365,6 @@ fn count(user: &UserDb) -> i64 {
 }
 
 #[test]
-fn a_forgotten_state_is_gone_unless_it_was_played_since() {
-    let folder = Folder::new();
-    let databases = folder.open();
-    let user = databases.user();
-    let keys = [1, 2, 3, 4].map(ItemKey::movie);
-    mark(user, &keys[0], true);
-    for (key, millis) in keys[1..].iter().zip([999, 1_000, 5]) {
-        let time = UNIX_EPOCH + Duration::from_millis(millis);
-        user.set_position(key, MediaTime::from_nanos(1), time)
-            .unwrap();
-    }
-    let forget: Vec<_> = keys[..3]
-        .iter()
-        .map(|key| key.as_str().to_owned())
-        .collect();
-    user.forget(&forget, 1_000).unwrap();
-    let left = keys.map(|key| user.item_state(&key).unwrap() != ItemState::default());
-    assert_eq!(left, [false, false, true, true]);
-}
-
-#[test]
 fn offline_mode_is_off_until_it_is_turned_on() {
     let folder = Folder::new();
     assert_eq!(folder.open().user().offline_mode(), Ok(false));

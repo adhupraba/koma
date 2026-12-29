@@ -1,12 +1,15 @@
 //! Background library jobs, media probing and title search contracts (ADR-0019, ADR-0027, ADR-0031).
 
 use std::fmt;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::{
     FileId, FileStat, Interrupt, ItemId, ItemKey, ItemMetadata, LibraryFile, MediaSource,
     MediaTime, SourceError, SourceId, StoreError, VPath,
 };
+
+/// No job is told to wait longer. A longer time was written with a wrong clock.
+pub const LONGEST_WAIT: Duration = Duration::from_hours(1);
 
 /// Dynamic range classification stored on a probed file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -334,6 +337,9 @@ impl fmt::Debug for DetailsItem {
 /// The library database operations needed by the job runner and workers. Blocking by design; callers run it off
 /// the UI thread (ADR-0031).
 pub trait JobStore: Send + Sync {
+    /// Returns the item currently playing, if any.
+    fn playing_item(&self) -> Option<ItemId>;
+
     /// Loads the file row for `file`, including gone files.
     ///
     /// # Errors
@@ -410,6 +416,9 @@ pub trait JobStore: Send + Sync {
 
 /// Writes performed inside one [`JobStore::write_jobs`] transaction.
 pub trait JobWrite {
+    /// Returns the item currently playing, if any, as read under the library lock of this transaction.
+    fn playing_item(&self) -> Option<ItemId>;
+
     /// Stores the SHA-256 fingerprint for `file` if it still has `stat` and is not gone.
     ///
     /// # Errors
@@ -513,11 +522,17 @@ pub trait JobWrite {
     /// Fails when the store cannot be written.
     fn complete_job(&self, job: JobId) -> Result<(), StoreError>;
 
-    /// Records a failed attempt for `job` and schedules its next retry at `not_before`.
+    /// Records a failed attempt for `job` and schedules its next retry at `not_before`, only while its stored attempt
+    /// count still equals `expected_attempts`.
     ///
     /// # Errors
     /// Fails when the store cannot be written.
-    fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), StoreError>;
+    fn fail_job(
+        &self,
+        job: JobId,
+        expected_attempts: u32,
+        not_before: SystemTime,
+    ) -> Result<(), StoreError>;
 }
 
 #[cfg(test)]

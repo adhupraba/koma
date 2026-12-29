@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use koma_core::{Interrupt, MediaSource, SourceId, TitleKind, TitleOrder, TitleQuery};
 use koma_db::Databases;
 use koma_ffmpeg::FfmpegProbe;
-use koma_library::jobs::{JobServices, RunPolicy, run_ready_jobs};
+use koma_library::jobs::{JobServices, run_ready_jobs};
 use koma_library::scan::{scan_folders, scan_source};
 use koma_library::watch::{FolderWatcher, WatchAction, WatchInbox};
 use koma_sources::LocalSource;
@@ -78,7 +78,6 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
     let jobs = run_ready_jobs(
         &databases,
         &services,
-        RunPolicy::default(),
         SystemTime::now(),
         usize::MAX,
         &interrupt,
@@ -192,7 +191,6 @@ fn watch_loop(
         let _ = run_ready_jobs(
             databases,
             services,
-            RunPolicy::default(),
             SystemTime::now(),
             usize::MAX,
             interrupt,
@@ -240,7 +238,6 @@ fn run_bench(count: usize) -> Result<(), Box<dyn Error>> {
         let jobs = run_ready_jobs(
             &databases,
             &services,
-            RunPolicy::default(),
             SystemTime::now(),
             usize::MAX,
             &interrupt,

@@ -21,8 +21,11 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   it changed as `Marked`; `undo(&marked)` puts it back. `finish(file, now)` marks what a file holds as watched at the end of
   a video.
 - `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
-- `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)` and
-  `next_job(now, kinds, skip_item)`: reads for probing, matching and the persistent priority job queue.
+- `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)`,
+  `next_job(now, kinds, skip_item)` (also picking jobs whose `not_before` is more than `LONGEST_WAIT` ahead),
+  `retry_source(source)` (resets `attempts` and `not_before` for all jobs of a source, leaving `misses`), and
+  `set_playing(item)` (records the playing item under the library lock and returns its key): reads and controls for
+  probing, matching and the persistent priority job queue.
 - For the enrichment job: `details_item(item)`, `folder_is_shared(item, source, folder, by_shows)` (whether the
   folder, or one below it, holds a file of another item; with `by_shows` only an episode of another show counts) and
   `queue_old_details(now)`, which queues the matched titles whose details are due
@@ -39,7 +42,7 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
     It takes a match back, gives each version its own item again and returns the items that have the files now;
   - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `save_metadata(item, metadata)`,
     `save_details(item, metadata, saved)`, `item_is(item, key, state)`, `count_miss(job)`, `item_key(item)`, `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
-    `fail_job(job, not_before)`.
+    `fail_job(job, expected_attempts, not_before)` (updates only while `attempts` matches `expected_attempts`).
 - `Databases` implements `koma_core::LibraryStore` and `koma_core::JobStore`; `LibraryBatch` implements
   `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`).
 - What the screens show, as ids:
@@ -49,10 +52,12 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   - `next_episode(episode)` for Up next, `episode_to_play(show)` for Play on a show;
   - `search(text)`, `folder_items(source, folder)`, `to_review()`.
 - And what to show of them: `cards(ids)`, `genres(kind)` with a title for each, `item_details(item)`,
-  `item_files(item)` with the id of each file, `source_files()`, `library_counts()`. Of all these questions only
+  `item_files(item)` with the id of each file, `source_files()`, `has_files(source)`, `library_folders()`, `library_counts()`. Of all these questions only
   `cards` and `item_details` answer for an item that is gone, left out or of a removed source, because they answer for
   any id they are given.
-- `Databases::clean_up(now)`: forgets what has been missing for 30 days, and the files of removed sources.
+- `Databases::clean_up(now) -> bool`: forgets up to 200 files per transaction (removed sources first, then files missing
+  for 30 days once every source was listed since) and items without files, returning whether more work remains. User
+  history in `user.db` and `old_keys` stay ([ADR-0073](../../docs/adr/0073-keep-user-history-until-removed.md)).
 - `look_at_user(folder)`: tells before `open` whether `user.db` is missing and how many backups there are, as `UserFile`.
   It reads names and sizes only, so a program can ask the user first and a kill while it asks loses nothing.
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
@@ -98,8 +103,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - Any thread can use `Databases`. Each file has one connection behind its own lock for changes. A batch holds the lock of `library.db` and takes that of
   `user.db` for one change at a time, never the other way round; so saving a position never waits for a scan, and the two cannot block each other.
   Inside `write` neither `write`, `files` nor `clean_up` may be used, because the lock is not reentrant.
-- When a key changes or state is deleted, `user.db` is committed before `library.db` (ADR-0062). What fails in between is done again.
-- The 30 days are counted in `library.db` (`files.gone`, `old_keys`), so a new one deletes nothing.
+- When a key changes, `user.db` is committed before `library.db` (ADR-0062). What fails in between is done again.
+- User history (`user_state`, `choices`) and `old_keys` are never deleted automatically ([ADR-0073](../../docs/adr/0073-keep-user-history-until-removed.md)); `files.gone` counts 30 days in `library.db` only for rebuildable rows.
 - The scanner puts a file and its items into one batch, marks missing files before it stores fingerprints, neither lists nor marks files
   in folders that are left out, treats a source whose root is missing, or empty although files are known in it, as unavailable, and calls `listed` only for a listing without errors, with the time it started.
 - No key of an item changes while it plays, or the player asks for the key again: it saves the position under the key it has.

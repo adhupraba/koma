@@ -150,7 +150,9 @@ impl From<std::io::Error> for SourceError {
             | K::NotConnected
             | K::HostUnreachable
             | K::NetworkUnreachable
-            | K::NetworkDown => SourceError::Unavailable,
+            | K::NetworkDown
+            | K::StaleNetworkFileHandle
+            | K::ResourceBusy => SourceError::Unavailable,
             kind => SourceError::Io(kind),
         }
     }
@@ -193,6 +195,16 @@ mod tests {
         }
         assert_eq!(map(K::Interrupted), SourceError::Io(K::Interrupted));
         assert_eq!(map(K::UnexpectedEof), SourceError::Io(K::UnexpectedEof));
+    }
+
+    #[test]
+    fn a_stale_handle_is_no_missing_file() {
+        use std::io::{Error, ErrorKind as K};
+        for kind in [K::StaleNetworkFileHandle, K::ResourceBusy] {
+            let mapped = SourceError::from(Error::from(kind));
+            assert_eq!(mapped, SourceError::Unavailable, "{kind:?}");
+            assert_ne!(mapped, SourceError::NotFound, "{kind:?}");
+        }
     }
 
     #[test]

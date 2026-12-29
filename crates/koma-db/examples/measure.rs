@@ -573,7 +573,7 @@ fn long_shows(databases: &Databases, source: SourceId) -> Result<(), DbError> {
     let later = SystemTime::now() + Duration::from_hours(31 * 24);
     databases.write(later, |batch| batch.listed(source, later))?;
     let started = Instant::now();
-    databases.clean_up(later)?;
+    while databases.clean_up(later)? {}
     println!(
         "{} files that were gone cleaned up in {:.1?}",
         files.len(),

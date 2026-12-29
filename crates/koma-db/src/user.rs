@@ -373,21 +373,6 @@ impl UserDb {
             [item, episode, key],
         )
     }
-
-    /// Deletes the state of these items, except of those whose position was saved at `before` (milliseconds since 1970)
-    /// or later.
-    pub(crate) fn forget(&self, keys: &[String], before: i64) -> Result<(), DbError> {
-        let mut connection = self.connection();
-        let forgotten = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .and_then(|transaction| {
-                let sql = "DELETE FROM user_state WHERE key = ?1 AND ifnull(played, 0) < ?2";
-                keys.iter()
-                    .try_for_each(|key| transaction.execute(sql, (key, before)).map(drop))
-                    .and_then(|()| transaction.commit())
-            });
-        DbFile::User.sqlite(forgotten)
-    }
 }
 
 /// Settings. One that was never set, or holds a value that this Koma does not know, has its default.

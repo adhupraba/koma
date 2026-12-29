@@ -37,7 +37,7 @@ Claude with the owner's delegation.
 | [0024](0024-marquee-visual-design.md) | Marquee visual design | Accepted (owner, 2026-12-01); glass over video is rendered per 0025 |
 | [0025](0025-video-and-ui-composition.md) | Video and UI composition (one layer in phase 1; HDR output in phase 2) | Accepted for phase 1 (2026-12-06); HDR output is decided in phase 2 by a superseding ADR (S7 or S8) |
 | [0026](0026-security-model.md) | Security model | Accepted; superseded in part by 0052 (2026-12-20) |
-| [0027](0027-data-lifecycle.md) | Data lifecycle | Accepted; superseded in part by 0066 (2026-12-28) |
+| [0027](0027-data-lifecycle.md) | Data lifecycle | Accepted; superseded in part by 0066 (2026-12-28) and 0073 (2026-12-29) |
 | [0028](0028-diagnostics-without-telemetry.md) | Diagnostics without telemetry | Accepted |
 | [0029](0029-network-tls-and-credentials.md) | Network, TLS and credentials | Accepted |
 | [0030](0030-supply-chain-and-release-engineering.md) | Supply chain and release engineering | Accepted (superseded in part by 0058, 2026-12-23) |
@@ -72,8 +72,8 @@ Claude with the owner's delegation.
 | [0059](0059-unsafe-in-generated-slint-code.md) | Unsafe code in generated Slint modules; refines 0019, 0046 and 0049 | Accepted (2026-12-23, owner approval) |
 | [0060](0060-grids-create-their-own-cells.md) | Grids create their own cells instead of a `ListView` of rows | Accepted (2026-12-23) |
 | [0061](0061-mutants-of-other-systems-left-out.md) | Mutants of code for other systems are left out; refines 0008 | Accepted (2026-12-23) |
-| [0062](0062-item-keys-and-file-identity.md) | Item keys and file identity; refines 0027 | Accepted (2026-12-24) |
-| [0063](0063-watch-history-follows-the-content.md) | Watch history follows the content and stays with removed sources; refines 0027 and 0062 | Accepted; superseded in part by 0070 (2026-12-29) |
+| [0062](0062-item-keys-and-file-identity.md) | Item keys and file identity; refines 0027 | Accepted; refined by 0073 (2026-12-29) |
+| [0063](0063-watch-history-follows-the-content.md) | Watch history follows the content and stays with removed sources; refines 0027 and 0062 | Accepted; superseded in part by 0070 (2026-12-29) and 0073 (2026-12-29) |
 | [0064](0064-bsl-1-0-for-xxhash-rust.md) | Boost Software License 1.0 for `xxhash-rust` (`notify 9.0.1`); refines 0010 | Accepted (2026-12-24) |
 | [0065](0065-ureq-rustls-and-ring-for-koma-net.md) | `ureq`, `rustls` with `ring`, and `webpki-root-certs` exception for `koma-net`; refines 0010 and 0029 | Accepted (2026-12-25) |
 | [0066](0066-named-threads-instead-of-tokio.md) | Named threads and channels instead of Tokio, and the shutdown order; supersedes 0027 and 0031 in part | Accepted (2026-12-28, Claude under the owner's delegation); superseded in part by 0072 (2026-12-29) |
@@ -83,3 +83,4 @@ Claude with the owner's delegation.
 | [0070](0070-the-files-own-details-as-a-choice.md) | The file's own details are a choice; supersedes 0063 in part, refines 0062 | Accepted (2026-12-29, Claude under the owner's delegation) |
 | [0071](0071-details-and-pictures-kept-for-180-days.md) | Details and pictures of other services are kept for at most 180 days; refines 0027 and 0029 | Accepted (2026-12-29, Claude under the owner's delegation) |
 | [0072](0072-a-late-artwork-worker-does-not-keep-the-databases-open.md) | A late artwork worker does not keep the databases open; supersedes 0066 in part | Accepted (2026-12-29, Claude under the owner's delegation) |
+| [0073](0073-keep-user-history-until-removed.md) | Keep user history until the user removes it; supersedes 0027 and 0063 in part, refines 0062 | Accepted (2026-12-29, Claude under the owner's delegation) |

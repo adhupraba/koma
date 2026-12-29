@@ -1,6 +1,7 @@
 # ADR-0027: Data lifecycle
 
-- **Status:** Accepted; superseded in part by [ADR-0066](0066-named-threads-instead-of-tokio.md) (2026-12-28)
+- **Status:** Accepted; superseded in part by [ADR-0066](0066-named-threads-instead-of-tokio.md) (2026-12-28) and
+  [ADR-0073](0073-keep-user-history-until-removed.md) (2026-12-29)
 - **Date:** 2026-12-01
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-03 (design approval)
 - **Related:** [ADR-0006](0006-sqlite-library-database.md), [ADR-0021](0021-media-server-libraries.md)

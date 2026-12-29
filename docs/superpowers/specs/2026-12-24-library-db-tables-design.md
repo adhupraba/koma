@@ -4,6 +4,9 @@ Status: built on `feat/db-library-tables` under the owner's delegation, 2026-12-
 judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md), [ADR-0027](../../adr/0027-data-lifecycle.md),
 [ADR-0062](../../adr/0062-item-keys-and-file-identity.md), [ADR-0063](../../adr/0063-watch-history-follows-the-content.md) and the [tables of user.db](2026-12-24-user-db-tables-design.md).
 
+**Note, 2026-12-29:** step 11, pull request 7a ([ADR-0073](../../adr/0073-keep-user-history-until-removed.md)) stops
+`clean_up` from deleting `user_state` or pruning `old_keys`, and runs it in steps of at most 200 files.
+
 **Note, 2026-12-29:** step 11, pull request 5c ([plan](../plans/2026-12-29-phase1-step11-5-enrichment.md)) adds version 4
 of `library.db`: `items.enriched`, the job kind `enrich` and `jobs.misses` (the table `jobs` is made anew) and the
 triggers `enrich_added`, `enrich_changed` and `enrich_stale`. Versions 1 to 3 do not change any more.
