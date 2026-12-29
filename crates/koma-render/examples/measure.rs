@@ -786,7 +786,9 @@ fn measure_art_frames(
         print_summary("of it the 4K copies:", &mut copies_ms, true);
         print_summary("of it the pictures:", &mut pictures_ms, true);
     }
-    print_summary("worker stage each:", &mut stage_ms, true);
+    if count > 0 {
+        print_summary("worker stage each:", &mut stage_ms, true);
+    }
     println!("  frames that waited for the GPU: {waits}");
     Ok(())
 }
@@ -813,6 +815,8 @@ fn measure_art(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), Box<dyn
     let in_a_frame =
         |width: u32, height: u32| (ART_FRAME_BYTES / (width * height * 4)).min(ART_FRAME_PICTURES);
     let shapes = [
+        // The frame itself: an empty submit and its callbacks, beside threads that stage rows. No count goes below it.
+        ("pictures (the frame alone)", (64, 96), 0),
         ("posters", (200, 300), in_a_frame(200, 300)),
         ("list rows", (64, 96), in_a_frame(64, 96)),
         ("backdrop", (1920, 1080), 1),
