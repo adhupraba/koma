@@ -191,7 +191,9 @@ pub(crate) const CURRENT: Schemas = Schemas {
             photo_hash TEXT,
             PRIMARY KEY (item, place)
         ) STRICT, WITHOUT ROWID;
-        -- added of a show is the latest of its episodes, which triggers keep. An equal time writes nothing.
+        -- added of a show is the latest of its episodes, which triggers keep. An equal time writes nothing. The index gives
+        -- them that time without a walk through the episodes.
+        CREATE INDEX episodes_by_added ON items (show, added) WHERE show IS NOT NULL;
         UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
             WHERE kind = 'show';
         CREATE TRIGGER show_grew AFTER INSERT ON items WHEN new.show IS NOT NULL BEGIN

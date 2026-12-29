@@ -2130,6 +2130,15 @@ fn lists_come_from_indexes() {
         progress.contains("SEARCH e USING COVERING INDEX episodes_by_show (show=?)"),
         "{progress}"
     );
+    // The triggers that keep the time of a show take the latest of its episodes from an index.
+    let latest = plan(
+        &library,
+        "UPDATE items SET added = (SELECT max(e.added) FROM items e WHERE e.show = items.id) WHERE id = ?1",
+    );
+    assert!(
+        latest.contains("SEARCH e USING COVERING INDEX episodes_by_added (show=?)"),
+        "{latest}"
+    );
     let refresh_files = plan(&library, REFRESH_HIDDEN_FILES);
     assert!(
         refresh_files.contains("USING COVERING INDEX files_gone"),

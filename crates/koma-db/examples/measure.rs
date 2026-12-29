@@ -4,7 +4,8 @@
 //! temporary folder, asks every question 200 times, and prints the median, the 95th percentile and the longest time in
 //! milliseconds. It then asks the shelf questions again while another thread writes a long batch. Further libraries have
 //! half of their files hidden, or every title added at the same time, as after a first scan. At the end it times what the
-//! user and the player change on the first two libraries.
+//! user and the player change on the first two libraries, and what happens to two shows of many episodes that get one
+//! match and are cleaned up later.
 
 // A developer benchmark reports on the terminal.
 #![allow(clippy::print_stdout)]
@@ -18,8 +19,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{
-    Credit, CreditRole, FileStat, HdrKind, ItemId, ItemKey, ItemKind, ItemMetadata, MediaTime,
-    ProbeInfo, Progress, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    Credit, CreditRole, FileId, FileStat, HdrKind, ItemId, ItemKey, ItemKind, ItemMetadata,
+    MediaTime, ProbeInfo, Progress, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use koma_db::{Databases, DbError, LibraryBatch};
 use rusqlite::Connection;
@@ -34,6 +35,8 @@ const CREDITS: usize = 20;
 const FILMS_TAKEN_BACK: usize = 20;
 const SHOWS_TAKEN_BACK: usize = 5;
 const SHOW_EPISODES: usize = 300;
+/// The episodes of each of the two shows that are made one.
+const LONG_SHOW: usize = 5_000;
 /// Ten batches a day, so that titles are not all equally old: the 500 of one batch share the time they were added.
 const BETWEEN_BATCHES: Duration = Duration::from_mins(144);
 /// How many genres of a first scan have one film and one show each, those added to the library first.
@@ -151,6 +154,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             asked.map_err(Box::<dyn Error>::from)
         })?;
         changes(&databases, source)?;
+        long_shows(&databases, source)?;
     }
     for count in [10_000, 50_000] {
         half_hidden(count)?;
@@ -543,6 +547,68 @@ fn keep_names(databases: &Databases, name: &str, items: &[ItemId]) -> Result<(),
     }
     report(name, times, rows);
     Ok(())
+}
+
+/// Gives two shows of many episodes one match, which makes them one, and cleans that show up when its files have been
+/// gone for a month.
+fn long_shows(databases: &Databases, source: SourceId) -> Result<(), DbError> {
+    let key = ItemKey::show(4_000_000);
+    let mut files = Vec::new();
+    let second = databases.write(SystemTime::now(), |batch| {
+        let first = long_show(batch, source, 0, &mut files)?;
+        batch.set_match(first, &key, false)?;
+        long_show(batch, source, 1, &mut files)
+    })?;
+    let started = Instant::now();
+    databases.write(SystemTime::now(), |batch| {
+        batch.set_match(second, &key, false)
+    })?;
+    println!(
+        "two shows of {LONG_SHOW} episodes made one in {:.1?}",
+        started.elapsed()
+    );
+    databases.write(SystemTime::now(), |batch| {
+        files.iter().try_for_each(|&file| batch.file_gone(file))
+    })?;
+    let later = SystemTime::now() + Duration::from_hours(31 * 24);
+    databases.write(later, |batch| batch.listed(source, later))?;
+    let started = Instant::now();
+    databases.clean_up(later)?;
+    println!(
+        "{} files that were gone cleaned up in {:.1?}",
+        files.len(),
+        started.elapsed()
+    );
+    Ok(())
+}
+
+/// A show without a match and its episodes, whose files are noted in `files`.
+fn long_show(
+    batch: &LibraryBatch<'_>,
+    source: SourceId,
+    number: usize,
+    files: &mut Vec<FileId>,
+) -> Result<ItemId, DbError> {
+    let name = format!("Long Show {number}");
+    let key = ItemKey::unmatched_show(&name, None).unwrap_or_else(|| ItemKey::show(1));
+    let show = batch.add_show(&key, &name, None)?;
+    for index in number * LONG_SHOW..(number + 1) * LONG_SHOW {
+        let stat = FileStat {
+            size: size(4_000_000 + index),
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        let file = batch.save_file(&path(source, &format!("Long/{index}.mkv")), stat)?;
+        let kind = ItemKind::Episode {
+            show,
+            season: Some((index / 100 + 1) as u16),
+            episode: (index % 100 + 1) as u16,
+        };
+        let item = batch.add_item(kind, &name, None)?;
+        batch.add_part(item, file, 1)?;
+        batch.set_fingerprint(file, stat, &hash(4_000_000 + index))?;
+        files.push(file);
+    }
+    Ok(show)
 }
 
 /// A film with a match and two versions, from the files `number` and the one after it.
