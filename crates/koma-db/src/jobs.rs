@@ -6,7 +6,7 @@ use koma_core::{
     CLOCK_TOLERANCE, DetailsItem, FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey,
     ItemMetadata, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, LibraryFile, MatchItem,
     MatchItemKind, MatchState, MediaTime, ProbeInfo, REFRESH_DETAILS_AFTER,
-    REFRESH_INCOMPLETE_AFTER, SourceId, StoreError, VPath, job_priority,
+    REFRESH_INCOMPLETE_AFTER, Saved, SourceId, StoreError, VPath, job_priority,
 };
 use rusqlite::{OptionalExtension, Row};
 
@@ -176,7 +176,7 @@ impl Databases {
                 .into_iter()
                 .map(|(source, path)| stored_path(source, path))
                 .collect::<Result<_, _>>()?,
-            saved: saved.map(from_millis),
+            saved: saved_from(saved),
         }))
     }
 
@@ -282,7 +282,7 @@ impl Databases {
         let want_probe = kinds.contains(&JobKind::Probe);
         let want_match = kinds.contains(&JobKind::Match);
         let want_enrich = kinds.contains(&JobKind::Enrich);
-        let sql = "SELECT id, kind, target, priority, attempts, not_before
+        let sql = "SELECT id, kind, target, priority, attempts, not_before, misses
             FROM jobs
             WHERE not_before <= ?1
               AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match')
@@ -457,6 +457,15 @@ impl LibraryBatch<'_> {
         self.run(sql, (kind, id, priority)).map(drop)
     }
 
+    /// Counts a run of `job` that comes back for a picture alone.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn count_miss(&self, job: JobId) -> Result<(), DbError> {
+        self.run("UPDATE jobs SET misses = misses + 1 WHERE id = ?1", [job.0])
+            .map(drop)
+    }
+
     /// Deletes a completed job.
     ///
     /// # Errors
@@ -477,6 +486,11 @@ impl LibraryBatch<'_> {
 }
 
 impl JobStore for Databases {
+    fn item_metadata(&self, item: ItemId) -> Result<Option<ItemMetadata>, StoreError> {
+        let details = Databases::item_details(self, item).map_err(to_store_error)?;
+        Ok(details.map(|details| details.metadata))
+    }
+
     fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, StoreError> {
         Databases::details_item(self, item).map_err(to_store_error)
     }
@@ -537,8 +551,17 @@ impl JobWrite for LibraryBatch<'_> {
         LibraryBatch::item_is(self, item, key, state).map_err(to_store_error)
     }
 
-    fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), StoreError> {
-        LibraryBatch::save_details(self, item, metadata).map_err(to_store_error)
+    fn save_details(
+        &self,
+        item: ItemId,
+        metadata: &ItemMetadata,
+        saved: Saved,
+    ) -> Result<(), StoreError> {
+        LibraryBatch::save_details(self, item, metadata, saved).map_err(to_store_error)
+    }
+
+    fn count_miss(&self, job: JobId) -> Result<(), StoreError> {
+        LibraryBatch::count_miss(self, job).map_err(to_store_error)
     }
 
     fn set_fingerprint(
@@ -648,6 +671,26 @@ fn match_state(state: &str) -> MatchState {
     }
 }
 
+/// What the column `items.enriched` says.
+fn saved_from(enriched: Option<i64>) -> Saved {
+    match enriched {
+        None => Saved::Never,
+        Some(0) => Saved::Empty,
+        Some(1) => Saved::Files,
+        Some(at) => Saved::Provider(from_millis(at)),
+    }
+}
+
+/// The value of the column `items.enriched` for `saved`.
+pub(crate) fn enriched(saved: Saved) -> Option<i64> {
+    match saved {
+        Saved::Never => None,
+        Saved::Empty => Some(0),
+        Saved::Files => Some(1),
+        Saved::Provider(at) => Some(millis(at)),
+    }
+}
+
 /// A time as the queue and the items store it, in milliseconds since 1970.
 fn from_millis(millis: i64) -> SystemTime {
     UNIX_EPOCH + Duration::from_millis(u64::try_from(millis).unwrap_or(0))
@@ -663,8 +706,8 @@ fn target_parts(target: JobTarget) -> (&'static str, i64) {
 }
 
 fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
-    <(i64, String, i64, i32, i64, i64)>::try_from(row).map(
-        |(id, kind, target, priority, attempts, not_before)| {
+    <(i64, String, i64, i32, i64, i64, i64)>::try_from(row).map(
+        |(id, kind, target, priority, attempts, not_before, misses)| {
             let target = match kind.as_str() {
                 "fingerprint" => JobTarget::Fingerprint(FileId(target)),
                 "probe" => JobTarget::Probe(FileId(target)),
@@ -676,6 +719,7 @@ fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
                 target,
                 priority,
                 attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
+                misses: u32::try_from(misses).unwrap_or(u32::MAX),
                 not_before: from_millis(not_before),
             }
         },

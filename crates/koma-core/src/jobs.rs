@@ -222,6 +222,8 @@ pub struct Job {
     pub priority: i32,
     /// Number of failed attempts recorded so far.
     pub attempts: u32,
+    /// How often an enrichment job has come back for a picture alone.
+    pub misses: u32,
     /// Earliest time this job may be attempted again.
     pub not_before: SystemTime,
 }
@@ -300,8 +302,21 @@ pub struct DetailsItem {
     pub state: MatchState,
     /// Its files that are there, the first version first; of a show those of its episodes.
     pub files: Vec<VPath>,
-    /// When details were last saved.
-    pub saved: Option<SystemTime>,
+    /// What was saved last.
+    pub saved: Saved,
+}
+
+/// What the details of an item that were saved came from. It decides what a later run keeps (ADR-0071).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// Nothing was saved, or not for the key that the item has now.
+    Never,
+    /// Saved, when neither the files nor a provider had anything to say.
+    Empty,
+    /// The files of the user alone, which do not get old.
+    Files,
+    /// A provider answered. The time is that of the oldest thing of it that is still there.
+    Provider(SystemTime),
 }
 
 impl fmt::Debug for DetailsItem {
@@ -336,6 +351,12 @@ pub trait JobStore: Send + Sync {
     /// # Errors
     /// Fails when the store cannot be read or holds an invalid value.
     fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, StoreError>;
+
+    /// What is stored about `item`, or `None` when it does not exist. The title and year are those that are shown.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or holds an invalid value.
+    fn item_metadata(&self, item: ItemId) -> Result<Option<ItemMetadata>, StoreError>;
 
     /// Loads what the enrichment needs to know about `item`.
     ///
@@ -440,11 +461,22 @@ pub trait JobWrite {
         state: MatchState,
     ) -> Result<bool, StoreError>;
 
-    /// Saves the details of `item` and notes the time.
+    /// Saves the details of `item` and what they came from. [`Saved::Never`] clears that note.
     ///
     /// # Errors
     /// Fails when the store cannot be written.
-    fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), StoreError>;
+    fn save_details(
+        &self,
+        item: ItemId,
+        metadata: &ItemMetadata,
+        saved: Saved,
+    ) -> Result<(), StoreError>;
+
+    /// Counts a run of `job` that comes back for a picture alone.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn count_miss(&self, job: JobId) -> Result<(), StoreError>;
 
     /// Reads the stored key of `item` inside the current transaction.
     ///
@@ -546,11 +578,11 @@ mod tests {
             key: Some(ItemKey::movie(777)),
             state: MatchState::Found,
             files: vec![VPath::new(SourceId(1), "Glass Harbour.mkv").unwrap()],
-            saved: None,
+            saved: Saved::Never,
         };
         assert_eq!(
             format!("{details:?}"),
-            "DetailsItem { id: ItemId(9), kind: Film, state: Found, files: 1, saved: None, .. }"
+            "DetailsItem { id: ItemId(9), kind: Film, state: Found, files: 1, saved: Never, .. }"
         );
     }
 

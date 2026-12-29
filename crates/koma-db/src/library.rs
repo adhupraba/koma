@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
     Credit, CreditRole, FileId, FileStat, ItemId, ItemKey, ItemKind, ItemMetadata, LibraryFile,
-    LibraryStore, LibraryWrite, SourceFolder, SourceId, StoreError, VPath,
+    LibraryStore, LibraryWrite, Saved, SourceFolder, SourceId, StoreError, VPath,
 };
 use rusqlite::types::FromSql;
 use rusqlite::{
@@ -17,6 +17,7 @@ use rusqlite::{
 
 use crate::Databases;
 use crate::error::{DbError, DbFile};
+use crate::jobs::enriched;
 use crate::sqlite;
 use crate::title::{clean, sort_title};
 use crate::user::{TakenBack, UserDb, millis};
@@ -1064,16 +1065,19 @@ impl LibraryBatch<'_> {
         self.save_credits(item.0, &metadata.credits).map(|()| true)
     }
 
-    /// Saves the details of `item` and notes the time. Ask [`LibraryBatch::item_is`] first: details of what the item was
-    /// matched with before must not replace those of its match now.
+    /// Saves the details of `item` and what they came from. Ask [`LibraryBatch::item_is`] first: details of what the item
+    /// was matched with before must not replace those of its match now.
     ///
     /// # Errors
     /// See [`LibraryBatch`].
-    pub fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), DbError> {
-        self.run(
-            "UPDATE items SET enriched = ?2 WHERE id = ?1",
-            (item.0, self.now),
-        )?;
+    pub fn save_details(
+        &self,
+        item: ItemId,
+        metadata: &ItemMetadata,
+        saved: Saved,
+    ) -> Result<(), DbError> {
+        let sql = "UPDATE items SET enriched = ?2 WHERE id = ?1";
+        self.run(sql, (item.0, enriched(saved)))?;
         self.save_metadata(item, metadata).map(drop)
     }
 

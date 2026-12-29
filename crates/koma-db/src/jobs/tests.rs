@@ -4,9 +4,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
     CLOCK_TOLERANCE, DetailsItem, FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey, ItemKind,
-    ItemMetadata, JobKind, JobStore, JobTarget, KEEP_DETAILS_FOR, LibraryFile, MatchItem,
+    ItemMetadata, Job, JobKind, JobStore, JobTarget, KEEP_DETAILS_FOR, LibraryFile, MatchItem,
     MatchItemKind, MatchState, MediaTime, ProbeInfo, REFRESH_DETAILS_AFTER,
-    REFRESH_INCOMPLETE_AFTER, SourceId, StoreError, VPath, job_priority,
+    REFRESH_INCOMPLETE_AFTER, Saved, SourceId, StoreError, VPath, job_priority,
 };
 use rusqlite::hooks::{AuthAction, Authorization};
 use tempfile::TempDir;
@@ -1100,7 +1100,7 @@ const STORE_CHECKS: [StoreCheck; 9] = [
     |s, _, i| s.folder_is_shared(i, SourceId(1), None).map(drop),
     |s, _, i| {
         s.write_jobs(day(3), &mut |batch| {
-            batch.save_details(i, &ItemMetadata::default())
+            batch.save_details(i, &ItemMetadata::default(), Saved::Never)
         })
     },
     |s, f, _| s.file(f).map(drop),
@@ -1118,11 +1118,13 @@ fn saves_and_reads_details(lib: &Library, item: ItemId) {
         .write_jobs(day(2), &mut |batch| {
             let key = ItemKey::movie(99);
             assert!(batch.item_is(item, Some(&key), MatchState::Found)?);
-            batch.save_details(item, &ItemMetadata::default())
+            batch.save_details(item, &ItemMetadata::default(), Saved::Provider(day(2)))
         })
         .unwrap();
     let details = store.details_item(item).unwrap().unwrap();
-    assert_eq!(details.saved, Some(day(2)));
+    assert_eq!(details.saved, Saved::Provider(day(2)));
+    assert!(store.item_metadata(item).unwrap().is_some());
+    assert_eq!(store.item_metadata(ItemId(999)).unwrap(), None);
     assert!(!store.folder_is_shared(item, lib.source, None).unwrap());
 }
 
@@ -1219,6 +1221,16 @@ fn databases_work_through_the_job_store_trait() {
         ));
     }
     left.store(0, Ordering::SeqCst);
+    // What is stored about an item is read on the reading connection.
+    let deny = |_: rusqlite::hooks::AuthContext<'_>| Authorization::Deny;
+    sqlite::lock(&lib.databases.reader)
+        .connection
+        .authorizer(Some(deny))
+        .unwrap();
+    assert!(matches!(
+        store.item_metadata(item_id),
+        Err(StoreError::Failed(_))
+    ));
 
     assert_eq!(
         to_store_error(DbError::Damaged(DbFile::Library)),
@@ -1326,6 +1338,20 @@ fn a_match_queues_the_details() {
     let born = ItemId(library.query_one(sql, [], |row| row.get(0)).unwrap());
     drop(library);
     assert_eq!(queued(&lib), [film, show, born]);
+}
+
+#[test]
+fn a_new_title_starts_a_job_that_was_left_behind_anew() {
+    let lib = Library::new();
+    let library = sqlite::lock(&lib.databases.library);
+    let sql = "INSERT INTO jobs (kind, target, priority, attempts, misses, not_before)
+            VALUES ('enrich', 500, -10, 4, 3, 5000);
+        INSERT INTO items (id, kind, title, sort_title, added, state)
+            VALUES (500, 'film', 'a', 'a', 0, 'chosen');";
+    library.execute_batch(sql).unwrap();
+    drop(library);
+    assert_eq!(detail_jobs(&lib), [(500, -10, 0, 0)]);
+    assert_eq!(enrich_job(&lib, day(1)).misses, 0);
 }
 
 #[test]
@@ -1508,14 +1534,51 @@ fn a_waiting_job_starts_anew_with_another_match() {
     matched(&lib, film, &ItemKey::movie(7), false);
     let wait = |lib: &Library| {
         let library = sqlite::lock(&lib.databases.library);
-        let sql = "UPDATE jobs SET attempts = 4, not_before = 5000 WHERE kind = 'enrich'";
+        let sql =
+            "UPDATE jobs SET attempts = 4, misses = 3, not_before = 5000 WHERE kind = 'enrich'";
         library.execute(sql, []).unwrap();
     };
+    let misses = |lib: &Library| enrich_job(lib, day(2)).misses;
     wait(&lib);
     matched(&lib, film, &ItemKey::movie(7), true);
     assert_eq!(detail_jobs(&lib), [(film.0, -10, 4, 5000)]);
+    assert_eq!(misses(&lib), 3);
     matched(&lib, film, &ItemKey::movie(8), true);
     assert_eq!(detail_jobs(&lib), [(film.0, -10, 0, 0)]);
+    assert_eq!(misses(&lib), 0);
+}
+
+fn enrich_job(lib: &Library, now: SystemTime) -> Job {
+    let job = lib.databases.next_job(now, &[JobKind::Enrich], None);
+    job.unwrap().unwrap()
+}
+
+#[test]
+fn a_job_counts_the_runs_that_come_back_for_a_picture() {
+    let lib = Library::new();
+    matched_film(&lib, "a", 7);
+    let job = enrich_job(&lib, day(2));
+    assert_eq!((job.attempts, job.misses), (0, 0));
+    lib.write(day(2), |batch| batch.count_miss(job.id));
+    lib.write(day(2), |batch| batch.count_miss(job.id));
+    let job = enrich_job(&lib, day(2));
+    assert_eq!((job.attempts, job.misses), (0, 2));
+}
+
+#[test]
+fn what_saved_details_came_from_is_read_back() {
+    let lib = Library::new();
+    let film = matched_film(&lib, "a", 7);
+    assert_eq!(details_item(&lib, film).saved, Saved::Never);
+    for saved in [
+        Saved::Empty,
+        Saved::Files,
+        Saved::Provider(day(3)),
+        Saved::Never,
+    ] {
+        lib.write(day(4), |batch| batch.save_details(film, &complete(), saved));
+        assert_eq!(details_item(&lib, film).saved, saved);
+    }
 }
 
 const DAY: Duration = Duration::from_hours(24);
@@ -1528,8 +1591,10 @@ fn matched_film(lib: &Library, name: &str, id: u64) -> ItemId {
     film
 }
 
+/// Saves details that a provider answered at `at`.
 fn save(lib: &Library, item: ItemId, metadata: &ItemMetadata, at: SystemTime) {
-    lib.write(at, |batch| batch.save_details(item, metadata));
+    let saved = Saved::Provider(at);
+    lib.write(at, |batch| batch.save_details(item, metadata, saved));
 }
 
 /// Details that lack nothing that would bring them back early.
@@ -1631,7 +1696,13 @@ fn an_item_gives_its_files_in_order() {
     let item = details_item(&lib, film);
     assert_eq!(
         (item.id, item.kind, item.key, item.state, item.saved),
-        (film, MatchItemKind::Film, None, MatchState::None, None)
+        (
+            film,
+            MatchItemKind::Film,
+            None,
+            MatchState::None,
+            Saved::Never
+        )
     );
     assert_eq!(lib.databases.details_item(ItemId(999)), Ok(None));
 }
@@ -1695,15 +1766,15 @@ fn details_are_saved_with_their_time() {
     let lib = Library::new();
     let film = matched_film(&lib, "a", 7);
     save(&lib, film, &complete(), day(5));
-    assert_eq!(details_item(&lib, film).saved, Some(day(5)));
+    assert_eq!(details_item(&lib, film).saved, Saved::Provider(day(5)));
     let stored = lib.databases.item_details(film).unwrap().unwrap().metadata;
     assert_eq!(stored.overview.as_deref(), Some("An overview."));
     save(&lib, film, &complete(), day(9));
-    assert_eq!(details_item(&lib, film).saved, Some(day(9)));
+    assert_eq!(details_item(&lib, film).saved, Saved::Provider(day(9)));
     // A title without a match has details too.
     let (_, kept) = lib.add_film("b", stat(2, day(1)));
     save(&lib, kept, &complete(), day(5));
-    assert_eq!(details_item(&lib, kept).saved, Some(day(5)));
+    assert_eq!(details_item(&lib, kept).saved, Saved::Provider(day(5)));
     save(&lib, ItemId(999), &complete(), day(5));
 }
 
@@ -1732,10 +1803,10 @@ fn forgotten_details_have_no_time() {
     let film = matched_film(&lib, "a", 7);
     save(&lib, film, &complete(), day(5));
     matched(&lib, film, &ItemKey::movie(8), false);
-    assert_eq!(details_item(&lib, film).saved, None);
+    assert_eq!(details_item(&lib, film).saved, Saved::Never);
     save(&lib, film, &complete(), day(5));
     lib.write(day(6), |batch| batch.keep_name(film));
-    assert_eq!(details_item(&lib, film).saved, None);
+    assert_eq!(details_item(&lib, film).saved, Saved::Never);
 }
 
 #[test]
@@ -1747,20 +1818,20 @@ fn a_new_key_makes_saved_details_old() {
     save(&lib, film, &complete(), day(5));
     // The first fingerprint gives it a key.
     fingerprinted(&lib, copy, 1);
-    assert_eq!(details_item(&lib, film).saved, None);
+    assert_eq!(details_item(&lib, film).saved, Saved::Never);
     save(&lib, film, &complete(), day(5));
     matched(&lib, film, &ItemKey::movie(7), true);
-    assert_eq!(details_item(&lib, film).saved, None);
+    assert_eq!(details_item(&lib, film).saved, Saved::Never);
     // The same match again changes nothing.
     save(&lib, film, &complete(), day(5));
     matched(&lib, film, &ItemKey::movie(7), true);
-    assert_eq!(details_item(&lib, film).saved, Some(day(5)));
+    assert_eq!(details_item(&lib, film).saved, Saved::Provider(day(5)));
     // An episode of a show in review has the details of its file, until its show is matched.
     let show = add_show(&lib, "bloom");
     let (_, episode) = add_numbered(&lib, show, Some(1), 1, 2);
     save(&lib, episode, &complete(), day(5));
     matched(&lib, episode, &ItemKey::episode(50, 1, 1), false);
-    assert_eq!(details_item(&lib, episode).saved, None);
+    assert_eq!(details_item(&lib, episode).saved, Saved::Never);
 }
 
 #[test]

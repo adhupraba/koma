@@ -1,11 +1,11 @@
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
 use koma_core::fakes::{FakeDetails, FakePictures, FakeProbe, FakeSearch, MemorySource};
 use koma_core::{
     DetailsItem, Entry, EntryKind, FileProbe, FileStat, HdrKind, ItemKind, ItemMetadata, JobId,
-    JobWrite, MatchItem, MediaTime, NfoHint, ProbeInfo, SearchCandidate, SourceId, VPath,
+    JobWrite, MatchItem, MediaTime, NfoHint, ProbeInfo, Saved, SearchCandidate, SourceId, VPath,
 };
 use koma_db::Databases;
 use tempfile::TempDir;
@@ -122,6 +122,8 @@ pub(crate) struct InterceptStore<'a> {
     saw_false: AtomicBool,
     details_item_gone: bool,
     after_details_item: Mutex<Option<Hook<'a>>>,
+    /// How often details were written.
+    pub(crate) saves: AtomicUsize,
     fail_op: Mutex<Option<usize>>,
 }
 
@@ -140,6 +142,7 @@ impl<'a> InterceptStore<'a> {
             saw_false: AtomicBool::new(false),
             details_item_gone: false,
             after_details_item: Mutex::new(None),
+            saves: AtomicUsize::new(0),
             fail_op: Mutex::new(None),
         }
     }
@@ -241,6 +244,11 @@ impl JobStore for InterceptStore<'_> {
             return Ok(Some(FileProbe::Ok(probe_info(HdrKind::Sdr))));
         }
         JobStore::file_probe(self.inner, file)
+    }
+
+    fn item_metadata(&self, item: ItemId) -> Result<Option<ItemMetadata>, StoreError> {
+        self.tick()?;
+        JobStore::item_metadata(self.inner, item)
     }
 
     fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, StoreError> {
@@ -384,9 +392,20 @@ impl JobWrite for InterceptWrite<'_, '_> {
         self.inner.item_is(item, key, state)
     }
 
-    fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), StoreError> {
+    fn save_details(
+        &self,
+        item: ItemId,
+        metadata: &ItemMetadata,
+        saved: Saved,
+    ) -> Result<(), StoreError> {
         self.store.tick()?;
-        self.inner.save_details(item, metadata)
+        self.store.saves.fetch_add(1, Ordering::SeqCst);
+        self.inner.save_details(item, metadata, saved)
+    }
+
+    fn count_miss(&self, job: JobId) -> Result<(), StoreError> {
+        self.store.tick()?;
+        self.inner.count_miss(job)
     }
 
     fn needs_review(&self, item: ItemId) -> Result<(), StoreError> {
@@ -1278,6 +1297,18 @@ fn match_worker_handles_episodes_and_playback_policy() {
     );
 }
 
+/// A job as a store that ignores what was asked for might give it.
+fn any_job(id: i64, target: JobTarget) -> Job {
+    Job {
+        id: JobId(id),
+        target,
+        priority: 0,
+        attempts: 0,
+        misses: 0,
+        not_before: UNIX_EPOCH,
+    }
+}
+
 #[test]
 fn runner_handles_unrequested_kinds_and_max_jobs_limit() {
     let db = TestDb::new();
@@ -1287,13 +1318,8 @@ fn runner_handles_unrequested_kinds_and_max_jobs_limit() {
         search: None,
         enrich: None,
     };
-    let fake_probe = InterceptStore::new(&db.databases).with_next_job(Job {
-        id: JobId(1),
-        target: JobTarget::Probe(FileId(1)),
-        priority: 0,
-        attempts: 0,
-        not_before: UNIX_EPOCH,
-    });
+    let fake_probe =
+        InterceptStore::new(&db.databases).with_next_job(any_job(1, JobTarget::Probe(FileId(1))));
     assert_eq!(
         run_next_job(
             &fake_probe,
@@ -1304,13 +1330,8 @@ fn runner_handles_unrequested_kinds_and_max_jobs_limit() {
         ),
         Ok(StepOutcome::Idle)
     );
-    let fake_match = InterceptStore::new(&db.databases).with_next_job(Job {
-        id: JobId(2),
-        target: JobTarget::Match(ItemId(1)),
-        priority: 0,
-        attempts: 0,
-        not_before: UNIX_EPOCH,
-    });
+    let fake_match =
+        InterceptStore::new(&db.databases).with_next_job(any_job(2, JobTarget::Match(ItemId(1))));
     assert_eq!(
         run_next_job(
             &fake_match,
@@ -1341,13 +1362,7 @@ fn runner_handles_unrequested_kinds_and_max_jobs_limit() {
         JobTarget::Match(ItemId(7)),
         JobTarget::Enrich(ItemId(1)),
     ] {
-        let misbehaving = InterceptStore::new(&db.databases).with_next_job(Job {
-            id: JobId(3),
-            target,
-            priority: 0,
-            attempts: 0,
-            not_before: UNIX_EPOCH,
-        });
+        let misbehaving = InterceptStore::new(&db.databases).with_next_job(any_job(3, target));
         assert_eq!(
             run_next_job(
                 &misbehaving,

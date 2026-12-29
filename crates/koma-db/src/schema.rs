@@ -208,7 +208,8 @@ pub(crate) const CURRENT: Schemas = Schemas {
             UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
             WHERE id = old.show;
         END;",
-        "-- enriched is when the details of an item were last saved, in milliseconds since 1970; NULL when they never were.
+        "-- enriched says what the saved details of an item came from: NULL nothing was saved, 0 saved with nothing in it, 1 the
+        -- files of the user alone, else when the oldest thing of a provider in them was fetched, in milliseconds since 1970.
         ALTER TABLE items ADD COLUMN enriched INTEGER;
         -- A CHECK cannot be changed, so the table is made anew. Its triggers go first, or the renaming fails.
         DROP TRIGGER jobs_file_dropped;
@@ -221,9 +222,12 @@ pub(crate) const CURRENT: Schemas = Schemas {
             priority INTEGER NOT NULL DEFAULT 0,
             attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
             not_before INTEGER NOT NULL DEFAULT 0,
+            -- How often an enrichment job has come back for a picture alone.
+            misses INTEGER NOT NULL DEFAULT 0 CHECK (misses >= 0),
             UNIQUE (kind, target)
         ) STRICT;
-        INSERT INTO new_jobs SELECT id, kind, target, priority, attempts, not_before FROM jobs;
+        INSERT INTO new_jobs (id, kind, target, priority, attempts, not_before)
+        SELECT id, kind, target, priority, attempts, not_before FROM jobs;
         DROP TABLE jobs;
         ALTER TABLE new_jobs RENAME TO jobs;
         CREATE INDEX jobs_order ON jobs (priority DESC, id);
@@ -244,13 +248,13 @@ pub(crate) const CURRENT: Schemas = Schemas {
         CREATE TRIGGER enrich_added AFTER INSERT ON items
         WHEN new.kind IN ('episode', 'other') OR new.state IN ('found', 'chosen') BEGIN
             INSERT INTO jobs (kind, target, priority) VALUES ('enrich', new.id, -10)
-            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0;
+            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0, misses = 0;
         END;
         CREATE TRIGGER enrich_changed AFTER UPDATE OF key, state ON items
         WHEN (new.kind IN ('episode', 'other') OR new.state IN ('found', 'chosen'))
             AND (old.key IS NOT new.key OR (old.state IN ('none', 'review') AND new.state IN ('found', 'chosen'))) BEGIN
             INSERT INTO jobs (kind, target, priority) VALUES ('enrich', new.id, -10)
-            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0;
+            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0, misses = 0;
         END;
         -- What was saved for another key says nothing about this one, so it is due again.
         CREATE TRIGGER enrich_stale AFTER UPDATE OF key ON items WHEN old.key IS NOT new.key BEGIN

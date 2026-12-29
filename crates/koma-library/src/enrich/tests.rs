@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use koma_core::fakes::{
@@ -7,7 +8,7 @@ use koma_core::fakes::{
 use koma_core::{
     Credit, CreditRole, Details, DetailsRequest, DetailsSource, FileStat, Interrupt, ItemId,
     ItemKey, ItemKind, ItemMetadata, JobKind, JobStore, JobTarget, KEEP_DETAILS_FOR, MatchItemKind,
-    MediaSource, NfoHint, PictureError, PictureStore, SearchError, SearchKind, SourceError,
+    MediaSource, NfoHint, PictureError, PictureStore, Saved, SearchError, SearchKind, SourceError,
     SourceId, TmdbId, job_priority,
 };
 
@@ -202,7 +203,7 @@ fn stored(db: &TestDb, item: ItemId) -> ItemMetadata {
     details.unwrap().metadata
 }
 
-fn saved(db: &TestDb, item: ItemId) -> Option<SystemTime> {
+fn saved(db: &TestDb, item: ItemId) -> Saved {
     db.databases.details_item(item).unwrap().unwrap().saved
 }
 
@@ -280,7 +281,7 @@ fn a_matched_film_gets_details_and_pictures() {
     expected.credits[0].photo_hash = key("photo");
     expected.year = Some(2020);
     assert_eq!(stored(&db, item), expected);
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
     assert_eq!(attempts(&db, item), None);
 }
 
@@ -308,6 +309,7 @@ fn a_kept_title_uses_only_its_files() {
     );
     let nfo: &[u8] = b"Glass.nfo";
     assert_eq!(details.requests(), [request(None, true, false, Some(nfo))]);
+    assert_eq!(saved(&db, item), Saved::Files);
     let stored = stored(&db, item);
     assert_eq!(stored.title.as_deref(), Some("From the file"));
     assert_eq!(stored.poster_hash, file_key(b"poster.jpg"));
@@ -337,7 +339,7 @@ fn a_film_in_review_gets_nothing() {
         );
         assert_eq!(details.requests(), []);
         assert_eq!(asked(&pictures), []);
-        assert_eq!(saved(&db, item), None);
+        assert_eq!(saved(&db, item), Saved::Never);
     }
 }
 
@@ -571,11 +573,11 @@ fn offline_saves_the_local_part_once() {
         ]
     );
     assert_eq!(stored(&db, item).title.as_deref(), Some("From the file"));
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Files);
     assert_eq!(attempts(&db, item), Some(1));
     // The next try saves nothing and asks for nothing but the provider.
     assert_eq!(run.at(&db, ts(100)), deferred(item));
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Files);
     assert_eq!(details.requests().len(), 3);
     assert_eq!(attempts(&db, item), Some(2));
 }
@@ -592,7 +594,7 @@ fn offline_keeps_good_details() {
         deferred(item)
     );
     assert_eq!(stored(&db, item), before);
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
     assert_eq!(asked(&pictures), []);
 }
 
@@ -612,7 +614,12 @@ fn details_of_180_days_do_not_survive_offline() {
             deferred(item)
         );
         assert_eq!(stored(&db, item).overview.is_some(), kept);
-        assert_eq!(saved(&db, item), Some(if kept { ts(9) } else { now }));
+        let expected = if kept {
+            Saved::Provider(ts(9))
+        } else {
+            Saved::Files
+        };
+        assert_eq!(saved(&db, item), expected);
     }
 }
 
@@ -645,7 +652,7 @@ fn a_missing_picture_is_saved_without_and_tried_again() {
     let first = stored(&db, item);
     assert_eq!(first.poster_hash, None);
     assert_eq!(first.backdrop_hash, key("backdrop"));
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
     assert_eq!(attempts(&db, item), Some(1));
     let pictures = FakePictures::new();
     assert_eq!(
@@ -653,7 +660,7 @@ fn a_missing_picture_is_saved_without_and_tried_again() {
         completed(item)
     );
     assert_eq!(stored(&db, item).poster_hash, key("poster"));
-    assert_eq!(saved(&db, item), Some(ts(100)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(100)));
 }
 
 #[test]
@@ -698,40 +705,429 @@ fn failed(db: &TestDb, times: u32) {
     }
 }
 
+/// Makes the job of the item one that has come back `times` times for a picture.
+fn missed(db: &TestDb, times: u32) {
+    let job = db
+        .databases
+        .next_job(ts(1) + LATER, &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    db.databases
+        .write(ts(1), |batch| {
+            (0..times).try_for_each(|_| batch.count_miss(job.id))
+        })
+        .unwrap();
+}
+
+fn misses(db: &TestDb) -> Option<u32> {
+    let job = db
+        .databases
+        .next_job(ts(1) + LATER, &[JobKind::Enrich], None)
+        .unwrap()?;
+    Some(job.misses)
+}
+
+fn no_poster() -> FakePictures {
+    FakePictures::new().with_url_error(&url("poster"), PictureError::Unavailable)
+}
+
 #[test]
 fn after_eight_tries_a_title_stays_without_the_picture() {
     for (before, outcome) in [(7, deferred as fn(ItemId) -> StepOutcome), (8, completed)] {
         let db = TestDb::new();
         let item = matched(&db);
-        saved_at(&db, item, ts(9));
-        failed(&db, before);
-        let (media, details) = (beside(&[]), knows());
-        let pictures =
-            FakePictures::new().with_url_error(&url("poster"), PictureError::Unavailable);
+        missed(&db, before);
+        let (media, details, pictures) = (beside(&[]), knows(), no_poster());
         assert_eq!(
             run(&media, &details, &pictures).at(&db, ts(100)),
             outcome(item)
         );
-        // The seventh time the old details stay; the eighth time the title is saved without its poster.
-        assert_eq!(stored(&db, item).poster_hash.is_some(), before == 7);
+        assert_eq!(saved(&db, item), Saved::Provider(ts(100)));
+        assert_eq!(misses(&db), (before == 7).then_some(8));
     }
 }
 
 #[test]
-fn a_refresh_keeps_the_old_picture_until_then() {
+fn failures_of_the_drive_and_the_provider_use_up_no_tries() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    failed(&db, 9);
+    let media = beside(&["poster.jpg"]);
+    let file_fails =
+        |store: FakePictures| store.with_file_error(b"poster.jpg", PictureError::Unavailable);
+    let (details, pictures) = (offline(), file_fails(FakePictures::new()));
+    let without_provider = run(&media, &details, &pictures);
+    assert_eq!(without_provider.at(&db, ts(100)), deferred(item));
+    assert_eq!(misses(&db), Some(0));
+    let (details, pictures) = (knows(), file_fails(no_poster()));
+    let online = run(&media, &details, &pictures);
+    assert_eq!(online.at(&db, ts(100) + DAY), deferred(item));
+    assert_eq!(misses(&db), Some(1));
+}
+
+#[test]
+fn a_refresh_keeps_the_old_picture_and_its_age() {
     let db = TestDb::new();
     let item = matched(&db);
     saved_at(&db, item, ts(9));
     let before = stored(&db, item);
-    let (media, details) = (beside(&[]), knows());
-    let pictures = FakePictures::new().with_url_error(&url("poster"), PictureError::Unavailable);
+    let (media, details, pictures) = (beside(&[]), knows(), no_poster());
     assert_eq!(
         run(&media, &details, &pictures).at(&db, ts(100)),
         deferred(item)
     );
     assert_eq!(stored(&db, item), before);
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
     assert_eq!(attempts(&db, item), Some(1));
+}
+
+fn picture(name: &str) -> koma_core::Picture {
+    let pictures = FakePictures::new();
+    pictures.keep_url(&url(name), &Interrupt::new()).unwrap()
+}
+
+/// New details of the film, with pictures at new addresses, of which these cannot be had.
+fn refreshed(db: &TestDb, item: ItemId, unavailable: &[&str]) -> ItemMetadata {
+    let answer = Details {
+        posters: urls(&["poster2"]),
+        backdrops: urls(&["backdrop2"]),
+        logos: urls(&["logo2"]),
+        ..provided()
+    };
+    let details =
+        FakeDetails::new().with_details(MatchItemKind::Film, Some(TmdbId::Movie(7)), answer);
+    let pictures = unavailable.iter().fold(FakePictures::new(), |store, name| {
+        store.with_url_error(&url(name), PictureError::Unavailable)
+    });
+    let media = beside(&[]);
+    let outcome = run(&media, &details, &pictures).at(db, ts(100));
+    assert_eq!(outcome, deferred(item));
+    stored(db, item)
+}
+
+#[test]
+fn a_picture_that_stays_keeps_its_placeholder_and_colour() {
+    // With the pictures that stay: the hashes, the placeholder and the colour.
+    let cases = [
+        (
+            &["poster2", "backdrop2", "logo2"][..],
+            ["poster", "backdrop", "logo"],
+            ("poster", "backdrop"),
+        ),
+        (
+            &["poster2"],
+            ["poster", "backdrop2", "logo2"],
+            ("poster", "backdrop2"),
+        ),
+        (
+            &["backdrop2"],
+            ["poster2", "backdrop", "logo2"],
+            ("poster2", "backdrop"),
+        ),
+        (
+            &["logo2"],
+            ["poster2", "backdrop2", "logo"],
+            ("poster2", "backdrop2"),
+        ),
+    ];
+    for (unavailable, hashes, (placeholder, wash)) in cases {
+        let db = TestDb::new();
+        let item = matched(&db);
+        saved_at(&db, item, ts(9));
+        let stored = refreshed(&db, item, unavailable);
+        let kept = [stored.poster_hash, stored.backdrop_hash, stored.logo_hash];
+        assert_eq!(kept, hashes.map(key), "{unavailable:?}");
+        assert_eq!(stored.blurhash, Some(picture(placeholder).blurhash));
+        assert_eq!(stored.wash_rgb, Some(picture(wash).wash_rgb));
+        assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
+    }
+}
+
+#[test]
+fn a_refresh_without_pictures_leaves_none() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    saved_at(&db, item, ts(9));
+    let answer = Details {
+        metadata: provided().metadata,
+        ..Details::default()
+    };
+    let details =
+        FakeDetails::new().with_details(MatchItemKind::Film, Some(TmdbId::Movie(7)), answer);
+    let (media, pictures) = (beside(&[]), FakePictures::new());
+    assert_eq!(
+        run(&media, &details, &pictures).at(&db, ts(100)),
+        completed(item)
+    );
+    let stored = stored(&db, item);
+    assert_eq!((stored.poster_hash, stored.blurhash), (None, None));
+    assert_eq!(stored.wash_rgb, None);
+}
+
+#[test]
+fn a_refresh_that_changes_nothing_still_notes_its_time() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    saved_at(&db, item, ts(9));
+    let (media, details, pictures) = (beside(&[]), knows(), FakePictures::new());
+    assert_eq!(
+        run(&media, &details, &pictures).at(&db, ts(100)),
+        completed(item)
+    );
+    assert_eq!(saved(&db, item), Saved::Provider(ts(100)));
+}
+
+#[test]
+fn a_photo_stays_with_its_name_and_role() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    saved_at(&db, item, ts(9));
+    let mut answer = provided();
+    answer.metadata.credits = vec![
+        credit("Mara Quill", CreditRole::Writer),
+        credit("Ulf Reed", CreditRole::Director),
+        credit("Mara Quill", CreditRole::Director),
+    ];
+    answer.photos = vec![Some(url("gone")), Some(url("gone")), Some(url("gone"))];
+    let details =
+        FakeDetails::new().with_details(MatchItemKind::Film, Some(TmdbId::Movie(7)), answer);
+    let pictures = FakePictures::new().with_url_error(&url("gone"), PictureError::Unavailable);
+    let media = beside(&[]);
+    assert_eq!(
+        run(&media, &details, &pictures).at(&db, ts(100)),
+        deferred(item)
+    );
+    let credits = stored(&db, item).credits;
+    let photos: Vec<Option<String>> = credits.into_iter().map(|c| c.photo_hash).collect();
+    assert_eq!(photos, [None, None, key("photo")]);
+    // It counts for the age, like any other picture that stays.
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
+}
+
+#[test]
+fn details_that_a_provider_confirms_get_its_time() {
+    // Saved from the files, or too old: the same texts again still have to be noted.
+    for before in [Saved::Files, Saved::Provider(ts(9))] {
+        let db = TestDb::new();
+        let item = matched(&db);
+        let metadata = local().metadata;
+        db.databases
+            .write(ts(9), |batch| batch.save_details(item, &metadata, before))
+            .unwrap();
+        let answer = Details {
+            posters: urls(&["poster"]),
+            ..local()
+        };
+        let details =
+            FakeDetails::new().with_details(MatchItemKind::Film, Some(TmdbId::Movie(7)), answer);
+        let (media, pictures) = (beside(&[]), no_poster());
+        let now = ts(9) + KEEP_DETAILS_FOR;
+        assert_eq!(
+            run(&media, &details, &pictures).at(&db, now),
+            deferred(item)
+        );
+        assert_eq!(saved(&db, item), Saved::Provider(now), "{before:?}");
+    }
+}
+
+/// What the provider does, in the table of what a run keeps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Says {
+    Answers,
+    Away,
+    No,
+}
+
+/// The NFO file gives a tagline and the provider an overview and a poster.
+struct Table(Says);
+
+impl DetailsSource for Table {
+    fn hint(&self, _: &[u8], _: SearchKind, _: &Interrupt) -> Result<NfoHint, SearchError> {
+        Ok(NfoHint::default())
+    }
+
+    fn details(&self, request: &DetailsRequest<'_>, _: &Interrupt) -> Result<Details, SearchError> {
+        if !request.local_only && self.0 == Says::Away {
+            return Err(SearchError::Unavailable);
+        }
+        let mut answer = Details::default();
+        answer.metadata.tagline = request.nfo.map(|_| "file".to_owned());
+        if !request.local_only && self.0 == Says::Answers {
+            answer.metadata.overview = Some("new".to_owned());
+            answer.posters = urls(&["new"]);
+        }
+        Ok(answer)
+    }
+}
+
+/// What was saved before a run, in the table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Before {
+    Nothing,
+    Empty,
+    Files,
+    Fresh,
+    Old,
+    Expired,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Poster {
+    Loads,
+    Unavailable,
+    Refused,
+}
+
+/// Overview, tagline and poster.
+type Shown = [Option<&'static str>; 3];
+
+fn saved_before(before: Before, now: SystemTime) -> Saved {
+    match before {
+        Before::Nothing => Saved::Never,
+        Before::Empty => Saved::Empty,
+        Before::Files => Saved::Files,
+        Before::Fresh => Saved::Provider(now - DAY),
+        Before::Old => Saved::Provider(now - 160 * DAY),
+        Before::Expired => Saved::Provider(now - 200 * DAY),
+    }
+}
+
+/// What a run leaves: what is shown, what it came from, and whether the job stays.
+fn row(
+    before: Before,
+    says: Says,
+    drive: bool,
+    poster: Poster,
+    now: SystemTime,
+) -> (Shown, Saved, bool) {
+    use Before::{Empty, Expired, Files, Fresh, Nothing, Old};
+    // Saved with nothing in it, there is nothing to show.
+    let text = |value| (before != Empty).then_some(value);
+    let shown = [text("old"), text("was"), text("old")];
+    let kept = (shown, saved_before(before, now), true);
+    let provider = Saved::Provider(now);
+    let loads = (poster == Poster::Loads).then_some("new");
+    if !drive {
+        return match (before, says) {
+            (Files | Fresh | Old, _) | (Empty, Says::Away) => kept,
+            (Nothing, Says::Away) => ([None; 3], Saved::Never, true),
+            (Expired, Says::Away) => ([None; 3], Saved::Empty, true),
+            (_, Says::No) => ([None; 3], provider, true),
+            (_, Says::Answers) => ([Some("new"), None, loads], provider, true),
+        };
+    }
+    match (says, before, poster) {
+        (Says::No, ..) => ([None, Some("file"), None], provider, false),
+        (Says::Away, Empty | Files | Fresh | Old, _) => kept,
+        (Says::Away, ..) => ([None, Some("file"), None], Saved::Files, true),
+        (Says::Answers, _, Poster::Loads | Poster::Refused) => {
+            ([Some("new"), Some("file"), loads], provider, false)
+        }
+        (Says::Answers, _, Poster::Unavailable) => {
+            let old = matches!(before, Files | Fresh | Old).then_some("old");
+            // With a picture from before, its age counts.
+            let saved = match before {
+                Fresh | Old => saved_before(before, now),
+                Nothing | Empty | Files | Expired => provider,
+            };
+            ([Some("new"), Some("file"), old], saved, true)
+        }
+    }
+}
+
+#[test]
+fn what_a_run_keeps_and_gets() {
+    let now = ts(100) + 300 * DAY;
+    let befores = [
+        Before::Nothing,
+        Before::Empty,
+        Before::Files,
+        Before::Fresh,
+        Before::Old,
+        Before::Expired,
+    ];
+    let mut cases = Vec::new();
+    for before in befores {
+        for says in [Says::Answers, Says::Away, Says::No] {
+            for drive in [true, false] {
+                let posters = [Poster::Loads, Poster::Unavailable, Poster::Refused];
+                cases.extend(posters.map(|poster| (before, says, drive, poster)));
+            }
+        }
+    }
+    let there = beside(&["Glass.nfo"]);
+    let away = Faulty {
+        list: Some(SourceError::Unavailable),
+        ..faulty(beside(&["Glass.nfo"]))
+    };
+    for case @ (before, says, drive, poster) in cases {
+        let db = TestDb::new();
+        let item = matched(&db);
+        if before != Before::Nothing {
+            let mut old = ItemMetadata {
+                overview: Some("old".to_owned()),
+                tagline: Some("was".to_owned()),
+                poster_hash: Some("old".to_owned()),
+                ..ItemMetadata::default()
+            };
+            if before == Before::Empty {
+                old = ItemMetadata::default();
+            }
+            let saved = saved_before(before, now);
+            db.databases
+                .write(now, |batch| batch.save_details(item, &old, saved))
+                .unwrap();
+        }
+        let failure = match poster {
+            Poster::Loads => None,
+            Poster::Unavailable => Some(PictureError::Unavailable),
+            Poster::Refused => Some(PictureError::Unusable),
+        };
+        let pictures = failure
+            .into_iter()
+            .fold(FakePictures::new(), |store, error| {
+                store.with_url_error(&url("new"), error)
+            });
+        let media: &dyn MediaSource = if drive { &there } else { &away };
+        let details = Table(says);
+        let run = run(media, &details, &pictures);
+        let store = InterceptStore::new(&db.databases);
+        let outcome = run.on(&store, RunPolicy::default(), now).unwrap();
+        let (shown, saved_now, stays) = row(before, says, drive, poster, now);
+        let expected = if stays {
+            deferred(item)
+        } else {
+            completed(item)
+        };
+        assert_eq!(outcome, expected, "{case:?}");
+        assert_eq!(saved(&db, item), saved_now, "{case:?}");
+        let stored = stored(&db, item);
+        let poster_hash = shown[2].and_then(|name| match name {
+            "new" => key("new"),
+            old => Some(old.to_owned()),
+        });
+        assert_eq!(
+            [stored.overview, stored.tagline, stored.poster_hash],
+            [
+                shown[0].map(str::to_owned),
+                shown[1].map(str::to_owned),
+                poster_hash
+            ],
+            "{case:?}"
+        );
+        // Only a run that got as far as a picture that the provider named counts a try.
+        let asked_for_it =
+            drive || matches!(before, Before::Nothing | Before::Empty | Before::Expired);
+        let tried = says == Says::Answers && poster == Poster::Unavailable && asked_for_it;
+        assert_eq!(misses(&db), stays.then_some(u32::from(tried)), "{case:?}");
+        // An hour later nothing has changed, so nothing is written again.
+        if stays {
+            let writes = store.saves.load(Ordering::SeqCst);
+            let again = run.on(&store, RunPolicy::default(), now + DAY / 24);
+            assert_eq!(again, Ok(deferred(item)), "{case:?}");
+            assert_eq!(store.saves.load(Ordering::SeqCst), writes, "{case:?}");
+        }
+    }
 }
 
 #[test]
@@ -805,7 +1201,7 @@ fn a_match_that_changed_meanwhile_is_not_overwritten() {
     let (media, pictures) = (beside(&[]), FakePictures::new());
     let run = run(&media, &details, &pictures);
     assert_eq!(run.at(&db, ts(9)), deferred(item));
-    assert_eq!(saved(&db, item), None);
+    assert_eq!(saved(&db, item), Saved::Never);
     assert_eq!(stored(&db, item).overview, None);
     assert_eq!(attempts(&db, item), Some(0));
     assert_eq!(run.at(&db, ts(9)), completed(item));
@@ -832,7 +1228,7 @@ fn a_match_made_while_a_title_in_review_is_read_keeps_its_job() {
     let outcome = run.on(&store, RunPolicy::default(), ts(9));
     assert_eq!(outcome, Ok(deferred(item)));
     assert_eq!(run.at(&db, ts(9)), completed(item));
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
 }
 
 #[test]
@@ -881,9 +1277,15 @@ fn a_source_that_is_away_defers() {
                 pictures: &pictures,
             };
             assert_eq!(run.at(&db, ts(9)), deferred(item));
-            assert_eq!(details.requests(), []);
-            assert_eq!(saved(&db, item), None);
             assert_eq!(attempts(&db, item), Some(1));
+            // A matched title gets what the provider says; a kept one has only its files.
+            if key.is_some() {
+                assert_eq!(details.requests(), [request(Some(7), true, false, None)]);
+                assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
+            } else {
+                assert_eq!(details.requests(), []);
+                assert_eq!(saved(&db, item), Saved::Never);
+            }
         }
     }
 }
@@ -903,12 +1305,12 @@ fn after_180_days_a_matched_title_goes_on_without_its_source() {
         run.at(&db, ts(9) + KEEP_DETAILS_FOR.checked_sub(SECOND).unwrap()),
         deferred(item)
     );
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
     assert_eq!(details.requests(), []);
     let now = ts(9) + KEEP_DETAILS_FOR + DAY;
     assert_eq!(run.at(&db, now), deferred(item));
     assert_eq!(details.requests(), [request(Some(7), false, false, None)]);
-    assert_eq!(saved(&db, item), Some(now));
+    assert_eq!(saved(&db, item), Saved::Provider(now));
     assert_eq!(stored(&db, item).poster_hash, key("poster"));
     assert!(attempts(&db, item).is_some());
 }
@@ -984,7 +1386,7 @@ fn a_source_that_goes_away_while_a_picture_is_read() {
         read: Some(SourceError::Unavailable),
         ..faulty(source(&["Glass/Glass.mkv", "Glass/poster.jpg"]))
     };
-    // Nothing is saved yet, or what is saved is still good: wait.
+    // Nothing is saved yet: the pictures of the provider will do.
     let db = TestDb::new();
     let item = matched(&db);
     let (details, pictures) = (knows(), FakePictures::new());
@@ -992,7 +1394,9 @@ fn a_source_that_goes_away_while_a_picture_is_read() {
         run(&media, &details, &pictures).at(&db, ts(9)),
         deferred(item)
     );
-    assert_eq!(saved(&db, item), None);
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
+    assert_eq!(stored(&db, item).poster_hash, key("poster"));
+    // What is saved is still good: wait.
     let db = TestDb::new();
     let item = matched(&db);
     saved_at(&db, item, ts(9));
@@ -1000,14 +1404,14 @@ fn a_source_that_goes_away_while_a_picture_is_read() {
         run(&media, &details, &pictures).at(&db, ts(100)),
         deferred(item)
     );
-    assert_eq!(saved(&db, item), Some(ts(9)));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
     // Old details go anyway, and the job stays.
     let now = ts(9) + KEEP_DETAILS_FOR;
     assert_eq!(
         run(&media, &details, &pictures).at(&db, now),
         deferred(item)
     );
-    assert_eq!(saved(&db, item), Some(now));
+    assert_eq!(saved(&db, item), Saved::Provider(now));
     assert_eq!(stored(&db, item).poster_hash, key("poster"));
 }
 
@@ -1025,7 +1429,7 @@ fn an_nfo_with_only_an_imdb_id_does_not_undo_fix_match() {
         for (number, seen) in seen.iter().enumerate() {
             assert_eq!(*seen, request(Some(7), true, number > 0, Some(nfo)));
         }
-        assert!(saved(&db, item).is_some());
+        assert_ne!(saved(&db, item), Saved::Never);
     }
 }
 
@@ -1173,7 +1577,7 @@ fn an_interrupt_in_each_step_leaves_the_job_ready() {
         let interrupted = StepOutcome::Interrupted(JobTarget::Enrich(item));
         assert_eq!(outcome, interrupted, "step {number}");
         assert_eq!(attempts(&db, item), Some(0));
-        assert_eq!(saved(&db, item), None);
+        assert_eq!(saved(&db, item), Saved::Never);
     }
 }
 
@@ -1220,14 +1624,16 @@ fn every_store_call_of_an_enrichment_can_fail() {
         queue(db, item);
     };
     let gone: fn(&TestDb) = |db| queue(db, ItemId(999));
+    let loads: fn() -> FakePictures = FakePictures::new;
     let cases = [
-        (film, knows(), 5),
-        (film, offline(), 5),
-        (review, knows(), 3),
-        (gone, knows(), 3),
+        (film, knows(), loads, 6),
+        (film, knows(), no_poster, 7),
+        (film, offline(), loads, 6),
+        (review, knows(), loads, 3),
+        (gone, knows(), loads, 2),
     ];
-    for (setup, details, calls) in cases {
-        let pictures = FakePictures::new();
+    for (setup, details, pictures, calls) in cases {
+        let pictures = pictures();
         let mut failures = 0;
         for call in 1.. {
             let db = TestDb::new();

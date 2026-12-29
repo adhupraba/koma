@@ -3040,10 +3040,19 @@ const CHANGES: &[Change] = &[
                 overview: Some("An overview.".to_owned()),
                 ..ItemMetadata::default()
             };
-            batch.save_details(item, &metadata)
+            batch.save_details(item, &metadata, Saved::Provider(day(211)))
         })
     },
     |library| library.databases.queue_old_details(day(400)),
+    |library| {
+        let job = library
+            .databases
+            .next_job(day(400), &[koma_core::JobKind::Enrich], None)?
+            .unwrap();
+        library
+            .databases
+            .write(day(400), |batch| batch.count_miss(job.id))
+    },
 ];
 
 /// Gives the item of the file at this path a match that the user chose.
