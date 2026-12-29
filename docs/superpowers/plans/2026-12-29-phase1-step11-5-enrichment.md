@@ -72,6 +72,40 @@ The specification leaves these open. All are **[Call]**; tasks refer to them by 
 > more than 64 times; a rating or an id of 0 is none; a number in `<id>` counts only without a usable `<uniqueid>` and when none holds the same number; a person is shown once
 > in a role whatever the letter case of the name.
 
+## Changes after the Review of 5c (2026-12-29)
+
+The independent review of 5c found faults in D11, D13, D29 and D30. What is built now differs from the decisions above and from Tasks 9 to 13 as follows.
+
+- **What was saved (instead of "fresh").** `items.enriched`, read as `koma_core::Saved`: NULL nothing (`Never`), 0 saved with nothing in it (`Empty`), 1 the files alone (`Files`), else the time of the oldest thing of a provider in the details (`Provider`). Only `Provider` gets old (ADR-0071). The trigger `enrich_stale` clears the column with every new key.
+- **The job writes only for what it read (D13).** In one transaction it asks `item_is(item, key, state)` and then saves and completes, or defers. An item that changed meanwhile keeps the job as the triggers set it. `queue_old_details` also queues matched and kept titles without saved details, whose job was lost that way.
+- **Pictures (D30).** A picture that cannot be had no longer holds up the texts. The item keeps the picture that it has for that role, and its placeholder and colour, while the details are under 180 days old, and their time stays the older one. The tries are counted in the new column `jobs.misses`, only in runs in which the provider answered; after 8 the job is completed.
+- **A source that is away (D11, D29).** A matched title with nothing that must stay (never saved, empty, or over 180 days) asks the provider also while its drive is away. Saved files and fresh details wait for the drive, so that nothing of the files is lost. A provider that cannot be asked gives the part of the files only to a title that was never saved or whose details are over 180 days old.
+- **A run that comes back writes nothing twice:** when what would be saved is what is there and comes from the same kind of source, nothing is written.
+- **Season folders (D16).** A season folder is looked above only when no title stands before the season, or the title of the folder above (`Bloom/Bloom.S01/`).
+- **`tvshow.nfo` (D17).** Only an episode of another show makes it unclear: `folder_is_shared(item, source, folder, by_shows)`.
+- **NFO title without a year (D14).** The year of the item is used for the search and for judging the answers.
+
+What a run of the job does with a matched title. "Provider" means that it answers, is away, or says that it has no such title. "New" is what the provider and the files say now; "old" is what was there.
+
+| Drive | Provider | Saved before | New picture | Saved by the run | Job |
+|---|---|---|---|---|---|
+| there | answers | any | loads | new texts and picture, this time | done |
+| there | answers | any | refused | new texts, no picture, this time | done |
+| there | answers | never, empty, over 180 days | unavailable | new texts, no picture, this time | stays |
+| there | answers | files | unavailable | new texts, old picture, this time | stays |
+| there | answers | under 180 days | unavailable | new texts, old picture, the old time | stays |
+| there | says no | any | any | what the files say, this time | done |
+| there | away | never, over 180 days | any | what the files say, as `Files` (or `Empty`) | stays |
+| there | away | empty, files, under 180 days | any | nothing: as before | stays |
+| away | answers | never, empty, over 180 days | loads | texts and picture of the provider, this time | stays |
+| away | answers | never, empty, over 180 days | unavailable, refused | texts of the provider, no picture, this time | stays |
+| away | says no | never, empty, over 180 days | any | nothing in it, this time | stays |
+| away | away | never, empty | any | nothing: as before | stays |
+| away | away | over 180 days | any | nothing in it, as `Empty` | stays |
+| away | any | files, under 180 days | any | nothing: as before | stays |
+
+The test `what_a_run_keeps_and_gets` runs every combination and then a second run an hour later, which writes nothing.
+
 ## What Was Checked
 Outside facts, all read on 2026-12-29:
 

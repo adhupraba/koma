@@ -63,6 +63,7 @@ impl Databases {
     ///
     /// `change` must not call this, [`Databases::files`], [`Databases::clean_up`], [`Databases::file`],
     /// [`Databases::file_probe`], [`Databases::match_item`], [`Databases::show_episodes_to_match`],
+    /// [`Databases::details_item`], [`Databases::folder_is_shared`], [`Databases::queue_old_details`],
     /// [`Databases::next_job`] or [`JobStore::write_jobs`](koma_core::JobStore::write_jobs): it would wait for its own
     /// end. What the screens read can be used, and does not see the changes yet.
     ///

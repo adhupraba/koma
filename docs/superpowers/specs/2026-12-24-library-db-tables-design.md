@@ -5,8 +5,8 @@ judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md
 [ADR-0062](../../adr/0062-item-keys-and-file-identity.md), [ADR-0063](../../adr/0063-watch-history-follows-the-content.md) and the [tables of user.db](2026-12-24-user-db-tables-design.md).
 
 **Note, 2026-12-29:** step 11, pull request 5c ([plan](../plans/2026-12-29-phase1-step11-5-enrichment.md)) adds version 4
-of `library.db`: `items.enriched`, the job kind `enrich` (the table `jobs` is made anew) and the triggers
-`enrich_added` and `enrich_changed`. Versions 1 to 3 do not change any more.
+of `library.db`: `items.enriched`, the job kind `enrich` and `jobs.misses` (the table `jobs` is made anew) and the
+triggers `enrich_added`, `enrich_changed` and `enrich_stale`. Versions 1 to 3 do not change any more.
 
 **Note, 2026-12-29:** step 11, pull request 3 ([plan](../plans/2026-12-28-phase1-step11-3-db-reads.md)) adds version 2 of
 `library.db`: `items.length`, the view `item_lengths` with triggers that keep the column, and indexes for the orders by

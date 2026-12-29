@@ -35,7 +35,8 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   (`SearchKind`, `SearchCandidate`, `SearchError` (also the error of `DetailsSource`), `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
   `job_priority`, `Job`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
   `JobStore` / `JobWrite` contracts (including `item_key` and `enqueue_matches_for_file`; for enrichment
-  `JobKind::Enrich`, `DetailsItem`, `details_item`, `folder_is_shared` and `save_details`). `ProbeInfo`,
+  `JobKind::Enrich`, `DetailsItem`, `Saved`, `details_item`, `item_metadata`, `folder_is_shared`, `item_is`,
+  `save_details` and `count_miss`). `ProbeInfo`,
   `SearchCandidate` and `MatchItem` redact titles, keys and `details_json` from `Debug` (ADR-0028).
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.

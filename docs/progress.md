@@ -126,11 +126,14 @@ Open owner rows of the [verify register](verify-register.md):
 Step 11, enrichment job (`feat/enrich-job-step11`, 2026-12-29):
 - Not measured yet: listing a folder with 1,000 videos through `koma-sources`, and one write into a picture store of 30,000 files (Task 14). Above 100 ms for the listing on a local disk, pull request 7 gets a finding.
 - Limit: a film or show without a match and not kept gets no title, text or poster from an NFO file or a picture beside it (D10).
-- Limit: `movie.nfo`, `poster.*` and other names without a video in them count only when no file of another item lies in the folder or below it (D17).
+- Limit: `movie.nfo`, `poster.*` and other names without a video in them count only when no file of another item lies in the folder or below it (D17). `tvshow.nfo` counts unless an episode of another show lies there.
+- Limit: a season folder is looked above only when no title stands before the season, or the title of the folder above. In `Bloom/Bloom UK S01`, or with episodes in `Shows/Bloom S01`, nothing above the season folder is read.
 - Limit: creators of a show are stored as writers (D21). Genres are words in the metadata language, so the row Documentaries finds nothing in another language, and a stable id would need a migration (D24).
 - Limit: changed or new NFO and picture files are not noticed; "Refresh metadata", the refresh after 150 days and a new match read them (D26).
 - Limit: a local picture of more than 32 MiB, or of more than 32 MiB when decoded (about 8 million pixels), is not used ([ADR-0026](adr/0026-security-model.md)).
-- Limit: after details were saved without the providers they count as fresh, so a picture that cannot be loaded then keeps the job from saving their texts until it loads or the job has failed 8 times. After the eighth time a refresh saves without that picture and drops the one it had.
+- Limit: while the drive of a matched title is away, a job waits if the saved details came from the files alone or are less than 180 days old, though the provider could be asked. Nothing that the files gave is lost this way.
+- Limit: with drive and provider away, details of 180 days are cleared together with what the files gave; it comes back with either.
+- Limit: a picture that the provider names anew and that is refused (not a picture, or too large) takes the old one of that role away. One that only cannot be had leaves it, and after 8 answered tries the job ends; the next refresh asks again.
 - Pull request 6b: when `DiskCache::get_named` has no file for a key, queue the enrichment of the item with `VISIBLE`, once for each item and start.
 - Pull request 7: start the job thread with `search` and `enrich` always set, also without a key or offline. Five minutes after the start and then once a day call `queue_old_details` and then `sweep` on both caches (merge condition).
 - Pull request 7: a provider whose API cannot be reached costs each match and enrichment up to four attempts of 10 seconds; leave both kinds alone for a few minutes after such an answer. A source that comes back should reset the waiting time of the jobs of its files and items.

@@ -63,8 +63,8 @@ pub struct EnrichServices<'a> {
 /// Policy controlling which background jobs may run right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunPolicy {
-    /// Item currently playing, if any. While playback is active, fingerprinting and probing pause and this item's
-    /// key is never changed.
+    /// Item currently playing, if any. While playback is active, fingerprinting, probing and enrichment pause and this
+    /// item's key is never changed.
     pub playing_item: Option<ItemId>,
 }
 

@@ -23,9 +23,11 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
 - `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)` and
   `next_job(now, kinds, skip_item)`: reads for probing, matching and the persistent priority job queue.
-- For the enrichment job: `details_item(item)`, `folder_is_shared(item, source, folder)` (whether the folder, or one
-  below it, holds a file of another item) and `queue_old_details(now)`, which queues the matched titles whose details
-  are due ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)). Nothing calls it yet.
+- For the enrichment job: `details_item(item)`, `folder_is_shared(item, source, folder, by_shows)` (whether the
+  folder, or one below it, holds a file of another item; with `by_shows` only an episode of another show counts) and
+  `queue_old_details(now)`, which queues the matched titles whose details are due
+  ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)) and the matched and kept titles without
+  saved details that lost their job. Nothing calls it yet.
 - `Databases::write(now, |batch| ...)`: changes `library.db` in one transaction. `LibraryBatch` has
   - `save_file(path, stat)`, `file_gone(id)`, `listed(source, started)`;
   - `add_show(key, title, year)`, `add_item(kind, title, year)`, `add_part(item, file, part)`, `film_for_part(file, part)`;
@@ -36,7 +38,7 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   - `keep_name(item)`: the user wants what the name of the file says, and no match ([ADR-0070](../../docs/adr/0070-the-files-own-details-as-a-choice.md)).
     It takes a match back, gives each version its own item again and returns the items that have the files now;
   - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `save_metadata(item, metadata)`,
-    `save_details(item, key, metadata)`, `item_key(item)`, `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
+    `save_details(item, metadata, saved)`, `item_is(item, key, state)`, `count_miss(job)`, `item_key(item)`, `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
     `fail_job(job, not_before)`.
 - `Databases` implements `koma_core::LibraryStore` and `koma_core::JobStore`; `LibraryBatch` implements
   `koma_core::LibraryWrite` and `koma_core::JobWrite` (converting `DbError` into `koma_core::StoreError`).
@@ -69,11 +71,12 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   away. An item with a match can show an older title until metadata is saved: a moved or renamed file changes
   `name_title`, not `items.title`.
 - The time a show was added is that of its latest episode; triggers keep it.
-- The details of an item belong to its key. `save_details` saves only while the item has the key that was read with
-  it, and sets `items.enriched`; what takes the details away, such as another match or `keep_name`, clears it.
+- The details of an item belong to its key. A new key clears `items.enriched` (trigger `enrich_stale`), and a job asks
+  `item_is` before it saves or ends. `items.enriched` notes what the saved details came from (`koma_core::Saved`): NULL
+  nothing was saved, 0 nothing in it, 1 the files alone, else when a provider answered, in milliseconds since 1970.
 - Version 4 of `library.db` queues the enrichment itself: the triggers `enrich_added` and `enrich_changed` do it for
   every new episode and other video, for a film or show that gets a match or is kept, and when a key changes. A job
-  that waits after a failure starts anew. Its priority is below that of matching, so the match comes first.
+  that waits after a failure starts anew, with `attempts` and `misses` at 0. Its priority is below that of matching, so the match comes first.
 - An item has a match when its key starts with `tmdb:`. One that is `chosen` with a `file:` or `name:` key is one that the
   user wants without a match.
 - Errors hold no path and no message of SQLite, which can contain one; use `DbFile::sqlite` for every result of `rusqlite`.
