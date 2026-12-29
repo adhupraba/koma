@@ -6,7 +6,7 @@
   owner made
 - **Supersedes in part:** [ADR-0063](0063-watch-history-follows-the-content.md) (a choice of the user is always a
   match and is never deleted; a chosen item whose file has other content needs review)
-- **Refines:** [ADR-0062](0062-item-keys.md)
+- **Refines:** [ADR-0062](0062-item-keys-and-file-identity.md)
 
 ## Context
 
