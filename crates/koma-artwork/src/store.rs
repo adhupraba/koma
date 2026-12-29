@@ -14,7 +14,7 @@ use url::Url;
 use crate::ArtworkError;
 use crate::blurhash::encode_blurhash;
 use crate::colour::extract_wash_rgb;
-use crate::decode::{DecodedImage, SizeBucket, decode_and_resize, shrink};
+use crate::decode::{DecodedImage, decode_whole, shrink};
 
 /// How much the store holds (ADR-0071).
 pub const STORE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -25,10 +25,10 @@ const RECENT: Duration = Duration::from_hours(24);
 /// How long a host that could not be reached is left alone.
 const PAUSE: Duration = Duration::from_mins(5);
 
-/// A picture, decoded and resized for one place on a screen, with its placeholder and colour.
+/// A whole picture, scaled down, with its placeholder and colour.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtworkAsset {
-    /// Decoded and resized RGBA8 image.
+    /// The whole picture as RGBA8, at most 200 x 300.
     pub image: DecodedImage,
     /// Compact `BlurHash` placeholder string.
     pub blurhash: String,
@@ -36,7 +36,7 @@ pub struct ArtworkAsset {
     pub wash_rgb: [u8; 3],
 }
 
-/// Decodes and resizes raw image bytes and takes their placeholder and colour.
+/// Decodes raw image bytes and takes the placeholder and colour of the whole picture, not of what a card crops.
 ///
 /// Downscales to at most `32 × 32` before computing the `BlurHash` placeholder so large backdrops stay cheap.
 ///
@@ -44,18 +44,14 @@ pub struct ArtworkAsset {
 /// Returns [`ArtworkError`] when decoding fails or exceeds ADR-0026 limits.
 ///
 /// # Panics
-/// Never panics in practice: relies on the invariant that `decode_and_resize` yields non-empty RGBA8 matching
+/// Never panics in practice: relies on the invariant that `decode_whole` yields non-empty RGBA8 matching
 /// `width * height * 4`.
-pub fn process_bytes(
-    bytes: &[u8],
-    bucket: SizeBucket,
-    scale: f32,
-) -> Result<ArtworkAsset, ArtworkError> {
-    let image = decode_and_resize(bytes, bucket, scale)?;
+pub fn process_bytes(bytes: &[u8]) -> Result<ArtworkAsset, ArtworkError> {
+    let image = decode_whole(bytes)?;
     let wash_rgb = extract_wash_rgb(&image);
     let thumb = blurhash_thumbnail(&image);
     #[allow(clippy::expect_used)]
-    // Invariant: `decode_and_resize` and `blurhash_thumbnail` yield non-empty RGBA8 matching `width * height * 4`.
+    // Invariant: `decode_whole` and `blurhash_thumbnail` yield non-empty RGBA8 matching `width * height * 4`.
     let blurhash = encode_blurhash(&thumb).expect("invariant: decoded RGBA8 encodes to blurhash");
     Ok(ArtworkAsset {
         image,
@@ -220,7 +216,7 @@ fn prepare(bytes: &[u8]) -> Result<(Cow<'_, [u8]>, ArtworkAsset), PictureError> 
 }
 
 fn describe(bytes: &[u8]) -> Result<ArtworkAsset, PictureError> {
-    process_bytes(bytes, SizeBucket::Shelf, 1.0).map_err(|_| PictureError::Unusable)
+    process_bytes(bytes).map_err(|_| PictureError::Unusable)
 }
 
 fn picture(key: String, asset: ArtworkAsset) -> Picture {
@@ -375,7 +371,7 @@ mod tests {
 
     /// The picture that keeping these bytes under `key` gives.
     fn picture_of(key: String, bytes: &[u8]) -> Picture {
-        let asset = process_bytes(bytes, SizeBucket::Shelf, 1.0).unwrap();
+        let asset = process_bytes(bytes).unwrap();
         Picture {
             key,
             blurhash: asset.blurhash,
@@ -874,6 +870,29 @@ mod tests {
     }
 
     #[test]
+    fn the_placeholder_and_colour_see_the_whole_picture() {
+        // A backdrop with coloured outer thirds. A poster's box would show the green middle only.
+        let wide = ImageBuffer::from_fn(480, 270, |x, _| {
+            Rgba(match x / 160 {
+                0 => [90u8, 0, 0, 255],
+                1 => [0, 90, 0, 255],
+                _ => [0, 0, 90, 255],
+            })
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        wide.write_to(&mut bytes, ImageFormat::Png).unwrap();
+        let rig = rig();
+        let picture = rig.pictures().keep_file(&bytes.into_inner()).unwrap();
+        for channel in picture.wash_rgb {
+            assert!((28..=32).contains(&channel), "{:?}", picture.wash_rgb);
+        }
+        let blur = crate::blurhash::decode_blurhash(&picture.blurhash, 3, 1).unwrap();
+        let (left, right) = (&blur.rgba[0..4], &blur.rgba[8..12]);
+        assert!(left[0] > left[2], "red on the left: {left:?} {right:?}");
+        assert!(right[2] > right[0], "blue on the right: {left:?} {right:?}");
+    }
+
+    #[test]
     fn blurhash_thumbnail_downscales_cleanly() {
         // Small image (<= 32x32) skips thumbnail downscaling; wide 64x32 image samples cleanly to 32x16.
         let mut small_png = Cursor::new(Vec::new());
@@ -881,10 +900,7 @@ mod tests {
             .write_to(&mut small_png, ImageFormat::Png)
             .unwrap();
         assert_eq!(
-            process_bytes(&small_png.into_inner(), SizeBucket::Shelf, 1.0)
-                .unwrap()
-                .image
-                .width,
+            process_bytes(&small_png.into_inner()).unwrap().image.width,
             16
         );
         let wide_img = DecodedImage {

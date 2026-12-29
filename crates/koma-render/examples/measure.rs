@@ -9,15 +9,26 @@
 //! time of uploading that cue's box and a full 3840 x 2160 canvas (step 6d), directly and staged. "ui" is the time to
 //! set, draw and submit; "fill" is the copy that the subtitle thread makes, taken here on the same thread in turn. Run it with `measure sub`.
 //!
+//! The `art` case uploads pictures as the frames of the artwork service do, 60 a second: the UI-thread time of recording
+//! the copies, retiring the textures of earlier frames and submitting, alone and with 4K texture copies submitted in the
+//! same time (also timed apart), while two threads keep creating staged pictures; and the time to stage one picture beside
+//! them. The GPU is waited for only when three frames are open, so that a submit also frees what earlier frames are done
+//! with. Slint's work for new textures is not
+//! in it. Run it with `measure art`.
+//!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
 
 // A developer benchmark reports on the terminal.
 #![allow(clippy::print_stdout)]
 
+use std::collections::VecDeque;
 use std::error::Error;
 use std::future::Future;
+use std::mem;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -30,7 +41,7 @@ use koma_core::{
 use koma_render::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use koma_render::layout::Rect;
 use koma_render::{
-    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, Staging, SubtitleImage,
+    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, StagedPicture, Staging, SubtitleImage,
     SubtitleStaging, TIMESTAMP_COUNT, glass_size,
 };
 
@@ -74,6 +85,21 @@ const SUB_CUE: Rect = Rect {
 const FULL_CANVAS: (u32, u32) = (3840, 2160);
 /// Timed `set_subtitles` calls per box.
 const UPLOADS: usize = 100;
+
+/// The most one frame of the artwork service copies, as `koma_artwork::FRAME_BYTES` and `FRAME_PICTURES`, which this
+/// crate does not depend on.
+const ART_FRAME_BYTES: u32 = 4 * 1024 * 1024;
+const ART_FRAME_PICTURES: u32 = 16;
+/// Timed frames of the `art` case per shape and GPU load: 600 with the [`WARMUP`] ones.
+const ART_FRAMES: usize = 570;
+/// The GPU is waited for when this many frames are open.
+const ART_OPEN_FRAMES: usize = 3;
+/// The time between two frames at 60 Hz.
+const ART_FRAME: Duration = Duration::from_micros(16_667);
+/// 4K texture copies submitted before each timed frame of the loaded runs.
+const ART_COPIES: usize = 8;
+/// How long a worker takes to decode a picture, between two that it stages.
+const ART_DECODE: Duration = Duration::from_millis(15);
 
 /// What a direct-upload run draws.
 #[derive(Clone, Copy, Debug)]
@@ -671,6 +697,223 @@ fn measure_staged(
     Ok(())
 }
 
+/// Two 4K textures and copies from one to the other: work that keeps the GPU busy.
+fn submit_4k_copies(device: &wgpu::Device, queue: &wgpu::Queue, textures: &[wgpu::Texture; 2]) {
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    for _ in 0..ART_COPIES {
+        encoder.copy_texture_to_texture(
+            textures[0].as_image_copy(),
+            textures[1].as_image_copy(),
+            textures[0].size(),
+        );
+    }
+    queue.submit([encoder.finish()]);
+}
+
+/// What the GPU has finished with: the textures that left the cache, and upload buffers.
+type Retired = (Vec<wgpu::Texture>, Vec<wgpu::Buffer>);
+
+/// A staged picture and the milliseconds that staging it took.
+type Fed = (StagedPicture, f64);
+
+/// Times what the UI thread does for one frame's worth of `count` pictures, 60 frames a second. The pictures come from
+/// `ready`, staged by another thread. The GPU is waited for only when [`ART_OPEN_FRAMES`] frames are open, and outside
+/// the clock, as a swapchain holds a program back. A submit also frees what earlier frames are done with (wgpu 30.0.2
+/// does that in `Queue::submit`), as in the app, so that work is in the times. With `free_on`, the textures and upload
+/// buffers that are done with are sent there instead, and the thread at its other end frees them.
+fn measure_art_frames(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    count: u32,
+    ready: &Receiver<Fed>,
+    free_on: Option<&Sender<Retired>>,
+    busy: Option<&[wgpu::Texture; 2]>,
+) -> Result<(), Box<dyn Error>> {
+    let mut stage_ms = Vec::with_capacity(ART_FRAMES * count as usize);
+    let mut ui_ms = Vec::with_capacity(ART_FRAMES);
+    let mut copies_ms = Vec::with_capacity(ART_FRAMES);
+    let mut pictures_ms = Vec::with_capacity(ART_FRAMES);
+    // The textures of the last frame, and those that left the cache with it: dropped a frame later, and only when the
+    // GPU is done (plan, decision D13). The upload buffers of the last frame, when another thread frees them.
+    let (mut shown, mut left, mut buffers) = (Vec::new(), Vec::new(), Vec::new());
+    // The submissions that are not reported done yet, the oldest first.
+    let mut open = VecDeque::new();
+    let done = Arc::new(AtomicUsize::new(0));
+    let mut waits = 0;
+    for step in 0..(WARMUP + ART_FRAMES) {
+        while open.len() > step - done.load(Ordering::Relaxed) {
+            open.pop_front();
+        }
+        if open.len() >= ART_OPEN_FRAMES
+            && let Some(oldest) = open.pop_front()
+        {
+            // With a limit, so that a hang ends the run.
+            device.poll(wgpu::PollType::Wait {
+                submission_index: Some(oldest),
+                timeout: Some(Duration::from_secs(5)),
+            })?;
+            waits += 1;
+        }
+        thread::sleep(ART_FRAME);
+        let mut pictures = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let (picture, took) = ready.recv_timeout(Duration::from_secs(5))?;
+            pictures.push(picture);
+            if step >= WARMUP {
+                stage_ms.push(took);
+            }
+        }
+
+        let t0 = Instant::now();
+        // The video's work, which the same thread submits. Whichever submit comes first frees.
+        if let Some(textures) = busy {
+            submit_4k_copies(device, queue, textures);
+        }
+        let t1 = Instant::now();
+        let retired = (
+            mem::replace(&mut left, mem::take(&mut shown)),
+            mem::take(&mut buffers),
+        );
+        match free_on.cloned() {
+            Some(free_on) => queue.on_submitted_work_done(move || {
+                // The other thread lives until every callback has run.
+                let _ = free_on.send(retired);
+            }),
+            None => queue.on_submitted_work_done(move || drop(retired)),
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        for picture in pictures {
+            let (texture, buffer) = picture.record(&mut encoder);
+            shown.push(texture);
+            if free_on.is_some() {
+                buffers.push(buffer);
+            }
+        }
+        let submitted = queue.submit([encoder.finish()]);
+        let t2 = Instant::now();
+        open.push_back(submitted);
+        let counter = Arc::clone(&done);
+        queue.on_submitted_work_done(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        if step >= WARMUP {
+            ui_ms.push((t2 - t0).as_secs_f64() * 1000.0);
+            copies_ms.push((t1 - t0).as_secs_f64() * 1000.0);
+            pictures_ms.push((t2 - t1).as_secs_f64() * 1000.0);
+        }
+    }
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    print_summary("ui frame:", &mut ui_ms, true);
+    if busy.is_some() {
+        print_summary("of it the 4K copies:", &mut copies_ms, true);
+        print_summary("of it the pictures:", &mut pictures_ms, true);
+    }
+    if count > 0 {
+        print_summary("worker stage each:", &mut stage_ms, true);
+    }
+    println!("  frames that waited for the GPU: {waits}");
+    Ok(())
+}
+
+/// One run of [`measure_art_frames`] beside the threads of the app: one that stages what the frames take, two that stage
+/// with a pause as long as decoding, and, with `elsewhere`, one that frees.
+fn measure_art_beside_threads(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    size: (u32, u32),
+    count: u32,
+    elsewhere: bool,
+    busy: Option<&[wgpu::Texture; 2]>,
+) -> Result<(), Box<dyn Error>> {
+    let pixels: Vec<u8> = (0..=u8::MAX)
+        .cycle()
+        .take(size.0 as usize * size.1 as usize * 4)
+        .collect();
+    // Refused only for a lost device, which the measuring thread reports.
+    let stage = || StagedPicture::new(device, size.0, size.1, &pixels);
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    drop(stage());
+                    thread::sleep(ART_DECODE);
+                }
+            });
+        }
+        let (feed, ready) = mpsc::sync_channel::<Fed>(count as usize);
+        if count > 0 {
+            scope.spawn(move || {
+                loop {
+                    let t0 = Instant::now();
+                    let Ok(picture) = stage() else { break };
+                    // Refused when the measuring has ended.
+                    if feed
+                        .send((picture, t0.elapsed().as_secs_f64() * 1000.0))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        let (free_on, retired) = mpsc::channel::<Retired>();
+        scope.spawn(move || retired.into_iter().for_each(drop));
+        let free_on = elsewhere.then_some(free_on);
+        let measured = measure_art_frames(device, queue, count, &ready, free_on.as_ref(), busy);
+        // The other threads end when these are gone.
+        stop.store(true, Ordering::Relaxed);
+        drop((ready, free_on));
+        measured
+    })
+}
+
+/// The `art` case: posters, list rows and one backdrop, on an idle and a busy GPU, with what is done with freed on the
+/// frame's thread and on another one.
+fn measure_art(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), Box<dyn Error>> {
+    let copy_texture = || {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("measure 4K copy"),
+            size: wgpu::Extent3d {
+                width: SRC_W,
+                height: SRC_H,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    };
+    let copies = [copy_texture(), copy_texture()];
+    let in_a_frame =
+        |width: u32, height: u32| (ART_FRAME_BYTES / (width * height * 4)).min(ART_FRAME_PICTURES);
+    let shapes = [
+        // The frame itself: an empty submit and its callbacks, beside threads that stage rows. No count goes below it.
+        ("pictures (the frame alone)", (64, 96), 0),
+        ("posters", (200, 300), in_a_frame(200, 300)),
+        ("list rows", (64, 96), in_a_frame(64, 96)),
+        ("backdrop", (1920, 1080), 1),
+    ];
+    for (name, size, count) in shapes {
+        for (load, busy) in [("idle GPU", None), ("4K copies", Some(&copies))] {
+            for (freed, elsewhere) in [("this thread", false), ("another thread", true)] {
+                println!(
+                    "\n=== art: {count} {name} of {} x {}, {load}, freed on {freed} ({ART_FRAMES} frames) ===",
+                    size.0, size.1
+                );
+                measure_art_beside_threads(device, queue, size, count, elsewhere, busy)?;
+            }
+        }
+    }
+    println!(
+        "\nNot in these times: Slint's own work for new textures, a Skia image for each element and the transition."
+    );
+    Ok(())
+}
+
 fn open_device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
@@ -789,6 +1032,10 @@ fn make_semi_frame(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let (device, queue) = open_device()?;
+    // Before the video frames are made, which it does not need.
+    if std::env::args().nth(1).as_deref() == Some("art") {
+        return measure_art(&device, &queue);
+    }
     let (planes, strides) = make_4k_hdr10_planes();
     let frame = make_frame(&planes, strides, true);
     let sdr_frame = make_frame(&planes, strides, false);

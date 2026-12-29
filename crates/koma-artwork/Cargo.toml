@@ -1,6 +1,6 @@
 [package]
 name = "koma-artwork"
-description = "Koma's artwork pipeline: recognised local filenames, bounded decode and resize, BlurHash, wash colour, VRAM LRU and the picture store (ADR-0026, ADR-0071)"
+description = "Koma's artwork pipeline: recognised local filenames, bounded decode and resize, BlurHash, wash colour, picture queue, texture cache and store (ADR-0026, ADR-0071)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
