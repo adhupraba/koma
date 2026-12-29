@@ -218,9 +218,8 @@ impl Databases {
                 .map(|found| found.flatten().map(ItemKey::stored)),
             None => Ok(None),
         };
-        key.map(|key| {
+        key.inspect(|_| {
             library.playing = item;
-            key
         })
     }
 
