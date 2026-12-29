@@ -24,8 +24,11 @@ use crate::user::{TakenBack, UserDb, millis};
 
 pub(crate) const FILE: DbFile = DbFile::Library;
 
-/// How long a missing file and the state of a missing item stay (ADR-0027), in milliseconds.
+/// How long a missing file stays in `library.db` (ADR-0027, ADR-0073), in milliseconds.
 const KEPT: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Maximum number of files deleted in one [`Databases::clean_up`] transaction (ADR-0073).
+const CLEAN_UP_BATCH: usize = 200;
 
 /// The library.
 impl Databases {
@@ -81,21 +84,15 @@ impl Databases {
         finish_batch(batch).map(|()| done)
     }
 
-    /// Forgets what has been missing for more than 30 days: files, items without files, and the state of items that the
-    /// library does not have any more. Every source must have been listed completely since then. Nothing is
-    /// forgotten while a file waits for its fingerprint, because it may be a missing one that has moved.
-    ///
-    /// The files of a source that was removed go at once, and the state of their items stays. Call this after a complete
-    /// listing and after removing a source.
+    /// Forgets up to 200 files that belong to a removed source or have been missing for more than 30 days (once every
+    /// source has been listed completely since then), and items without files. What the user did with them stays
+    /// (ADR-0073). Returns whether more work remains.
     ///
     /// # Errors
     /// See [`UserDb`]; the same for `library.db`. Calling it again finishes what was left.
-    pub fn clean_up(&self, now: SystemTime) -> Result<(), DbError> {
+    pub fn clean_up(&self, now: SystemTime) -> Result<bool, DbError> {
         // The sources are read inside the batch, so that no file of a new one can be written in between.
-        self.write(now, |batch| {
-            let sources = batch.drop_removed_sources()?;
-            batch.drop_missing(&sources)
-        })
+        self.write(now, |batch| batch.clean_up_step(CLEAN_UP_BATCH))
     }
 }
 
@@ -275,7 +272,7 @@ impl LibraryBatch<'_> {
             let sql = "UPDATE items SET state = 'found' WHERE id = ?1
                 AND NOT EXISTS (SELECT 1 FROM item_files WHERE item = ?1 AND chosen)";
             self.run(sql, [item])?;
-            self.drop_empty(&[item], Some(self.missing_since))?;
+            self.drop_empty(&[item])?;
         }
         let sql = "UPDATE item_files SET chosen = 0
             WHERE file = ?1 AND item IN (SELECT id FROM items WHERE key GLOB 'tmdb:*')";
@@ -392,7 +389,7 @@ impl LibraryBatch<'_> {
                 WHERE kind = 'probe' AND target = ?1";
             self.run(sql, [gone, attempts, not_before])?;
         }
-        self.drop_empty(&items, Some(self.missing_since))?;
+        self.drop_empty(&items)?;
         Ok(gone)
     }
 
@@ -482,7 +479,7 @@ impl LibraryBatch<'_> {
                             AND original.hash = files.hash))";
             self.run(sql, (item, file, version, part, chosen))?;
         }
-        self.drop_empty(&left, Some(self.missing_since))
+        self.drop_empty(&left)
     }
 
     /// Gives an item without a match the key of the content of its first file, if that is known.
@@ -506,7 +503,7 @@ impl LibraryBatch<'_> {
             if !self.value::<bool>(sql, [key])? {
                 self.user.copy_state(&old, key)?;
             }
-            self.retire(Some(&old), Some(self.missing_since))?;
+            self.retire(Some(&old))?;
         }
         let sql = "UPDATE items SET key = ?2 WHERE id = ?1";
         self.run(sql, (item, key)).map(drop)
@@ -590,7 +587,7 @@ impl LibraryBatch<'_> {
             back.choices.extend(contents);
         }
         self.forget_details(item)?;
-        self.retire(Some(&old), Some(self.missing_since))?;
+        self.retire(Some(&old))?;
         Ok(items)
     }
 
@@ -633,7 +630,7 @@ impl LibraryBatch<'_> {
                 WHERE id = ?1 RETURNING key";
             let key = self.value(sql, [show])?;
             back.states.push((old.clone(), key));
-            self.retire(Some(&old), Some(self.missing_since))?;
+            self.retire(Some(&old))?;
             self.forget_details(show)?;
             self.user.take_back(&back)?;
         }
@@ -873,7 +870,7 @@ impl LibraryBatch<'_> {
             other
         } else {
             self.run("UPDATE items SET key = ?2 WHERE id = ?1", (item, key))?;
-            self.retire(old.as_deref(), Some(self.missing_since))?;
+            self.retire(old.as_deref())?;
             if old.is_some_and(|old| old.starts_with("tmdb:")) {
                 // What was saved was about the other match.
                 self.forget_details(item)?;
@@ -917,12 +914,12 @@ impl LibraryBatch<'_> {
         self.run("UPDATE items SET show = ?2 WHERE show = ?1", [item, other])?;
         let sql = "UPDATE show_names SET show = ?2 WHERE show = ?1";
         self.run(sql, [item, other])?;
-        self.drop_empty(&[item], Some(self.missing_since))
+        self.drop_empty(&[item])
     }
 
     /// Deletes those of these items that have neither files nor episodes, and then their shows if they have none either. Their keys
-    /// count as missing since the given time; without one their state stays for good.
-    fn drop_empty(&self, items: &[i64], since: Option<i64>) -> Result<(), DbError> {
+    /// are kept in `old_keys` (ADR-0073) so a later content change cannot mix an old state with a known one.
+    fn drop_empty(&self, items: &[i64]) -> Result<(), DbError> {
         let sql = "DELETE FROM items WHERE id = ?1
             AND NOT EXISTS (SELECT 1 FROM item_files WHERE item = ?1)
             AND NOT EXISTS (SELECT 1 FROM items e WHERE e.show = ?1)
@@ -932,86 +929,62 @@ impl LibraryBatch<'_> {
                 <(Option<String>, Option<i64>)>::try_from(row)
             })?;
             if let Some((key, show)) = dropped {
-                self.retire(key.as_deref(), since)?;
-                self.drop_empty(show.as_slice(), since)?;
+                self.retire(key.as_deref())?;
+                self.drop_empty(show.as_slice())?;
             }
         }
         Ok(())
     }
 
-    /// Notes since when an item does not have this key any more, the latest time if there are several. Without a time its state stays
-    /// for good, also when another item had lost the key before.
-    fn retire(&self, key: Option<&str>, since: Option<i64>) -> Result<(), DbError> {
-        let sql = match since {
-            Some(_) => {
-                "INSERT INTO old_keys SELECT ?1, ?2 WHERE ?1 IS NOT NULL
-                ON CONFLICT DO UPDATE SET since = max(since, excluded.since)"
-            }
-            None => "DELETE FROM old_keys WHERE key = ?1 AND ?2 IS NULL",
-        };
-        self.run(sql, (key, since)).map(drop)
+    /// Notes since when an item does not have this key any more, keeping the latest time. Rows in `old_keys` are never
+    /// deleted (ADR-0073).
+    fn retire(&self, key: Option<&str>) -> Result<(), DbError> {
+        let sql = "INSERT INTO old_keys SELECT ?1, ?2 WHERE ?1 IS NOT NULL
+            ON CONFLICT DO UPDATE SET since = max(since, excluded.since)";
+        self.run(sql, (key, self.missing_since)).map(drop)
     }
 }
 
 /// What is missing.
 impl LibraryBatch<'_> {
-    /// Deletes the files of sources that the user has removed, and returns the ids of the others.
-    fn drop_removed_sources(&self) -> Result<Vec<i64>, DbError> {
-        let sources: Vec<_> = self.user.sources()?.iter().map(|s| s.id.0).collect();
-        let sql = "SELECT id FROM files WHERE source NOT IN (SELECT value FROM json_each(?1))";
-        let files = self.column(sql, [format!("{sources:?}")])?;
-        self.drop_files(&files, None).map(|()| sources)
-    }
-
-    /// Deletes what has been missing for too long, the state in `user.db` first.
-    fn drop_missing(&self, sources: &[i64]) -> Result<(), DbError> {
-        if self.waits_for_fingerprints(sources)? {
-            return Ok(());
+    /// Deletes up to `limit` files from removed sources first, then files missing for more than 30 days once every
+    /// included source has been listed since. Returns whether more files remain.
+    fn clean_up_step(&self, limit: usize) -> Result<bool, DbError> {
+        let sources: Vec<i64> = self.user.sources()?.iter().map(|s| s.id.0).collect();
+        let sources_json = format!("{sources:?}");
+        let probe = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+        let sql = "SELECT id FROM files
+            WHERE source NOT IN (SELECT value FROM json_each(?1))
+            ORDER BY id LIMIT ?2";
+        let removed = self.column::<i64>(sql, (sources_json.as_str(), probe))?;
+        if removed.len() > limit {
+            self.drop_files(&removed[..limit])?;
+            return Ok(true);
         }
+        self.drop_files(&removed)?;
+        let left = limit - removed.len();
         // Without a source, or with one that was never listed completely, nothing is old enough.
         let sql = "SELECT ifnull(min(ifnull(started, 0)), 0)
             FROM json_each(?1) LEFT JOIN listings ON source = value";
-        let listed: i64 = self.value(sql, [format!("{sources:?}")])?;
+        let listed: i64 = self.value(sql, [sources_json])?;
         let before = listed.min(self.now - KEPT);
-        let sql = "SELECT id FROM files WHERE gone < ?1";
-        self.drop_files(&self.column(sql, [before])?, Some(0))?;
-        // A title without a match may be a new copy of one that is missing, and so may any item that needs review.
-        let sql = "SELECT key FROM old_keys WHERE since < ?1
-            AND NOT EXISTS (SELECT 1 FROM items WHERE items.key = old_keys.key)
-            AND NOT (key GLOB 'tmdb:*' AND EXISTS (
-                SELECT 1 FROM items WHERE state = 'review' OR (state = 'none' AND kind <> 'other')))";
-        let keys = self.column::<String>(sql, [before])?;
-        self.user.forget(&keys, before)?;
-        for key in keys {
-            self.run("DELETE FROM old_keys WHERE key = ?1", [key])?;
+        let probe_left = i64::try_from(left.saturating_add(1)).unwrap_or(i64::MAX);
+        let sql = "SELECT id FROM files WHERE gone < ?1 ORDER BY id LIMIT ?2";
+        let missing = self.column::<i64>(sql, (before, probe_left))?;
+        if missing.len() > left {
+            self.drop_files(&missing[..left])?;
+            return Ok(true);
         }
-        Ok(())
-    }
-
-    /// Whether a file that the library takes in has no fingerprint yet. An empty one never gets one.
-    fn waits_for_fingerprints(&self, sources: &[i64]) -> Result<bool, DbError> {
-        let mut folders: Vec<SourceFolder> = Vec::new();
-        for source in sources {
-            folders.extend(self.user.source_folders(SourceId(*source))?);
-        }
-        let sql =
-            "SELECT source, path FROM files WHERE hash IS NULL AND size <> 0 AND gone IS NULL";
-        let files = all(&self.library, sql, [], |row| <(i64, String)>::try_from(row))?;
-        for (source, path) in files {
-            let path = stored_path(source, path)?;
-            if !folders.iter().any(|folder| folder.leaves_out(&path)) {
-                return Ok(true);
-            }
-        }
+        self.drop_files(&missing)?;
         Ok(false)
     }
 
     /// Deletes files and the items that are empty then, as [`LibraryBatch::drop_empty`] does.
-    fn drop_files(&self, files: &[i64], since: Option<i64>) -> Result<(), DbError> {
+    fn drop_files(&self, files: &[i64]) -> Result<(), DbError> {
         for file in files {
             let items = self.items_of(*file)?;
             self.run("DELETE FROM files WHERE id = ?1", [file])?;
-            self.drop_empty(&items, since)?;
+            self.drop_empty(&items)?;
         }
         Ok(())
     }
