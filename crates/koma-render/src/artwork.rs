@@ -71,7 +71,11 @@ impl StagedPicture {
     }
 
     /// Records the copy. The texture may be drawn by what is submitted after the encoder.
-    pub fn record(self, encoder: &mut wgpu::CommandEncoder) -> wgpu::Texture {
+    ///
+    /// Also gives back the buffer that is copied from. wgpu keeps it alive as long as the copy needs it, so dropping it
+    /// is always right, but whoever holds it last frees it. Keep it until the GPU is done and drop it away from the UI
+    /// thread, as the textures that are retired: freeing is what an upload costs there (see the crate README).
+    pub fn record(self, encoder: &mut wgpu::CommandEncoder) -> (wgpu::Texture, wgpu::Buffer) {
         encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
                 buffer: &self.buffer,
@@ -84,7 +88,7 @@ impl StagedPicture {
             self.texture.as_image_copy(),
             self.texture.size(),
         );
-        self.texture
+        (self.texture, self.buffer)
     }
 }
 
@@ -139,12 +143,21 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn the_buffer_comes_back_to_be_freed() {
+        let (device, _) = device();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let (texture, buffer) = staged(65, 3, &pixels(65, 3)).record(&mut encoder);
+        // The one that was copied from, with its rows padded to 512 bytes.
+        assert_eq!((texture.width(), buffer.size()), (65, 512 * 3));
+    }
+
     fn upload(pictures: Vec<StagedPicture>) -> Vec<wgpu::Texture> {
         let (device, queue) = device();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let textures = pictures
             .into_iter()
-            .map(|picture| picture.record(&mut encoder))
+            .map(|picture| picture.record(&mut encoder).0)
             .collect();
         queue.submit([encoder.finish()]);
         textures

@@ -1177,15 +1177,48 @@ The first runs, with 8 MiB and 64 pictures a frame, missed the 0.5 ms (p99) of V
 - **On the Radeon 780M** posters and list rows now stay below 0.5 ms on an idle GPU. **A 1920 × 1080 backdrop does not**
   (0.57 ms): it is one picture of 7.9 MiB, which goes whole whatever the frame budget is. With the copies the whole frame
   is above 0.5 ms, of which the copies' own submit is about 0.25 to 0.5 ms; the pictures' part is at most 0.31 ms.
-- **On the RTX 4060 no constant can meet 0.5 ms:** a frame without any picture already takes 0.57 to 0.86 ms (p99). The
-  idle card is slower than the loaded one in these runs; why was not looked into. Staging a backdrop takes 34 ms (median)
-  on the idle card and 9 ms on the loaded one, on the worker's thread.
+- **On the RTX 4060 no constant met 0.5 ms in these runs:** a frame without any picture already took 0.57 to 0.86 ms
+  (p99). That empty frame ran beside the two threads that stage without pause, while the workers of the app decode in
+  between, and empty frames on the idle card also reached 12 to 19 ms (maximum). The idle card was slower than the loaded
+  one; why was not looked into. Staging a backdrop takes 34 ms (median) on the idle card and 9 ms on the loaded one, on
+  the worker's thread.
 - Single trials on the Radeon, not repeated: 4 MiB and 32 pictures left list rows at 0.53 ms, and 2 MiB and 16 pictures
   gave posters 0.30 ms, which is not needed.
 - No frame on the Radeon waited for the GPU. On the RTX 4060 up to 7 of 600 did, with the copies.
 - The longest single frame was 3.8 ms on the Radeon and 41 ms on the RTX 4060 (a backdrop on the idle card).
 - **Not in these times:** Slint's own work for new textures (a Skia image for each element, the transition), decoding
   video, presenting, and anything else the UI thread does. Pull request 9 measures real frames.
+
+#### Freeing on another thread
+The same day, the same laptop and programs, with stricter conditions: the pictures of each frame are staged by a thread of
+their own, not by the one that is timed, and the two other threads pause 15 ms after each picture, as long as decoding
+takes. `StagedPicture::record` gives back the upload buffer, and each case ran twice in a row: **this thread** drops the
+buffers at once and the retired textures in `Queue::on_submitted_work_done` (as above), **another thread** gets the
+textures and the buffers from that callback and drops them there. Three runs on each card, 600 frames a case.
+
+| One frame, p99 ms: median of three runs (lowest to highest) | AMD, this thread | AMD, another | NVIDIA, this thread | NVIDIA, another |
+|---|---|---|---|---|
+| The frame alone, idle | 0.20 (0.19 to 0.20) | 0.20 (0.20 to 0.20) | 0.25 (0.19 to 0.26) | 0.27 (0.25 to 0.28) |
+| 16 posters, idle | 0.53 (0.52 to 0.63) | 0.42 (0.42 to 0.44) | 1.72 (1.59 to 1.87) | 1.27 (1.23 to 1.31) |
+| 16 list rows, idle | 0.44 (0.43 to 0.47) | 0.37 (0.36 to 0.37) | 1.06 (0.90 to 1.12) | 0.68 (0.66 to 0.73) |
+| One backdrop, idle | 0.40 (0.36 to 0.42) | 0.41 (0.36 to 0.44) | 5.69 (5.62 to 5.72) | 6.35 (6.20 to 6.60) |
+| The frame alone, with the copies | 0.33 (0.33 to 0.34) | 0.34 (0.32 to 0.35) | 0.43 (0.35 to 0.46) | 0.52 (0.43 to 0.56) |
+| 16 posters, with the copies | 0.82 (0.76 to 0.83) | 0.63 (0.60 to 0.64) | 1.20 (1.06 to 1.44) | 0.88 (0.88 to 0.90) |
+| 16 list rows, with the copies | 0.63 (0.62 to 0.64) | 0.53 (0.49 to 0.55) | 1.29 (1.17 to 1.54) | 0.85 (0.76 to 0.98) |
+| One backdrop, with the copies | 0.59 (0.58 to 0.61) | 0.57 (0.56 to 0.57) | 1.92 (1.82 to 2.04) | 2.18 (1.68 to 2.39) |
+
+- **Another thread is better for posters and list rows on both cards,** by 16 % to 36 % at p99; the three runs of the two
+  ways do not overlap. So `record` now gives back the buffer, and the service of pull request 6b drops what the GPU has
+  finished with on its workers. On the idle Radeon 780M posters come from 0.53 to 0.42 ms, so that they now meet the
+  0.5 ms that they missed under these conditions.
+- **It does nothing for a backdrop** (one picture), and on the idle RTX 4060 the median backdrop frame became slower,
+  about 1.0 to 2.3 ms, and the p99 a little higher, 5.7 to 6.4 ms. Why was not looked into. A backdrop on the idle
+  Radeon now stays below 0.5 ms either way (0.40 ms; 0.57 ms under the conditions above).
+- An empty frame now takes 0.19 to 0.56 ms (p99) on the RTX 4060, not 0.57 to 0.86 ms: the higher figures came from two
+  threads that staged without pause.
+- On the RTX 4060 the maximum of a frame was up to 37 ms (a backdrop on the idle card), either way.
+- The two ways ran in a fixed order, this thread first, which these runs cannot tell from the effect. Against that: the
+  empty frames, which the change does not touch, differ by little and in no one direction.
 
 ### Adding a frame's pictures to the cache
 `cargo run --release -p koma-artwork --example measure -- cache`: 2,000 frames of new list rows (64 × 96) into a full

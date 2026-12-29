@@ -127,11 +127,11 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `StagedPicture::new(device, width, height, rgba)` copies straight-alpha RGBA rows into a new mapped buffer and creates
   an `Rgba8Unorm` texture with one mip level and `TEXTURE_BINDING | RENDER_ATTACHMENT | COPY_DST | COPY_SRC`; it is the
   slow part, for a worker thread. `record(encoder)` records the copy and gives the texture, which may be drawn by what is
-  submitted after the encoder. A zero side, a side above `max_texture_dimension_2d`, a wrong byte length or padded rows
-  above `max_buffer_size` give `RenderError::Picture` before anything is created (wgpu reports such errors to its global
-  handler, not to the caller); a buffer that cannot be mapped, so when the device is lost, gives
-  `RenderError::StagingFull`. Each picture has its own buffer: pictures have many sizes, and a buffer of a ring returns
-  only at a later submit or poll.
+  submitted after the encoder, and the buffer that it copies from, for the caller to drop (see the invariants). A zero
+  side, a side above `max_texture_dimension_2d`, a wrong byte length or padded rows above `max_buffer_size` give
+  `RenderError::Picture` before anything is created (wgpu reports such errors to its global handler, not to the caller);
+  a buffer that cannot be mapped, so when the device is lost, gives `RenderError::StagingFull`. Each picture has its own
+  buffer: pictures have many sizes, and a buffer of a ring returns only at a later submit or poll.
 
 - `glass::glass_size(target) -> (u32, u32)` (re-exported at the crate root) — the size of the glass texture for a
   `target`-sized picture: a quarter of each side, rounded up, at least 1. The caller recreates the picture and glass
@@ -152,7 +152,8 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 ## Invariants
 - A caller that shows the texture of a `StagedPicture` in Slint must not free it at once: Skia uses textures behind wgpu's
   back, its image holds no reference and its command buffers go to the raw queue. Keep a texture that is no longer shown
-  until the start of the next frame, and then drop it in `Queue::on_submitted_work_done`; Slint submits an encoder of its
+  until the start of the next frame, and then give it to `Queue::on_submitted_work_done`, which may drop it or send it
+  to be dropped (next but one); Slint submits an encoder of its
   own through wgpu after Skia's work of a frame, so that callback also covers Skia's work before it. Not in
   `AfterRendering`, which comes before the frame is submitted. Read on 2026-12-29 in `i-slint-renderer-skia` 1.19.1
   (`wgpu_30_surface.rs`, `wgpu_30_surface/vulkan.rs`, `lib.rs`) for the
@@ -161,13 +162,19 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - **[Verify]** An element that keeps an old source and is never drawn again does no harm when its texture is gone: Skia's
   image stays in Slint's cache. Checked with Vulkan's validation layer in step 11, pull request 8 (V-124 in the
   [verify register](../../docs/verify-register.md)).
+- Freeing is what costs the UI thread in an upload: each picture has a texture, a view and a buffer of its own, and
+  `Queue::submit` frees what nothing else holds. So a caller keeps the upload buffers that `record` gives back and the
+  textures that are retired, and lets `Queue::on_submitted_work_done` send both to another thread, which drops them.
+  Dropping a buffer at once is correct, only slower: wgpu keeps it alive until the copy is done. Measured on 2026-12-29:
+  posters and list rows 16 % to 36 % less at p99 on both graphics cards, nothing for a single backdrop
+  ([performance](../../docs/testing/performance.md#freeing-on-another-thread)).
 - `StagedPicture::new` panics when the device is out of memory, through wgpu's default error handler; it is called on
   a worker, which catches it.
 - **[Verify]** A frame of the artwork service (at most 4 MiB and 16 pictures) takes at most 0.5 ms (p99) on the UI
-  thread. Measured on 2026-12-29
-  ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6a-2026-12-29)):
-  met for posters and list rows on an idle Radeon 780M, not for a 1920 x 1080 backdrop (0.57 ms) and not on an RTX 4060,
-  where a frame without pictures already takes more. Open until real frames are measured (V-125).
+  thread. Measured on 2026-12-29, with the freeing on another thread
+  ([performance](../../docs/testing/performance.md#freeing-on-another-thread)):
+  met on an idle Radeon 780M (posters, list rows and a 1920 x 1080 backdrop, 0.37 to 0.42 ms), not with 4K copies in the
+  same frame and not on an RTX 4060. Open until real frames are measured (V-125).
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
   high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
   definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range
@@ -365,6 +372,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   submit, directly and staged, with the time to fill the staging buffer. `... --example measure art` times what the UI
   thread does in one frame for its pictures (posters, list rows, one backdrop): recording the copies, retiring the
   textures of earlier frames and submitting, which also frees what the GPU is done with. It runs 60 frames a second, alone
-  and with 4K texture copies (whose submit is timed apart too), waits for the GPU only when three frames are open,
-  beside two threads that stage pictures, and times staging each. Slint's own work for new
+  and with 4K texture copies (whose submit is timed apart too), waits for the GPU only when three frames are open, and
+  times each case twice: with what the GPU is done with freed on the frame's thread and on another one. A thread stages
+  the pictures of the frames and two more stage with a pause of 15 ms, as long as decoding; it times staging each. Slint's own work for new
   textures is not in it.

@@ -50,9 +50,9 @@ All are **[Call]**.
 | D8 | Several pages can want pictures at once, by page number; the highest number is loaded first. An empty list means the page is gone. | While a page fades out, both are visible. Without the older list its textures could be evicted during the fade. |
 | D9 | `PictureCache` replaces `TextureBudget`. It holds the values, evicts what was used longest ago and never what a page wants. If wanted pictures alone fill the budget, a new one is refused. The service sets it aside, and also one whose upload failed, and asks for it again as soon as a picture leaves the wanted set. | `TextureBudget` holds only names and evicts whatever is oldest, also a visible picture (`budget.rs:81`). It would be loaded again and evict the next one, without end. Trying again only when room can have been made ends that, and no visible card keeps its placeholder for good because of the budget. Nothing outside the crate uses `TextureBudget`. |
 | D10 | Each picture gets its own upload buffer. No ring. | The rings of `koma-render` have buffers of one size for one stream. Pictures have many sizes, and a buffer of a ring returns only at a later submit or poll, so workers would stop when no frame is drawn. The cost of creating a buffer falls on the worker. |
-| D11 | Workers start no new picture while 16 MiB or more are ready. | Two frames of upload. It also stops them while the window is minimised and draws nothing. Up to two pictures in progress come on top. |
+| D11 | Workers start no new picture while 16 MiB or more are ready. | Four frames of upload. It also stops them while the window is minimised and draws nothing. Up to two pictures in progress come on top. |
 | D12 | A frame takes at most 8 MiB **and** at most 64 pictures, but at least one picture, also a larger one. | List rows at scale 1.33 have 24.6 KB: 8 MiB would be 341 of them, each with a texture, a copy and work in the cache. More than 64 pictures on one screen are rare. A backdrop of 1920 × 1080 has 7.9 MiB, but a larger one would otherwise wait for ever. Changed on 2026-12-29 to 4 MiB and 16 after the measurements: the first values took more than 0.5 ms (p99) on both graphics cards. |
-| D13 | A texture that leaves the cache is kept until the start of the **next** frame and then dropped in `Queue::on_submitted_work_done`. | Skia uses textures behind wgpu's back: its image holds no reference (`vulkan.rs:153-208` of the Skia renderer), and its command buffers go to the raw queue. The extra frame lets Slint replace its cached image of the card first; the callback waits for the GPU. |
+| D13 | A texture that leaves the cache is kept until the start of the **next** frame and then given to `Queue::on_submitted_work_done`, whose callback sends it to a worker of the service, which drops it. The upload buffers of a frame go the same way. (Changed on 2026-12-29 after the measurements: freeing was done on the UI thread.) | Skia uses textures behind wgpu's back: its image holds no reference (`vulkan.rs:153-208` of the Skia renderer), and its command buffers go to the raw queue. The extra frame lets Slint replace its cached image of the card first; the callback waits for the GPU. Freeing is what an upload costs the UI thread: on another thread, a frame of posters or list rows took 16 % to 36 % less (p99). |
 | D14 | The service uses closures (`load`, `wake`, `missing`, `upload`, `retire`), not traits. | One real implementation each; tests pass their own closures. |
 | D15 | A file that is missing or broken is reported to `missing` once for each picture and item. A successful load of the picture forgets that. After an enrichment, `retry(item)` tries again, also a picture that is being loaded at that moment. | An address that is gone for good would otherwise be asked for each time the card is scrolled into view (note of the pull request 5 plan). A picture that came back and is evicted from the disk later must be reported again. An item with two lost pictures is named twice; `enqueue_job` joins equal jobs that wait (`koma-db/src/jobs.rs:328`). |
 | D16 | A running picture that nobody wants any more is interrupted and leaves no trace in the queue. | Otherwise its late "stopped" could mark a picture as done that the page wants again meanwhile. |
@@ -84,7 +84,7 @@ On 2026-12-29, in the code of the 5a branch and in the sources of the locked cra
 
 **Not confirmed [Verify]:**
 - An element that keeps an old source but is never drawn again does no harm when its texture is gone. Skia's image stays in Slint's cache then. Pull request 8 checks it with Vulkan's validation layer.
-- Recording and submitting 8 MiB takes at most 0.5 ms (p99) on the UI thread, also while both workers create textures. Task 4 measures it, without the work Slint does for new textures; pull request 9 measures that with real cards.
+- Recording and submitting 4 MiB and 16 pictures takes at most 0.5 ms (p99) on the UI thread, also while the workers create textures. Measured on 2026-12-29 without the work Slint does for new textures: met on an idle Radeon 780M, not with 4K copies in the same frame nor on an RTX 4060 (V-125). Pull request 9 measures real cards.
 - One picture never needs more than 500 ms on a worker. Task 5 measures it. If it does, only a log line follows (D18).
 - `PictureCache::add` with a full cache of list rows stays under 0.2 ms (p99, measured as Task 5 says), and all of `before_frame` without the GPU work under 0.5 ms (p99). Tasks 5 and 10 measure it.
 
@@ -93,6 +93,7 @@ On 2026-12-29, in the code of the 5a branch and in the sources of the locked cra
 |---|---|
 | Textures | 256 MiB, plus what left in the last frame and still waits for the GPU |
 | Upload buffers the GPU still reads | about 4 MiB for each frame in flight, more only when a single larger picture, such as a backdrop, was copied |
+| Waiting to be dropped | what one frame retired and its upload buffers, until a worker is free: at most the time of one load |
 | Ready to upload | under 16 MiB when a worker starts, plus the two pictures in progress. Row padding comes on top: at most a third for a `Row` at scale 1, less for wider pictures |
 | Each worker | the file, the decoded picture (at most 32 MiB, [ADR-0026](../../adr/0026-security-model.md); twice that for a moment while a photo is turned by a quarter), then, with that one freed, its cropped copy (none when nothing is cut) and the intermediate of scaling, which by arithmetic can reach four times the cropped picture. For a stored picture of 1920 × 1080 that is 8 MiB decoded and at most 32 MiB in between |
 
@@ -235,8 +236,9 @@ pub struct StagedPicture { buffer: wgpu::Buffer, texture: wgpu::Texture, stride:
 impl StagedPicture {
     /// Copies straight-alpha RGBA rows into a new mapped buffer. This is the slow part: call it on a worker.
     pub fn new(device: &wgpu::Device, width: u32, height: u32, rgba: &[u8]) -> Result<Self, RenderError>;
-    /// Records the copy. The texture may be drawn by what is submitted after the encoder.
-    pub fn record(self, encoder: &mut wgpu::CommandEncoder) -> wgpu::Texture;
+    /// Records the copy. The texture may be drawn by what is submitted after the encoder. The buffer is for the caller
+    /// to drop, away from the UI thread (D13).
+    pub fn record(self, encoder: &mut wgpu::CommandEncoder) -> (wgpu::Texture, wgpu::Buffer);
 }
 
 // RenderError
@@ -248,6 +250,8 @@ Picture,
 - [x] The texture is `Rgba8Unorm` with one mip level and `TEXTURE_BINDING | RENDER_ATTACHMENT | COPY_DST`. The buffer has `MAP_WRITE | COPY_SRC` and `mapped_at_creation`. Rows are padded to 256 bytes.
 - [x] Check the size against `max_texture_dimension_2d` and `max_buffer_size` before creating anything: wgpu reports such errors to its global handler, not to the caller. A mapping that fails because the device is lost gives `StagingFull`, as in the other rings.
 - [x] Case `art` of the measure example, on an idle GPU and with 4K texture copies running, while two threads keep creating staged pictures: UI-thread time of recording and submitting one frame's worth (`FRAME_BYTES`, at most 64 pictures) as posters of 200 × 300, as 64 rows of 64 × 96, and as one picture of 1920 × 1080. Report p50, p99 and maximum, and the worker's time to stage each. The output says that Slint's own work for new textures is not in it: a Skia image for each element and the transition.
+
+**Changed on 2026-12-29 after the measurements:** `record` gives back the upload buffer too, so that it can be freed on another thread (`the_buffer_comes_back_to_be_freed`), and a lost device is tested with a second device of the same adapter (`a_lost_device_is_refused`). The `art` case stages on a thread of its own, lets two more threads stage with a pause of 15 ms, and times each case with the freeing on the frame's thread and on another one.
 
 **Tests:** `pixels_arrive_unchanged` (read back byte by byte; widths 1, 63, 64, 65; a different value in each channel and corner, alpha among them), `one_pixel_works`, `wrong_sizes_are_refused` (zero width, zero height, one byte too few, one too many, one pixel over the device limit), `two_pictures_in_one_encoder` (different sizes), `the_texture_has_the_agreed_format` (format, usage and mip levels; it does not prove that Slint takes it, see the notes for pull request 8).
 
@@ -312,6 +316,8 @@ impl<S: Send + 'static, T> Artwork<S, T> {
     /// All pictures the page wants now, the most important first. An empty list: the page is gone.
     pub fn want(&mut self, page: u64, wanted: Vec<Wanted>);
     pub fn picture(&self, id: &PictureId) -> Option<&T>;
+    /// Where what the GPU has finished with is sent to be dropped (D13).
+    pub fn bin(&self) -> Bin;
     /// The item's enrichment has ended: its missing pictures are loaded again.
     pub fn retry(&self, item: ItemId);
     /// Shutdown stage 1: starts nothing new and interrupts what runs.
@@ -323,13 +329,14 @@ impl<S: Send + 'static, T> Artwork<S, T> {
 
 - [ ] `want` stores the list of the page and joins all lists (highest page first) into the wanted set, a `HashSet` that is also the `keep` of the cache. If a picture left the set, nothing is set aside any more (D9). It touches what the cache has, gives the queue the rest without what is set aside, triggers the `Interrupt` of each running picture that is not asked any more, and notifies the workers. Upload memory that `ask` returns is dropped after unlocking.
 - [ ] `retry` passes the item to the queue and notifies the workers.
+- [ ] (Added on 2026-12-29.) `Bin` can be cloned and sent, and `drop_later(Box<dyn Send>)` puts a value into a list of the shared state and wakes a worker. A worker takes the whole list and drops it without the lock, before it takes a picture, also while 16 MiB are ready. A stopped worker drops what is there before it ends. The last worker to end closes the list under the same lock, and `drop_later` then drops at once on the caller's thread. So nothing stays behind.
 - [ ] A worker waits on the `Condvar`, takes the next picture with a new `Interrupt`, and releases the lock. It loads inside `crash::catch_non_fatal`; a panic counts as `Failed`, and the worker goes on ([ADR-0031](../../adr/0031-concurrency-and-lifecycle.md)). Then it takes the lock again. If its `Interrupt` was triggered it does **not** call `finish` (D16). A result that nobody takes is dropped after unlocking.
 - [ ] `wake` is called when a picture gets ready and no wake is open. `before_frame` closes it at its start, whether or not it finds a picture. `missing` is called when the pair of key and item is not in the set of reported ones; a successful load removes the key from it (D15). Both are called without the lock.
 - [ ] (Added on 2026-12-29 after the review of 6a.) When a load brings no picture, `missing` is called for every item of `items(id)` whose pair of key and item is not reported yet, not only for `Wanted.item`.
 - [ ] If the second thread cannot be started, stop the first and return the error. Dropping the service stops the threads without waiting.
 - [ ] The threads hold the sending side of a channel on which nothing is sent. `join_within` waits until it is closed or the limit is over, then joins. A lock that is poisoned is used as it is: no callback runs under it.
 
-**Tests** (each load waits at a gate of the test): `wanted_pictures_get_ready`, `two_pictures_load_at_once_and_not_three`, `a_picture_scrolled_away_is_never_loaded`, `a_running_picture_scrolled_away_is_interrupted` (and the other one is not), `a_picture_wanted_again_after_an_interrupt_is_loaded` (the first load ends after the second request; this is D16), `the_newest_page_comes_first` (page 7 asked before page 3), `a_page_that_left_is_forgotten`, `one_wake_for_many_pictures`, `a_missing_picture_is_reported_once` (in two sizes, and again after scrolling away and back; the same key for another item is reported too), `a_picture_lost_again_is_reported_again` (missing, loaded after `retry`, missing), `a_failed_picture_is_not_reported`, `retry_loads_again` (both workers are asleep when it comes), `retry_during_a_load_is_not_lost`, `a_panic_leaves_the_worker_alive` (more panics than threads), `stop_interrupts_and_starts_nothing`, `join_reports_a_stuck_worker` (a gate that stays closed: `false` after the limit; open: `true`), `join_twice_is_fine`, `the_threads_have_their_names`.
+**Tests** (each load waits at a gate of the test): `wanted_pictures_get_ready`, `two_pictures_load_at_once_and_not_three`, `a_picture_scrolled_away_is_never_loaded`, `a_running_picture_scrolled_away_is_interrupted` (and the other one is not), `a_picture_wanted_again_after_an_interrupt_is_loaded` (the first load ends after the second request; this is D16), `the_newest_page_comes_first` (page 7 asked before page 3), `a_page_that_left_is_forgotten`, `one_wake_for_many_pictures`, `a_missing_picture_is_reported_once` (in two sizes, and again after scrolling away and back; the same key for another item is reported too), `a_picture_lost_again_is_reported_again` (missing, loaded after `retry`, missing), `a_failed_picture_is_not_reported`, `retry_loads_again` (both workers are asleep when it comes), `retry_during_a_load_is_not_lost`, `a_panic_leaves_the_worker_alive` (more panics than threads), `stop_interrupts_and_starts_nothing`, `join_reports_a_stuck_worker` (a gate that stays closed: `false` after the limit; open: `true`), `join_twice_is_fine`, `the_threads_have_their_names`, `a_worker_drops_what_the_bin_gets`, `the_bin_is_emptied_while_enough_is_ready`, `what_is_in_the_bin_is_dropped_before_the_workers_end`, `the_bin_of_ended_workers_drops_at_once`.
 
 **Verify:** `cargo test -p koma-app artwork` · **Commit:** `feat(app): load artwork on two threads`
 
@@ -367,7 +374,7 @@ The budget is a parameter of a private constructor, so that tests need no 256 Mi
 - [ ] `SessionContext` gets `pictures: Option<DiskCache>`. `run_in_session` gets the cache folder of `AppDirs` as well (it has only the data folder today) and opens `artwork` in it with `STORE_BYTES`. On an error it logs the kind of the error, without the path, and passes `None`.
 - [ ] `AppGpu` gets `queue`.
 - [ ] `window.rs`: start the service if there is a store. `load` is `load_picture` with `StagedPicture::new`, which panics when the device is out of memory (wgpu's default error handler): the worker must catch that with `crash::catch_non_fatal` around the whole load, as Task 7 says, so that it counts as `Failed` (added on 2026-12-29). `wake` is `upgrade_in_event_loop` with `request_redraw`. `missing` writes a debug line without the item until pull request 7.
-- [ ] One hook in the `Notifier`. `BeforeRendering` calls `before_frame`: `upload` records all copies into one encoder, submits it and wraps each texture with `slint::Image::try_from`; `retire` drops the pictures, and moves their textures into `queue.on_submitted_work_done`. `Teardown` calls `clear`; the poll that is already there waits for the GPU and runs the callback. `slint::Image` is not `Send`, so only the texture goes into the callback.
+- [ ] One hook in the `Notifier`. `BeforeRendering` calls `before_frame`: `upload` records all copies into one encoder, submits it, keeps the upload buffers for the next frame and wraps each texture with `slint::Image::try_from`; `retire` drops the pictures and keeps their textures. At the end of the hook the textures that were retired and the buffers of the frame before go into `queue.on_submitted_work_done`, whose callback sends them to the `Bin` (D13); the buffers of this frame wait for the next one. `Teardown` calls `clear` and gives over all that is left; the poll that is already there waits for the GPU and runs the callback. `slint::Image` is not `Send`, so only textures and buffers go into it.
 - [ ] The ADR, "A late artwork worker does not keep the databases open", supersedes ADR-0066 in part. It says: artwork workers hold no database; what they call only sends a message; they may still read the picture folder, or remove an expired file there, while a new Koma runs, which `DiskCache` allows because a missing file is a normal case; the databases close, the session marker goes, the lock is released and the exit code is a success; the log names the artwork worker. The rule of ADR-0066 stays for every worker that can write to a database.
 - [ ] Shutdown: `stop` in stage 1, before the start-up question is cancelled. Stage 3 calls a new function in `lifecycle.rs`, and `finish_shutdown` stays as it is:
 
@@ -427,14 +434,14 @@ The upper ends allow for a miss, though not for one as large as that of 5a. 6a c
 | Risk | Answer |
 |---|---|
 | A texture is freed while Skia still draws it: wrong pixels or a lost device | D13; the rule for callers; validation layer in pull request 8, the first with pictures on the screen |
-| 8 MiB per frame is too much beside an interface that already misses its 2 ms (2.2 to 5.0 ms p99, [performance](../../testing/performance.md)) | Task 5 lowers the constants; pull request 9 measures real frames, with Slint's part |
+| 4 MiB and 16 pictures per frame are too much beside an interface that already misses its 2 ms (2.2 to 5.0 ms p99, [performance](../../testing/performance.md)) | Task 5 measured them: an idle Radeon 780M meets 0.5 ms, an RTX 4060 does not (V-125); pull request 9 measures real frames, with Slint's part |
 | Creating textures on workers holds locks of wgpu that the UI thread needs | the `art` case runs with both workers busy |
 | Two decode threads take time from playback | none runs while no page asks; pull request 10 leaves its list empty during playback |
 | The boxes drift from the theme | the test of Task 1; `Row`, `Candidate` and `UpNext` have no token yet and are checked when their screens are built |
 | The clock is far ahead at the start: a picture that is read counts as expired and is removed at once, although the first sweep waits five minutes | only pictures that are looked at; they come back through the job |
 
 ## Questions for the Owner
-None blocks the work. Three values are judgement calls that the measurements confirm or change: 8 MiB and 64 pictures per frame, and 16 MiB ready.
+None blocks the work. Three values are judgement calls that the measurements confirm or change: 4 MiB and 16 pictures per frame, and 16 MiB ready.
 
 ## Notes for Later Pull Requests
 | For | Note |

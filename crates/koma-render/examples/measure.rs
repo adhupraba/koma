@@ -28,6 +28,7 @@ use std::future::Future;
 use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -97,6 +98,8 @@ const ART_OPEN_FRAMES: usize = 3;
 const ART_FRAME: Duration = Duration::from_micros(16_667);
 /// 4K texture copies submitted before each timed frame of the loaded runs.
 const ART_COPIES: usize = 8;
+/// How long a worker takes to decode a picture, between two that it stages.
+const ART_DECODE: Duration = Duration::from_millis(15);
 
 /// What a direct-upload run draws.
 #[derive(Clone, Copy, Debug)]
@@ -707,16 +710,23 @@ fn submit_4k_copies(device: &wgpu::Device, queue: &wgpu::Queue, textures: &[wgpu
     queue.submit([encoder.finish()]);
 }
 
-/// Times what the UI thread does for one frame's worth of `count` pictures of `size`, 60 frames a second, and the
-/// staging of each picture. The GPU is waited for only when [`ART_OPEN_FRAMES`] frames are open, and outside the clock,
-/// as a swapchain holds a program back. A submit also frees what earlier frames are done with (wgpu 30.0.2 does that in
-/// `Queue::submit`), as in the app, so that work is in the times.
+/// What the GPU has finished with: the textures that left the cache, and upload buffers.
+type Retired = (Vec<wgpu::Texture>, Vec<wgpu::Buffer>);
+
+/// A staged picture and the milliseconds that staging it took.
+type Fed = (StagedPicture, f64);
+
+/// Times what the UI thread does for one frame's worth of `count` pictures, 60 frames a second. The pictures come from
+/// `ready`, staged by another thread. The GPU is waited for only when [`ART_OPEN_FRAMES`] frames are open, and outside
+/// the clock, as a swapchain holds a program back. A submit also frees what earlier frames are done with (wgpu 30.0.2
+/// does that in `Queue::submit`), as in the app, so that work is in the times. With `free_on`, the textures and upload
+/// buffers that are done with are sent there instead, and the thread at its other end frees them.
 fn measure_art_frames(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    size: (u32, u32),
     count: u32,
-    pixels: &[u8],
+    ready: &Receiver<Fed>,
+    free_on: Option<&Sender<Retired>>,
     busy: Option<&[wgpu::Texture; 2]>,
 ) -> Result<(), Box<dyn Error>> {
     let mut stage_ms = Vec::with_capacity(ART_FRAMES * count as usize);
@@ -724,8 +734,8 @@ fn measure_art_frames(
     let mut copies_ms = Vec::with_capacity(ART_FRAMES);
     let mut pictures_ms = Vec::with_capacity(ART_FRAMES);
     // The textures of the last frame, and those that left the cache with it: dropped a frame later, and only when the
-    // GPU is done (plan, decision D13).
-    let (mut shown, mut left) = (Vec::new(), Vec::new());
+    // GPU is done (plan, decision D13). The upload buffers of the last frame, when another thread frees them.
+    let (mut shown, mut left, mut buffers) = (Vec::new(), Vec::new(), Vec::new());
     // The submissions that are not reported done yet, the oldest first.
     let mut open = VecDeque::new();
     let done = Arc::new(AtomicUsize::new(0));
@@ -747,10 +757,10 @@ fn measure_art_frames(
         thread::sleep(ART_FRAME);
         let mut pictures = Vec::with_capacity(count as usize);
         for _ in 0..count {
-            let t0 = Instant::now();
-            pictures.push(StagedPicture::new(device, size.0, size.1, pixels)?);
+            let (picture, took) = ready.recv_timeout(Duration::from_secs(5))?;
+            pictures.push(picture);
             if step >= WARMUP {
-                stage_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+                stage_ms.push(took);
             }
         }
 
@@ -760,13 +770,25 @@ fn measure_art_frames(
             submit_4k_copies(device, queue, textures);
         }
         let t1 = Instant::now();
-        let retired = mem::replace(&mut left, mem::take(&mut shown));
-        queue.on_submitted_work_done(move || drop(retired));
+        let retired = (
+            mem::replace(&mut left, mem::take(&mut shown)),
+            mem::take(&mut buffers),
+        );
+        match free_on.cloned() {
+            Some(free_on) => queue.on_submitted_work_done(move || {
+                // The other thread lives until every callback has run.
+                let _ = free_on.send(retired);
+            }),
+            None => queue.on_submitted_work_done(move || drop(retired)),
+        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        shown = pictures
-            .into_iter()
-            .map(|picture| picture.record(&mut encoder))
-            .collect();
+        for picture in pictures {
+            let (texture, buffer) = picture.record(&mut encoder);
+            shown.push(texture);
+            if free_on.is_some() {
+                buffers.push(buffer);
+            }
+        }
         let submitted = queue.submit([encoder.finish()]);
         let t2 = Instant::now();
         open.push_back(submitted);
@@ -793,7 +815,61 @@ fn measure_art_frames(
     Ok(())
 }
 
-/// The `art` case: posters, list rows and one backdrop, on an idle and a busy GPU, beside two threads that stage.
+/// One run of [`measure_art_frames`] beside the threads of the app: one that stages what the frames take, two that stage
+/// with a pause as long as decoding, and, with `elsewhere`, one that frees.
+fn measure_art_beside_threads(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    size: (u32, u32),
+    count: u32,
+    elsewhere: bool,
+    busy: Option<&[wgpu::Texture; 2]>,
+) -> Result<(), Box<dyn Error>> {
+    let pixels: Vec<u8> = (0..=u8::MAX)
+        .cycle()
+        .take(size.0 as usize * size.1 as usize * 4)
+        .collect();
+    // Refused only for a lost device, which the measuring thread reports.
+    let stage = || StagedPicture::new(device, size.0, size.1, &pixels);
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    drop(stage());
+                    thread::sleep(ART_DECODE);
+                }
+            });
+        }
+        let (feed, ready) = mpsc::sync_channel::<Fed>(count as usize);
+        if count > 0 {
+            scope.spawn(move || {
+                loop {
+                    let t0 = Instant::now();
+                    let Ok(picture) = stage() else { break };
+                    // Refused when the measuring has ended.
+                    if feed
+                        .send((picture, t0.elapsed().as_secs_f64() * 1000.0))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        let (free_on, retired) = mpsc::channel::<Retired>();
+        scope.spawn(move || retired.into_iter().for_each(drop));
+        let free_on = elsewhere.then_some(free_on);
+        let measured = measure_art_frames(device, queue, count, &ready, free_on.as_ref(), busy);
+        // The other threads end when these are gone.
+        stop.store(true, Ordering::Relaxed);
+        drop((ready, free_on));
+        measured
+    })
+}
+
+/// The `art` case: posters, list rows and one backdrop, on an idle and a busy GPU, with what is done with freed on the
+/// frame's thread and on another one.
 fn measure_art(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), Box<dyn Error>> {
     let copy_texture = || {
         device.create_texture(&wgpu::TextureDescriptor {
@@ -822,29 +898,14 @@ fn measure_art(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), Box<dyn
         ("backdrop", (1920, 1080), 1),
     ];
     for (name, size, count) in shapes {
-        let pixels: Vec<u8> = (0..=u8::MAX)
-            .cycle()
-            .take(size.0 as usize * size.1 as usize * 4)
-            .collect();
         for (load, busy) in [("idle GPU", None), ("4K copies", Some(&copies))] {
-            println!(
-                "\n=== art: {count} {name} of {} x {}, {load} ({ART_FRAMES} frames) ===",
-                size.0, size.1
-            );
-            let stop = AtomicBool::new(false);
-            thread::scope(|scope| {
-                for _ in 0..2 {
-                    scope.spawn(|| {
-                        while !stop.load(Ordering::Relaxed) {
-                            // Refused only for a lost device, which the measuring thread reports.
-                            drop(StagedPicture::new(device, size.0, size.1, &pixels));
-                        }
-                    });
-                }
-                let measured = measure_art_frames(device, queue, size, count, &pixels, busy);
-                stop.store(true, Ordering::Relaxed);
-                measured
-            })?;
+            for (freed, elsewhere) in [("this thread", false), ("another thread", true)] {
+                println!(
+                    "\n=== art: {count} {name} of {} x {}, {load}, freed on {freed} ({ART_FRAMES} frames) ===",
+                    size.0, size.1
+                );
+                measure_art_beside_threads(device, queue, size, count, elsewhere, busy)?;
+            }
         }
     }
     println!(
