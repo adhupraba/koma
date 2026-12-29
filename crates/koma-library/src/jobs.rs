@@ -352,9 +352,9 @@ fn run_match(
     if let Some(key) = &hint.key {
         return accept(store, job, item.id, is_show, key, playing_item, now);
     }
-    // The title in the NFO file first, then the one in the name of the file.
+    // The title in the NFO file first, then the one in the name of the file. A file without a year means the item's.
     let own = (item.title, item.year);
-    let from_nfo = hint.title.map(|title| (title, hint.year));
+    let from_nfo = hint.title.map(|title| (title, hint.year.or(item.year)));
     let from_nfo = from_nfo.filter(|name| *name != own);
     for (title, year) in from_nfo.into_iter().chain([own]) {
         match search_title(matcher.search, &title, year, search_kind, interrupt) {

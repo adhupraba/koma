@@ -2408,12 +2408,35 @@ fn equal_titles_are_searched_once() {
     fakes.run(&db, &glass_media());
     assert_eq!(key_and_state(&db, film).1, MatchState::Review);
     assert_eq!(fakes.search.asked(), [("Glass".to_owned(), Some(2020))]);
-    // Another year is another question.
+    // A file without a year means the year of the item, and another year is another question.
+    for (year, asked) in [(None, 1), (Some(1994), 2)] {
+        let db = TestDb::new();
+        film_to_match(&db, "Glass", "Glass/Glass.mkv");
+        let fakes = Matching::new(FakeSearch::new(), hint(None, Some("Glass"), year));
+        fakes.run(&db, &glass_media());
+        assert_eq!(fakes.search.asked().len(), asked, "{year:?}");
+    }
+}
+
+#[test]
+fn an_nfo_title_without_a_year_is_judged_by_the_year_of_the_item() {
     let db = TestDb::new();
-    film_to_match(&db, "Glass", "Glass/Glass.mkv");
-    let fakes = Matching::new(FakeSearch::new(), hint(None, Some("Glass"), None));
+    let film = film_to_match(&db, "Glass", "Glass/Glass.mkv");
+    // The only film with this title is of 1994, and the file is of 2020. A provider still gives it for that year.
+    let candidate = SearchCandidate {
+        key: ItemKey::movie(9),
+        title: "Lantern".to_owned(),
+        original_title: None,
+        year: Some(1994),
+        kind: SearchKind::Film,
+    };
+    let mut search = FakeSearch::new();
+    for asked in [None, Some(2020)] {
+        search = search.with_results("Lantern", asked, SearchKind::Film, vec![candidate.clone()]);
+    }
+    let fakes = Matching::new(search, hint(None, Some("Lantern"), None));
     fakes.run(&db, &glass_media());
-    assert_eq!(fakes.search.asked().len(), 2);
+    assert_eq!(key_and_state(&db, film).1, MatchState::Review);
 }
 
 #[test]
