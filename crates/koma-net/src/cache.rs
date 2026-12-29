@@ -232,8 +232,8 @@ impl DiskCache {
     }
 
     /// Lists the folder and, when the limit is passed, removes the oldest entries until no more than nine tenths of it
-    /// are left. The entry that was just written is the newest, and goes too when it is longer than that. Returns the
-    /// bytes that stay.
+    /// are left. The entry that was just written is the newest unless the clock was set back, and goes too when it is
+    /// longer than that. Returns the bytes that stay.
     fn evict(&self) -> Result<u64, CacheError> {
         self.files(&["cache"])
             .and_then(|mut entries| {

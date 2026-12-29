@@ -179,8 +179,8 @@ impl PictureStore for Pictures<'_> {
 }
 
 /// Whose picture an address is, with the address as it was read. Only the two picture hosts are accepted, with `https`
-/// and without a user name, password or port: what a file or a server says never chooses the address that is asked
-/// for. Only that first address is checked: the HTTP client follows a redirect of the host to any `https` address.
+/// and without a user name, password or port: what a file or a server says never chooses another host that is asked
+/// first. Only that first address is checked: the HTTP client follows a redirect of the host to any `https` address.
 fn picture_address(address: &str) -> Option<(ProviderId, Url)> {
     let url = Url::parse(address).ok()?;
     let provider = match url.host_str()? {
