@@ -110,7 +110,12 @@ impl Library {
     /// Lists the source and cleans up on that day.
     fn clean_up(&self, now: SystemTime) {
         self.listed(self.source, now);
-        while self.databases.clean_up(now).unwrap() {}
+        for _ in 0..10 {
+            if !self.databases.clean_up(now).unwrap() {
+                return;
+            }
+        }
+        panic!("clean_up did not finish within 10 steps");
     }
 
     fn watch(&self, key: &ItemKey) {
