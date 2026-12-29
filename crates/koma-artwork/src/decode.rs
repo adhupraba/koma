@@ -124,8 +124,8 @@ fn map_image_error(err: &ImageError) -> ArtworkError {
     }
 }
 
-/// Decodes JPEG, PNG or WebP bytes, after their size was checked from the header (ADR-0026), and turns the picture
-/// the way its EXIF orientation says.
+/// Decodes JPEG, PNG or WebP bytes, after their size was checked from the header (ADR-0026), and turns a JPEG or PNG
+/// picture the way its EXIF orientation says. A WebP picture is shown as it is stored.
 fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
     let Some((mut reader, format)) = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -144,8 +144,14 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
     let mut header = reader.into_decoder().map_err(|err| map_image_error(&err))?;
     let (width, height) = header.dimensions();
     check_dimensions(width, height)?;
-    // A picture whose tag cannot be read is shown as it is stored.
-    let orientation = header.orientation().unwrap_or(Orientation::NoTransforms);
+    // Never read from a WebP: `image-webp` 0.2.5 allocates what its EXIF chunk declares, up to 4 GiB, without a check
+    // or a limit, and an allocation that fails ends the process (ADR-0026). The tags of JPEG and PNG are copied from
+    // bytes that are there, within their limits. A picture whose tag cannot be read is shown as it is stored.
+    let orientation = if format == ImageFormat::WebP {
+        Orientation::NoTransforms
+    } else {
+        header.orientation().unwrap_or(Orientation::NoTransforms)
+    };
 
     let mut decoder = ImageReader::new(Cursor::new(bytes));
     decoder.set_format(format);
@@ -600,32 +606,109 @@ pub(crate) mod tests {
         }
     }
 
-    /// A JPEG that says how the camera was held: `turn` as EXIF writes it. Its corners have the colours `[top left,
-    /// top right, bottom left, bottom right]`, as they are stored.
-    fn jpeg_turned(width: u32, height: u32, turn: u8, corners: [[u8; 3]; 4]) -> Vec<u8> {
-        let img = ImageBuffer::from_fn(width, height, |x, y| {
-            Rgb(corners[usize::from(x >= width / 2) + 2 * usize::from(y >= height / 2)])
-        });
-        let mut out = Cursor::new(Vec::new());
-        img.write_with_encoder(JpegEncoder::new_with_quality(&mut out, 100))
-            .unwrap();
-        let jpeg = out.into_inner();
-        let mut exif = b"Exif\0\0II*\0".to_vec();
-        exif.extend_from_slice(&8u32.to_le_bytes());
+    /// The EXIF block of a camera: `turn` is how it was held.
+    fn tiff(turn: u8) -> Vec<u8> {
+        let mut tiff = b"II*\0".to_vec();
+        tiff.extend_from_slice(&8u32.to_le_bytes());
         // One entry: tag 0x0112, a 16-bit number, one of it. No further directory.
-        exif.extend_from_slice(&1u16.to_le_bytes());
-        exif.extend_from_slice(&0x0112u16.to_le_bytes());
-        exif.extend_from_slice(&3u16.to_le_bytes());
-        exif.extend_from_slice(&1u32.to_le_bytes());
-        exif.extend_from_slice(&u32::from(turn).to_le_bytes());
-        exif.extend_from_slice(&0u32.to_le_bytes());
-        // The segment goes behind the start-of-image marker.
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&u32::from(turn).to_le_bytes());
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        tiff
+    }
+
+    /// A picture with the colours `[top left, top right, bottom left, bottom right]`.
+    fn quarters(width: u32, height: u32, corners: [[u8; 3]; 4]) -> image::RgbImage {
+        ImageBuffer::from_fn(width, height, |x, y| {
+            Rgb(corners[usize::from(x >= width / 2) + 2 * usize::from(y >= height / 2)])
+        })
+    }
+
+    fn encoded(picture: &image::RgbImage, format: ImageFormat) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        picture.write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+
+    /// The JPEG with an APP1 segment behind its start-of-image marker.
+    fn with_app1(jpeg: &[u8], name: &[u8], data: &[u8]) -> Vec<u8> {
         let mut bytes = jpeg[..2].to_vec();
         bytes.extend_from_slice(&[0xff, 0xe1]);
-        bytes.extend_from_slice(&u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
-        bytes.extend_from_slice(&exif);
+        let length = u16::try_from(2 + name.len() + data.len()).unwrap();
+        bytes.extend_from_slice(&length.to_be_bytes());
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(data);
         bytes.extend_from_slice(&jpeg[2..]);
         bytes
+    }
+
+    fn jpeg_turned(width: u32, height: u32, turn: u8, corners: [[u8; 3]; 4]) -> Vec<u8> {
+        let mut jpeg = Cursor::new(Vec::new());
+        quarters(width, height, corners)
+            .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 100))
+            .unwrap();
+        with_app1(&jpeg.into_inner(), b"Exif\0\0", &tiff(turn))
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = u32::MAX;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        !crc
+    }
+
+    /// The PNG with a chunk behind its header, which says that it has `declared` bytes.
+    fn with_chunk(png: &[u8], kind: [u8; 4], data: &[u8], declared: u32) -> Vec<u8> {
+        // The signature and the header chunk.
+        let (head, rest) = png.split_at(8 + 25);
+        let mut bytes = head.to_vec();
+        bytes.extend_from_slice(&declared.to_be_bytes());
+        let body = [kind.as_slice(), data].concat();
+        bytes.extend_from_slice(&body);
+        bytes.extend_from_slice(&crc32(&body).to_be_bytes());
+        bytes.extend_from_slice(rest);
+        bytes
+    }
+
+    fn png_chunk(png: &[u8], kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+        with_chunk(png, kind, data, u32::try_from(data.len()).unwrap())
+    }
+
+    /// A WebP of the picture with an EXIF chunk that says that it has `declared` bytes.
+    fn webp_with_exif(picture: &image::RgbImage, exif: &[u8], declared: u32) -> Vec<u8> {
+        let simple = encoded(picture, ImageFormat::WebP);
+        let mut body = b"WEBPVP8X".to_vec();
+        body.extend_from_slice(&10u32.to_le_bytes());
+        // The flag for EXIF, three bytes that are not used, and the two sides less one, in three bytes each.
+        body.extend_from_slice(&[0b0000_1000, 0, 0, 0]);
+        for side in [picture.width(), picture.height()] {
+            body.extend_from_slice(&(side - 1).to_le_bytes()[..3]);
+        }
+        // The chunk of the pixels, as the simple file has it.
+        body.extend_from_slice(&simple[12..]);
+        body.extend_from_slice(b"EXIF");
+        body.extend_from_slice(&declared.to_le_bytes());
+        body.extend_from_slice(exif);
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&body);
+        bytes
+    }
+
+    const CORNERS: [[u8; 3]; 4] = [[200, 20, 20], [20, 200, 20], [20, 20, 200], [230, 230, 230]];
+
+    /// Shown as it is stored, 48 x 32 with [`CORNERS`].
+    fn assert_as_stored(bytes: &[u8]) {
+        let shown = decode_to(bytes, (48, 32)).unwrap();
+        assert_eq!(size_of(&shown), (48, 32));
+        assert_corners(&shown.rgba, (48, 32), CORNERS);
     }
 
     /// The colours of the corners, in the order of [`jpeg_turned`].
@@ -649,25 +732,79 @@ pub(crate) mod tests {
 
     #[test]
     fn a_turned_photo_is_shown_upright() {
-        let [red, green, blue, white] =
-            [[200, 20, 20], [20, 200, 20], [20, 20, 200], [230, 230, 230]];
+        let [red, green, blue, white] = CORNERS;
         // 6: a quarter turn to the right brings it upright, so the bottom left goes to the top left.
         let upright = [blue, red, white, green];
 
-        let small = jpeg_turned(48, 32, 6, [red, green, blue, white]);
-        let shown = decode_to(&small, (32, 48)).unwrap();
-        assert_eq!(size_of(&shown), (32, 48));
-        assert_corners(&shown.rgba, (32, 48), upright);
-        let whole = decode_whole(&small).unwrap();
-        assert_eq!(size_of(&whole), (32, 48));
-        assert_corners(&whole.rgba, (32, 48), upright);
+        let small = jpeg_turned(48, 32, 6, CORNERS);
+        let png = encoded(&quarters(48, 32, CORNERS), ImageFormat::Png);
+        for small in [small, png_chunk(&png, *b"eXIf", &tiff(6))] {
+            let shown = decode_to(&small, (32, 48)).unwrap();
+            assert_eq!(size_of(&shown), (32, 48));
+            assert_corners(&shown.rgba, (32, 48), upright);
+            let whole = decode_whole(&small).unwrap();
+            assert_eq!(size_of(&whole), (32, 48));
+            assert_corners(&whole.rgba, (32, 48), upright);
+        }
 
         // Stored again without the tag, so it has to be turned before.
-        let large = jpeg_turned(2400, 1600, 6, [red, green, blue, white]);
+        let large = jpeg_turned(2400, 1600, 6, CORNERS);
         let large = padded(large, MIB_2 + 1);
         let stored = shrunk(&large).1.to_rgba8();
         assert_eq!(stored.dimensions(), (1280, 1920));
         assert_corners(stored.as_raw(), (1280, 1920), upright);
+    }
+
+    #[test]
+    fn a_webp_picture_is_shown_as_it_is_stored() {
+        let exif = tiff(6);
+        let declared = u32::try_from(exif.len()).unwrap();
+        assert_as_stored(&webp_with_exif(&quarters(48, 32, CORNERS), &exif, declared));
+    }
+
+    /// Tags that declare more than the file has. `image-webp` would allocate what a WebP one declares, which ends the
+    /// process where that much cannot be had; run under a memory limit to see it.
+    #[test]
+    fn a_tag_that_declares_4_gib_is_no_reason_to_allocate_it() {
+        let picture = quarters(48, 32, CORNERS);
+        assert_as_stored(&webp_with_exif(&picture, &tiff(6), u32::MAX - 15));
+
+        // JPEG: a directory far behind the end, one with more entries than there are, and a second part of an XMP
+        // that says it has 4 GiB.
+        let jpeg = encoded(&picture, ImageFormat::Jpeg);
+        let far = [b"II*\0".as_slice(), &u32::MAX.to_le_bytes()].concat();
+        let mut many = tiff(6);
+        many[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
+        many[10..12].copy_from_slice(&0x0100u16.to_le_bytes());
+        for exif in [far.clone(), many.clone()] {
+            assert_as_stored(&with_app1(&jpeg, b"Exif\0\0", &exif));
+        }
+        let mut part = [0x41; 32].to_vec();
+        part.extend_from_slice(&u32::MAX.to_be_bytes());
+        part.extend_from_slice(&0u32.to_be_bytes());
+        part.extend_from_slice(b"<x/>");
+        assert_as_stored(&with_app1(
+            &jpeg,
+            b"http://ns.adobe.com/xmp/extension/\0",
+            &part,
+        ));
+
+        // PNG: the same directories, EXIF as the compressed text that some tools write, which is not read, and a chunk
+        // that declares 2 GiB, which is more than the file has.
+        let png = encoded(&picture, ImageFormat::Png);
+        for exif in [far, many] {
+            assert_as_stored(&png_chunk(&png, *b"eXIf", &exif));
+        }
+        // zlib with one stored block, which holds the EXIF block as it is.
+        let exif = tiff(6);
+        let length = u16::try_from(exif.len()).unwrap();
+        let mut text = b"Raw profile type exif\0\0\x78\x01\x01".to_vec();
+        text.extend_from_slice(&length.to_le_bytes());
+        text.extend_from_slice(&(!length).to_le_bytes());
+        text.extend_from_slice(&exif);
+        assert_as_stored(&png_chunk(&png, *b"zTXt", &text));
+        let huge = with_chunk(&png, *b"eXIf", &tiff(6), u32::MAX >> 1);
+        assert_eq!(decode_to(&huge, (48, 32)), Err(ArtworkError::InvalidImage));
     }
 
     #[test]

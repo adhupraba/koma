@@ -26,8 +26,12 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
   `OneSheet`; genre signs (330 x 130) use `Still` and are drawn 3 % larger than their picture.
 - `decode_to` crops in the middle to the shape of the box, as the cards' `image-fit: cover` does, and then scales down
   what is still larger than the box. It enlarges nothing. So a picture never has more pixels than its box.
-- Every decoded picture is turned as its EXIF orientation says, also the smaller copy that is stored. A picture that is
+- A JPEG or PNG picture is turned as its EXIF orientation says, also the smaller copy that is stored. A picture that is
   stored as it came keeps its tag and is turned each time it is read.
+- A WebP picture is shown as it is stored, and its EXIF chunk is never read: `image-webp` 0.2.5 allocates what the chunk
+  declares, up to 4 GiB, unchecked and outside `image::Limits` (checked in its sources, 2026-12-29). A tag of a JPEG is
+  at most 64 KiB (`zune-jpeg` 0.5.15 copies a segment that is there), and `png` 0.18.1 buffers a chunk as its bytes
+  arrive, within its limit, and leaves compressed text packed.
 - The placeholder and the colour of a stored picture come from `decode_whole`: the whole picture, scaled to fit into
   200 x 300, not from what a card crops.
 - A `PictureId` is the key of the store and the size in physical pixels.
