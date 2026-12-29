@@ -61,8 +61,9 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - Enrichment pauses while a video plays. A job writes only while its item has the key and state that it read; an item
   that changed meanwhile keeps its job. Only an answer of the provider gets old (ADR-0071). What the files alone gave
   does not, and such a job stays. A matched title with nothing that must stay gets the provider's details also while its
-  drive is away, and loses details of 180 days also offline. Otherwise a source that is away, drive or provider, makes
-  the job wait; a title without a match waits for ever. A picture that cannot be had does not hold up the texts: the
+  drive is away, and loses details of 180 days also offline. A title with nothing saved gets its
+  files while the provider is away. Otherwise a source that is away, drive or provider, makes the job wait; a title
+  without a match waits for ever. A picture that cannot be had does not hold up the texts: the
   old one stays while the details are under 180 days old, and the job tries again, up to 8 times after an answer of the
   provider. A file that can never be read counts as none.
 - Never panics. `title` is empty only when the path names nothing.

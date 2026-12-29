@@ -79,7 +79,8 @@ The independent review of 5c found faults in D11, D13, D29 and D30. What is buil
 - **What was saved (instead of "fresh").** `items.enriched`, read as `koma_core::Saved`: NULL nothing (`Never`), 0 saved with nothing in it (`Empty`), 1 the files alone (`Files`), else the time of the oldest thing of a provider in the details (`Provider`). Only `Provider` gets old (ADR-0071). The trigger `enrich_stale` clears the column with every new key.
 - **The job writes only for what it read (D13).** In one transaction it asks `item_is(item, key, state)` and then saves and completes, or defers. An item that changed meanwhile keeps the job as the triggers set it. `queue_old_details` also queues matched and kept titles without saved details, whose job was lost that way.
 - **Pictures (D30).** A picture that cannot be had no longer holds up the texts. The item keeps the picture that it has for that role, and its placeholder and colour, while the details are under 180 days old, and their time stays the older one. The tries are counted in the new column `jobs.misses`, only in runs in which the provider answered; after 8 the job is completed.
-- **A source that is away (D11, D29).** A matched title with nothing that must stay (never saved, empty, or over 180 days) asks the provider also while its drive is away. Saved files and fresh details wait for the drive, so that nothing of the files is lost. A provider that cannot be asked gives the part of the files only to a title that was never saved or whose details are over 180 days old.
+- **A source that is away (D11, D29).** A matched title with nothing that must stay (never saved, empty, or over 180 days) asks the provider also while its drive is away. Saved files and fresh details wait for the drive, so that nothing of the files is lost. A provider that cannot be asked gives the part of the files to a title with its drive there that was never saved or is empty, and to one whose details are over 180 days old.
+- **Never-saved and empty matched titles no longer wait for their drive** (against D29). ADR-0071 stays as it is.
 - **A run that comes back writes nothing twice:** when what would be saved is what is there and comes from the same kind of source, nothing is written.
 - **Season folders (D16).** A season folder is looked above only when no title stands before the season, or the title of the folder above (`Bloom/Bloom.S01/`).
 - **`tvshow.nfo` (D17).** Only an episode of another show makes it unclear: `folder_is_shared(item, source, folder, by_shows)`.
@@ -95,8 +96,8 @@ What a run of the job does with a matched title. "Provider" means that it answer
 | there | answers | files | unavailable | new texts, old picture, this time | stays |
 | there | answers | under 180 days | unavailable | new texts, old picture, the old time | stays |
 | there | says no | any | any | what the files say, this time | done |
-| there | away | never, over 180 days | any | what the files say, as `Files` (or `Empty`) | stays |
-| there | away | empty, files, under 180 days | any | nothing: as before | stays |
+| there | away | never, empty, over 180 days | any | what the files say, as `Files` (or `Empty`) | stays |
+| there | away | files, under 180 days | any | nothing: as before | stays |
 | away | answers | never, empty, over 180 days | loads | texts and picture of the provider, this time | stays |
 | away | answers | never, empty, over 180 days | unavailable, refused | texts of the provider, no picture, this time | stays |
 | away | says no | never, empty, over 180 days | any | nothing in it, this time | stays |

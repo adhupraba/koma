@@ -1018,7 +1018,7 @@ fn row(
     }
     match (says, before, poster) {
         (Says::No, ..) => ([None, Some("file"), None], provider, false),
-        (Says::Away, Empty | Files | Fresh | Old, _) => kept,
+        (Says::Away, Files | Fresh | Old, _) => kept,
         (Says::Away, ..) => ([None, Some("file"), None], Saved::Files, true),
         (Says::Answers, _, Poster::Loads | Poster::Refused) => {
             ([Some("new"), Some("file"), loads], provider, false)
@@ -1356,6 +1356,32 @@ fn when_the_drive_is_back_its_details_return() {
     let stored = stored(&db, item);
     assert_eq!(stored.overview.as_deref(), Some("Glass.nfo"));
     assert_eq!(stored.poster_hash, file_key(b"poster.jpg"));
+}
+
+#[test]
+fn files_come_back_to_a_title_that_both_outages_emptied() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    saved_at(&db, item, ts(9));
+    let (details, pictures) = (Table(Says::Away), FakePictures::new());
+    // Drive and provider are away for 180 days: everything goes.
+    let away = Run {
+        media: None,
+        details: &details,
+        pictures: &pictures,
+    };
+    let now = ts(9) + KEEP_DETAILS_FOR;
+    assert_eq!(away.at(&db, now), deferred(item));
+    assert_eq!(saved(&db, item), Saved::Empty);
+    assert_eq!(stored(&db, item).poster_hash, None);
+    // The drive is back, the provider is not.
+    let media = beside(&["Glass.nfo", "poster.jpg"]);
+    let back = run(&media, &details, &pictures);
+    assert_eq!(back.at(&db, now + DAY), deferred(item));
+    let stored = stored(&db, item);
+    assert_eq!(stored.tagline.as_deref(), Some("file"));
+    assert_eq!(stored.poster_hash, file_key(b"poster.jpg"));
+    assert_eq!(saved(&db, item), Saved::Files);
 }
 
 #[test]

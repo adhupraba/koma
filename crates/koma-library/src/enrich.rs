@@ -195,8 +195,8 @@ impl Enrichment<'_, '_> {
         beside::read_small(self.source, path, limit, self.interrupt)
     }
 
-    /// What the providers and the NFO file say. Without the providers, when they cannot be asked and either nothing was
-    /// saved or what was is too old to stay.
+    /// What the providers and the NFO file say. Without the providers, when they cannot be asked and either nothing is
+    /// there or what is there is too old to stay.
     fn details(
         &self,
         progress: &mut Progress<'_>,
@@ -215,14 +215,14 @@ impl Enrichment<'_, '_> {
             let answer = source.details(&request(local_only), self.interrupt);
             answer.map_err(|error| stop(&error))
         };
-        // What was never saved gets at least its files, once. Without the drive there are none to show.
-        let first = item.saved == Saved::Never && !progress.away;
+        // What was never saved, or saved with nothing in it, gets its files. Without the drive there are none to show.
+        let bare = matches!(item.saved, Saved::Never | Saved::Empty) && !progress.away;
         match ask(false) {
             Ok(details) => {
                 progress.answered = true;
                 Ok(details)
             }
-            Err(LookError::Away) if first || progress.expired => ask(true),
+            Err(LookError::Away) if bare || progress.expired => ask(true),
             Err(error) => Err(error),
         }
     }
