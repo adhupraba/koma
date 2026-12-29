@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::io::{self, Cursor, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Once, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -749,6 +749,128 @@ fn the_bin_of_ended_workers_drops_at_once() {
     assert_eq!(Some(by.as_str()), thread::current().name());
 }
 
+#[test]
+fn the_bin_goes_before_the_next_picture() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    let [a, _b] = h.two_calls();
+    let (told, dropped) = mpsc::channel();
+    h.service.bin().drop_later(Box::new(Told(told)));
+    assert!(dropped.try_recv().is_err(), "both workers are busy");
+    a.ready();
+    assert_eq!(h.call().key(), "c");
+    dropped.try_recv().expect("dropped before the load");
+}
+
+#[test]
+fn what_a_new_list_drops_is_freed_by_a_worker() {
+    let (told, dropped) = mpsc::channel();
+    let load = move |_: &Wanted, _: &Interrupt| Loaded::Ready {
+        staged: Told(told.clone()),
+        bytes: 4,
+    };
+    let mut service: Artwork<Told, ()> = Artwork::start(load, || {}, |_| {}).unwrap();
+    service.want(1, rows(&["a"]));
+    wait_until(|| resting(&service) == WORKERS);
+    // The picture is ready and scrolls away before a frame takes it.
+    service.want(1, Vec::new());
+    let by = dropped.recv_timeout(LIMIT).unwrap();
+    assert!(by.starts_with("koma-art-"), "{by}");
+}
+
+#[test]
+fn a_panic_in_a_message_leaves_the_worker_alive() {
+    let (load, calls) = gated();
+    let (missing, missed) = mpsc::channel();
+    let mut service: Artwork<u32, u32> = Artwork::start(
+        load,
+        || std::panic::panic_any("a wake that panics"),
+        move |item: ItemId| {
+            let _ = missing.send(item.0);
+            std::panic::panic_any("a message that panics");
+        },
+    )
+    .unwrap();
+    let two_calls = || {
+        let call = || calls.recv_timeout(LIMIT).expect("a load");
+        let mut two = [call(), call()];
+        two.sort_by(|a, b| a.key().cmp(b.key()));
+        two
+    };
+    service.want(1, vec![of_item("a", 1), of_item("a", 2), of_item("b", 3)]);
+    let [a, b] = two_calls();
+    a.end(Loaded::Missing);
+    // Every item is told, although each message panics.
+    let told = || missed.recv_timeout(LIMIT).expect("a missing item");
+    assert_eq!([told(), told()], [1, 2]);
+    b.ready_with(4);
+    // Both workers still load.
+    service.want(2, rows(&["c", "d"]));
+    let [c, d] = two_calls();
+    c.ready_with(3 * MIB);
+    d.ready_with(3 * MIB);
+    wait_until(|| resting(&service) == WORKERS);
+    // A frame that leaves a picture ready asks for another one, on the UI thread.
+    let arrived = service.before_frame(|staged| staged.into_iter().map(Some).collect(), |_| {});
+    assert!(!arrived.is_empty());
+}
+
+/// Panics when it is dropped, after it has given `last` to the bin.
+struct Bomb {
+    last: Option<(Bin, Told)>,
+}
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        if let Some((bin, told)) = self.last.take() {
+            bin.drop_later(Box::new(told));
+        }
+        std::panic::panic_any("a value whose drop panics");
+    }
+}
+
+#[test]
+fn a_worker_that_dies_no_longer_counts() {
+    let h = Harness::new();
+    h.asleep();
+    let bin = h.service.bin();
+    bin.drop_later(Box::new(Bomb { last: None }));
+    wait_until(|| h.service.shared.lock().alive == 1);
+    // The last one takes with it what came into the bin while it died.
+    let (told, dropped) = mpsc::channel();
+    let last = Some((bin.clone(), Told(told)));
+    bin.drop_later(Box::new(Bomb { last }));
+    let by = dropped.recv_timeout(LIMIT).unwrap();
+    assert!(by.starts_with("koma-art-"), "{by}");
+    wait_until(|| h.service.shared.lock().alive == 0);
+    // Without a worker the bin drops at once.
+    let (told, dropped) = mpsc::channel();
+    bin.drop_later(Box::new(Told(told)));
+    let by = dropped.try_recv().expect("dropped at once");
+    assert_eq!(Some(by.as_str()), thread::current().name());
+}
+
+#[test]
+fn a_failure_that_repeats_is_logged_once() {
+    let told = Once::new();
+    let text = Text::default();
+    let log = LogThread::start(Box::new(text.clone()), 16).unwrap();
+    tracing::subscriber::with_default(
+        logging::subscriber(log.lines(), tracing::Level::INFO),
+        || {
+            let step = |result| warn_first::<u32, _>(&told, "upload memory", result);
+            assert_eq!(step(Ok(1)), Some(1));
+            assert_eq!(step(Err(io::ErrorKind::OutOfMemory)), None);
+            assert_eq!(step(Err(io::ErrorKind::NotFound)), None);
+        },
+    );
+    log.finish();
+    let written = String::from_utf8(text.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(written.matches("cannot be shown").count(), 1, "{written}");
+    assert!(written.contains("upload memory"), "{written}");
+    assert!(written.contains("OutOfMemory"), "{written}");
+}
+
 /// Says whether the lock of a service is free; None once the service is gone.
 type LockState = Box<dyn Fn() -> Option<bool> + Send + Sync>;
 
@@ -1262,7 +1384,7 @@ fn each_phase_of_the_renderer_does_its_part() {
     h.arrive(&[("a", 1, 10)]);
     let phase = |h: &mut Harness, phase| {
         let (mut uploaded, mut retired) = (None, None);
-        h.service.on_phase(
+        let arrived = h.service.on_phase(
             phase,
             |staged| {
                 uploaded = Some(staged.clone());
@@ -1273,19 +1395,20 @@ fn each_phase_of_the_renderer_does_its_part() {
             },
             |pictures| retired = Some(pictures),
         );
-        (uploaded, retired)
+        (arrived, uploaded, retired)
     };
-    assert_eq!(phase(&mut h, RenderPhase::Setup), (None, None));
-    assert_eq!(phase(&mut h, RenderPhase::AfterRendering), (None, None));
+    let nothing = (Vec::new(), None, None);
+    assert_eq!(phase(&mut h, RenderPhase::Setup), nothing);
+    assert_eq!(phase(&mut h, RenderPhase::AfterRendering), nothing);
     assert_eq!(h.shown("a"), None);
     assert_eq!(
         phase(&mut h, RenderPhase::BeforeRendering),
-        (Some(vec![1]), None)
+        (vec![row("a").id], Some(vec![1]), None)
     );
     assert_eq!(h.shown("a"), Some(101));
     assert_eq!(
         phase(&mut h, RenderPhase::Teardown),
-        (None, Some(vec![101]))
+        (Vec::new(), None, Some(vec![101]))
     );
     assert_eq!(h.shown("a"), None);
 }

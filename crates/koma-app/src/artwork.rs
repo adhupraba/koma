@@ -4,10 +4,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
+use std::fmt;
 use std::io;
 use std::mem;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
@@ -88,6 +89,21 @@ fn load_until<S>(
     })
 }
 
+/// The value of a step that puts a picture on the screen, or None with a warning that says the kind of the error. Only
+/// the first error that `told` sees is logged: a step that fails once can fail for every picture of every frame.
+/// `Debug` of `E` must hold no path, title or address.
+pub fn warn_first<T, E: fmt::Debug>(
+    told: &Once,
+    step: &'static str,
+    result: Result<T, E>,
+) -> Option<T> {
+    result
+        .inspect_err(|error| {
+            told.call_once(|| tracing::warn!(step, ?error, "a picture cannot be shown"));
+        })
+        .ok()
+}
+
 /// Where what the GPU has finished with is sent to be dropped, away from the UI thread (D13).
 #[derive(Clone)]
 pub struct Bin(Arc<dyn Fn(Box<dyn Send>) + Send + Sync>);
@@ -122,6 +138,24 @@ struct State<S> {
     /// Which workers have found nothing to do since the last notification, so that a test knows that they rest.
     #[cfg(test)]
     asleep: [bool; WORKERS],
+}
+
+/// Counts a worker as alive until it goes, also by a panic: without a worker nothing may wait in the bin.
+struct Alive<'a, S>(&'a Shared<S>);
+
+impl<S> Drop for Alive<'_, S> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.alive -= 1;
+        // What came in since this worker last looked is not left behind when it was the last one.
+        let left = if state.alive == 0 {
+            mem::take(&mut state.bin)
+        } else {
+            Vec::new()
+        };
+        drop(state);
+        drop(left);
+    }
 }
 
 struct Shared<S> {
@@ -174,6 +208,8 @@ impl<S> Shared<S> {
 
     /// A worker: drops what is in the bin, then loads the next picture, until it is stopped.
     fn work(&self, worker: usize) {
+        // Before the lock, so that it goes after it.
+        let _alive = Alive(self);
         let mut state = self.lock();
         loop {
             if !state.bin.is_empty() {
@@ -193,7 +229,11 @@ impl<S> Shared<S> {
                 state = self.sleep(state, worker);
             }
         }
-        state.alive -= 1;
+    }
+
+    /// Asks for a frame. A panic there must end neither a worker nor the UI thread.
+    fn ask_for_frame(&self) {
+        let _ = catch_non_fatal(|| (self.wake)());
     }
 
     /// Loads one picture and tells what came of it.
@@ -228,10 +268,10 @@ impl<S> Shared<S> {
         drop(state);
         drop(unused);
         if wake {
-            (self.wake)();
+            self.ask_for_frame();
         }
         for item in lost {
-            (self.missing)(item);
+            let _ = catch_non_fatal(|| (self.missing)(item));
         }
     }
 
@@ -386,8 +426,8 @@ impl<S: Send + 'static, T> Artwork<S, T> {
             }
         }
         drop(state);
-        drop(dropped);
-        self.shared.notify();
+        // Upload memory is costly to free, so a worker does it (D13). This also tells the workers of the new list.
+        self.shared.drop_later(Box::new(dropped));
     }
 
     /// The picture that can be shown, when it is there.
@@ -456,7 +496,7 @@ impl<S: Send + 'static, T> Artwork<S, T> {
             state.queue.has_ready() && !mem::replace(&mut state.woken, true)
         };
         if more {
-            (self.shared.wake)();
+            self.shared.ask_for_frame();
         }
         // There is room for more in upload memory again.
         self.shared.notify();
@@ -464,19 +504,20 @@ impl<S: Send + 'static, T> Artwork<S, T> {
     }
 
     /// What the hook of the renderer does in each phase: the pictures of a frame before it is drawn, everything at
-    /// teardown, nothing else.
+    /// teardown, nothing else. Returns the pictures that can be shown from now on, as [`Self::before_frame`] does.
     pub fn on_phase(
         &mut self,
         phase: RenderPhase,
         upload: impl FnOnce(Vec<S>) -> Vec<Option<T>>,
         retire: impl FnOnce(Vec<T>),
-    ) {
+    ) -> Vec<PictureId> {
         match phase {
-            RenderPhase::BeforeRendering => {
-                self.before_frame(upload, retire);
+            RenderPhase::BeforeRendering => self.before_frame(upload, retire),
+            RenderPhase::Teardown => {
+                self.clear(retire);
+                Vec::new()
             }
-            RenderPhase::Teardown => self.clear(retire),
-            RenderPhase::Setup | RenderPhase::AfterRendering => {}
+            RenderPhase::Setup | RenderPhase::AfterRendering => Vec::new(),
         }
     }
 

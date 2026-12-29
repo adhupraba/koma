@@ -4,11 +4,11 @@
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
-use koma_app::artwork::{Artwork, Bin, load_picture};
+use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
 use koma_app::lifecycle::{
     QuestionBridge, StartupDriver, StartupOutcome, WORKER_JOIN_LIMIT, join_workers,
 };
@@ -43,6 +43,10 @@ type Shown = (slint::Image, wgpu::Texture);
 type Pictures = Artwork<StagedPicture, Shown>;
 /// The artwork service, on the UI thread. None without a store of pictures.
 type SharedPictures = Rc<RefCell<Option<Pictures>>>;
+
+/// Each lets a step of showing a picture that fails be logged once.
+static NO_UPLOAD_MEMORY: Once = Once::new();
+static REFUSED_TEXTURE: Once = Once::new();
 
 /// UI-thread-only state accessed from `upgrade_in_event_loop` closures (which always run on the
 /// UI thread). Cleared before `window::run` drops the window.
@@ -125,6 +129,9 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let run_result = window.run().context("cannot run the main window");
     // Ensure stages 1 to 3 run even when the event loop exited without a close request.
     run_early_shutdown();
+    // It holds the artwork service: after this only the window's hooks do, and they go with the window in stage 7,
+    // before the session marker.
+    drop(run_early_shutdown);
     let (joined, outcome) = joined_outcome.borrow_mut().take().unwrap_or((true, None));
     let since = shutdown_clock.borrow().unwrap_or_else(Instant::now);
     let ended = finish_shutdown(
@@ -338,7 +345,9 @@ fn start_pictures(
     Artwork::start(
         move |wanted, interrupt| {
             load_picture(&store, wanted, SystemTime::now(), interrupt, |picture| {
-                StagedPicture::new(&device, picture.width, picture.height, &picture.rgba).ok()
+                let staged =
+                    StagedPicture::new(&device, picture.width, picture.height, &picture.rgba);
+                warn_first(&NO_UPLOAD_MEMORY, "upload memory", staged)
             })
         },
         move || {
@@ -354,7 +363,8 @@ fn start_pictures(
     .ok()
 }
 
-/// The hook of the renderer that hands pictures to the frame.
+/// The hook of the renderer that hands pictures to the frame. The service is borrowed while it runs, so what it calls
+/// must not borrow it again: a model that is changed with the arrived pictures must not call back into the service.
 fn upload_pictures(
     pictures: SharedPictures,
     device: wgpu::Device,
@@ -391,9 +401,8 @@ fn upload(
             let (texture, buffer) = picture.record(&mut encoder);
             buffers.push(buffer);
             // A texture that Slint refuses is dropped here: wgpu keeps it for the copy, and Skia never saw it.
-            slint::Image::try_from(texture.clone())
-                .ok()
-                .map(|image| (image, texture))
+            let image = slint::Image::try_from(texture.clone());
+            warn_first(&REFUSED_TEXTURE, "texture", image).map(|image| (image, texture))
         })
         .collect();
     queue.submit([encoder.finish()]);
