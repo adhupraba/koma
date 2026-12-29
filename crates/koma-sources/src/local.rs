@@ -210,13 +210,14 @@ impl LocalSource {
         if !metadata.is_dir() {
             return Err(SourceError::NotFound);
         }
-        let empty = fs::read_dir(&self.root)
-            .and_then(|entries| is_empty(&mut entries.map(|entry| entry.map(|_| ()))))?;
         #[cfg(unix)]
         let device = Some(std::os::unix::fs::MetadataExt::dev(&metadata));
         #[cfg(not(unix))]
         let device = None;
-        Ok(RootLook { empty, device })
+        fs::read_dir(&self.root)
+            .and_then(|entries| is_empty(&mut entries.map(|entry| entry.map(|_| ()))))
+            .map(|empty| RootLook { empty, device })
+            .map_err(SourceError::from)
     }
 
     /// The sorted entries of a directory, with the Windows component check chosen by the caller, so every system

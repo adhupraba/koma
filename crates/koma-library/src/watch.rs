@@ -898,6 +898,18 @@ mod tests {
             WatchAction::FullRescan,
             true
         ));
+        assert!(absorb_action(
+            &mut BTreeSet::new(),
+            WatchAction::FullRescan,
+            false
+        ));
+        let mut direct = BTreeSet::from([Path::new("Copies")]);
+        assert!(absorb_action(
+            &mut direct,
+            WatchAction::ScanFolders(vec![vpath("Copies")]),
+            true
+        ));
+        assert!(direct.is_empty());
 
         std::fs::write(dir.path().join("Copies/new.mkv"), b"new").unwrap();
         std::fs::rename(
