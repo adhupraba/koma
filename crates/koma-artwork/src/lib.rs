@@ -9,6 +9,7 @@ pub mod cache;
 pub mod colour;
 pub mod decode;
 pub mod local;
+pub mod queue;
 pub mod store;
 
 pub use blurhash::{DEFAULT_COMPONENTS_X, DEFAULT_COMPONENTS_Y, decode_blurhash, encode_blurhash};
@@ -19,6 +20,7 @@ pub use decode::{
     target_pixels,
 };
 pub use local::{LocalArtworkRole, classify_local_artwork, find_local_artwork};
+pub use queue::{FRAME_BYTES, FRAME_PICTURES, PictureQueue, READY_BYTES, Wanted};
 pub use store::{ArtworkAsset, Pictures, STORE_BYTES, process_bytes};
 
 /// Safe errors produced by `koma-artwork` (ADR-0028).

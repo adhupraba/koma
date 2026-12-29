@@ -211,14 +211,14 @@ impl<S> PictureQueue<S> {
 }
 ```
 
-- [ ] `take` stops at the first ready picture that does not fit, so the order holds. Pictures that are not ready are skipped.
-- [ ] A taken picture leaves the queue. The service keeps it out of the next list, because it is in the cache or set aside (D9). So `Settled` means only "no picture came".
+- [x] `take` stops at the first ready picture that does not fit, so the order holds. Pictures that are not ready are skipped.
+- [x] A taken picture leaves the queue. The service keeps it out of the next list, because it is in the cache or set aside (D9). So `Settled` means only "no picture came".
 
 **Tests:** `pictures_come_in_the_order_of_the_list` (neither the order of the keys nor of the sizes), `a_new_list_drops_what_is_gone` (waiting, loading and ready ones; the ready ones come back to the caller, and their bytes are free again), `a_new_list_keeps_the_state` (one entry in each state, the new list in another order), `a_new_order_counts_at_once`, `a_late_result_comes_back` (dropped; and ready already, where the first value stays), `nothing_starts_while_enough_is_ready` (one byte under the limit, at it, and again after `take`), `a_frame_takes_up_to_its_bytes` (exactly full, one byte over; a small one behind one that does not fit waits), `a_frame_takes_up_to_its_number` (exactly, and one more), `a_frame_takes_one_that_is_too_large` (and only that one), `a_picture_without_a_file_is_not_tried_again` (until it leaves the list or `retry`), `retry_is_for_one_item` (and leaves ready ones alone), `retry_during_a_load_counts` (no picture: it waits again, once; a picture: it is ready), `a_double_entry_loads_once`, `two_workers_get_different_pictures`.
 
 **Verify:** `cargo test -p koma-artwork` · **Commit:** `feat(artwork): queue the pictures of visible cards`
 
-- [ ] Count now: `cargo mutants --list --in-diff`. Above 200, Task 4 becomes a pull request of its own.
+- [x] Count now: `cargo mutants --list --in-diff`. Above 200, Task 4 becomes a pull request of its own.
 
 ### Task 4: Upload Memory (`koma-render`)
 **Files:** new `crates/koma-render/src/artwork.rs`; `lib.rs`, `frame.rs` (one error), `examples/measure.rs`
