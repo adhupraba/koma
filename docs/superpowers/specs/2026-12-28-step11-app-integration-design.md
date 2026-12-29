@@ -106,10 +106,11 @@ Options for the way from a decoded picture to the screen:
 At most 8 MiB are copied per frame **[Call]**, to be measured in pull request 6. Until then a card shows its `BlurHash` colour, and the picture fades in. Textures count against the 256 MiB
 `TextureBudget` of `koma-artwork`.
 
-> **Note, 2026-12-29:** a frame copies at most 8 MiB and at most 64 pictures, but at least one (D12). `PictureCache`
+> **Note, 2026-12-29:** a frame copies at most 4 MiB and at most 16 pictures, but at least one (D12; 8 MiB and 64 until
+> they were [measured](../../testing/performance.md#artwork-service-of-step-11-pull-request-6a-2026-12-29)). `PictureCache`
 > replaces `TextureBudget`: it never evicts a picture that a page wants, and refuses a new one when those fill the budget
 > (D9). Each picture has its own upload buffer
-> ([plan of pull request 6](../plans/2026-12-29-phase1-step11-6-artwork-service.md)). The measurement is still to be made.
+> ([plan of pull request 6](../plans/2026-12-29-phase1-step11-6-artwork-service.md)).
 
 Files: today artwork lives only in the network cache for 7 days. A store in the cache folder keeps the original files by hash without a time limit and
 evicts by size, least recently used first (1 GiB **[Call]**). The database holds the hash.

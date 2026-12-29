@@ -1113,3 +1113,91 @@ Writing is 1.3 and 1.4 times that of `main`, under the limit of 1.5. Why the mer
 library was not investigated. One full run of `measure` with the index, load average 1.9 at its start and 2.3 at its end, had every list that a
 screen asks for within its budget; the highest p95 at 50,000 items was 29.5 ms (both kinds by length, in progress,
 after a first scan).
+
+## Artwork service of step 11, pull request 6a (2026-12-29)
+Linux development laptop (AMD Ryzen 7 7840HS, 14 GiB, Ubuntu 26.04.1, mains power, balanced power profile, rustc 1.95.0,
+release build), with a desktop session in which a file indexer (about 70 % of one core during all runs) and a web browser
+of the owner ran. The programs were built first and then run one at a time under the lock that the gates use, so nothing of
+Koma compiled beside them. Load average at the start of a run: 3.6 to 8.3, its own threads included.
+
+### Decoding and scaling a picture
+`cargo run --release -p koma-artwork --example measure -- decode <folder>`: made-up pictures (JPEG quality 90 and lossy
+WebP quality 90 of noise, PNG of noise and of gradients with a little noise; 4096 × 2048 is the largest picture that is
+accepted, 32 MiB as RGBA) into all nine boxes at the scales 1, 1.33 and 2, ten runs each, one thread and two at once, a
+process of its own for each file, box and number of threads. One run of the whole table. Times are over all boxes; the
+peak is the resident memory of the process, with the file and the program in it.
+
+| Picture | File MiB | Medians, 1 thread, ms | Longest, 1 thread | Longest, 2 threads | Peak MiB, 1 thread | Peak MiB, 2 threads |
+|---|---|---|---|---|---|---|
+| Poster 780 × 1170, JPEG | 1.6 | 15 to 33 | 46 | 48 | 24 | 44 |
+| Poster 780 × 1170, progressive JPEG | 0.7 | 21 to 37 | 50 | 54 | 24 | 44 |
+| Poster 780 × 1170, WebP | 0.7 | 50 to 68 | 79 | 84 | 23 | 41 |
+| Backdrop 1920 × 1080, JPEG | 3.7 | 37 to 51 | 58 | 56 | 31 | 55 |
+| Backdrop 1920 × 1080, progressive JPEG | 1.6 | 46 to 59 | 68 | 69 | 25 | 46 |
+| Backdrop 1920 × 1080, WebP | 1.7 | 114 to 132 | 136 | 138 | 24 | 42 |
+| Backdrop 1920 × 1080, PNG of noise | 7.9 | 2 to 17 | 22 | 23 | 31 | 50 |
+| Backdrop 1920 × 1080, photo-like PNG | 3.0 | 10 to 27 | 32 | 32 | 25 | 45 |
+| 4096 × 2048, JPEG | 14.9 | 140 to 350 | 364 | 374 | 152 | 286 |
+| 4096 × 2048, progressive JPEG | 6.5 | 193 to 410 | 433 | 433 | 151 | 293 |
+| 4096 × 2048, WebP | 6.7 | 458 to 665 | 691 | 695 | 140 | 271 |
+| 4096 × 2048, PNG of noise | 32.0 | 26 to 216 | 227 | 226 | 175 | 316 |
+| 4096 × 2048, photo-like PNG | 12.3 | 49 to 268 | 275 | 279 | 141 | 266 |
+
+- **The longest is 695 ms, above the 500 ms of the shutdown** (decision D18 of the plan): the 4096 × 2048 WebP into the
+  backdrop box at scale 1.33. Only that file passed 500 ms. Its decoding alone takes about 470 ms (into the smallest box),
+  so a check between decoding and scaling would save at most about a third.
+- A picture that Koma stores is wider or higher than 1920 px, or larger than 2 MiB, only when the smaller copy would not
+  be shorter (`koma-artwork`, `shrink`); the 4096 × 2048 rows are that case.
+
+### Uploading the pictures of one frame
+`cargo run --release -p koma-render --example measure art`, `DRI_PRIME=0` (Radeon 780M, RADV Mesa 26.2.4) and
+`DRI_PRIME=1` (RTX 4060 Laptop GPU, driver 595.112.07), three runs each, no window. 600 frames at 60 a second for each
+case, the first 30 not timed. The time is what the UI thread does for the pictures of one frame: recording the copies,
+retiring the textures of two frames before, and submitting, which also frees what the GPU is done with. Two threads stage
+pictures without pause beside it. "The copies" are eight 4K texture copies submitted in the same frame, a stand-in for
+work on the GPU; their submit is in the frame's time, and the pictures' part is also given alone.
+
+The first runs, with 8 MiB and 64 pictures a frame, missed the 0.5 ms (p99) of V-125, so `FRAME_BYTES` and
+`FRAME_PICTURES` of `koma-artwork` were lowered to 4 MiB and 16, and measured again:
+
+| One frame, p99 ms: median of three runs (lowest to highest) | AMD, 8 MiB and 64 | AMD, 4 MiB and 16 | NVIDIA, 8 MiB and 64 | NVIDIA, 4 MiB and 16 |
+|---|---|---|---|---|
+| The frame alone, idle | – | 0.17 (0.17 to 0.19) | – | 0.72 (0.57 to 0.86) |
+| Posters 200 × 300 (34, then 16), idle | 0.56 (0.52 to 0.66) | 0.41 (0.39 to 0.42) | 3.19 (2.88 to 3.52) | 1.81 (1.80 to 2.21) |
+| List rows 64 × 96 (64, then 16), idle | 0.82 (0.81 to 0.85) | 0.38 (0.35 to 0.39) | 4.68 (3.75 to 4.70) | 1.82 (1.77 to 2.28) |
+| One backdrop 1920 × 1080, idle | 0.58 (0.57 to 0.60) | 0.57 (0.56 to 0.58) | 4.39 (3.96 to 4.41) | 3.70 (3.62 to 3.88) |
+| The frame alone, with the copies | – | 0.32 (0.32 to 0.33) | – | 0.66 (0.66 to 0.69) |
+| Posters, with the copies | 0.80 (0.79 to 0.82) | 0.62 (0.59 to 0.62) | 2.07 (1.75 to 3.28) | 1.30 (1.29 to 1.38) |
+| List rows, with the copies | 1.17 (1.09 to 1.21) | 0.57 (0.56 to 0.57) | 2.33 (2.32 to 2.44) | 1.06 (0.99 to 1.37) |
+| One backdrop, with the copies | 0.90 (0.85 to 0.94) | 0.86 (0.79 to 0.88) | 1.88 (1.75 to 1.89) | 1.68 (1.60 to 1.89) |
+| Posters, with the copies, pictures part only | 0.42 (0.36 to 0.44) | 0.28 (0.27 to 0.31) | 0.62 (0.57 to 0.66) | 0.36 (0.34 to 0.38) |
+| List rows, with the copies, pictures part only | 0.54 (0.50 to 0.57) | 0.25 (0.24 to 0.27) | 0.85 (0.79 to 0.86) | 0.32 (0.28 to 0.32) |
+| One backdrop, with the copies, pictures part only | 0.34 (0.28 to 0.36) | 0.28 (0.26 to 0.29) | 0.52 (0.48 to 0.63) | 0.57 (0.54 to 0.62) |
+
+- **On the Radeon 780M** posters and list rows now stay below 0.5 ms on an idle GPU. **A 1920 × 1080 backdrop does not**
+  (0.57 ms): it is one picture of 7.9 MiB, which goes whole whatever the frame budget is. With the copies the whole frame
+  is above 0.5 ms, of which the copies' own submit is about 0.25 to 0.5 ms; the pictures' part is at most 0.31 ms.
+- **On the RTX 4060 no constant can meet 0.5 ms:** a frame without any picture already takes 0.57 to 0.86 ms (p99). The
+  idle card is slower than the loaded one in these runs; why was not looked into. Staging a backdrop takes 34 ms (median)
+  on the idle card and 9 ms on the loaded one, on the worker's thread.
+- Single trials on the Radeon, not repeated: 4 MiB and 32 pictures left list rows at 0.53 ms, and 2 MiB and 16 pictures
+  gave posters 0.30 ms, which is not needed.
+- No frame on the Radeon waited for the GPU. On the RTX 4060 up to 7 of 600 did, with the copies.
+- The longest single frame was 3.8 ms on the Radeon and 41 ms on the RTX 4060 (a backdrop on the idle card).
+- **Not in these times:** Slint's own work for new textures (a Skia image for each element, the transition), decoding
+  video, presenting, and anything else the UI thread does. Pull request 9 measures real frames.
+
+### Adding a frame's pictures to the cache
+`cargo run --release -p koma-artwork --example measure -- cache`: 2,000 frames of new list rows (64 × 96) into a full
+cache of 10,922, the same calls five times, each step with its shortest time.
+
+| Rows a frame | What else is wanted | Median ms | p99 ms | Largest of the shortest | Longest single call of each of the five runs |
+|---|---|---|---|---|---|
+| 64 | nothing | 0.022 | 0.025 | 0.026 | 1.67, 1.09, 1.53, 1.12, 1.23 |
+| 64 | the 64 oldest | 0.028 | 0.032 | 0.033 | 0.97, 1.31, 1.14, 1.49, 1.92 |
+| 16 | nothing | 0.006 | 0.007 | 0.007 | 1.66, 1.47, 0.97, 0.82, 1.34 |
+| 16 | the 16 oldest | 0.007 | 0.008 | 0.009 | 0.78, 1.26, 0.80, 0.83, 1.62 |
+
+The p99 is far within its 0.2 ms. One call in each run takes 0.8 to 1.9 ms: it is the growth of the cache's `HashMap`. A
+trial that reserved 28,000 places at the start had a longest call of 0.05 to 0.30 ms. Nothing was reserved, because no
+limit is missed and it happens once in a session.

@@ -163,8 +163,11 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   [verify register](../../docs/verify-register.md)).
 - `StagedPicture::new` panics when the device is out of memory, through wgpu's default error handler; it is called on
   a worker, which catches it.
-- **[Verify]** Recording and submitting 8 MiB of pictures, with the freeing of what earlier frames are done with, takes
-  at most 0.5 ms (p99) on the UI thread, also while two threads create staged pictures. Not measured yet (V-125).
+- **[Verify]** A frame of the artwork service (at most 4 MiB and 16 pictures) takes at most 0.5 ms (p99) on the UI
+  thread. Measured on 2026-12-29
+  ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6a-2026-12-29)):
+  met for posters and list rows on an idle Radeon 780M, not for a 1920 x 1080 backdrop (0.57 ms) and not on an RTX 4060,
+  where a frame without pictures already takes more. Open until real frames are measured (V-125).
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
   high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
   definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range

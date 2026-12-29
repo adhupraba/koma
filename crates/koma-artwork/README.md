@@ -37,17 +37,20 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
 - A `PictureId` is the key of the store and the size in physical pixels.
 - `PictureQueue` holds one list of wanted pictures, in the order in which they matter; a caller with several pages joins
   their lists. A new list replaces the old one and keeps the state of what is in both. Nothing starts while 16 MiB or
-  more are ready to upload. A frame takes at most 8 MiB and 64 pictures, but at least one picture.
+  more are ready to upload. A frame takes at most 4 MiB and 16 pictures, but at least one picture, so
+  a 1920 x 1080 backdrop goes alone.
 - An entry keeps every item that the list names for its picture (`items`). A picture whose load brought nothing is not
   tried again until it leaves the list, gains an item, or `retry` names one of its items. A load that was interrupted
   must not call `finish`.
 - `PictureCache` holds the values on the GPU within a byte limit (`TEXTURE_BYTES`, 256 MiB). It evicts what was used
   longest ago, never an id in `keep`. When the kept pictures leave no room, the new one is refused and nothing is evicted
   for it.
-- **[Verify]** `PictureCache::add` of 64 list rows into a full cache takes at most 0.2 ms (p99 over the steps of one
-  sequence, each with its shortest time of five runs). Not measured yet (V-127 in the
-  [verify register](../../docs/verify-register.md)).
-- **[Verify]** One picture never needs more than 500 ms to decode and scale. Not measured yet (V-126).
+- Measured on the development laptop on 2026-12-29
+  ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6a-2026-12-29)):
+  `PictureCache::add` of 64 list rows into a full cache has a p99 of 0.03 ms, and one call of 0.8 to 1.9 ms when its map
+  grows. Decoding and scaling takes up to 84 ms for a poster and 138 ms for a 1920 x 1080 picture, but up to 695 ms for
+  the largest accepted WebP, so a worker can outlast the 500 ms of the shutdown. A process that decodes one picture at a
+  time peaks at 31 MiB of resident memory for a 1920 x 1080 picture and 175 MiB for a 4096 x 2048 one.
 - Only recognised artwork filenames with `jpg`, `jpeg`, `png`, or `webp` extensions are matched; arbitrary image
   files are never treated as artwork (design doc §8.4).
 - Header dimensions, PNG ancillary chunks, and decoded RGBA8 size are checked against `MAX_IMAGE_DIM` (8,192 px)

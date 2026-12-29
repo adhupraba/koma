@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A page says which pictures its visible cards need. Two worker threads read them from the picture store, decode and scale them and put them into upload memory. The UI thread only records copies in the rendering notifier, at most 8 MiB and 64 pictures per frame, and keeps the textures within 256 MiB. Pictures of cards that were scrolled away are not loaded.
+**Goal:** A page says which pictures its visible cards need. Two worker threads read them from the picture store, decode and scale them and put them into upload memory. The UI thread only records copies in the rendering notifier, at most 4 MiB and 16 pictures per frame (8 MiB and 64 until the measurements of Task 5), and keeps the textures within 256 MiB. Pictures of cards that were scrolled away are not loaded.
 
 **Architecture:** The decisions are plain state in `koma-artwork`: sizes, `PictureQueue` (what is asked, loading, ready) and `PictureCache` (what is on the GPU). `koma-render` gets `StagedPicture`, one mapped buffer with its texture. `koma-app` gets the threads and the object the UI thread talks to, generic over the staged and the shown picture so that it is tested without a GPU. `window.rs` and `gpu.rs` only connect them.
 
@@ -27,7 +27,7 @@ After 6b nothing on the screen changes, because no page asks for a picture yet.
 - `#![forbid(unsafe_code)]` in every new module. No `unwrap`, `expect` or `panic!` outside tests. Coverage 100 %. `koma-render` tests run on a real adapter and are never skipped.
 - The UI thread does no file access, no decoding, no waiting for a worker except the join at shutdown. It holds the lock of the service only for list work.
 - Only the UI thread submits to the queue ([ADR-0025](../../adr/0025-video-and-ui-composition.md)). Workers create buffers and textures and fill mapped memory.
-- Bounds are fixed constants, not settings: 2 threads, 16 MiB ready to upload, 8 MiB and 64 pictures copied per frame, 256 MiB of textures.
+- Bounds are fixed constants, not settings: 2 threads, 16 MiB ready to upload, 4 MiB and 16 pictures copied per frame (8 MiB and 64 until Task 5 measured them), 256 MiB of textures.
 - No log line holds a title, a path, an address or a picture key.
 - **Test data must not agree by accident.** Ask in an order that is neither the order of the keys nor of the sizes. Give pictures different byte counts. Let the order of use differ from the order of insertion. Use ids that differ only in the size. Use pictures with a different colour in each corner, so that a swapped axis or channel fails.
 - **A test ends by itself when the code is broken.** Threads are never joined without a limit and channels are read with `recv_timeout`: a mutant that makes a worker wait for ever would otherwise time out, and a timeout fails the mutation gate. No test sleeps to order two threads; it uses channels as gates.
@@ -51,7 +51,7 @@ All are **[Call]**.
 | D9 | `PictureCache` replaces `TextureBudget`. It holds the values, evicts what was used longest ago and never what a page wants. If wanted pictures alone fill the budget, a new one is refused. The service sets it aside, and also one whose upload failed, and asks for it again as soon as a picture leaves the wanted set. | `TextureBudget` holds only names and evicts whatever is oldest, also a visible picture (`budget.rs:81`). It would be loaded again and evict the next one, without end. Trying again only when room can have been made ends that, and no visible card keeps its placeholder for good because of the budget. Nothing outside the crate uses `TextureBudget`. |
 | D10 | Each picture gets its own upload buffer. No ring. | The rings of `koma-render` have buffers of one size for one stream. Pictures have many sizes, and a buffer of a ring returns only at a later submit or poll, so workers would stop when no frame is drawn. The cost of creating a buffer falls on the worker. |
 | D11 | Workers start no new picture while 16 MiB or more are ready. | Two frames of upload. It also stops them while the window is minimised and draws nothing. Up to two pictures in progress come on top. |
-| D12 | A frame takes at most 8 MiB **and** at most 64 pictures, but at least one picture, also a larger one. | List rows at scale 1.33 have 24.6 KB: 8 MiB would be 341 of them, each with a texture, a copy and work in the cache. More than 64 pictures on one screen are rare. A backdrop of 1920 × 1080 has 7.9 MiB, but a larger one would otherwise wait for ever. |
+| D12 | A frame takes at most 8 MiB **and** at most 64 pictures, but at least one picture, also a larger one. | List rows at scale 1.33 have 24.6 KB: 8 MiB would be 341 of them, each with a texture, a copy and work in the cache. More than 64 pictures on one screen are rare. A backdrop of 1920 × 1080 has 7.9 MiB, but a larger one would otherwise wait for ever. Changed on 2026-12-29 to 4 MiB and 16 after the measurements: the first values took more than 0.5 ms (p99) on both graphics cards. |
 | D13 | A texture that leaves the cache is kept until the start of the **next** frame and then dropped in `Queue::on_submitted_work_done`. | Skia uses textures behind wgpu's back: its image holds no reference (`vulkan.rs:153-208` of the Skia renderer), and its command buffers go to the raw queue. The extra frame lets Slint replace its cached image of the card first; the callback waits for the GPU. |
 | D14 | The service uses closures (`load`, `wake`, `missing`, `upload`, `retire`), not traits. | One real implementation each; tests pass their own closures. |
 | D15 | A file that is missing or broken is reported to `missing` once for each picture and item. A successful load of the picture forgets that. After an enrichment, `retry(item)` tries again, also a picture that is being loaded at that moment. | An address that is gone for good would otherwise be asked for each time the card is scrolled into view (note of the pull request 5 plan). A picture that came back and is evicted from the disk later must be reported again. An item with two lost pictures is named twice; `enqueue_job` joins equal jobs that wait (`koma-db/src/jobs.rs:328`). |
@@ -92,7 +92,7 @@ On 2026-12-29, in the code of the 5a branch and in the sources of the locked cra
 | What | Bound |
 |---|---|
 | Textures | 256 MiB, plus what left in the last frame and still waits for the GPU |
-| Upload buffers the GPU still reads | about 8 MiB for each frame in flight, more only when a single larger picture was copied |
+| Upload buffers the GPU still reads | about 4 MiB for each frame in flight, more only when a single larger picture, such as a backdrop, was copied |
 | Ready to upload | under 16 MiB when a worker starts, plus the two pictures in progress. Row padding comes on top: at most a third for a `Row` at scale 1, less for wider pictures |
 | Each worker | the file, the decoded picture (at most 32 MiB, [ADR-0026](../../adr/0026-security-model.md); twice that for a moment while a photo is turned by a quarter), then, with that one freed, its cropped copy (none when nothing is cut) and the intermediate of scaling, which by arithmetic can reach four times the cropped picture. For a stored picture of 1920 × 1080 that is 8 MiB decoded and at most 32 MiB in between |
 
@@ -187,8 +187,8 @@ impl<T> PictureCache<T> {
 pub struct Wanted { pub id: PictureId, pub item: ItemId }
 
 pub const READY_BYTES: u64 = 16 * 1024 * 1024;
-pub const FRAME_BYTES: u64 = 8 * 1024 * 1024;
-pub const FRAME_PICTURES: usize = 64;
+pub const FRAME_BYTES: u64 = 4 * 1024 * 1024; // 8 MiB before the measurements
+pub const FRAME_PICTURES: usize = 16; // 64 before the measurements
 
 /// What is asked for and how far it is. "S" is a picture in upload memory.
 pub struct PictureQueue<S> { /* Vec of (Wanted, Waiting | Loading { again } | Ready { staged, bytes } | Settled) */ }
@@ -254,11 +254,11 @@ Picture,
 ### Task 5: Measurements, Documents and Gate of 6a
 **Files:** new `crates/koma-artwork/examples/measure.rs` (with a row in the exclusions list only if the gate asks for one), documents
 
-- [ ] Time from bytes to `DecodedImage` for each size at scales 1, 1.33 and 2, median and **maximum**, with generated pictures that are hard to decode: JPEG posters of 780 × 1170 with noise, the same as progressive JPEG, JPEG backdrops of 1920 × 1080, a PNG of 1920 × 1080 with noise, and the largest picture the decoder accepts. One thread, then two at once. Record the peak memory of the process. A smooth gradient may be added for comparison, never alone. (Changed on 2026-12-29 after the review: each file and size runs in a process of its own, so that the peak is its own; noise does not compress, so a photo-like PNG of gradients with a little noise is timed too; and lossy WebP.)
-- [ ] Compare the longest time with the 500 ms of the shutdown (D18). If it is longer, write a finding for 6b: check the `Interrupt` between decoding and scaling too.
-- [ ] Time of `PictureCache::add` with 64 new list rows into a full cache of 10,900 rows, when nothing is kept and when the kept ones are the oldest. (Criterion changed on 2026-12-29 after the review, because a plain maximum mostly shows pauses of the system.) The identical sequence of calls runs five times and each step counts with its shortest time: the p99 of these is at most 0.2 ms, and the largest of them is reported separately. Above that, lower `FRAME_PICTURES` or find the reason. One call is slow for a reason of its own, the growth of the `HashMap`; the longest single call shows it. If it is too slow, reserve the places at the start.
-- [ ] Run `measure art` on both GPUs of the development laptop, three runs each, one at a time, on mains power. It opens no window. (Changed on 2026-12-29 after the review: frames follow each other at 60 a second and are not waited for, textures are retired in `on_submitted_work_done`, and the freeing that `Queue::submit` does is in the time.) If 8 MiB need more than 0.5 ms (p99), lower `FRAME_BYTES` to what fits and say so.
-- [ ] Write both into [performance](../../testing/performance.md), with machine, data and date.
+- [x] Time from bytes to `DecodedImage` for each size at scales 1, 1.33 and 2, median and **maximum**, with generated pictures that are hard to decode: JPEG posters of 780 × 1170 with noise, the same as progressive JPEG, JPEG backdrops of 1920 × 1080, a PNG of 1920 × 1080 with noise, and the largest picture the decoder accepts. One thread, then two at once. Record the peak memory of the process. A smooth gradient may be added for comparison, never alone. (Changed on 2026-12-29 after the review: each file and size runs in a process of its own, so that the peak is its own; noise does not compress, so a photo-like PNG of gradients with a little noise is timed too; and lossy WebP.)
+- [x] Compare the longest time with the 500 ms of the shutdown (D18). If it is longer, write a finding for 6b: check the `Interrupt` between decoding and scaling too. (Result of 2026-12-29: 695 ms for the largest accepted WebP; the finding is in Task 6.)
+- [x] Time of `PictureCache::add` with 64 new list rows into a full cache of 10,900 rows, when nothing is kept and when the kept ones are the oldest. (Criterion changed on 2026-12-29 after the review, because a plain maximum mostly shows pauses of the system.) The identical sequence of calls runs five times and each step counts with its shortest time: the p99 of these is at most 0.2 ms, and the largest of them is reported separately. Above that, lower `FRAME_PICTURES` or find the reason. One call is slow for a reason of its own, the growth of the `HashMap`; the longest single call shows it. If it is too slow, reserve the places at the start.
+- [x] Run `measure art` on both GPUs of the development laptop, three runs each, one at a time, on mains power. It opens no window. (Changed on 2026-12-29 after the review: frames follow each other at 60 a second and are not waited for, textures are retired in `on_submitted_work_done`, and the freeing that `Queue::submit` does is in the time.) If 8 MiB need more than 0.5 ms (p99), lower `FRAME_BYTES` to what fits and say so. (Result: lowered to 4 MiB and 16 pictures; a backdrop and the RTX 4060 still miss 0.5 ms, V-125.)
+- [x] Write both into [performance](../../testing/performance.md), with machine, data and date.
 - [x] READMEs of `koma-artwork` (sizes, cropping, the whole picture for placeholder and colour, queue, cache; `TextureBudget` and `decode_and_resize` are gone) and `koma-render` (`StagedPicture` and the rule for freeing textures, D13, with the sources above). A dated note in the [artwork design](../specs/2026-12-25-koma-artwork-design.md) and in sections 4.1, 4.4, 5 and 6 of the [step 11 design](../specs/2026-12-28-step11-app-integration-design.md) (two pull requests, D2, D9, D12). [slint-mapping](../../design/slint-mapping.md) line 53 still says `SharedPixelBuffer`: correct it. Register, progress, architecture overview.
 - [ ] `cargo mutants --list --in-diff`; `cargo xtask windows --base origin/main` (does not cover `koma-render`), `cargo xtask macos`, `cargo xtask ci --base origin/main`.
 
@@ -286,6 +286,8 @@ pub fn load_picture<S>(
 ```
 
 - [ ] `bytes` is width × height × 4 of the decoded picture. The interrupt is checked before reading, before decoding and before staging.
+
+**Finding of Task 5 (2026-12-29):** the largest accepted WebP takes up to 695 ms to decode and scale, above the 500 ms of the shutdown. Check the `Interrupt` between decoding and scaling too. It would save at most about a third, because decoding alone takes about 470 ms ([performance](../../testing/performance.md#artwork-service-of-step-11-pull-request-6a-2026-12-29)), so this needs `decode_to` in two steps; without it only the log line of D18 follows.
 
 **Tests:** `a_stored_picture_is_ready` (right size and bytes, for a picture that is cropped and one that is smaller than its box), `no_file_is_missing`, `an_expired_file_is_missing`, `a_broken_file_is_missing`, `a_failed_upload_is_not_missing`, `an_interrupt_stops_between_the_steps` (`stage` is not called; before the start, the file is not read: its time of last use stays).
 
