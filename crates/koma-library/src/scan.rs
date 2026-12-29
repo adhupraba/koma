@@ -13,8 +13,8 @@ use koma_core::{
 use crate::name::{self, Tags};
 use crate::title;
 
-/// The most video files that one scan remembers (D21 of the plan of step 11, pull request 7). The names of a scan are kept
-/// in memory, so it needs a bound.
+/// The most entries that one scan remembers (D21 of the plan of step 11, pull request 7). Every name of every listed
+/// folder is kept in memory, so it needs a bound.
 pub const MOST_FILES: usize = 500_000;
 
 /// Maximum folder nesting depth walked by the scanner.
@@ -62,7 +62,7 @@ pub struct ScanReport {
     pub unavailable: usize,
     /// Subfolder listings that returned an error.
     pub folder_errors: usize,
-    /// More files than one scan remembers: nothing was marked as gone.
+    /// More entries than one scan remembers: nothing was marked as gone.
     pub too_many: bool,
 }
 
@@ -123,7 +123,7 @@ pub fn scan_source(
     scan_source_with(MOST_FILES, source_id, media, store, now, interrupt)
 }
 
-/// [`scan_source`] with a limit of its own for the files that are remembered.
+/// [`scan_source`] with a limit of its own for the entries that are remembered.
 fn scan_source_with(
     most: usize,
     source_id: SourceId,
@@ -156,6 +156,7 @@ fn scan_source_with(
         known_paths: &known_paths,
         interrupt,
         most,
+        seen: 0,
         result: WalkResult::default(),
         queue: VecDeque::new(),
         report: &mut report,
@@ -193,7 +194,7 @@ pub fn scan_folders(
     scan_folders_with(MOST_FILES, folders, media, store, now, interrupt)
 }
 
-/// [`scan_folders`] with a limit of its own for the files that are remembered.
+/// [`scan_folders`] with a limit of its own for the entries that are remembered.
 fn scan_folders_with(
     most: usize,
     folders: &[VPath],
@@ -237,7 +238,7 @@ fn scan_folders_with(
     Ok(total)
 }
 
-/// Scans one folder that is taken in, and gives the report and how many files it remembered.
+/// Scans one folder that is taken in, and gives the report and how many entries it remembered.
 #[allow(clippy::too_many_arguments)] // what `scan_folders` holds for all folders of one scan
 fn scan_one_folder(
     most: usize,
@@ -291,15 +292,17 @@ fn scan_one_folder(
         known_paths: &known_paths,
         interrupt,
         most,
+        seen: 0,
         result: WalkResult::default(),
         queue: VecDeque::new(),
         report: &mut report,
     };
     walker.walk(Some(folder), root_entries);
+    let seen = walker.seen;
     let result = walker.result;
     let diff = diff_files(Some(folder), &in_scope, &result, &mut report);
     apply_diff(store, now, interrupt, known, diff, &mut report)?;
-    Ok((report, result.seen_files.len()))
+    Ok((report, seen))
 }
 
 /// Checks the source root and every ancestor component of `folder` before descending.
@@ -356,7 +359,12 @@ fn check_folder_chain(
                 };
                 match media.list_with_stat(Some(ancestor)) {
                     Ok(entries) => current_entries = entries,
-                    Err(SourceError::NotFound) => break,
+                    Err(SourceError::NotFound) => {
+                        return Ok(Some(ScanReport {
+                            available: true,
+                            ..ScanReport::default()
+                        }));
+                    }
                     Err(_) => {
                         return Ok(Some(ScanReport {
                             available: true,
@@ -396,8 +404,10 @@ struct Walker<'a> {
     folders: &'a [SourceFolder],
     known_paths: &'a BTreeSet<&'a str>,
     interrupt: &'a Interrupt,
-    /// The most files that are remembered.
+    /// The most entries that are remembered.
     most: usize,
+    /// How many entries have been remembered across listed directories.
+    seen: usize,
     result: WalkResult,
     queue: VecDeque<VPath>,
     report: &'a mut ScanReport,
@@ -442,6 +452,12 @@ impl Walker<'_> {
             if listing.contains_key(&entry.name) {
                 continue;
             }
+            if self.seen >= self.most {
+                self.report.too_many = true;
+                self.report.complete = false;
+                break;
+            }
+            self.seen += 1;
             listing.insert(entry.name.clone(), entry.kind);
             match entry.kind {
                 EntryKind::Folder => {
@@ -456,11 +472,6 @@ impl Walker<'_> {
                 }
                 EntryKind::File => {
                     if !is_video_file(&entry.name) || is_excluded(self.folders, &child_path) {
-                        continue;
-                    }
-                    if self.result.seen_files.len() >= self.most {
-                        self.report.too_many = true;
-                        self.report.complete = false;
                         continue;
                     }
                     if let Some(stat) = stat {
