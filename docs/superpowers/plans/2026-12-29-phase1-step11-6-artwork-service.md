@@ -170,7 +170,7 @@ impl<T> PictureCache<T> {
 }
 ```
 
-- [ ] One pass per call: count the bytes that are too many, walk the order of use from the oldest, skip what is kept and stop when enough is free. Then store the pictures; one that does not fit is refused, and a smaller one after it may still fit. A full cache of list rows at scale 1.33 has about 10,900 entries, so looking for the oldest again for each new picture would be too slow on the UI thread.
+- [x] One pass per call: count the bytes that are too many, walk the order of use from the oldest, skip what is kept and stop when enough is free. Then store the pictures; one that does not fit is refused, and a smaller one after it may still fit. A full cache of list rows at scale 1.33 has about 10,900 entries, so looking for the oldest again for each new picture would be too slow on the UI thread.
 
 **Tests:** `the_longest_unused_leaves_first` (added A, B, C; touched B, A; C is not the first added), `a_kept_picture_never_leaves` (it is the oldest), `several_small_ones_make_room_for_a_large_one` (unequal sizes, exact list of what left), `nothing_more_leaves_than_needed` (several added at once), `a_full_budget_is_allowed` (exactly at the limit, and one byte more), `no_room_refuses_the_new_picture` (the kept ones stay, its value comes back, a smaller one after it is stored), `the_same_id_replaces_its_value` (the bytes are counted once, the old value comes back), `the_same_key_in_two_sizes_is_two_pictures`, `used_bytes_follow_every_change`, `drain_returns_all_and_counts_zero`, `touch_tells_whether_it_is_there`.
 
