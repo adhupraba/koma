@@ -1,13 +1,12 @@
 # koma-artwork
 
 Koma's artwork pipeline ([design](../../docs/superpowers/specs/2026-12-25-koma-artwork-design.md),
-[design doc §8.4](../../docs/superpowers/specs/2026-12-01-koma-design.md#84-artwork)). Handles recognised local
-artwork filenames, header-first bounded decoding and resizing, `BlurHash` placeholders, contrast-clamped room wash
+[design doc §8.4](../../docs/superpowers/specs/2026-12-01-koma-design.md#84-artwork)). Handles
+header-first bounded decoding and resizing, `BlurHash` placeholders, contrast-clamped room wash
 colours, 256 MiB VRAM LRU budget tracking, and the store that fetches, checks and keeps pictures over `koma-net`
 ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)).
 
 ## Public API
-- `LocalArtworkRole`, `classify_local_artwork`, `find_local_artwork` (`local`).
 - `SizeBucket`, `DecodedImage`, `MAX_IMAGE_DIM`, `MAX_DECODED_BYTES`, `target_pixels`, `decode_and_resize`
   (`decode`).
 - `DEFAULT_COMPONENTS_X`, `DEFAULT_COMPONENTS_Y`, `encode_blurhash`, `decode_blurhash` (`blurhash`).

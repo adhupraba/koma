@@ -513,9 +513,9 @@ ON CONFLICT (kind, target) DO NOTHING
 ### Task 11: The Files Beside a Video (`koma-library`)
 **Files:** `crates/koma-artwork/src/local.rs` moves to `crates/koma-library/src/local.rs` (`git mv`, so that an unchanged line is no new mutant), new `crates/koma-library/src/beside.rs`, `name.rs`, both `lib.rs`
 
-- [ ] The recognised names move because they are names, like those in `name.rs`, and `koma-library` may not depend on `koma-artwork`. `find_local_artwork` goes; `beside.rs` takes its place.
-- [ ] `name.rs`: `pub(crate) fn is_season_folder(name: &str) -> bool` beside `is_part_folder`.
-- [ ] `beside.rs`:
+- [x] The recognised names move because they are names, like those in `name.rs`, and `koma-library` may not depend on `koma-artwork`. `find_local_artwork` goes; `beside.rs` takes its place.
+- [x] `name.rs`: `pub(crate) fn is_season_folder(name: &str) -> bool` beside `is_part_folder`.
+- [x] `beside.rs`:
 
 ```rust
 /// What lies beside the video of an item.
@@ -538,11 +538,11 @@ pub(crate) fn look(store: &dyn JobStore, source: SourceLookup<'_>, item: &Detail
 pub(crate) fn read_small(source: SourceLookup<'_>, path: &VPath, limit: usize, interrupt: &Interrupt) -> Result<Option<Vec<u8>>, LookError>;
 ```
 
-- [ ] `SourceLookup` is the type of `JobServices::source`. The folders are those of the files, in their order, each once: for a film go up while the name is that of a part, for a show while it is that of a season or part. An item without files has nothing beside it and needs no source.
-- [ ] D28 for each folder: no source, `Unavailable`, `TimedOut` and `NotFound` mean away. So does a listing that lacks the next part of the path to the item's own file, which is what an empty mount point gives. Any other error is a folder with nothing in it. The files are away when every folder is; otherwise the folders that are there count, and for each role the first folder that has it wins. A show on two drives then lacks what lies on the drive that is away until its next refresh **[Call]**; waiting for both could leave it without details for ever.
-- [ ] Names without the video in them count only for a film or show and only when `folder_is_shared` says no (D17); ask only when the listing has such a name. Episodes and other videos never use a name without their video in it.
-- [ ] Only entries of the kind `File` count. For one role a name with the video in it comes before one without, then the alphabet decides. `Thumb` is the backdrop when there is no other.
-- [ ] `read_small` refuses by `size()` first and again while reading, because a stream need not know its size. `Unavailable` and `TimedOut` are `Away`, `Interrupted` stays; every other error is `None` (D28).
+- [x] `SourceLookup` is the type of `JobServices::source`. The folders are those of the files, in their order, each once: for a film go up while the name is that of a part, for a show while it is that of a season or part. An item without files has nothing beside it and needs no source.
+- [x] D28 for each folder: no source, `Unavailable`, `TimedOut` and `NotFound` mean away. So does a listing that lacks the next part of the path to the item's own file, which is what an empty mount point gives. Any other error is a folder with nothing in it. The files are away when every folder is; otherwise the folders that are there count, and for each role the first folder that has it wins. A show on two drives then lacks what lies on the drive that is away until its next refresh **[Call]**; waiting for both could leave it without details for ever.
+- [x] Names without the video in them count only for a film or show and only when `folder_is_shared` says no (D17); ask only when the listing has such a name. Episodes and other videos never use a name without their video in it.
+- [x] Only entries of the kind `File` count. For one role a name with the video in it comes before one without, then the alphabet decides. `Thumb` is the backdrop when there is no other.
+- [x] `read_small` refuses by `size()` first and again while reading, because a stream need not know its size. `Unavailable` and `TimedOut` are `Away`, `Interrupted` stays; every other error is `None` (D28).
 
 **Tests:** `a_film_takes_the_nfo_with_its_name_first`, `names_match_in_any_case`, `a_shared_folder_gives_only_files_with_the_name`, `an_extra_does_not_make_a_folder_shared`, `movie_nfo_serves_two_versions_of_a_film` (before and after they are one item), `a_library_folder_without_videos_gives_no_poster`, `a_film_on_two_discs_looks_above_them`, `a_show_looks_above_its_seasons`, `a_show_without_season_folders_looks_in_its_own`, `a_show_at_the_root_of_a_source`, `a_show_in_two_folders_uses_both`, `one_of_two_folders_is_away`, `an_episode_takes_its_thumb`, `an_episode_never_takes_the_poster_of_the_folder`, `a_folder_named_like_a_picture_is_none`, `a_large_file_is_refused` (with and without a known size), `short_reads_are_joined`, `an_unreadable_folder_has_nothing_beside`, `an_unreadable_file_is_none`, `a_missing_folder_is_away`, `an_empty_mount_point_is_away` (the root is listed, the file is not in it), `each_error_has_its_meaning` (a table of every `SourceError` for folder and file).
 

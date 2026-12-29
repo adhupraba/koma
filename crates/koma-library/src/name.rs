@@ -294,6 +294,13 @@ pub(crate) fn is_part_folder(name: &str) -> bool {
     read::read(read::limited(name), Place::Folder).is_part()
 }
 
+/// Whether a folder name says which season is in it, such as `Season 2`.
+pub(crate) fn is_season_folder(name: &str) -> bool {
+    read::read(read::limited(name), Place::Folder)
+        .season
+        .is_some()
+}
+
 /// Whether two titles have the same letters and digits, in any case.
 fn same_title(a: &str, b: &str) -> bool {
     let plain = |title: &str| -> String {

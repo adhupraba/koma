@@ -1,4 +1,4 @@
-//! Koma's artwork pipeline: recognised local filenames, bounded decode/resize, `BlurHash`, room wash colours,
+//! Koma's artwork pipeline: bounded decode/resize, `BlurHash`, room wash colours,
 //! 256 MiB VRAM LRU tracking, and the store that fetches, checks and keeps pictures (ADR-0026, ADR-0028, ADR-0029,
 //! ADR-0071).
 #![forbid(unsafe_code)]
@@ -8,7 +8,6 @@ pub mod blurhash;
 pub mod budget;
 pub mod colour;
 pub mod decode;
-pub mod local;
 pub mod store;
 
 pub use blurhash::{DEFAULT_COMPONENTS_X, DEFAULT_COMPONENTS_Y, decode_blurhash, encode_blurhash};
@@ -17,7 +16,6 @@ pub use colour::{HOUSE_RGB, MAX_WASH_LUMINANCE, extract_wash_rgb, mix_room_rgb, 
 pub use decode::{
     DecodedImage, MAX_DECODED_BYTES, MAX_IMAGE_DIM, SizeBucket, decode_and_resize, target_pixels,
 };
-pub use local::{LocalArtworkRole, classify_local_artwork, find_local_artwork};
 pub use store::{ArtworkAsset, Pictures, STORE_BYTES, process_bytes};
 
 /// Safe errors produced by `koma-artwork` (ADR-0028).

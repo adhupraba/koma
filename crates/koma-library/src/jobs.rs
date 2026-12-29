@@ -33,6 +33,9 @@ pub fn backoff_delay(prior_attempts: u32) -> Duration {
         })
 }
 
+/// How the jobs get to a source; `None` for one that is not there.
+pub(crate) type SourceLookup<'f, 'a> = &'f dyn Fn(SourceId) -> Option<&'a dyn MediaSource>;
+
 /// Trait adapters supplied to the job runner.
 pub struct JobServices<'a> {
     /// Looks up the [`MediaSource`] for a [`SourceId`], returning `None` when the source is unavailable.
