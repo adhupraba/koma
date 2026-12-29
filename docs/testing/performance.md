@@ -1234,3 +1234,22 @@ cache of 10,922, the same calls five times, each step with its shortest time.
 The p99 is far within its 0.2 ms. One call in each run takes 0.8 to 1.9 ms: it is the growth of the cache's `HashMap`. A
 trial that reserved 28,000 places at the start had a longest call of 0.05 to 0.30 ms. Nothing was reserved, because no
 limit is missed and it happens once in a session.
+
+## The enrichment job of step 11, pull request 5c (2026-12-29)
+Two costs that the job pays: listing the folder of a title, which a film in a flat folder pays twice (match and
+details), and a write into a full picture store. AMD Ryzen 7 7840HS, SK hynix NVMe disk, Linux 7.0, rustc 1.95.0,
+release builds, a desktop session with other programs running, load average 2.5 to 2.7 after 90 s without a build of
+the project. The data is made up, on the local disk, and flushed to it before the timing. The measurement code was
+removed after the runs.
+
+| Measured, five times | ms, median (smallest to largest) |
+|---|---|
+| `LocalSource::list_with_stat` of a folder with 1,000 videos of one byte, names and data in the page cache | 1.30 (1.26 to 1.99) |
+| First `DiskCache::put` of 100 KiB into a store of 30,000 files of 4 KiB, which lists the folder | 79 (76 to 83) |
+| The next one | 1.6 (1.4 to 2.2) |
+| A write that passes the limit: it lists, sorts and removes 3,000 files | 128 (125 to 131) |
+
+- **The listing is far below the 100 ms** at which pull request 7 would get a finding. Not measured: a cold cache, a
+  network share, a slow disk, Windows and macOS.
+- **The writes run on the job thread,** not on the one of the interface. A full store pays the last figure once for
+  each 3,000 files written, about 10 % of its size.
