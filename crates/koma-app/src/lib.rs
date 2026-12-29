@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod artwork;
 pub mod cli;
 pub mod crash;
 pub mod identity;

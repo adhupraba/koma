@@ -8,7 +8,8 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
 
 ## Public API
 - `LocalArtworkRole`, `classify_local_artwork`, `find_local_artwork` (`local`).
-- `SizeBucket`, `DecodedImage`, `MAX_IMAGE_DIM`, `MAX_DECODED_BYTES`, `target_pixels`, `decode_to`, `decode_whole`
+- `SizeBucket`, `DecodedImage`, `MAX_IMAGE_DIM`, `MAX_DECODED_BYTES`, `target_pixels`, `decode_to`, `decode_whole`,
+  and `decode_full` with `FullPicture::fit_to`, the two steps of `decode_to` for a caller that may give up between them
   (`decode`).
 - `DEFAULT_COMPONENTS_X`, `DEFAULT_COMPONENTS_Y`, `encode_blurhash`, `decode_blurhash` (`blurhash`).
 - `HOUSE_RGB`, `MAX_WASH_LUMINANCE`, `extract_wash_rgb`, `mix_room_rgb`, `wcag_contrast` (`colour`).

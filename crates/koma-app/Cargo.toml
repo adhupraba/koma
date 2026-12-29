@@ -21,10 +21,12 @@ test = false
 
 [dependencies]
 anyhow = "1.0.105"
+koma-artwork = { path = "../koma-artwork" }
 koma-audio = { path = "../koma-audio" }
 koma-core = { path = "../koma-core" }
 koma-db = { path = "../koma-db" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
+koma-net = { path = "../koma-net" }
 koma-platform = { path = "../koma-platform" }
 koma-render = { path = "../koma-render" }
 koma-subs = { path = "../koma-subs" }
@@ -111,6 +113,8 @@ OriginalFilename = "koma.exe"
 InternalName = "koma"
 
 [dev-dependencies]
+# Makes the pictures of the artwork tests; the version and features are koma-artwork's.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
 tempfile = "3"

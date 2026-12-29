@@ -291,9 +291,11 @@ pub fn load_picture<S>(
 ) -> Loaded<S>;
 ```
 
-- [ ] `bytes` is width × height × 4 of the decoded picture. The interrupt is checked before reading, before decoding and before staging.
+- [x] `bytes` is width × height × 4 of the decoded picture. The interrupt is checked before reading, before decoding and before staging.
 
 **Finding of Task 5 (2026-12-29):** the largest accepted WebP takes up to 695 ms to decode and scale, above the 500 ms of the shutdown. Check the `Interrupt` between decoding and scaling too. It would save at most about a third, because decoding alone takes about 470 ms ([performance](../../testing/performance.md#artwork-service-of-step-11-pull-request-6a-2026-12-29)), so this needs `decode_to` in two steps; without it only the log line of D18 follows.
+
+**Done on 2026-12-29:** `koma-artwork` gets `decode_full` and `FullPicture::fit_to` (`decode_to` is the two together), and `load_picture` asks between them too (`decoding_and_scaling_are_two_steps`).
 
 **Tests:** `a_stored_picture_is_ready` (right size and bytes, for a picture that is cropped and one that is smaller than its box), `no_file_is_missing`, `an_expired_file_is_missing`, `a_broken_file_is_missing`, `a_failed_upload_is_not_missing`, `an_interrupt_stops_between_the_steps` (`stage` is not called; before the start, the file is not read: its time of last use stays).
 
