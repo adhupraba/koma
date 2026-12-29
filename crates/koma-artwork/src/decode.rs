@@ -4,7 +4,8 @@ use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageError, ImageFormat, ImageReader, Limits};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits};
 
 use crate::ArtworkError;
 
@@ -123,7 +124,8 @@ fn map_image_error(err: &ImageError) -> ArtworkError {
     }
 }
 
-/// Decodes JPEG, PNG or WebP bytes, after their size was checked from the header (ADR-0026).
+/// Decodes JPEG, PNG or WebP bytes, after their size was checked from the header (ADR-0026), and turns the picture
+/// the way its EXIF orientation says.
 fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
     let Some((mut reader, format)) = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -139,16 +141,32 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
         return Err(ArtworkError::InvalidImage);
     }
     reader.limits(strict_limits());
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|err| map_image_error(&err))?;
+    let mut header = reader.into_decoder().map_err(|err| map_image_error(&err))?;
+    let (width, height) = header.dimensions();
     check_dimensions(width, height)?;
+    // A picture whose tag cannot be read is shown as it is stored.
+    let orientation = header.orientation().unwrap_or(Orientation::NoTransforms);
 
     let mut decoder = ImageReader::new(Cursor::new(bytes));
     decoder.set_format(format);
     decoder.limits(strict_limits());
 
-    decoder.decode().map_err(|err| map_image_error(&err))
+    let mut image = decoder.decode().map_err(|err| map_image_error(&err))?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}
+
+/// The middle `width` x `height` of a picture. The picture itself, and no copy, when that is all of it.
+fn middle(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
+    if (image.width(), image.height()) == (width, height) {
+        return image;
+    }
+    image.crop_imm(
+        (image.width() - width) / 2,
+        (image.height() - height) / 2,
+        width,
+        height,
+    )
 }
 
 /// Decodes a picture to show in a box of physical pixels: cropped in the middle to the shape of the box, scaled down if
@@ -164,13 +182,8 @@ pub fn decode_to(bytes: &[u8], size: (u32, u32)) -> Result<DecodedImage, Artwork
     // One of the two is the whole side, as the cards' `image-fit: cover` shows it.
     let cut_width = cut(height, box_width, box_height, width);
     let cut_height = cut(width, box_height, box_width, height);
-    // Cropped before it is scaled, so that the picture in between stays small.
-    let cropped = image.crop_imm(
-        (width - cut_width) / 2,
-        (height - cut_height) / 2,
-        cut_width,
-        cut_height,
-    );
+    // Cropped before it is scaled, so that the picture in between stays small; the decoded one is freed here.
+    let cropped = middle(image, cut_width, cut_height);
     let too_large =
         cut_width.saturating_sub(box_width) != 0 || cut_height.saturating_sub(box_height) != 0;
     let shown = if too_large {
@@ -456,6 +469,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_odd_rest_is_cut_at_the_far_side() {
+        // One pixel too many: the first column or row stays, the last one goes.
+        let mark = |at: u32| match at {
+            0 => RED,
+            21 => BLUE,
+            _ => GREEN,
+        };
+        let wide = png_of(22, 21, |x, _| mark(x));
+        let shown = decode_to(&wide, (21, 21)).unwrap();
+        assert_eq!(pixel(&shown, 0, 0), RED);
+        assert_eq!(pixel(&shown, 20, 0), GREEN);
+        let tall = png_of(21, 22, |_, y| mark(y));
+        let shown = decode_to(&tall, (21, 21)).unwrap();
+        assert_eq!(pixel(&shown, 0, 0), RED);
+        assert_eq!(pixel(&shown, 0, 20), GREEN);
+    }
+
+    #[test]
     fn corners_keep_their_place() {
         let bytes = png_of(80, 120, |x, y| match (x < 40, y < 60) {
             (true, true) => RED,
@@ -527,6 +558,128 @@ pub(crate) mod tests {
                 "{picture:?}"
             );
         }
+    }
+
+    /// Black and white, one pixel each.
+    fn checkerboard(x: u32, y: u32) -> [u8; 4] {
+        let level = if (x + y).is_multiple_of(2) { 0 } else { 255 };
+        [level, level, level, 255]
+    }
+
+    /// Scaling that only picks pixels leaves black and white, and no grey.
+    fn assert_grey(rgba: &[u8], size: (u32, u32)) {
+        let grey = |px: &[u8]| (100..=155).contains(&px[0]);
+        assert!(rgba.chunks_exact(4).all(grey), "{size:?}");
+    }
+
+    #[test]
+    fn a_scaled_picture_is_smoothed() {
+        let shown = decode_to(&png_of(40, 60, checkerboard), (20, 30)).unwrap();
+        assert_grey(&shown.rgba, size_of(&shown));
+        let whole = decode_whole(&png_of(400, 600, checkerboard)).unwrap();
+        assert_grey(&whole.rgba, size_of(&whole));
+        let stored = padded(png_of(3840, 32, checkerboard), 200_000);
+        let stored = shrunk(&stored).1.to_rgba8();
+        assert_eq!(stored.dimensions(), (1920, 16));
+        assert_grey(stored.as_raw(), (1920, 16));
+    }
+
+    #[test]
+    fn a_cut_side_is_rounded() {
+        // 4 x 20 / 30 = 2.7 px are kept of the long side.
+        for (picture, shape, shown) in [
+            ((100, 4), (20, 30), (3, 4)),
+            ((4, 100), (30, 20), (4, 3)),
+            // 1.3 px.
+            ((100, 4), (10, 30), (1, 4)),
+            ((4, 100), (30, 10), (4, 1)),
+        ] {
+            let bytes = make_png(picture.0, picture.1, GREEN);
+            let image = decode_to(&bytes, shape).unwrap();
+            assert_eq!(size_of(&image), shown, "{picture:?} in {shape:?}");
+        }
+    }
+
+    /// A JPEG that says how the camera was held: `turn` as EXIF writes it. Its corners have the colours `[top left,
+    /// top right, bottom left, bottom right]`, as they are stored.
+    fn jpeg_turned(width: u32, height: u32, turn: u8, corners: [[u8; 3]; 4]) -> Vec<u8> {
+        let img = ImageBuffer::from_fn(width, height, |x, y| {
+            Rgb(corners[usize::from(x >= width / 2) + 2 * usize::from(y >= height / 2)])
+        });
+        let mut out = Cursor::new(Vec::new());
+        img.write_with_encoder(JpegEncoder::new_with_quality(&mut out, 100))
+            .unwrap();
+        let jpeg = out.into_inner();
+        let mut exif = b"Exif\0\0II*\0".to_vec();
+        exif.extend_from_slice(&8u32.to_le_bytes());
+        // One entry: tag 0x0112, a 16-bit number, one of it. No further directory.
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&0x0112u16.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&u32::from(turn).to_le_bytes());
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        // The segment goes behind the start-of-image marker.
+        let mut bytes = jpeg[..2].to_vec();
+        bytes.extend_from_slice(&[0xff, 0xe1]);
+        bytes.extend_from_slice(&u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
+        bytes.extend_from_slice(&exif);
+        bytes.extend_from_slice(&jpeg[2..]);
+        bytes
+    }
+
+    /// The colours of the corners, in the order of [`jpeg_turned`].
+    fn assert_corners(rgba: &[u8], (width, height): (u32, u32), colours: [[u8; 3]; 4]) {
+        let at = [
+            (2, 2),
+            (width - 3, 2),
+            (2, height - 3),
+            (width - 3, height - 3),
+        ];
+        for ((x, y), colour) in at.into_iter().zip(colours) {
+            let from = ((y * width + x) * 4) as usize;
+            let seen = &rgba[from..from + 3];
+            let near = seen.iter().zip(colour).all(|(a, b)| a.abs_diff(b) < 30);
+            assert!(
+                near,
+                "{seen:?} at {x},{y} of {width} x {height}, not {colour:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_turned_photo_is_shown_upright() {
+        let [red, green, blue, white] =
+            [[200, 20, 20], [20, 200, 20], [20, 20, 200], [230, 230, 230]];
+        // 6: a quarter turn to the right brings it upright, so the bottom left goes to the top left.
+        let upright = [blue, red, white, green];
+
+        let small = jpeg_turned(48, 32, 6, [red, green, blue, white]);
+        let shown = decode_to(&small, (32, 48)).unwrap();
+        assert_eq!(size_of(&shown), (32, 48));
+        assert_corners(&shown.rgba, (32, 48), upright);
+        let whole = decode_whole(&small).unwrap();
+        assert_eq!(size_of(&whole), (32, 48));
+        assert_corners(&whole.rgba, (32, 48), upright);
+
+        // Stored again without the tag, so it has to be turned before.
+        let large = jpeg_turned(2400, 1600, 6, [red, green, blue, white]);
+        let large = padded(large, MIB_2 + 1);
+        let stored = shrunk(&large).1.to_rgba8();
+        assert_eq!(stored.dimensions(), (1280, 1920));
+        assert_corners(stored.as_raw(), (1280, 1920), upright);
+    }
+
+    #[test]
+    fn cutting_nothing_copies_nothing() {
+        let image = DynamicImage::new_rgba8(30, 45);
+        let pixels = image.as_bytes().as_ptr();
+        let kept = middle(image, 30, 45);
+        assert_eq!(kept.as_bytes().as_ptr(), pixels);
+        let narrower = middle(kept, 20, 45);
+        assert_eq!((narrower.width(), narrower.height()), (20, 45));
+        let lower = middle(narrower, 20, 25);
+        assert_eq!((lower.width(), lower.height()), (20, 25));
     }
 
     #[test]
