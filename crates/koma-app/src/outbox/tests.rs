@@ -131,11 +131,19 @@ fn many_updates_wake_once() {
 #[test]
 fn an_update_during_take_wakes_again() {
     let (outbox, wakes) = counting();
-    // A page that opens takes although nothing woke it.
-    assert_eq!(outbox.take(), Updates::default());
+    // The wake-up gets lost: nobody takes. What comes next wakes nobody.
     outbox.put(|u| u.library_changed = true);
+    outbox.put(|u| {
+        u.retry.insert(ItemId(5));
+    });
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
-    assert!(outbox.take().library_changed);
+    // A page opens and takes although nothing woke it: all of it arrives.
+    let expected = Updates {
+        library_changed: true,
+        retry: BTreeSet::from([ItemId(5)]),
+        ..Updates::default()
+    };
+    assert_eq!(outbox.take(), expected);
 
     outbox.put(|u| u.settings = Some(settings(true)));
     assert_eq!(wakes.load(Ordering::Relaxed), 2);
@@ -185,24 +193,24 @@ fn a_wake_may_call_the_outbox() {
 fn the_latest_of_a_kind_wins() {
     let (outbox, _) = counting();
     for (revision, visit, offline, state) in [
-        (1, 7, false, SourceState::Away),
-        (2, 3, true, SourceState::Empty),
+        (1, 3, false, SourceState::Away),
+        (2, 7, true, SourceState::Empty),
     ] {
         outbox.put_sources(states(revision, state));
+        outbox.put_listing(listing(visit));
         outbox.put(|u| {
             u.files = Some(files(visit));
             u.folder = Some(folder(visit));
-            u.listing = Some(listing(visit));
             u.library = Some(library(visit));
             u.settings = Some(settings(offline));
         });
     }
     let expected = Updates {
         sources: Some(states(2, SourceState::Empty)),
-        files: Some(files(3)),
-        folder: Some(folder(3)),
-        listing: Some(listing(3)),
-        library: Some(library(3)),
+        files: Some(files(7)),
+        folder: Some(folder(7)),
+        listing: Some(listing(7)),
+        library: Some(library(7)),
         settings: Some(settings(true)),
         ..Updates::default()
     };
@@ -259,23 +267,66 @@ fn equal_states_wake_nobody() {
 }
 
 #[test]
+fn an_older_visit_never_replaces_a_waiting_listing() {
+    let listing_of = |visit, name| FolderListing {
+        visit,
+        folders: vec![VPath::new(SourceId(3), name).unwrap()],
+    };
+    let (outbox, wakes) = counting();
+    // A higher visit replaces.
+    outbox.put_listing(listing_of(7, "Extras"));
+    outbox.put_listing(listing_of(8, "Trailers"));
+    assert_eq!(outbox.take().listing, Some(listing_of(8, "Trailers")));
+
+    // A lower one is dropped while the higher one waits.
+    outbox.put_listing(listing_of(8, "Trailers"));
+    outbox.put_listing(listing_of(7, "Extras"));
+    assert_eq!(outbox.take().listing, Some(listing_of(8, "Trailers")));
+
+    // The same visit replaces.
+    outbox.put_listing(listing_of(8, "Trailers"));
+    outbox.put_listing(listing_of(8, "Shorts"));
+    assert_eq!(outbox.take().listing, Some(listing_of(8, "Shorts")));
+
+    // Once the higher one was taken, the interface is who drops the lower one.
+    outbox.put_listing(listing_of(7, "Extras"));
+    assert_eq!(outbox.take().listing, Some(listing_of(7, "Extras")));
+    assert_eq!(wakes.load(Ordering::Relaxed), 4);
+}
+
+#[test]
 fn both_halves_of_a_folder_arrive() {
-    let library_half: fn(&mut Updates) = |u| u.folder = Some(folder(7));
-    let disk_half: fn(&mut Updates) = |u| u.listing = Some(listing(7));
+    /// How one half is put, and what a take gives that has only this half.
+    type Half = (fn(&Outbox), fn() -> Updates);
+    let library_half: Half = (
+        |outbox| outbox.put(|u| u.folder = Some(folder(7))),
+        || Updates {
+            folder: Some(folder(7)),
+            ..Updates::default()
+        },
+    );
+    let disk_half: Half = (
+        |outbox| outbox.put_listing(listing(7)),
+        || Updates {
+            listing: Some(listing(7)),
+            ..Updates::default()
+        },
+    );
     for [first, second] in [[library_half, disk_half], [disk_half, library_half]] {
         let (outbox, _) = counting();
-        outbox.put(first);
-        outbox.put(second);
-        let taken = outbox.take();
-        assert_eq!(taken.folder, Some(folder(7)));
-        assert_eq!(taken.listing, Some(listing(7)));
+        first.0(&outbox);
+        second.0(&outbox);
+        let both = Updates {
+            folder: Some(folder(7)),
+            listing: Some(listing(7)),
+            ..Updates::default()
+        };
+        assert_eq!(outbox.take(), both);
 
-        outbox.put(first);
-        let early = outbox.take();
-        outbox.put(second);
-        let late = outbox.take();
-        assert_eq!(early.folder.or(late.folder), Some(folder(7)));
-        assert_eq!(early.listing.or(late.listing), Some(listing(7)));
+        first.0(&outbox);
+        assert_eq!(outbox.take(), first.1());
+        second.0(&outbox);
+        assert_eq!(outbox.take(), second.1());
     }
 }
 

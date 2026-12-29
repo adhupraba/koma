@@ -119,7 +119,7 @@ impl fmt::Debug for VideoRow {
 /// The folders that are on the disk now.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FolderListing {
-    /// The visit of the page that asked.
+    /// The visit of the page that asked. A later visit has a higher number.
     pub visit: u64,
     /// The folders directly in the folder of the page.
     pub folders: Vec<VPath>,

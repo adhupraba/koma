@@ -69,7 +69,8 @@ pub struct Updates {
     pub files: Option<FilesData>,
     /// What the library knows of the folder of a Folder page: one snapshot, which a newer one replaces.
     pub folder: Option<FolderData>,
-    /// What is on the disk in the folder of a Folder page: one snapshot, which a newer one replaces.
+    /// What is on the disk in the folder of a Folder page: one snapshot. Put it with [`Outbox::put_listing`] only, which
+    /// keeps the one of the later visit.
     pub listing: Option<FolderListing>,
     /// The Library page: one snapshot, which a newer one replaces.
     pub library: Option<LibraryData>,
@@ -101,7 +102,8 @@ pub struct Outbox {
 
 impl Outbox {
     /// An empty outbox. `wake` tells the interface to call [`Outbox::take`]. It is called on the thread that puts
-    /// something, without the lock, and only when no wake-up is open.
+    /// something, without the lock, and only when no wake-up is open. It must not panic: the wake-up would stay open
+    /// until a page opens.
     #[must_use]
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
@@ -135,6 +137,20 @@ impl Outbox {
             // Also equal states count: a snapshot made before them is too old.
             state.last_sources = Some(sources);
             news
+        });
+    }
+
+    /// The only way for a listing. Each source has its own thread, so one of an older visit can come late: it is dropped
+    /// while one of a later visit waits. After that one was taken, the interface drops the late one itself.
+    pub fn put_listing(&self, listing: FolderListing) {
+        self.put(|updates| {
+            let waiting = &mut updates.listing;
+            if waiting
+                .as_ref()
+                .is_none_or(|old| old.visit <= listing.visit)
+            {
+                *waiting = Some(listing);
+            }
         });
     }
 
