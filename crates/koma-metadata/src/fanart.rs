@@ -164,7 +164,8 @@ fn push_bucket(
         let language = item
             .lang
             .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
+            // [Call] `00` stands for no language.
+            .filter(|s| !s.is_empty() && s != "00");
         out.push(ArtworkCandidate {
             kind,
             url: url.to_owned(),
@@ -273,6 +274,9 @@ mod tests {
         assert_eq!(movie[1].language, None);
         assert_eq!(movie[1].likes, 3);
         assert_eq!(movie[2].width, None);
+        // `00` stands for no language.
+        assert_eq!(movie[3].kind, ArtworkKind::Backdrop);
+        assert_eq!(movie[3].language, None);
 
         let tv = client.fetch_tv_artwork(81189, &Interrupt::new()).unwrap();
         assert_eq!(tv.len(), 3);

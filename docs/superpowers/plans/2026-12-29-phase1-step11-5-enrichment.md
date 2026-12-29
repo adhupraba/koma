@@ -43,8 +43,8 @@ The specification leaves these open. All are **[Call]**; tasks refer to them by 
 | D11 | When a provider cannot be reached, the local part is saved once, if nothing was saved before or the old details have reached 180 days, and the job stays with its backoff. Otherwise nothing is saved and the old details stay. The request still names the match, with `local_only`. | A matched title is not empty while the network is away, good details are not replaced by poorer ones, and D2 also holds for a computer that stays offline. With the match in the request, D15 also works offline. |
 | D12 | The job pauses while a video plays, like fingerprints and probes. | It decodes pictures and loads the network, and playback comes first. |
 | D13 | The job saves only if the item still has the key that it read. If not, the job stays in the queue. | Fix match (pull request 14) runs on another thread, and an answer about the old match must not land on the new one. |
-| D14 | An NFO file decides the match before any search: its TMDB id, after TMDB has answered for it; else its IMDb or TheTVDB id through `/find`, if that gives exactly one title of the kind; else its title and year are searched, and if that finds nothing certain, those of the file name. What the user chose stays above it. | [Third-party services](../../integrations/third-party-services.md) gives NFO files the "highest match priority". Many have only an IMDb id. An id that TMDB no longer has would give a match without details that nobody is told about. The answer stays in the JSON cache, so the job after it sends no second request. |
-| D15 | An NFO file that describes another title than the match is not used for a film or show: the TMDB ids differ, or the IMDb or TheTVDB id differs from the one that TMDB gives for the match. When no id can be compared, it is used unless the user chose the match. For an episode the ids are ignored. | After Fix match an NFO file with only an IMDb id, or with none, would otherwise put its title and text over what the user chose, also offline. A match that Koma found itself mostly comes from that file. The id in the NFO file of an episode is that of the episode, while the key of Koma has the id of the show. |
+| D14 | An NFO file decides the match before any search: its TMDB id, after TMDB has answered for it with 200, also when the answer cannot be read; else its IMDb or TheTVDB id through `/find`, if that gives exactly one title of the kind; else its title and year are searched, and if that finds nothing certain, those of the file name. What the user chose stays above it. | [Third-party services](../../integrations/third-party-services.md) gives NFO files the "highest match priority". Many have only an IMDb id. An id that TMDB no longer has would give a match without details that nobody is told about. The answer stays in the JSON cache, so the job after it sends no second request. |
+| D15 | An NFO file that describes another title than the match is not used for a film or show: its TMDB id differs and its IMDb id is not that of the match, or, without a TMDB id, its IMDb or else its TheTVDB id differs from the one that TMDB gives for the match. When no id can be compared, it is used unless the user chose the match. For an episode the ids are ignored. | After Fix match an NFO file with only an IMDb id, or with none, would otherwise put its title and text over what the user chose, also offline. A match that Koma found itself mostly comes from that file. The id in the NFO file of an episode is that of the episode, while the key of Koma has the id of the show. |
 | D16 | Names of NFO files: for a film `<video>.nfo`, then `movie.nfo`; for a show `tvshow.nfo`; for an episode or other video `<video>.nfo`. Case does not matter. The folder of a film is above `CD1`, that of a show above its season folders. | Kodi's source reads the same names (`VideoTagLoaderNFO.cpp`, read 2026-12-29). Kodi prefers `movie.nfo`; Koma prefers the more exact name. |
 | D17 | `movie.nfo`, `tvshow.nfo`, `poster.*`, `folder.*`, `fanart.*` and other names without a video in them count only when no file of another item lies in the folder or below it. For a film, another film with the same title and year in the names of its files is not another one. The database answers this, not the listing. | In a flat folder with many films one `poster.jpg` would otherwise become the poster of all, and a library folder that holds only folders would give its poster to the show or film below it. Two versions of a film can be two items before they are matched. |
 | D18 | Order of pictures: a local file, then TMDB's own first choice, then the others of TMDB, then Fanart.tv; within one language first the language of the metadata, then no language. At most 3 addresses are tried for one picture. | Today a Fanart.tv picture with one like beats TMDB's main poster, because TMDB pictures count as 0 likes, and the main poster loses to any poster with a language because it has none. |
@@ -62,6 +62,15 @@ The specification leaves these open. All are **[Call]**; tasks refer to them by 
 | D30 | After a picture host could not be reached, `Pictures` sends it nothing for 5 minutes and answers "unavailable" at once. A job that lacks a picture for this reason comes back at most 8 times (about 20 minutes) and is then completed without it. | One blocked host costs up to four attempts of 10 seconds for each address, and a title has up to 33 addresses. A rule inside one job would still let every title wait. D2 asks again after 7 days. |
 | D31 | Stills are loaded as `w780`, and as `original` when that is missing. A picture that is larger than 1920 px on a side or than 2 MiB is stored smaller. | Today a still is the original: four samples have 359 KB on average, and 79 KB as `w780`. The largest still on a card is 480 px wide. `w300`, the largest documented size, is too small. A local poster can have many megabytes. |
 | D32 | A time that lies more than one day in the future counts as expired, for details and for cache entries. | A clock that was once wrong would otherwise keep them for years, against D2. One day covers small corrections and time zones. |
+
+> **Changed 2026-12-29 (review of pull request 5b):** the people of an NFO file count role by role, not all or nothing
+> (Task 7). Where the file names anyone in a role, its people are taken in their order, else those of TMDB; TMDB's people
+> are never added to a role that the file names. A person of the file takes the photo, and the character if the file has
+> none, from the person of TMDB with the same role and name, letter case and spaces around the name aside. Films, shows
+> and episodes share this rule; episodes keep no cast and no photos. D15 takes the IMDb id into account beside another
+> TMDB id, because a file can name an id that TMDB has dropped. Also: `parse_nfo` refuses a file with the word `xmlns`
+> more than 64 times; a rating or an id of 0 is none; a number in `<id>` counts only without a usable `<uniqueid>` and when none holds the same number; a person is shown once
+> in a role whatever the letter case of the name.
 
 ## What Was Checked
 Outside facts, all read on 2026-12-29:
@@ -300,14 +309,14 @@ impl PictureStore for Pictures<'_> { /* below */ }
 ### Task 5: Dates, People and NFO Files (`koma-metadata`)
 **Files:** `crates/koma-metadata/src/types.rs`, `nfo.rs`, `lib.rs`, `fuzz/fuzz_targets/nfo.rs` (compiles unchanged)
 
-- [ ] `types.rs`: `PersonRole` goes (D22). `PersonCredit { name, role: CreditRole, character, photo: Option<String> }`, the photo as an address. `released: Option<String>` in `FilmMetadata`, `ShowMetadata` and `EpisodeMetadata`. `pub(crate) fn full_date(text: &str) -> Option<String>` (D25). `ArtworkSource` derives `PartialOrd` and `Ord` in the order Nfo, Tmdb, Fanart.
-- [ ] `nfo.rs`: `released` from `premiered` for films and shows, from `aired`, else `premiered`, for episodes.
-- [ ] `pub fn parse_nfo(bytes: &[u8]) -> Result<Vec<NfoDocument>, MetadataError>`. All limits stay, and they count for the whole file:
+- [x] `types.rs`: `PersonRole` goes (D22). `PersonCredit { name, role: CreditRole, character, photo: Option<String> }`, the photo as an address. `released: Option<String>` in `FilmMetadata`, `ShowMetadata` and `EpisodeMetadata`. `pub(crate) fn full_date(text: &str) -> Option<String>` (D25). `ArtworkSource` derives `PartialOrd` and `Ord` in the order Nfo, Tmdb, Fanart.
+- [x] `nfo.rs`: `released` from `premiered` for films and shows, from `aired`, else `premiered`, for episodes.
+- [x] `pub fn parse_nfo(bytes: &[u8]) -> Result<Vec<NfoDocument>, MetadataError>`. All limits stay, and they count for the whole file:
   1. Cut the text after its last `>`. Some programs write the address of a web page there, and an `&` in it breaks the XML.
   2. Parse as today. One root gives one document; a root `<movies>` gives one for each `<movie>` in it, and none is `InvalidNfo`.
   3. If that fails for another reason than a limit, take a leading `<?xml … ?>` off, put `<nfo>` and `</nfo>` around the rest and parse again; the children are the documents. Children with other names are left out, and none at all is `InvalidNfo`.
-- [ ] Limits for what is kept, beside the 1 MiB for the file **[Call]**: a title, tagline, name or character 500 characters, an overview 10,000, a certificate or genre 100; 32 genres, 200 credits. Longer texts are cut at a character, further entries are left out. The text goes into the database and onto pages, and a file of 1 MiB can hold a title of 1 MiB.
-- [ ] A file with only the address of a web page stays `InvalidNfo` and counts as no NFO file.
+- [x] Limits for what is kept, beside the 1 MiB for the file **[Call]**: a title, tagline, name or character 500 characters, an overview 10,000, a certificate or genre 100; 32 genres, 200 credits. Longer texts are cut at a character, further entries are left out. The text goes into the database and onto pages, and a file of 1 MiB can hold a title of 1 MiB.
+- [x] A file with only the address of a web page stays `InvalidNfo` and counts as no NFO file.
 
 **Tests:** `dates_are_kept_only_when_complete` (`2020-02-03`; not `2020`, `2020-13-01`, `2020-00-10`, `2020-01-32`, `2020-01-00`, `2020/01/01`, `+020-01-01`, text with other letters), `nfo_files_give_the_date`, `a_file_with_two_episodes_gives_both`, `films_inside_movies_are_read` (one, two, none), `long_texts_are_cut` (at the limit and one more, with letters of several bytes), `long_lists_are_cut`, `a_web_address_after_the_document_is_ignored`, `a_dtd_is_refused_in_both_forms`, `limits_count_for_all_documents`, `a_file_without_a_known_document_is_invalid`.
 
@@ -316,11 +325,11 @@ impl PictureStore for Pictures<'_> { /* below */ }
 ### Task 6: What the TMDB Client Leaves Out (`koma-metadata`)
 **Files:** `crates/koma-metadata/src/tmdb.rs`
 
-- [ ] `TmdbCast` and `TmdbCrew` read `profile_path`; the photo is `image_url("w185", …)`. `map_credits` uses the jobs of D21. `TmdbShow` reads `created_by`, whose names become writers before the others.
-- [ ] `TmdbEpisode` reads `crew` and maps it the same way, without photos. `guest_stars` is not read (D20).
-- [ ] `released` of films, shows and episodes through `full_date`.
-- [ ] Pictures: `poster_path` and `backdrop_path` get the language of the request, because TMDB chose them for it (D18). A path that ends in `.svg`, in any case, is left out: the decoder cannot read it. A still gives two candidates, `w780` and then `original` (D31).
-- [ ] Look up an id of another catalogue:
+- [x] `TmdbCast` and `TmdbCrew` read `profile_path`; the photo is `image_url("w185", …)`. `map_credits` uses the jobs of D21. `TmdbShow` reads `created_by`, whose names become writers before the others.
+- [x] `TmdbEpisode` reads `crew` and maps it the same way, without photos. `guest_stars` is not read (D20).
+- [x] `released` of films, shows and episodes through `full_date`.
+- [x] Pictures: `poster_path` and `backdrop_path` get the language of the request, because TMDB chose them for it (D18). A path that ends in `.svg`, in any case, is left out: the decoder cannot read it. A still gives two candidates, `w780` and then `original` (D31).
+- [x] Look up an id of another catalogue:
 
 ```rust
 /// The film or show that has this id at `IMDb` or `TheTVDB`, if there is exactly one. An answer that will stay the
@@ -332,20 +341,20 @@ pub fn find(&self, ids: &ExternalIds, kind: SearchKind, interrupt: &Interrupt) -
 ```
 
   `/find/{id}` with `external_source=imdb_id`, else `tvdb_id` for a show; without a usable id `Ok(None)` and no request. An IMDb id must have the form that `nfo.rs` checks before it goes into a path. The answer goes through `cached_get`.
-- [ ] `impl MetadataError { pub(crate) fn is_final(&self) -> bool }` for D7: `HttpStatus` from 400 to 499 without 401, 403, 408 and 429.
-- [ ] `pub fn language(&self) -> &str` for Task 7.
+- [x] `impl MetadataError { pub(crate) fn is_final(&self) -> bool }` for D7: `HttpStatus` from 400 to 499 without 401, 403, 408 and 429.
+- [x] `pub fn language(&self) -> &str` for Task 7.
 
 **Tests:** `credits_have_their_roles_and_photos`, `creators_come_first_among_the_writers`, `an_episode_has_its_crew`, `released_is_the_full_date`, `the_first_choice_has_the_language_of_the_request`, `svg_logos_are_left_out`, `an_id_of_another_catalogue_finds_the_title`, `two_or_no_titles_find_nothing`, `an_id_that_is_none_is_not_sent`, `a_refused_id_finds_nothing` (400, 404 and 422; but 401, 429, 500 and a timeout are errors), `a_still_has_a_second_address`.
 
 **Verify:** `cargo test -p koma-metadata`
 
-- [ ] Count the mutants (Global Constraints).
+- [x] Count the mutants (Global Constraints).
 
 ### Task 7: Joining NFO and Providers (`koma-metadata`)
 **Files:** `crates/koma-metadata/src/merge.rs`, new `crates/koma-metadata/src/catalogue.rs`, `lib.rs`
 
-- [ ] `merge.rs`: carry `released`. `rank_artwork` sorts stably by the language rank, the source, then likes, most first; area and address go out of the order, so the order of the provider stays (D18).
-- [ ] `catalogue.rs`:
+- [x] `merge.rs`: carry `released`. `rank_artwork` sorts stably by the language rank, the source, then likes, most first; area and address go out of the order, so the order of the provider stays (D18).
+- [x] `catalogue.rs`:
 
 ```rust
 /// Everything that is known about a title, from its NFO file, TMDB and Fanart.tv.
@@ -353,26 +362,26 @@ pub struct Catalogue<'a> { tmdb: &'a TmdbClient<'a>, fanart: &'a FanartClient<'a
 impl DetailsSource for Catalogue<'_> { … }
 ```
 
-- [ ] `hint`: take the first document of the kind (`<movie>` for a film, `<tvshow>` for a show). With a TMDB id call `fetch_movie` or `fetch_show`: when it answers, the id gives the key; when the error `is_final`, go on (D14). Then `find` with the other ids. The title and year always come along. Any other error goes through `map_search_error`, so the match waits. A file that cannot be read gives `NfoHint::default()` and a `debug` line without its name.
-- [ ] `details`, by `request.kind`:
+- [x] `hint`: take the first document of the kind (`<movie>` for a film, `<tvshow>` for a show). With a TMDB id call `fetch_movie` or `fetch_show`: when it answers, the id gives the key; when the error `is_final`, go on (D14). Then `find` with the other ids. The title and year always come along. Any other error goes through `map_search_error`, so the match waits. A file that cannot be read gives `NfoHint::default()` and a `debug` line without its name.
+- [x] `details`, by `request.kind`:
   - Film and Other: the first `<movie>`; `fetch_movie` for `TmdbId::Movie`.
   - Show: the first `<tvshow>`; `fetch_show` for `TmdbId::Show`.
   - Episode: the `<episodedetails>` with the season and number of the file name, else the only one there is; `fetch_season` for `TmdbId::Episode`, and in it the episode with the number of the **key**. The JSON cache of 24 hours makes this one request for each season.
   - An id of another kind than the item, and `local_only`, ask nobody.
-- [ ] D15 for films and shows, before merging: `fn describes(nfo: &ExternalIds, id: TmdbId, provider: Option<&ExternalIds>, chosen: bool) -> bool`. Compare the TMDB ids when the NFO file has one; else the IMDb ids, else those of TheTVDB, when both sides have one; else the answer is `!chosen`. Without a match (a kept title) the NFO file is always used. With `local_only` there is no `provider`, so only the TMDB ids can be compared.
-- [ ] D7: an error that `is_final` is `None`. Everything else goes through `map_search_error`, now `pub(crate)`.
-- [ ] D19: `fanart` is asked with the TMDB id of the film or the TheTVDB id of the show, if `[Poster, Backdrop, ClearLogo]` has one without a candidate in the wanted language. `Interrupted` is passed on; any other failure, also a missing key, gives no pictures and a `debug` line.
-- [ ] D20: one function `shown(Vec<PersonCredit>) -> Vec<PersonCredit>` over the list `[(Cast, 15), (Director, 2), (Writer, 3), (Music, 2), (Editor, 2)]`.
-- [ ] Then the three metadata types become `Details`: addresses by `ArtworkKind` (`Still` goes to `backdrops`), photos beside the credits.
+- [x] D15 for films and shows, before merging: `fn describes(nfo: &ExternalIds, id: TmdbId, provider: Option<&ExternalIds>, chosen: bool) -> bool`. Compare the TMDB ids when the NFO file has one; else the IMDb ids, else those of TheTVDB, when both sides have one; else the answer is `!chosen`. Without a match (a kept title) the NFO file is always used. With `local_only` there is no `provider`, so only the TMDB ids can be compared.
+- [x] D7: an error that `is_final` is `None`. Everything else goes through `map_search_error`, now `pub(crate)`.
+- [x] D19: `fanart` is asked with the TMDB id of the film or the TheTVDB id of the show, if `[Poster, Backdrop, ClearLogo]` has one without a candidate in the wanted language. `Interrupted` is passed on; any other failure, also a missing key, gives no pictures and a `debug` line.
+- [x] D20: one function `shown(Vec<PersonCredit>) -> Vec<PersonCredit>` over the list `[(Cast, 15), (Director, 2), (Writer, 3), (Music, 2), (Editor, 2)]`.
+- [x] Then the three metadata types become `Details`: addresses by `ArtworkKind` (`Still` goes to `backdrops`), photos beside the credits.
 
 **Tests:** `an_nfo_id_is_asked_for_once` (hint and details send one request), `an_nfo_id_that_answers_404_goes_on_to_the_other_ids`, `a_dead_id_alone_leaves_the_title`, `an_nfo_id_waits_when_tmdb_is_away`, `an_nfo_with_an_imdb_id_is_looked_up`, `a_broken_nfo_says_nothing`, `an_nfo_of_another_kind_is_not_used`, `the_nfo_wins_field_by_field`, `an_nfo_of_another_title_is_not_used`, `an_nfo_with_only_an_imdb_id_does_not_override_a_choice` (online: another IMDb id, the same one; the same for TheTVDB), `offline_it_does_not_either` (`local_only` and `chosen`; not chosen it is used), `an_nfo_without_ids_does_not_override_a_choice`, `a_kept_title_uses_its_nfo`, `local_only_asks_nobody`, `without_an_id_nobody_is_asked` (the fake client has no request), `an_episode_comes_from_its_season` (two episodes, one request), `a_double_episode_takes_its_own_document`, `a_deleted_title_has_no_details` (404; its NFO file is still used), `fanart_is_asked_only_for_what_is_missing`, `a_failure_of_fanart_does_not_matter`, `tmdb_first_then_fanart`, `credits_are_limited_and_ordered`, `each_failure_has_its_kind`, `an_interrupt_stops_every_request`.
 
 **Verify:** `cargo test -p koma-metadata`
 
 ### Task 8: Documents and Gate of 5b
-- [ ] [Privacy](../../privacy.md): TMDB also gets IMDb and TheTVDB ids from NFO files, and TMDB ids from them; Fanart.tv is asked only for what TMDB lacks. [Third-party services](../../integrations/third-party-services.md): the order of D14. A dated note at the top of the [metadata design](../specs/2026-12-25-koma-metadata-design.md).
-- [ ] README of `koma-metadata`; `fuzz/README.md` if it describes the result of `parse_nfo`; `docs/architecture/overview.md`; the row about double episodes in the verify register; `docs/progress.md` and `docs/roadmap.md`.
-- [ ] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`.
+- [x] [Privacy](../../privacy.md): TMDB also gets IMDb and TheTVDB ids from NFO files, and TMDB ids from them; Fanart.tv is asked only for what TMDB lacks. [Third-party services](../../integrations/third-party-services.md): the order of D14. A dated note at the top of the [metadata design](../specs/2026-12-25-koma-metadata-design.md).
+- [x] README of `koma-metadata`; `fuzz/README.md` if it describes the result of `parse_nfo`; `docs/architecture/overview.md`; the row about double episodes in the verify register; `docs/progress.md` and `docs/roadmap.md`.
+- [x] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`.
 
 ---
 
