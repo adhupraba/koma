@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn an_id_of_zero_is_none() {
-        for kind in ["movie", "tvshow"] {
+        for kind in ["movie", "tvshow", "episodedetails"] {
             let zero =
                 r#"<uniqueid type="tmdb">0</uniqueid><uniqueid type="tvdb">0</uniqueid><id>0</id>"#;
             assert_eq!(ids_of(kind, zero), (None, None, None), "{kind}");
