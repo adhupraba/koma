@@ -581,6 +581,9 @@ mod tests {
         assert_eq!(states.state(SEVEN, at(110)), SourceState::Connected);
 
         // Unknown source is ignored.
+        states.look_begins(SourceId(99), at(0));
+        states.set_has_files(SourceId(99), true);
+        states.set_hourly(SourceId(99), true);
         states.call_begins(SourceId(99), WatchCall::List, at(0));
         states.call_ended(SourceId(99));
         assert_eq!(states.state(SourceId(99), at(100)), SourceState::Checking);

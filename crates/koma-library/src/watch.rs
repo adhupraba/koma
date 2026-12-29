@@ -879,11 +879,12 @@ mod tests {
                     }
                 }
                 // macOS and Windows may not say which folder.
-                Some(WatchAction::FullRescan) => {
-                    assert_ne!(std::env::consts::OS, "linux");
-                    wanted.clear();
+                #[cfg(not(target_os = "linux"))]
+                Some(WatchAction::FullRescan) => wanted.clear(),
+                other => {
+                    assert_eq!(other, None, "unexpected action: {other:?}");
+                    std::thread::sleep(Duration::from_millis(10));
                 }
-                None => std::thread::sleep(Duration::from_millis(10)),
             }
         }
     }
@@ -919,9 +920,12 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
+        #[cfg(target_os = "linux")]
+        assert_eq!(action, WatchAction::ScanFolders(vec![vpath("Real")]));
+        #[cfg(not(target_os = "linux"))]
         assert!(
             action == WatchAction::ScanFolders(vec![vpath("Real")])
-                || (!cfg!(target_os = "linux") && action == WatchAction::FullRescan),
+                || action == WatchAction::FullRescan,
             "unexpected action: {action:?}"
         );
     }

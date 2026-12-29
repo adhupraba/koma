@@ -210,7 +210,8 @@ impl LocalSource {
         if !metadata.is_dir() {
             return Err(SourceError::NotFound);
         }
-        let empty = fs::read_dir(&self.root).and_then(is_empty)?;
+        let empty = fs::read_dir(&self.root)
+            .and_then(|entries| is_empty(&mut entries.map(|entry| entry.map(|_| ()))))?;
         #[cfg(unix)]
         let device = Some(std::os::unix::fs::MetadataExt::dev(&metadata));
         #[cfg(not(unix))]
@@ -290,7 +291,7 @@ impl Found {
 }
 
 /// Whether there is no entry. Takes the first one only, so a look costs the same however full a folder is.
-fn is_empty<T>(mut entries: impl Iterator<Item = io::Result<T>>) -> io::Result<bool> {
+fn is_empty(entries: &mut dyn Iterator<Item = io::Result<()>>) -> io::Result<bool> {
     Ok(entries.next().transpose()?.is_none())
 }
 
@@ -948,23 +949,36 @@ mod tests {
         assert_eq!(source.look_at_root(), Err(SourceError::NotFound));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_look_at_an_unreadable_root_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, source) = source_with(&[]);
+        let allow = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode))
+                .expect("set permissions");
+        };
+        allow(0o000);
+        let result = source.look_at_root();
+        allow(0o700);
+        assert_eq!(result, Err(SourceError::PermissionDenied));
+    }
+
     #[test]
     fn a_look_reads_no_whole_folder() {
         let mut reads = 0;
-        let entries = std::iter::from_fn(|| {
+        let mut entries = std::iter::from_fn(|| {
             reads += 1;
             assert_eq!(reads, 1, "read on after the first entry");
             Some(Ok(()))
         });
-        assert_eq!(is_empty(entries).ok(), Some(false));
-        assert_eq!(
-            is_empty(std::iter::empty::<io::Result<()>>()).ok(),
-            Some(true)
-        );
+        assert_eq!(is_empty(&mut entries).ok(), Some(false));
+        assert_eq!(is_empty(&mut std::iter::empty()).ok(), Some(true));
         // A folder that cannot be read is not an empty one.
-        let failing = std::iter::once(Err::<(), _>(Error::from(ErrorKind::PermissionDenied)));
+        let mut failing = std::iter::once(Err(Error::from(ErrorKind::PermissionDenied)));
         assert_eq!(
-            is_empty(failing).map_err(|error| error.kind()),
+            is_empty(&mut failing).map_err(|error| error.kind()),
             Err(ErrorKind::PermissionDenied)
         );
     }
