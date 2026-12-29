@@ -1260,3 +1260,22 @@ figures for each graphics card: **uploading, creating and freeing textures and S
 - Every run had a frame of 1.3 to 2.3 ms. Why was not looked into.
 - The upload times of pull request 6a did not hold this work. On the idle Radeon 780M they were 0.37 to 0.42 ms (p99); with
   the service's part a frame may pass 0.5 ms. Percentiles do not add up, and the two were not measured together (V-125).
+
+## The enrichment job of step 11, pull request 5c (2026-12-29)
+Two costs that the job pays: listing the folder of a title, which a film in a flat folder pays twice (match and
+details), and a write into a full picture store. AMD Ryzen 7 7840HS, SK hynix NVMe disk, Linux 7.0, rustc 1.95.0,
+release builds, a desktop session with other programs running, load average 2.5 to 2.7 after 90 s without a build of
+the project. The data is made up, on the local disk, and flushed to it before the timing. The measurement code was
+removed after the runs.
+
+| Measured, five times | ms, median (smallest to largest) |
+|---|---|
+| `LocalSource::list_with_stat` of a folder with 1,000 videos of one byte, names and data in the page cache | 1.30 (1.26 to 1.99) |
+| First `DiskCache::put` of 100 KiB into a store of 30,000 files of 4 KiB, which lists the folder | 79 (76 to 83) |
+| The next one | 1.6 (1.4 to 2.2) |
+| A write that passes the limit: it lists, sorts and removes 3,000 files | 128 (125 to 131) |
+
+- **The listing is far below the 100 ms** at which pull request 7 would get a finding. Not measured: a cold cache, a
+  network share, a slow disk, Windows and macOS.
+- **The writes run on the job thread,** not on the one of the interface. A full store pays the last figure once for
+  each 3,000 files written, about 10 % of its size.

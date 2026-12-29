@@ -4,8 +4,11 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod beside;
+mod enrich;
 pub mod fingerprint;
 pub mod jobs;
+pub mod local;
 pub mod name;
 pub mod scan;
 pub mod score;

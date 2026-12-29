@@ -4,8 +4,8 @@ use std::fmt;
 use std::time::SystemTime;
 
 use crate::{
-    FileId, FileStat, Interrupt, ItemId, ItemKey, LibraryFile, MediaSource, MediaTime, SourceError,
-    StoreError, VPath,
+    FileId, FileStat, Interrupt, ItemId, ItemKey, ItemMetadata, LibraryFile, MediaSource,
+    MediaTime, SourceError, SourceId, StoreError, VPath,
 };
 
 /// Dynamic range classification stored on a probed file.
@@ -168,6 +168,8 @@ pub enum JobKind {
     Probe,
     /// Match an item against a [`TitleSearch`] catalog.
     Match,
+    /// Fetch the details and pictures of an item.
+    Enrich,
 }
 
 /// The work kind paired with its target row id.
@@ -179,6 +181,8 @@ pub enum JobTarget {
     Probe(FileId),
     /// Match the given item.
     Match(ItemId),
+    /// Fetch the details and pictures of an item.
+    Enrich(ItemId),
 }
 
 impl JobTarget {
@@ -189,6 +193,7 @@ impl JobTarget {
             JobTarget::Fingerprint(_) => JobKind::Fingerprint,
             JobTarget::Probe(_) => JobKind::Probe,
             JobTarget::Match(_) => JobKind::Match,
+            JobTarget::Enrich(_) => JobKind::Enrich,
         }
     }
 }
@@ -199,6 +204,9 @@ pub mod job_priority {
     pub const NORMAL: i32 = 0;
     /// Fingerprinting runs ahead of normal work so moved files reconcile before matching.
     pub const FINGERPRINT: i32 = 10;
+    /// Details and pictures wait until matching is done, so that an item is not looked at twice. The triggers of
+    /// `library.db` write the same number.
+    pub const DETAILS: i32 = -10;
     /// Work for items currently visible on screen.
     pub const VISIBLE: i32 = 100;
 }
@@ -214,6 +222,8 @@ pub struct Job {
     pub priority: i32,
     /// Number of failed attempts recorded so far.
     pub attempts: u32,
+    /// How often an enrichment job has come back for a picture alone.
+    pub misses: u32,
     /// Earliest time this job may be attempted again.
     pub not_before: SystemTime,
 }
@@ -279,6 +289,48 @@ impl fmt::Debug for MatchItem {
     }
 }
 
+/// What the enrichment needs to know about an item. Its `Debug` shows no key and no path (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
+pub struct DetailsItem {
+    /// Its item id.
+    pub id: ItemId,
+    /// What kind of item it is.
+    pub kind: MatchItemKind,
+    /// Its current stable key, if assigned.
+    pub key: Option<ItemKey>,
+    /// Its current match state.
+    pub state: MatchState,
+    /// Its files that are there, the first version first; of a show those of its episodes.
+    pub files: Vec<VPath>,
+    /// What was saved last.
+    pub saved: Saved,
+}
+
+/// What the details of an item that were saved came from. It decides what a later run keeps (ADR-0071).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// Nothing was saved, or not for the key that the item has now.
+    Never,
+    /// Saved, when neither the files nor a provider had anything to say.
+    Empty,
+    /// The files of the user alone, which do not get old.
+    Files,
+    /// A provider answered. The time is that of the oldest thing of it that is still there.
+    Provider(SystemTime),
+}
+
+impl fmt::Debug for DetailsItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DetailsItem")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("state", &self.state)
+            .field("files", &self.files.len())
+            .field("saved", &self.saved)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The library database operations needed by the job runner and workers. Blocking by design; callers run it off
 /// the UI thread (ADR-0031).
 pub trait JobStore: Send + Sync {
@@ -299,6 +351,32 @@ pub trait JobStore: Send + Sync {
     /// # Errors
     /// Fails when the store cannot be read or holds an invalid value.
     fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, StoreError>;
+
+    /// What is stored about `item`, or `None` when it does not exist. The title and year are those that are shown.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or holds an invalid value.
+    fn item_metadata(&self, item: ItemId) -> Result<Option<ItemMetadata>, StoreError>;
+
+    /// Loads what the enrichment needs to know about `item`.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or holds an invalid value.
+    fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, StoreError>;
+
+    /// Whether `folder` of `source` (`None` for its root) or a folder below it holds a file of another item. The
+    /// episodes of a show belong to the show, and another film whose files have the title and year of a file of `item`
+    /// in their names is not another one. With `by_shows` only the episodes of another show count.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read.
+    fn folder_is_shared(
+        &self,
+        item: ItemId,
+        source: SourceId,
+        folder: Option<&VPath>,
+        by_shows: bool,
+    ) -> Result<bool, StoreError>;
 
     /// Returns `(episode_id, season, episode)` for episodes of `show` that have a season and are still `none` or
     /// `review`.
@@ -372,6 +450,35 @@ pub trait JobWrite {
         by_user: bool,
     ) -> Result<Option<ItemId>, StoreError>;
 
+    /// Whether `item` is still there with this key and state. A job asks before it changes anything about an item that it
+    /// read earlier.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read.
+    fn item_is(
+        &self,
+        item: ItemId,
+        key: Option<&ItemKey>,
+        state: MatchState,
+    ) -> Result<bool, StoreError>;
+
+    /// Saves the details of `item` and what they came from. [`Saved::Never`] clears that note.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn save_details(
+        &self,
+        item: ItemId,
+        metadata: &ItemMetadata,
+        saved: Saved,
+    ) -> Result<(), StoreError>;
+
+    /// Counts a run of `job` that comes back for a picture alone.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn count_miss(&self, job: JobId) -> Result<(), StoreError>;
+
     /// Reads the stored key of `item` inside the current transaction.
     ///
     /// # Errors
@@ -416,6 +523,12 @@ pub trait JobWrite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn details_wait_behind_matching() {
+        let order = job_priority::DETAILS.cmp(&job_priority::NORMAL);
+        assert_eq!(order, std::cmp::Ordering::Less);
+    }
 
     #[test]
     fn hdr_kind_defaults_to_sdr() {
@@ -465,6 +578,19 @@ mod tests {
             format!("{item:?}"),
             "MatchItem { id: ItemId(9), kind: Episode { show: ItemId(2), season: Some(1), episode: 3 }, year: Some(2020), state: None, .. }"
         );
+
+        let details = DetailsItem {
+            id: ItemId(9),
+            kind: MatchItemKind::Film,
+            key: Some(ItemKey::movie(777)),
+            state: MatchState::Found,
+            files: vec![VPath::new(SourceId(1), "Glass Harbour.mkv").unwrap()],
+            saved: Saved::Never,
+        };
+        assert_eq!(
+            format!("{details:?}"),
+            "DetailsItem { id: ItemId(9), kind: Film, state: Found, files: 1, saved: Never, .. }"
+        );
     }
 
     #[test]
@@ -475,6 +601,7 @@ mod tests {
         );
         assert_eq!(JobTarget::Probe(FileId(2)).kind(), JobKind::Probe);
         assert_eq!(JobTarget::Match(ItemId(3)).kind(), JobKind::Match);
+        assert_eq!(JobTarget::Enrich(ItemId(4)).kind(), JobKind::Enrich);
     }
 
     #[test]

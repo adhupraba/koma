@@ -72,6 +72,41 @@ The specification leaves these open. All are **[Call]**; tasks refer to them by 
 > more than 64 times; a rating or an id of 0 is none; a number in `<id>` counts only without a usable `<uniqueid>` and when none holds the same number; a person is shown once
 > in a role whatever the letter case of the name.
 
+## Changes after the Review of 5c (2026-12-29)
+
+The independent review of 5c found faults in D11, D13, D29 and D30. What is built now differs from the decisions above and from Tasks 9 to 13 as follows.
+
+- **What was saved (instead of "fresh").** `items.enriched`, read as `koma_core::Saved`: NULL nothing (`Never`), 0 saved with nothing in it (`Empty`), 1 the files alone (`Files`), else the time of the oldest thing of a provider in the details (`Provider`). Only `Provider` gets old (ADR-0071). The trigger `enrich_stale` clears the column with every new key.
+- **The job writes only for what it read (D13).** In one transaction it asks `item_is(item, key, state)` and then saves and completes, or defers. An item that changed meanwhile keeps the job as the triggers set it. `queue_old_details` also queues matched and kept titles without saved details, whose job was lost that way.
+- **Pictures (D30).** A picture that cannot be had no longer holds up the texts. The item keeps the picture that it has for that role, and its placeholder and colour, while the details are under 180 days old, and their time stays the older one. The tries are counted in the new column `jobs.misses`, only in runs in which the provider answered; after 8 the job is completed.
+- **A source that is away (D11, D29).** A matched title with nothing that must stay (never saved, empty, or over 180 days) asks the provider also while its drive is away. Saved files and fresh details wait for the drive, so that nothing of the files is lost. A provider that cannot be asked gives the part of the files to a title with its drive there that was never saved or is empty, and to one whose details are over 180 days old.
+- **Never-saved and empty matched titles no longer wait for their drive** (against D29). ADR-0071 stays as it is.
+- **A run that comes back writes nothing twice:** when what would be saved is what is there and comes from the same kind of source, nothing is written.
+- **Season folders (D16).** A season folder is looked above only when no title stands before the season, or the title of the folder above (`Bloom/Bloom.S01/`).
+- **`tvshow.nfo` (D17).** Only an episode of another show makes it unclear: `folder_is_shared(item, source, folder, by_shows)`.
+- **NFO title without a year (D14).** The year of the item is used for the search and for judging the answers.
+
+What a run of the job does with a matched title. "Provider" means that it answers, is away, or says that it has no such title. "New" is what the provider and the files say now; "old" is what was there.
+
+| Drive | Provider | Saved before | New picture | Saved by the run | Job |
+|---|---|---|---|---|---|
+| there | answers | any | loads | new texts and picture, this time | done |
+| there | answers | any | refused | new texts, no picture, this time | done |
+| there | answers | never, empty, over 180 days | unavailable | new texts, no picture, this time | stays |
+| there | answers | files | unavailable | new texts, old picture, this time | stays |
+| there | answers | under 180 days | unavailable | new texts, old picture, the old time | stays |
+| there | says no | any | any | what the files say, this time | done |
+| there | away | never, empty, over 180 days | any | what the files say, as `Files` (or `Empty`) | stays |
+| there | away | files, under 180 days | any | nothing: as before | stays |
+| away | answers | never, empty, over 180 days | loads | texts and picture of the provider, this time | stays |
+| away | answers | never, empty, over 180 days | unavailable, refused | texts of the provider, no picture, this time | stays |
+| away | says no | never, empty, over 180 days | any | nothing in it, this time | stays |
+| away | away | never, empty | any | nothing: as before | stays |
+| away | away | over 180 days | any | nothing in it, as `Empty` | stays |
+| away | any | files, under 180 days | any | nothing: as before | stays |
+
+The test `what_a_run_keeps_and_gets` runs every combination and then a second run an hour later, which writes nothing.
+
 ## What Was Checked
 Outside facts, all read on 2026-12-29:
 
@@ -390,8 +425,8 @@ impl DetailsSource for Catalogue<'_> { … }
 ### Task 9: Version 4 of `library.db` (`koma-db`)
 **Files:** `crates/koma-db/src/schema.rs`, new `crates/koma-db/tests/fixtures/library-v3.sql`, `crates/koma-db/src/databases/tests.rs`
 
-- [ ] First the fixture of version 3, from the merged `main`, with a matched film, a film in review and one in the state `none`, an "other" video, a show in review with an episode without a season, and jobs of all three kinds, one with attempts and a time.
-- [ ] The fourth entry. The order matters (What Was Checked):
+- [x] First the fixture of version 3, from the merged `main`, with a matched film, a film in review and one in the state `none`, an "other" video, a show in review with an episode without a season, and jobs of all three kinds, one with attempts and a time.
+- [x] The fourth entry. The order matters (What Was Checked):
 
 ```sql
 -- enriched is when the details of an item were last saved, in milliseconds since 1970; NULL when they never were.
@@ -434,7 +469,7 @@ INSERT INTO jobs (kind, target, priority) SELECT 'enrich', id, -10 FROM items
 WHERE kind IN ('episode', 'other') OR state IN ('found', 'chosen');
 ```
 
-- [ ] `databases/tests.rs`: `LATER`, the number of the refused newer version, and the test that opens the new fixture.
+- [x] `databases/tests.rs`: `LATER`, the number of the refused newer version, and the test that opens the new fixture.
 
 **Tests:** `version_3_keeps_its_jobs` (every column, and the next id goes on), `version_4_queues_what_has_no_details_yet` (the matched film, the "other" video and the episode; not the show and the films in `review` and `none`), `old_jobs_still_go_with_their_file_and_item`, `a_changed_file_still_starts_its_jobs_anew`, and one for each case of D8 through the public calls: `a_match_queues_the_details`, `another_match_queues_them_again`, `keeping_the_name_queues_them`, `a_film_without_a_match_queues_nothing` (scanned, sent to review, taken back), `every_new_episode_queues_its_details` (its show in each of the four states, and without a season), `an_episode_that_is_split_off_queues_its_details` (by `unmatch`, state `none`, and by a choice), `episodes_of_a_show_that_is_taken_back_queue_theirs`, `details_wait_behind_matches`, `choosing_what_was_found_queues_nothing`, `a_waiting_job_starts_anew_with_another_match`.
 
@@ -443,8 +478,8 @@ WHERE kind IN ('episode', 'other') OR state IN ('found', 'chosen');
 ### Task 10: Reading and Saving (`koma-core`, `koma-db`)
 **Files:** `crates/koma-core/src/jobs.rs`, `crates/koma-db/src/jobs.rs`, `library.rs`, the test files
 
-- [ ] `JobKind::Enrich` and `JobTarget::Enrich(ItemId)` ("Fetch the details and pictures of an item"). `job_priority::DETAILS` is -10; a test compares it with what the triggers write. `next_job` takes a fifth flag for the kind; `target_parts` and `read_job` get their arms, `match` stays the last one in `read_job`.
-- [ ] In `JobStore` and `Databases`:
+- [x] `JobKind::Enrich` and `JobTarget::Enrich(ItemId)` ("Fetch the details and pictures of an item"). `job_priority::DETAILS` is -10; a test compares it with what the triggers write. `next_job` takes a fifth flag for the kind; `target_parts` and `read_job` get their arms, `match` stays the last one in `read_job`.
+- [x] In `JobStore` and `Databases`:
 
 ```rust
 /// What the enrichment needs to know about an item. Its `Debug` shows no key and no path.
@@ -471,7 +506,7 @@ GROUP BY f.id ORDER BY min(l.version), min(l.part), f.path
 ```
 
   Both reads happen under one lock. The kind is read as in `match_item`; share that code.
-- [ ] `folder_is_shared`. `?3` is the path of the folder with a `/` behind it and `?4` the same with a `0`, the next character after `/`; for the root of a source they are empty and `U+10FFFF`. The range uses the index on `files`, which `LIKE` would not.
+- [x] `folder_is_shared`. `?3` is the path of the folder with a `/` behind it and `?4` the same with a `0`, the next character after `/`; for the root of a source they are empty and `U+10FFFF`. The range uses the index on `files`, which `LIKE` would not.
 
 ```sql
 SELECT EXISTS (
@@ -481,7 +516,7 @@ SELECT EXISTS (
         SELECT 1 FROM item_files m JOIN files n ON n.id = m.file
         WHERE m.item = ?1 AND n.name_title = f.name_title AND n.name_year IS f.name_year)))
 ```
-- [ ] In `JobWrite` and `LibraryBatch` (D13):
+- [x] In `JobWrite` and `LibraryBatch` (D13):
 
 ```rust
 /// Saves the details of `item` if its key is still `key`, and notes the time. Tells whether it was.
@@ -489,7 +524,7 @@ fn save_details(&self, item: ItemId, key: Option<&ItemKey>, metadata: &ItemMetad
 ```
 
   `UPDATE items SET enriched = ?3 WHERE id = ?1 AND key IS ?2`, then `save_metadata`. `forget_details` also sets `enriched` to `NULL`.
-- [ ] `pub fn queue_old_details(&self, now: SystemTime) -> Result<(), DbError>` of `Databases` queues what D2 and D32 name. A job that is there keeps its backoff. It is not a part of `clean_up`, which runs only after a complete listing: with a source that stays away, old details would never be asked for again. A title without a match is not queued, because only its files know something about it (D26).
+- [x] `pub fn queue_old_details(&self, now: SystemTime) -> Result<(), DbError>` of `Databases` queues what D2 and D32 name. A job that is there keeps its backoff. It is not a part of `clean_up`, which runs only after a complete listing: with a source that stays away, old details would never be asked for again. A title without a match is not queued, because only its files know something about it (D26).
 
 ```sql
 -- ?1 is now, ?2 is 150 days before it, ?3 is 7 days before it and ?4 one day after it, in milliseconds.
@@ -513,9 +548,9 @@ ON CONFLICT (kind, target) DO NOTHING
 ### Task 11: The Files Beside a Video (`koma-library`)
 **Files:** `crates/koma-artwork/src/local.rs` moves to `crates/koma-library/src/local.rs` (`git mv`, so that an unchanged line is no new mutant), new `crates/koma-library/src/beside.rs`, `name.rs`, both `lib.rs`
 
-- [ ] The recognised names move because they are names, like those in `name.rs`, and `koma-library` may not depend on `koma-artwork`. `find_local_artwork` goes; `beside.rs` takes its place.
-- [ ] `name.rs`: `pub(crate) fn is_season_folder(name: &str) -> bool` beside `is_part_folder`.
-- [ ] `beside.rs`:
+- [x] The recognised names move because they are names, like those in `name.rs`, and `koma-library` may not depend on `koma-artwork`. `find_local_artwork` goes; `beside.rs` takes its place.
+- [x] `name.rs`: `pub(crate) fn is_season_folder(name: &str) -> bool` beside `is_part_folder`.
+- [x] `beside.rs`:
 
 ```rust
 /// What lies beside the video of an item.
@@ -538,11 +573,11 @@ pub(crate) fn look(store: &dyn JobStore, source: SourceLookup<'_>, item: &Detail
 pub(crate) fn read_small(source: SourceLookup<'_>, path: &VPath, limit: usize, interrupt: &Interrupt) -> Result<Option<Vec<u8>>, LookError>;
 ```
 
-- [ ] `SourceLookup` is the type of `JobServices::source`. The folders are those of the files, in their order, each once: for a film go up while the name is that of a part, for a show while it is that of a season or part. An item without files has nothing beside it and needs no source.
-- [ ] D28 for each folder: no source, `Unavailable`, `TimedOut` and `NotFound` mean away. So does a listing that lacks the next part of the path to the item's own file, which is what an empty mount point gives. Any other error is a folder with nothing in it. The files are away when every folder is; otherwise the folders that are there count, and for each role the first folder that has it wins. A show on two drives then lacks what lies on the drive that is away until its next refresh **[Call]**; waiting for both could leave it without details for ever.
-- [ ] Names without the video in them count only for a film or show and only when `folder_is_shared` says no (D17); ask only when the listing has such a name. Episodes and other videos never use a name without their video in it.
-- [ ] Only entries of the kind `File` count. For one role a name with the video in it comes before one without, then the alphabet decides. `Thumb` is the backdrop when there is no other.
-- [ ] `read_small` refuses by `size()` first and again while reading, because a stream need not know its size. `Unavailable` and `TimedOut` are `Away`, `Interrupted` stays; every other error is `None` (D28).
+- [x] `SourceLookup` is the type of `JobServices::source`. The folders are those of the files, in their order, each once: for a film go up while the name is that of a part, for a show while it is that of a season or part. An item without files has nothing beside it and needs no source.
+- [x] D28 for each folder: no source, `Unavailable`, `TimedOut` and `NotFound` mean away. So does a listing that lacks the next part of the path to the item's own file, which is what an empty mount point gives. Any other error is a folder with nothing in it. The files are away when every folder is; otherwise the folders that are there count, and for each role the first folder that has it wins. A show on two drives then lacks what lies on the drive that is away until its next refresh **[Call]**; waiting for both could leave it without details for ever.
+- [x] Names without the video in them count only for a film or show and only when `folder_is_shared` says no (D17); ask only when the listing has such a name. Episodes and other videos never use a name without their video in it.
+- [x] Only entries of the kind `File` count. For one role a name with the video in it comes before one without, then the alphabet decides. `Thumb` is the backdrop when there is no other.
+- [x] `read_small` refuses by `size()` first and again while reading, because a stream need not know its size. `Unavailable` and `TimedOut` are `Away`, `Interrupted` stays; every other error is `None` (D28).
 
 **Tests:** `a_film_takes_the_nfo_with_its_name_first`, `names_match_in_any_case`, `a_shared_folder_gives_only_files_with_the_name`, `an_extra_does_not_make_a_folder_shared`, `movie_nfo_serves_two_versions_of_a_film` (before and after they are one item), `a_library_folder_without_videos_gives_no_poster`, `a_film_on_two_discs_looks_above_them`, `a_show_looks_above_its_seasons`, `a_show_without_season_folders_looks_in_its_own`, `a_show_at_the_root_of_a_source`, `a_show_in_two_folders_uses_both`, `one_of_two_folders_is_away`, `an_episode_takes_its_thumb`, `an_episode_never_takes_the_poster_of_the_folder`, `a_folder_named_like_a_picture_is_none`, `a_large_file_is_refused` (with and without a known size), `short_reads_are_joined`, `an_unreadable_folder_has_nothing_beside`, `an_unreadable_file_is_none`, `a_missing_folder_is_away`, `an_empty_mount_point_is_away` (the root is listed, the file is not in it), `each_error_has_its_meaning` (a table of every `SourceError` for folder and file).
 
@@ -551,7 +586,7 @@ pub(crate) fn read_small(source: SourceLookup<'_>, path: &VPath, limit: usize, i
 ### Task 12: The NFO File Decides the Match (`koma-library`)
 **Files:** `crates/koma-library/src/jobs.rs`, `jobs/tests.rs`
 
-- [ ] `JobServices` gets one field; without it everything stays as it is today:
+- [x] `JobServices` gets one field; without it everything stays as it is today:
 
 ```rust
 /// What the enrichment needs. Without it, enrichment jobs stay queued and matching ignores NFO files.
@@ -564,29 +599,29 @@ pub struct EnrichServices<'a> {
 }
 ```
 
-- [ ] `run_match` for films and shows, before the search: `details_item`, `look`, `read_small` (1 MiB), `hint` (D14). `Away` defers the job: a search without the NFO file could find another title, and nothing would ask again. An NFO file or folder that cannot be read counts as none (D28), and the search goes on. An error of `hint` is treated as one of `search`.
-- [ ] A key in the hint is accepted at once. Otherwise search with the title and year of the hint and give the same to `score::decide`. When that is not accepted, or there is no title in the hint, do it with those of the item; skip this when both are the same. Only the last answer can send the title to review. What follows `Decision::Accepted` becomes a function `accept` for both.
-- [ ] Nothing is queued here for the details: the triggers do it (D8), and a title in review has none (D10).
+- [x] `run_match` for films and shows, before the search: `details_item`, `look`, `read_small` (1 MiB), `hint` (D14). `Away` defers the job: a search without the NFO file could find another title, and nothing would ask again. An NFO file or folder that cannot be read counts as none (D28), and the search goes on. An error of `hint` is treated as one of `search`.
+- [x] A key in the hint is accepted at once. Otherwise search with the title and year of the hint and give the same to `score::decide`. When that is not accepted, or there is no title in the hint, do it with those of the item; skip this when both are the same. Only the last answer can send the title to review. What follows `Decision::Accepted` becomes a function `accept` for both.
+- [x] Nothing is queued here for the details: the triggers do it (D8), and a title in review has none (D10).
 
 **Tests:** `an_nfo_id_matches_without_a_search`, `an_nfo_id_of_a_show_matches_its_episodes`, `a_title_in_an_nfo_is_searched_first`, `the_file_name_is_tried_when_the_nfo_title_finds_nothing`, `equal_titles_are_searched_once`, `an_unreadable_nfo_does_not_stop_the_match` (file, folder and broken XML), `a_choice_of_the_user_stays_above_the_nfo`, `a_source_that_is_away_defers_the_match` (also an empty mount point), `a_failed_lookup_defers_the_match`, `an_interrupt_leaves_the_match_ready` (in each step), `a_title_in_review_keeps_the_name_of_its_file` (its NFO file has another title and a poster lies beside it), `without_enrichment_matching_reads_no_file`. Every store call fails once.
 
 **Verify:** `cargo test -p koma-library`
 
-- [ ] Count the mutants (Global Constraints).
+- [x] Count the mutants (Global Constraints).
 
 ### Task 13: The Job (`koma-library`)
 **Files:** new `crates/koma-library/src/enrich.rs`, `jobs.rs`, `lib.rs`
 
-- [ ] `run_next_job` asks for `JobKind::Enrich` only when `enrich` is there and nothing plays (D12), and checks both again for the job it gets, as for probes.
-- [ ] `fresh` below means: details were saved, less than `KEEP_DETAILS_FOR` ago and not more than `CLOCK_TOLERANCE` in the future (D32).
-- [ ] `run_enrich`:
+- [x] `run_next_job` asks for `JobKind::Enrich` only when `enrich` is there and nothing plays (D12), and checks both again for the job it gets, as for probes.
+- [x] `fresh` below means: details were saved, less than `KEEP_DETAILS_FOR` ago and not more than `CLOCK_TOLERANCE` in the future (D32).
+- [x] `run_enrich`:
   1. `details_item`; an item that is gone completes the job, and so does a film or show in the state `none` or `review` (D10).
   2. `look` and read the NFO file. An unreadable file is none (D28). `Away` (D29): without a `tmdb:` key defer. With one defer too, unless details were saved and are no longer `fresh`; then go on without the files and note that the job has to come back.
   3. Ask `details` with `key.tmdb()` and `chosen` from the state. On `Interrupted` stop and leave the job ready. On another error defer when the details are `fresh`; otherwise ask again with `local_only`, go on, and note that the job has to come back (D11).
   4. Pictures in the order poster, backdrop, logo, photos. A local file first (at most 32 MiB); one that cannot be read is none, and `Away` here is treated as in step 2. Then up to 3 addresses. `Unusable` tries the next one. `Unavailable` goes to the next address too, because it may be at the other host, and when none works, notes that the job has to come back, but only while `job.attempts` is below 8 (D30). A photo has one address.
   5. Fill the keys, `blurhash` and `wash_rgb` (D23).
   6. When the job has to come back only because of a picture and the details are `fresh`, defer without saving. Otherwise, in one transaction, `save_details` with the key of step 1, then `complete_job`, or `fail_job` with the backoff when the job has to come back. When the key was another one, do neither and return `StepOutcome::Deferred`: the job is still in the queue and looks at the new match (D13).
-- [ ] The first save of a title without some of its pictures makes its details `fresh`, so the tries after it write nothing until all pictures are there or the eighth has failed.
+- [x] The first save of a title without some of its pictures makes its details `fresh`, so the tries after it write nothing until all pictures are there or the eighth has failed.
 
 **Tests:** `a_matched_film_gets_details_and_pictures`, `a_kept_title_uses_only_its_files`, `a_film_in_review_gets_nothing` (nor one in the state `none`), `an_episode_of_a_show_in_review_uses_its_files`, `an_episode_without_a_season_uses_its_files`, `an_other_video_uses_its_nfo`, `a_still_becomes_the_backdrop`, `local_pictures_come_first`, `a_broken_local_picture_falls_back` (also one that cannot be read), `an_unreadable_nfo_or_folder_does_not_stop_the_job`, `the_fourth_address_is_not_tried`, `offline_saves_the_local_part_once`, `offline_keeps_good_details`, `details_of_180_days_do_not_survive_offline` (one second before and at the limit), `a_missing_picture_is_saved_without_and_tried_again`, `after_eight_tries_a_title_stays_without_the_picture` (the seventh and the eighth), `a_refresh_keeps_the_old_picture_until_then`, `the_other_host_is_asked_when_one_is_silent`, `a_match_that_changed_meanwhile_is_not_overwritten` (the fake changes the key while it is asked; the job is still queued and runs again), `an_item_that_went_away_meanwhile`, `a_source_that_is_away_defers` (also an empty mount point), `after_180_days_a_matched_title_goes_on_without_its_source` (saved, and the job is still queued), `when_the_drive_is_back_its_details_return` (the NFO text and the local poster), `a_kept_title_waits_for_its_source_for_ever` (200 days; its text and its poster in the store are still there), `details_from_the_future_are_old`, `an_nfo_with_only_an_imdb_id_does_not_undo_fix_match` (online and offline), `nothing_is_fetched_while_a_video_plays`, `an_interrupt_in_each_step_leaves_the_job_ready`, `placeholder_and_colour_fall_back`. Every store call fails once.
 
@@ -595,11 +630,11 @@ pub struct EnrichServices<'a> {
 ### Task 14: The Whole Way, Documents and Gate of 5c
 **Files:** new `crates/koma-metadata/tests/enrichment.rs`, `crates/koma-metadata/Cargo.toml` (dev-dependencies), documents
 
-- [ ] One test with the real `Databases`, `scan_source`, `run_ready_jobs`, `TmdbClient`, `FanartClient`, `Catalogue`, `Pictures` and `DiskCache`, a `MemorySource` and a `FakeHttpClient`: a film with an NFO file, a film without one, a film that nothing finds, and a show with two episodes are scanned and run until idle. Check the cards, the details, the credits with photos, that every key has a file in the store, that the season was asked for once, and that the film that nothing finds has the name of its file and no poster. A second run sends no request. A second test uses real folders in a temporary directory through `koma-sources`, if that crate can be a dev-dependency there without FFmpeg: the folder of a film is emptied and then removed, and its job waits both times. The test lives in `koma-metadata`, which already uses `koma-library` in its tests and needs no FFmpeg; `koma-db`, `koma-artwork` and `tempfile` are dev-dependencies there. `koma-app` starts no job yet (pull request 7).
-- [ ] Measure and write into [performance](../../testing/performance.md): listing a folder with 1,000 videos through `koma-sources`, which a film in a flat folder costs twice (match and details), and one write into a store of 30,000 files. Above 100 ms for the listing on a local disk, a finding for pull request 7 goes into the progress file.
-- [ ] READMEs of `koma-db` (version 4, the triggers, "the details of an item belong to its key"), `koma-library`, `koma-core` and `koma-artwork`. A dated note at the top of the [tables of library.db](../specs/2026-12-24-library-db-tables-design.md). The [step 11 design](../specs/2026-12-28-step11-app-integration-design.md): in section 5 the gaps of `koma-library` and the store of `koma-artwork` are closed.
-- [ ] `docs/architecture/overview.md`, `docs/roadmap.md`, `docs/progress.md`: remove the two findings for pull request 5, add the limits of D10, D17, D21, D24 and D26, the one of ADR-0026 (a local poster of more than 32 MiB when decoded, about 8 million pixels, is not used) and the notes below.
-- [ ] By hand: break each SQL condition and trigger once (Global Constraints).
+- [x] One test with the real `Databases`, `scan_source`, `run_ready_jobs`, `TmdbClient`, `FanartClient`, `Catalogue`, `Pictures` and `DiskCache`, a `MemorySource` and a `FakeHttpClient`: a film with an NFO file, a film without one, a film that nothing finds, and a show with two episodes are scanned and run until idle. Check the cards, the details, the credits with photos, that every key has a file in the store, that the season was asked for once, and that the film that nothing finds has the name of its file and no poster. A second run sends no request. A second test uses real folders in a temporary directory through `koma-sources`, if that crate can be a dev-dependency there without FFmpeg: the folder of a film is emptied and then removed, and its job waits both times. The test lives in `koma-metadata`, which already uses `koma-library` in its tests and needs no FFmpeg; `koma-db`, `koma-artwork` and `tempfile` are dev-dependencies there. `koma-app` starts no job yet (pull request 7).
+- [x] Measure and write into [performance](../../testing/performance.md): listing a folder with 1,000 videos through `koma-sources`, which a film in a flat folder costs twice (match and details), and one write into a store of 30,000 files. Above 100 ms for the listing on a local disk, a finding for pull request 7 goes into the progress file.
+- [x] READMEs of `koma-db` (version 4, the triggers, "the details of an item belong to its key"), `koma-library`, `koma-core` and `koma-artwork`. A dated note at the top of the [tables of library.db](../specs/2026-12-24-library-db-tables-design.md). The [step 11 design](../specs/2026-12-28-step11-app-integration-design.md): in section 5 the gaps of `koma-library` and the store of `koma-artwork` are closed.
+- [x] `docs/architecture/overview.md`, `docs/roadmap.md`, `docs/progress.md`: remove the two findings for pull request 5, add the limits of D10, D17, D21, D24 and D26, the one of ADR-0026 (a local poster of more than 32 MiB when decoded, about 8 million pixels, is not used) and the notes below.
+- [x] By hand: break each SQL condition and trigger once (Global Constraints).
 - [ ] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`. No GPU window is opened.
 
 ## Notes for Later Pull Requests

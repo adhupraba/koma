@@ -1,0 +1,225 @@
+CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+        -- modified in nanoseconds since 1970, every other time in milliseconds. hash is that of the fingerprint (ADR-0062),
+        -- content the key of the last fingerprint, also while the file waits for a new one, gone when a listing first missed the file.
+        CREATE TABLE files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source INTEGER NOT NULL,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            modified INTEGER NOT NULL,
+            hash BLOB CHECK (length(hash) = 32),
+            content TEXT,
+            gone INTEGER,
+            duration INTEGER CHECK (duration IS NULL OR duration > 0),
+            width INTEGER CHECK (width IS NULL OR width > 0),
+            height INTEGER CHECK (height IS NULL OR height > 0),
+            codec TEXT,
+            hdr TEXT CHECK (hdr IS NULL OR hdr IN ('sdr', 'hdr10', 'hlg', 'dv')),
+            probe_json TEXT,
+            probe_error TEXT,
+            CHECK (hdr IS NULL OR probe_error IS NULL),
+            UNIQUE (source, path)
+        ) STRICT;
+        CREATE INDEX files_by_hash ON files (hash);
+        CREATE INDEX files_gone ON files (gone) WHERE gone IS NOT NULL;
+        -- Items without a match can share a key. sort_title is the title as it is sorted (title.rs).
+        CREATE TABLE items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK (kind IN ('film', 'show', 'episode', 'other')),
+            key TEXT,
+            title TEXT NOT NULL,
+            sort_title TEXT NOT NULL,
+            year INTEGER,
+            show INTEGER REFERENCES items,
+            season INTEGER,
+            episode INTEGER,
+            added INTEGER NOT NULL,
+            state TEXT NOT NULL DEFAULT 'none' CHECK (state IN ('none', 'review', 'found', 'chosen')),
+            overview TEXT,
+            tagline TEXT,
+            rating_tenths INTEGER CHECK (rating_tenths IS NULL OR (rating_tenths >= 0 AND rating_tenths <= 100)),
+            certification TEXT,
+            runtime_secs INTEGER CHECK (runtime_secs IS NULL OR runtime_secs > 0),
+            poster_hash TEXT,
+            backdrop_hash TEXT,
+            logo_hash TEXT,
+            blurhash TEXT,
+            wash_rgb INTEGER CHECK (wash_rgb IS NULL OR (wash_rgb >= 0 AND wash_rgb <= 16777215)),
+            credits_json TEXT,
+            CHECK ((kind = 'episode') = (show IS NOT NULL) AND (kind = 'episode') = (episode IS NOT NULL))
+        ) STRICT;
+        CREATE TABLE item_genres (
+            item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+            genre TEXT NOT NULL CHECK (genre <> ''),
+            PRIMARY KEY (item, genre)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX item_genres_by_genre ON item_genres (genre, item);
+        CREATE INDEX items_by_key ON items (key);
+        CREATE INDEX items_by_show ON items (show);
+        -- The orders of films and shows.
+        CREATE INDEX titles_by_added ON items (added, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX titles_by_title ON items (sort_title, year, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX titles_by_year ON items (year DESC, sort_title, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX items_to_review ON items (sort_title, year) WHERE state = 'review';
+        -- The words of titles and years, without accents. It holds no text of its own, and the triggers keep it as the items are.
+        CREATE VIRTUAL TABLE search USING fts5 (title, year, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
+        CREATE TRIGGER search_added AFTER INSERT ON items BEGIN
+            INSERT INTO search (rowid, title, year) VALUES (new.id, new.title, new.year);
+        END;
+        CREATE TRIGGER search_changed AFTER UPDATE OF title, year ON items BEGIN
+            INSERT OR REPLACE INTO search (rowid, title, year) VALUES (new.id, new.title, new.year);
+        END;
+        CREATE TRIGGER search_dropped AFTER DELETE ON items BEGIN
+            DELETE FROM search WHERE rowid = old.id;
+        END;
+        -- chosen when the user chose the match for this file, and not only for another version.
+        CREATE TABLE item_files (
+            item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+            file INTEGER NOT NULL REFERENCES files ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            part INTEGER NOT NULL,
+            chosen INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (item, file),
+            UNIQUE (item, version, part)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX item_files_by_file ON item_files (file);
+        -- The keys that the names of a show give, also after it has a match.
+        CREATE TABLE show_names (name TEXT PRIMARY KEY, show INTEGER NOT NULL REFERENCES items ON DELETE CASCADE)
+            STRICT, WITHOUT ROWID;
+        CREATE INDEX show_names_by_show ON show_names (show);
+        -- When the last complete listing of a source started.
+        CREATE TABLE listings (source INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
+        -- Keys that items of this library had, and since when they do not.
+        CREATE TABLE old_keys (key TEXT PRIMARY KEY, since INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+        -- Persistent priority job queue (ADR-0027). not_before is in milliseconds since 1970; higher priority runs first.
+        CREATE TABLE jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK (kind IN ('fingerprint', 'probe', 'match')),
+            target INTEGER NOT NULL,
+            priority INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            not_before INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (kind, target)
+        ) STRICT;
+        CREATE INDEX jobs_order ON jobs (priority DESC, id);
+        CREATE TRIGGER jobs_file_dropped AFTER DELETE ON files BEGIN
+            DELETE FROM jobs WHERE kind IN ('fingerprint', 'probe') AND target = old.id;
+        END;
+        CREATE TRIGGER jobs_item_dropped AFTER DELETE ON items BEGIN
+            DELETE FROM jobs WHERE kind = 'match' AND target = old.id;
+        END;
+        CREATE TRIGGER jobs_file_changed AFTER UPDATE OF size, modified ON files
+        WHEN old.size <> new.size OR old.modified <> new.modified BEGIN
+            UPDATE jobs SET attempts = 0, not_before = 0
+            WHERE kind IN ('fingerprint', 'probe') AND target = new.id;
+        END;
+-- length is how long an item plays, in nanoseconds: that of all parts of its first version, else the running time of
+        -- its metadata. NULL when neither is known. A show has none. The view says what it is; the column is what an order reads.
+        ALTER TABLE items ADD COLUMN length INTEGER CHECK (length IS NULL OR length > 0);
+        -- total() cannot overflow as sum() can, and gives 0 without rows, hence the count.
+        CREATE VIEW item_lengths (item, length) AS SELECT i.id, ifnull(
+            (SELECT CASE WHEN count(*) > 0 AND count(*) = count(duration)
+                    THEN CAST(min(total(duration), 9e18) AS INTEGER) END
+                FROM item_files l JOIN files ON files.id = l.file
+                WHERE l.item = i.id AND l.version = (SELECT min(version) FROM item_files o WHERE o.item = i.id)),
+            i.runtime_secs * 1000000000) FROM items i;
+        UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id) WHERE kind <> 'show';
+        CREATE INDEX titles_by_rating ON items (rating_tenths DESC, sort_title, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX titles_by_length ON items (length DESC, sort_title, id, kind, key) WHERE kind IN ('film', 'show');
+        CREATE INDEX others_by_title ON items (sort_title, id) WHERE kind = 'other';
+        DROP INDEX items_by_show;
+        -- Not partial, so that the foreign key items.show can use it too.
+        CREATE INDEX episodes_by_show ON items (show, season, episode, key);
+        CREATE TRIGGER length_probed AFTER UPDATE OF duration ON files WHEN old.duration IS NOT new.duration BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id)
+            WHERE id IN (SELECT item FROM item_files WHERE file = new.id);
+        END;
+        CREATE TRIGGER length_runtime AFTER UPDATE OF runtime_secs ON items WHEN old.runtime_secs IS NOT new.runtime_secs BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id)
+            WHERE id = new.id AND kind <> 'show';
+        END;
+        CREATE TRIGGER length_part_added AFTER INSERT ON item_files BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id) WHERE id = new.item;
+        END;
+        CREATE TRIGGER length_part_changed AFTER UPDATE OF item, file, version ON item_files BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id)
+            WHERE id IN (old.item, new.item);
+        END;
+        CREATE TRIGGER length_part_dropped AFTER DELETE ON item_files BEGIN
+            UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id) WHERE id = old.item;
+        END;
+-- name_title and name_year are what the name of a file says about its title. items.title and year are those of the
+        -- metadata, else these; show_names keeps the same for a show. So a provider's title can be taken back.
+        ALTER TABLE files ADD COLUMN name_title TEXT;
+        ALTER TABLE files ADD COLUMN name_year INTEGER;
+        -- Until this version every title came from a name. A file of a double episode takes that of the one added first.
+        UPDATE files SET (name_title, name_year) = (SELECT i.title, i.year FROM item_files l JOIN items i ON i.id = l.item
+            WHERE l.file = files.id ORDER BY i.id LIMIT 1);
+        ALTER TABLE show_names ADD COLUMN title TEXT NOT NULL DEFAULT '';
+        ALTER TABLE show_names ADD COLUMN year INTEGER;
+        -- Not `show`: that name means items.show here.
+        UPDATE show_names SET (title, year) = (SELECT i.title, i.year FROM items i WHERE i.id = show_names.show);
+        -- imdb and tvdb are the ids of a match at IMDb and TheTVDB, released the release of a film or the first air date
+        -- of a show or episode as YYYY-MM-DD. The credits of an item are in the order in which they are shown.
+        ALTER TABLE items ADD COLUMN imdb TEXT;
+        ALTER TABLE items ADD COLUMN tvdb INTEGER;
+        ALTER TABLE items ADD COLUMN released TEXT;
+        ALTER TABLE items DROP COLUMN credits_json;
+        CREATE TABLE credits (
+            item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+            place INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('director', 'writer', 'music', 'editor', 'cast')),
+            name TEXT NOT NULL CHECK (name <> ''),
+            character TEXT,
+            photo_hash TEXT,
+            PRIMARY KEY (item, place)
+        ) STRICT, WITHOUT ROWID;
+        -- added of a show is the latest of its episodes, which triggers keep. An equal time writes nothing. The index gives
+        -- them that time without a walk through the episodes.
+        CREATE INDEX episodes_by_added ON items (show, added) WHERE show IS NOT NULL;
+        UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
+            WHERE kind = 'show';
+        CREATE TRIGGER show_grew AFTER INSERT ON items WHEN new.show IS NOT NULL BEGIN
+            UPDATE items SET added = new.added WHERE id = new.show AND added < new.added;
+        END;
+        CREATE TRIGGER show_changed AFTER UPDATE OF added, show ON items
+        WHEN old.show IS NOT new.show OR (new.show IS NOT NULL AND old.added <> new.added) BEGIN
+            UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
+            WHERE id IN (old.show, new.show);
+        END;
+        CREATE TRIGGER show_shrank AFTER DELETE ON items WHEN old.show IS NOT NULL BEGIN
+            UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
+            WHERE id = old.show;
+        END;
+-- Synthetic rows, as version 3 of Koma could have written them. Times are in milliseconds, durations in nanoseconds.
+INSERT INTO items (id, kind, key, title, sort_title, year, added, state, overview, rating_tenths, poster_hash, imdb,
+    released) VALUES
+    (7, 'film', 'tmdb:movie:11', 'Glass Harbour', 'glass harbour', 1994, 1000, 'found', 'A synthetic film.', 72,
+    'poster_film', 'tt0000011', '1994-03-01');
+INSERT INTO items (id, kind, key, title, sort_title, year, added, state) VALUES
+    (3, 'film', 'file:2002:bb', 'The Paper Tide', 'paper tide', 2001, 2000, 'review'),
+    (9, 'film', 'file:2003:cc', 'Quiet Signal', 'quiet signal', 2009, 3000, 'none'),
+    (2, 'other', 'file:2004:dd', 'clip', 'clip', NULL, 4000, 'none'),
+    (5, 'show', 'name:show:static bloom:', 'Static Bloom', 'static bloom', NULL, 5000, 'chosen'),
+    (4, 'show', 'name:show:lantern bay:', 'Lantern Bay', 'lantern bay', 2015, 6000, 'review');
+INSERT INTO items (id, kind, key, title, sort_title, year, show, season, episode, added) VALUES
+    (8, 'episode', 'file:2005:ee', 'Part 1', 'part 1', NULL, 4, NULL, 1, 7000);
+INSERT INTO show_names (name, show, title, year) VALUES ('name:show:static bloom:', 5, 'Static Bloom', NULL),
+    ('name:show:lantern bay:', 4, 'Lantern Bay', 2015);
+INSERT INTO files (id, source, path, size, modified, duration, name_title, name_year) VALUES
+    (14, 1, 'Glass Harbour (1994).mkv', 2001, 0, 6200000000000, 'Glass Harbour', 1994),
+    (12, 1, 'The Paper Tide (2001).mkv', 2002, 0, NULL, 'The Paper Tide', 2001),
+    (13, 1, 'Quiet Signal (2009).mkv', 2003, 0, NULL, 'Quiet Signal', 2009),
+    (11, 1, 'clip.mp4', 2004, 0, NULL, 'clip', NULL),
+    (16, 1, 'Lantern Bay/01.mkv', 2005, 0, NULL, '01', NULL);
+INSERT INTO item_files (item, file, version, part) VALUES
+    (7, 14, 1, 1), (3, 12, 1, 1), (9, 13, 1, 1), (2, 11, 1, 1), (8, 16, 1, 1);
+INSERT INTO item_genres (item, genre) VALUES (7, 'Mystery'), (7, 'Drama');
+INSERT INTO credits (item, place, role, name) VALUES (7, 1, 'director', 'Mara Quill');
+INSERT INTO jobs (id, kind, target, priority, attempts, not_before) VALUES
+    (6, 'match', 9, 0, 0, 0),
+    (2, 'fingerprint', 12, 10, 0, 0),
+    (5, 'probe', 13, 0, 3, 1700000000000),
+    (9, 'match', 3, 100, 1, 1600000000000);
+PRAGMA application_id = 1265593676;
+PRAGMA user_version = 3;

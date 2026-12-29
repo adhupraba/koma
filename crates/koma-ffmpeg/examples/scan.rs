@@ -72,6 +72,7 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
         source: &source_lookup,
         probe: Some(&probe),
         search: None,
+        enrich: None,
     };
     let jobs = run_ready_jobs(
         &databases,
@@ -229,6 +230,7 @@ fn run_bench(count: usize) -> Result<(), Box<dyn Error>> {
             source: &source_lookup,
             probe: Some(&probe),
             search: None,
+            enrich: None,
         };
         let jobs = run_ready_jobs(
             &databases,

@@ -1,13 +1,12 @@
 # koma-artwork
 
 Koma's artwork pipeline ([design](../../docs/superpowers/specs/2026-12-25-koma-artwork-design.md),
-[design doc §8.4](../../docs/superpowers/specs/2026-12-01-koma-design.md#84-artwork)). Handles recognised local
-artwork filenames, header-first bounded decoding, cropping and scaling, `BlurHash` placeholders, contrast-clamped room
+[design doc §8.4](../../docs/superpowers/specs/2026-12-01-koma-design.md#84-artwork)). Handles header-first
+bounded decoding, cropping and scaling, `BlurHash` placeholders, contrast-clamped room
 wash colours, the queue of the pictures that pages ask for, the cache of those on the GPU, and the store that fetches,
 checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)).
 
 ## Public API
-- `LocalArtworkRole`, `classify_local_artwork`, `find_local_artwork` (`local`).
 - `SizeBucket`, `DecodedImage`, `MAX_IMAGE_DIM`, `MAX_DECODED_BYTES`, `target_pixels`, `decode_to`, `decode_whole`,
   and `decode_full` with `FullPicture::fit_to`, the two steps of `decode_to` for a caller that may give up between them
   (`decode`).
@@ -69,11 +68,12 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
   and written again, as JPEG with quality 90 or as PNG when a pixel is transparent; if that copy is not shorter, the
   picture is stored as it came. So a stored picture can still be larger than 1920 px.
 - A picture from the network is stored under the SHA-256 of its address for 180 days. One that was stored less than a
-  day ago is not loaded again; an older one is used when loading fails with `Unavailable`. A stored picture that does
-  not decode counts as absent. A picture of the user is stored under the SHA-256 of the stored bytes, without an end;
+  day ago is not loaded again; an older one is used when loading or writing fails with `Unavailable`. A stored
+  picture that does not decode counts as absent. A picture of the user is stored under the SHA-256 of the stored bytes, without an end;
   its file may have at most 32 MiB.
-- After a host could not be reached (also a `429` or `5xx`), it is sent nothing for 5 minutes. Offline mode, a
-  refused address, a missing picture and an interrupt silence no host.
+- After a network error or an answer `429`, `502`, `503` or `504`, a host is sent nothing for 5 minutes. Offline
+  mode, a refused address, a missing picture, another `5xx` (which tells only of that picture) and an interrupt silence
+  no host.
 - One `Pictures` and one `DiskCache` of the folder `artwork` serve the whole program. Errors and logs hold no address,
   path or image content (ADR-0028).
 - `BlurHash` is computed from a copy of at most `32 × 32`.
