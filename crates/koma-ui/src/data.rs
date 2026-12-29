@@ -273,6 +273,7 @@ mod tests {
             "titles: 1",
             "videos: 1",
             "folders: 1",
+            "visit: 3",
             "visit: 4",
             "returned: 3",
         ] {

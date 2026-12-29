@@ -565,6 +565,10 @@ mod tests {
         // Another folder is due later than what the thread sleeps for.
         let time = start + Duration::from_secs(2);
         assert!(!inbox.deliver(number, created("/media/Shows/a.mkv"), time));
+        // A due time equal to what the thread already sleeps for does not wake it again.
+        let equal = start + SETTLE;
+        inbox.lock().sleeps_until = Some(equal);
+        assert!(!inbox.deliver(number, created("/media/Docs/a.mkv"), start));
         // What has no time wakes it, once.
         assert!(inbox.deliver(number, limit_reached(), time));
         assert!(!inbox.deliver(number, limit_reached(), time));

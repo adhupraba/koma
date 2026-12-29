@@ -2255,6 +2255,15 @@ fn one_missing_folder_does_not_stop_the_other() {
             ..ScanReport::default()
         }
     );
+    let mut sum = ScanReport {
+        changed: 1,
+        ..ScanReport::default()
+    };
+    sum.add(ScanReport {
+        changed: 2,
+        ..ScanReport::default()
+    });
+    assert_eq!(sum.changed, 3);
 }
 
 #[test]
