@@ -22,7 +22,11 @@ tracing = "0.1.44"
 url = "2.5.9"
 
 [dev-dependencies]
+koma-artwork = { path = "../koma-artwork" }
+koma-core = { path = "../koma-core", features = ["fakes"] }
+koma-db = { path = "../koma-db" }
 koma-features = { path = "../koma-features" }
 koma-library = { path = "../koma-library" }
 koma-net = { path = "../koma-net", features = ["fakes"] }
+koma-sources = { path = "../koma-sources" }
 tempfile = "3"

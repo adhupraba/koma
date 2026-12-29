@@ -27,10 +27,18 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - `fingerprint::WINDOW` (64 KiB) and `fingerprint::compute(stream, expected_size) -> Result<Option<[u8; 32]>, SourceError>`:
   computes the SHA-256 fingerprint over the first and last 64 KiB (whole file up to 128 KiB, `Ok(None)` for 0-byte
   files or size mismatches, [ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)).
-- `jobs::{INITIAL_BACKOFF, MAX_BACKOFF, backoff_delay, JobServices, RunPolicy, StepOutcome, RunReport, run_next_job,
-  run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing and matching through `koma_core::JobStore`,
-  `MediaSource`, `MediaProbe` and `TitleSearch`, retrying transient failures with exponential backoff up to one hour
-  ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)).
+- `jobs::{INITIAL_BACKOFF, MAX_BACKOFF, backoff_delay, JobServices, EnrichServices, RunPolicy, StepOutcome, RunReport,
+  run_next_job, run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing, matching and enrichment
+  through `koma_core::JobStore`, `MediaSource`, `MediaProbe`, `TitleSearch`, `DetailsSource` and `PictureStore`,
+  retrying transient failures with exponential backoff up to one hour
+  ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)). Without `EnrichServices` enrichment jobs stay queued and
+  matching reads no NFO file.
+- With them a match reads the NFO file first: its ids, then its title, then the file name. The enrichment of an item
+  ([step 11 design](../../docs/superpowers/specs/2026-12-28-step11-app-integration-design.md), §4.4) takes the NFO
+  file and the pictures beside the video, asks the providers for a match, and saves details and pictures
+  ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)).
+- `local`: which role a file name has beside a video (NFO file, poster, backdrop, logo, still), moved here from
+  `koma-artwork`. `name::is_season_folder(name)`: whether a folder is a season of a show.
 - `watch::{DEFAULT_DEBOUNCE, WatchError, WatchAction, WatchBatcher, drain_batch, FolderWatcher}`: watches a local source
   recursively via `notify` 9.0.1, ignores non-write access events, skips ignored/excluded folders, collapses nested
   directories into kept ancestors, escalates lost-event/error signals to `WatchAction::FullRescan`, and maps errors by
@@ -50,6 +58,9 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - An empty root listing on a source with known files, or a failed root listing, is treated as unavailable and writes
   nothing. Links and `Other` entries are never followed and never treated as deleted. Missing files are marked gone
   before returned, changed or new files are saved.
+- Enrichment pauses while a video plays. A source that is away makes its job wait: a matched title whose details are
+  180 days old goes on without the files and stays queued; a title without a match waits for ever. A file that can
+  never be read counts as none. What is saved is for the key that was read: after Fix match the job runs again.
 - Never panics. `title` is empty only when the path names nothing.
 - The file's own name wins over its folders, except for a short form of a film or episode that its folder names in full;
   a bonus file takes nothing from them.

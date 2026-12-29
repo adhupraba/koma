@@ -27,7 +27,7 @@ Last updated: 2026-12-29
 - CI splits the mutants of a change in two shards per OS since 2026-12-13 ([ADR-0041](adr/0041-mutation-gate-shards.md), budget and in-place mode in [ADR-0050](adr/0050-mutation-budget-900-s-and-in-place-ci.md)): `gate / <os>` runs the first and `mutants / <os>` the second, each within the 900 s budget, both with cargo-mutants `--in-place` in the throwaway checkout, so a pull request may hold more mutants. Since 2026-12-22 every mutant's tests run with `cargo test` and stop at the first failing test ([ADR-0054](adr/0054-cargo-test-with-fail-fast-for-every-mutant.md)), replacing cargo-nextest ([ADR-0042](adr/0042-mutation-tests-with-nextest.md), [ADR-0053](adr/0053-cargo-test-for-fast-mutation-suites.md)); local Linux samples of 776 mutants took 41 % less time with the same outcomes, and the effect on Windows and macOS is not yet measured in CI. Since 2026-12-23 test builds of one crate reuse the workspace build through the dev-only crate `koma-features`, dependencies carry no debug information, and `koma-render` with `naga`, `wgpu-core` and `wgpu-hal` is built with `opt-level = 1` ([ADR-0055](adr/0055-shared-test-build.md)); measured on Linux only.
 
 ## Next action
-Step 11 (integration in `koma-app`) starts with local folders: pull requests 1 (app foundation) and 2 (first window, #159) are merged, pull request 3 (database reads, #161) and pull request 4 (database writes, #162) are merged, pull request 5a (contracts and picture store, #163) is merged, and pull request 5b (NFO files and providers) is in flight (see [In flight](#in-flight)). 5c (the job) follows, in the order of the [plan](superpowers/plans/2026-12-29-phase1-step11-5-enrichment.md). The [step 11 design](superpowers/specs/2026-12-28-step11-app-integration-design.md) has the order of the 22 pull requests and the [decisions](superpowers/specs/2026-12-28-step11-app-integration-design.md#9-decisions); [ADR-0066](adr/0066-named-threads-instead-of-tokio.md) has the threads and the shutdown order. Claude made these decisions under the owner's delegation of 2026-12-28. Spike S6 (SMB, [roadmap](roadmap.md#phase-0--spikes)) waits for test shares and stays in phase 1.
+Step 11 (integration in `koma-app`) starts with local folders: pull requests 1 (app foundation) and 2 (first window, #159) are merged, pull request 3 (database reads, #161) and pull request 4 (database writes, #162) are merged, pull request 5a (contracts and picture store, #163) is merged, and pull requests 5b (NFO files and providers) and 5c (database, matching and the job) are in flight (see [In flight](#in-flight)), in the order of the [plan](superpowers/plans/2026-12-29-phase1-step11-5-enrichment.md). The [step 11 design](superpowers/specs/2026-12-28-step11-app-integration-design.md) has the order of the 22 pull requests and the [decisions](superpowers/specs/2026-12-28-step11-app-integration-design.md#9-decisions); [ADR-0066](adr/0066-named-threads-instead-of-tokio.md) has the threads and the shutdown order. Claude made these decisions under the owner's delegation of 2026-12-28. Spike S6 (SMB, [roadmap](roadmap.md#phase-0--spikes)) waits for test shares and stays in phase 1.
 
 Still open from earlier steps:
 - Step 7: tasks 18 and 19 of the [plan](superpowers/plans/2026-12-23-phase1-step7-koma-ui.md) wait for the Windows and macOS machines. The budget of 2 ms for the interface's thread stays and step 11 judges it with the real player ([results](testing/performance.md#step-7-the-interfaces-frames-2026-12-23)).
@@ -38,6 +38,7 @@ Still open from earlier steps:
 - HDR10+ and Dolby Vision stay in phase 2, EWA-Lanczos and FSR 1 in phase 3 (owner, 2026-12-19).
 
 ## In flight
+- Step 11, pull request 5c (`feat/enrich-job-step11`, 2026-12-29, [plan](superpowers/plans/2026-12-29-phase1-step11-5-enrichment.md)): version 4 of `library.db`, matching by NFO files and the enrichment job, Tasks 9 to 14, built. The full gates and the two measurements of Task 14 have not run. [`koma-library`](../crates/koma-library/README.md) gets the job, which [`koma-metadata`](../crates/koma-metadata/README.md)'s tests run from a scan to the saved details. Nothing in the app starts it yet.
 - Step 11, pull request 5b (`feat/enrich-metadata-step11`, 2026-12-29, [plan](superpowers/plans/2026-12-29-phase1-step11-5-enrichment.md)): NFO files and providers, Tasks 5 to 8, with the fixes of its independent review. [`koma-metadata`](../crates/koma-metadata/README.md) reads every document of an NFO file with limits on what it keeps, reads photos, more jobs, creators, episode crews and full dates from TMDB, finds a title by its IMDb or TheTVDB id, and joins NFO file, TMDB and Fanart.tv in a `Catalogue`, the `DetailsSource` of `koma-core`. Nothing in the app calls it yet.
 
 The entries below record recent merged work.
@@ -121,16 +122,32 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+Step 11, enrichment job (`feat/enrich-job-step11`, 2026-12-29):
+- Not measured yet: listing a folder with 1,000 videos through `koma-sources`, and one write into a picture store of 30,000 files (Task 14). Above 100 ms for the listing on a local disk, pull request 7 gets a finding.
+- Limit: a film or show without a match and not kept gets no title, text or poster from an NFO file or a picture beside it (D10).
+- Limit: `movie.nfo`, `poster.*` and other names without a video in them count only when no file of another item lies in the folder or below it (D17).
+- Limit: creators of a show are stored as writers (D21). Genres are words in the metadata language, so the row Documentaries finds nothing in another language, and a stable id would need a migration (D24).
+- Limit: changed or new NFO and picture files are not noticed; "Refresh metadata", the refresh after 150 days and a new match read them (D26).
+- Limit: a local picture of more than 32 MiB, or of more than 32 MiB when decoded (about 8 million pixels), is not used ([ADR-0026](adr/0026-security-model.md)).
+- Limit: after details were saved without the providers they count as fresh, so a picture that cannot be loaded then keeps the job from saving their texts until it loads or the job has failed 8 times. After the eighth time a refresh saves without that picture and drops the one it had.
+- Pull request 6: when `DiskCache::get_named` has no file for a key, queue the enrichment of the item with `VISIBLE`, once for each item and start.
+- Pull request 7: start the job thread with `search` and `enrich` always set, also without a key or offline. Five minutes after the start and then once a day call `queue_old_details` and then `sweep` on both caches (merge condition).
+- Pull request 7: a provider whose API cannot be reached costs each match and enrichment up to four attempts of 10 seconds; leave both kinds alone for a few minutes after such an answer. A source that comes back should reset the waiting time of the jobs of its files and items.
+- Pull request 7: queue the enrichment of the items in a folder whose NFO or picture file is newer than `items.enriched`; an item without a match needs its match again too.
+- Pull requests 7, 12 and 13: "Refresh metadata" queues the enrichment again; the JSON cache answers for 24 hours, so clear it first for what is new at the provider.
+- Pull requests 12 and 13: no table stores the company of the billing block (UI spec 2.6); leave the line out or add a column. "Created by" for a show needs its text in the UI spec first, and a role in `credits`.
+- Pull request 14: `set_match` and `keep_name` queue the details by themselves; raise the priority to `VISIBLE` afterwards. An NFO file that names another title is ignored after Fix match (D15), which is intended.
+- Pull request 15: offline mode needs nothing in the job. The page about it should say that only local details are left after 180 days offline.
+- Pull request 20: another metadata language has to queue every item again, and TMDB's genre ids are then stored. "Clear cache" calls `DiskCache::clear` on both folders. The page About shows TMDB's logo and its notice in the present words of the terms, which differ from `TMDB_ATTRIBUTION`.
+
 Step 11, NFO files and providers (`feat/enrich-metadata-step11`, 2026-12-29):
 - Limit: an NFO file whose TMDB id TMDB no longer has, without an IMDb id beside it, loses its title and text for the details, because its TMDB id differs from the match (D15).
-- Limit: an answer of TMDB that cannot be read still gives the match of an NFO file's id, but `details` fails with it, so the job of 5c is to save the part of the files and try again (D11) for as long as TMDB answers so.
+- Limit: an answer of TMDB that cannot be read still gives the match of an NFO file's id, but `details` fails with it, so the job saves the part of the files and tries again (D11) for as long as TMDB answers so.
 - Limit: the year of an NFO file can stand beside TMDB's release date, such as 1994 with 1995-01-02.
 - Limit: `/find` is asked with the IMDb id when an NFO file has one, and not again with its TheTVDB id if that finds nothing; the search by title follows.
 - **[Call]** The language `00`, which Fanart.tv gives some pictures, is taken for no language.
-- Pull request 5c: the job needs one `DiskCache` for the clients of the catalogue, or the matching and the details of a title ask TMDB twice.
 
 Step 11, contracts and picture store (`feat/enrich-pictures-step11`, 2026-12-29):
-- Pull request 5c: `FakeDetails` cannot change the key of an item while it is asked, which the test `a_match_that_changed_meanwhile_is_not_overwritten` of the plan needs, and it answers a `local_only` request with what was set for no id.
 - Merge condition of pull request 7: the job thread does not start without `queue_old_details` and a sweep of both caches, the first time five minutes after the start and then once a day.
 - Pull request 7: with a clock far in the past a sweep removes every entry that has an end, and `queue_old_details` counts all details as old ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)). Neither may run right at the start. `sweep` and `clear` answer `NotFound` while the folder is missing, which is no failure there.
 - Limit: a JPEG that is cut off is accepted and stored: a JPEG of 640 x 480 px cut from 91,850 to 700 bytes still decoded (checked 2026-12-29).
@@ -140,7 +157,6 @@ Step 11, contracts and picture store (`feat/enrich-pictures-step11`, 2026-12-29)
 - Limit: a redirect of a picture host is followed by the HTTP client to any `https` address; only the address that is asked for first is checked.
 
 Step 11, database writes (`feat/db-writes-step11`, 2026-12-29):
-- Pull request 5c: `save_metadata` replaces everything, so the job saves what the catalogue has joined. After `keep_name` and after another match the details are gone: queue the enrichment again, for a kept title with the NFO file only. Fill `photo_hash` from the addresses of the photos.
 - Pull request 7: the watchers have to collect changes before they scan. Each scan has its own time, so two shows that are being copied at once would otherwise change places in Recently added with every file.
 - Pull request 10: at the end of a video call `finish` with the id of the last file and save no more positions for that playback, or the credits bring the film back into Continue watching. `finish` reads the keys at that moment; no key may change while an item plays.
 - Pull requests 12 and 13: the toast "Marked as watched" goes by `Marked`. With `marked` 0 it must not appear, and with `without_key` above 0 it has to say that so many titles cannot be marked until their files have been read; the UI spec has no text for that yet. The UI spec also gets what "Mark as watched" does to a show, to a position and to a double episode (decisions D7 and D10 of the [plan](superpowers/plans/2026-12-29-phase1-step11-4-db-writes.md)). "Remove from Continue watching" can use `Marked` for its undo; it needs a call that clears the position and leaves the mark.
@@ -154,7 +170,6 @@ Step 11, database writes (`feat/db-writes-step11`, 2026-12-29):
 - A film whose parts have the same content gets one version for each copy of them, and a copy of the second part does not join the copy of the first.
 
 Step 11, database reads (`feat/db-reads-step11`, 2026-12-29):
-- Pull request 5: the still of an episode belongs into `backdrop_hash`, because the cards read it from there. Genres are stored as the provider's words in the metadata language, so the row Documentaries finds nothing in another language; a stable id would need a migration.
 - Pull request 8: the UI spec gets the orders by length and rating (decisions D4 and D5 of the [plan](superpowers/plans/2026-12-28-phase1-step11-3-db-reads.md#decisions)). The mock-up sorts shows by the length of an episode; it follows D4 then.
 - Pull request 12: the UI spec gets D7 to D10 and D12. Open there: what Home shows when no title has a backdrop; what the hero says about an unwatched title that was not added this week (`Card` has no date); that one title can stand for several genres. The row Unwatched holds films and shows, but its "See all" opens Films in the mock-up.
 - Pull request 12: to undo "Remove from Continue watching", an episode that was only offered gets `set_position(key, MediaTime::ZERO, SystemTime::UNIX_EPOCH)`. A begun item gets its old position with the present time, because no call gives the old one, so it comes back as the first card of the row.

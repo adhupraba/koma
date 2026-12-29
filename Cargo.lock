@@ -2945,10 +2945,13 @@ dependencies = [
 name = "koma-metadata"
 version = "0.1.0"
 dependencies = [
+ "koma-artwork",
  "koma-core",
+ "koma-db",
  "koma-features",
  "koma-library",
  "koma-net",
+ "koma-sources",
  "roxmltree",
  "serde",
  "serde_json",
