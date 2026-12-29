@@ -11,6 +11,7 @@ pub mod lifecycle;
 pub mod logfile;
 pub mod logging;
 pub mod notifier;
+pub mod outbox;
 pub mod run;
 pub mod session;
 pub mod shutdown;
