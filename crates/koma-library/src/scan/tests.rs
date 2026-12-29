@@ -960,19 +960,18 @@ fn an_unmount_during_a_folder_scan_marks_nothing() {
             )
             .with_dir(Some("A/B/C"), vec![file_entry("Other (1995).mkv", 10, 1)])
     };
-    let gone_roots: [fn() -> DirResult; 2] =
-        [|| Ok(Vec::new()), || Err(SourceError::Unavailable)];
+    let gone_roots: [fn() -> DirResult; 2] = [|| Ok(Vec::new()), || Err(SourceError::Unavailable)];
     let incomplete = ScanReport {
         available: true,
         ..ScanReport::default()
     };
     let one_error = ScanReport {
         folder_errors: 1,
-        ..incomplete.clone()
+        ..incomplete
     };
     let whole = ScanReport {
         complete: true,
-        ..incomplete.clone()
+        ..incomplete
     };
     let cases = [
         (
@@ -1029,6 +1028,10 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     };
     let target = vpath("A/B");
     let interrupt = Interrupt::new();
+    let avail = ScanReport {
+        available: true,
+        ..ScanReport::default()
+    };
 
     // 1. Folder listing fails with non-NotFound error -> touches nothing, root was reachable.
     let store = RecordingStore::with_files(vec![base_file.clone()]);
@@ -1040,10 +1043,8 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
-            complete: false,
             folder_errors: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
     assert!(store.ops().is_empty());
@@ -1068,10 +1069,8 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
-            complete: false,
             unavailable: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
 
@@ -1083,10 +1082,8 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
-            complete: false,
             folder_errors: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
 
@@ -1096,10 +1093,9 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
             complete: true,
             gone: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
 
@@ -1107,13 +1103,7 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     let store7 = RecordingStore::with_files(vec![base_file.clone()]);
     let anc_missing = MemorySource::new().with_dir(None, vec![folder_entry("A")]);
     let report = scan_folder(&target, &anc_missing, &store7, t(10), &interrupt).unwrap();
-    assert_eq!(
-        report,
-        ScanReport {
-            available: true,
-            ..ScanReport::default()
-        }
-    );
+    assert_eq!(report, avail);
     assert!(store7.ops().is_empty());
 
     // 8. Folder NotFound + component absent from parent -> deleted.

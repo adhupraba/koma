@@ -919,15 +919,11 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        if cfg!(target_os = "linux") {
-            assert_eq!(action, WatchAction::ScanFolders(vec![vpath("Real")]));
-        } else {
-            assert!(matches!(
-                action,
-                WatchAction::ScanFolders(ref found) if found == &[vpath("Real")]
-                    || matches!(action, WatchAction::FullRescan)
-            ));
-        }
+        assert!(
+            action == WatchAction::ScanFolders(vec![vpath("Real")])
+                || (!cfg!(target_os = "linux") && action == WatchAction::FullRescan),
+            "unexpected action: {action:?}"
+        );
     }
 
     #[cfg(target_os = "linux")]
