@@ -711,21 +711,37 @@ mod tests {
         assert_eq!(joined.backdrops, [image("w1280", "b.jpg")]);
         assert_eq!(joined.logos, [image("original", "l.png")]);
         assert_eq!(joined.photos, [None]);
+    }
 
-        // The same for a show.
+    #[test]
+    fn the_nfo_wins_field_by_field_for_a_show() {
         let http = FakeHttpClient::new();
         ok(
             &http,
             full(
-                r#", "name": "Remote", "overview": "Remote plot", "first_air_date": "2001-02-03""#,
+                r#", "name": "Remote", "overview": "Remote plot", "first_air_date": "2001-02-03",
+            "vote_average": 6.0, "genres": [{"name": "Drama"}],
+            "external_ids": {"imdb_id": "tt9", "tvdb_id": 7},
+            "content_ratings": {"results": [{"iso_3166_1": "US", "rating": "TV-14"}]}"#,
             ),
         );
         let nfo = "<tvshow><title>Local</title></tvshow>";
         let joined = details(&http, &request(MatchItemKind::Show, SHOW, Some(nfo)));
-        assert_eq!(title_of(&joined), Some("Local"));
-        assert_eq!(joined.metadata.overview.as_deref(), Some("Remote plot"));
-        assert_eq!(joined.metadata.released.as_deref(), Some("2001-02-03"));
-        assert_eq!(joined.metadata.year, Some(2001));
+        assert_eq!(
+            joined.metadata,
+            ItemMetadata {
+                title: Some("Local".to_owned()),
+                year: Some(2001),
+                imdb: Some("tt9".to_owned()),
+                tvdb: Some(7),
+                released: Some("2001-02-03".to_owned()),
+                overview: Some("Remote plot".to_owned()),
+                rating_tenths: Some(60),
+                certification: Some("TV-14".to_owned()),
+                genres: vec!["Drama".to_owned()],
+                ..ItemMetadata::default()
+            }
+        );
         assert_eq!(joined.posters, [image("w780", "p.jpg")]);
         assert_eq!(asked(&http), ["tmdb/tv/1"]);
     }
@@ -978,7 +994,8 @@ mod tests {
 
     #[test]
     fn an_episode_keeps_only_its_crew() {
-        let nfo = "<episodedetails><actor><name>Guest</name></actor><aired>2001-02-03</aired></episodedetails>";
+        let nfo = "<episodedetails><actor><name>Guest</name></actor><aired>2001-02-03</aired>\
+            <uniqueid type=\"imdb\">tt3</uniqueid><uniqueid type=\"tvdb\">4</uniqueid></episodedetails>";
         let http = FakeHttpClient::new();
         ok(&http, SEASON);
         // The guests of the NFO file do not push the crew of TMDB away.
@@ -992,6 +1009,9 @@ mod tests {
             .collect();
         assert_eq!(names, ["Remote Director"]);
         assert_eq!(joined.metadata.released.as_deref(), Some("2001-02-03"));
+        // The ids in the file of an episode are those of the episode, and are kept.
+        assert_eq!(joined.metadata.imdb.as_deref(), Some("tt3"));
+        assert_eq!(joined.metadata.tvdb, Some(4));
     }
 
     #[test]
