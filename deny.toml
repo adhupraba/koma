@@ -12,10 +12,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant merged into zbus 6, via zbus 5.19, which koma-platform uses directly on Linux and i-slint-backend-winit 1.19.1 too (no vulnerability); revisit when Slint moves to zbus 6, then move koma-platform with it; expires 2027-06-14" },
     { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names merged into zbus 6, via zbus 5.19, which koma-platform uses directly on Linux and i-slint-backend-winit 1.19.1 too (no vulnerability); revisit when Slint moves to zbus 6, then move koma-platform with it; expires 2027-06-14" },
     { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive merged into zbus 6, via zbus 5.19, which koma-platform uses directly on Linux and i-slint-backend-winit 1.19.1 too (no vulnerability); revisit when Slint moves to zbus 6, then move koma-platform with it; expires 2027-06-14" },
-    # Fixed in the locked zbus 5.19.1, but the advisory lists only >= 6.9.0 as patched. cargo-deny warns
-    # "advisory-not-detected" here once the advisory is corrected; what to do then is in docs/progress.md.
-    { id = "RUSTSEC-2026-0724", reason = "denial of service by a message with an unknown header field or flag; fixed in zbus 5.19.1 (z-galaxy/zbus#2267), which Cargo.lock holds and koma-platform requires; the advisory does not list 5.19.1 as patched until RustSec/advisory-db#3841 is merged, and no Slint release uses zbus 6; remove when it is merged; expires 2027-01-11" },
-    # An ignore goes by advisory ID only, so [bans] below keeps every affected zbus out while this entry stands.
     { id = "RUSTSEC-2026-0441", reason = "unmaintained pin-utils via spin_on / i-slint-renderer-skia 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
     { id = "RUSTSEC-2026-0543", reason = "unmaintained chrono via i-slint-core 1.19.1 (no vulnerability); revisit on Slint upgrade; expires 2027-06-14" },
 ]
@@ -76,8 +72,6 @@ ignore = true
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
-# The zbus releases affected by RUSTSEC-2026-0724; remove with that ignore.
-deny = [{ crate = "zbus:<5.19.1" }, { crate = "zbus:>=6.0.0, <6.9.0" }]
 
 [sources]
 unknown-registry = "deny"
