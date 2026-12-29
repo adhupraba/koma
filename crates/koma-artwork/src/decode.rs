@@ -1,4 +1,4 @@
-//! Header-first bounded artwork decoding and aspect-preserving resize buckets (ADR-0026).
+//! Header-first bounded artwork decoding, and the sizes pictures are shown in (ADR-0026).
 
 use std::io::Cursor;
 
@@ -14,34 +14,44 @@ pub const MAX_IMAGE_DIM: u32 = 8192;
 /// Maximum accepted decoded RGBA8 buffer size in bytes (32 MiB, ADR-0026).
 pub const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
 
-/// Physical display role controlling the resize target before caching.
+/// Where a picture is shown. The box of each is its size on the screen: Skia filters without mipmaps, so a picture
+/// that is much larger than its box aliases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SizeBucket {
-    /// Horizontal home shelf card.
-    Shelf,
-    /// Library grid card.
-    Grid,
-    /// Hero or detail poster.
-    Hero,
-    /// Full-width backdrop image.
-    Backdrop,
-    /// Episode thumbnail still.
-    Still,
+    /// Poster of a list row.
+    Row,
+    /// Poster of a result in Fix match.
+    Candidate,
     /// Cast or crew portrait.
     Profile,
+    /// Still of Up next.
+    UpNext,
+    /// Poster of a home shelf.
+    Shelf,
+    /// Poster of the library grid.
+    Grid,
+    /// Still of an episode, also shown on the smaller episode cards, shelf tiles and genre signs.
+    Still,
+    /// Poster of a detail page.
+    OneSheet,
+    /// Full-width backdrop image.
+    Backdrop,
 }
 
 impl SizeBucket {
-    /// Logical bounding box `(width, height)` in pixels at scale `1.0`.
+    /// Logical box `(width, height)` in pixels at scale `1.0`.
     #[must_use]
     pub const fn max_box_logical(self) -> (u32, u32) {
         match self {
-            Self::Shelf => (200, 300),
-            Self::Grid => (260, 390),
-            Self::Hero => (640, 960),
+            Self::Row => (48, 72),
+            Self::Candidate => (72, 108),
+            Self::Profile => (72, 72),
+            Self::UpNext => (150, 84),
+            Self::Shelf => (150, 225),
+            Self::Grid => (168, 252),
+            Self::Still => (320, 180),
+            Self::OneSheet => (380, 570),
             Self::Backdrop => (1920, 1080),
-            Self::Still => (480, 270),
-            Self::Profile => (180, 180),
         }
     }
 }
@@ -141,31 +151,71 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
     decoder.decode().map_err(|err| map_image_error(&err))
 }
 
-/// Decodes JPEG, PNG, or WebP bytes with header-first ADR-0026 limits and downscales to fit `bucket` at `scale`.
-///
-/// Never upscales smaller images.
+/// Decodes a picture to show in a box of physical pixels: cropped in the middle to the shape of the box, scaled down if
+/// it is larger, never enlarged. A box without pixels counts as one of 1 px on that side.
 ///
 /// # Errors
-/// Returns [`ArtworkError::Limit`] when dimensions or decoded RGBA8 size exceed limits, and
+/// Returns [`ArtworkError::Limit`] when dimensions or decoded RGBA8 size exceed the ADR-0026 limits, and
 /// [`ArtworkError::InvalidImage`] for unsupported formats or corrupt data.
-pub fn decode_and_resize(
-    bytes: &[u8],
-    bucket: SizeBucket,
-    scale: f32,
-) -> Result<DecodedImage, ArtworkError> {
-    let img = decode(bytes)?;
-    let (tw, th) = target_pixels(bucket, scale);
-    let resized = if img.width().saturating_sub(tw) != 0 || img.height().saturating_sub(th) != 0 {
-        img.resize(tw, th, FilterType::Triangle)
+pub fn decode_to(bytes: &[u8], size: (u32, u32)) -> Result<DecodedImage, ArtworkError> {
+    let image = decode(bytes)?;
+    let (width, height) = (image.width(), image.height());
+    let (box_width, box_height) = (size.0.max(1), size.1.max(1));
+    // One of the two is the whole side, as the cards' `image-fit: cover` shows it.
+    let cut_width = cut(height, box_width, box_height, width);
+    let cut_height = cut(width, box_height, box_width, height);
+    // Cropped before it is scaled, so that the picture in between stays small.
+    let cropped = image.crop_imm(
+        (width - cut_width) / 2,
+        (height - cut_height) / 2,
+        cut_width,
+        cut_height,
+    );
+    let too_large =
+        cut_width.saturating_sub(box_width) != 0 || cut_height.saturating_sub(box_height) != 0;
+    let shown = if too_large {
+        cropped.resize_exact(box_width, box_height, FilterType::Triangle)
     } else {
-        img
+        cropped
     };
-    let rgba = resized.to_rgba8();
-    Ok(DecodedImage {
+    Ok(rgba_of(&shown))
+}
+
+/// `side * numerator / denominator`, rounded, at least 1 and at most `most`.
+fn cut(side: u32, numerator: u32, denominator: u32, most: u32) -> u32 {
+    let denominator = u64::from(denominator);
+    let rounded = (u64::from(side) * u64::from(numerator) + denominator / 2) / denominator;
+    u32::try_from(rounded).unwrap_or(most).clamp(1, most)
+}
+
+/// The box a whole picture is scaled into for its placeholder and colour.
+const WHOLE_BOX: (u32, u32) = (200, 300);
+
+/// Decodes the whole picture, scaled down to fit into 200 x 300: for the placeholder and the colour, which must not come
+/// from what a card crops.
+///
+/// # Errors
+/// As [`decode_to`].
+pub fn decode_whole(bytes: &[u8]) -> Result<DecodedImage, ArtworkError> {
+    let image = decode(bytes)?;
+    let (tw, th) = WHOLE_BOX;
+    // `resize` would also make a small picture larger.
+    let fitted = if image.width().saturating_sub(tw) != 0 || image.height().saturating_sub(th) != 0
+    {
+        image.resize(tw, th, FilterType::Triangle)
+    } else {
+        image
+    };
+    Ok(rgba_of(&fitted))
+}
+
+fn rgba_of(image: &DynamicImage) -> DecodedImage {
+    let rgba = image.to_rgba8();
+    DecodedImage {
         width: rgba.width(),
         height: rgba.height(),
         rgba: rgba.into_raw(),
-    })
+    }
 }
 
 /// A picture that is wider or higher than this is stored smaller.
@@ -181,7 +231,7 @@ const KEPT_QUALITY: u8 = 90;
 /// most 2 MiB, or when the copy would not be shorter.
 ///
 /// # Errors
-/// As [`decode_and_resize`].
+/// As [`decode_whole`].
 pub(crate) fn shrink(bytes: &[u8]) -> Result<Option<Vec<u8>>, ArtworkError> {
     let image = decode(bytes)?;
     let too_large = image.width() > KEPT_DIM || image.height() > KEPT_DIM;
@@ -323,6 +373,162 @@ pub(crate) mod tests {
         out.into_inner()
     }
 
+    /// A PNG whose pixel at (x, y) is `colour(x, y)`.
+    fn png_of(width: u32, height: u32, colour: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+        let img = ImageBuffer::from_fn(width, height, |x, y| Rgba(colour(x, y)));
+        let mut out = Cursor::new(Vec::new());
+        img.write_to(&mut out, ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn pixel(image: &DecodedImage, x: u32, y: u32) -> [u8; 4] {
+        let at = ((y * image.width + x) * 4) as usize;
+        image.rgba[at..at + 4].try_into().unwrap()
+    }
+
+    fn size_of(image: &DecodedImage) -> (u32, u32) {
+        assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
+        (image.width, image.height)
+    }
+
+    const RED: [u8; 4] = [200, 10, 20, 255];
+    const GREEN: [u8; 4] = [30, 190, 40, 255];
+    const BLUE: [u8; 4] = [50, 60, 180, 255];
+    const GLASS: [u8; 4] = [210, 220, 70, 128];
+
+    #[test]
+    fn boxes_match_the_theme() {
+        let theme = include_str!("../../koma-ui/ui/theme/size.slint");
+        let token = |name: &str| -> u32 {
+            let line = format!("out property <length> {name}: ");
+            let (_, rest) = theme.split_once(&line).expect(name);
+            rest.split_once("px;").expect(name).0.parse().expect(name)
+        };
+        let themed = |width: &str, height: &str| (token(width), token(height));
+        assert_eq!(
+            SizeBucket::Still.max_box_logical(),
+            themed("still-width", "still-height")
+        );
+        assert_eq!(
+            SizeBucket::Shelf.max_box_logical(),
+            themed("poster-shelf-width", "poster-shelf-height")
+        );
+        assert_eq!(
+            SizeBucket::Grid.max_box_logical(),
+            themed("poster-grid-width", "poster-grid-height")
+        );
+        assert_eq!(
+            SizeBucket::Profile.max_box_logical(),
+            themed("cast-face", "cast-face")
+        );
+        assert_eq!(
+            SizeBucket::OneSheet.max_box_logical(),
+            themed("one-sheet-poster-width", "one-sheet-poster-height")
+        );
+        // No token yet: from the mock-up, and the full HD screen.
+        assert_eq!(SizeBucket::Row.max_box_logical(), (48, 72));
+        assert_eq!(SizeBucket::Candidate.max_box_logical(), (72, 108));
+        assert_eq!(SizeBucket::UpNext.max_box_logical(), (150, 84));
+        assert_eq!(SizeBucket::Backdrop.max_box_logical(), (1920, 1080));
+    }
+
+    #[test]
+    fn a_large_picture_fills_the_box_exactly() {
+        for (width, height) in [(900, 600), (300, 900)] {
+            let bytes = make_png(width, height, GREEN);
+            let shown = decode_to(&bytes, (150, 225)).unwrap();
+            assert_eq!(size_of(&shown), (150, 225), "{width} x {height}");
+            assert_eq!(pixel(&shown, 0, 0), GREEN);
+            assert_eq!(pixel(&shown, 149, 224), GREEN);
+        }
+    }
+
+    #[test]
+    fn the_middle_is_kept() {
+        // The left and right thirds, and then the top and bottom thirds, fall outside the box.
+        let wide = png_of(63, 21, |x, _| [RED, GREEN, BLUE][(x / 21) as usize]);
+        let tall = png_of(21, 63, |_, y| [RED, GREEN, BLUE][(y / 21) as usize]);
+        for bytes in [wide, tall] {
+            let shown = decode_to(&bytes, (21, 21)).unwrap();
+            assert_eq!(size_of(&shown), (21, 21));
+            assert!(shown.rgba.chunks_exact(4).all(|px| px == GREEN));
+        }
+    }
+
+    #[test]
+    fn corners_keep_their_place() {
+        let bytes = png_of(80, 120, |x, y| match (x < 40, y < 60) {
+            (true, true) => RED,
+            (false, true) => GREEN,
+            (true, false) => BLUE,
+            (false, false) => GLASS,
+        });
+        let shown = decode_to(&bytes, (40, 60)).unwrap();
+        assert_eq!(size_of(&shown), (40, 60));
+        assert_eq!(pixel(&shown, 0, 0), RED);
+        assert_eq!(pixel(&shown, 39, 0), GREEN);
+        assert_eq!(pixel(&shown, 0, 59), BLUE);
+        assert_eq!(pixel(&shown, 39, 59), GLASS);
+    }
+
+    #[test]
+    fn a_small_picture_is_cropped_and_not_enlarged() {
+        let wide = make_png(800, 450, GREEN);
+        assert_eq!(size_of(&decode_to(&wide, (336, 504)).unwrap()), (300, 450));
+        // Too small on both sides: 40 x 336 / 504 = 26.7.
+        let small = make_png(100, 40, GREEN);
+        assert_eq!(size_of(&decode_to(&small, (336, 504)).unwrap()), (27, 40));
+    }
+
+    #[test]
+    fn the_exact_size_is_unchanged() {
+        let noise = |x: u32, y: u32| {
+            let n = (x * 37 + y * 101) % 251;
+            let byte = |v: u32| u8::try_from(v % 256).unwrap();
+            [byte(n), byte(n * 3), byte(n * 7), 255]
+        };
+        let bytes = png_of(30, 45, noise);
+        let shown = decode_to(&bytes, (30, 45)).unwrap();
+        assert_eq!(size_of(&shown), (30, 45));
+        let source = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(shown.rgba, source.into_raw());
+    }
+
+    #[test]
+    fn no_picture_is_larger_than_its_box() {
+        for (picture, shape, shown) in [
+            ((8192, 1), (150, 225), (1, 1)),
+            ((1, 8192), (150, 225), (1, 2)),
+            ((8192, 1), (1920, 1080), (2, 1)),
+            ((1, 8192), (1920, 1080), (1, 1)),
+            // Only one side of what is cropped is larger than the box.
+            ((200, 104), (10, 100), (10, 100)),
+            ((104, 200), (100, 10), (100, 10)),
+            // A box without pixels counts as one.
+            ((4, 6), (0, 0), (1, 1)),
+        ] {
+            let bytes = make_png(picture.0, picture.1, GREEN);
+            let image = decode_to(&bytes, shape).unwrap();
+            assert_eq!(size_of(&image), shown, "{picture:?} in {shape:?}");
+        }
+    }
+
+    #[test]
+    fn the_whole_picture_keeps_its_shape() {
+        for (picture, shown) in [
+            ((800, 450), (200, 113)),
+            ((400, 900), (133, 300)),
+            ((64, 32), (64, 32)),
+        ] {
+            let bytes = make_png(picture.0, picture.1, GREEN);
+            assert_eq!(
+                size_of(&decode_whole(&bytes).unwrap()),
+                shown,
+                "{picture:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_picture_that_would_need_more_than_32_mib_is_refused() {
         // One byte a pixel as it is read from the file, four when it is shown.
@@ -332,54 +538,47 @@ pub(crate) mod tests {
             .unwrap();
         let bytes = bytes.into_inner();
         assert_eq!(shrink(&bytes).err(), Some(ArtworkError::Limit));
-        let shown = decode_and_resize(&bytes, SizeBucket::Shelf, 1.0);
+        let shown = decode_whole(&bytes);
         assert_eq!(shown.err(), Some(ArtworkError::Limit));
     }
 
     #[test]
     fn target_pixels_clamps_scale_and_covers_buckets() {
-        assert_eq!(target_pixels(SizeBucket::Shelf, 1.0), (200, 300));
-        assert_eq!(target_pixels(SizeBucket::Grid, 2.0), (520, 780));
-        assert_eq!(target_pixels(SizeBucket::Hero, 0.5), (640, 960));
+        assert_eq!(target_pixels(SizeBucket::Shelf, 1.0), (150, 225));
+        assert_eq!(target_pixels(SizeBucket::Grid, 2.0), (336, 504));
+        assert_eq!(target_pixels(SizeBucket::Row, 1.33), (64, 96));
+        assert_eq!(target_pixels(SizeBucket::OneSheet, 0.5), (380, 570));
         assert_eq!(target_pixels(SizeBucket::Backdrop, 10.0), (7680, 4320));
-        assert_eq!(target_pixels(SizeBucket::Still, f32::NAN), (480, 270));
-        assert_eq!(target_pixels(SizeBucket::Still, f32::INFINITY), (480, 270));
-        assert_eq!(target_pixels(SizeBucket::Profile, -1.0), (180, 180));
-        assert_eq!(target_pixels(SizeBucket::Shelf, 0.0), (200, 300));
+        assert_eq!(target_pixels(SizeBucket::Still, f32::NAN), (320, 180));
+        assert_eq!(target_pixels(SizeBucket::Still, f32::INFINITY), (320, 180));
+        assert_eq!(target_pixels(SizeBucket::Profile, -1.0), (72, 72));
+        assert_eq!(target_pixels(SizeBucket::Shelf, 0.0), (150, 225));
     }
 
     #[test]
     fn decodes_resizes_and_rejects_limits_and_bad_formats() {
         let small = make_png(64, 32, [20, 40, 80, 255]);
-        let decoded = decode_and_resize(&small, SizeBucket::Shelf, 1.0).unwrap();
+        let decoded = decode_whole(&small).unwrap();
         assert_eq!((decoded.width, decoded.height), (64, 32));
         assert_eq!(decoded.rgba.len(), 64 * 32 * 4);
 
         let large = make_png(400, 600, [100, 120, 140, 255]);
-        let downscaled = decode_and_resize(&large, SizeBucket::Shelf, 1.0).unwrap();
+        let downscaled = decode_whole(&large).unwrap();
         assert_eq!((downscaled.width, downscaled.height), (200, 300));
 
         let wide = make_png(600, 200, [10, 20, 30, 255]);
-        let down_wide = decode_and_resize(&wide, SizeBucket::Profile, 1.0).unwrap();
-        assert_eq!(down_wide.width, 180);
-        assert!(down_wide.height < 180);
+        let down_wide = decode_whole(&wide).unwrap();
+        assert_eq!((down_wide.width, down_wide.height), (200, 67));
 
         // BMP magic header is guessed as ImageFormat::Bmp and rejected before full decode.
         let bmp = b"BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00";
+        assert_eq!(decode_whole(bmp), Err(ArtworkError::InvalidImage));
         assert_eq!(
-            decode_and_resize(bmp, SizeBucket::Shelf, 1.0),
+            decode_whole(b"not an image"),
             Err(ArtworkError::InvalidImage)
         );
         assert_eq!(
-            decode_and_resize(b"not an image", SizeBucket::Shelf, 1.0),
-            Err(ArtworkError::InvalidImage)
-        );
-        assert_eq!(
-            decode_and_resize(
-                &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'],
-                SizeBucket::Shelf,
-                1.0
-            ),
+            decode_whole(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']),
             Err(ArtworkError::InvalidImage)
         );
 
@@ -405,10 +604,7 @@ pub(crate) mod tests {
         bomb.extend_from_slice(&0u32.to_be_bytes());
         bomb.extend_from_slice(b"IDAT");
         bomb.extend_from_slice(&crc32(b"IDAT"));
-        assert_eq!(
-            decode_and_resize(&bomb, SizeBucket::Shelf, 1.0),
-            Err(ArtworkError::Limit)
-        );
+        assert_eq!(decode_whole(&bomb), Err(ArtworkError::Limit));
         // Valid-dimension PNG header with empty IDAT fails inside `decode()`.
         let mut bad_body_ihdr = Vec::from(&b"IHDR"[..]);
         bad_body_ihdr.extend_from_slice(&4u32.to_be_bytes());
@@ -421,10 +617,7 @@ pub(crate) mod tests {
         bad_body.extend_from_slice(&0u32.to_be_bytes());
         bad_body.extend_from_slice(b"IDAT");
         bad_body.extend_from_slice(&crc32(b"IDAT"));
-        assert_eq!(
-            decode_and_resize(&bad_body, SizeBucket::Shelf, 1.0),
-            Err(ArtworkError::InvalidImage)
-        );
+        assert_eq!(decode_whole(&bad_body), Err(ArtworkError::InvalidImage));
     }
 
     #[test]
@@ -440,15 +633,15 @@ pub(crate) mod tests {
             (!crc).to_be_bytes()
         };
         let exact = make_png(200, 300, [10, 20, 30, 255]);
-        let kept = decode_and_resize(&exact, SizeBucket::Shelf, 1.0).unwrap();
+        let kept = decode_whole(&exact).unwrap();
         assert_eq!((kept.width, kept.height), (200, 300));
 
         let too_wide = make_png(201, 100, [10, 20, 30, 255]);
-        let fit_wide = decode_and_resize(&too_wide, SizeBucket::Shelf, 1.0).unwrap();
+        let fit_wide = decode_whole(&too_wide).unwrap();
         assert_eq!(fit_wide.width, 200);
 
         let too_tall = make_png(100, 301, [10, 20, 30, 255]);
-        let fit_tall = decode_and_resize(&too_tall, SizeBucket::Shelf, 1.0).unwrap();
+        let fit_tall = decode_whole(&too_tall).unwrap();
         assert_eq!(fit_tall.height, 300);
 
         // Valid-dimension 16-bit RGBA PNG (4096x2048 -> 64 MiB > 32 MiB limit) maps Limits error to ArtworkError::Limit.
@@ -463,24 +656,21 @@ pub(crate) mod tests {
         rgba16.extend_from_slice(&0u32.to_be_bytes());
         rgba16.extend_from_slice(b"IDAT");
         rgba16.extend_from_slice(&crc32(b"IDAT"));
-        assert_eq!(
-            decode_and_resize(&rgba16, SizeBucket::Backdrop, 1.0),
-            Err(ArtworkError::Limit)
-        );
+        assert_eq!(decode_to(&rgba16, (1920, 1080)), Err(ArtworkError::Limit));
 
         // JPEG and WebP codecs both decode cleanly within limits.
         let mut jpeg = Cursor::new(Vec::new());
         ImageBuffer::from_pixel(16, 16, image::Rgb([30u8, 60, 90]))
             .write_to(&mut jpeg, ImageFormat::Jpeg)
             .unwrap();
-        let jpeg_img = decode_and_resize(&jpeg.into_inner(), SizeBucket::Shelf, 1.0).unwrap();
+        let jpeg_img = decode_whole(&jpeg.into_inner()).unwrap();
         assert_eq!((jpeg_img.width, jpeg_img.height), (16, 16));
 
         let mut webp = Cursor::new(Vec::new());
         ImageBuffer::from_pixel(16, 16, Rgba([30u8, 60, 90, 255]))
             .write_to(&mut webp, ImageFormat::WebP)
             .unwrap();
-        let webp_img = decode_and_resize(&webp.into_inner(), SizeBucket::Shelf, 1.0).unwrap();
+        let webp_img = decode_whole(&webp.into_inner()).unwrap();
         assert_eq!((webp_img.width, webp_img.height), (16, 16));
 
         assert_eq!(check_dimensions(0, 10), Err(ArtworkError::Limit));

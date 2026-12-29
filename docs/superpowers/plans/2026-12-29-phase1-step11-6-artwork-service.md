@@ -112,7 +112,7 @@ The usual stored picture has at most 1920 pixels a side. The peak is measured in
 ### Task 1: Pictures in the Size of the Screen (`koma-artwork`)
 **Files:** `crates/koma-artwork/src/decode.rs`, `store.rs`, `lib.rs`
 
-- [ ] Write the tests, see them fail, then change `SizeBucket` (D3) and the scaling (D5).
+- [x] Write the tests, see them fail, then change `SizeBucket` (D3) and the scaling (D5).
 
 ```rust
 pub enum SizeBucket { Row, Candidate, Profile, UpNext, Shelf, Grid, Still, OneSheet, Backdrop }
@@ -126,8 +126,8 @@ pub fn decode_whole(bytes: &[u8]) -> Result<DecodedImage, ArtworkError>;
 pub fn process_bytes(bytes: &[u8]) -> Result<ArtworkAsset, ArtworkError>;
 ```
 
-- [ ] `decode_to`: for a picture of w × h and a box of tw × th keep the full height and h × tw / th of the width, or the full width and w × th / tw of the height, whichever fits, rounded and at least 1. Crop in the middle, and only then `resize_exact` to the box if one side is larger than it. The arithmetic is in `u64`.
-- [ ] `decode_whole` is today's `decode_and_resize` with a fixed size, so the values of 5a stay the same. `decode_and_resize` goes. Limits and errors stay.
+- [x] `decode_to`: for a picture of w × h and a box of tw × th keep the full height and h × tw / th of the width, or the full width and w × th / tw of the height, whichever fits, rounded and at least 1. Crop in the middle, and only then `resize_exact` to the box if one side is larger than it. The arithmetic is in `u64`.
+- [x] `decode_whole` is today's `decode_and_resize` with a fixed size, so the values of 5a stay the same. `decode_and_resize` goes. Limits and errors stay.
 
 **Tests:** `boxes_match_the_theme` (reads `koma-ui/ui/theme/size.slint` with `include_str!` and compares `still`, `poster-shelf`, `poster-grid`, `cast-face` and `one-sheet-poster`; the others have no token and are compared with fixed numbers), `a_large_picture_fills_the_box_exactly` (a wide and a tall source, both with other proportions than the box), `the_middle_is_kept` (coloured edges are cut off on both sides, for width and for height), `corners_keep_their_place`, `a_small_picture_is_cropped_and_not_enlarged` (800 × 450 for 336 × 504 gives 300 × 450, and one that is too small on both sides), `the_exact_size_is_unchanged`, `no_picture_is_larger_than_its_box` (a table of odd shapes, among them 8192 × 1 and 1 × 8192; none is empty), `the_placeholder_and_colour_see_the_whole_picture` (a backdrop with coloured outer thirds, through `Pictures`), `the_whole_picture_keeps_its_shape`.
 
