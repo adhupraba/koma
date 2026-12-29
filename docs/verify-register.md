@@ -107,6 +107,10 @@ spikes, implementation checks). Spikes are listed in the [roadmap](roadmap.md#ph
 | V-114 | Mapped upload memory is slow to read, so the canvas is composed in normal memory | [subtitle upload design §3](superpowers/specs/2026-12-24-subtitle-upload-design.md#3-approach) | only if composing straight into the buffer is considered | Claude | Open |
 | V-109 | 60 s of packets before the playhead are enough to rebuild PGS, VobSub and DVB cues after a seek in real Matroska and MPEG-TS files | [bitmap.rs](../crates/koma-player/src/subtitles/bitmap.rs), [README](../crates/koma-player/README.md) | with the owner's files (not run in step 6d, which used synthetic clips only) | Claude | Open |
 | V-121 | Koma's own libass patch applies and builds with the system `patch` and compilers on macOS and Windows (MSVC), and its tests pass there | [ADR-0068](adr/0068-koma-patch-bounding-libass-memory.md) | the first CI run of the change that builds FFmpeg and runs `koma-subs` on both | Claude | Open |
+| | **Library and watching** | | | | |
+| V-128 | On Windows (NTFS), whether `notify` reports a last-write change on a top-level folder (such as `Films`) when a file inside it (`Films/a.mkv`) changes, causing `WatchPlan` to turn a folder change into a `FullRescan` | [koma-library README](../crates/koma-library/README.md), [watch_plan.rs](../crates/koma-library/src/watch_plan.rs) | check on a Windows machine with real NTFS folder events | Claude | Open |
+| V-129 | Whether the Unix device number (`MetadataExt::dev`) stays stable across looks on FUSE, the Flatpak document portal and mounted network file systems (D14) | [koma-sources README](../crates/koma-sources/README.md), [source_states.rs](../crates/koma-library/src/source_states.rs) | check on real FUSE, Flatpak document portal and network mounts | Claude | Open |
+| V-130 | Whether `notify` reports a renamed watched root on Windows | [koma-library README](../crates/koma-library/README.md), [watch.rs](../crates/koma-library/src/watch.rs) | check on a Windows machine by renaming a watched root folder | Claude | Open |
 
 ## Closed on 2026-12-29
 Closed by the measurements of step 11, pull request 6a.

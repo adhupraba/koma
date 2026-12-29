@@ -113,7 +113,7 @@ What comes back finds its state, also under another item id. State belongs to th
 |---|---|---|
 | D19 | One scan at a time, one waiting request for each source; "whole source" replaces folders. The clean-up goes first, then the user's wishes, then the oldest. While a video plays no automatic scan **starts**. | Requests cannot pile up, and playback comes first. Removing a source interrupts its scan; the clean-up after it also catches what that scan still wrote. |
 | D20 | A source whose files were all deleted by the user looks like an empty mount point and stays Empty until it gets a file or is removed. The words fit both: "Koma finds no files in Films. If it is on a drive, connect the drive and try again. Its titles stay in your library until you remove the source." | Koma cannot tell the two apart. |
-| D21 | One scan remembers at most **500,000** files. Beyond that it is incomplete, and nothing is marked as missing. | The scanner keeps all names in memory without a limit today. |
+| D21 | One scan remembers at most **500,000** entries (files and folders of any kind). Beyond that it is incomplete, and nothing is marked as missing. | The scanner keeps all names in memory without a limit today. |
 
 ### Jobs, providers and time
 
@@ -173,7 +173,7 @@ On 2026-12-29 in the code of `main` (3fa02bb, and again e89dabe with 5b), of the
 | 5c | `Databases::queue_old_details(&self, now: SystemTime) -> Result<(), DbError>`. It also takes matched and kept titles whose `enriched` is `NULL`, so a lost job comes back within a day | 18 |
 | 5c | Before an enrichment saves, completes or defers, it checks inside the transaction that key and state are those it has read (`JobWrite::item_is`, `settle` in `enrich.rs`); otherwise the job stays as the change left it | 1, 2, 18 |
 | 5c | `enriched` is a time only when the provider answered (`Saved`), and every change of the key clears it; tries for a picture alone are counted apart from `attempts` (`Job::misses`) | 1, 18, 26 |
-| 5c | `JobStore::folder_is_shared(&self, item: ItemId, source: SourceId, folder: Option<&VPath>) -> Result<bool, StoreError>`, `None` for the root | 26 |
+| 5c | `JobStore::folder_is_shared(&self, item: ItemId, source: SourceId, folder: Option<&VPath>, by_shows: bool) -> Result<bool, StoreError>`, `None` for the root; `is_season_folder` takes the folder above | 26 |
 | 5c | `keep_url` gives the stored picture when the new one cannot be loaded or written; only network errors, 429 and 502 to 504 silence a host | 17 |
 | 5c | A folder whose name holds a title **and** a season ("Bloom S01") is the folder of the show (finding 6 of its review, still open at 46e5103) | 26 |
 | 5c | `JobServices { source, probe, search, enrich }`, `EnrichServices { details, pictures }`; a missing service leaves its jobs untouched; enrichment waits while something plays. `defer_job` is private to `jobs.rs` | 1, 2, 16, 17 |
@@ -320,7 +320,8 @@ pub struct SourceNow { pub id: SourceId, pub state: SourceState, pub scan: ScanN
 pub struct SourcesNow { pub revision: u64, pub sources: Vec<SourceNow> }
 
 // koma-ui
-pub struct SourceTile { pub id: SourceId, pub name: String, pub items: u32 }
+pub enum SourceKind { Local }
+pub struct SourceTile { pub id: SourceId, pub kind: SourceKind, pub name: String, pub items: u32 }
 pub struct FilesData { pub visit: u64, pub sources: Vec<SourceTile>, pub favourites: Vec<VPath> }
 /// What the library knows of a folder. The folder on the disk comes on its own.
 pub struct FolderData { pub visit: u64, pub titles: Vec<TitleRow>, pub videos: Vec<VideoRow> }
@@ -329,7 +330,7 @@ pub struct VideoRow { pub path: VPath, pub item: ItemId }
 pub struct FolderListing { pub visit: u64, pub folders: Vec<VPath> }
 pub struct LibraryData { pub visit: u64, pub films: u32, pub episodes: u32, pub others: u32, pub review: u32, pub updated: Option<SystemTime>, pub sources: Vec<SourceTile>, pub folders: Vec<SourceFolder> }
 pub struct SettingsData { pub offline: bool, pub notice_seen: bool }
-pub struct ScanSummary { pub source: SourceId, pub available: bool, pub added: usize, pub missing: usize, pub complete: bool }
+pub struct ScanSummary { pub source: SourceId, pub available: bool, pub added: usize, pub returned: usize, pub missing: usize, pub complete: bool }
 ```
 
 - [x] `Debug` by hand where a name, title or path is inside (ADR-0028).
@@ -452,7 +453,8 @@ impl SourceStates {
 ```
 
 - [x] The rules of D17. `device` needs only `std::os::unix::fs::MetadataExt`.
-- [x] The device number is taken over only by a look that says `Back` or `Replaced`, which is when the scan is asked for. A look within the hour says `AsBefore` and keeps the old number.
+- [x] `WatchCall::{List, Watch}`, `LONGEST_WATCH` (1 minute), `call_begins` and `call_ended` time watch-thread calls outside a look, so a hanging call marks the source `Away`.
+- [x] The device number is taken over only by a look that says `Back` or `Replaced`, which is when the scan is asked for. A look within the hour says `AsBefore` and keeps the old number. When the last finished look was already `Connected`, a same-device slow look and a changed-device look each return `Back` at most once an hour under their own timer.
 - [x] A look that ends for a removed source is ignored.
 
 **Tests:** `an_empty_root_with_known_files_is_empty`, `an_empty_new_folder_is_connected`, `a_look_that_hangs_makes_it_away` (after 10 s, without any message; it comes back when the look ends), `a_scan_of_a_source_that_hangs_is_stuck`, `a_listing_that_hangs_is_stuck_although_the_root_answers` (one millisecond before 30 s and at 30 s; many short listings that take longer together are not; it runs again when the listing ends), `each_snapshot_has_a_higher_revision`, `another_device_is_replaced`, `a_device_that_changes_each_time_counts_once_an_hour`, `a_change_of_device_within_the_hour_is_made_up_for` (the look after the hour says `Replaced`), `the_first_look_counts_as_back`, `a_late_look_of_a_removed_source_is_ignored`; in `koma-sources` `a_root_that_is_a_file_is_an_error`, `a_look_reads_no_whole_folder` (a private part takes the iterator).
@@ -579,6 +581,7 @@ impl Starter {
 - [ ] One lock holds the handles and the flag "stopping". `finish_store` and `join_within` take the handles **out**, release the lock and join then. `set_sources` after `stop` returns at once and starts nothing.
 - [ ] `join_workers` of 6b gets one more closure, for `Workers::join_within`. It runs after the start-up worker and before artwork with what is left of the limit, and its `false` makes the first value of the result `false`. The log line in `finish_shutdown` then no longer names only the start-up worker.
 - [ ] `Times` holds the long times (10 s, 5 min, 30 s, 6 h) with `Default`; only tests pass others.
+- [ ] Call `SourceStates::set_has_files` before the first look for each source, so an empty mount point does not count as `Connected` until the next look.
 
 **Tests:** `nothing_starts_after_stop` (stop at each step of the start), `stop_with_a_waiting_add_source_ends` (the store is held at a gate, a source is waiting, `stop` and `finish_store` are called, the gate opens: the source is saved, no thread is started, all within the limit), `a_writer_that_hangs_keeps_the_databases`, `a_watch_thread_that_hangs_does_not`, `a_late_artwork_worker_holds_no_databases` (it hangs with `missing` and `wake` in its hands; `Arc::try_unwrap` works), `a_forgotten_clone_is_unjoined`, `the_threads_have_their_names`.
 
@@ -636,6 +639,7 @@ Event::LibrarySetAside(Result<(), DbError>)
 **Files:** new `crates/koma-app/src/watch_thread.rs`
 
 - [ ] The loop, with the function that makes a watcher passed in: `look_begins`, look, `look_ended`, states to the `Outbox` when they changed. `Back`, `Replaced` or `rewatch`: drop the old watcher, make a new one, then `ask_back` (D15, D18). Then `WatchInbox::wait` until the earliest of: something due, the next look, the next full scan.
+- [ ] Remember whether a watcher currently exists: if making one fails with `PathNotFound` and the next look succeeds, make one then. Bracket `FolderWatcher::new` (`WatchCall::Watch`) and `ListWish` (`WatchCall::List`) with `SourceStates::call_begins` / `call_ended`.
 - [ ] A listing goes to the `Outbox` with the number of its visit. While it hangs, the page shows what the library knows.
 - [ ] `incomplete`, `ended` and a watcher that cannot be made: `set_hourly`, a scan every hour with a new try, `NotWatched` once for each source and start. `PathNotFound` is Away and not this case.
 - [ ] `Workers::set_sources` compares by id: a new source gets a thread, a removed one gets `stop` and its handle is kept for the end, one that stays gets the new left-out folders.
@@ -846,7 +850,7 @@ CREATE TABLE beside_files (
 ) STRICT, WITHOUT ROWID;
 ```
 
-- [ ] First look at how 5c decides which folder belongs to a show and when it is shared (`beside.rs`, `folder_is_shared`), and use the same functions here.
+- [ ] First look at how 5c decides which folder belongs to a show and when it is shared (`beside.rs`, `folder_is_shared` with its fourth argument `by_shows`, and `is_season_folder` with the folder above), and use the same functions here.
 - [ ] The walk keeps entries of the kind `File` that end in `.nfo` or have a recognised picture name. They count against `MOST_FILES`.
 - [ ] `beside_changes.rs` is a pure function from the known files, the found files, the listed folders and the videos to "save", "forget" and "videos concerned" (D30). A file is forgotten only when its folder **was listed** without it, or is gone by the rule that the scanner has for videos.
 - [ ] Batches of 64 after the videos were written; the rows and `beside_changed` for their videos are in **one** transaction. What an interrupt leaves out, the next scan finds.

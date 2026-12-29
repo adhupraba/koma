@@ -1,16 +1,27 @@
 //! What `koma-app` gives the pages of Files and Library to show. Nothing here is read from a database or a disk by the
 //! pages themselves. `Debug` leaves out every name, title and path (ADR-0028).
+#![forbid(unsafe_code)]
 
 use std::fmt;
 use std::time::SystemTime;
 
 use koma_core::{ItemId, SourceFolder, SourceId, VPath};
 
+/// What kind of place a source is, for its icon and label on the Files page (UI spec §2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SourceKind {
+    /// A folder on this computer.
+    Local,
+}
+
 /// A source on the Files or the Library page.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SourceTile {
     /// The source.
     pub id: SourceId,
+    /// What kind of place it is.
+    pub kind: SourceKind,
     /// What it is called.
     pub name: String,
     /// How many titles it has.
@@ -21,6 +32,7 @@ impl fmt::Debug for SourceTile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SourceTile")
             .field("id", &self.id)
+            .field("kind", &self.kind)
             .field("items", &self.items)
             .finish_non_exhaustive()
     }
@@ -176,6 +188,8 @@ pub struct ScanSummary {
     pub available: bool,
     /// New video files.
     pub added: usize,
+    /// Previously missing video files that appeared again.
+    pub returned: usize,
     /// Video files that are not there any more.
     pub missing: usize,
     /// Whether everything was looked at.
@@ -192,6 +206,7 @@ mod tests {
         let path = |path: &str| VPath::new(source, path).unwrap();
         let drive = SourceTile {
             id: source,
+            kind: SourceKind::Local,
             name: "Secret drive".to_owned(),
             items: 4,
         };
@@ -204,8 +219,16 @@ mod tests {
             path: path("Secret folder/secret.mkv"),
             item: ItemId(3),
         };
+        let summary = ScanSummary {
+            source,
+            available: true,
+            added: 2,
+            returned: 3,
+            missing: 1,
+            complete: true,
+        };
         let shown = format!(
-            "{:?}{:?}{:?}{:?}{:?}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
             drive,
             FilesData {
                 visit: 1,
@@ -236,11 +259,13 @@ mod tests {
                     favourite: false,
                 }],
             },
+            summary,
         );
         assert!(!shown.to_lowercase().contains("secret"), "{shown}");
         // What tells one from another stays.
         for part in [
             "SourceId(7)",
+            "kind: Local",
             "ItemId(9)",
             "ItemId(3)",
             "items: 4",
@@ -249,6 +274,7 @@ mod tests {
             "videos: 1",
             "folders: 1",
             "visit: 4",
+            "returned: 3",
         ] {
             assert!(shown.contains(part), "{part} in {shown}");
         }

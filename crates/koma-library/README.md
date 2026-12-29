@@ -25,8 +25,8 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - `scan::scan_folders(folders, media, store, now, interrupt) -> ScanReport`: scans some folders of one source, of which
   none lies in another, without calling `listed`. It reads the files of the source once, checks the source root and the
   ancestor chain of each folder, and adds the reports up; a root that cannot be reached ends it.
-- `scan::MOST_FILES` (500,000): the most video files that one scan remembers. Beyond that the report says `too_many`,
-  the scan is incomplete and nothing is marked as gone.
+- `scan::MOST_FILES` (500,000): the most entries (files and folders of any kind) that one scan remembers. Beyond that
+  the report says `too_many`, the scan is incomplete and nothing is marked as gone.
 - `fingerprint::WINDOW` (64 KiB) and `fingerprint::compute(stream, expected_size) -> Result<Option<[u8; 32]>, SourceError>`:
   computes the SHA-256 fingerprint over the first and last 64 KiB (whole file up to 128 KiB, `Ok(None)` for 0-byte
   files or size mismatches, [ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)).
@@ -34,11 +34,14 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing and matching through `koma_core::JobStore`,
   `MediaSource`, `MediaProbe` and `TitleSearch`, retrying transient failures with exponential backoff up to one hour
   ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)).
-- `source_states::{SourceStates, Seen}`: which source can be used. A source is `Checking` until a look at its root has
-  ended, then `Connected`, `Empty` (the root is empty and the library knows files of it) or `Away` (it cannot be
-  listed, or a look has been running for 10 s). A look that ends says whether the source is `Back` or whether another
-  device lies at its root (`Replaced`, at most once an hour). `all(now)` gives a `SourcesNow` in which the scanned
-  source is `Stuck` when it is away or one listing has been running for 30 s. The time is passed in.
+- `source_states::{SourceStates, Seen, WatchCall, LONGEST_LOOK, LONGEST_LISTING, LONGEST_WATCH, BETWEEN_REPLACEMENTS}`:
+  which source can be used. A source is `Checking` until a look at its root has ended, then `Connected`, `Empty` (the root
+  is empty and the library knows files of it) or `Away` (it cannot be listed, or a look has been running for 10 s, a
+  `WatchCall::List` for 30 s, or a `WatchCall::Watch` for 1 minute). A look that ends says whether the source is `Back`
+  (when the last finished look was already `Connected`, a same-device slow look and a changed-device look each return
+  `Back` at most once an hour under their own timer) or whether another device lies at its root (`Replaced`, at most
+  once an hour). `all(now)` gives a `SourcesNow` in which
+  the scanned source is `Stuck` when it is away or one listing has been running for 30 s. The time is passed in.
 - `scan_queue::{ScanQueue, ScanTask}`: one waiting request for each source. The whole source takes in folders, and more
   than 16 folders become the whole source. `next(playing, usable)` gives the clean-up first, then what the user asked
   for, then the oldest; a source that cannot be used keeps its request, and while a video plays only what the user asked
@@ -51,7 +54,11 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   source recursively via `notify` 9.0.1 and writes into a `WatchInbox`, which holds the plan and one slot for each wish
   (look, listing, left-out folders, stop). One thread waits on it with `wait(until)`. The inbox tells when the root itself
   was moved or deleted (`rewatch`), when the system's watch limit left folders out (`incomplete`) and when the watcher
-  reports nothing any more (`ended`). Errors are mapped by `ErrorKind` without OS paths (ADR-0028).
+  reports nothing any more (`ended`). Lost events (`Flag::Rescan`) set `rewatch` when the resulting `FullRescan` is
+  handed out (at most once per scan, and only for the newest watcher). Errors are mapped by `ErrorKind` without OS paths
+  (ADR-0028). **[Verify]** On Windows (NTFS), whether `notify` reports a last-write change on a top-level folder when a
+  file inside it changes (turning it into a `FullRescan`; V-128), and whether `notify` reports a renamed watched root
+  (V-130).
 
 ## Invariants
 - `name`, `score` and `title` are pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
@@ -69,8 +76,9 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   before returned, changed or new files are saved.
 - `watch` keeps no queue of events: whatever `notify` reports goes into the plan, which holds at most 16 folders. No
   lock of the inbox is held while anything else is called, and the waiting thread is woken only for an earlier time than
-  it sleeps for. A new watcher drops what the older one had to say about itself. `Debug` of `WatchAction` and `ListWish`
-  leaves folders out.
+  it sleeps for. A new watcher drops what the older one had to say about itself. `WatchPlan` compares only excluded
+  folder paths of its own source, so favourite toggles and order changes ask for no scan. `Debug` of `WatchAction` and
+  `ListWish` leaves folders out.
 - Never panics. `title` is empty only when the path names nothing.
 - The file's own name wins over its folders, except for a short form of a film or episode that its folder names in full;
   a bonus file takes nothing from them.
