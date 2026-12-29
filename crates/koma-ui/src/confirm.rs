@@ -22,6 +22,21 @@ pub enum ConfirmKind {
     RefreshDetails,
 }
 
+/// The most characters of a source's name that a question shows. The title stays above what scrolls, so an endless name
+/// would push the buttons off the sheet.
+const NAME_LIMIT: usize = 80;
+
+/// A name as a question shows it: on one line, and cut after [`NAME_LIMIT`] characters.
+fn shortened(name: &str) -> String {
+    let breaks =
+        |character: char| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}');
+    let name = name.replace(breaks, " ");
+    if name.chars().nth(NAME_LIMIT).is_none() {
+        return name;
+    }
+    name.chars().take(NAME_LIMIT - 1).chain(['…']).collect()
+}
+
 /// A question, ready to show.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConfirmPrompt {
@@ -40,7 +55,7 @@ impl ConfirmPrompt {
     #[must_use]
     pub fn remove_source(source: SourceId, name: &str, strings: &Strings) -> Self {
         Self {
-            title: strings.format("confirm-remove-title", &[("name", name.into())]),
+            title: strings.format("confirm-remove-title", &[("name", shortened(name).into())]),
             consequence: strings.text("confirm-remove-consequence"),
             action: strings.text("confirm-remove-action"),
             kind: ConfirmKind::RemoveSource(source),

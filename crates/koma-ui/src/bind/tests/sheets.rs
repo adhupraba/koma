@@ -145,6 +145,60 @@ fn the_confirm_sheet_has_labels_and_a_focus_order() {
     assert_eq!(owner.stage.sheet_phases(), [Phase::Leaving]);
 }
 
+/// The left and upper edge, the width and the height of the element with this label and role.
+fn place(stage: &Stage, label: &str, role: AccessibleRole) -> [f32; 4] {
+    let mut all = ElementHandle::find_by_accessible_label(&stage.window, label);
+    let element = all
+        .find(|element| element.accessible_role() == Some(role))
+        .unwrap_or_else(|| panic!("no element {label}"));
+    let (place, size) = (element.absolute_position(), element.size());
+    [place.x, place.y, size.width, size.height]
+}
+
+#[test]
+fn a_long_name_wraps_in_the_title_and_the_buttons_stay_on_the_sheet() {
+    let mut owner = Owner::new();
+    let middle = |[_, y, _, height]: [f32; 4]| y + height / 2.0;
+    let mut one_line = 0.0;
+    // A short name, a long one of words, and a long one that has no place to break at.
+    let names = [
+        "Travel drive".to_owned(),
+        "Family films and holiday recordings on the old network drive in the attic".to_owned(),
+        "Family_films_and_holiday_recordings_".repeat(3),
+    ];
+    for name in names {
+        assert!(owner.ask_to_remove(7, &name));
+        let title = ConfirmPrompt::remove_source(SourceId(7), &name, &Strings::english()).title;
+        let panel = place(&owner.stage, &title, AccessibleRole::Groupbox);
+        let text = place(&owner.stage, &title, AccessibleRole::Text);
+        let close = place(&owner.stage, "Close", AccessibleRole::Button);
+        if one_line == 0.0 {
+            one_line = text[3];
+            // As a title of one line has stood all along: the button at the top of the head.
+            assert!(near(close[1] - panel[1], 22.0), "{close:?} {panel:?}");
+        } else {
+            assert!(text[3] > one_line + 10.0, "{title}: {text:?}");
+        }
+        // The button stays beside the middle of the title, and nothing leaves the sheet.
+        assert!(near(middle(close), middle(text)), "{close:?} {text:?}");
+        for button in ["Close", "Cancel", "Remove"] {
+            let [x, y, width, height] = place(&owner.stage, button, AccessibleRole::Button);
+            assert!(
+                x >= panel[0] && x + width <= panel[0] + panel[2],
+                "{button}"
+            );
+            assert!(
+                y >= panel[1] && y + height <= panel[1] + panel[3],
+                "{button}"
+            );
+        }
+        assert!(text[0] + text[2] <= close[0], "{text:?} {close:?}");
+        owner.stage.press(SlintKey::Escape);
+        assert_eq!(owner.confirmed(), []);
+        owner.stage.pass(300);
+    }
+}
+
 #[test]
 fn escape_cancels_a_removal() {
     let mut owner = Owner::new();

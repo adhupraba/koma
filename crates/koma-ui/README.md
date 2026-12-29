@@ -35,7 +35,7 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which
   opens the confirm sheet and remembers what it asked: `acted` gives the kind that was shown if the action was chosen,
   and every other way to close is Cancel (`closed`). While one question is open, no other replaces it; a sheet that
-  has closed does not count as open, also if `closed` was never called. (UI spec §3).
+  has closed does not count as open, also if `closed` was never called. Names are cut after 80 characters (UI spec §3).
 - `notice` — `NOTICE_SHEET`, `Notice` and `NoticeClosed`: the notice of the first start. `show_if_due` opens it when it
   was not seen and no other sheet is open; the owner asks again after a sheet closed. `acted` and `closed` give
   `NoticeClosed` once, with `open_settings` for the button that leads there; `look` gives it too when the sheet is gone

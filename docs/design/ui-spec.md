@@ -215,6 +215,7 @@ grouped rows (title, one-line explanation, control on the right).
 ## 3. Sheets
 All sheets: scrim `scrim-modal`, panel `velvet` (glass over the player), radius 18, title in `type-sheet-title`
 with a round close button, fade + scale from 0.92 (`motion-sheet`), and the same animation in reverse when closing.
+A long title wraps, and the close button stays beside its middle.
 Esc or a scrim click closes. Focus stays inside the open sheet. A sheet takes at most 86% of the window's height; what
 does not fit scrolls below the title, with a thin bar at the right, and the focused element scrolls into view.
 No sheet has a hairline around it, a glass one neither; menus, toasts and tooltips have one.
@@ -235,7 +236,7 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
    ("Refresh", "Remove"). Closing it in any way is **Cancel**. The two questions, their words **[Call]**:
    - **Remove source**, "Remove Travel drive?": "Its films and shows leave your library. The files on the drive are not
      touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten."
-     **Remove**.
+     **Remove**. A name of more than 80 characters is cut and ends in "…", so that the buttons stay on the sheet.
    - **Refresh metadata**, "Refresh all metadata?": "Koma asks again for the details of the films and shows it found
      online, and gets artwork that is missing or new. What you see now stays until the answers arrive, and your watch
      history is kept." **Refresh**.

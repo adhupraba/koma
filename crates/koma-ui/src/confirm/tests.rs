@@ -107,6 +107,31 @@ fn an_open_question_is_not_replaced() {
     );
 }
 
+#[test]
+fn a_long_name_is_cut_so_that_the_question_stays_short() {
+    let eighty = "abcdefgh".repeat(10);
+    assert_eq!(shortened(&eighty), eighty);
+    let longer = format!("{eighty}i");
+    let cut = format!("{}…", &eighty[..79]);
+    assert_eq!(shortened(&longer), cut);
+    assert_eq!(remove(7, &longer).title, format!("Remove {cut}?"));
+}
+
+#[test]
+fn a_name_is_cut_between_characters() {
+    // Characters of two, three and four bytes: the limit counts them, not their bytes.
+    let eighty = "é映🎬a".repeat(20);
+    assert_eq!(shortened(&eighty), eighty);
+    let kept: String = eighty.chars().take(79).collect();
+    assert_eq!(shortened(&format!("{eighty}é")), format!("{kept}…"));
+}
+
+#[test]
+fn a_name_cannot_break_the_title_into_lines_of_its_own() {
+    let name = "a\nb\r\tc\u{2028}d\u{2029}e f";
+    assert_eq!(shortened(name), "a b  c d e f");
+}
+
 /// The message that a sheet closed is lost: the sheet goes in the shell and `closed` is not called.
 #[test]
 fn a_lost_close_message_does_not_keep_the_next_question_away() {
