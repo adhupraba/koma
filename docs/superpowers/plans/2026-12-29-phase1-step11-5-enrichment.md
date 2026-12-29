@@ -316,11 +316,11 @@ impl PictureStore for Pictures<'_> { /* below */ }
 ### Task 6: What the TMDB Client Leaves Out (`koma-metadata`)
 **Files:** `crates/koma-metadata/src/tmdb.rs`
 
-- [ ] `TmdbCast` and `TmdbCrew` read `profile_path`; the photo is `image_url("w185", …)`. `map_credits` uses the jobs of D21. `TmdbShow` reads `created_by`, whose names become writers before the others.
-- [ ] `TmdbEpisode` reads `crew` and maps it the same way, without photos. `guest_stars` is not read (D20).
-- [ ] `released` of films, shows and episodes through `full_date`.
-- [ ] Pictures: `poster_path` and `backdrop_path` get the language of the request, because TMDB chose them for it (D18). A path that ends in `.svg`, in any case, is left out: the decoder cannot read it. A still gives two candidates, `w780` and then `original` (D31).
-- [ ] Look up an id of another catalogue:
+- [x] `TmdbCast` and `TmdbCrew` read `profile_path`; the photo is `image_url("w185", …)`. `map_credits` uses the jobs of D21. `TmdbShow` reads `created_by`, whose names become writers before the others.
+- [x] `TmdbEpisode` reads `crew` and maps it the same way, without photos. `guest_stars` is not read (D20).
+- [x] `released` of films, shows and episodes through `full_date`.
+- [x] Pictures: `poster_path` and `backdrop_path` get the language of the request, because TMDB chose them for it (D18). A path that ends in `.svg`, in any case, is left out: the decoder cannot read it. A still gives two candidates, `w780` and then `original` (D31).
+- [x] Look up an id of another catalogue:
 
 ```rust
 /// The film or show that has this id at `IMDb` or `TheTVDB`, if there is exactly one. An answer that will stay the
@@ -332,14 +332,14 @@ pub fn find(&self, ids: &ExternalIds, kind: SearchKind, interrupt: &Interrupt) -
 ```
 
   `/find/{id}` with `external_source=imdb_id`, else `tvdb_id` for a show; without a usable id `Ok(None)` and no request. An IMDb id must have the form that `nfo.rs` checks before it goes into a path. The answer goes through `cached_get`.
-- [ ] `impl MetadataError { pub(crate) fn is_final(&self) -> bool }` for D7: `HttpStatus` from 400 to 499 without 401, 403, 408 and 429.
-- [ ] `pub fn language(&self) -> &str` for Task 7.
+- [x] `impl MetadataError { pub(crate) fn is_final(&self) -> bool }` for D7: `HttpStatus` from 400 to 499 without 401, 403, 408 and 429.
+- [x] `pub fn language(&self) -> &str` for Task 7.
 
 **Tests:** `credits_have_their_roles_and_photos`, `creators_come_first_among_the_writers`, `an_episode_has_its_crew`, `released_is_the_full_date`, `the_first_choice_has_the_language_of_the_request`, `svg_logos_are_left_out`, `an_id_of_another_catalogue_finds_the_title`, `two_or_no_titles_find_nothing`, `an_id_that_is_none_is_not_sent`, `a_refused_id_finds_nothing` (400, 404 and 422; but 401, 429, 500 and a timeout are errors), `a_still_has_a_second_address`.
 
 **Verify:** `cargo test -p koma-metadata`
 
-- [ ] Count the mutants (Global Constraints).
+- [x] Count the mutants (Global Constraints).
 
 ### Task 7: Joining NFO and Providers (`koma-metadata`)
 **Files:** `crates/koma-metadata/src/merge.rs`, new `crates/koma-metadata/src/catalogue.rs`, `lib.rs`

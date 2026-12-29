@@ -353,9 +353,12 @@ fn is_default_attr(node: Node<'_, '_>) -> bool {
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
-fn is_imdb_id(text: &str) -> bool {
+// Real ids have nine or ten letters. The limit keeps a file from putting a long text into the database and an address.
+const MAX_IMDB_ID_LETTERS: usize = 20;
+
+pub(crate) fn is_imdb_id(text: &str) -> bool {
     let bytes = text.as_bytes();
-    bytes.len() >= 3
+    (3..=MAX_IMDB_ID_LETTERS).contains(&bytes.len())
         && (bytes[0] == b't' || bytes[0] == b'T')
         && (bytes[1] == b't' || bytes[1] == b'T')
         && bytes[2..].iter().all(u8::is_ascii_digit)
@@ -950,6 +953,8 @@ mod tests {
         assert!(!is_imdb_id("tt12a"));
         assert!(is_imdb_id("tt123"));
         assert!(is_imdb_id("TT123"));
+        assert!(is_imdb_id(&format!("tt{}", "1".repeat(18))));
+        assert!(!is_imdb_id(&format!("tt{}", "1".repeat(19))));
     }
 
     #[test]
