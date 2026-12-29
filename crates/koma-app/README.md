@@ -8,6 +8,10 @@ rotating log, crash reports (with caught shutdown panics marked non-fatal), spla
 database opening with the recovery sheet and post-first-frame integrity check, and staged shutdown under a 3 s watchdog
 ([design](../../docs/superpowers/specs/2026-12-28-step11-app-integration-design.md)).
 
+Since pull request 6b ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md)) it has the
+artwork service, which loads stored pictures on two threads and hands them to the frame as textures. No screen asks it
+for a picture yet.
+
 It also verifies that its bundled native libraries (`koma-ffmpeg`, `koma-subs`, and `koma-audio`) load at run time
 (`--check-runtime`), so that packaging, signing and releases can be built and verified
 ([plan 1b](../../docs/superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md),
@@ -36,12 +40,19 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `cli::{parse, Action, Launch, UsageError}` — the command line.
 - `run::{run, run_headless, finish, Host, SessionContext, Ended}` — folders, crash hook, single-instance lock with
   second-launch hand-over (`Ended::HandedOver` exits 0 silently), log, session marker, session runner, end of log, and
-  lock release (kept held on `Ended::Unjoined` per ADR-0066).
+  lock release (kept held on `Ended::Unjoined` per ADR-0066). `SessionContext.pictures` is the store of pictures, a
+  `DiskCache` in the folder `artwork` of the cache folder, or `None` when that cannot be used.
+- `artwork::{Artwork, Bin, Loaded, load_picture}` — the artwork service. `Artwork::start(load, wake, missing)` starts
+  `koma-art-1` and `koma-art-2`. A page calls `want(page, pictures)` and `picture(id)`; the rendering notifier calls
+  `on_phase(phase, upload, retire)`, which is `before_frame` before a frame and `clear` at teardown; `retry(item)` asks
+  again after an item was enriched; `bin()` gives a way to drop something on a worker; `stop` and `join_within(limit)`
+  end the threads. `load_picture` reads, decodes, scales and stages one picture, and asks for the interrupt before each
+  step.
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
-- `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT}` —
-  missing-GPU dialog text, restore-question request/reply bridge, and async `koma-startup` worker thread with
-  post-first-frame gate and bounded join.
+- `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,
+  join_workers}` — missing-GPU dialog text, restore-question request/reply bridge, async `koma-startup` worker thread
+  with post-first-frame gate and bounded join, and the one limit that it and the artwork workers share at the end.
 - `logfile::LogFiles` — `koma.log` and four older files of 10 MiB (`LOG_FILES`, `LOG_FILE_BYTES`).
 - `logging::{LogThread, LogLines, subscriber, subscribe}` — the thread `koma-log`; only Koma's crates are recorded.
 - `crash::{install_hook, catch_non_fatal, CrashFolder, report, safe_message, safe_place, safe_backtrace}` — crash
@@ -53,6 +64,24 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `shutdown::{Shutdown, Stage, start_watchdog, SHUTDOWN_LIMIT}` — the stages of the end
   ([ADR-0066](../../docs/adr/0066-named-threads-instead-of-tokio.md)).
 - `gpu.rs`, `window.rs`, `main.rs` — logic-free binary wiring (coverage exclusions).
+
+## Artwork service
+The UI thread owns `Artwork`. It shares with its two threads a queue of what is wanted
+([`koma-artwork`](../koma-artwork/README.md)), and never holds the lock of it while it calls, drops or waits for
+anything. A picture that is missing, expired or broken in the store is reported once, for each item that shares it, and
+again only after `retry` or after it was loaded. A load that was interrupted is not finished, so it starts again when
+the picture is wanted again. A picture that cannot be uploaded, or has no room beside the wanted ones, is set aside
+until some picture leaves the wanted set. The threads drop what the GPU has finished with, so the UI thread does not.
+
+Rules for callers:
+- Take a picture out of the models **before** it is no longer wanted: a texture that leaves the cache is freed a frame
+  later.
+- Send complete lists: `want` replaces what a page asked for, and an empty list takes its pictures back.
+- `missing` and `wake` only send a message. `missing` must hold no database, or a late worker could not be left behind
+  ([ADR-0072](../../docs/adr/0072-a-late-artwork-worker-does-not-keep-the-databases-open.md)).
+
+`cargo run --release -p koma-app --example artwork` times `want` and `before_frame` with a full cache, without a GPU.
+It has not been run for a recorded measurement.
 
 ## Invariants
 - Nothing that opens a database runs without a `DataFolder`, which holds the single-instance lock. A second launch
@@ -68,6 +97,8 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   packaging check reads the program's version resource instead and checks the exit code of `--check-runtime`.
 - `build.rs` sets Linux `DT_RUNPATH` (`$ORIGIN/../lib/koma:$ORIGIN/../lib`) and macOS `LC_RPATH`
   (`@executable_path/../Frameworks`) on the `koma` binary using `cfg` attributes only.
+- A late artwork worker is logged by name and keeps nothing open: the databases close and the session marker goes
+  (ADR-0072). A late `koma-startup` still keeps them (ADR-0066).
 - `main.rs`, `gpu.rs`, `window.rs` and `build.rs` only pass parameters (coverage exclusions); every decision is in the
   library.
 - Debug builds on Mesa's CPU driver can abort at exit because `i-slint-core` 1.19.1 holds `Backend` (including its

@@ -20,7 +20,7 @@ unifies third-party features between test builds ([ADR-0055](../adr/0055-shared-
 
 | Crate | Responsibility | unsafe |
 |---|---|---|
-| koma-app | composition root, startup, shared GPU setup via `koma_render::open_device`, single instance, command line; so far (step 11) the start and the end without a window: command line, rotating log on its own thread, crash reports, session marker, opening the databases with recovery, and the shutdown sequence ([README](../../crates/koma-app/README.md)) | no ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)) |
+| koma-app | composition root, startup, shared GPU setup via `koma_render::open_device`, single instance, command line; so far (step 11) the start and the end without a window: command line, rotating log on its own thread, crash reports, session marker, opening the databases with recovery, and the shutdown sequence; the first window; the artwork service, two threads that load stored pictures and hand them to the frame as textures ([README](../../crates/koma-app/README.md)) | no ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)) |
 | koma-ui | Slint UI, theme tokens, view-models, navigation, focus, motion, in-window overlays; so far the tokens, focus, navigation, overlays, strings, components, the shell around the screens and a gallery; the screens follow ([README](../../crates/koma-ui/README.md)) | no |
 | koma-core | domain types, commands/events, traits, use-cases (no IO); since step 2: media time, source paths, the Playable and the `RandomAccess` byte stream; since step 5b: zero-operation `hw` seal module ([ADR-0049](../adr/0049-unforgeable-hardware-tokens-in-core.md)); since step 8: item keys and state, sources, probe/search/job traits; since step 11: `Redacted`, personal data as a log may show it, the metadata of items with their credits, and the contracts of details and pictures (`DetailsSource`, `PictureStore`) ([README](../../crates/koma-core/README.md)) | **seal only** (`hw` module: zero unsafe operations, `pub unsafe fn` constructors only) |
 | koma-db | SQLite (`library.db`, `user.db`), migrations, backups, integrity check, repositories, FTS, settings; so far (step 8) opening, migrations, backups, the check, the replacement of damaged files, and in `user.db` sources, folders, item state and settings, in `library.db` files, probe results, items, versions, parts and the persistent job queue, and the queries of the screens and search; since step 11: a look at `user.db` before it is opened, version 2 of `library.db` with the playing length of each item, and the reads of the screens and the player (whole cards, orders and filters, the hero, genres, the next episode), version 3 with what a file name says, a provider's ids and the credits, marks by item with undo, and taking a match back ([README](../../crates/koma-db/README.md)) | no |
@@ -73,6 +73,9 @@ phase 1 the video is drawn on the UI thread, in Slint's before-rendering notifie
   video texture → Slint draws it with the interface and presents.
 - **Scan:** source change → parser → probe → matcher (TMDB) → artwork/ratings jobs → DB → UI snapshot. An offline
   source keeps its items ([ADR-0027](../adr/0027-data-lifecycle.md)).
+- **Artwork:** page asks for pictures → `koma-art` threads read the store, decode, scale and fill upload memory → the
+  rendering notifier records the copies and submits them → Slint shows the textures. What leaves the 256 MiB cache is
+  dropped on those threads once the GPU has finished with it.
 - **Media server (phase 2):** server sync job → items with `origin = server` → DB → UI; progress written back.
 - **Fix match:** UI sheet → metadata search → user picks → DB update (user state moves to the new stable key) →
   affected views refresh.

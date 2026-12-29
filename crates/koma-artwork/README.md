@@ -54,7 +54,9 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
   ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6a-2026-12-29)):
   `PictureCache::add` of 64 list rows into a full cache has a p99 of 0.03 ms, and one call of 0.8 to 1.9 ms when its map
   grows. Decoding and scaling takes up to 84 ms for a poster and 138 ms for a 1920 x 1080 picture, but up to 695 ms for
-  the largest accepted WebP, so a worker can outlast the 500 ms of the shutdown. A process that decodes one picture at a
+  the largest accepted WebP, so a worker can outlast the 500 ms of the shutdown. `koma-app` checks for the interrupt
+  between `decode_full` and `fit_to`, and only logs a late worker
+  ([ADR-0072](../../docs/adr/0072-a-late-artwork-worker-does-not-keep-the-databases-open.md)). A process that decodes one picture at a
   time peaks at 31 MiB of resident memory for a 1920 x 1080 picture and 175 MiB for a 4096 x 2048 one.
 - Only recognised artwork filenames with `jpg`, `jpeg`, `png`, or `webp` extensions are matched; arbitrary image
   files are never treated as artwork (design doc §8.4).

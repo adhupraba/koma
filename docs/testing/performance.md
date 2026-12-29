@@ -1211,14 +1211,17 @@ textures and the buffers from that callback and drops them there. Three runs on 
   ways do not overlap. So `record` now gives back the buffer, and the service of pull request 6b drops what the GPU has
   finished with on its workers. On the idle Radeon 780M posters come from 0.53 to 0.42 ms, so that they now meet the
   0.5 ms that they missed under these conditions.
-- **It does nothing for a backdrop** (one picture), and on the idle RTX 4060 the median backdrop frame became slower,
+- **It does not help a backdrop** (one picture), and on the idle RTX 4060 the median backdrop frame became slower,
   about 1.0 to 2.3 ms, and the p99 a little higher, 5.7 to 6.4 ms. Why was not looked into. A backdrop on the idle
   Radeon now stays below 0.5 ms either way (0.40 ms; 0.57 ms under the conditions above).
 - An empty frame now takes 0.19 to 0.56 ms (p99) on the RTX 4060, not 0.57 to 0.86 ms: the higher figures came from two
   threads that staged without pause.
 - On the RTX 4060 the maximum of a frame was up to 37 ms (a backdrop on the idle card), either way.
-- The two ways ran in a fixed order, this thread first, which these runs cannot tell from the effect. Against that: the
-  empty frames, which the change does not touch, differ by little and in no one direction.
+- The two ways ran in a fixed order, this thread first, which these runs cannot tell from the effect. The empty frames,
+  which the change does not touch, differ by little on the Radeon 780M and in no one direction there. On the RTX 4060
+  "another thread" was slower for them in all six pairs, and with the 4K copies the first way waited for the GPU 5 to 8
+  times in a run and the second never, also without pictures. So the order of the runs may matter on the RTX 4060. The
+  Radeon results are clean, and the decision rests on them.
 
 ### Adding a frame's pictures to the cache
 `cargo run --release -p koma-artwork --example measure -- cache`: 2,000 frames of new list rows (64 × 96) into a full

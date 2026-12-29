@@ -401,9 +401,11 @@ pub fn join_workers(
 ### Task 10: Documents and Gate of 6b
 - [ ] By hand: start Koma in a normal window, close it at once and after a few seconds, and read the log: both threads ended, and no late worker is named. No fullscreen, no change of display mode.
 - [ ] New `crates/koma-app/examples/artwork.rs`, without a GPU: time of `want` and `before_frame` with a cache full of list rows (24.6 KB each, about 10,900), 64 new pictures in each frame, and the kept ones oldest. Median, p99 and maximum, written into [performance](../../testing/performance.md) with machine and date, and with the note that uploading is not in it.
-- [ ] `crates/koma-app/README.md` (threads, the rules for callers: change the models before a picture is no longer wanted; send complete lists; `missing` only sends a message), step 11 design (gap of section 5 closed, row 6, the shutdown in 4.6), architecture overview, roadmap, register, progress with the notes below.
-- [ ] By hand, break each once and see a test fail: the check in D16, the `keep` of the cache, the delay of one frame, the order of pages, closing the wake in an empty frame, and trying again what was set aside.
+- [x] `crates/koma-app/README.md` (threads, the rules for callers: change the models before a picture is no longer wanted; send complete lists; `missing` only sends a message), step 11 design (gap of section 5 closed, row 6, the shutdown in 4.6), architecture overview, roadmap, register, progress with the notes below.
+- [x] By hand, break each once and see a test fail: the check in D16, the `keep` of the cache, the delay of one frame, the order of pages, closing the wake in an empty frame, and trying again what was set aside.
 - [ ] `cargo mutants --list --in-diff`; `cargo xtask windows --base origin/main`, `cargo xtask macos`, `cargo xtask ci --base origin/main`.
+
+**State on 2026-12-29:** the example is written and compiles, and has not been run. It differs from the line above: a frame takes at most 16 pictures (`FRAME_PICTURES`, lowered after Task 5), so it scrolls by a screen (64 new rows, four frames) and by a quarter (16 new rows, one frame); and the pictures that are kept cannot be the oldest, because `want` marks all that it names as used. The measurement, the start by hand and the full gates are open.
 
 ## Error, Offline and Shutdown Behaviour
 | Case | What happens |
