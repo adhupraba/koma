@@ -61,16 +61,18 @@ fn split(path: &str) -> (Option<&str>, &str) {
 /// The folders to look into, each once, in the order of the files.
 fn folders(item: &DetailsItem) -> Vec<Folder<'_>> {
     // The folder of a disc or of a season is not where the files of a film or show are put.
-    let climbs: fn(&str) -> bool = match item.kind {
-        MatchItemKind::Film => is_part_folder,
-        MatchItemKind::Show => |name| is_season_folder(name) || is_part_folder(name),
-        MatchItemKind::Episode { .. } | MatchItemKind::Other => |_| false,
+    let climbs: fn(&str, Option<&str>) -> bool = match item.kind {
+        MatchItemKind::Film => |name, _| is_part_folder(name),
+        MatchItemKind::Show => |name, above| is_season_folder(name, above) || is_part_folder(name),
+        MatchItemKind::Episode { .. } | MatchItemKind::Other => |_, _| false,
     };
     let mut folders: Vec<Folder<'_>> = Vec::new();
     for file in &item.files {
         let (mut path, video) = split(file.path());
         let mut next = video;
-        while let Some((above, name)) = path.map(split).filter(|(_, name)| climbs(name)) {
+        let season_or_disc =
+            |&(above, name): &(Option<&str>, &str)| climbs(name, above.map(|above| split(above).1));
+        while let Some((above, name)) = path.map(split).filter(season_or_disc) {
             (path, next) = (above, name);
         }
         let video = video.rsplit_once('.').map_or(video, |(stem, _)| stem);

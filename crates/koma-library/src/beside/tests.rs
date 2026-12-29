@@ -375,6 +375,55 @@ fn a_show_looks_above_a_disc_of_a_season() {
 }
 
 #[test]
+fn a_season_folder_with_the_title_of_its_show_is_looked_above() {
+    for path in [
+        "Bloom/Bloom S01/1.mkv",
+        "Bloom (2019)/Bloom.S01.1080p/Disc 2/1.mkv",
+    ] {
+        let library = Library::new();
+        let show = library.show("Bloom");
+        library.episode(show, 1, path);
+        let folder = path.split_once('/').unwrap().0;
+        let poster = format!("{folder}/poster.jpg");
+        let media = source(&[path, &poster]);
+        assert_eq!(
+            library.beside(show, &media),
+            expected([None, Some(&poster), None, None]),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_that_names_a_title_and_a_season_is_the_folder_of_the_show() {
+    // With nothing above it, a library folder, or the folder of something else.
+    for (folder, above) in [("Bloom S01", ""), ("Shows/Bloom S01", "Shows/")] {
+        let library = Library::new();
+        let show = library.show("Bloom");
+        let episode = format!("{folder}/Bloom S01E01.mkv");
+        library.episode(show, 1, &episode);
+        let [nfo, poster] = ["tvshow.nfo", "poster.jpg"].map(|name| format!("{folder}/{name}"));
+        let media = source(&[&episode, &nfo, &poster, &format!("{above}fanart.jpg")]);
+        assert_eq!(
+            library.beside(show, &media),
+            expected([Some(&nfo), Some(&poster), None, None]),
+            "{folder}"
+        );
+    }
+}
+
+#[test]
+fn one_of_two_files_in_a_folder_is_gone() {
+    let library = Library::new();
+    let film = library.film("Glass", &["Glass/a.mkv", "Glass/b.mkv"]);
+    let media = source(&["Glass/b.mkv", "Glass/poster.jpg"]);
+    assert_eq!(
+        library.beside(film, &media),
+        expected([None, Some("Glass/poster.jpg"), None, None])
+    );
+}
+
+#[test]
 fn a_show_without_season_folders_looks_in_its_own() {
     let library = Library::new();
     let show = library.show("Bloom");

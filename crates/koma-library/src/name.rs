@@ -294,11 +294,15 @@ pub(crate) fn is_part_folder(name: &str) -> bool {
     read::read(read::limited(name), Place::Folder).is_part()
 }
 
-/// Whether a folder name says which season is in it, such as `Season 2`.
-pub(crate) fn is_season_folder(name: &str) -> bool {
-    read::read(read::limited(name), Place::Folder)
-        .season
-        .is_some()
+/// Whether `name` is the folder of a season below the folder of its show, `above`: it says which season is in it, such
+/// as `Season 2`, and no title stands before that but the one of the folder above.
+pub(crate) fn is_season_folder(name: &str, above: Option<&str>) -> bool {
+    let folder = |name| read::read(read::limited(name), Place::Folder);
+    let read = folder(name);
+    let title = &read.parsed.title;
+    read.season.is_some()
+        && (title.is_empty()
+            || above.is_some_and(|above| same_title(&folder(above).parsed.title, title)))
 }
 
 /// Whether two titles have the same letters and digits, in any case.
