@@ -1359,6 +1359,16 @@ fn a_new_title_starts_a_job_that_was_left_behind_anew() {
 }
 
 #[test]
+fn a_first_key_queues_the_details_of_a_kept_title() {
+    let lib = Library::new();
+    let (copy, film) = lib.add_film("a", stat(1, day(1)));
+    lib.write(day(1), |batch| batch.keep_name(film));
+    forget_jobs(&lib);
+    fingerprinted(&lib, copy, 1);
+    assert_eq!(queued(&lib), [film]);
+}
+
+#[test]
 fn an_episode_sent_to_review_keeps_the_wait_of_its_job() {
     let lib = Library::new();
     let show = add_show(&lib, "bloom");
