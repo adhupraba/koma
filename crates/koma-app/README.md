@@ -68,9 +68,9 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
 - `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,
-  join_workers, outcome_of, settle, end_stages}` — missing-GPU dialog text, restore-question request/reply bridge, async
+  join_workers, end_workers, outcome_of, settle, end_stages}` — missing-GPU dialog text, restore-question request/reply bridge, async
   `koma-startup` worker thread with post-first-frame gate and bounded join, the one limit that it and the artwork
-  workers share at the end, and what becomes of the databases: `outcome_of` turns the opening of them into the outcome
+  workers share at the end, the order of stages 1 to 3 (`end_workers`), and what becomes of the databases: `outcome_of` turns the opening of them into the outcome
   of the start and starts `koma-store`, `settle` takes them back at the end and says how the run ended, and
   `end_stages` closes them and takes the session marker away.
 - `logfile::LogFiles` — `koma.log` and four older files of 10 MiB (`LOG_FILES`, `LOG_FILE_BYTES`).
@@ -128,7 +128,10 @@ Rules for callers:
   session marker and the lock
   ([ADR-0074](../../docs/adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)).
 - The end goes in this order: `Workers::stop`, the restore question is answered with quit, `Workers::finish_store`, the
-  joins, `settle`. So a start-up that opens the databases late starts nothing, and what the user changed is saved.
+  joins (all in `lifecycle::end_workers`), `settle`. So a start-up that opens the databases late starts nothing, and
+  what the user changed is saved.
+- A panic of the start-up worker is caught: one while opening ends the splash, and one in the integrity check keeps the
+  databases to be closed at the end.
 - Koma does not go on without `koma-store`: when the thread cannot be started, the start fails as when the databases
   cannot be opened.
 - `main.rs`, `gpu.rs`, `window.rs` and `build.rs` only pass parameters (coverage exclusions); every decision is in the

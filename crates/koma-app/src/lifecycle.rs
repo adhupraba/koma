@@ -13,9 +13,11 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use koma_db::{Databases, DbError};
 
+use crate::crash::catch_non_fatal;
 use crate::run::Ended;
 use crate::shutdown::{Shutdown, Stage};
 use crate::startup::{Answer, Opened, Question};
+use crate::workers::Workers;
 
 /// Documentation URL shown when no supported graphics API (hardware or software) can be opened.
 pub const PLATFORMS_DOC_URL: &str =
@@ -49,6 +51,8 @@ pub enum StartupOutcome {
     Panicked,
     /// Opening the databases failed.
     Failed(DbError),
+    /// The databases opened, but `koma-store` could not be started. They are closed again.
+    NoStore(io::ErrorKind),
 }
 
 struct BridgeState {
@@ -201,28 +205,48 @@ pub fn join_workers(
     result
 }
 
+/// Stages 1 to 3 of the end for the threads that can hold the databases, and the result of [`join_workers`]. Call it
+/// once, from one thread.
+///
+/// The order matters. No thread may start once `koma-store` is being ended, or nobody would join it. The open question is
+/// answered before the start-up worker is joined, or that worker would be late. `koma-store` ends before [`settle`], or
+/// its hold of the databases would keep them open.
+pub fn end_workers(
+    workers: &Workers,
+    question: &QuestionBridge,
+    driver: &mut StartupDriver,
+    artwork: impl FnOnce(Duration) -> bool,
+) -> (bool, Option<StartupOutcome>) {
+    workers.stop();
+    question.cancel();
+    // Stage 2: what the user changed is saved.
+    workers.finish_store();
+    join_workers(
+        WORKER_JOIN_LIMIT,
+        |limit| driver.join_within(limit),
+        artwork,
+    )
+}
+
 /// What `open_databases_in` gave, as the outcome of the start-up worker. Logs an error.
 ///
 /// `serve` starts `koma-store`, which uses the databases while Koma runs. Without it no page would get data and nothing
-/// that the user changes would be saved, so Koma does not go on: the databases are closed, and the outcome is that of
-/// databases that cannot be opened.
+/// that the user changes would be saved, so Koma does not go on, and the databases are closed.
 pub fn outcome_of(
     result: Result<Option<Opened>, DbError>,
-    serve: impl FnOnce(&Arc<Databases>) -> io::Result<()>,
+    // Not generic: the coverage gate counts the arms of each instance of a generic function on their own.
+    serve: &dyn Fn(&Arc<Databases>) -> io::Result<()>,
 ) -> StartupOutcome {
-    let served = result.and_then(|opened| {
-        opened
-            // An error drops `opened`, which closes the databases.
-            .map(|opened| serve(&opened.databases).map(|()| opened))
-            .transpose()
-            .map_err(|error| {
+    match result {
+        // Without the thread `opened` is dropped here, which closes the databases.
+        Ok(Some(opened)) => match serve(&opened.databases) {
+            Ok(()) => StartupOutcome::Opened(Box::new(opened)),
+            Err(error) => {
                 let kind = error.kind();
                 tracing::error!(?kind, "cannot start koma-store");
-                DbError::from(error)
-            })
-    });
-    match served {
-        Ok(Some(opened)) => StartupOutcome::Opened(Box::new(opened)),
+                StartupOutcome::NoStore(kind)
+            }
+        },
         Ok(None) => StartupOutcome::Quit,
         Err(error) => {
             tracing::error!(%error, "cannot open the databases");
@@ -264,6 +288,12 @@ pub fn settle(
         Some(StartupOutcome::Failed(error)) => {
             (None, Err(error).context("cannot open the databases"))
         }
+        Some(StartupOutcome::NoStore(kind)) => (
+            None,
+            Err(anyhow::anyhow!(
+                "cannot start the thread koma-store: {kind}"
+            )),
+        ),
     }
 }
 
@@ -302,12 +332,13 @@ fn start_boxed(
     thread::Builder::new()
         .name("koma-startup".to_owned())
         .spawn(move || {
-            let outcome = open();
+            // A panic is caught, so that the splash ends and the outcome, with the databases, is not lost (ADR-0066).
+            let outcome = catch_non_fatal(open).unwrap_or(StartupOutcome::Panicked);
             on_ready(&outcome);
             if let StartupOutcome::Opened(ref opened) = outcome
                 && first_frame_rx.recv() == Ok(true)
             {
-                after_first_frame(opened);
+                let _ = catch_non_fatal(|| after_first_frame(opened));
             }
             let _ = done_tx.send(outcome);
         })

@@ -10,8 +10,7 @@ use std::time::{Instant, SystemTime};
 use anyhow::Context;
 use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
 use koma_app::lifecycle::{
-    QuestionBridge, StartupDriver, StartupOutcome, WORKER_JOIN_LIMIT, end_stages, join_workers,
-    outcome_of, settle,
+    QuestionBridge, StartupDriver, StartupOutcome, end_stages, end_workers, outcome_of, settle,
 };
 use koma_app::notifier::{Notifier, RenderPhase};
 use koma_app::online::Online;
@@ -265,12 +264,15 @@ fn start_startup(
     StartupDriver::start(
         move || {
             let opened = open_databases_in(&data_path, &mut |q| qbridge.ask(q));
-            outcome_of(opened, |databases| workers.databases_open(databases))
+            outcome_of(opened, &|databases| workers.databases_open(databases))
         },
         move |outcome| {
             let restored = match outcome {
                 StartupOutcome::Opened(opened) => Some(opened.restored),
-                StartupOutcome::Quit | StartupOutcome::Panicked | StartupOutcome::Failed(_) => None,
+                StartupOutcome::Quit
+                | StartupOutcome::Panicked
+                | StartupOutcome::Failed(_)
+                | StartupOutcome::NoStore(_) => None,
             };
             let _ = weak.upgrade_in_event_loop(move |window| match restored {
                 Some(Some(backup)) => {
@@ -326,17 +328,12 @@ fn make_early_shutdown(
         if let Some(pictures) = pictures.borrow().as_ref() {
             pictures.stop();
         }
-        // Before the question is cancelled: a start-up worker that opens the databases late finds that nothing may
-        // start any more.
-        workers.stop();
-        question_bridge.cancel();
         let _ = activation_cell.borrow_mut().take();
-        // Stage 2: what the user changed is saved. The only call, on this thread.
-        workers.finish_store();
         if let Some(mut driver) = driver_cell.borrow_mut().take() {
-            *joined_outcome.borrow_mut() = Some(join_workers(
-                WORKER_JOIN_LIMIT,
-                |limit| driver.join_within(limit),
+            *joined_outcome.borrow_mut() = Some(end_workers(
+                &workers,
+                &question_bridge,
+                &mut driver,
                 |limit| {
                     pictures
                         .borrow_mut()

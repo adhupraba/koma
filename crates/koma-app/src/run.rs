@@ -183,7 +183,7 @@ pub fn run_headless(
     let session = context.session;
     // Nothing is drawn here, so no thread uses the databases.
     let opened = open_databases_in(context.data_path, &mut |question| ask(question));
-    let outcome = outcome_of(opened, |_| Ok(()));
+    let outcome = outcome_of(opened, &|_| Ok(()));
     if matches!(outcome, StartupOutcome::Opened(_)) {
         session.started();
     }

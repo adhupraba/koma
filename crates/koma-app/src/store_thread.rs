@@ -226,6 +226,12 @@ impl StoreInbox {
         }
     }
 
+    /// Whether [`StoreInbox::finish`] was called, for a test of the order of the end.
+    #[cfg(test)]
+    pub(crate) fn finishing(&self) -> bool {
+        self.lock().finishing
+    }
+
     /// Ends the thread once the waiting changes are done.
     pub(crate) fn finish(&self) {
         self.lock().finishing = true;

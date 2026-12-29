@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -10,7 +9,7 @@ use koma_db::LibraryBatch;
 use tempfile::TempDir;
 
 use super::*;
-use crate::logging::{self, LogThread};
+use crate::logging::tests::logged;
 use crate::outbox::Outbox;
 
 /// Far more than anything here takes, and less than [`REST`], so that only broken code reaches it.
@@ -572,14 +571,7 @@ fn settings_that_cannot_be_read_stay_offline_until_they_can() {
         },
         |folder| break_text(folder, "user.db", "offline-modeoff"),
     );
-    let text = Text::default();
-    let log = LogThread::start(Box::new(text.clone()), 64).unwrap();
-    tracing::subscriber::with_default(
-        logging::subscriber(log.lines(), tracing::Level::INFO),
-        || fixture.run(),
-    );
-    log.finish();
-    let written = String::from_utf8(text.0.lock().unwrap().clone()).unwrap();
+    let ((), written) = logged(|| fixture.run());
     assert!(written.contains("SQLite error 0 in user.db"), "{written}");
     assert!(!fixture.online.may_ask());
     assert_eq!(fixture.take().settings, None);
@@ -1101,19 +1093,5 @@ fn news_wakes_the_thread() {
         let woken = sleeper(&fixture.workers);
         leave(fixture.inbox());
         assert_eq!(woken.recv_timeout(LIMIT), Ok(news));
-    }
-}
-
-/// What the log of a test holds.
-#[derive(Clone, Default)]
-struct Text(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Text {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }

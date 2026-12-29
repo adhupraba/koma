@@ -1,15 +1,17 @@
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::SystemTime;
 
 use koma_artwork::{PictureId, SizeBucket, Wanted};
 use koma_core::ItemId;
 
 use crate::artwork::{Artwork, Loaded};
-use crate::logging::{self, LogThread};
+use crate::logging::tests::logged;
 use crate::online::Online;
 use crate::outbox::Outbox;
 use crate::startup::{Cause, open_databases_in};
+use crate::store_thread::Change;
 use crate::workers::Workers;
 
 use super::*;
@@ -265,32 +267,6 @@ fn the_limit_is_shared() {
 /// Far more than anything below takes, so that only broken code reaches it.
 const LIMIT: Duration = Duration::from_secs(20);
 
-/// What a log thread writes, kept for the test.
-#[derive(Clone, Default)]
-struct Text(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Text {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        lock(&self.0).extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// What `run` logs on this thread.
-fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
-    let text = Text::default();
-    let log = LogThread::start(Box::new(text.clone()), 64).unwrap();
-    let subscriber = logging::subscriber(log.lines(), tracing::Level::INFO);
-    let result = tracing::subscriber::with_default(subscriber, run);
-    log.finish();
-    let written = String::from_utf8(lock(&text.0).clone()).unwrap();
-    (result, written)
-}
-
 fn opened_in(folder: &Path) -> Opened {
     open_databases_in(folder, &mut |_| unreachable!())
         .unwrap()
@@ -322,12 +298,12 @@ fn opened_databases_are_served_and_are_the_outcome() {
     let folder = tempfile::tempdir().unwrap();
     let opened = opened_in(folder.path());
     let databases = Arc::clone(&opened.databases);
-    let mut served = None;
-    let outcome = outcome_of(Ok(Some(opened)), |databases| {
-        served = Some(Arc::clone(databases));
+    let served = Mutex::new(None);
+    let outcome = outcome_of(Ok(Some(opened)), &|databases| {
+        *lock(&served) = Some(Arc::clone(databases));
         Ok(())
     });
-    assert!(Arc::ptr_eq(&served.unwrap(), &databases));
+    assert!(Arc::ptr_eq(&lock(&served).take().unwrap(), &databases));
     assert!(matches!(
         outcome,
         StartupOutcome::Opened(opened) if Arc::ptr_eq(&opened.databases, &databases)
@@ -336,9 +312,9 @@ fn opened_databases_are_served_and_are_the_outcome() {
 
 #[test]
 fn without_databases_nothing_is_served() {
-    let quit = outcome_of(Ok(None), |_| unreachable!());
+    let quit = outcome_of(Ok(None), &|_| unreachable!());
     assert!(matches!(quit, StartupOutcome::Quit));
-    let (failed, written) = logged(|| outcome_of(Err(DbError::NoBackup), |_| unreachable!()));
+    let (failed, written) = logged(|| outcome_of(Err(DbError::NoBackup), &|_| unreachable!()));
     assert!(matches!(failed, StartupOutcome::Failed(DbError::NoBackup)));
     assert!(written.contains("cannot open the databases"), "{written}");
 }
@@ -349,13 +325,13 @@ fn koma_does_not_go_on_without_koma_store() {
     let opened = opened_in(folder.path());
     let databases = Arc::downgrade(&opened.databases);
     let (outcome, written) = logged(|| {
-        outcome_of(Ok(Some(opened)), |_| {
+        outcome_of(Ok(Some(opened)), &|_| {
             Err(io::Error::from(io::ErrorKind::WouldBlock))
         })
     });
     assert!(matches!(
         outcome,
-        StartupOutcome::Failed(DbError::Io(io::ErrorKind::WouldBlock))
+        StartupOutcome::NoStore(io::ErrorKind::WouldBlock)
     ));
     // They are closed already.
     assert!(databases.upgrade().is_none());
@@ -363,8 +339,15 @@ fn koma_does_not_go_on_without_koma_store() {
     assert!(written.contains("WouldBlock"), "{written}");
     let (databases, ended) = settle(true, Some(outcome));
     assert!(databases.is_none());
-    let error = error_of(ended);
-    assert!(error.starts_with("cannot open the databases"), "{error}");
+    // No file failed, so the line for the terminal names none.
+    assert_eq!(
+        error_of(ended),
+        format!(
+            "cannot start the thread koma-store: {}",
+            io::ErrorKind::WouldBlock
+        )
+    );
+    assert!(!written.contains("cannot open the databases"), "{written}");
 }
 
 #[test]
@@ -485,7 +468,7 @@ fn databases_that_open_after_the_stop_are_closed() {
     workers.stop();
     workers.finish_store();
     let opened = opened_in(folder.path());
-    let outcome = outcome_of(Ok(Some(opened)), |databases| {
+    let outcome = outcome_of(Ok(Some(opened)), &|databases| {
         workers.databases_open(databases)
     });
     let (databases, ended) = settle(true, Some(outcome));
@@ -498,7 +481,7 @@ fn a_late_artwork_worker_holds_no_databases() {
     let folder = tempfile::tempdir().unwrap();
     let workers = workers();
     let opened = opened_in(folder.path());
-    let outcome = outcome_of(Ok(Some(opened)), |databases| {
+    let outcome = outcome_of(Ok(Some(opened)), &|databases| {
         workers.databases_open(databases)
     });
 
@@ -540,4 +523,209 @@ fn a_late_artwork_worker_holds_no_databases() {
     assert_eq!(ended.unwrap(), Ended::Normally);
     gate.send(()).unwrap();
     assert!(artwork.join_within(LIMIT));
+}
+
+fn asked() -> Question {
+    Question {
+        cause: Cause::Damaged,
+        can_restore: false,
+    }
+}
+
+#[test]
+fn a_panic_after_the_first_frame_keeps_the_databases() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_path_buf();
+    let (ran, checked) = mpsc::channel();
+    let mut driver = StartupDriver::start(
+        move || outcome(open(&path)),
+        |_| {},
+        move |_| {
+            ran.send(()).ok();
+            panic!("simulated panic after the first frame");
+        },
+    )
+    .unwrap();
+    driver.signal_first_frame();
+    checked.recv_timeout(LIMIT).unwrap();
+    let (joined, outcome) = driver.join_within(LIMIT);
+    let (databases, ended) = settle(joined, outcome);
+    assert!(databases.is_some());
+    assert_eq!(ended.unwrap(), Ended::Normally);
+}
+
+#[test]
+fn a_panic_while_opening_is_told_at_once() {
+    let (ready, told) = mpsc::channel();
+    let mut driver = StartupDriver::start(
+        || panic!("simulated startup panic"),
+        move |outcome| {
+            ready.send(matches!(outcome, StartupOutcome::Panicked)).ok();
+        },
+        |_| {},
+    )
+    .unwrap();
+    // Without this the splash would stay until the user closes the window.
+    assert_eq!(told.recv_timeout(LIMIT), Ok(true));
+    let (joined, outcome) = driver.join_within(LIMIT);
+    assert!(joined);
+    assert!(matches!(outcome, Some(StartupOutcome::Panicked)));
+}
+
+#[test]
+fn a_worker_that_dies_without_an_outcome_has_panicked() {
+    let mut driver = StartupDriver::start(
+        || StartupOutcome::Quit,
+        |_| panic!("simulated panic when told"),
+        |_| {},
+    )
+    .unwrap();
+    let (joined, outcome) = driver.join_within(LIMIT);
+    assert!(joined);
+    assert!(matches!(outcome, Some(StartupOutcome::Panicked)));
+}
+
+/// A start as the program makes it: it opens the databases in `folder` and starts `koma-store`.
+fn start_in(folder: &Path, workers: &Arc<Workers>) -> StartupDriver {
+    let path = folder.to_path_buf();
+    let workers = Arc::clone(workers);
+    let (ready, told) = mpsc::channel();
+    let driver = StartupDriver::start(
+        move || {
+            outcome_of(Ok(Some(opened_in(&path))), &|databases| {
+                workers.databases_open(databases)
+            })
+        },
+        move |_| {
+            ready.send(()).ok();
+        },
+        |_| {},
+    )
+    .unwrap();
+    told.recv_timeout(LIMIT).unwrap();
+    driver
+}
+
+fn add_films() -> Change {
+    Change::AddSource {
+        name: "Films".to_owned(),
+        root: "/films".to_owned(),
+    }
+}
+
+#[test]
+fn quitting_at_the_question_ends_the_start_up_worker() {
+    let (asks, waiting) = mpsc::channel();
+    let question = Arc::new(QuestionBridge::new(move |_| {
+        asks.send(()).ok();
+    }));
+    let asking = Arc::clone(&question);
+    let mut driver = StartupDriver::start(
+        move || match asking.ask(asked()) {
+            Answer::Quit => StartupOutcome::Quit,
+            Answer::Restore | Answer::StartEmpty => StartupOutcome::Panicked,
+        },
+        |_| {},
+        |_| {},
+    )
+    .unwrap();
+    waiting.recv_timeout(LIMIT).unwrap();
+    let (joined, outcome) = end_workers(&workers(), &question, &mut driver, |_| true);
+    assert!(joined);
+    assert!(matches!(outcome, Some(StartupOutcome::Quit)));
+}
+
+#[test]
+fn the_end_saves_what_waits_and_closes_the_databases() {
+    let folder = tempfile::tempdir().unwrap();
+    let workers = workers();
+    let mut driver = start_in(folder.path(), &workers);
+    workers.store().change(add_films());
+    let question = QuestionBridge::new(|_| {});
+    let (joined, outcome) = end_workers(&workers, &question, &mut driver, |_| true);
+    let (databases, ended) = settle(joined, outcome);
+    assert_eq!(ended.unwrap(), Ended::Normally);
+    assert_eq!(databases.unwrap().user().sources().unwrap().len(), 1);
+}
+
+#[test]
+fn nothing_starts_after_the_end() {
+    let folder = tempfile::tempdir().unwrap();
+    let workers = workers();
+    let mut driver = start_in(folder.path(), &workers);
+    let question = QuestionBridge::new(|_| {});
+    end_workers(&workers, &question, &mut driver, |_| true);
+    let other_folder = tempfile::tempdir().unwrap();
+    let other = open(other_folder.path());
+    workers.databases_open(&other).unwrap();
+    assert_eq!(Arc::strong_count(&other), 1);
+}
+
+/// Holds the library of `databases` on a thread of its own until the gate opens. The thread says whether it opened in
+/// time.
+fn hold_library(databases: &Arc<Databases>) -> (mpsc::Sender<()>, thread::JoinHandle<bool>) {
+    let (held, holds) = mpsc::channel();
+    let (gate, shut) = mpsc::channel::<()>();
+    let library = Arc::clone(databases);
+    let holder = thread::spawn(move || {
+        let mut opened_in_time = false;
+        library
+            .write(SystemTime::now(), |_| {
+                held.send(()).unwrap();
+                opened_in_time = shut.recv_timeout(LIMIT).is_ok();
+                Ok(())
+            })
+            .unwrap();
+        opened_in_time
+    });
+    holds.recv_timeout(LIMIT).unwrap();
+    (gate, holder)
+}
+
+#[test]
+fn a_late_start_up_starts_no_thread_while_the_store_ends() {
+    let folder = tempfile::tempdir().unwrap();
+    let databases = open(folder.path());
+    let workers = workers();
+    workers.databases_open(&databases).unwrap();
+    // `koma-store` is busy with a change while it is told to end.
+    let (gate, holder) = hold_library(&databases);
+    let (answer, key) = mpsc::channel();
+    workers.store().change(Change::Play { item: None, answer });
+
+    // A start-up worker is late: it has its databases only when the store is told to end. These have a source and a
+    // busy library, so a thread that took them in spite of the end would still hold them below.
+    let other_folder = tempfile::tempdir().unwrap();
+    let other = open(other_folder.path());
+    other.user().add_source("Films", "/films").unwrap();
+    let (release, busy) = hold_library(&other);
+    let question = Arc::new(QuestionBridge::new(|_| {}));
+    let (asking, late, theirs) = (
+        Arc::clone(&question),
+        Arc::clone(&workers),
+        Arc::clone(&other),
+    );
+    let mut driver = StartupDriver::start(
+        move || {
+            let _ = asking.ask(asked());
+            let began = Instant::now();
+            while !late.store().finishing() && began.elapsed() < LIMIT {
+                thread::yield_now();
+            }
+            late.databases_open(&theirs).unwrap();
+            gate.send(()).ok();
+            StartupOutcome::Quit
+        },
+        |_| {},
+        |_| {},
+    )
+    .unwrap();
+    let (joined, _) = end_workers(&workers, &question, &mut driver, |_| true);
+    assert!(joined);
+    assert!(holder.join().unwrap());
+    assert_eq!(key.try_recv(), Ok(None));
+    // Only the test and the one who holds the library have them: no thread took them.
+    assert_eq!(Arc::strong_count(&other), 2);
+    release.send(()).unwrap();
+    assert!(busy.join().unwrap());
 }

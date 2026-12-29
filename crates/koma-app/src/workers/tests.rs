@@ -1,4 +1,3 @@
-use std::io::{self, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -9,7 +8,7 @@ use koma_library::watch_plan::SETTLE;
 use tempfile::TempDir;
 
 use super::*;
-use crate::logging::{self, LogThread};
+use crate::logging::tests::logged;
 use crate::store_thread::Change;
 
 /// Far more than anything here takes, so that only broken code reaches it.
@@ -158,31 +157,6 @@ fn a_second_start_does_nothing() {
     assert_eq!(Arc::strong_count(&databases), 1);
 }
 
-/// What a log thread writes, kept for the test.
-#[derive(Clone, Default)]
-struct Text(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Text {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        lock(&self.0).extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// What `finish_store` logs, called on this thread.
-fn finish_logged(workers: &Workers) -> String {
-    let text = Text::default();
-    let log = LogThread::start(Box::new(text.clone()), 64).unwrap();
-    let subscriber = logging::subscriber(log.lines(), tracing::Level::INFO);
-    tracing::subscriber::with_default(subscriber, || workers.finish_store());
-    log.finish();
-    String::from_utf8(lock(&text.0).clone()).unwrap()
-}
-
 #[test]
 fn finish_store_drops_what_no_thread_will_do() {
     let workers = workers();
@@ -190,7 +164,7 @@ fn finish_store_drops_what_no_thread_will_do() {
     workers.store().change(add());
     workers.store().change(Change::Play { item: None, answer });
     workers.stop();
-    let written = finish_logged(&workers);
+    let written = logged(|| workers.finish_store()).1;
     // A caller that waits for the key is let go.
     assert_eq!(
         key.recv_timeout(LIMIT),
@@ -200,7 +174,7 @@ fn finish_store_drops_what_no_thread_will_do() {
     assert!(written.contains("dropped count=2"), "{written}");
     assert!(!written.contains("Films"), "{written}");
     // With none left there is nothing to tell.
-    let written = finish_logged(&workers);
+    let written = logged(|| workers.finish_store()).1;
     assert!(!written.contains("dropped"), "{written}");
 }
 

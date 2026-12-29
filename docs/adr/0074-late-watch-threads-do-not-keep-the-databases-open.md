@@ -4,10 +4,12 @@
 - **Date:** 2026-12-30
 - **Proposed by:** Claude · **Approval:** Claude, under the project owner's delegation of 2026-12-28; not a choice the
   owner made
-- **Supersedes in part:** [ADR-0066](0066-named-threads-instead-of-tokio.md) (only the rule that a worker that could not
-  be joined keeps the databases and the lock, for the watch threads)
-- **Extends:** [ADR-0072](0072-a-late-artwork-worker-does-not-keep-the-databases-open.md) (the same exception, for the
-  artwork workers)
+- **Supersedes in part:** [ADR-0066](0066-named-threads-instead-of-tokio.md): the rule that a worker that could not be
+  joined keeps the databases and the lock, for the watch threads; and that the store worker is joined in stage 3, after
+  the other workers
+- **Extends:** [ADR-0072](0072-a-late-artwork-worker-does-not-keep-the-databases-open.md): the same exception, for the
+  watch threads. It also refines its sentence "Only the start-up worker decides what happens to the databases, the
+  marker and the lock": since `koma-store` holds the databases too, a clone that is left decides as well
 - **Related:** [ADR-0026](0026-security-model.md), [ADR-0031](0031-concurrency-and-lifecycle.md),
   [step 11 design](../superpowers/specs/2026-12-28-step11-app-integration-design.md),
   [plan of pull request 7](../superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)
@@ -24,14 +26,16 @@ make each end look like a crash. ADR-0072 made the exception for the artwork wor
    finds, others store.
 2. A late watch thread is logged by the number of its source and keeps nothing open: the databases are closed, the
    session marker goes and the lock is released.
-3. Only these hold the databases (an `Arc`): the result of the start, `koma-store`, `koma-scan` and `koma-jobs`. They
-   are the threads that can write. If one of them is late, the run ends as ADR-0066 says for a late worker.
+3. Only these hold the databases (an `Arc`): the result of the start, `koma-store`, and later `koma-scan` and
+   `koma-jobs`. They are the ones that can write. If the start-up worker, a scan or a job is late, the run ends as
+   ADR-0066 says for a late worker.
 4. After the join, taking the databases back out of the `Arc` is the proof. A clone that is left counts as a late
    worker, also when every thread was joined.
-5. The 500 ms of stage 3 are shared in this order: start-up, scan and jobs, artwork, watch. `koma-store` ends in stage 2,
-   without that limit, because what the user changed must be saved.
-6. Koma does not go on without `koma-store`. When the thread cannot be started, the start fails as when the databases
-   cannot be opened: no page would get data, and nothing that the user changes would be saved.
+5. `koma-store` ends in stage 2, before the other workers are joined and without a limit, because what the user changed
+   must be saved. If it hangs, the watchdog ends the process: the session marker stays and the system frees the lock.
+   The 500 ms of stage 3 are shared in this order: start-up, scan and jobs, artwork, watch.
+6. Koma does not go on without `koma-store`. When the thread cannot be started, the databases are closed and the start
+   fails: no page would get data, and nothing that the user changes would be saved.
 
 ## Consequences
 
