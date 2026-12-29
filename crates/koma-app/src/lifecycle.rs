@@ -309,7 +309,7 @@ pub fn close_databases(shutdown: &mut Shutdown<'_>, databases: Option<Databases>
 }
 
 /// How the run ended when the event loop gave `looped`. A worker that is left counts before an error of the loop: the
-/// databases, the session marker and the lock must then stay (ADR-0066).
+/// databases, the session marker and the lock must then stay (ADR-0066). That the loop failed is logged then.
 ///
 /// # Errors
 /// That of the event loop, or else that of `ended`.
@@ -318,7 +318,13 @@ pub fn ended_with(
     ended: anyhow::Result<Ended>,
 ) -> anyhow::Result<Ended> {
     match ended {
-        Ok(Ended::Unjoined) => ended,
+        Ok(Ended::Unjoined) => {
+            if looped.is_err() {
+                // No error text: that of the window system can hold a path.
+                tracing::error!("the event loop failed");
+            }
+            ended
+        }
         ended => looped.and(ended),
     }
 }

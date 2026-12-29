@@ -441,8 +441,14 @@ fn the_databases_close_between_the_player_and_the_window() {
 #[test]
 fn a_worker_that_is_left_counts_before_an_error_of_the_window() {
     let failed = || Err(anyhow::anyhow!("cannot run the main window"));
-    let ended = ended_with(failed(), Ok(Ended::Unjoined));
+    let (ended, written) = logged(|| ended_with(failed(), Ok(Ended::Unjoined)));
     assert_eq!(ended.unwrap(), Ended::Unjoined);
+    // That the loop failed is not lost, but its text can hold a path.
+    assert!(written.contains("the event loop failed"), "{written}");
+    assert!(!written.contains("main window"), "{written}");
+    let (ended, written) = logged(|| ended_with(Ok(()), Ok(Ended::Unjoined)));
+    assert_eq!(ended.unwrap(), Ended::Unjoined);
+    assert!(!written.contains("event loop"), "{written}");
     let ended = ended_with(failed(), Ok(Ended::Normally));
     assert_eq!(error_of(ended), "cannot run the main window");
     let ended = ended_with(failed(), Err(anyhow::anyhow!("another")));
