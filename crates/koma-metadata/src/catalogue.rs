@@ -42,7 +42,8 @@ impl<'a> Catalogue<'a> {
         Self { tmdb, fanart }
     }
 
-    /// The match that the ids of an NFO file give. One that TMDB refuses gives none.
+    /// The match that the ids of an NFO file give. One that TMDB refuses gives none. An answer that cannot be read
+    /// still says that TMDB has the id: it follows a 200.
     fn key_of(
         &self,
         ids: &ExternalIds,
@@ -50,13 +51,19 @@ impl<'a> Catalogue<'a> {
         interrupt: &Interrupt,
     ) -> Result<Option<ItemKey>, SearchError> {
         if let Some(id) = ids.tmdb {
-            let found = match kind {
-                SearchKind::Film => {
-                    known(self.tmdb.fetch_movie(id, interrupt))?.map(|_| ItemKey::movie(id))
-                }
-                SearchKind::Show => {
-                    known(self.tmdb.fetch_show(id, interrupt))?.map(|_| ItemKey::show(id))
-                }
+            let (answer, key) = match kind {
+                SearchKind::Film => (
+                    self.tmdb.fetch_movie(id, interrupt).map(drop),
+                    ItemKey::movie(id),
+                ),
+                SearchKind::Show => (
+                    self.tmdb.fetch_show(id, interrupt).map(drop),
+                    ItemKey::show(id),
+                ),
+            };
+            let found = match answer {
+                Err(MetadataError::InvalidResponse) => Some(key),
+                answer => known(answer)?.map(|()| key),
             };
             if found.is_some() {
                 return Ok(found);
@@ -598,6 +605,43 @@ mod tests {
             ok(&http, full(PROVIDER_IDS));
             let found = details(&http, &request(MatchItemKind::Film, FILM, Some(&nfo)));
             assert_eq!(found.metadata.title.as_deref(), Some("Local"), "{dead}");
+        }
+    }
+
+    #[test]
+    fn an_answer_with_an_odd_value_still_gives_the_match() {
+        let film = [
+            r#""genres": [{"name": null}]"#,
+            r#""images": {"posters": [{"file_path": null}]}"#,
+            r#""runtime": 90.5"#,
+            r#""runtime": -1"#,
+            r#""external_ids": {"tvdb_id": ""}"#,
+        ]
+        .map(|odd| (SearchKind::Film, odd));
+        let show = [
+            r#""genres": [{"name": null}]"#,
+            r#""external_ids": {"tvdb_id": ""}"#,
+        ]
+        .map(|odd| (SearchKind::Show, odd));
+        for (kind, odd) in film.into_iter().chain(show) {
+            let (nfo_root, match_kind, id, key) = match kind {
+                SearchKind::Film => ("movie", MatchItemKind::Film, FILM, ItemKey::movie(1)),
+                SearchKind::Show => ("tvshow", MatchItemKind::Show, SHOW, ItemKey::show(1)),
+            };
+            let nfo = format!("<{nfo_root}><uniqueid type=\"tmdb\">1</uniqueid></{nfo_root}>");
+            let body = format!(r#"{{"id": 1, {odd}}}"#);
+            let http = FakeHttpClient::new();
+            ok(&http, body.clone());
+            assert_eq!(hint(&http, &nfo, kind).unwrap().key, Some(key), "{odd}");
+            // The details keep the error: the answer cannot be read, so the part of the file is saved and the job
+            // stays.
+            let http = FakeHttpClient::new();
+            ok(&http, body);
+            let request = request(match_kind, id, None);
+            let failed = with(&http, |catalogue| {
+                catalogue.details(&request, &Interrupt::new())
+            });
+            assert!(failed.is_err(), "{odd}");
         }
     }
 
