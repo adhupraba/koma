@@ -39,6 +39,7 @@ Decoding alone takes about 470 ms of it and cannot be interrupted.
 - What an artwork worker is given to call must stay this harmless. Pull request 7 makes "an item is without its picture"
   queue a job: it sends a message to a thread that may write and does not hold the databases itself.
 - The process ends while such a worker may still run. The system ends it.
+- Until then a late worker also keeps the GPU device alive, which its upload memory comes from.
 
 ## Alternatives considered
 

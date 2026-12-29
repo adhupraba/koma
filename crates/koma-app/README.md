@@ -41,9 +41,10 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `run::{run, run_headless, finish, Host, SessionContext, Ended}` — folders, crash hook, single-instance lock with
   second-launch hand-over (`Ended::HandedOver` exits 0 silently), log, session marker, session runner, end of log, and
   lock release (kept held on `Ended::Unjoined` per ADR-0066). `SessionContext.pictures` is the store of pictures, a
-  `DiskCache` in the folder `artwork` of the cache folder, or `None` when that cannot be used.
-- `artwork::{Artwork, Bin, Loaded, load_picture}` — the artwork service. `Artwork::start(load, wake, missing)` starts
-  `koma-art-1` and `koma-art-2`. A page calls `want(page, pictures)` and `picture(id)`; the rendering notifier calls
+  `DiskCache` in the folder `artwork` of the cache folder, or `None` when that cannot be used. The cache folder is made
+  for the user only when it is not there yet.
+- `artwork::{Artwork, Bin, Loaded, load_picture, warn_first}` — the artwork service. `Artwork::start(load, wake, missing)` starts
+  `koma-art-1` and `koma-art-2`. `warn_first(told, step, result)` logs a failure the first time. A page calls `want(page, pictures)` and `picture(id)`; the rendering notifier calls
   `on_phase(phase, upload, retire)`, which is `before_frame` before a frame and `clear` at teardown; `retry(item)` asks
   again after an item was enriched; `bin()` gives a way to drop something on a worker; `stop` and `join_within(limit)`
   end the threads. `load_picture` reads, decodes, scales and stages one picture, and asks for the interrupt before each
@@ -69,19 +70,23 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 The UI thread owns `Artwork`. It shares with its two threads a queue of what is wanted
 ([`koma-artwork`](../koma-artwork/README.md)), and never holds the lock of it while it calls, drops or waits for
 anything. A picture that is missing, expired or broken in the store is reported once, for each item that shares it, and
-again only after `retry` or after it was loaded. A load that was interrupted is not finished, so it starts again when
+again only after it was loaded: `retry` loads it again and reports nothing new. A load that was interrupted is not finished, so it starts again when
 the picture is wanted again. A picture that cannot be uploaded, or has no room beside the wanted ones, is set aside
-until some picture leaves the wanted set. The threads drop what the GPU has finished with, so the UI thread does not.
+until some picture leaves the wanted set. The threads drop what the GPU has finished with and what a new list makes
+needless, so the UI thread does not. A panic in `wake` or `missing` is caught. A failure to make upload memory or to give
+Slint a texture is logged once.
 
 Rules for callers:
 - Take a picture out of the models **before** it is no longer wanted: a texture that leaves the cache is freed a frame
   later.
 - Send complete lists: `want` replaces what a page asked for, and an empty list takes its pictures back.
+- `on_phase` returns the pictures that arrived. The service is borrowed while the hook runs, so a model that is changed
+  with them must not call back into the service.
 - `missing` and `wake` only send a message. `missing` must hold no database, or a late worker could not be left behind
   ([ADR-0072](../../docs/adr/0072-a-late-artwork-worker-does-not-keep-the-databases-open.md)).
 
-`cargo run --release -p koma-app --example artwork` times `want` and `before_frame` with a full cache, without a GPU.
-It has not been run for a recorded measurement.
+`cargo run --release -p koma-app --example artwork` times `want` and `before_frame` with a full cache, without a GPU
+([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6b-2026-12-29)).
 
 ## Invariants
 - Nothing that opens a database runs without a `DataFolder`, which holds the single-instance lock. A second launch

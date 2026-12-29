@@ -1237,3 +1237,26 @@ cache of 10,922, the same calls five times, each step with its shortest time.
 The p99 is far within its 0.2 ms. One call in each run takes 0.8 to 1.9 ms: it is the growth of the cache's `HashMap`. A
 trial that reserved 28,000 places at the start had a longest call of 0.05 to 0.30 ms. Nothing was reserved, because no
 limit is missed and it happens once in a session.
+
+## Artwork service of step 11, pull request 6b (2026-12-29)
+Linux development laptop (AMD Ryzen 7 7840HS, 14 GiB, Ubuntu 26.04.1, mains power, balanced power profile, rustc 1.95.0,
+release build), with a desktop session in which a file indexer (about 73 % of one core) and a web browser of the owner
+ran. The program was built first, and five runs followed one another under the lock that the gates use, so nothing of Koma
+compiled beside them. Load average at the start of a run: 3.3 to 3.7.
+
+`cargo run --release -p koma-app --example artwork`: the service's own work on the UI thread with a full cache of 10,944
+list rows of 64 × 96, over 2,000 steps of scrolling by a screen (64 new rows, four frames of 16) and by a quarter (16 new
+rows, one frame). `before_frame` is timed when it hands over a full frame of 16. The program uses no GPU, so there are no
+figures for each graphics card: **uploading, creating and freeing textures and Slint's work are not in these times**.
+
+| Scrolling | Call | Median ms | p99 ms: median of five runs (lowest to highest) | Longest of all runs ms |
+|---|---|---|---|---|
+| By a screen | `want` | 0.034 | 0.144 (0.109 to 0.145) | 0.35 |
+| By a screen | `before_frame` | 0.021 | 0.083 (0.078 to 0.086) | 2.34 |
+| By a quarter | `want` | 0.031 | 0.130 (0.096 to 0.134) | 0.43 |
+| By a quarter | `before_frame` | 0.025 | 0.093 (0.086 to 0.106) | 1.77 |
+
+- The service's own work has a p99 below 0.15 ms for each call.
+- Every run had a frame of 1.3 to 2.3 ms. Why was not looked into.
+- The upload times of pull request 6a did not hold this work. On the idle Radeon 780M they were 0.37 to 0.42 ms (p99); with
+  the service's part a frame may pass 0.5 ms. Percentiles do not add up, and the two were not measured together (V-125).
