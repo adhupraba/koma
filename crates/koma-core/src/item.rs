@@ -223,7 +223,8 @@ mod tests {
             (ItemKey::episode(0, 0, 0), episode(0, 0, 0)),
         ];
         for (key, id) in cases {
-            assert!(key.tmdb() == Some(id), "{}", key.as_str());
+            let text = key.as_str();
+            assert!(key.tmdb() == Some(id), "{text}");
         }
     }
 

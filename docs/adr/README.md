@@ -81,3 +81,4 @@ Claude with the owner's delegation.
 | [0068](0068-koma-patch-bounding-libass-memory.md) | A patch of Koma's own bounds the memory libass takes; refines 0052 | Proposed (2026-12-28) |
 | [0069](0069-local-windows-and-macos-checks.md) | Local Windows and macOS checks with Wine and `cargo-zigbuild` | Accepted (owner, 2026-12-28) |
 | [0070](0070-the-files-own-details-as-a-choice.md) | The file's own details are a choice; supersedes 0063 in part, refines 0062 | Accepted (2026-12-29, Claude under the owner's delegation) |
+| [0071](0071-details-and-pictures-kept-for-180-days.md) | Details and pictures of other services are kept for at most 180 days; refines 0027 and 0029 | Accepted (2026-12-29, Claude under the owner's delegation) |

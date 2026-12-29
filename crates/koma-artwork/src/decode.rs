@@ -290,8 +290,16 @@ pub(crate) mod tests {
     fn a_smaller_copy_that_is_longer_is_not_used() {
         // A few hundred bytes as PNG, more as JPEG.
         let bytes = make_png(4000, 1, [9, 9, 9, 255]);
-        assert!(bytes.len() < 300, "{}", bytes.len());
+        assert!(bytes.len() < 300);
         assert_eq!(shrink(&bytes), Ok(None));
+    }
+
+    #[test]
+    fn a_copy_that_is_as_long_as_the_picture_is_not_used() {
+        let large = make_png(1921, 16, [9, 9, 9, 255]);
+        let copy = shrink(&padded(large.clone(), 20_000)).unwrap().unwrap();
+        assert_eq!(shrink(&padded(large.clone(), copy.len())), Ok(None));
+        assert_eq!(shrink(&padded(large, copy.len() + 1)), Ok(Some(copy)));
     }
 
     #[test]

@@ -12,7 +12,11 @@ platforms.
   `MAX_JSON_BYTES`, `MAX_IMAGE_BYTES`, `user_agent`, `validate_url`, `resolve_redirect`, `parse_retry_after`,
   `retry_delay`, `is_redirect_status`, `is_retryable_status` (`policy`).
 - `RateLimiter` (`rate_limit`): per-provider request pacing.
-- `DiskCache`, `CachedEntry`, `CacheError` (`cache`): SHA-256-keyed, TTL/LRU on-disk cache with atomic writes.
+- `DiskCache`, `CachedEntry`, `CacheError` (`cache`): SHA-256-keyed, TTL/LRU on-disk cache with atomic writes. It is
+  the JSON cache and, in a folder of its own, the picture store
+  ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)): `get` and `put` by key,
+  `name_of` and `get_named` by file name, `put_content` by the hash of the bytes, `sweep` and `clear`. An entry says
+  when it was `stored`.
 - `redact_url`, `short_hash` (`redact`): safe URL redaction helpers (ADR-0028). `short_hash` is that of `koma-core`,
   so that one name has one hash in every log line.
 - `fake::FakeHttpClient` (behind feature `fakes` or tests): scripted offline test client.
@@ -22,6 +26,12 @@ platforms.
 - Third-party requests default to `SchemePolicy::HttpsOnly` and stop immediately when `OfflineFlag` is enabled.
 - Redirects are followed manually (at most `MAX_REDIRECTS`), `https` -> `http` downgrades are refused, and
   `Authorization`, `Cookie` and `Proxy-Authorization` are stripped on cross-origin redirects.
+- A cache lists its folder at its first write, after a read removed an entry or `clear` was called, and when the counted size
+  passes the limit; it then removes what was read longest ago until nine tenths are left. Clones share the count, so one
+  folder is opened once and cloned: a second `DiskCache::open` of it counts on its own.
+- An entry is expired after its lifetime, and when it was stored more than a day in the future (a clock that was wrong).
+  A lifetime of `Duration::MAX` has no end. An expired entry is removed when it is read or by `sweep`, which also
+  removes the expired leftovers (`.part`) of writes that were stopped; nothing calls `sweep` yet.
 - Response bodies are bounded with `Read::take(max_bytes + 1)` before allocation completes.
 - Query strings, userinfo, paths, headers, tokens, API keys and bodies never appear in `Debug`, `Display`, cache
   filenames or `tracing` output (ADR-0028).

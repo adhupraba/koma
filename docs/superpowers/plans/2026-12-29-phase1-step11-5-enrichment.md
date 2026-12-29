@@ -278,17 +278,20 @@ impl PictureStore for Pictures<'_> { /* below */ }
 
 **Verify:** `cargo test -p koma-artwork --all-features`
 
-- [ ] Count the mutants (Global Constraints).
+- [x] Count the mutants (Global Constraints).
+
+  Counted on 2026-12-29: 250 (`koma-core` 54, `koma-net` 73, `koma-artwork` 123), far above the estimate and above 230.
+  5a stayed one pull request, because 250 is within the limit; a cut before this task would give 127 and 123.
 
 ### Task 4: Documents and Gate of 5a
-- [ ] **ADR-0071 "Details and pictures of other services are kept for at most 180 days"**: context (the sentence of TMDB's terms, with its date), decision (D2, D3, D4, D5, D11, D29, D32), consequences, alternatives (keep for ever: against the terms; delete without refreshing first: pages would lose their pictures). Header lines as in ADR-0070. A row in `docs/adr/README.md`. The consequences say:
+- [x] **ADR-0071 "Details and pictures of other services are kept for at most 180 days"**: context (the sentence of TMDB's terms, with its date), decision (D2, D3, D4, D5, D11, D29, D32), consequences, alternatives (keep for ever: against the terms; delete without refreshing first: pages would lose their pictures). Header lines as in ADR-0070. A row in `docs/adr/README.md`. The consequences say:
   - A computer that is offline for more than 180 days shows only local details. "Permanent" in the specification means "longer than the network cache".
   - The user's own pictures and NFO texts have no time limit.
   - TMDB ids stay as parts of keys in `library.db` and `user.db`. In `user.db` they stay without an end, because watched marks, favourites and collections belong to them: after 180 days offline, or when a film leaves the library and comes back, the user's own history would otherwise be gone. A key holds a kind and numbers, and no text, picture or rating of TMDB. The terms speak of "any information" and make no exception for ids, so this is our reading **[Call]**, and the ADR says so.
-- [ ] Dated notes at the top of the [step 11 design](../specs/2026-12-28-step11-app-integration-design.md) (section 4.4: "without a time limit" and 1 GiB are replaced by ADR-0071; section 6: 5 is 5a, 5b and 5c) and the [artwork design](../specs/2026-12-25-koma-artwork-design.md).
-- [ ] [Privacy](../../privacy.md): how long details and pictures stay and where. [Third-party services](../../integrations/third-party-services.md): the six months, and the rate limit with what is said about 25 ms above, both with their date.
-- [ ] READMEs of `koma-core`, `koma-net` and `koma-artwork`; `docs/architecture/overview.md`; a row in the verify register for the terms of Fanart.tv; `docs/progress.md` and `docs/roadmap.md`.
-- [ ] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`.
+- [x] Dated notes at the top of the [step 11 design](../specs/2026-12-28-step11-app-integration-design.md) (section 4.4: "without a time limit" and 1 GiB are replaced by ADR-0071; section 6: 5 is 5a, 5b and 5c) and the [artwork design](../specs/2026-12-25-koma-artwork-design.md).
+- [x] [Privacy](../../privacy.md): how long details and pictures stay and where. [Third-party services](../../integrations/third-party-services.md): the six months, and the rate limit with what is said about 25 ms above, both with their date.
+- [x] READMEs of `koma-core`, `koma-net` and `koma-artwork`; `docs/architecture/overview.md`; a row in the verify register for the terms of Fanart.tv; `docs/progress.md` and `docs/roadmap.md`.
+- [x] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`.
 
 ---
 

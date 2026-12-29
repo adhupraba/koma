@@ -615,7 +615,7 @@ mod tests {
         let err = cache
             .put_content(b"abc", Duration::from_mins(1), at(100))
             .unwrap_err();
-        assert!(matches!(err, CacheError::Io(_)), "{err:?}");
+        assert!(format!("{err:?}").starts_with("Io("), "{err:?}");
     }
 
     #[test]
@@ -741,7 +741,8 @@ mod tests {
         fs::write(&large, [0; 500]).unwrap();
         touch_mtime(&large, later).unwrap();
         let put = |key: &str| cache.put(key, 200, b"x", Duration::from_hours(24), later);
-        assert!(matches!(put("a"), Err(CacheError::Io(_))));
+        let err = put("a").unwrap_err();
+        assert!(format!("{err:?}").starts_with("Io("), "{err:?}");
         fs::remove_dir(&blocker).unwrap();
         put("b").unwrap();
         assert!(!large.exists());
@@ -795,10 +796,10 @@ mod tests {
         cache.sweep(at(1_000_000)).unwrap();
         assert!(notes.exists() && bare.exists() && folder.exists());
         fs::remove_dir_all(&cache.dir).unwrap();
-        assert!(matches!(
+        assert_eq!(
             cache.sweep(at(1_000_000)),
             Err(CacheError::Io(io::ErrorKind::NotFound))
-        ));
+        );
     }
 
     #[test]
