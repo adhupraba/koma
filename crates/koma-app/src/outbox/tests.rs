@@ -1,5 +1,8 @@
-use std::sync::Arc;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, Weak, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use koma_core::{ItemId, ScanNow, SourceId, SourceNow, SourceState, SourcesNow, VPath};
 use koma_ui::data::{
@@ -9,11 +12,21 @@ use koma_ui::data::{
 
 use super::*;
 
-fn sources_snapshot(revision: u64, state: SourceState) -> SourcesNow {
+/// An outbox and the number of times it has woken the interface.
+fn counting() -> (Outbox, Arc<AtomicUsize>) {
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&wakes);
+    let outbox = Outbox::new(move || {
+        counted.fetch_add(1, Ordering::Relaxed);
+    });
+    (outbox, wakes)
+}
+
+fn states(revision: u64, state: SourceState) -> SourcesNow {
     SourcesNow {
         revision,
         sources: vec![SourceNow {
-            id: SourceId(1),
+            id: SourceId(7),
             state,
             scan: ScanNow::No,
             hourly: false,
@@ -21,7 +34,7 @@ fn sources_snapshot(revision: u64, state: SourceState) -> SourcesNow {
     }
 }
 
-fn summary(source: u64, added: usize) -> ScanSummary {
+fn summary(source: i64, added: usize) -> ScanSummary {
     ScanSummary {
         source: SourceId(source),
         available: true,
@@ -32,275 +45,366 @@ fn summary(source: u64, added: usize) -> ScanSummary {
     }
 }
 
-#[test]
-fn many_updates_wake_once() {
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let outbox = Outbox::new({
-        let wakes = Arc::clone(&wakes);
-        move || {
-            wakes.fetch_add(1, Ordering::Relaxed);
-        }
-    });
-    outbox.put(|u| u.library_changed = true);
-    outbox.put(|u| {
-        u.retry.insert(ItemId(1));
-    });
-    outbox.put_sources(sources_snapshot(1, SourceState::Connected));
-    outbox.put(|u| u.push_message(Message::Damaged));
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-
-    let taken = outbox.take();
-    assert!(taken.library_changed);
-    assert!(taken.retry.contains(&ItemId(1)));
-    assert_eq!(taken.sources.unwrap().revision, 1);
-    assert_eq!(taken.messages, vec![Message::Damaged]);
+fn files(visit: u64) -> FilesData {
+    FilesData {
+        visit,
+        sources: vec![SourceTile {
+            id: SourceId(7),
+            kind: SourceKind::Local,
+            name: "Attic".to_owned(),
+            items: 5,
+        }],
+        favourites: Vec::new(),
+    }
 }
 
-#[test]
-fn an_update_during_take_wakes_again() {
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let outbox = Outbox::new({
-        let wakes = Arc::clone(&wakes);
-        move || {
-            wakes.fetch_add(1, Ordering::Relaxed);
-        }
-    });
-    outbox.put(|u| u.library_changed = true);
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-
-    let first = outbox.take();
-    assert!(first.library_changed);
-
-    outbox.put(|u| {
-        u.retry.insert(ItemId(2));
-    });
-    assert_eq!(wakes.load(Ordering::Relaxed), 2);
-    let second = outbox.take();
-    assert!(!second.library_changed);
-    assert!(second.retry.contains(&ItemId(2)));
-}
-
-#[test]
-fn the_latest_of_a_kind_wins() {
-    let outbox = Outbox::new(|| {});
-    let tile = |id: u64, name: &str| SourceTile {
-        id: SourceId(id),
-        kind: SourceKind::Local,
-        name: name.to_owned(),
-        items: 1,
-    };
-    outbox.put(|u| {
-        u.files = Some(FilesData {
-            visit: 1,
-            sources: vec![tile(1, "One")],
-            favourites: Vec::new(),
-        });
-        u.library = Some(LibraryData {
-            visit: 1,
-            films: 1,
-            episodes: 0,
-            others: 0,
-            review: 0,
-            updated: None,
-            sources: Vec::new(),
-            folders: Vec::new(),
-        });
-        u.settings = Some(SettingsData {
-            offline: false,
-            notice_seen: false,
-        });
-    });
-    outbox.put(|u| {
-        u.files = Some(FilesData {
-            visit: 2,
-            sources: vec![tile(2, "Two")],
-            favourites: Vec::new(),
-        });
-        u.library = Some(LibraryData {
-            visit: 2,
-            films: 5,
-            episodes: 0,
-            others: 0,
-            review: 0,
-            updated: None,
-            sources: Vec::new(),
-            folders: Vec::new(),
-        });
-        u.settings = Some(SettingsData {
-            offline: true,
-            notice_seen: true,
-        });
-    });
-    let taken = outbox.take();
-    assert_eq!(taken.files.unwrap().visit, 2);
-    assert_eq!(taken.library.unwrap().visit, 2);
-    assert_eq!(
-        taken.settings,
-        Some(SettingsData {
-            offline: true,
-            notice_seen: true,
-        })
-    );
-}
-
-#[test]
-fn an_older_snapshot_never_replaces_a_newer_one() {
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let outbox = Outbox::new({
-        let wakes = Arc::clone(&wakes);
-        move || {
-            wakes.fetch_add(1, Ordering::Relaxed);
-        }
-    });
-    // Newer snapshot still waiting.
-    outbox.put_sources(sources_snapshot(5, SourceState::Connected));
-    outbox.put_sources(sources_snapshot(4, SourceState::Away));
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(
-        outbox.take().sources,
-        Some(sources_snapshot(5, SourceState::Connected))
-    );
-
-    // Newer snapshot already taken.
-    outbox.put_sources(sources_snapshot(3, SourceState::Empty));
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(outbox.take().sources, None);
-
-    // Higher revision with different state replaces it.
-    outbox.put_sources(sources_snapshot(6, SourceState::Away));
-    assert_eq!(wakes.load(Ordering::Relaxed), 2);
-    assert_eq!(
-        outbox.take().sources,
-        Some(sources_snapshot(6, SourceState::Away))
-    );
-}
-
-#[test]
-fn equal_states_wake_nobody() {
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let outbox = Outbox::new({
-        let wakes = Arc::clone(&wakes);
-        move || {
-            wakes.fetch_add(1, Ordering::Relaxed);
-        }
-    });
-    outbox.put_sources(sources_snapshot(2, SourceState::Connected));
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-    let _ = outbox.take();
-
-    // Equal states at a higher revision advance the revision watermark without waking.
-    outbox.put_sources(sources_snapshot(3, SourceState::Connected));
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(outbox.take().sources, None);
-
-    // Revision 2 is now older than the watermark 3 and must be dropped even with different state.
-    outbox.put_sources(sources_snapshot(2, SourceState::Away));
-    assert_eq!(wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(outbox.take().sources, None);
-}
-
-#[test]
-fn both_halves_of_a_folder_arrive() {
-    let folder = FolderData {
-        visit: 7,
+fn folder(visit: u64) -> FolderData {
+    FolderData {
+        visit,
         titles: vec![TitleRow {
-            item: ItemId(1),
+            item: ItemId(7),
             title: "Glass".to_owned(),
             year: Some(2020),
         }],
         videos: vec![VideoRow {
-            path: VPath::new(SourceId(1), "Glass.mkv").unwrap(),
-            item: ItemId(1),
+            path: VPath::new(SourceId(3), "Glass.mkv").unwrap(),
+            item: ItemId(7),
         }],
-    };
-    let listing = FolderListing {
-        visit: 7,
-        folders: vec![VPath::new(SourceId(1), "Sub").unwrap()],
-    };
+    }
+}
 
-    // Order 1: folder then listing, one take.
-    let outbox = Outbox::new(|| {});
-    outbox.put(|u| u.folder = Some(folder.clone()));
-    outbox.put(|u| u.listing = Some(listing.clone()));
-    let taken = outbox.take();
-    assert_eq!(taken.folder.as_ref(), Some(&folder));
-    assert_eq!(taken.listing.as_ref(), Some(&listing));
+fn listing(visit: u64) -> FolderListing {
+    FolderListing {
+        visit,
+        folders: vec![VPath::new(SourceId(3), "Extras").unwrap()],
+    }
+}
 
-    // Order 2: listing then folder, two takes.
-    outbox.put(|u| u.listing = Some(listing.clone()));
-    let first = outbox.take();
-    assert_eq!(first.folder, None);
-    assert_eq!(first.listing.as_ref(), Some(&listing));
-    outbox.put(|u| u.folder = Some(folder.clone()));
-    let second = outbox.take();
-    assert_eq!(second.folder.as_ref(), Some(&folder));
-    assert_eq!(second.listing, None);
+fn library(visit: u64) -> LibraryData {
+    LibraryData {
+        visit,
+        films: 7,
+        episodes: 3,
+        others: 5,
+        review: 0,
+        updated: None,
+        sources: Vec::new(),
+        folders: Vec::new(),
+    }
+}
+
+fn settings(offline: bool) -> SettingsData {
+    SettingsData {
+        offline,
+        notice_seen: true,
+    }
+}
+
+fn say(outbox: &Outbox, message: Message) {
+    outbox.put(|u| u.messages.push(message));
+}
+
+#[test]
+fn many_updates_wake_once() {
+    let (outbox, wakes) = counting();
+    outbox.put(|u| u.library_changed = true);
+    for item in [7, 3, 7] {
+        outbox.put(|u| {
+            u.retry.insert(ItemId(item));
+        });
+    }
+    outbox.put_sources(states(1, SourceState::Connected));
+    say(&outbox, Message::Damaged);
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+    let expected = Updates {
+        sources: Some(states(1, SourceState::Connected)),
+        library_changed: true,
+        retry: BTreeSet::from([ItemId(3), ItemId(7)]),
+        messages: vec![Message::Damaged],
+        ..Updates::default()
+    };
+    assert_eq!(outbox.take(), expected);
+    assert_eq!(outbox.take(), Updates::default());
+}
+
+#[test]
+fn an_update_during_take_wakes_again() {
+    let (outbox, wakes) = counting();
+    // A page that opens takes although nothing woke it.
+    assert_eq!(outbox.take(), Updates::default());
+    outbox.put(|u| u.library_changed = true);
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert!(outbox.take().library_changed);
+
+    outbox.put(|u| u.settings = Some(settings(true)));
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    assert_eq!(outbox.take().settings, Some(settings(true)));
+
+    outbox.put_sources(states(1, SourceState::Away));
+    assert_eq!(wakes.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn a_wake_may_call_the_outbox() {
+    let slot: Arc<OnceLock<Weak<Outbox>>> = Arc::default();
+    let (seen, taken) = mpsc::channel();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let outbox = Arc::new(Outbox::new({
+        let slot = Arc::clone(&slot);
+        let wakes = Arc::clone(&wakes);
+        move || {
+            // Only the first wake calls back; its own change wakes again.
+            if wakes.fetch_add(1, Ordering::Relaxed) == 0 {
+                let outbox = slot.get().and_then(Weak::upgrade).unwrap();
+                seen.send(outbox.take()).unwrap();
+                outbox.put(|u| u.library_changed = true);
+            }
+        }
+    }));
+    slot.set(Arc::downgrade(&outbox)).unwrap();
+
+    // On a thread of its own: a wake under the lock would never return.
+    let (done, ended) = mpsc::channel();
+    let caller = Arc::clone(&outbox);
+    thread::spawn(move || {
+        caller.put_sources(states(1, SourceState::Away));
+        done.send(()).unwrap();
+    });
+    ended
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the wake-up deadlocked");
+
+    let first = taken.try_recv().unwrap();
+    assert_eq!(first.sources, Some(states(1, SourceState::Away)));
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    assert!(outbox.take().library_changed);
+}
+
+#[test]
+fn the_latest_of_a_kind_wins() {
+    let (outbox, _) = counting();
+    for (revision, visit, offline, state) in [
+        (1, 7, false, SourceState::Away),
+        (2, 3, true, SourceState::Empty),
+    ] {
+        outbox.put_sources(states(revision, state));
+        outbox.put(|u| {
+            u.files = Some(files(visit));
+            u.folder = Some(folder(visit));
+            u.listing = Some(listing(visit));
+            u.library = Some(library(visit));
+            u.settings = Some(settings(offline));
+        });
+    }
+    let expected = Updates {
+        sources: Some(states(2, SourceState::Empty)),
+        files: Some(files(3)),
+        folder: Some(folder(3)),
+        listing: Some(listing(3)),
+        library: Some(library(3)),
+        settings: Some(settings(true)),
+        ..Updates::default()
+    };
+    assert_eq!(outbox.take(), expected);
+}
+
+#[test]
+fn an_older_snapshot_never_replaces_a_newer_one() {
+    let (outbox, wakes) = counting();
+    // The newer one still waits.
+    outbox.put_sources(states(5, SourceState::Connected));
+    outbox.put_sources(states(4, SourceState::Away));
+    assert_eq!(
+        outbox.take().sources,
+        Some(states(5, SourceState::Connected))
+    );
+
+    // The newer one was taken already.
+    outbox.put_sources(states(3, SourceState::Empty));
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert_eq!(outbox.take().sources, None);
+
+    // The same revision is not older.
+    outbox.put_sources(states(5, SourceState::Away));
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    assert_eq!(outbox.take().sources, Some(states(5, SourceState::Away)));
+}
+
+#[test]
+fn equal_states_wake_nobody() {
+    let (outbox, wakes) = counting();
+    outbox.put_sources(states(2, SourceState::Connected));
+    assert_eq!(
+        outbox.take().sources,
+        Some(states(2, SourceState::Connected))
+    );
+
+    outbox.put_sources(states(5, SourceState::Connected));
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert_eq!(outbox.take().sources, None);
+
+    // The equal one still counts as the last: what was made before it is too old.
+    outbox.put_sources(states(3, SourceState::Away));
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert_eq!(outbox.take().sources, None);
+
+    // The same while one waits.
+    outbox.put_sources(states(6, SourceState::Empty));
+    outbox.put_sources(states(8, SourceState::Empty));
+    outbox.put_sources(states(7, SourceState::Away));
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    let waiting = outbox.take().sources.unwrap();
+    assert_eq!(waiting.sources, states(8, SourceState::Empty).sources);
+}
+
+#[test]
+fn both_halves_of_a_folder_arrive() {
+    let library_half: fn(&mut Updates) = |u| u.folder = Some(folder(7));
+    let disk_half: fn(&mut Updates) = |u| u.listing = Some(listing(7));
+    for [first, second] in [[library_half, disk_half], [disk_half, library_half]] {
+        let (outbox, _) = counting();
+        outbox.put(first);
+        outbox.put(second);
+        let taken = outbox.take();
+        assert_eq!(taken.folder, Some(folder(7)));
+        assert_eq!(taken.listing, Some(listing(7)));
+
+        outbox.put(first);
+        let early = outbox.take();
+        outbox.put(second);
+        let late = outbox.take();
+        assert_eq!(early.folder.or(late.folder), Some(folder(7)));
+        assert_eq!(early.listing.or(late.listing), Some(listing(7)));
+    }
 }
 
 #[test]
 fn nine_messages_keep_the_last_eight() {
-    let outbox = Outbox::new(|| {});
-    outbox.put(|u| {
-        for i in 1..=9 {
-            u.push_message(Message::ScanDone(summary(i, i as usize)));
-        }
-    });
-    let taken = outbox.take();
-    assert_eq!(taken.messages.len(), MAX_MESSAGES);
-    assert_eq!(taken.messages[0], Message::ScanDone(summary(2, 2)));
-    assert_eq!(taken.messages[7], Message::ScanDone(summary(9, 9)));
+    let sources = [7, 3, 5, 9, 1, 8, 2, 6, 4];
+    let messages = |skip| -> Vec<Message> {
+        sources
+            .iter()
+            .skip(skip)
+            .map(|&id| Message::NotWatched(SourceId(id)))
+            .collect()
+    };
+    let (outbox, _) = counting();
+    for message in messages(0) {
+        say(&outbox, message);
+    }
+    assert_eq!(outbox.take().messages, messages(1));
 
-    // Direct pushes also normalize and deduplicate by kind/source.
-    outbox.put(|u| {
-        u.messages.push(Message::ScanDone(summary(1, 1)));
-        u.messages.push(Message::ScanDone(summary(1, 5)));
-        u.messages.push(Message::SourceAdded("Alpha".to_owned()));
-        u.messages.push(Message::SourceAdded("Alpha".to_owned()));
-        u.messages.push(Message::SourceRemoved("Beta".to_owned()));
-        u.messages.push(Message::SourceRemoved("Beta".to_owned()));
-        u.messages.push(Message::Refreshing(1));
-        u.messages.push(Message::Refreshing(4));
-        u.messages.push(Message::CannotSave);
-        u.messages.push(Message::CannotSave);
-        u.messages.push(Message::Damaged);
-        u.messages.push(Message::Damaged);
-        u.messages.push(Message::NotWatched(SourceId(3)));
-        u.messages.push(Message::NotWatched(SourceId(3)));
-        u.messages.push(Message::NotWatched(SourceId(4)));
-        u.messages.push(Message::SourceAdded("Gamma".to_owned()));
-        u.messages.push(Message::SourceRemoved("Delta".to_owned()));
-    });
-    let messages = outbox.take().messages;
-    assert_eq!(messages.len(), MAX_MESSAGES);
-    assert_eq!(
-        messages,
-        vec![
-            Message::SourceRemoved("Beta".to_owned()),
-            Message::Refreshing(4),
+    // Nine in one change are cut the same way.
+    outbox.put(|u| u.messages.extend(messages(0)));
+    assert_eq!(outbox.take().messages, messages(1));
+}
+
+#[test]
+fn a_message_replaces_the_older_one_of_its_kind_and_source() {
+    let added = |name: &str| Message::SourceAdded(name.to_owned());
+    let removed = |name: &str| Message::SourceRemoved(name.to_owned());
+    let pairs = [
+        (
+            Message::ScanDone(summary(7, 3)),
+            Message::ScanDone(summary(7, 5)),
+        ),
+        (added("Attic"), added("Attic")),
+        (removed("Attic"), removed("Attic")),
+        (Message::Refreshing(7), Message::Refreshing(3)),
+        (Message::CannotSave, Message::CannotSave),
+        (Message::Damaged, Message::Damaged),
+        (
+            Message::NotWatched(SourceId(7)),
+            Message::NotWatched(SourceId(7)),
+        ),
+    ];
+    for (older, newer) in pairs {
+        let (outbox, _) = counting();
+        say(&outbox, older);
+        say(&outbox, newer.clone());
+        assert_eq!(outbox.take().messages, [newer]);
+    }
+
+    let others = [
+        [
+            Message::ScanDone(summary(7, 3)),
+            Message::ScanDone(summary(3, 3)),
+        ],
+        [added("Attic"), added("Cellar")],
+        [removed("Attic"), removed("Cellar")],
+        [added("Attic"), removed("Attic")],
+        [
+            Message::NotWatched(SourceId(7)),
+            Message::NotWatched(SourceId(3)),
+        ],
+        [Message::CannotSave, Message::Damaged],
+    ];
+    for both in others {
+        let (outbox, _) = counting();
+        outbox.put(|u| u.messages.extend(both.clone()));
+        assert_eq!(outbox.take().messages, both);
+    }
+}
+
+#[test]
+fn a_replaced_message_pushes_no_other_out() {
+    let (outbox, _) = counting();
+    for source in [7, 3, 5, 9, 1, 8, 2, 6] {
+        say(&outbox, Message::ScanDone(summary(source, 1)));
+    }
+    say(&outbox, Message::ScanDone(summary(5, 2)));
+    let expected: Vec<Message> = [
+        (7, 1),
+        (3, 1),
+        (9, 1),
+        (1, 1),
+        (8, 1),
+        (2, 1),
+        (6, 1),
+        (5, 2),
+    ]
+    .map(|(source, added)| Message::ScanDone(summary(source, added)))
+    .into();
+    assert_eq!(outbox.take().messages, expected);
+}
+
+#[test]
+fn no_name_is_shown_for_debugging() {
+    let shown = format!(
+        "{:?}",
+        [
+            Message::SourceAdded("Secret".to_owned()),
+            Message::SourceRemoved("Secret".to_owned()),
+            Message::ScanDone(summary(7, 3)),
+            Message::Refreshing(5),
             Message::CannotSave,
             Message::Damaged,
             Message::NotWatched(SourceId(3)),
-            Message::NotWatched(SourceId(4)),
-            Message::SourceAdded("Gamma".to_owned()),
-            Message::SourceRemoved("Delta".to_owned()),
         ]
     );
-    // Also exercise `push_message` deduplication directly and Debug redaction.
-    let mut updates = Updates::default();
-    updates.push_message(Message::SourceAdded("SecretDrive".to_owned()));
-    updates.push_message(Message::SourceAdded("SecretDrive".to_owned()));
-    updates.push_message(Message::SourceRemoved("SecretOther".to_owned()));
-    updates.push_message(Message::ScanDone(summary(1, 2)));
-    updates.push_message(Message::Refreshing(3));
-    updates.push_message(Message::CannotSave);
-    updates.push_message(Message::Damaged);
-    updates.push_message(Message::NotWatched(SourceId(9)));
-    assert_eq!(updates.messages.len(), 7);
-    let shown = format!("{:?}", updates.messages);
-    assert!(!shown.to_lowercase().contains("secret"), "{shown}");
-    assert!(shown.contains("ScanDone"), "{shown}");
-    assert!(shown.contains("Refreshing(3)"), "{shown}");
-    assert!(shown.contains("CannotSave"), "{shown}");
-    assert!(shown.contains("Damaged"), "{shown}");
-    assert!(shown.contains("NotWatched(SourceId(9))"), "{shown}");
+    assert!(!shown.contains("Secret"), "{shown}");
+    for part in [
+        "SourceAdded",
+        "SourceRemoved",
+        "added: 3",
+        "Refreshing(5)",
+        "CannotSave",
+        "Damaged",
+        "NotWatched(SourceId(3))",
+    ] {
+        assert!(shown.contains(part), "{shown}");
+    }
+}
+
+#[test]
+fn a_change_that_panics_leaves_the_outbox_usable() {
+    let (outbox, wakes) = counting();
+    let panicked = catch_unwind(AssertUnwindSafe(|| {
+        outbox.put(|_| panic!("a change that fails"));
+    }));
+    assert!(panicked.is_err());
+    outbox.put(|u| u.library_changed = true);
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert!(outbox.take().library_changed);
 }

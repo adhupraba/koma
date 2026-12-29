@@ -49,6 +49,8 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   again after an item was enriched; `bin()` gives a way to drop something on a worker; `stop` and `join_within(limit)`
   end the threads. `load_picture` reads, decodes, scales and stages one picture, and asks for the interrupt before each
   step.
+- `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
+  each view, the titles to try pictures again for, at most eight toasts, and one open wake-up until `take`.
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
 - `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,

@@ -1,44 +1,56 @@
 //! One way from the worker threads to the interface (D11 of the plan of step 11, pull request 7).
 //!
-//! Each kind of view keeps only its latest snapshot, source states never go backward even after a newer snapshot has
-//! already been taken, and the wake-up callback runs outside the lock at most once per [`Outbox::take`].
+//! The threads put what is new into one [`Updates`] and the interface takes all of it at once. Only the latest of each
+//! kind waits, so a slow interface has no queue to work off, and it is woken once until it takes.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use koma_core::{ItemId, SourceId, SourcesNow};
 use koma_ui::data::{FilesData, FolderData, FolderListing, LibraryData, ScanSummary, SettingsData};
 
-/// Most toast messages kept waiting for the interface.
-pub const MAX_MESSAGES: usize = 8;
+/// Most toasts that wait for the interface.
+const MAX_MESSAGES: usize = 8;
 
 /// What becomes a toast. The interface makes the text.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Message {
     /// A scan that the user asked for ended.
     ScanDone(ScanSummary),
-    /// A source was added, with its display name.
+    /// A source was added, with its name.
     SourceAdded(String),
-    /// A source was removed, with its display name.
+    /// A source was removed, with its name.
     SourceRemoved(String),
-    /// Refreshing the metadata of this many titles started.
+    /// The details of this many titles are being fetched again.
     Refreshing(u32),
     /// A change could not be saved.
     CannotSave,
-    /// A database reported damage.
+    /// A database is damaged.
     Damaged,
-    /// A source could not be watched completely and is scanned every hour.
+    /// A source cannot be watched completely and is scanned every hour.
     NotWatched(SourceId),
+}
+
+impl Message {
+    /// Whether this one takes the place of `older`: it is of the same kind and for the same source.
+    fn replaces(&self, older: &Self) -> bool {
+        match (self, older) {
+            (Self::ScanDone(new), Self::ScanDone(old)) => new.source == old.source,
+            (Self::Refreshing(_), Self::Refreshing(_)) => true,
+            _ => self == older,
+        }
+    }
 }
 
 impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The names of sources stay out (ADR-0028).
         match self {
             Self::ScanDone(summary) => f.debug_tuple("ScanDone").field(summary).finish(),
-            Self::SourceAdded(_) => f.debug_struct("SourceAdded").finish_non_exhaustive(),
-            Self::SourceRemoved(_) => f.debug_struct("SourceRemoved").finish_non_exhaustive(),
+            Self::SourceAdded(_) => f.write_str("SourceAdded(..)"),
+            Self::SourceRemoved(_) => f.write_str("SourceRemoved(..)"),
             Self::Refreshing(count) => f.debug_tuple("Refreshing").field(count).finish(),
             Self::CannotSave => f.write_str("CannotSave"),
             Self::Damaged => f.write_str("Damaged"),
@@ -47,153 +59,120 @@ impl fmt::Debug for Message {
     }
 }
 
-impl Message {
-    fn same_slot(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::ScanDone(a), Self::ScanDone(b)) => a.source == b.source,
-            (Self::SourceAdded(a), Self::SourceAdded(b)) => a == b,
-            (Self::SourceRemoved(a), Self::SourceRemoved(b)) => a == b,
-            (Self::Refreshing(_), Self::Refreshing(_))
-            | (Self::CannotSave, Self::CannotSave)
-            | (Self::Damaged, Self::Damaged) => true,
-            (Self::NotWatched(a), Self::NotWatched(b)) => a == b,
-            _ => false,
-        }
-    }
-}
-
-/// Pending updates waiting for the interface thread.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What waits for the interface. Nothing in it grows without a limit, however long the interface does not take.
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Updates {
-    /// Latest source states snapshot, when changed since the last snapshot sent.
+    /// The states of the sources: one snapshot with one entry for each source. Put it with [`Outbox::put_sources`]
+    /// only, which keeps the snapshots in their order.
     pub sources: Option<SourcesNow>,
-    /// Latest Files page snapshot.
+    /// The Files page: one snapshot, which a newer one replaces.
     pub files: Option<FilesData>,
-    /// Latest library side of a Folder page snapshot.
+    /// What the library knows of the folder of a Folder page: one snapshot, which a newer one replaces.
     pub folder: Option<FolderData>,
-    /// Latest disk listing side of a Folder page snapshot.
+    /// What is on the disk in the folder of a Folder page: one snapshot, which a newer one replaces.
     pub listing: Option<FolderListing>,
-    /// Latest Library page snapshot.
+    /// The Library page: one snapshot, which a newer one replaces.
     pub library: Option<LibraryData>,
-    /// Latest Settings and notice snapshot.
+    /// The Settings page and the first start notice: one snapshot, which a newer one replaces.
     pub settings: Option<SettingsData>,
-    /// Whether the library contents changed since the last [`Outbox::take`].
+    /// Whether the library changed: one flag, however often it did.
     pub library_changed: bool,
-    /// Items whose pictures should be retried by the artwork service.
+    /// Titles whose pictures can be tried again: a set, so at most one entry for each title of the library.
     pub retry: BTreeSet<ItemId>,
-    /// Toast messages, newest last, capped at [`MAX_MESSAGES`].
+    /// Toasts, the newest last. After each [`Outbox::put`] at most one of each kind for each source waits, and at most
+    /// eight in all: a new one replaces the older one of its kind and source, then the oldest goes.
     pub messages: Vec<Message>,
 }
 
-impl Updates {
-    /// Appends `message`, replacing an earlier message of the same kind for the same source and dropping the oldest if
-    /// more than [`MAX_MESSAGES`] would wait.
-    pub fn push_message(&mut self, message: Message) {
-        self.messages.retain(|existing| !existing.same_slot(&message));
-        self.messages.push(message);
-        if self.messages.len() > MAX_MESSAGES {
-            self.messages.remove(0);
-        }
-    }
-}
-
-struct OutboxState {
+#[derive(Default)]
+struct State {
     updates: Updates,
+    /// The newest states of the sources that were put, also after they were taken.
     last_sources: Option<SourcesNow>,
+    /// A wake-up is open: `wake` was called and `take` not yet.
     woken: bool,
 }
 
-/// Thread-safe slot carrying worker updates to the UI thread with coalesced wake-ups.
+/// Carries what the worker threads found to the thread of the interface.
 pub struct Outbox {
-    state: Mutex<OutboxState>,
+    state: Mutex<State>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Outbox {
-    /// Creates an empty outbox that invokes `wake` whenever updates arrive while no wake-up is open.
+    /// An empty outbox. `wake` tells the interface to call [`Outbox::take`]. It is called on the thread that puts
+    /// something, without the lock, and only when no wake-up is open.
     #[must_use]
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
-            state: Mutex::new(OutboxState {
-                updates: Updates::default(),
-                last_sources: None,
-                woken: false,
-            }),
+            state: Mutex::default(),
             wake: Box::new(wake),
         }
     }
 
-    /// Applies `change` to the waiting [`Updates`], waking the interface if no wake-up is already open.
-    ///
-    /// Any duplicate messages added directly to `messages` are collapsed and capped at [`MAX_MESSAGES`].
+    /// Lets `change` add to what waits, and wakes the interface if no wake-up is open. `change` runs under the lock, so
+    /// it only stores what it already has.
     pub fn put(&self, change: impl FnOnce(&mut Updates)) {
-        let should_wake = {
-            let mut state = lock(&self.state);
+        self.update(|state| {
             change(&mut state.updates);
-            normalize_messages(&mut state.updates.messages);
-            if state.woken {
-                false
-            } else {
-                state.woken = true;
-                true
-            }
-        };
-        if should_wake {
-            (self.wake)();
-        }
+            trim(&mut state.updates.messages);
+            true
+        });
     }
 
     /// The only way for the states of the sources. Drops a revision that is older than the last one, also when that was
     /// taken already, and wakes nobody when the states are equal.
     pub fn put_sources(&self, sources: SourcesNow) {
-        let should_wake = {
-            let mut state = lock(&self.state);
-            if let Some(last) = &state.last_sources {
-                if sources.revision < last.revision {
-                    return;
-                }
-                if sources.sources == last.sources {
-                    state.last_sources = Some(sources);
-                    return;
-                }
+        self.update(|state| {
+            let last = state.last_sources.as_ref();
+            if last.is_some_and(|last| sources.revision < last.revision) {
+                return false;
             }
-            state.last_sources = Some(sources.clone());
-            state.updates.sources = Some(sources);
-            if state.woken {
-                false
-            } else {
-                state.woken = true;
-                true
+            let news = last.is_none_or(|last| sources.sources != last.sources);
+            if news {
+                state.updates.sources = Some(sources.clone());
             }
+            // Also equal states count: a snapshot made before them is too old.
+            state.last_sources = Some(sources);
+            news
+        });
+    }
+
+    /// Takes everything and closes the wake-up, so that the next change wakes again. The interface also calls it when a
+    /// page opens, which makes up for a wake-up that got lost.
+    #[must_use]
+    pub fn take(&self) -> Updates {
+        let mut state = self.lock();
+        state.woken = false;
+        std::mem::take(&mut state.updates)
+    }
+
+    /// Runs `change` under the lock and then, if it says that there is something new, wakes the interface.
+    fn update(&self, change: impl FnOnce(&mut State) -> bool) {
+        let wake = {
+            let mut state = self.lock();
+            change(&mut state) && !std::mem::replace(&mut state.woken, true)
         };
-        if should_wake {
+        // Without the lock: `wake` may call back.
+        if wake {
             (self.wake)();
         }
     }
 
-    /// Takes everything and closes the wake-up.
-    #[must_use]
-    pub fn take(&self) -> Updates {
-        let mut state = lock(&self.state);
-        state.woken = false;
-        std::mem::take(&mut state.updates)
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-fn normalize_messages(messages: &mut Vec<Message>) {
-    let mut kept = Vec::with_capacity(messages.len().min(MAX_MESSAGES));
+/// Keeps of `messages`, which are oldest first, what [`Updates::messages`] says.
+fn trim(messages: &mut Vec<Message>) {
+    let mut kept: Vec<Message> = Vec::new();
     for message in messages.drain(..) {
-        kept.retain(|existing: &Message| !existing.same_slot(&message));
+        kept.retain(|older| !message.replaces(older));
         kept.push(message);
-        if kept.len() > MAX_MESSAGES {
-            kept.remove(0);
-        }
     }
+    kept.drain(..kept.len().saturating_sub(MAX_MESSAGES));
     *messages = kept;
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
