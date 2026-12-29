@@ -32,6 +32,10 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
   `bind::show_window_buttons` shows them.
 - `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
+- `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceTile`, `FilesData`, `FolderData`
+  (`TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary`, over types of `koma-core`.
+  The data of a page carries the number of its `visit`. `Debug` leaves out names, titles and paths (ADR-0028). No page
+  shows them yet.
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
   what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing). `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is

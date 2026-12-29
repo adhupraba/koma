@@ -332,7 +332,7 @@ pub struct SettingsData { pub offline: bool, pub notice_seen: bool }
 pub struct ScanSummary { pub source: SourceId, pub available: bool, pub added: usize, pub missing: usize, pub complete: bool }
 ```
 
-- [ ] `Debug` by hand where a name, title or path is inside (ADR-0028).
+- [x] `Debug` by hand where a name, title or path is inside (ADR-0028).
 
 **Tests:** `debug_output_holds_no_names`. · **Commit:** `feat(ui): add the types of the files pages`
 

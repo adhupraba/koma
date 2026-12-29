@@ -18,6 +18,7 @@ pub mod playable;
 pub mod playback;
 pub mod redact;
 pub mod source;
+pub mod source_state;
 pub mod subtitle;
 pub mod time;
 
@@ -48,5 +49,6 @@ pub use playable::{
 pub use playback::{Command, PlaybackError, PlayerEvent, PlayerState, Speed, gain};
 pub use redact::{Redacted, short_hash};
 pub use source::{Entry, EntryKind, Interrupt, MediaSource, RandomAccess, SourceError};
+pub use source_state::{ScanNow, SourceNow, SourceState, SourcesNow};
 pub use subtitle::{SubtitleBackground, SubtitleColour, SubtitleSize, TextStyle};
 pub use time::{MediaTime, TimeBase};

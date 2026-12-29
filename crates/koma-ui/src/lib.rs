@@ -6,6 +6,7 @@
 
 pub mod bind;
 pub mod chrome;
+pub mod data;
 pub mod focus;
 pub mod input;
 pub mod nav;
