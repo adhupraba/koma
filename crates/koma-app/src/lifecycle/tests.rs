@@ -201,3 +201,56 @@ fn startup_driver_reports_timeout_and_panic() {
     assert!(joined);
     assert!(matches!(outcome, Some(StartupOutcome::Panicked)));
 }
+
+/// Longer than any test takes.
+const AMPLE: Duration = Duration::from_mins(1);
+
+#[test]
+fn late_artwork_keeps_the_outcome() {
+    let (joined, outcome) = join_workers(AMPLE, |_| (true, Some(StartupOutcome::Quit)), |_| false);
+    assert!(joined);
+    assert!(matches!(outcome, Some(StartupOutcome::Quit)));
+}
+
+#[test]
+fn a_late_start_up_worker_stays_late() {
+    let (joined, outcome) = join_workers(AMPLE, |_| (false, None), |_| true);
+    assert!(!joined);
+    assert!(outcome.is_none());
+}
+
+#[test]
+fn the_limit_is_shared() {
+    let taken = Duration::from_millis(20);
+    let mut left = None;
+    let _ = join_workers(
+        AMPLE,
+        |limit| {
+            assert_eq!(limit, AMPLE);
+            thread::sleep(taken);
+            (true, None)
+        },
+        |limit| {
+            left = Some(limit);
+            true
+        },
+    );
+    // What the start-up worker took is gone, and only that.
+    let left = left.unwrap();
+    let most = AMPLE.checked_sub(taken).unwrap();
+    assert!(left <= most && left > AMPLE / 2, "{left:?}");
+
+    let mut left = None;
+    let _ = join_workers(
+        taken / 2,
+        |_| {
+            thread::sleep(taken);
+            (false, None)
+        },
+        |limit| {
+            left = Some(limit);
+            true
+        },
+    );
+    assert_eq!(left, Some(Duration::ZERO));
+}

@@ -1245,3 +1245,38 @@ fn the_frame_calls_without_the_lock() {
         ]
     );
 }
+
+#[test]
+fn each_phase_of_the_renderer_does_its_part() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a"]));
+    h.arrive(&[("a", 1, 10)]);
+    let phase = |h: &mut Harness, phase| {
+        let (mut uploaded, mut retired) = (None, None);
+        h.service.on_phase(
+            phase,
+            |staged| {
+                uploaded = Some(staged.clone());
+                staged
+                    .into_iter()
+                    .map(|number| Some(number + 100))
+                    .collect()
+            },
+            |pictures| retired = Some(pictures),
+        );
+        (uploaded, retired)
+    };
+    assert_eq!(phase(&mut h, RenderPhase::Setup), (None, None));
+    assert_eq!(phase(&mut h, RenderPhase::AfterRendering), (None, None));
+    assert_eq!(h.shown("a"), None);
+    assert_eq!(
+        phase(&mut h, RenderPhase::BeforeRendering),
+        (Some(vec![1]), None)
+    );
+    assert_eq!(h.shown("a"), Some(101));
+    assert_eq!(
+        phase(&mut h, RenderPhase::Teardown),
+        (None, Some(vec![101]))
+    );
+    assert_eq!(h.shown("a"), None);
+}

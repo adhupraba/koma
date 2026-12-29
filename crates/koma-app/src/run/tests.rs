@@ -3,10 +3,12 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
 
 use super::*;
+use crate::logging;
 
 fn dirs_below(folder: &Path) -> AppDirs {
     AppDirs {
@@ -289,4 +291,69 @@ fn the_real_log_holds_no_file_name() {
     // The end is logged too: the log ends after the shutdown.
     assert!(log.contains("shut down"), "{log}");
     assert!(log.contains("watchdog_failed=None"), "{log}");
+}
+
+/// Runs with a session that looks at the picture store and then starts headlessly.
+fn run_and_look(case: &Case, look: &dyn Fn(Option<&DiskCache>)) -> Ended {
+    let host = Host {
+        dirs: &|| Ok(case.dirs()),
+        on_panic: &|_, _| {},
+        subscribe: &|_, _| {},
+        activation_token: &|| None,
+        notify_running: &|_, _| Err(HandoverError::Unsupported),
+        run_session: &|context| {
+            look(context.pictures.as_ref());
+            run_headless(context, &|_| Answer::Quit)
+        },
+        expired: || {},
+    };
+    run(&Launch::default(), "0.1.0", &host).unwrap()
+}
+
+#[test]
+fn the_session_gets_the_picture_store() {
+    let case = Case::new();
+    let name = RefCell::new(String::new());
+    let ended = run_and_look(&case, &|store| {
+        let store = store.expect("a store");
+        *name.borrow_mut() = store
+            .put_content(b"a picture", Duration::from_hours(1), SystemTime::now())
+            .unwrap();
+    });
+    assert_eq!(ended, Ended::Normally);
+    let file = format!("{}.cache", name.borrow());
+    assert!(case.dirs().cache.join("artwork").join(file).is_file());
+    assert!(!case.dirs().data.join("artwork").exists());
+}
+
+#[test]
+fn koma_starts_without_a_picture_store() {
+    let case = Case::new();
+    fs::create_dir_all(case.dirs().cache).unwrap();
+    fs::write(case.dirs().cache.join("artwork"), "a file in the way").unwrap();
+    let file = case.dir.path().join("koma.log");
+    let out = fs::File::create(&file).unwrap();
+    let log = LogThread::start(Box::new(out), 16).unwrap();
+    let looked = Cell::new(false);
+    let ended =
+        tracing::subscriber::with_default(logging::subscriber(log.lines(), Level::INFO), || {
+            run_and_look(&case, &|store| {
+                assert!(store.is_none());
+                looked.set(true);
+            })
+        });
+    log.finish();
+    assert_eq!(ended, Ended::Normally);
+    assert!(looked.get());
+    // The kind of the error is logged, and no path.
+    let written = fs::read_to_string(file).unwrap();
+    assert!(
+        written.contains("cannot use the picture store"),
+        "{written}"
+    );
+    assert!(written.contains("Io("), "{written}");
+    assert!(
+        !written.contains(case.dir.path().to_str().unwrap()),
+        "{written}"
+    );
 }

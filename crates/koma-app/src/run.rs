@@ -6,7 +6,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use anyhow::Context;
+use koma_artwork::STORE_BYTES;
 use koma_core::Redacted;
+use koma_net::DiskCache;
 use koma_platform::{AppDirs, DirsError, HandoverError, InstanceError, resolve_launch_path};
 use tracing::Level;
 
@@ -30,6 +32,8 @@ pub struct SessionContext<'a> {
     pub session: Session,
     /// Called on the watchdog thread if shutdown exceeds 3 s.
     pub expired: fn(),
+    /// The store of pictures, when its folder can be used.
+    pub pictures: Option<DiskCache>,
 }
 
 /// Callback that notifies an already-running Koma instance of a second launch.
@@ -104,7 +108,7 @@ pub fn run(launch: &Launch, version: &str, host: &Host<'_>) -> anyhow::Result<En
     if let Some(log) = &log {
         (host.subscribe)(log.lines(), launch.log_level.unwrap_or(Level::INFO));
     }
-    let ended = run_in_session(launch, version, host, &data, &reports);
+    let ended = run_in_session(launch, version, host, &data, &reports, &dirs.cache);
     if let Some(log) = log {
         log.finish();
     }
@@ -124,6 +128,7 @@ fn run_in_session(
     host: &Host<'_>,
     data: &DataFolder,
     reports: &CrashFolder,
+    cache: &Path,
 ) -> anyhow::Result<Ended> {
     let (session, previous) = Session::begin(data.path());
     let crashed = reports.take_unseen();
@@ -144,8 +149,17 @@ fn run_in_session(
         launch,
         session,
         expired: host.expired,
+        pictures: open_pictures(cache),
     };
     (host.run_session)(context)
+}
+
+/// The store of pictures in the folder `artwork` of the cache folder. None when that cannot be used: Koma starts without
+/// pictures then, which are not worth a failed start.
+fn open_pictures(cache: &Path) -> Option<DiskCache> {
+    DiskCache::open(&cache.join("artwork"), STORE_BYTES)
+        .inspect_err(|error| tracing::warn!(?error, "cannot use the picture store"))
+        .ok()
 }
 
 /// Runs the database start-up and orderly shutdown without opening a window (used by tests and

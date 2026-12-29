@@ -19,6 +19,7 @@ use koma_core::{Interrupt, ItemId};
 use koma_net::DiskCache;
 
 use crate::crash::catch_non_fatal;
+use crate::notifier::RenderPhase;
 
 /// How many threads load pictures.
 const WORKERS: usize = 2;
@@ -460,6 +461,23 @@ impl<S: Send + 'static, T> Artwork<S, T> {
         // There is room for more in upload memory again.
         self.shared.notify();
         arrived
+    }
+
+    /// What the hook of the renderer does in each phase: the pictures of a frame before it is drawn, everything at
+    /// teardown, nothing else.
+    pub fn on_phase(
+        &mut self,
+        phase: RenderPhase,
+        upload: impl FnOnce(Vec<S>) -> Vec<Option<T>>,
+        retire: impl FnOnce(Vec<T>),
+    ) {
+        match phase {
+            RenderPhase::BeforeRendering => {
+                self.before_frame(upload, retire);
+            }
+            RenderPhase::Teardown => self.clear(retire),
+            RenderPhase::Setup | RenderPhase::AfterRendering => {}
+        }
     }
 
     /// At teardown: hands over every texture, and asks again for the pictures that pages want.

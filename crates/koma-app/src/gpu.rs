@@ -6,9 +6,11 @@ use koma_app::lifecycle::no_gpu_message;
 use koma_render::wgpu;
 use slint::wgpu_30::WGPUConfiguration;
 
-/// Shared `wgpu` device handle retained so shutdown can poll the GPU idle in stages 4 and 7.
+/// The shared `wgpu` device, kept so that shutdown can poll the GPU idle in stages 4 and 7, and its queue, to which only
+/// the UI thread submits.
 pub struct AppGpu {
     pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
 }
 
 /// Opens the shared OS-native `wgpu` device and selects Slint's `winit` + `skia-wgpu` backend.
@@ -29,6 +31,7 @@ pub fn init() -> anyhow::Result<AppGpu> {
     let is_software = shared.is_software_adapter;
     tracing::info!(adapter_label, is_software, "GPU opened");
     let device = shared.device.clone();
+    let queue = shared.queue.clone();
     let config = WGPUConfiguration::Manual {
         instance: shared.instance,
         adapter: shared.adapter,
@@ -45,7 +48,7 @@ pub fn init() -> anyhow::Result<AppGpu> {
     if let Err(error) = slint::set_xdg_app_id(koma_platform::SERVICE_ID) {
         tracing::warn!(%error, "could not set XDG application ID");
     }
-    Ok(AppGpu { device })
+    Ok(AppGpu { device, queue })
 }
 
 /// Calls `koma_platform::activate_wayland_surface` using live borrowed handles from winit (ADR-0019).
