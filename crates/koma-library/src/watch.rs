@@ -103,6 +103,8 @@ struct Slots {
     ended: bool,
     /// The number of the newest watcher.
     newest: u64,
+    /// Whether the newest watcher reported lost events since the last scan was handed out.
+    lost_events: bool,
     /// The time the thread sleeps until, while it sleeps and nothing has woken it.
     sleeps_until: Option<Instant>,
 }
@@ -157,6 +159,7 @@ impl WatchInbox {
                 incomplete: false,
                 ended: false,
                 newest: 0,
+                lost_events: false,
                 sleeps_until: None,
             }),
             changed: Condvar::new(),
@@ -191,10 +194,14 @@ impl WatchInbox {
             let scan = slots.plan.take_due(now);
             if scan.is_some() || slots.urgent() || now >= until {
                 slots.sleeps_until = None;
+                let mut rewatch = std::mem::take(&mut slots.rewatch);
+                if scan.is_some() {
+                    rewatch |= std::mem::take(&mut slots.lost_events);
+                }
                 return WatchWork {
                     stop: slots.stop,
                     look: std::mem::take(&mut slots.look),
-                    rewatch: std::mem::take(&mut slots.rewatch),
+                    rewatch,
                     list: slots.list.take(),
                     scan,
                     incomplete: std::mem::take(&mut slots.incomplete),
@@ -233,6 +240,7 @@ impl WatchInbox {
         slots.plan.set_root(root);
         slots.newest += 1;
         slots.rewatch = false;
+        slots.lost_events = false;
         slots.incomplete = false;
         slots.ended = false;
         slots.newest
@@ -249,6 +257,9 @@ impl WatchInbox {
                 }
                 Err(_) => slots.plan.push_all(now),
                 Ok(event) => {
+                    if event.need_rescan() {
+                        slots.lost_events |= newest;
+                    }
                     let root = slots.plan.root();
                     if is_change(&event) && event.paths.iter().any(|path| path == root) {
                         slots.plan.push_all(now);
@@ -376,7 +387,7 @@ mod tests {
 
     use notify::event::MetadataKind;
     use notify::event::{
-        AccessKind, AccessMode, CreateKind, EventAttributes, RemoveKind, RenameMode,
+        AccessKind, AccessMode, CreateKind, EventAttributes, Flag, RemoveKind, RenameMode,
     };
 
     use super::*;
@@ -417,6 +428,17 @@ mod tests {
 
     fn created(path: &str) -> notify::Result<Event> {
         event(EventKind::Create(CreateKind::File), path)
+    }
+
+    // As `notify` says that events were lost.
+    #[allow(clippy::unnecessary_wraps)]
+    fn lost() -> notify::Result<Event> {
+        Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan))
+    }
+
+    /// Long enough ago that what changed then is due.
+    fn long_ago() -> Instant {
+        Instant::now().checked_sub(SETTLE * 2).unwrap()
     }
 
     fn limit_reached() -> notify::Result<Event> {
@@ -587,6 +609,89 @@ mod tests {
         assert!(!work.rewatch && !work.incomplete);
         // The look that was asked for is still due.
         assert!(work.look);
+    }
+
+    #[test]
+    fn lost_events_ask_for_a_new_watcher_when_the_scan_is_handed_out() {
+        let (inbox, number) = inbox();
+        inbox.deliver(number, lost(), Instant::now());
+        // The scan is not due, and until it is, the watcher stays.
+        let work = now(&inbox);
+        assert_eq!((work.scan, work.rewatch), (None, false));
+
+        let (inbox, number) = self::inbox();
+        inbox.deliver(number, lost(), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(work.rewatch);
+        // A second FullRescan without a new watcher asks for none.
+        inbox.deliver(number, created("/media/a.mkv"), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
+    }
+
+    #[test]
+    fn events_lost_again_and_again_give_one_new_watcher_for_each_scan() {
+        let (inbox, mut number) = inbox();
+        for _ in 0..3 {
+            for _ in 0..1_000 {
+                inbox.deliver(number, lost(), long_ago());
+            }
+            assert!(now(&inbox).rewatch);
+            // Nothing more until events are lost again.
+            let work = now(&inbox);
+            assert_eq!((work.scan, work.rewatch), (None, false));
+            number = inbox.attach(PathBuf::from("/media"));
+        }
+        // A scan of the whole source for another reason asks for none.
+        inbox.deliver(number, created("/media/a.mkv"), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
+    }
+
+    #[test]
+    fn only_events_that_the_running_watcher_lost_ask_for_another() {
+        // Those of an older one: the newer one was made after them.
+        let (inbox, first) = inbox();
+        inbox.attach(PathBuf::from("/media"));
+        inbox.deliver(first, lost(), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
+
+        // Lost, and then another watcher was made before the scan was due.
+        let (inbox, number) = self::inbox();
+        inbox.deliver(number, lost(), long_ago());
+        inbox.attach(PathBuf::from("/media"));
+        assert!(!now(&inbox).rewatch);
+
+        // Lost from the newest watcher, then lost from an older one before the scan is handed out.
+        let (inbox, first) = self::inbox();
+        let second = inbox.attach(PathBuf::from("/media"));
+        inbox.deliver(second, lost(), long_ago());
+        inbox.deliver(first, lost(), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(work.rewatch);
+
+        // A moved/deleted root due with FullRescan still asks for rewatch even when no events were lost.
+        let (inbox, number) = self::inbox();
+        let removed = EventKind::Remove(RemoveKind::Folder);
+        inbox.deliver(number, event(removed, "/media"), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(work.rewatch);
+
+        // An error says nothing about the watches, and a folder that cannot be read gives one from every new
+        // watcher: a new watcher for it would never end.
+        let (inbox, number) = self::inbox();
+        let error = notify::Error::io(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        inbox.deliver(number, Err(error), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
     }
 
     #[test]
@@ -781,5 +886,74 @@ mod tests {
                 None => std::thread::sleep(Duration::from_millis(10)),
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watcher_does_not_follow_symlinks_and_canonicalizes_root() {
+        use std::os::unix::fs::symlink;
+
+        let outer = tempfile::tempdir().unwrap();
+        let root_parent = tempfile::tempdir().unwrap();
+        let root = root_parent.path().join("media");
+        let real_dir = root.join("Real");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        symlink(outer.path(), root.join("Link")).unwrap();
+        let link_root = root_parent.path().join("media-link");
+        symlink(&root, &link_root).unwrap();
+
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let _watcher = FolderWatcher::new(link_root, &inbox).unwrap();
+        let expected_root = std::fs::canonicalize(&root).unwrap();
+        assert_eq!(inbox.lock().plan.root(), expected_root.as_path());
+
+        // Writing through a symlinked directory must not trigger an event for `Link`.
+        std::fs::write(outer.path().join("x.mkv"), b"outside").unwrap();
+        std::fs::write(real_dir.join("a.mkv"), b"inside").unwrap();
+
+        let start = Instant::now();
+        let action = loop {
+            assert!(start.elapsed() < LIMIT, "no event arrived for Real");
+            if let Some(action) = planned(&inbox) {
+                break action;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        if cfg!(target_os = "linux") {
+            assert_eq!(action, WatchAction::ScanFolders(vec![vpath("Real")]));
+        } else {
+            assert!(matches!(
+                action,
+                WatchAction::ScanFolders(ref found) if found == &[vpath("Real")]
+                    || matches!(action, WatchAction::FullRescan)
+            ));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn closing_a_file_opened_for_write_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("CloseOnly");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.mkv");
+        std::fs::write(&file, b"initial").unwrap();
+
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let _watcher = FolderWatcher::new(dir.path().to_path_buf(), &inbox).unwrap();
+
+        // Opening for write and closing without writing emits IN_CLOSE_WRITE only.
+        let handle = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        drop(handle);
+
+        let start = Instant::now();
+        let action = loop {
+            assert!(start.elapsed() < LIMIT, "close-write event not seen");
+            if let Some(action) = planned(&inbox) {
+                break action;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(action, WatchAction::ScanFolders(vec![vpath("CloseOnly")]));
     }
 }
