@@ -27,8 +27,10 @@ pub(crate) struct Beside {
 /// Why nothing could be looked at.
 #[derive(Debug)]
 pub(crate) enum LookError {
-    /// Every folder of the item is away: its source is not there. Also for anything else that cannot be asked now.
+    /// Every folder of the item is away: its source is not there.
     Away,
+    /// The metadata provider could not be asked.
+    ProviderAway,
     /// The work was stopped.
     Interrupted,
     /// The library could not be read.

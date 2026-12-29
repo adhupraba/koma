@@ -110,7 +110,12 @@ impl Library {
     /// Lists the source and cleans up on that day.
     fn clean_up(&self, now: SystemTime) {
         self.listed(self.source, now);
-        self.databases.clean_up(now).unwrap();
+        for _ in 0..10 {
+            if !self.databases.clean_up(now).unwrap() {
+                return;
+            }
+        }
+        panic!("clean_up did not finish within 10 steps");
     }
 
     fn watch(&self, key: &ItemKey) {
@@ -782,19 +787,18 @@ fn what_is_missing_goes_after_thirty_days() {
     assert_eq!(library.items().len(), 4);
     assert!(library.watched(&key(1)) && library.watched(&show));
     let late = day(40) + Duration::from_millis(1);
-    library.databases.clean_up(late).unwrap();
+    assert_eq!(library.databases.clean_up(late), Ok(false));
     assert_eq!(library.items(), ["kept|none|kept 1.1"]);
-    assert!(!library.watched(&key(1)) && !library.watched(&show));
+    // User state and `old_keys` stay after the library rows are dropped (ADR-0073).
+    assert!(library.watched(&key(1)) && library.watched(&show));
     assert_eq!(library.key_of(first), None);
     assert!(library.watched(&key(2)));
-    assert_eq!(library.rows("SELECT * FROM old_keys"), [""; 0]);
+    assert!(!library.rows("SELECT * FROM old_keys").is_empty());
 
-    // The key that an item had before its match.
+    // The key that an item had before its match stays too.
     library.matched(kept, &film(7), day(50));
-    library.clean_up(day(80));
-    assert!(library.watched(&key(2)));
     library.clean_up(day(81));
-    assert!(!library.watched(&key(2)) && library.watched(&film(7)));
+    assert!(library.watched(&key(2)) && library.watched(&film(7)));
     assert_eq!(user.item_state(&film(7)).unwrap().position, MediaTime::ZERO);
 }
 
@@ -806,49 +810,21 @@ fn nothing_goes_before_every_source_was_listed_again() {
     library.watch(&key(1));
     let other = user.add_source("Drive", "/drive").unwrap();
     library.gone(file, day(10));
-    let kept = || {
+    let item_kept = || {
         library.databases.clean_up(day(90)).unwrap();
-        library.items().len() == 1 && library.watched(&key(1))
+        assert!(library.watched(&key(1)));
+        library.items().len() == 1
     };
     library.listed(library.source, day(90));
-    assert!(kept(), "never listed");
+    assert!(item_kept(), "never listed");
     library.listed(other, day(10));
-    assert!(kept(), "listed when it went");
+    assert!(item_kept(), "listed when it went");
     library.listed(other, day(11));
     library.listed(library.source, day(10));
-    assert!(kept(), "the other source");
+    assert!(item_kept(), "the other source");
     library.listed(library.source, day(11));
-    assert!(!kept());
-}
-
-#[test]
-fn nothing_goes_while_a_file_waits_for_its_fingerprint() {
-    let library = Library::new();
-    let user = library.databases.user();
-    let (file, _) = library.film("a", 1, day(1));
-    library.gone(file, day(10));
-    // Neither an empty file, nor one that is gone too, nor one in a folder that is left out counts.
-    library.add("empty", 0, ItemKind::Other, day(1));
-    let (other, _) = library.add("gone", 3, ItemKind::Film, day(1));
-    library.gone(other, day(85));
-    library.add("Noir/a", 4, ItemKind::Film, day(1));
-    let (waiting, _) = library.add("Noir 2/a", 5, ItemKind::Film, day(1));
-    let kept = || {
-        library.clean_up(day(90));
-        library.items()[0].starts_with("a|")
-    };
-    user.set_folder_included(&library.path("Noir 2"), false)
-        .unwrap();
-    assert!(kept());
-    user.set_folder_included(&library.path("Noir"), false)
-        .unwrap();
-    user.set_folder_included(&library.path("Noir 2"), true)
-        .unwrap();
-    assert!(kept());
-    library.fingerprint(waiting, 5, day(1));
-    assert!(!kept());
-    // Files in a folder that is left out stay.
-    assert_eq!(library.items().len(), 4);
+    assert!(!item_kept());
+    assert!(library.watched(&key(1)));
 }
 
 #[test]
@@ -879,7 +855,7 @@ fn a_key_that_is_still_in_use_keeps_its_state() {
     library.clean_up(day(111));
     assert_eq!(
         [1, 2, 3].map(|content| library.watched(&key(content))),
-        [true, true, false]
+        [true; 3]
     );
 }
 
@@ -896,7 +872,8 @@ fn a_key_is_missing_since_its_last_item_lost_it() {
     library.clean_up(day(80));
     assert!(library.watched(&key(1)));
     library.clean_up(day(81));
-    assert!(!library.watched(&key(1)));
+    assert!(library.watched(&key(1)));
+    assert_eq!(library.rows("SELECT key FROM old_keys"), [key(1).as_str()]);
 }
 
 #[test]
@@ -918,7 +895,7 @@ fn the_state_of_a_match_waits_for_titles_without_one() {
     }
     library.matched(better, &film(8), day(92));
     library.clean_up(day(92));
-    assert!(!library.watched(&film(7)));
+    assert!(library.watched(&film(7)));
 }
 
 /// A film that is there in a source.
@@ -1204,9 +1181,11 @@ fn a_clock_that_was_set_back_forgets_nothing_early() {
     let hour = Duration::from_hours(1);
     library.clean_up(day(1000) + hour);
     library.clean_up(day(1030));
+    assert_eq!(library.items().len(), 1);
     assert!(library.watched(&key(1)));
     library.clean_up(day(1030) + hour);
-    assert!(!library.watched(&key(1)));
+    assert_eq!(library.items().len(), 0);
+    assert!(library.watched(&key(1)));
 }
 
 #[test]
@@ -1687,8 +1666,7 @@ fn a_path_that_koma_does_not_write_is_an_unknown_value() {
         .unwrap();
     let unknown = DbError::UnknownValue(DbFile::Library);
     let files = library.databases.files(library.source);
-    assert_eq!(files, Err(unknown.clone()));
-    assert_eq!(library.databases.clean_up(day(1)), Err(unknown));
+    assert_eq!(files, Err(unknown));
 }
 
 #[test]
@@ -2158,8 +2136,8 @@ fn what_was_watched_under_a_wrong_match_stays() {
     user.set_position(&key(1), at(11), day(3)).unwrap();
     library.clean_up(day(90));
     assert_eq!(state(&key(1)).position, at(11));
-    // Nothing else waits for a match, so the state of the wrong one goes.
-    assert_eq!(state(&film(7)), ItemState::default());
+    // User state stays under the old key too (ADR-0073).
+    assert_eq!(state(&film(7)), expected);
 
     // A position that a mark by hand cleared does not come back with the old key.
     let library = Library::new();
@@ -2752,7 +2730,7 @@ fn another_match_brings_no_details_of_the_first() {
 }
 
 fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
-    for connection in [&databases.library, &databases.user.0] {
+    let install = |connection: &mut rusqlite::Connection| {
         let left = Arc::clone(left);
         let hook = move |context: rusqlite::hooks::AuthContext<'_>| {
             let counts = matches!(
@@ -2769,8 +2747,10 @@ fn fail_at(databases: &Databases, left: &Arc<AtomicUsize>) {
                 _ => Authorization::Allow,
             }
         };
-        sqlite::lock(connection).authorizer(Some(hook)).unwrap();
-    }
+        connection.authorizer(Some(hook)).unwrap();
+    };
+    install(&mut sqlite::lock(&databases.library));
+    install(&mut sqlite::lock(&databases.user.0));
 }
 
 /// One of every change, each a batch or call of its own.
@@ -2853,7 +2833,7 @@ const CHANGES: &[Change] = &[
             .databases
             .write(day(80), |batch| batch.listed(library.source, day(80)))
     },
-    |library| library.databases.clean_up(day(80)),
+    |library| library.databases.clean_up(day(80)).map(drop),
     // Another film under the name of a chosen one.
     |library| {
         library.databases.write(day(200), |batch| {
@@ -2934,9 +2914,9 @@ const CHANGES: &[Change] = &[
             .databases
             .next_job(day(203), &[koma_core::JobKind::Probe], None)?
             .unwrap();
-        library
-            .databases
-            .write(day(203), |batch| batch.fail_job(job.id, day(204)))
+        library.databases.write(day(203), |batch| {
+            batch.fail_job(job.id, job.attempts, day(204))
+        })
     },
     |library| {
         let job = library
@@ -3186,7 +3166,7 @@ fn whatever_statement_fails_nothing_is_half_done_and_it_can_be_done_again() {
             "two3|chosen|two3 1.1"
         ]
     );
-    assert!(smooth.watched(&film(9)) && !smooth.watched(&key(3)));
+    assert!(smooth.watched(&film(9)) && smooth.watched(&key(3)));
 }
 
 #[test]
@@ -3692,4 +3672,281 @@ fn a_listing_without_changes_does_not_touch_the_length() {
         .unwrap();
     library.change("a", 1, day(2));
     assert_eq!(library.rows("SELECT length FROM items"), ["1"]);
+}
+
+#[test]
+fn state_outlives_the_file() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let (matched_file, matched_item) = library.film("matched", 1, day(1));
+    let (unmatched_file, _) = library.film("unmatched", 2, day(1));
+    let (ep_file, [ep_item, _]) = double_episode(&library);
+    let show = show_key("bloom");
+    library.write(day(1), |batch| {
+        batch.set_match(matched_item, &film(7), true)
+    });
+    library.write(day(1), |batch| {
+        batch.set_match(ep_item, &ItemKey::episode(9, 1, 1), true)
+    });
+    let pos = MediaTime::from_millis(12_000).unwrap();
+    for k in [film(7), key(2), ItemKey::episode(9, 1, 1), show.clone()] {
+        library.watch(&k);
+        user.set_position(&k, pos, day(2)).unwrap();
+        user.set_favourite(&k, true).unwrap();
+    }
+    for f in [matched_file, unmatched_file, ep_file] {
+        library.gone(f, day(10));
+    }
+    library.clean_up(day(90));
+    assert!(library.items().is_empty());
+    for k in [film(7), key(2), ItemKey::episode(9, 1, 1), show] {
+        let state = user.item_state(&k).unwrap();
+        assert_eq!(state.position, pos);
+        assert!(state.watched && state.favourite);
+    }
+    assert!(user.choice(key(1).as_str(), ":").unwrap().is_some());
+}
+
+#[test]
+fn a_file_that_comes_back_finds_its_state() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let other = user.add_source("Drive", "/drive").unwrap();
+    let pos = MediaTime::from_millis(33_000).unwrap();
+
+    // Unmatched, matched, and user-chosen films all go missing for 40 days.
+    let (f_un, _) = library.film("un", 1, day(1));
+    let (f_m, i_m) = library.film("ma", 2, day(1));
+    let (f_ch, i_ch) = library.film("ch", 3, day(1));
+    library.matched(i_m, &film(7), day(1));
+    library.write(day(1), |batch| batch.set_match(i_ch, &film(8), true));
+    for k in [key(1), film(7), film(8)] {
+        library.watch(&k);
+        user.set_position(&k, pos, day(2)).unwrap();
+    }
+    for f in [f_un, f_m, f_ch] {
+        library.gone(f, day(10));
+    }
+    library.listed(other, day(60));
+    library.clean_up(day(60));
+    assert!(library.items().is_empty());
+
+    // They return on another source under different paths and new item ids.
+    let add_back = |name, content: u8| {
+        let mut id = ItemId(0);
+        library.write(day(61), |batch| {
+            let file = batch.save_file(&VPath::new(other, name).unwrap(), stat(content.into()))?;
+            id = batch.add_item(ItemKind::Film, name, None)?;
+            batch.add_part(id, file, 1)?;
+            batch.set_fingerprint(file, stat(content.into()), &[content; 32])
+        });
+        id
+    };
+    let back_un = add_back("moved/un", 1);
+    let back_m = add_back("moved/ma", 2);
+    let back_ch = add_back("moved/ch", 3);
+    assert!(back_un != ItemId(1));
+    // Unmatched finds its state after fingerprinting.
+    assert_eq!(
+        user.item_state(
+            &library
+                .databases
+                .match_item(back_un)
+                .unwrap()
+                .unwrap()
+                .key
+                .unwrap()
+        )
+        .unwrap()
+        .position,
+        pos
+    );
+    // Matched finds its state after matching again.
+    library.matched(back_m, &film(7), day(62));
+    assert_eq!(user.item_state(&film(7)).unwrap().position, pos);
+    // Chosen finds its match and state immediately via `choices`, without a search.
+    let ch_item = library.databases.match_item(back_ch).unwrap().unwrap();
+    assert_eq!(ch_item.key, Some(film(8)));
+    assert_eq!(ch_item.state, koma_core::MatchState::Chosen);
+    assert_eq!(user.item_state(&film(8)).unwrap().position, pos);
+}
+
+#[test]
+fn a_drive_inside_a_source_loses_nothing() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let (file, item) = library.film("Archive/film", 1, day(1));
+    library.matched(item, &film(7), day(1));
+    let pos = MediaTime::from_millis(21_000).unwrap();
+    library.watch(&film(7));
+    user.set_position(&film(7), pos, day(2)).unwrap();
+    library.film("local", 2, day(1));
+    // Unplugged nested drive looks like missing files under Archive.
+    library.gone(file, day(10));
+    library.clean_up(day(90));
+    assert_eq!(library.items().len(), 1);
+    let state = user.item_state(&film(7)).unwrap();
+    assert_eq!(state.position, pos);
+    assert!(state.watched);
+}
+
+#[test]
+fn a_wrong_clock_loses_nothing() {
+    let library = Library::new();
+    let (file, _) = library.film("a", 1, day(1));
+    library.watch(&key(1));
+    library.gone(file, day(10));
+    library.clean_up(day(5_000));
+    assert!(library.items().is_empty());
+    assert!(library.watched(&key(1)));
+}
+
+#[test]
+fn old_state_does_not_mix_with_a_file_that_gets_known_content() {
+    let library = Library::new();
+    let (retired, _) = library.film("retired", 1, day(1));
+    library.gone(retired, day(10));
+    library.clean_up(day(90));
+    assert!(library.items().is_empty());
+
+    // After clean-up, `old_keys` still remembers content 1 so key(2)'s state is not copied onto key(1).
+    let (live, _) = library.film("live", 2, day(91));
+    library.watch(&key(2));
+    library.change("live", 1, day(92));
+    library.fingerprint(live, 1, day(92));
+    assert!(!library.watched(&key(1)));
+    assert!(library.watched(&key(2)));
+}
+
+#[test]
+fn two_hundred_files_a_step() {
+    let library = Library::new();
+    for idx in 0..200_u64 {
+        let name = format!("f{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&library.path(&name), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)?;
+            batch.file_gone(file)
+        });
+    }
+    library.listed(library.source, day(90));
+    assert_eq!(library.databases.clean_up(day(90)), Ok(false));
+    assert!(library.items().is_empty());
+
+    // 201 files take two steps.
+    let library = Library::new();
+    for idx in 0..201_u64 {
+        let name = format!("g{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&library.path(&name), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)?;
+            batch.file_gone(file)
+        });
+    }
+    library.listed(library.source, day(90));
+    assert_eq!(library.databases.clean_up(day(90)), Ok(true));
+    assert_eq!(library.items().len(), 1);
+    assert_eq!(library.databases.clean_up(day(90)), Ok(false));
+    assert!(library.items().is_empty());
+
+    // 200 removed-source files alone finish in one step.
+    let library = Library::new();
+    let other = library.databases.user().add_source("Old", "/old").unwrap();
+    for idx in 0..200_u64 {
+        let name = format!("q{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&VPath::new(other, &name).unwrap(), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)
+        });
+    }
+    library.databases.user().remove_source(other).unwrap();
+    library.listed(library.source, day(90));
+    assert_eq!(library.databases.clean_up(day(90)), Ok(false));
+    assert!(library.items().is_empty());
+
+    // 200 removed-source files + 1 missing file returns `true` and cleans the missing file next.
+    let library = Library::new();
+    let other = library.databases.user().add_source("Old", "/old").unwrap();
+    for idx in 0..200_u64 {
+        let name = format!("r{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&VPath::new(other, &name).unwrap(), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)
+        });
+    }
+    library.write(day(1), |batch| {
+        let file = batch.save_file(&library.path("m1"), stat(1))?;
+        let item = batch.add_item(ItemKind::Film, "m1", None)?;
+        batch.add_part(item, file, 1)?;
+        batch.file_gone(file)
+    });
+    library.databases.user().remove_source(other).unwrap();
+    library.listed(library.source, day(90));
+    assert_eq!(library.databases.clean_up(day(90)), Ok(true));
+    assert_eq!(library.items().len(), 1);
+    assert_eq!(library.databases.clean_up(day(90)), Ok(false));
+    assert!(library.items().is_empty());
+
+    // 201 removed-source files take two steps on the removed-source branch too.
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("Old2", "/old2")
+        .unwrap();
+    for idx in 0..201_u64 {
+        let name = format!("z{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&VPath::new(other, &name).unwrap(), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)
+        });
+    }
+    library.databases.user().remove_source(other).unwrap();
+    assert_eq!(library.databases.clean_up(day(2)), Ok(true));
+    assert_eq!(library.items().len(), 1);
+    assert_eq!(library.databases.clean_up(day(2)), Ok(false));
+    assert!(library.items().is_empty());
+}
+
+#[test]
+fn a_stop_between_two_steps_is_made_up_for() {
+    let library = Library::new();
+    for idx in 0..205_u64 {
+        let name = format!("s{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&library.path(&name), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)?;
+            batch.file_gone(file)
+        });
+    }
+    library.listed(library.source, day(90));
+    assert_eq!(library.databases.clean_up(day(90)), Ok(true));
+    assert_eq!(library.items().len(), 5);
+    assert_eq!(library.databases.clean_up(day(90)), Ok(false));
+    assert!(library.items().is_empty());
+}
+
+#[test]
+fn a_removed_source_goes_at_once() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let other = user.add_source("Gone", "/gone").unwrap();
+    library.write(day(1), |batch| {
+        let file = batch.save_file(&VPath::new(other, "a").unwrap(), stat(1))?;
+        let item = batch.add_item(ItemKind::Film, "a", None)?;
+        batch.add_part(item, file, 1)?;
+        batch.set_fingerprint(file, stat(1), &[1; 32])
+    });
+    library.watch(&key(1));
+    user.remove_source(other).unwrap();
+    // Removed source files go even without a complete listing or 30-day wait, and state stays.
+    assert_eq!(library.databases.clean_up(day(2)), Ok(false));
+    assert!(library.items().is_empty());
+    assert!(library.watched(&key(1)));
 }

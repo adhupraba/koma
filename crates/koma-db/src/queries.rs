@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
     Card, CardKind, Credit, CreditRole, FileId, Genre, ItemDetails, ItemFile, ItemId, ItemKey,
-    ItemMetadata, ItemState, LibraryCounts, MediaTime, Progress, SearchHits, SourceId, TitleKind,
-    TitleOrder, TitleQuery, VPath,
+    ItemMetadata, ItemState, LibraryCounts, MediaTime, Progress, SearchHits, SourceFolder,
+    SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -877,6 +877,53 @@ impl Databases {
     fn one_episode(&self, sql: &str, item: ItemId) -> Result<Option<ItemId>, DbError> {
         let rows = self.read(sql, [item.0], |row| row.get::<_, Option<i64>>(0));
         rows.map(|rows| rows.into_iter().flatten().next().map(ItemId))
+    }
+
+    /// Whether the library has a file of this source, also a missing one.
+    ///
+    /// # Errors
+    /// When a file cannot be read.
+    pub fn has_files(&self, source: SourceId) -> Result<bool, DbError> {
+        let reader = sqlite::lock(&self.reader);
+        FILE.sqlite(reader.connection.query_one(
+            "SELECT EXISTS (SELECT 1 FROM files WHERE source = ?1)",
+            [source.0],
+            |row| row.get(0),
+        ))
+    }
+
+    /// The folders directly below the root of each source that the library knows or for which something was chosen.
+    ///
+    /// # Errors
+    /// When a file cannot be read or a stored path is invalid.
+    pub fn library_folders(&self) -> Result<Vec<SourceFolder>, DbError> {
+        let sql = "WITH top (source, path) AS (
+                SELECT DISTINCT f.source, substr(f.path, 1, instr(f.path, '/') - 1)
+                FROM files f
+                WHERE f.gone IS NULL AND instr(f.path, '/') > 0
+                  AND f.source IN (SELECT id FROM user.sources)
+                UNION
+                SELECT sf.source, sf.path
+                FROM user.source_folders sf
+                WHERE instr(sf.path, '/') = 0
+            )
+            SELECT t.source, t.path, ifnull(sf.included, 1), ifnull(sf.favourite, 0)
+            FROM top t
+            LEFT JOIN user.source_folders sf ON sf.source = t.source AND sf.path = t.path
+            ORDER BY t.source, t.path";
+        let reader = sqlite::lock(&self.reader);
+        let rows = crate::library::all(&reader.connection, sql, [], |row| {
+            <(i64, String, bool, bool)>::try_from(row)
+        })?;
+        rows.into_iter()
+            .map(|(source, path, included, favourite)| {
+                stored_path(source, path).map(|path| SourceFolder {
+                    path,
+                    included,
+                    favourite,
+                })
+            })
+            .collect()
     }
 
     /// All rows of an answer.

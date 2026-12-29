@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
     CLOCK_TOLERANCE, DetailsItem, FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey,
-    ItemMetadata, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, LibraryFile, MatchItem,
-    MatchItemKind, MatchState, MediaTime, ProbeInfo, REFRESH_DETAILS_AFTER,
+    ItemMetadata, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, LONGEST_WAIT, LibraryFile,
+    MatchItem, MatchItemKind, MatchState, MediaTime, ProbeInfo, REFRESH_DETAILS_AFTER,
     REFRESH_INCOMPLETE_AFTER, Saved, SourceId, StoreError, VPath, job_priority,
 };
 use rusqlite::{OptionalExtension, Row};
@@ -32,6 +32,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [file.0], |row| {
                     <(i64, i64, String, i64, i64, bool, bool)>::try_from(row)
                 })
@@ -62,6 +63,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [file.0], |row| {
                     <(
                         Option<i64>,
@@ -105,6 +107,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [item.0], |row| {
                     <(
                         i64,
@@ -143,6 +146,7 @@ impl Databases {
         let library = sqlite::lock(&self.library);
         let row = FILE.sqlite(
             library
+                .connection
                 .query_one(sql, [item.0], |row| {
                     <(
                         String,
@@ -164,7 +168,7 @@ impl Databases {
             JOIN files f ON f.id = l.file
             WHERE (i.id = ?1 OR i.show = ?1) AND f.gone IS NULL
             GROUP BY f.id ORDER BY min(l.version), min(l.part), f.path";
-        let files = all(&library, sql, [item.0], |row| {
+        let files = all(&library.connection, sql, [item.0], |row| {
             <(i64, String)>::try_from(row)
         })?;
         Ok(Some(DetailsItem {
@@ -209,7 +213,7 @@ impl Databases {
                     WHERE m.item = ?1 AND n.name_title = f.name_title AND n.name_year IS f.name_year)))";
         let library = sqlite::lock(&self.library);
         let params = (item.0, source.0, first, after, by_shows);
-        FILE.sqlite(library.query_one(sql, params, |row| row.get(0)))
+        FILE.sqlite(library.connection.query_one(sql, params, |row| row.get(0)))
     }
 
     /// Queues the enrichment of every matched title whose details are due: older than [`REFRESH_DETAILS_AFTER`] or
@@ -261,7 +265,7 @@ impl Databases {
               )
             ORDER BY i.season, i.episode, i.id";
         let library = sqlite::lock(&self.library);
-        let rows = all(&library, sql, [show.0], |row| {
+        let rows = all(&library.connection, sql, [show.0], |row| {
             <(i64, u16, u16)>::try_from(row)
         })?;
         Ok(rows
@@ -270,8 +274,9 @@ impl Databases {
             .collect())
     }
 
-    /// Returns the next ready job (`not_before <= now`) matching any kind in `kinds`, skipping any `match` job whose
-    /// target is `skip_item`, ordered by priority descending and then id ascending.
+    /// Returns the next ready job (`not_before <= now` or `not_before > now + LONGEST_WAIT`) matching any kind in
+    /// `kinds`, skipping any `match` job whose target is `skip_item`, ordered by priority descending and then id
+    /// ascending.
     ///
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
@@ -285,9 +290,12 @@ impl Databases {
         let want_probe = kinds.contains(&JobKind::Probe);
         let want_match = kinds.contains(&JobKind::Match);
         let want_enrich = kinds.contains(&JobKind::Enrich);
+        let max_wait = i64::try_from(LONGEST_WAIT.as_millis()).unwrap_or(i64::MAX);
+        let now_ms = millis(now);
+        let far = now_ms.saturating_add(max_wait);
         let sql = "SELECT id, kind, target, priority, attempts, not_before, misses
             FROM jobs
-            WHERE not_before <= ?1
+            WHERE (not_before <= ?1 OR not_before > ?7)
               AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match')
                 OR (?6 AND kind = 'enrich'))
               AND (?5 IS NULL OR kind <> 'match' OR target <> ?5)
@@ -297,20 +305,47 @@ impl Databases {
         let skip = skip_item.map(|item| item.0);
         FILE.sqlite(
             library
+                .connection
                 .query_one(
                     sql,
                     (
-                        millis(now),
+                        now_ms,
                         want_fingerprint,
                         want_probe,
                         want_match,
                         skip,
                         want_enrich,
+                        far,
                     ),
                     read_job,
                 )
                 .optional(),
         )
+    }
+
+    /// Makes the jobs of a source ready at once: those of its files, and those of the items and shows that have a file
+    /// in it. Leaves `misses` untouched.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.
+    pub fn retry_source(&self, source: SourceId) -> Result<(), DbError> {
+        let sql = "UPDATE jobs SET attempts = 0, not_before = 0
+            WHERE (attempts <> 0 OR not_before <> 0)
+              AND (
+                (kind IN ('fingerprint', 'probe') AND target IN (
+                    SELECT id FROM files WHERE source = ?1))
+                OR (kind IN ('match', 'enrich') AND (
+                    target IN (
+                        SELECT l.item FROM item_files l
+                        JOIN files f ON f.id = l.file
+                        WHERE f.source = ?1)
+                    OR target IN (
+                        SELECT i.show FROM items i
+                        JOIN item_files l ON l.item = i.id
+                        JOIN files f ON f.id = l.file
+                        WHERE f.source = ?1 AND i.show IS NOT NULL))))";
+        let library = sqlite::lock(&self.library);
+        FILE.sqlite(library.connection.execute(sql, [source.0]).map(drop))
     }
 }
 
@@ -478,17 +513,32 @@ impl LibraryBatch<'_> {
             .map(drop)
     }
 
-    /// Increments `attempts` on `job` and sets its earliest retry time to `not_before`.
+    /// Increments `attempts` on `job` and sets its earliest retry time to `not_before`, only while its stored attempt
+    /// count still equals `expected_attempts`.
     ///
     /// # Errors
     /// See [`LibraryBatch`].
-    pub fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), DbError> {
-        let sql = "UPDATE jobs SET attempts = attempts + 1, not_before = ?2 WHERE id = ?1";
-        self.run(sql, (job.0, millis(not_before))).map(drop)
+    pub fn fail_job(
+        &self,
+        job: JobId,
+        expected_attempts: u32,
+        not_before: SystemTime,
+    ) -> Result<(), DbError> {
+        let sql = "UPDATE jobs SET attempts = attempts + 1, not_before = ?2
+            WHERE id = ?1 AND attempts = ?3";
+        self.run(
+            sql,
+            (job.0, millis(not_before), i64::from(expected_attempts)),
+        )
+        .map(drop)
     }
 }
 
 impl JobStore for Databases {
+    fn playing_item(&self) -> Option<ItemId> {
+        sqlite::lock(&self.library).playing
+    }
+
     fn item_metadata(&self, item: ItemId) -> Result<Option<ItemMetadata>, StoreError> {
         let details = Databases::item_details(self, item).map_err(to_store_error)?;
         Ok(details.map(|details| details.metadata))
@@ -540,13 +590,19 @@ impl JobStore for Databases {
         change: &mut dyn FnMut(&dyn JobWrite) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
         let mut library = sqlite::lock(&self.library);
-        let batch = begin_batch(&mut library, &self.user, now).map_err(to_store_error)?;
+        let playing = library.playing;
+        let batch = begin_batch(&mut library.connection, playing, &self.user, now)
+            .map_err(to_store_error)?;
         change(&batch)?;
         finish_batch(batch).map_err(to_store_error)
     }
 }
 
 impl JobWrite for LibraryBatch<'_> {
+    fn playing_item(&self) -> Option<ItemId> {
+        self.playing
+    }
+
     fn item_is(
         &self,
         item: ItemId,
@@ -625,8 +681,13 @@ impl JobWrite for LibraryBatch<'_> {
         LibraryBatch::complete_job(self, job).map_err(to_store_error)
     }
 
-    fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), StoreError> {
-        LibraryBatch::fail_job(self, job, not_before).map_err(to_store_error)
+    fn fail_job(
+        &self,
+        job: JobId,
+        expected_attempts: u32,
+        not_before: SystemTime,
+    ) -> Result<(), StoreError> {
+        LibraryBatch::fail_job(self, job, expected_attempts, not_before).map_err(to_store_error)
     }
 }
 

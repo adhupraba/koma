@@ -1,6 +1,6 @@
 # ADR-0062: Item keys and file identity
 
-- **Status:** Accepted
+- **Status:** Accepted; refined by [ADR-0073](0073-keep-user-history-until-removed.md) (2026-12-29)
 - **Date:** 2026-12-24
 - **Proposed by:** Claude · **Approval:** project owner, 2026-12-24
 - **Refines:** [ADR-0027](0027-data-lifecycle.md) (stable identity for user state)

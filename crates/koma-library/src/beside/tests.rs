@@ -808,7 +808,7 @@ fn each_error_has_its_meaning() {
         None => Nothing,
         Some(LookError::Away) => Away,
         Some(LookError::Interrupted) => Stopped,
-        Some(LookError::Store(error)) => panic!("{error}"),
+        Some(LookError::ProviderAway | LookError::Store(_)) => panic!("{error:?}"),
     };
     let library = Library::new();
     let film = library.film("Glass", &["Glass/Glass.mkv"]);

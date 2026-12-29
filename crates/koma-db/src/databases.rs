@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use rusqlite::Connection;
+use koma_core::{ItemId, ItemKey};
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{DbError, DbFile};
 use crate::files::{self, Numbered};
@@ -92,6 +93,28 @@ pub fn look_at_user(folder: &Path) -> Result<UserFile, DbError> {
         .map_err(DbError::from)
 }
 
+/// The library connection paired with the currently playing item, so both share one lock.
+pub(crate) struct LibraryConn {
+    pub(crate) connection: Connection,
+    pub(crate) playing: Option<ItemId>,
+}
+
+#[cfg(test)]
+impl std::ops::Deref for LibraryConn {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for LibraryConn {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.connection
+    }
+}
+
 /// The two open databases. No `Debug`, because a `Connection` prints its path.
 ///
 /// Any thread can use them. Each file has a lock of its own, so what is saved in `user.db` never waits for a scan that writes
@@ -100,7 +123,7 @@ pub struct Databases {
     /// Reads both files for the screens. The first to close, because the last connection to a file removes its log, and
     /// one that only reads cannot.
     pub(crate) reader: Mutex<queries::Reader>,
-    pub(crate) library: Mutex<Connection>,
+    pub(crate) library: Mutex<LibraryConn>,
     pub(crate) user: UserDb,
     library_state: LibraryState,
     user_state: UserState,
@@ -147,7 +170,10 @@ impl Databases {
         }?;
         queries::open(folder).map(|reader| Databases {
             reader: Mutex::new(reader),
-            library: Mutex::new(library),
+            library: Mutex::new(LibraryConn {
+                connection: library,
+                playing: None,
+            }),
             user: UserDb(Mutex::new(user)),
             library_state,
             user_state,
@@ -172,6 +198,31 @@ impl Databases {
         self.user_state
     }
 
+    /// Notes what plays and gives its key, which stays until this is called again. Waits for a batch that is being
+    /// written. If `item` is gone, gives `Ok(None)` and notes it all the same.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
+    pub fn set_playing(&self, item: Option<ItemId>) -> Result<Option<ItemKey>, DbError> {
+        let mut library = sqlite::lock(&self.library);
+        let key = match item {
+            Some(id) => DbFile::Library
+                .sqlite(
+                    library
+                        .connection
+                        .query_one("SELECT key FROM items WHERE id = ?1", [id.0], |row| {
+                            row.get::<_, Option<String>>(0)
+                        })
+                        .optional(),
+                )
+                .map(|found| found.flatten().map(ItemKey::stored)),
+            None => Ok(None),
+        };
+        key.inspect(|_| {
+            library.playing = item;
+        })
+    }
+
     /// Moves everything from the write-ahead logs into the files and closes them (ADR-0031). Dropping closes them too,
     /// but tells no error; nothing is lost either way, because the logs are read at the next start.
     ///
@@ -180,7 +231,7 @@ impl Databases {
     pub fn close(self) -> Result<(), DbError> {
         let user = sqlite::checkpoint(&self.user.connection(), DbFile::User);
         user.and(sqlite::checkpoint(
-            &sqlite::lock(&self.library),
+            &sqlite::lock(&self.library).connection,
             DbFile::Library,
         ))
     }

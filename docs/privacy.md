@@ -31,8 +31,10 @@ notice says that titles are looked up online, names TMDB and Fanart.tv and point
 
 ## What is stored on the computer
 - `user.db`: watch history, ratings, favourites, playlists, collections, Home rows, settings, source definitions, which film or show
-  you chose for a file or a show name, and for which of them you chose to keep the details of the name instead. The watch history of a source that you remove is kept, so adding it again restores it
-  ([ADR-0063](adr/0063-watch-history-follows-the-content.md)). Up to three
+  you chose for a file or a show name, and for which of them you chose to keep the details of the name instead. Koma
+  keeps what you watched and marked, also for files and sources that are gone, until you remove it. Until Koma has a
+  command for that, deleting its data folder removes it
+  ([ADR-0073](adr/0073-keep-user-history-until-removed.md)). Up to three
   older copies are in `backups/` (made before an update changes the file) and up to three damaged ones beside it (`user-<n>.corrupt`).
 - `library.db` and caches: scan results, metadata, artwork and thumbnails (rebuildable).
 - Details and pictures from TMDB and Fanart.tv are kept for at most 180 days

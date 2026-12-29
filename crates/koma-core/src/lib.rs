@@ -28,9 +28,9 @@ pub use details::{
 };
 pub use item::{ItemKey, ItemState, Progress, TmdbId};
 pub use jobs::{
-    DetailsItem, FileProbe, HdrKind, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, MatchItem,
-    MatchItemKind, MatchState, MediaProbe, ProbeError, ProbeInfo, Saved, SearchCandidate,
-    SearchError, SearchKind, TitleSearch, job_priority,
+    DetailsItem, FileProbe, HdrKind, Job, JobId, JobKind, JobStore, JobTarget, JobWrite,
+    LONGEST_WAIT, MatchItem, MatchItemKind, MatchState, MediaProbe, ProbeError, ProbeInfo, Saved,
+    SearchCandidate, SearchError, SearchKind, TitleSearch, job_priority,
 };
 pub use library::{
     Card, CardKind, Credit, CreditRole, FileId, FileStat, Genre, ItemDetails, ItemFile, ItemId,
