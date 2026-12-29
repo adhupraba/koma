@@ -920,13 +920,19 @@ impl Databases {
             items: items
                 .map(|((item, key), before)| MarkedItem { item, key, before })
                 .collect(),
+            watched,
             without_key,
         })
     }
 
-    /// Puts back the position, time and mark that [`Databases::set_watched`] changed, under the key that was marked and,
-    /// if a match or new content has given the item another one, under that one too. The favourite mark stays as it is now.
-    /// The mark of an item that has gone into another one since stays with that one.
+    /// Puts back the position, time and mark that [`Databases::set_watched`] changed, under the key that was marked. The
+    /// favourite mark stays as it is now.
+    ///
+    /// A match or new content may have given the item another key since. Its history gets the same only while it is
+    /// still what the mark left there, so that what was watched under the match is not lost: at no position, marked the
+    /// same way, with the time from before the mark. The mark can therefore stay under the new key, and history there
+    /// that is only a mark by hand, made the same way, is still replaced. The mark of an item that has gone into another
+    /// one since stays with that one.
     ///
     /// # Errors
     /// See [`UserDb`](crate::UserDb).
@@ -937,19 +943,17 @@ impl Databases {
             <(i64, Option<String>)>::try_from(row)
         })?;
         let present: HashMap<_, _> = rows.into_iter().collect();
-        let entries: Vec<_> = marked
+        let old: Vec<_> = marked
             .items
             .iter()
-            .flat_map(|item| {
-                let now = present.get(&item.item).and_then(Option::as_ref);
-                let now = now.filter(|now| **now != item.key);
-                [Some(&item.key), now]
-                    .into_iter()
-                    .flatten()
-                    .map(move |key| (key.as_str(), item.before))
-            })
+            .map(|item| (item.key.as_str(), item.before))
             .collect();
-        self.user().restore(&entries)
+        let changed: Vec<_> = marked
+            .items
+            .iter()
+            .filter_map(|item| Some((present.get(&item.item)?.as_deref()?, item.before)))
+            .collect();
+        self.user().restore(&old, &changed, marked.watched)
     }
 
     /// The end of a video: every item of this file is watched, at position zero, played at `now`. Call it with the last file

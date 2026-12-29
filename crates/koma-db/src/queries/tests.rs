@@ -2874,6 +2874,95 @@ fn undo_follows_the_item_to_its_match() {
     assert_eq!(library.databases.undo(&marked), Ok(()));
 }
 
+/// What the user did under the key of a match, before the match came or after it, is not what the mark left there.
+#[test]
+fn undo_leaves_the_history_that_a_match_brought() {
+    let movie = ItemKey::movie(7);
+    // Under the match: a film that was stopped, one that was finished later, one that was marked by hand against the
+    // mark, and one that was stopped at the very time of the mark. Only one thing sets each apart from what the mark left.
+    for (case, watched) in [
+        ("stopped", true),
+        ("finished", true),
+        ("by hand", false),
+        ("same time", true),
+    ] {
+        let library = Library::new();
+        let film = library.film("Glass Harbour", 1994, 1);
+        if case != "by hand" {
+            library.position(film, 60, 1);
+        }
+        let old = library.card(film).key.unwrap();
+        let earlier = stored_under(&library, old.as_str());
+        let marked = library.databases.set_watched(film, watched).unwrap();
+        let user = library.databases.user();
+        let keys = [movie.as_str().to_owned()];
+        let stop = |number| {
+            let position = MediaTime::from_nanos(77_000_000_000);
+            user.set_position(&movie, position, day(number)).unwrap();
+        };
+        match case {
+            "stopped" => stop(5),
+            "finished" => drop(user.mark(&keys, true, Some(day(5))).unwrap()),
+            "by hand" => drop(user.mark(&keys, true, None).unwrap()),
+            _ => {}
+        }
+        library.write(1, |batch| batch.set_match(film, &movie, false).unwrap());
+        if case == "same time" {
+            stop(1);
+        }
+        let kept = stored_under(&library, movie.as_str());
+        library.databases.undo(&marked).unwrap();
+        assert_eq!(stored_under(&library, old.as_str()), earlier, "{case}");
+        assert_eq!(stored_under(&library, movie.as_str()), kept, "{case}");
+    }
+}
+
+/// A film that was never played has no time, neither before the mark nor after it. A key that neither the mark nor the
+/// match touched stays, also when it holds the same.
+#[test]
+fn undo_takes_a_mark_off_the_key_that_a_match_gave() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let other = library.film("Lantern", 1994, 1);
+    let old = library.card(film).key.unwrap();
+    let marked = library.databases.set_watched(film, true).unwrap();
+    library.watch(other);
+    let movie = ItemKey::movie(7);
+    library.write(1, |batch| batch.set_match(film, &movie, false).unwrap());
+    library.databases.undo(&marked).unwrap();
+    for key in [old, movie] {
+        assert_eq!(stored_under(&library, key.as_str()), (0, None, false));
+    }
+    assert_eq!(stored_of(&library, other), (0, None, true));
+}
+
+#[test]
+fn undo_of_a_show_leaves_the_history_that_a_match_brought() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    library.position(episodes[0], 60, 1);
+    library.position(episodes[1], 30, 2);
+    let old = episodes.iter().map(|&item| library.card(item).key.unwrap());
+    let old: Vec<_> = old.collect();
+    let marked = library.databases.set_watched(show, true).unwrap();
+    let matches = [1, 2].map(|number| ItemKey::episode(7, 1, number));
+    let user = library.databases.user();
+    let keys = [matches[1].as_str().to_owned()];
+    user.mark(&keys, true, Some(day(5))).unwrap();
+    library.write(1, |batch| {
+        for (&episode, key) in episodes.iter().zip(&matches) {
+            batch.set_match(episode, key, false).unwrap();
+        }
+    });
+    library.databases.undo(&marked).unwrap();
+    let states = |keys: &[ItemKey]| -> Vec<_> {
+        let states = keys.iter().map(|key| stored_under(&library, key.as_str()));
+        states.collect()
+    };
+    assert_eq!(states(&old), [(60, Some(1), false), (30, Some(2), false)]);
+    assert_eq!(states(&matches), [(60, Some(1), false), (0, Some(5), true)]);
+}
+
 #[test]
 fn the_end_of_a_file_is_the_end_of_all_its_episodes() {
     let library = Library::new();

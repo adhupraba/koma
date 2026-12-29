@@ -478,7 +478,8 @@ fn every_call_reports_a_table_that_is_missing() {
         user.item_state(&film).map(drop),
         user.set_position(&film, MediaTime::ZERO, UNIX_EPOCH),
         user.mark(&[film.as_str().to_owned()], true, None).map(drop),
-        user.restore(&[(film.as_str(), Before::default())]),
+        user.restore(&[(film.as_str(), Before::default())], &[], true),
+        user.restore(&[], &[(film.as_str(), Before::default())], true),
         user.set_favourite(&film, true),
         user.offline_mode().map(drop),
         user.set_offline_mode(true),
@@ -534,7 +535,7 @@ fn restore_brings_everything_back() {
     // A favourite that was made meanwhile stays.
     user.set_favourite(&film, true).unwrap();
     let entries: Vec<_> = keys.iter().map(String::as_str).zip(before).collect();
-    user.restore(&entries).unwrap();
+    user.restore(&entries, &[], true).unwrap();
     let state = ItemState {
         position: MediaTime::from_nanos(9),
         watched: false,
@@ -557,13 +558,29 @@ fn two_items_of_one_key_restore_what_was_there() {
     let keys = [film.as_str().to_owned(), film.as_str().to_owned()];
     let before = user.mark(&keys, true, None).unwrap();
     let entries: Vec<_> = keys.iter().map(String::as_str).zip(before).collect();
-    user.restore(&entries).unwrap();
+    user.restore(&entries, &[], true).unwrap();
     let state = user.item_state(&film).unwrap();
     assert_eq!(
         (state.position.as_nanos(), state.watched),
         (9, false),
         "read before the first of them was marked"
     );
+}
+
+#[test]
+fn what_was_marked_wins_over_what_another_item_got_since() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let (watched, other) = (ItemKey::movie(1), ItemKey::movie(2));
+    let keys = [&watched, &other].map(|key| key.as_str().to_owned());
+    user.mark(&keys[..1], true, None).unwrap();
+    let before = user.mark(&keys, true, None).unwrap();
+    // The other item has the key of the watched one now.
+    let marked = [(keys[0].as_str(), before[0])];
+    let changed = [(keys[0].as_str(), before[1])];
+    user.restore(&marked, &changed, true).unwrap();
+    assert!(user.item_state(&watched).unwrap().watched);
 }
 
 #[test]
@@ -620,6 +637,7 @@ fn debug_output_of_a_mark_holds_no_key() {
             key: "file:1001:secret".to_owned(),
             before: Before::default(),
         }],
+        watched: true,
         without_key: 2,
     };
     assert_eq!(

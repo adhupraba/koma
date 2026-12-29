@@ -184,6 +184,8 @@ impl UserDb {
 #[derive(Clone, Default)]
 pub struct Marked {
     pub(crate) items: Vec<MarkedItem>,
+    /// The mark that was made.
+    pub(crate) watched: bool,
     pub(crate) without_key: usize,
 }
 
@@ -288,16 +290,30 @@ impl UserDb {
         DbFile::User.sqlite(marked)
     }
 
-    /// Stores position, time and mark as they were, for each key. The favourite mark stays.
-    pub(crate) fn restore(&self, entries: &[(&str, Before)]) -> Result<(), DbError> {
+    /// Stores position, time and mark as they were, for each key of `marked`. Under a key of `changed`, which an item has
+    /// got since, only where its row is still what a mark as `watched` left there: at no position, with the time from
+    /// before. The favourite mark stays.
+    pub(crate) fn restore(
+        &self,
+        marked: &[(&str, Before)],
+        changed: &[(&str, Before)],
+        watched: bool,
+    ) -> Result<(), DbError> {
         let mut connection = self.connection();
         let restored = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .and_then(|transaction| {
+                // Before the keys that were marked: one of them can be the new key of another item.
+                let sql = "UPDATE user_state SET position = ?2, watched = ?4
+                    WHERE key = ?1 AND position = 0 AND played IS ?3 AND watched = ?5";
+                changed.iter().try_for_each(|(key, before)| {
+                    let params = (key, before.position, before.played, before.watched, watched);
+                    transaction.execute(sql, params).map(drop)
+                })?;
                 let sql = "INSERT INTO user_state (key, position, played, watched) VALUES (?1, ?2, ?3, ?4)
                     ON CONFLICT DO UPDATE SET position = excluded.position, played = excluded.played,
                         watched = excluded.watched";
-                entries
+                marked
                     .iter()
                     .try_for_each(|(key, before)| {
                         let params = (key, before.position, before.played, before.watched);
