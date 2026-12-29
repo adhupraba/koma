@@ -127,6 +127,10 @@ Open owner rows of the [verify register](verify-register.md):
   output is settled in `koma-audio`.
 
 ## Deferred findings
+- Step 11, pull request 7c: one row of the chosen folders that cannot be read (a path Koma would not write) keeps every
+  source unwatched and the Files page empty, with only a log line. Skipping the row could scan a folder that the user
+  left out.
+
 Step 11, enrichment job (`feat/enrich-job-step11`, 2026-12-29):
 - Measured 2026-12-29 ([performance](testing/performance.md#the-enrichment-job-of-step-11-pull-request-5c-2026-12-29)): listing a folder with 1,000 videos takes 1.3 ms with a warm cache, so pull request 7 gets no finding; not measured with a cold cache or on a network share.
 - Limit: a film or show without a match and not kept gets no title, text or poster from an NFO file or a picture beside it (D10).

@@ -458,6 +458,57 @@ fn off_and_on_again_never_goes_online() {
 }
 
 #[test]
+fn a_refused_switch_to_offline_stays_offline_until_the_user_is_told() {
+    let mut fixture = Fixture::new();
+    let user = fixture.databases.user();
+    user.set_first_start_notice_seen(true).unwrap();
+    fixture.run();
+    fixture.take();
+    assert!(fixture.online.may_ask());
+    // Each of these reads the settings again, and the switch after them is refused.
+    for _ in 0..MOST_CHANGES {
+        fixture.inbox().change(Change::NoticeSeen);
+    }
+    fixture.inbox().change(Change::OfflineMode(true));
+    let mut told = None;
+    for _ in 0..MOST_CHANGES + STEPS {
+        fixture.step();
+        let updates = fixture.take();
+        if updates.messages.contains(&Message::CannotSave) {
+            told = Some(updates);
+            break;
+        }
+        assert!(!fixture.online.may_ask());
+        assert_eq!(updates.settings, None);
+    }
+    // With the message, the switch and the requests go back to what is stored.
+    assert!(!told.unwrap().settings.unwrap().offline);
+    assert!(fixture.online.may_ask());
+}
+
+#[test]
+fn the_switch_does_not_jump_back_while_a_newer_wish_waits() {
+    let mut fixture = Fixture::new();
+    fixture.databases.user().set_offline_mode(true).unwrap();
+    fixture.run();
+    fixture.take();
+    fixture.inbox().change(Change::OfflineMode(false));
+    fixture.inbox().change(Change::OfflineMode(true));
+    let mut shown = Vec::new();
+    for _ in 0..STEPS {
+        fixture.step();
+        shown.extend(fixture.take().settings.map(|settings| settings.offline));
+    }
+    // Nothing while the newer wish waits, and what is stored once it is saved.
+    assert_eq!(shown, [true]);
+}
+
+#[test]
+fn the_rest_is_half_a_minute() {
+    assert_eq!(REST, Duration::from_secs(30));
+}
+
+#[test]
 fn turning_offline_mode_on_counts_before_it_is_saved() {
     let mut fixture = Fixture::new();
     fixture
@@ -567,11 +618,12 @@ fn a_folder_is_listed_also_when_the_library_cannot_be_read() {
             let films = databases.user().add_source("Films", "/films").unwrap();
             databases
                 .write(SystemTime::now(), |batch| {
-                    file(batch, films, "Broken folder/a.mkv")
+                    let item = batch.add_item(ItemKind::Film, "Zebra", None)?;
+                    batch.add_part(item, file(batch, films, "Broken file.mkv")?, 1)
                 })
                 .unwrap();
         },
-        |folder| break_text(folder, "library.db", "Broken folder"),
+        |folder| break_text(folder, "library.db", "Broken file"),
     );
     fixture.run();
     fixture.take();
@@ -582,10 +634,8 @@ fn a_folder_is_listed_also_when_the_library_cannot_be_read() {
         },
         5,
     );
-    fixture.inbox().show(View::Library, 3);
     fixture.run();
-    let updates = fixture.take();
-    assert_eq!(updates.library, None);
+    assert_eq!(fixture.take().folder, None);
     let inbox = fixture.workers.inbox(SourceId(1)).unwrap();
     assert_eq!(
         inbox.wait(Instant::now()).list,
@@ -624,6 +674,81 @@ fn a_panic_does_not_end_the_thread() {
             break;
         }
     }
+}
+
+/// An outbox whose wake-up panics once each time the flag is set.
+fn armed() -> (Outbox, Arc<AtomicBool>) {
+    let arm = Arc::new(AtomicBool::new(false));
+    let armed = Arc::clone(&arm);
+    let outbox = Outbox::new(move || {
+        assert!(
+            !armed.swap(false, Ordering::Relaxed),
+            "a wake-up that fails"
+        );
+    });
+    (outbox, arm)
+}
+
+/// Steps until `done`, without a limit on each step but one on all of them.
+fn step_until(store: &mut Store, mut done: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < LIMIT, "it never happened");
+        assert!(store.step_caught());
+    }
+}
+
+#[test]
+fn what_a_panic_left_undone_is_read_again_after_a_rest() {
+    const REST: Duration = Duration::from_millis(100);
+    let (outbox, arm) = armed();
+    let mut fixture = Fixture::with(tempfile::tempdir().unwrap(), |_| {}, outbox);
+    fixture.run();
+    fixture.take();
+    fixture.inbox().show(View::Files, 7);
+    fixture.store.rest = REST;
+    // The wake-up for the page fails, so this step ends in a panic.
+    arm.store(true, Ordering::Relaxed);
+    let began = Instant::now();
+    assert!(fixture.store.step_caught());
+    assert!(!arm.load(Ordering::Relaxed));
+    fixture.take();
+    let (mut files, mut settings) = (None, None);
+    let workers = Arc::clone(&fixture.workers);
+    step_until(&mut fixture.store, || {
+        let updates = workers.outbox.take();
+        files = files.take().or(updates.files);
+        settings = settings.take().or(updates.settings);
+        files.is_some() && settings.is_some()
+    });
+    assert!(began.elapsed() >= REST);
+    assert_eq!(files.map(|files| files.visit), Some(7));
+}
+
+#[test]
+fn states_whose_wake_up_panicked_are_not_published_again_before_a_wait() {
+    let (outbox, arm) = armed();
+    let mut fixture = Fixture::with(tempfile::tempdir().unwrap(), |_| {}, outbox);
+    let films = fixture.source("Films", "/films");
+    fixture.run();
+    fixture.take();
+    let hangs = Instant::now().checked_sub(Duration::from_secs(11)).unwrap();
+    fixture
+        .workers
+        .states
+        .lock()
+        .unwrap()
+        .look_begins(films, hangs);
+    arm.store(true, Ordering::Relaxed);
+    assert!(fixture.store.step_caught());
+    assert!(!arm.load(Ordering::Relaxed));
+    fixture.take();
+    // News again. The next step only waits in the inbox, the one after it publishes.
+    fixture.workers.states.lock().unwrap().call_ended(films);
+    assert!(fixture.store.step_caught());
+    assert_eq!(fixture.take().sources, None);
+    assert!(fixture.store.step_caught());
+    assert!(fixture.take().sources.is_some());
 }
 
 #[test]

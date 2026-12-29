@@ -68,14 +68,14 @@ impl Workers {
         &self.store
     }
 
-    /// Starts `koma-store`. Does nothing after [`Workers::stop`].
+    /// Starts `koma-store`. Does nothing after [`Workers::stop`], or while the thread is there.
     ///
     /// # Errors
     /// When the system cannot start the thread.
     pub fn databases_open(self: &Arc<Self>, databases: &Arc<Databases>) -> io::Result<()> {
         // One hold for the flag and the handle, so that no thread starts after `stop`.
         let mut state = lock(&self.state);
-        if state.stopping {
+        if state.stopping || state.store.is_some() {
             return Ok(());
         }
         store_thread::start(Arc::clone(databases), Arc::clone(self))
@@ -94,8 +94,9 @@ impl Workers {
         }
     }
 
-    /// Waits until `koma-store` has done every change that waits, and ends it. No view is read any more. There is no
-    /// limit of its own: the watchdog of the end of the program is one.
+    /// Waits until `koma-store` has done every change that waits, and ends it. No view is read any more. Without a
+    /// thread the changes are dropped, so that nobody waits for an answer. There is no limit of its own: the watchdog
+    /// of the end of the program is one.
     pub fn finish_store(&self) {
         // The lock is released before the join: the thread may be waiting for it.
         let handle = lock(&self.state).store.take();
@@ -104,10 +105,12 @@ impl Workers {
             // It catches its own panics.
             let _ = handle.join();
         }
+        self.store.clear();
     }
 
-    /// The sources there are now: the states and the inboxes follow them.
-    pub(crate) fn set_sources(&self, sources: Vec<WatchedSource>) {
+    /// The sources there are now: the states and the inboxes follow them. A choice of folders that changed counts from
+    /// `now`.
+    pub(crate) fn set_sources(&self, sources: Vec<WatchedSource>, now: Instant) {
         {
             let ids: Vec<SourceId> = sources.iter().map(|one| one.source.id).collect();
             let mut states = lock(&self.states);
@@ -143,7 +146,7 @@ impl Workers {
             one.inbox.stop();
         }
         for (inbox, folders) in stay {
-            inbox.set_left_out(folders);
+            inbox.set_left_out(folders, now);
         }
     }
 

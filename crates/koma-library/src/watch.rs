@@ -176,9 +176,9 @@ impl WatchInbox {
         self.change(|slots| slots.list = Some(wish));
     }
 
-    /// Takes new left-out folders. Another choice asks for a scan of the whole source.
-    pub fn set_left_out(&self, folders: Vec<SourceFolder>) {
-        self.change(|slots| slots.plan.set_left_out(folders, Instant::now()));
+    /// Takes new left-out folders. Another choice, made at `now`, asks for a scan of the whole source.
+    pub fn set_left_out(&self, folders: Vec<SourceFolder>, now: Instant) {
+        self.change(|slots| slots.plan.set_left_out(folders, now));
     }
 
     /// Ends the thread.
@@ -804,14 +804,16 @@ mod tests {
     #[test]
     fn new_left_out_folders_reach_the_plan() {
         let (inbox, _) = inbox();
-        inbox.set_left_out(Vec::new());
+        inbox.set_left_out(Vec::new(), Instant::now());
         assert_eq!(planned(&inbox), None);
-        inbox.set_left_out(vec![SourceFolder {
+        let folders = vec![SourceFolder {
             path: vpath("Films"),
             included: false,
             favourite: false,
-        }]);
-        assert_eq!(planned(&inbox), Some(WatchAction::FullRescan));
+        }];
+        // The change counts from the given time, so this one is due already.
+        inbox.set_left_out(folders, long_ago());
+        assert_eq!(now(&inbox).scan, Some(WatchAction::FullRescan));
     }
 
     #[test]

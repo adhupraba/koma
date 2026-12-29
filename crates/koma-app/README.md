@@ -53,11 +53,12 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
   most eight toasts, and one open wake-up until `take`.
 - `workers::{Workers, WatchedSource}` — what the worker threads share. `databases_open` starts `koma-store`, unless
-  `stop` was called; `stop` ends the watch inboxes; `finish_store` returns when every waiting change is done. The
-  program does not call them yet (Task 12 of the plan of step 11, pull request 7).
+  `stop` was called or the thread is there; `stop` ends the watch inboxes; `finish_store` returns when every waiting
+  change is done, and drops them when no thread ever ran. The program does not call them yet (Task 12 of the plan of step 11, pull request 7).
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
   before any view, of each kind of view only the newest waits, and at most 256 changes wait. A change that fails tells
-  the user and reads the views again. The thread also wakes at least every 30 s, so that a source that hangs shows.
+  the user and reads the views again. The thread also wakes at least every 30 s, so that a source that hangs shows. After a step that panicked, or a view
+  that could not be read, it reads everything again once it has rested.
 - `online::Online` — whether a request may go out: offline until the settings are read and until the first start notice
   is closed. Turning Offline mode on counts at once, before it is saved.
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,

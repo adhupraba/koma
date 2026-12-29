@@ -201,17 +201,26 @@ impl StoreInbox {
         }
     }
 
-    /// Gives [`Online`] what is stored, unless a newer wish for Offline mode still waits.
-    pub(crate) fn settle_offline(&self, stored: bool) {
+    /// Gives [`Online`] what is stored and says so. Not while a newer wish for Offline mode may still be open: one
+    /// waits in the list, or a change was refused that the user has not been told of. Either leads to another read.
+    pub(crate) fn settle_offline(&self, stored: bool) -> bool {
         // `Online` is called under the lock, as in `change`: it only stores an atomic.
         let slots = self.lock();
-        if !slots
-            .changes
-            .iter()
-            .any(|change| matches!(change, Change::OfflineMode(_)))
-        {
+        let open = slots.lost
+            || slots
+                .changes
+                .iter()
+                .any(|change| matches!(change, Change::OfflineMode(_)));
+        if !open {
             self.online.stored(stored);
         }
+        !open
+    }
+
+    /// Drops the changes that wait, for when nothing will do them: their senders go with them.
+    pub(crate) fn clear(&self) {
+        let left = mem::take(&mut self.lock().changes);
+        drop(left);
     }
 
     /// Ends the thread once the waiting changes are done.
@@ -245,8 +254,7 @@ pub(crate) fn start(
     let mut store = Store::new(databases, workers, REST);
     thread::Builder::new()
         .name("koma-store".to_owned())
-        // A step that panics is given up, and the thread goes on.
-        .spawn(move || while catch_non_fatal(|| store.step()).unwrap_or(true) {})
+        .spawn(move || while store.step_caught() {})
 }
 
 /// What the thread holds between two steps.
@@ -260,10 +268,12 @@ struct Store {
     sources: Vec<Source>,
     settings_due: bool,
     sources_due: bool,
-    /// A view could not be read.
-    views_due: bool,
+    /// Read everything again after a rest without news: a view could not be read, or a step panicked.
+    read_again: bool,
     /// A change was not saved.
     failed: bool,
+    /// The last step panicked, so the next one does not publish before it has waited in the inbox.
+    panicked: bool,
 }
 
 impl Store {
@@ -275,15 +285,26 @@ impl Store {
             sources: Vec::new(),
             settings_due: true,
             sources_due: true,
-            views_due: false,
+            read_again: false,
             failed: false,
+            panicked: false,
         }
+    }
+
+    /// A step that panics is given up, and the thread goes on.
+    fn step_caught(&mut self) -> bool {
+        catch_non_fatal(|| self.step()).unwrap_or_else(|_| {
+            self.panicked = true;
+            self.read_again = true;
+            true
+        })
     }
 
     /// Does what is due and then one thing from the inbox. `false` ends the thread.
     ///
-    /// Each flag is taken before its work and set again only for an error: work that panics is not repeated for ever,
-    /// and work that fails is tried again at the next wake-up.
+    /// Each flag is taken before its work and set again only for an error, so work that panics is not repeated at
+    /// once. Settings and sources that could not be read are tried again after the next wait in the inbox; a view that
+    /// could not be read, and everything after a panic, after a rest without news.
     fn step(&mut self) -> bool {
         if mem::take(&mut self.failed) {
             self.settings_due = true;
@@ -298,14 +319,19 @@ impl Store {
         if mem::take(&mut self.sources_due) {
             self.read_sources();
         }
-        // A look that hangs shows here, without anyone telling it.
-        self.workers.publish(Instant::now());
+        // A look that hangs shows here, without anyone telling it. Publishing is the one thing that each step does, so
+        // after a panic it waits its turn, lest it panic again and again without a rest.
+        if !mem::take(&mut self.panicked) {
+            self.workers.publish(Instant::now());
+        }
         match self.workers.store().next(Instant::now() + self.rest) {
             Work::Change(change) => self.change(change),
             Work::Lost => self.failed = true,
             Work::View(view, visit) => self.view(view, visit),
             Work::Idle => {
-                if mem::take(&mut self.views_due) {
+                if mem::take(&mut self.read_again) {
+                    self.settings_due = true;
+                    self.sources_due = true;
                     self.workers.store().again();
                 }
             }
@@ -325,12 +351,14 @@ impl Store {
                 if seen {
                     inbox.online.notice_closed();
                 }
-                inbox.settle_offline(offline);
-                let settings = SettingsData {
-                    offline,
-                    notice_seen: inbox.online.notice_seen(),
-                };
-                self.put(|updates| updates.settings = Some(settings));
+                // Else the switch on the page would jump back before the newer wish is saved.
+                if inbox.settle_offline(offline) {
+                    let settings = SettingsData {
+                        offline,
+                        notice_seen: inbox.online.notice_seen(),
+                    };
+                    self.put(|updates| updates.settings = Some(settings));
+                }
             }
             Err(error) => {
                 Store::log(&error);
@@ -343,7 +371,7 @@ impl Store {
         match self.watched_sources() {
             Ok(watched) => {
                 self.sources = watched.iter().map(|one| one.source.clone()).collect();
-                self.workers.set_sources(watched);
+                self.workers.set_sources(watched, Instant::now());
             }
             Err(error) => {
                 Store::log(&error);
@@ -429,7 +457,7 @@ impl Store {
         }
     }
 
-    /// Reads a view and puts it. One that cannot be read is tried again at the next wake-up.
+    /// Reads a view and puts it. One that cannot be read is tried again after a rest without news.
     fn view(&mut self, view: View, visit: u64) {
         let read = match view {
             // One way for the settings, so that a failed switch goes back even when no page asked.
@@ -456,7 +484,7 @@ impl Store {
         };
         if let Err(error) = read {
             Store::log(&error);
-            self.views_due = true;
+            self.read_again = true;
         }
     }
 

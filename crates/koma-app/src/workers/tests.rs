@@ -3,6 +3,8 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use koma_core::{RootLook, SourceState, VPath};
+use koma_library::watch::WatchAction;
+use koma_library::watch_plan::SETTLE;
 use tempfile::TempDir;
 
 use super::*;
@@ -80,17 +82,17 @@ fn nothing_starts_after_stop() {
     workers.store().change(add());
     finish(&workers);
     assert!(databases.user().sources().unwrap().is_empty());
-    workers.set_sources(sources(&[SEVEN]));
+    workers.set_sources(sources(&[SEVEN]), Instant::now());
     assert!(workers.inbox(SEVEN).is_none());
 
     // And between two readings of the sources.
     let workers = self::workers();
-    workers.set_sources(sources(&[SEVEN]));
+    workers.set_sources(sources(&[SEVEN]), Instant::now());
     let inbox = workers.inbox(SEVEN).unwrap();
     assert!(!stopped(&inbox));
     workers.stop();
     assert!(stopped(&inbox));
-    workers.set_sources(sources(&[SEVEN]));
+    workers.set_sources(sources(&[SEVEN]), Instant::now());
     assert!(workers.inbox(SEVEN).is_none());
 }
 
@@ -142,6 +144,33 @@ fn finish_store_waits_for_the_thread_and_can_be_called_again() {
 }
 
 #[test]
+fn a_second_start_does_nothing() {
+    let (databases, _folder) = databases();
+    let (other, _other_folder) = self::databases();
+    let workers = workers();
+    workers.databases_open(&databases).unwrap();
+    workers.databases_open(&other).unwrap();
+    // No second thread took them.
+    assert_eq!(Arc::strong_count(&other), 1);
+    finish(&workers);
+    assert_eq!(Arc::strong_count(&databases), 1);
+}
+
+#[test]
+fn finish_store_drops_what_no_thread_will_do() {
+    let workers = workers();
+    let (answer, key) = mpsc::channel();
+    workers.store().change(Change::Play { item: None, answer });
+    workers.stop();
+    finish(&workers);
+    // A caller that waits for the key is let go.
+    assert_eq!(
+        key.recv_timeout(LIMIT),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
+#[test]
 fn the_threads_have_their_names() {
     let (on_wake, woken_on) = mpsc::channel();
     let workers = workers_with(Outbox::new(move || {
@@ -160,11 +189,11 @@ fn the_threads_have_their_names() {
 #[test]
 fn the_inboxes_follow_the_sources() {
     let workers = workers();
-    workers.set_sources(sources(&[SEVEN, THREE]));
+    workers.set_sources(sources(&[SEVEN, THREE]), Instant::now());
     let seven = workers.inbox(SEVEN).unwrap();
     let three = workers.inbox(THREE).unwrap();
     assert!(workers.inbox(FIVE).is_none());
-    workers.set_sources(sources(&[FIVE, THREE]));
+    workers.set_sources(sources(&[FIVE, THREE]), Instant::now());
     assert!(stopped(&seven));
     assert!(!stopped(&three));
     assert!(workers.inbox(SEVEN).is_none());
@@ -173,9 +202,27 @@ fn the_inboxes_follow_the_sources() {
 }
 
 #[test]
+fn new_left_out_folders_reach_the_inboxes_that_stay() {
+    let workers = workers();
+    workers.set_sources(sources(&[SEVEN, THREE]), Instant::now());
+    let mut three = watched(THREE);
+    three.folders = vec![SourceFolder {
+        path: VPath::new(THREE, "Out").unwrap(),
+        included: false,
+        favourite: false,
+    }];
+    // So long ago that the scan is due at once.
+    let changed = Instant::now().checked_sub(SETTLE * 2).unwrap();
+    workers.set_sources(vec![watched(SEVEN), three], changed);
+    let scan = |id| workers.inbox(id).unwrap().wait(Instant::now()).scan;
+    assert_eq!(scan(THREE), Some(WatchAction::FullRescan));
+    assert_eq!(scan(SEVEN), None);
+}
+
+#[test]
 fn a_wish_reaches_the_inbox_of_its_source() {
     let workers = workers();
-    workers.set_sources(sources(&[SEVEN, THREE]));
+    workers.set_sources(sources(&[SEVEN, THREE]), Instant::now());
     let wish = ListWish {
         visit: 5,
         folder: Some(VPath::new(THREE, "Films").unwrap()),
@@ -193,9 +240,9 @@ fn a_source_with_files_keeps_them() {
     let workers = workers();
     let mut seven = watched(SEVEN);
     seven.has_files = true;
-    workers.set_sources(vec![seven, watched(THREE)]);
+    workers.set_sources(vec![seven, watched(THREE)], Instant::now());
     // A later read that found none does not take that back.
-    workers.set_sources(sources(&[SEVEN, THREE]));
+    workers.set_sources(sources(&[SEVEN, THREE]), Instant::now());
     let empty = RootLook {
         empty: true,
         device: None,
@@ -211,7 +258,7 @@ fn a_source_with_files_keeps_them() {
 #[test]
 fn the_states_go_to_the_outbox() {
     let workers = workers();
-    workers.set_sources(sources(&[SEVEN, THREE]));
+    workers.set_sources(sources(&[SEVEN, THREE]), Instant::now());
     workers.publish(Instant::now());
     let states = workers.outbox.take().sources.unwrap();
     let ids: Vec<SourceId> = states.sources.iter().map(|one| one.id).collect();
