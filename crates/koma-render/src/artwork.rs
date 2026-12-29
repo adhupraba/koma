@@ -15,6 +15,10 @@ impl StagedPicture {
     /// Copies straight-alpha RGBA rows into a new mapped buffer and creates the texture for them. This is the slow part:
     /// call it on a worker.
     ///
+    /// # Panics
+    /// When the device is out of memory for the buffer or the texture: wgpu hands that to the device's error handler,
+    /// and its default one panics. The caller catches it on its worker.
+    ///
     /// # Errors
     /// - [`RenderError::Picture`] when a side is zero or above the device's texture limit, `rgba` is not
     ///   `width * height * 4` bytes long, or the padded rows are above the device's buffer limit.

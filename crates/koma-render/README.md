@@ -357,7 +357,8 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   GPU clock state; compare cases this way ([performance](../../docs/testing/performance.md)). `sub` is the `pq` case with
   a full-width box as high as two lines of text on a 2560 × 1600 subtitle canvas; it also prints the UI-thread time of
   `set_subtitles` for that box and for a full 3840 × 2160 canvas, and for both boxes the UI-thread time to set, draw and
-  submit, directly and staged, with the time to fill the staging buffer. `... --example measure art` times recording and
-  submitting one frame's worth of pictures (posters, list rows, one backdrop) on an idle GPU and with 4K texture copies
-  running, beside two threads that stage pictures, and the time to stage each. Slint's own work for new textures is not
-  in it.
+  submit, directly and staged, with the time to fill the staging buffer. `... --example measure art` times what the UI
+  thread does in one frame for its pictures (posters, list rows, one backdrop): recording the copies, retiring the
+  textures of earlier frames and submitting, which also frees what the GPU is done with. It runs 60 frames a second, alone
+  and with 4K texture copies, beside two threads that stage pictures, and times staging each. Slint's own work for new
+  textures is not in it.

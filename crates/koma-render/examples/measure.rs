@@ -9,9 +9,11 @@
 //! time of uploading that cue's box and a full 3840 x 2160 canvas (step 6d), directly and staged. "ui" is the time to
 //! set, draw and submit; "fill" is the copy that the subtitle thread makes, taken here on the same thread in turn. Run it with `measure sub`.
 //!
-//! The `art` case uploads pictures as one frame of the artwork service does: the UI-thread time of recording the copies and
-//! submitting them, on an idle GPU and with 4K texture copies running, while two threads keep creating staged pictures,
-//! and the time to stage one picture beside them. Slint's work for new textures is not in it. Run it with `measure art`.
+//! The `art` case uploads pictures as the frames of the artwork service do, 60 a second: the UI-thread time of recording
+//! the copies, retiring the textures of earlier frames and submitting, alone and with 4K texture copies submitted in the
+//! same time, while two threads keep creating staged pictures; and the time to stage one picture beside them. The GPU is
+//! not waited for, so that a submit also frees what earlier frames are done with. Slint's work for new textures is not
+//! in it. Run it with `measure art`.
 //!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
@@ -21,6 +23,7 @@
 
 use std::error::Error;
 use std::future::Future;
+use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
@@ -86,6 +89,8 @@ const ART_FRAME_BYTES: u32 = 8 * 1024 * 1024;
 const ART_FRAME_PICTURES: u32 = 64;
 /// Timed frames of the `art` case per shape and GPU load.
 const ART_FRAMES: usize = 600;
+/// The time between two frames at 60 Hz.
+const ART_FRAME: Duration = Duration::from_micros(16_667);
 /// 4K texture copies submitted before each timed frame of the loaded runs.
 const ART_COPIES: usize = 8;
 
@@ -698,8 +703,10 @@ fn submit_4k_copies(device: &wgpu::Device, queue: &wgpu::Queue, textures: &[wgpu
     queue.submit([encoder.finish()]);
 }
 
-/// Times one frame's worth of `count` pictures of `size`: staging each, and recording and submitting all of them.
-fn measure_art_frame(
+/// Times what the UI thread does for one frame's worth of `count` pictures of `size`, 60 frames a second, and the
+/// staging of each picture. The GPU is not waited for: a submit also frees what earlier frames are done with (wgpu
+/// 30.0.2 does that in `Queue::submit`), as in the app, so that work is in the times.
+fn measure_art_frames(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     size: (u32, u32),
@@ -709,7 +716,11 @@ fn measure_art_frame(
 ) -> Result<(), Box<dyn Error>> {
     let mut stage_ms = Vec::with_capacity(ART_FRAMES * count as usize);
     let mut ui_ms = Vec::with_capacity(ART_FRAMES);
+    // The textures of the last frame, and those that left the cache with it: dropped a frame later, and only when the
+    // GPU is done (plan, decision D13).
+    let (mut shown, mut left) = (Vec::new(), Vec::new());
     for step in 0..(WARMUP + ART_FRAMES) {
+        thread::sleep(ART_FRAME);
         let mut pictures = Vec::with_capacity(count as usize);
         for _ in 0..count {
             let t0 = Instant::now();
@@ -718,26 +729,26 @@ fn measure_art_frame(
                 stage_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
             }
         }
+
+        let t0 = Instant::now();
+        // The video's work, which the same thread submits. Whichever submit comes first frees.
         if let Some(textures) = busy {
             submit_4k_copies(device, queue, textures);
         }
-
-        let t0 = Instant::now();
+        let retired = mem::replace(&mut left, mem::take(&mut shown));
+        queue.on_submitted_work_done(move || drop(retired));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let textures: Vec<_> = pictures
+        shown = pictures
             .into_iter()
             .map(|picture| picture.record(&mut encoder))
             .collect();
         queue.submit([encoder.finish()]);
-        let ui = t0.elapsed().as_secs_f64() * 1000.0;
-
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        drop(textures);
         if step >= WARMUP {
-            ui_ms.push(ui);
+            ui_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
     }
-    print_summary("ui record + submit:", &mut ui_ms, true);
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    print_summary("ui frame:", &mut ui_ms, true);
     print_summary("worker stage each:", &mut stage_ms, true);
     Ok(())
 }
@@ -788,7 +799,7 @@ fn measure_art(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), Box<dyn
                         }
                     });
                 }
-                let measured = measure_art_frame(device, queue, size, count, &pixels, busy);
+                let measured = measure_art_frames(device, queue, size, count, &pixels, busy);
                 stop.store(true, Ordering::Relaxed);
                 measured
             })?;
