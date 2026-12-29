@@ -12,7 +12,7 @@ use koma_core::{
 use koma_net::NetError;
 
 use crate::fanart::FanartClient;
-use crate::merge::{lang_prefix, language_rank, merge_episode, merge_film, merge_show};
+use crate::merge::{lang_prefix, language_rank, merge_episode, merge_film, merge_show, name_key};
 use crate::nfo::{NfoDocument, parse_nfo};
 use crate::tmdb::{TmdbClient, map_search_error};
 use crate::types::{
@@ -371,7 +371,7 @@ fn shown(credits: &[PersonCredit]) -> Vec<&PersonCredit> {
             let mut names = HashSet::new();
             credits
                 .iter()
-                .filter(move |credit| credit.role == role && names.insert(credit.name.as_str()))
+                .filter(move |credit| credit.role == role && names.insert(name_key(&credit.name)))
                 .take(limit)
         })
         .collect()
@@ -1615,6 +1615,36 @@ mod tests {
             [
                 (CreditRole::Director, "Remote Director", None, None),
                 (CreditRole::Writer, "Own Writer", None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_is_shown_once_in_a_role_however_it_is_written() {
+        let person = |name: &str, role| PersonCredit {
+            name: name.to_owned(),
+            role,
+            character: None,
+            photo: None,
+        };
+        let credits = [
+            person("Ann Lee", CreditRole::Cast),
+            person("ann lee", CreditRole::Cast),
+            person(" ANN LEE ", CreditRole::Cast),
+            person("Émile", CreditRole::Cast),
+            person("émile", CreditRole::Cast),
+            person("ann lee", CreditRole::Director),
+        ];
+        let names: Vec<_> = shown(&credits)
+            .iter()
+            .map(|credit| (credit.role, credit.name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (CreditRole::Cast, "Ann Lee"),
+                (CreditRole::Cast, "Émile"),
+                (CreditRole::Director, "ann lee"),
             ]
         );
     }

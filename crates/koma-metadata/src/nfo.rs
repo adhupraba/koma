@@ -338,6 +338,11 @@ fn parse_ids(root: Node<'_, '_>, doc_kind: NfoKind) -> ExternalIds {
             ids.imdb.get_or_insert(legacy);
         } else if ids == ExternalIds::default()
             && let Some(number) = number_id(&legacy)
+            // The number of a source that Koma does not use is often repeated here.
+            && !root
+                .children()
+                .filter(|n| n.has_tag_name("uniqueid"))
+                .any(|n| node_text(n).and_then(|value| number_id(&value)) == Some(number))
         {
             if matches!(doc_kind, NfoKind::Show) {
                 ids.tvdb = Some(number);
@@ -869,6 +874,22 @@ mod tests {
             NfoDocument::Episode(episode) => episode.ids,
         };
         (ids.tmdb, ids.imdb, ids.tvdb)
+    }
+
+    #[test]
+    fn the_number_of_another_uniqueid_is_not_read_from_id() {
+        // The number is that of a source that Koma does not use, so it stands for nothing at TheTVDB or TMDB.
+        for other in ["tvmaze", "imdb"] {
+            let ids =
+                format!(r#"<uniqueid type="{other}" default="true">82</uniqueid><id>82</id>"#);
+            for kind in ["tvshow", "movie"] {
+                assert_eq!(ids_of(kind, &ids), (None, None, None), "{other} {kind}");
+            }
+        }
+        // Each of them counts, not the first or the default one only.
+        let second = r#"<uniqueid type="tvmaze" default="true">7</uniqueid>
+            <uniqueid type="anidb">82</uniqueid><id>82</id>"#;
+        assert_eq!(ids_of("tvshow", second), (None, None, None));
     }
 
     #[test]

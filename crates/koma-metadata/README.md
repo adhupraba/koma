@@ -37,7 +37,7 @@ calls the catalogue yet.
 - An answer that will stay the same (a 4xx other than 401, 403, 408 and 429) means that nothing is known. Every other
   failure of TMDB is an error. A failure of Fanart.tv, also a missing key, gives no pictures; only an interrupt is passed
   on. Fanart.tv is asked only when TMDB lacks a poster, a backdrop or a logo in the language of the texts.
-- Kept are 15 of the cast, 2 directors, 3 writers, 2 composers and 2 editors, each person once in a role. The creators of a
+- Kept are 15 of the cast, 2 directors, 3 writers, 2 composers and 2 editors, each person once in a role (letter case and spaces around the name do not count). The creators of a
   show come first among the writers. An episode keeps no cast and no photos.
 
 ## Invariants
@@ -51,7 +51,7 @@ calls the catalogue yet.
 - A file counts as none when it is not UTF-8 (UTF-16, or Latin-1 with letters beyond ASCII), has a bare `&` or an entity
   such as `&nbsp;`, or has a second `<?xml ...?>` between its documents.
 - An id of TMDB or TheTVDB of 0 and a rating of 0, of a file or of TMDB, are none. A number in `<id>` counts only when
-  no `<uniqueid>` of the file can be used.
+  no `<uniqueid>` of the file can be used and none holds the same number.
 - Of an NFO file at most 500 letters of a title, tagline, name or character are kept, 10,000 of an overview, 100 of a
   certificate or genre, 32 genres and 200 credits. An IMDb id of more than 20 letters is none. An address in an NFO file is
   never contacted and a path in it never opened.

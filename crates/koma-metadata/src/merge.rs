@@ -128,7 +128,7 @@ pub fn rank_artwork(
 /// A person of the file takes what the file lacks, the photo and the character, from the person of TMDB with the
 /// same role and name.
 fn merge_credits(nfo: Vec<PersonCredit>, tmdb: Vec<PersonCredit>) -> Vec<PersonCredit> {
-    let name = |credit: &PersonCredit| credit.name.trim().to_lowercase();
+    let name = |credit: &PersonCredit| name_key(&credit.name);
     let mut merged: Vec<PersonCredit> = nfo
         .into_iter()
         .map(|mut person| {
@@ -147,6 +147,11 @@ fn merge_credits(nfo: Vec<PersonCredit>, tmdb: Vec<PersonCredit>) -> Vec<PersonC
             .filter(|other| !named.contains(&other.role)),
     );
     merged
+}
+
+/// What two writings of the name of one person share.
+pub(crate) fn name_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }
 
 fn merge_ids(primary: ExternalIds, fallback: ExternalIds) -> ExternalIds {

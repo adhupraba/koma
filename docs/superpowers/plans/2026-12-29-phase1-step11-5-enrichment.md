@@ -69,7 +69,8 @@ The specification leaves these open. All are **[Call]**; tasks refer to them by 
 > none, from the person of TMDB with the same role and name, letter case and spaces around the name aside. Films, shows
 > and episodes share this rule; episodes keep no cast and no photos. D15 takes the IMDb id into account beside another
 > TMDB id, because a file can name an id that TMDB has dropped. Also: `parse_nfo` refuses a file with the word `xmlns`
-> more than 64 times; a rating or an id of 0 is none; a number in `<id>` counts only without a usable `<uniqueid>`.
+> more than 64 times; a rating or an id of 0 is none; a number in `<id>` counts only without a usable `<uniqueid>` and when none holds the same number; a person is shown once
+> in a role whatever the letter case of the name.
 
 ## What Was Checked
 Outside facts, all read on 2026-12-29:
