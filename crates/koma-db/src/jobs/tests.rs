@@ -3,9 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey, ItemKind, JobKind, JobStore, JobTarget,
-    LibraryFile, MatchItem, MatchItemKind, MatchState, MediaTime, ProbeInfo, SourceId, StoreError,
-    VPath, job_priority,
+    CLOCK_TOLERANCE, DetailsItem, FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey, ItemKind,
+    ItemMetadata, JobKind, JobStore, JobTarget, KEEP_DETAILS_FOR, LibraryFile, MatchItem,
+    MatchItemKind, MatchState, MediaTime, ProbeInfo, REFRESH_DETAILS_AFTER,
+    REFRESH_INCOMPLETE_AFTER, SourceId, StoreError, VPath, job_priority,
 };
 use rusqlite::hooks::{AuthAction, Authorization};
 use tempfile::TempDir;
@@ -1093,6 +1094,40 @@ fn job_queue_delete_triggers_remove_only_matching_kind() {
 
 type StoreCheck = fn(&dyn JobStore, FileId, ItemId) -> Result<(), StoreError>;
 
+/// Every read of the store, and a batch that fails to begin.
+const STORE_CHECKS: [StoreCheck; 9] = [
+    |s, _, i| s.details_item(i).map(drop),
+    |s, _, i| s.folder_is_shared(i, SourceId(1), None).map(drop),
+    |s, _, i| {
+        s.write_jobs(day(3), &mut |batch| {
+            batch
+                .save_details(i, None, &ItemMetadata::default())
+                .map(drop)
+        })
+    },
+    |s, f, _| s.file(f).map(drop),
+    |s, f, _| s.file_probe(f).map(drop),
+    |s, _, i| s.match_item(i).map(drop),
+    |s, _, i| s.show_episodes_to_match(i).map(drop),
+    |s, _, _| s.next_job(day(3), &[JobKind::Match], None).map(drop),
+    |s, _, _| s.write_jobs(day(3), &mut |_| Ok(())),
+];
+
+/// The part of the next test that is about the details of its item.
+fn saves_and_reads_details(lib: &Library, item: ItemId) {
+    let store: &dyn JobStore = &lib.databases;
+    store
+        .write_jobs(day(2), &mut |batch| {
+            let key = ItemKey::movie(99);
+            assert!(batch.save_details(item, Some(&key), &ItemMetadata::default())?);
+            Ok(())
+        })
+        .unwrap();
+    let details = store.details_item(item).unwrap().unwrap();
+    assert_eq!(details.saved, Some(day(2)));
+    assert!(!store.folder_is_shared(item, lib.source, None).unwrap());
+}
+
 #[test]
 fn databases_work_through_the_job_store_trait() {
     let lib = Library::new();
@@ -1158,6 +1193,7 @@ fn databases_work_through_the_job_store_trait() {
     store
         .write_jobs(day(2), &mut |batch| batch.complete_job(retried.id))
         .unwrap();
+    saves_and_reads_details(&lib, item_id);
     assert_eq!(
         store.next_job(day(2), &[JobKind::Match], None).unwrap(),
         None
@@ -1177,15 +1213,7 @@ fn databases_work_through_the_job_store_trait() {
     // Read and begin-batch errors map to StoreError.
     let left = Arc::new(AtomicUsize::new(0));
     fail_first(&lib.databases, &left);
-    let checks: [StoreCheck; 6] = [
-        |s, f, _| s.file(f).map(drop),
-        |s, f, _| s.file_probe(f).map(drop),
-        |s, _, i| s.match_item(i).map(drop),
-        |s, _, i| s.show_episodes_to_match(i).map(drop),
-        |s, _, _| s.next_job(day(3), &[JobKind::Match], None).map(drop),
-        |s, _, _| s.write_jobs(day(3), &mut |_| Ok(())),
-    ];
-    for check in checks {
+    for check in STORE_CHECKS {
         left.store(1, Ordering::SeqCst);
         assert!(matches!(
             check(store, file_id, item_id),
@@ -1236,6 +1264,19 @@ fn fingerprinted(lib: &Library, file: FileId, content: u8) {
     assert!(lib.write(day(1), |batch| {
         batch.set_fingerprint(file, stat, &[content; 32])
     }));
+}
+
+fn add_episode_item(
+    batch: &LibraryBatch<'_>,
+    show: ItemId,
+    episode: u16,
+) -> Result<ItemId, DbError> {
+    let kind = ItemKind::Episode {
+        show,
+        season: Some(1),
+        episode,
+    };
+    batch.add_item(kind, "Pilot", None)
 }
 
 fn add_show(lib: &Library, name: &str) -> ItemId {
@@ -1477,4 +1518,490 @@ fn a_waiting_job_starts_anew_with_another_match() {
     assert_eq!(detail_jobs(&lib), [(film.0, -10, 4, 5000)]);
     matched(&lib, film, &ItemKey::movie(8), true);
     assert_eq!(detail_jobs(&lib), [(film.0, -10, 0, 0)]);
+}
+
+const DAY: Duration = Duration::from_hours(24);
+const SECOND: Duration = Duration::from_secs(1);
+
+/// A film with a match, one file each, with the items in the order of `names`.
+fn matched_film(lib: &Library, name: &str, id: u64) -> ItemId {
+    let (_, film) = lib.add_film(name, stat(id, day(1)));
+    matched(lib, film, &ItemKey::movie(id), false);
+    film
+}
+
+fn save(lib: &Library, item: ItemId, metadata: &ItemMetadata, at: SystemTime) -> bool {
+    lib.write(at, |batch| {
+        let key = batch.item_key(item)?;
+        batch.save_details(item, key.as_ref(), metadata)
+    })
+}
+
+/// Details that lack nothing that would bring them back early.
+fn complete() -> ItemMetadata {
+    ItemMetadata {
+        overview: Some("An overview.".to_owned()),
+        poster_hash: Some("poster".to_owned()),
+        backdrop_hash: Some("backdrop".to_owned()),
+        released: Some("1994-03-01".to_owned()),
+        ..ItemMetadata::default()
+    }
+}
+
+/// The items that `queue_old_details` queues at `now`.
+fn old_at(lib: &Library, now: SystemTime) -> Vec<ItemId> {
+    forget_jobs(lib);
+    lib.databases.queue_old_details(now).unwrap();
+    assert!(
+        detail_jobs(lib)
+            .iter()
+            .all(|job| job.1 == i64::from(job_priority::DETAILS))
+    );
+    queued(lib)
+}
+
+fn details_item(lib: &Library, item: ItemId) -> DetailsItem {
+    lib.databases.details_item(item).unwrap().unwrap()
+}
+
+fn paths(lib: &Library, item: ItemId) -> Vec<String> {
+    let files = details_item(lib, item).files;
+    files.iter().map(|file| file.path().to_owned()).collect()
+}
+
+/// Makes `file` the given version and part of `item`.
+fn place(lib: &Library, file: FileId, item: ItemId, version: i64, part: i64) {
+    let library = sqlite::lock(&lib.databases.library);
+    let sql =
+        "INSERT OR REPLACE INTO item_files (item, file, version, part) VALUES (?1, ?2, ?3, ?4)";
+    library
+        .execute(sql, [item.0, file.0, version, part])
+        .unwrap();
+}
+
+fn file_at(lib: &Library, path: &str) -> FileId {
+    lib.write(day(1), |batch| {
+        batch.save_file(&lib.path(path), stat(1, day(1)))
+    })
+}
+
+fn gone(lib: &Library, file: FileId) {
+    lib.write(day(1), |batch| batch.file_gone(file));
+}
+
+#[test]
+fn enrich_jobs_are_read_only_when_wanted() {
+    let lib = Library::new();
+    let film = matched_film(&lib, "a", 7);
+    let others = [JobKind::Fingerprint, JobKind::Probe, JobKind::Match];
+    assert_eq!(lib.databases.next_job(day(1), &others, None), Ok(None));
+    let job = lib
+        .databases
+        .next_job(day(1), &[JobKind::Enrich], Some(film))
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.target, JobTarget::Enrich(film));
+    // The triggers write the same priority as the constant.
+    assert_eq!(job.priority, job_priority::DETAILS);
+    lib.write(day(1), |batch| {
+        batch.enqueue_job(JobTarget::Enrich(film), job_priority::VISIBLE)
+    });
+    let raised = lib.databases.next_job(day(1), &[JobKind::Enrich], None);
+    let raised = raised.unwrap().unwrap();
+    assert_eq!(
+        (raised.id, raised.priority),
+        (job.id, job_priority::VISIBLE)
+    );
+}
+
+#[test]
+fn an_item_gives_its_files_in_order() {
+    let lib = Library::new();
+    let (first, film) = lib.add_film("m.mkv", stat(1, day(1)));
+    // By version, then part, then path, whatever the order of their ids.
+    let rest = [
+        ("a.mkv", 2, 2),
+        ("z.mkv", 2, 1),
+        ("y.mkv", 1, 2),
+        ("b.mkv", 3, 1),
+    ];
+    for (path, version, part) in rest {
+        place(&lib, file_at(&lib, path), film, version, part);
+    }
+    place(&lib, first, film, 1, 1);
+    assert_eq!(
+        paths(&lib, film),
+        ["m.mkv", "y.mkv", "z.mkv", "a.mkv", "b.mkv"]
+    );
+    let item = details_item(&lib, film);
+    assert_eq!(
+        (item.id, item.kind, item.key, item.state, item.saved),
+        (film, MatchItemKind::Film, None, MatchState::None, None)
+    );
+    assert_eq!(lib.databases.details_item(ItemId(999)), Ok(None));
+}
+
+#[test]
+fn a_show_gives_the_files_of_its_episodes() {
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    let numbers = [(Some(1), 3), (Some(2), 1), (None, 7)];
+    let mut episodes = Vec::new();
+    for (content, (season, number)) in (1..).zip(numbers) {
+        episodes.push(add_numbered(&lib, show, season, number, content).1);
+    }
+    // All are version 1, part 1, so the path decides.
+    for (path, episode) in [("c.mkv", episodes[2]), ("b.mkv", episodes[0])] {
+        place(&lib, file_at(&lib, path), episode, 2, 1);
+    }
+    assert_eq!(
+        paths(&lib, show),
+        ["1.mkv", "2.mkv", "3.mkv", "b.mkv", "c.mkv"]
+    );
+    assert_eq!(details_item(&lib, show).kind, MatchItemKind::Show);
+    let episode = details_item(&lib, episodes[1]);
+    assert_eq!(
+        episode.kind,
+        MatchItemKind::Episode {
+            show,
+            season: Some(2),
+            episode: 1
+        }
+    );
+    assert_eq!(paths(&lib, episodes[1]), ["2.mkv"]);
+    let other = lib.write(day(1), |batch| {
+        batch.add_item(ItemKind::Other, "clip", None)
+    });
+    let item = details_item(&lib, other);
+    assert_eq!((item.kind, item.files), (MatchItemKind::Other, Vec::new()));
+}
+
+#[test]
+fn missing_files_are_left_out() {
+    let lib = Library::new();
+    let (first, film) = lib.add_film("a.mkv", stat(1, day(1)));
+    place(&lib, file_at(&lib, "b.mkv"), film, 2, 1);
+    gone(&lib, first);
+    assert_eq!(paths(&lib, film), ["b.mkv"]);
+}
+
+#[test]
+fn a_double_episode_gives_its_file_once() {
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    let (file, _) = add_numbered(&lib, show, Some(1), 1, 1);
+    let (_, second) = add_numbered(&lib, show, Some(1), 2, 2);
+    place(&lib, file, second, 2, 1);
+    assert_eq!(paths(&lib, show), ["1.mkv", "2.mkv"]);
+}
+
+#[test]
+fn details_are_saved_with_their_time() {
+    let lib = Library::new();
+    let film = matched_film(&lib, "a", 7);
+    assert!(save(&lib, film, &complete(), day(5)));
+    assert_eq!(details_item(&lib, film).saved, Some(day(5)));
+    let stored = lib.databases.item_details(film).unwrap().unwrap().metadata;
+    assert_eq!(stored.overview.as_deref(), Some("An overview."));
+    assert!(save(&lib, film, &complete(), day(9)));
+    assert_eq!(details_item(&lib, film).saved, Some(day(9)));
+    // A title without a match has details too.
+    let (_, kept) = lib.add_film("b", stat(2, day(1)));
+    assert!(save(&lib, kept, &complete(), day(5)));
+    assert!(!save(&lib, ItemId(999), &complete(), day(5)));
+}
+
+#[test]
+fn details_of_another_match_are_not_saved() {
+    let lib = Library::new();
+    let film = matched_film(&lib, "a", 7);
+    let (_, bare) = lib.add_film("b", stat(2, day(1)));
+    let try_save = |item, key: Option<ItemKey>| {
+        lib.write(day(5), |batch| {
+            batch.save_details(item, key.as_ref(), &complete())
+        })
+    };
+    assert!(!try_save(film, Some(ItemKey::movie(8))));
+    assert!(!try_save(film, None));
+    assert!(!try_save(bare, Some(ItemKey::movie(7))));
+    for item in [film, bare] {
+        assert_eq!(details_item(&lib, item).saved, None);
+        let stored = lib.databases.item_details(item).unwrap().unwrap().metadata;
+        assert_eq!(stored.overview, None);
+    }
+    assert!(try_save(bare, None));
+}
+
+#[test]
+fn forgotten_details_have_no_time() {
+    let lib = Library::new();
+    let film = matched_film(&lib, "a", 7);
+    save(&lib, film, &complete(), day(5));
+    matched(&lib, film, &ItemKey::movie(8), false);
+    assert_eq!(details_item(&lib, film).saved, None);
+    save(&lib, film, &complete(), day(5));
+    lib.write(day(6), |batch| batch.keep_name(film));
+    assert_eq!(details_item(&lib, film).saved, None);
+}
+
+#[test]
+fn old_details_are_queued_and_new_ones_are_not() {
+    let lib = Library::new();
+    let now = day(1000);
+    let ages = [
+        REFRESH_DETAILS_AFTER + SECOND,
+        DAY,
+        KEEP_DETAILS_FOR,
+        REFRESH_DETAILS_AFTER,
+        REFRESH_DETAILS_AFTER.checked_sub(SECOND).unwrap(),
+    ];
+    let mut films = Vec::new();
+    for (id, age) in (1..).zip(ages) {
+        let film = matched_film(&lib, &id.to_string(), id);
+        save(&lib, film, &complete(), now - age);
+        films.push(film);
+    }
+    // Never saved: its job came with its match.
+    matched_film(&lib, "never", 9);
+    assert_eq!(old_at(&lib, now), [films[0], films[2]]);
+}
+
+#[test]
+fn incomplete_details_are_queued_after_a_week() {
+    let lib = Library::new();
+    let now = day(1000);
+    let old = now - REFRESH_INCOMPLETE_AFTER - SECOND;
+    let without = |change: fn(&mut ItemMetadata)| {
+        let mut metadata = complete();
+        change(&mut metadata);
+        metadata
+    };
+    let no_overview = without(|m| m.overview = None);
+    let no_poster = without(|m| m.poster_hash = None);
+    let no_still = without(|m| m.backdrop_hash = None);
+    let films = [
+        (no_overview.clone(), old),
+        (no_poster.clone(), old),
+        // A film needs no backdrop.
+        (no_still.clone(), old),
+        (complete(), old),
+        (no_overview.clone(), now - REFRESH_INCOMPLETE_AFTER),
+        (no_overview.clone(), now - REFRESH_INCOMPLETE_AFTER + SECOND),
+        (
+            ItemMetadata {
+                released: None,
+                ..complete()
+            },
+            old,
+        ),
+    ];
+    let mut queued_films = Vec::new();
+    for (id, (metadata, at)) in (1..).zip(films) {
+        let film = matched_film(&lib, &id.to_string(), id);
+        save(&lib, film, &metadata, at);
+        queued_films.push(film);
+    }
+    let show = add_show(&lib, "bloom");
+    matched(&lib, show, &ItemKey::show(50), false);
+    save(&lib, show, &no_still, old);
+    let mut episodes = Vec::new();
+    for (content, metadata) in (101..).zip([no_still.clone(), no_poster.clone()]) {
+        let number = u16::from(content);
+        let (_, episode) = add_numbered(&lib, show, Some(1), number, content);
+        matched(&lib, episode, &ItemKey::episode(50, 1, number), false);
+        save(&lib, episode, &metadata, old);
+        episodes.push(episode);
+    }
+    // An episode needs its still and no poster.
+    assert_eq!(
+        old_at(&lib, now),
+        [queued_films[0], queued_films[1], episodes[0]]
+    );
+}
+
+#[test]
+fn a_recent_or_coming_release_is_queued_after_a_week() {
+    let lib = Library::new();
+    let now = day(1000);
+    let today = {
+        let library = sqlite::lock(&lib.databases.library);
+        let sql = "SELECT date(?1, 'unixepoch')";
+        let seconds = now.duration_since(UNIX_EPOCH).unwrap().as_secs();
+        library
+            .query_one(sql, [seconds.cast_signed()], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+    assert_eq!(today, "2027-07-01");
+    let released = ["2027-06-01", "2027-06-02", "2027-05-31", "2028-01-01"];
+    let mut films = Vec::new();
+    for (id, date) in (1..).zip(released) {
+        let film = matched_film(&lib, &id.to_string(), id);
+        let metadata = ItemMetadata {
+            released: Some(date.to_owned()),
+            ..complete()
+        };
+        save(
+            &lib,
+            film,
+            &metadata,
+            now - REFRESH_INCOMPLETE_AFTER - SECOND,
+        );
+        films.push(film);
+    }
+    let fresh = matched_film(&lib, "fresh", 9);
+    let metadata = ItemMetadata {
+        released: Some("2028-01-01".to_owned()),
+        ..complete()
+    };
+    save(&lib, fresh, &metadata, now - DAY);
+    assert_eq!(old_at(&lib, now), [films[1], films[3]]);
+}
+
+#[test]
+fn details_from_the_future_are_queued() {
+    let lib = Library::new();
+    let now = day(1000);
+    let ahead = [CLOCK_TOLERANCE + SECOND, CLOCK_TOLERANCE, SECOND];
+    let mut films = Vec::new();
+    for (id, ahead) in (1..).zip(ahead) {
+        let film = matched_film(&lib, &id.to_string(), id);
+        save(&lib, film, &complete(), now + ahead);
+        films.push(film);
+    }
+    assert_eq!(old_at(&lib, now), [films[0]]);
+}
+
+#[test]
+fn a_kept_title_is_never_queued_by_its_age() {
+    let lib = Library::new();
+    let now = day(1000);
+    let (video, film) = lib.add_film("a", stat(1, day(1)));
+    fingerprinted(&lib, video, 1);
+    lib.write(day(1), |batch| batch.keep_name(film));
+    save(
+        &lib,
+        film,
+        &ItemMetadata::default(),
+        now - KEEP_DETAILS_FOR - DAY,
+    );
+    assert_eq!(old_at(&lib, now), []);
+}
+
+#[test]
+fn a_waiting_refresh_keeps_its_backoff() {
+    let lib = Library::new();
+    let now = day(1000);
+    let film = matched_film(&lib, "a", 7);
+    save(&lib, film, &complete(), now - KEEP_DETAILS_FOR);
+    let library = sqlite::lock(&lib.databases.library);
+    let sql = "UPDATE jobs SET attempts = 4, not_before = 5000, priority = 100";
+    library.execute(sql, []).unwrap();
+    drop(library);
+    lib.databases.queue_old_details(now).unwrap();
+    assert_eq!(detail_jobs(&lib), [(film.0, 100, 4, 5000)]);
+}
+
+fn shared(lib: &Library, item: ItemId, folder: Option<&str>) -> bool {
+    let folder = folder.map(|folder| lib.path(folder));
+    lib.databases
+        .folder_is_shared(item, lib.source, folder.as_ref())
+        .unwrap()
+}
+
+/// A film from a file with this path, whose name says this title and year.
+fn named_film(lib: &Library, path: &str, title: &str, year: Option<u16>) -> (FileId, ItemId) {
+    lib.write(day(1), |batch| {
+        let file = batch.save_file(&lib.path(path), stat(1, day(1)))?;
+        let item = batch.add_item(ItemKind::Film, title, year)?;
+        batch.add_part(item, file, 1)?;
+        Ok((file, item))
+    })
+}
+
+#[test]
+fn two_versions_of_one_film_do_not_share_a_folder() {
+    let lib = Library::new();
+    let (_, film) = named_film(&lib, "Glass/a.mkv", "Glass", Some(1994));
+    let (_, version) = named_film(&lib, "Glass/b.mkv", "Glass", Some(1994));
+    let (_, unknown) = named_film(&lib, "Tide/a.mkv", "Tide", None);
+    named_film(&lib, "Tide/b.mkv", "Tide", None);
+    assert!(!shared(&lib, film, Some("Glass")));
+    assert!(!shared(&lib, version, Some("Glass")));
+    assert!(!shared(&lib, unknown, Some("Tide")));
+    // Another year or another title is another film, and so is another kind of video.
+    named_film(&lib, "Glass/c.mkv", "Glass", Some(2004));
+    assert!(shared(&lib, film, Some("Glass")));
+    named_film(&lib, "Tide/c.mkv", "Ebb", None);
+    assert!(shared(&lib, unknown, Some("Tide")));
+    let (_, third) = named_film(&lib, "Reed/a.mkv", "Reed", Some(2001));
+    lib.write(day(1), |batch| {
+        let video = batch.save_file(&lib.path("Reed/clip.mkv"), stat(1, day(1)))?;
+        let item = batch.add_item(ItemKind::Other, "Reed", Some(2001))?;
+        batch.add_part(item, video, 1)
+    });
+    assert!(shared(&lib, third, Some("Reed")));
+}
+
+#[test]
+fn a_folder_with_another_title_below_it_is_shared() {
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    let add = |path: &str, number| {
+        lib.write(day(1), |batch| {
+            let file = batch.save_file(&lib.path(path), stat(1, day(1)))?;
+            let episode = add_episode_item(batch, show, number)?;
+            batch.add_part(episode, file, 1)?;
+            Ok(episode)
+        })
+    };
+    add("Bloom/Season 1/1.mkv", 1);
+    add("Bloom/2.mkv", 2);
+    // The episodes of a show belong to it.
+    assert!(!shared(&lib, show, Some("Bloom")));
+    let (_, film) = named_film(&lib, "Bloom/Extra Film/film.mkv", "Film", Some(2001));
+    assert!(shared(&lib, show, Some("Bloom")));
+    assert!(!shared(&lib, film, Some("Bloom/Extra Film")));
+    // An episode in the folder of a film is another title.
+    assert!(shared(&lib, film, Some("Bloom")));
+}
+
+#[test]
+fn the_root_of_a_source_is_shared_by_two_titles() {
+    let lib = Library::new();
+    let (_, film) = named_film(&lib, "a.mkv", "A", None);
+    assert!(!shared(&lib, film, None));
+    let other = lib.databases.user().add_source("More", "/more").unwrap();
+    lib.write(day(1), |batch| {
+        let path = VPath::new(other, "b.mkv").unwrap();
+        let video = batch.save_file(&path, stat(1, day(1)))?;
+        let item = batch.add_item(ItemKind::Film, "B", None)?;
+        batch.add_part(item, video, 1)
+    });
+    // Another source is no part of this one.
+    assert!(!shared(&lib, film, None));
+    // A name after every letter still lies below the root.
+    named_film(&lib, "\u{10fffd}/c.mkv", "C", None);
+    assert!(shared(&lib, film, None));
+}
+
+#[test]
+fn a_folder_with_a_similar_name_does_not_count() {
+    let lib = Library::new();
+    let (_, film) = named_film(&lib, "Glass/a.mkv", "A", None);
+    for path in ["Glasses/b.mkv", "Glass0/c.mkv", "Glass.mkv", "Glas/d.mkv"] {
+        named_film(&lib, path, path, None);
+    }
+    assert!(!shared(&lib, film, Some("Glass")));
+    named_film(&lib, "Glass/~/e.mkv", "E", None);
+    assert!(shared(&lib, film, Some("Glass")));
+}
+
+#[test]
+fn files_that_are_gone_do_not_share() {
+    let lib = Library::new();
+    let (_, film) = named_film(&lib, "a.mkv", "A", None);
+    let (video, _) = named_film(&lib, "b.mkv", "B", None);
+    assert!(shared(&lib, film, None));
+    gone(&lib, video);
+    assert!(!shared(&lib, film, None));
 }

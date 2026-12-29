@@ -3031,6 +3031,22 @@ const CHANGES: &[Change] = &[
         })
     },
     |library| fingerprint(library, "two3", 21, 210),
+    // Details of a match, and the job that fetches them again when they are old.
+    |library| {
+        let item = item_of(library, "d")?;
+        library.databases.write(day(211), |batch| {
+            let key = batch.item_key(item)?;
+            let metadata = ItemMetadata {
+                title: Some("The Quiet Lighthouse".to_owned()),
+                overview: Some("An overview.".to_owned()),
+                ..ItemMetadata::default()
+            };
+            let saved = batch.save_details(item, key.as_ref(), &metadata)?;
+            assert!(saved);
+            Ok(())
+        })
+    },
+    |library| library.databases.queue_old_details(day(400)),
 ];
 
 /// Gives the item of the file at this path a match that the user chose.

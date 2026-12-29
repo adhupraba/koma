@@ -130,6 +130,8 @@ pub fn run_next_job(
             ),
             _ => Ok(StepOutcome::Idle),
         },
+        // Not asked for.
+        JobTarget::Enrich(_) => Ok(StepOutcome::Idle),
     }
 }
 

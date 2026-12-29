@@ -3,9 +3,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey, Job, JobId, JobKind, JobStore,
-    JobTarget, JobWrite, LibraryFile, MatchItem, MatchItemKind, MatchState, MediaTime, ProbeInfo,
-    StoreError, VPath, job_priority,
+    CLOCK_TOLERANCE, DetailsItem, FileId, FileProbe, FileStat, HdrKind, ItemId, ItemKey,
+    ItemMetadata, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, LibraryFile, MatchItem,
+    MatchItemKind, MatchState, MediaTime, ProbeInfo, REFRESH_DETAILS_AFTER,
+    REFRESH_INCOMPLETE_AFTER, SourceId, StoreError, VPath, job_priority,
 };
 use rusqlite::{OptionalExtension, Row};
 
@@ -122,27 +123,119 @@ impl Databases {
         Ok(row.map(
             |(id, kind, show, season, episode, title, year, key, state)| MatchItem {
                 id: ItemId(id),
-                kind: match (kind.as_str(), show, episode) {
-                    ("film", ..) => MatchItemKind::Film,
-                    ("show", ..) => MatchItemKind::Show,
-                    (_, Some(show), Some(episode)) => MatchItemKind::Episode {
-                        show: ItemId(show),
-                        season,
-                        episode,
-                    },
-                    _ => MatchItemKind::Other,
-                },
+                kind: item_kind(&kind, show, season, episode),
                 title,
                 year,
                 key: key.map(ItemKey::stored),
-                state: match state.as_str() {
-                    "none" => MatchState::None,
-                    "review" => MatchState::Review,
-                    "found" => MatchState::Found,
-                    _ => MatchState::Chosen,
-                },
+                state: match_state(&state),
             },
         ))
+    }
+
+    /// Returns what the enrichment needs to know about `item`, or `None` when it does not exist.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read, and [`DbError::UnknownValue`] for an
+    /// invalid stored path.
+    pub fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, DbError> {
+        let sql =
+            "SELECT kind, show, season, episode, key, state, enriched FROM items WHERE id = ?1";
+        let library = sqlite::lock(&self.library);
+        let row = FILE.sqlite(
+            library
+                .query_one(sql, [item.0], |row| {
+                    <(
+                        String,
+                        Option<i64>,
+                        Option<u16>,
+                        Option<u16>,
+                        Option<String>,
+                        String,
+                        Option<i64>,
+                    )>::try_from(row)
+                })
+                .optional(),
+        )?;
+        let Some((kind, show, season, episode, key, state, saved)) = row else {
+            return Ok(None);
+        };
+        // Of a show the files are those of its episodes. A file with two episodes is one file.
+        let sql = "SELECT f.source, f.path FROM items i JOIN item_files l ON l.item = i.id
+            JOIN files f ON f.id = l.file
+            WHERE (i.id = ?1 OR i.show = ?1) AND f.gone IS NULL
+            GROUP BY f.id ORDER BY min(l.version), min(l.part), f.path";
+        let files = all(&library, sql, [item.0], |row| {
+            <(i64, String)>::try_from(row)
+        })?;
+        Ok(Some(DetailsItem {
+            id: item,
+            kind: item_kind(&kind, show, season, episode),
+            key: key.map(ItemKey::stored),
+            state: match_state(&state),
+            files: files
+                .into_iter()
+                .map(|(source, path)| stored_path(source, path))
+                .collect::<Result<_, _>>()?,
+            saved: saved.map(from_millis),
+        }))
+    }
+
+    /// Whether `folder` of `source` (`None` for its root) or a folder below it holds a file of another item. The
+    /// episodes of a show belong to the show, and another film whose files have the title and year of a file of `item`
+    /// in their names is not another one.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
+    pub fn folder_is_shared(
+        &self,
+        item: ItemId,
+        source: SourceId,
+        folder: Option<&VPath>,
+    ) -> Result<bool, DbError> {
+        // Every path below the folder starts with its path and `/`, and `0` is the character after `/`. No path starts
+        // with the last character there is.
+        let (first, after) = folder.map_or_else(
+            || (String::new(), char::MAX.to_string()),
+            |folder| (format!("{}/", folder.path()), format!("{}0", folder.path())),
+        );
+        let sql = "SELECT EXISTS (
+                SELECT 1 FROM files f JOIN item_files l ON l.file = f.id JOIN items i ON i.id = l.item
+                WHERE f.source = ?2 AND f.path >= ?3 AND f.path < ?4 AND f.gone IS NULL
+                AND ifnull(i.show, i.id) <> ?1
+                AND NOT (i.kind = 'film' AND EXISTS (
+                    SELECT 1 FROM item_files m JOIN files n ON n.id = m.file
+                    WHERE m.item = ?1 AND n.name_title = f.name_title AND n.name_year IS f.name_year)))";
+        let library = sqlite::lock(&self.library);
+        FILE.sqlite(library.query_one(sql, (item.0, source.0, first, after), |row| row.get(0)))
+    }
+
+    /// Queues the enrichment of every matched title whose details are due: older than [`REFRESH_DETAILS_AFTER`] or
+    /// from the future, or incomplete or of a new release and older than [`REFRESH_INCOMPLETE_AFTER`]. A job that
+    /// already waits stays as it is.
+    ///
+    /// # Errors
+    /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.
+    pub fn queue_old_details(&self, now: SystemTime) -> Result<(), DbError> {
+        let at = now;
+        let now = millis(now);
+        let span = |span: Duration| i64::try_from(span.as_millis()).unwrap_or(i64::MAX);
+        let sql = "INSERT INTO jobs (kind, target, priority)
+            SELECT 'enrich', id, ?5 FROM items
+            WHERE key GLOB 'tmdb:*' AND (
+                enriched < ?2 OR enriched > ?4
+                OR (enriched < ?3 AND (
+                    overview IS NULL
+                    OR iif(kind = 'episode', backdrop_hash, poster_hash) IS NULL
+                    OR released > date(?1 / 1000, 'unixepoch', '-30 days'))))
+            ON CONFLICT (kind, target) DO NOTHING";
+        let params = (
+            now,
+            now.saturating_sub(span(REFRESH_DETAILS_AFTER)),
+            now.saturating_sub(span(REFRESH_INCOMPLETE_AFTER)),
+            now.saturating_add(span(CLOCK_TOLERANCE)),
+            job_priority::DETAILS,
+        );
+        self.write(at, |batch| batch.run(sql, params).map(drop))
     }
 
     /// Returns `(episode_id, season, episode)` for episodes of `show` with a known season whose match state is
@@ -186,10 +279,12 @@ impl Databases {
         let want_fingerprint = kinds.contains(&JobKind::Fingerprint);
         let want_probe = kinds.contains(&JobKind::Probe);
         let want_match = kinds.contains(&JobKind::Match);
+        let want_enrich = kinds.contains(&JobKind::Enrich);
         let sql = "SELECT id, kind, target, priority, attempts, not_before
             FROM jobs
             WHERE not_before <= ?1
-              AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match'))
+              AND ((?2 AND kind = 'fingerprint') OR (?3 AND kind = 'probe') OR (?4 AND kind = 'match')
+                OR (?6 AND kind = 'enrich'))
               AND (?5 IS NULL OR kind <> 'match' OR target <> ?5)
             ORDER BY priority DESC, id
             LIMIT 1";
@@ -199,7 +294,14 @@ impl Databases {
             library
                 .query_one(
                     sql,
-                    (millis(now), want_fingerprint, want_probe, want_match, skip),
+                    (
+                        millis(now),
+                        want_fingerprint,
+                        want_probe,
+                        want_match,
+                        skip,
+                        want_enrich,
+                    ),
                     read_job,
                 )
                 .optional(),
@@ -353,6 +455,19 @@ impl LibraryBatch<'_> {
 }
 
 impl JobStore for Databases {
+    fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, StoreError> {
+        Databases::details_item(self, item).map_err(to_store_error)
+    }
+
+    fn folder_is_shared(
+        &self,
+        item: ItemId,
+        source: SourceId,
+        folder: Option<&VPath>,
+    ) -> Result<bool, StoreError> {
+        Databases::folder_is_shared(self, item, source, folder).map_err(to_store_error)
+    }
+
     fn file(&self, file: FileId) -> Result<Option<LibraryFile>, StoreError> {
         Databases::file(self, file).map_err(to_store_error)
     }
@@ -391,6 +506,15 @@ impl JobStore for Databases {
 }
 
 impl JobWrite for LibraryBatch<'_> {
+    fn save_details(
+        &self,
+        item: ItemId,
+        key: Option<&ItemKey>,
+        metadata: &ItemMetadata,
+    ) -> Result<bool, StoreError> {
+        LibraryBatch::save_details(self, item, key, metadata).map_err(to_store_error)
+    }
+
     fn set_fingerprint(
         &self,
         file: FileId,
@@ -470,11 +594,45 @@ fn hdr_from_str(hdr: &str) -> HdrKind {
     }
 }
 
+/// Kind of an item as stored. An episode has a show and a number.
+fn item_kind(
+    kind: &str,
+    show: Option<i64>,
+    season: Option<u16>,
+    episode: Option<u16>,
+) -> MatchItemKind {
+    match (kind, show, episode) {
+        ("film", ..) => MatchItemKind::Film,
+        ("show", ..) => MatchItemKind::Show,
+        (_, Some(show), Some(episode)) => MatchItemKind::Episode {
+            show: ItemId(show),
+            season,
+            episode,
+        },
+        _ => MatchItemKind::Other,
+    }
+}
+
+fn match_state(state: &str) -> MatchState {
+    match state {
+        "none" => MatchState::None,
+        "review" => MatchState::Review,
+        "found" => MatchState::Found,
+        _ => MatchState::Chosen,
+    }
+}
+
+/// A time as the queue and the items store it, in milliseconds since 1970.
+fn from_millis(millis: i64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_millis(u64::try_from(millis).unwrap_or(0))
+}
+
 fn target_parts(target: JobTarget) -> (&'static str, i64) {
     match target {
         JobTarget::Fingerprint(file) => ("fingerprint", file.0),
         JobTarget::Probe(file) => ("probe", file.0),
         JobTarget::Match(item) => ("match", item.0),
+        JobTarget::Enrich(item) => ("enrich", item.0),
     }
 }
 
@@ -484,6 +642,7 @@ fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
             let target = match kind.as_str() {
                 "fingerprint" => JobTarget::Fingerprint(FileId(target)),
                 "probe" => JobTarget::Probe(FileId(target)),
+                "enrich" => JobTarget::Enrich(ItemId(target)),
                 _ => JobTarget::Match(ItemId(target)),
             };
             Job {
@@ -491,8 +650,7 @@ fn read_job(row: &Row<'_>) -> rusqlite::Result<Job> {
                 target,
                 priority,
                 attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
-                not_before: UNIX_EPOCH
-                    + Duration::from_millis(u64::try_from(not_before).unwrap_or(0)),
+                not_before: from_millis(not_before),
             }
         },
     )

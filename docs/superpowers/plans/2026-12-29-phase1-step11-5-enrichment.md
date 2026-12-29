@@ -443,8 +443,8 @@ WHERE kind IN ('episode', 'other') OR state IN ('found', 'chosen');
 ### Task 10: Reading and Saving (`koma-core`, `koma-db`)
 **Files:** `crates/koma-core/src/jobs.rs`, `crates/koma-db/src/jobs.rs`, `library.rs`, the test files
 
-- [ ] `JobKind::Enrich` and `JobTarget::Enrich(ItemId)` ("Fetch the details and pictures of an item"). `job_priority::DETAILS` is -10; a test compares it with what the triggers write. `next_job` takes a fifth flag for the kind; `target_parts` and `read_job` get their arms, `match` stays the last one in `read_job`.
-- [ ] In `JobStore` and `Databases`:
+- [x] `JobKind::Enrich` and `JobTarget::Enrich(ItemId)` ("Fetch the details and pictures of an item"). `job_priority::DETAILS` is -10; a test compares it with what the triggers write. `next_job` takes a fifth flag for the kind; `target_parts` and `read_job` get their arms, `match` stays the last one in `read_job`.
+- [x] In `JobStore` and `Databases`:
 
 ```rust
 /// What the enrichment needs to know about an item. Its `Debug` shows no key and no path.
@@ -471,7 +471,7 @@ GROUP BY f.id ORDER BY min(l.version), min(l.part), f.path
 ```
 
   Both reads happen under one lock. The kind is read as in `match_item`; share that code.
-- [ ] `folder_is_shared`. `?3` is the path of the folder with a `/` behind it and `?4` the same with a `0`, the next character after `/`; for the root of a source they are empty and `U+10FFFF`. The range uses the index on `files`, which `LIKE` would not.
+- [x] `folder_is_shared`. `?3` is the path of the folder with a `/` behind it and `?4` the same with a `0`, the next character after `/`; for the root of a source they are empty and `U+10FFFF`. The range uses the index on `files`, which `LIKE` would not.
 
 ```sql
 SELECT EXISTS (
@@ -481,7 +481,7 @@ SELECT EXISTS (
         SELECT 1 FROM item_files m JOIN files n ON n.id = m.file
         WHERE m.item = ?1 AND n.name_title = f.name_title AND n.name_year IS f.name_year)))
 ```
-- [ ] In `JobWrite` and `LibraryBatch` (D13):
+- [x] In `JobWrite` and `LibraryBatch` (D13):
 
 ```rust
 /// Saves the details of `item` if its key is still `key`, and notes the time. Tells whether it was.
@@ -489,7 +489,7 @@ fn save_details(&self, item: ItemId, key: Option<&ItemKey>, metadata: &ItemMetad
 ```
 
   `UPDATE items SET enriched = ?3 WHERE id = ?1 AND key IS ?2`, then `save_metadata`. `forget_details` also sets `enriched` to `NULL`.
-- [ ] `pub fn queue_old_details(&self, now: SystemTime) -> Result<(), DbError>` of `Databases` queues what D2 and D32 name. A job that is there keeps its backoff. It is not a part of `clean_up`, which runs only after a complete listing: with a source that stays away, old details would never be asked for again. A title without a match is not queued, because only its files know something about it (D26).
+- [x] `pub fn queue_old_details(&self, now: SystemTime) -> Result<(), DbError>` of `Databases` queues what D2 and D32 name. A job that is there keeps its backoff. It is not a part of `clean_up`, which runs only after a complete listing: with a source that stays away, old details would never be asked for again. A title without a match is not queued, because only its files know something about it (D26).
 
 ```sql
 -- ?1 is now, ?2 is 150 days before it, ?3 is 7 days before it and ?4 one day after it, in milliseconds.

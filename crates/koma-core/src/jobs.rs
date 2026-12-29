@@ -4,8 +4,8 @@ use std::fmt;
 use std::time::SystemTime;
 
 use crate::{
-    FileId, FileStat, Interrupt, ItemId, ItemKey, LibraryFile, MediaSource, MediaTime, SourceError,
-    StoreError, VPath,
+    FileId, FileStat, Interrupt, ItemId, ItemKey, ItemMetadata, LibraryFile, MediaSource,
+    MediaTime, SourceError, SourceId, StoreError, VPath,
 };
 
 /// Dynamic range classification stored on a probed file.
@@ -168,6 +168,8 @@ pub enum JobKind {
     Probe,
     /// Match an item against a [`TitleSearch`] catalog.
     Match,
+    /// Fetch the details and pictures of an item.
+    Enrich,
 }
 
 /// The work kind paired with its target row id.
@@ -179,6 +181,8 @@ pub enum JobTarget {
     Probe(FileId),
     /// Match the given item.
     Match(ItemId),
+    /// Fetch the details and pictures of an item.
+    Enrich(ItemId),
 }
 
 impl JobTarget {
@@ -189,6 +193,7 @@ impl JobTarget {
             JobTarget::Fingerprint(_) => JobKind::Fingerprint,
             JobTarget::Probe(_) => JobKind::Probe,
             JobTarget::Match(_) => JobKind::Match,
+            JobTarget::Enrich(_) => JobKind::Enrich,
         }
     }
 }
@@ -199,6 +204,9 @@ pub mod job_priority {
     pub const NORMAL: i32 = 0;
     /// Fingerprinting runs ahead of normal work so moved files reconcile before matching.
     pub const FINGERPRINT: i32 = 10;
+    /// Details and pictures wait until matching is done, so that an item is not looked at twice. The triggers of
+    /// `library.db` write the same number.
+    pub const DETAILS: i32 = -10;
     /// Work for items currently visible on screen.
     pub const VISIBLE: i32 = 100;
 }
@@ -279,6 +287,35 @@ impl fmt::Debug for MatchItem {
     }
 }
 
+/// What the enrichment needs to know about an item. Its `Debug` shows no key and no path (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
+pub struct DetailsItem {
+    /// Its item id.
+    pub id: ItemId,
+    /// What kind of item it is.
+    pub kind: MatchItemKind,
+    /// Its current stable key, if assigned.
+    pub key: Option<ItemKey>,
+    /// Its current match state.
+    pub state: MatchState,
+    /// Its files that are there, the first version first; of a show those of its episodes.
+    pub files: Vec<VPath>,
+    /// When details were last saved.
+    pub saved: Option<SystemTime>,
+}
+
+impl fmt::Debug for DetailsItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DetailsItem")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("state", &self.state)
+            .field("files", &self.files.len())
+            .field("saved", &self.saved)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The library database operations needed by the job runner and workers. Blocking by design; callers run it off
 /// the UI thread (ADR-0031).
 pub trait JobStore: Send + Sync {
@@ -299,6 +336,25 @@ pub trait JobStore: Send + Sync {
     /// # Errors
     /// Fails when the store cannot be read or holds an invalid value.
     fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, StoreError>;
+
+    /// Loads what the enrichment needs to know about `item`.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read or holds an invalid value.
+    fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, StoreError>;
+
+    /// Whether `folder` of `source` (`None` for its root) or a folder below it holds a file of another item. The
+    /// episodes of a show belong to the show, and another film whose files have the title and year of a file of `item`
+    /// in their names is not another one.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be read.
+    fn folder_is_shared(
+        &self,
+        item: ItemId,
+        source: SourceId,
+        folder: Option<&VPath>,
+    ) -> Result<bool, StoreError>;
 
     /// Returns `(episode_id, season, episode)` for episodes of `show` that have a season and are still `none` or
     /// `review`.
@@ -371,6 +427,17 @@ pub trait JobWrite {
         key: &ItemKey,
         by_user: bool,
     ) -> Result<Option<ItemId>, StoreError>;
+
+    /// Saves the details of `item` if its key is still `key`, and notes the time. Tells whether it was.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn save_details(
+        &self,
+        item: ItemId,
+        key: Option<&ItemKey>,
+        metadata: &ItemMetadata,
+    ) -> Result<bool, StoreError>;
 
     /// Reads the stored key of `item` inside the current transaction.
     ///
@@ -465,6 +532,19 @@ mod tests {
             format!("{item:?}"),
             "MatchItem { id: ItemId(9), kind: Episode { show: ItemId(2), season: Some(1), episode: 3 }, year: Some(2020), state: None, .. }"
         );
+
+        let details = DetailsItem {
+            id: ItemId(9),
+            kind: MatchItemKind::Film,
+            key: Some(ItemKey::movie(777)),
+            state: MatchState::Found,
+            files: vec![VPath::new(SourceId(1), "Glass Harbour.mkv").unwrap()],
+            saved: None,
+        };
+        assert_eq!(
+            format!("{details:?}"),
+            "DetailsItem { id: ItemId(9), kind: Film, state: Found, files: 1, saved: None, .. }"
+        );
     }
 
     #[test]
@@ -475,6 +555,7 @@ mod tests {
         );
         assert_eq!(JobTarget::Probe(FileId(2)).kind(), JobKind::Probe);
         assert_eq!(JobTarget::Match(ItemId(3)).kind(), JobKind::Match);
+        assert_eq!(JobTarget::Enrich(ItemId(4)).kind(), JobKind::Enrich);
     }
 
     #[test]

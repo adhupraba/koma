@@ -292,6 +292,7 @@ impl LibraryBatch<'_> {
 
     /// Leaves of an item only what the names say about it: no provider's title, ids, details, credits or genres.
     fn forget_details(&self, item: i64) -> Result<(), DbError> {
+        self.run("UPDATE items SET enriched = NULL WHERE id = ?1", [item])?;
         self.save_metadata(ItemId(item), &ItemMetadata::default())
             .map(drop)
     }
@@ -1062,6 +1063,25 @@ impl LibraryBatch<'_> {
         )?;
         self.save_genres(item.0, &metadata.genres)?;
         self.save_credits(item.0, &metadata.credits).map(|()| true)
+    }
+
+    /// Saves the details of `item` and notes the time, if its key is still `key`. Tells whether it was. Details of
+    /// what the item was matched with before must not replace those of its match now.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn save_details(
+        &self,
+        item: ItemId,
+        key: Option<&ItemKey>,
+        metadata: &ItemMetadata,
+    ) -> Result<bool, DbError> {
+        let sql = "UPDATE items SET enriched = ?3 WHERE id = ?1 AND key IS ?2";
+        let params = (item.0, key.map(ItemKey::as_str), self.now);
+        if self.run(sql, params)? == 0 {
+            return Ok(false);
+        }
+        self.save_metadata(item, metadata)
     }
 
     fn save_genres(&self, item: i64, genres: &[String]) -> Result<(), DbError> {

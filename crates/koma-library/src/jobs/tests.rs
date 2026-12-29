@@ -4,8 +4,8 @@ use std::time::UNIX_EPOCH;
 
 use koma_core::fakes::{FakeProbe, FakeSearch, MemorySource};
 use koma_core::{
-    Entry, EntryKind, FileProbe, FileStat, HdrKind, ItemKind, JobId, JobWrite, MatchItem,
-    MediaTime, ProbeInfo, SearchCandidate, SourceId, VPath,
+    DetailsItem, Entry, EntryKind, FileProbe, FileStat, HdrKind, ItemKind, ItemMetadata, JobId,
+    JobWrite, MatchItem, MediaTime, ProbeInfo, SearchCandidate, SourceId, VPath,
 };
 use koma_db::Databases;
 use tempfile::TempDir;
@@ -86,6 +86,7 @@ impl TestDb {
                     JobKind::Fingerprint => JobTarget::Fingerprint(file_id),
                     JobKind::Probe => JobTarget::Probe(file_id),
                     JobKind::Match => JobTarget::Match(item_id),
+                    JobKind::Enrich => JobTarget::Enrich(item_id),
                 };
                 batch.enqueue_job(target, job_priority::NORMAL)?;
                 Ok((file_id, item_id))
@@ -220,6 +221,21 @@ impl JobStore for InterceptStore<'_> {
         JobStore::file_probe(self.inner, file)
     }
 
+    fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, StoreError> {
+        self.tick()?;
+        JobStore::details_item(self.inner, item)
+    }
+
+    fn folder_is_shared(
+        &self,
+        item: ItemId,
+        source: SourceId,
+        folder: Option<&VPath>,
+    ) -> Result<bool, StoreError> {
+        self.tick()?;
+        JobStore::folder_is_shared(self.inner, item, source, folder)
+    }
+
     fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, StoreError> {
         self.tick()?;
         JobStore::match_item(self.inner, item)
@@ -327,6 +343,16 @@ impl JobWrite for InterceptWrite<'_> {
     fn enqueue_matches_for_file(&self, path: &VPath) -> Result<(), StoreError> {
         self.store.tick()?;
         self.inner.enqueue_matches_for_file(path)
+    }
+
+    fn save_details(
+        &self,
+        item: ItemId,
+        key: Option<&ItemKey>,
+        metadata: &ItemMetadata,
+    ) -> Result<bool, StoreError> {
+        self.store.tick()?;
+        self.inner.save_details(item, key, metadata)
     }
 
     fn needs_review(&self, item: ItemId) -> Result<(), StoreError> {
@@ -1258,6 +1284,7 @@ fn runner_handles_unrequested_kinds_and_max_jobs_limit() {
         JobTarget::Fingerprint(FileId(1)),
         JobTarget::Probe(FileId(1)),
         JobTarget::Match(ItemId(7)),
+        JobTarget::Enrich(ItemId(1)),
     ] {
         let misbehaving = InterceptStore::new(&db.databases).with_next_job(Job {
             id: JobId(3),

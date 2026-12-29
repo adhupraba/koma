@@ -27,7 +27,7 @@ pub use details::{
 };
 pub use item::{ItemKey, ItemState, Progress, TmdbId};
 pub use jobs::{
-    FileProbe, HdrKind, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, MatchItem,
+    DetailsItem, FileProbe, HdrKind, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, MatchItem,
     MatchItemKind, MatchState, MediaProbe, ProbeError, ProbeInfo, SearchCandidate, SearchError,
     SearchKind, TitleSearch, job_priority,
 };
