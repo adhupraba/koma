@@ -447,7 +447,8 @@ fn scale_rating(text: &str, max: f64) -> Option<u8> {
     let scaled = (normalized * 10.0).round();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     // Guarded above: `scaled` is finite and clamped to `[0.0, 100.0]`.
-    Some(scaled as u8)
+    // 0 stands for no rating, and must not hide one of TMDB.
+    Some(scaled as u8).filter(|&tenths| tenths > 0)
 }
 
 fn parse_year(text: &str) -> Option<u16> {
@@ -1231,10 +1232,17 @@ mod tests {
             parse_one(b"<movie><rating>abc</rating></movie>").unwrap(),
             NfoDocument::Film(FilmMetadata::default())
         );
+        // 0 stands for no rating.
         assert_eq!(
             parse_one(b"<movie><rating>0.0</rating></movie>").unwrap(),
+            NfoDocument::Film(FilmMetadata::default())
+        );
+        let unrated = br#"<movie><ratings><rating default="true"><value>0</value></rating>
+            <rating><value>6.0</value></rating></ratings></movie>"#;
+        assert_eq!(
+            parse_one(unrated).unwrap(),
             NfoDocument::Film(FilmMetadata {
-                rating_tenths: Some(0),
+                rating_tenths: Some(60),
                 ..FilmMetadata::default()
             })
         );

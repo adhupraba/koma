@@ -162,6 +162,8 @@ impl<'a> TmdbClient<'a> {
             .episodes
             .unwrap_or_default()
             .into_iter()
+            // One odd entry must not take the details of the whole season.
+            .filter_map(|episode| serde_json::from_value(episode).ok())
             .map(map_episode)
             .collect())
     }
@@ -384,7 +386,8 @@ fn scale_vote(vote: Option<f64>) -> Option<u8> {
     let scaled = (val.min(10.0) * 10.0).round();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     // Guarded above: `scaled` is finite and clamped to `[0.0, 100.0]`.
-    Some(scaled as u8)
+    // TMDB says 0 for a title that nobody has rated.
+    Some(scaled as u8).filter(|&tenths| tenths > 0)
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
@@ -743,7 +746,7 @@ struct TmdbFoundTitle {
 
 #[derive(Deserialize)]
 struct TmdbSeason {
-    episodes: Option<Vec<TmdbEpisode>>,
+    episodes: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -1083,6 +1086,25 @@ mod tests {
         assert_eq!(eps[0].artwork[0].kind, ArtworkKind::Still);
         assert!(eps[1].artwork.is_empty());
         assert_eq!(eps[1].runtime_secs, None);
+    }
+
+    #[test]
+    fn an_episode_that_cannot_be_read_is_skipped() {
+        let http = FakeHttpClient::new();
+        http.push_ok(
+            "https://api.themoviedb.org/3/tv/7/season/1",
+            br#"{"episodes": [
+                {"id": 703, "episode_number": 3},
+                {"id": null, "episode_number": 1},
+                {"id": 705, "episode_number": 5, "runtime": 1.5},
+                {"id": 702, "episode_number": 2}
+            ]}"#,
+        );
+        let episodes = TmdbClient::new(&http, keys())
+            .fetch_season(7, 1, &Interrupt::new())
+            .unwrap();
+        let numbers: Vec<_> = episodes.iter().map(|found| found.episode).collect();
+        assert_eq!(numbers, [Some(3), Some(2)]);
     }
 
     #[test]
@@ -1590,7 +1612,10 @@ mod tests {
         assert_eq!(scale_vote(Some(f64::NAN)), None);
         assert_eq!(scale_vote(Some(-1.0)), None);
         assert_eq!(scale_vote(Some(12.0)), Some(100));
-        assert_eq!(scale_vote(Some(0.0)), Some(0));
+        // TMDB says 0 for a title that nobody has rated.
+        assert_eq!(scale_vote(Some(0.0)), None);
+        assert_eq!(scale_vote(Some(0.04)), None);
+        assert_eq!(scale_vote(Some(0.05)), Some(1));
 
         // Cache write error when a file takes the place of the cache directory logs and still returns body.
         let dir2 = TempDir::new().unwrap();
