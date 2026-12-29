@@ -43,7 +43,7 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `identity::parse(manifest, version) -> anyhow::Result<Identity>`, `Identity { app_id, product_name, publisher, version }`.
 - `cli::{parse, Action, Launch, UsageError}` — the command line.
 - `run::{run, run_headless, finish, Host, SessionContext, Ended}` — folders, crash hook, single-instance lock with
-  second-launch hand-over (`Ended::HandedOver` exits 0 silently), log, session marker, session runner, end of log, and
+  second-launch hand-over (`Ended::HandedOver` exits 0 silently), log, session marker, session runner, end of the marker (kept on `Ended::Unjoined`), end of log, and
   lock release (kept held on `Ended::Unjoined` per ADR-0066). `SessionContext.pictures` is the store of pictures, a
   `DiskCache` in the folder `artwork` of the cache folder, or `None` when that cannot be used. The cache folder is made
   for the user only when it is not there yet.
@@ -68,11 +68,11 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
 - `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,
-  join_workers, end_workers, outcome_of, settle, end_stages}` — missing-GPU dialog text, restore-question request/reply bridge, async
+  join_workers, end_workers, outcome_of, settle, close_databases, ended_with}` — missing-GPU dialog text, restore-question request/reply bridge, async
   `koma-startup` worker thread with post-first-frame gate and bounded join, the one limit that it and the artwork
   workers share at the end, the order of stages 1 to 3 (`end_workers`), and what becomes of the databases: `outcome_of` turns the opening of them into the outcome
   of the start and starts `koma-store`, `settle` takes them back at the end and says how the run ended, and
-  `end_stages` closes them and takes the session marker away.
+  `close_databases` closes them. `ended_with` lets a worker that is left count before an error of the event loop.
 - `logfile::LogFiles` — `koma.log` and four older files of 10 MiB (`LOG_FILES`, `LOG_FILE_BYTES`).
 - `logging::{LogThread, LogLines, subscriber, subscribe}` — the thread `koma-log`; only Koma's crates are recorded.
 - `crash::{install_hook, catch_non_fatal, CrashFolder, report, safe_message, safe_place, safe_backtrace}` — crash
@@ -115,7 +115,9 @@ Rules for callers:
 - No title, path, address or system error text reaches a log, a crash report or an error message: use
   `koma_core::Redacted` and `io::ErrorKind`. A crash report cuts the panic message at the first quote or path; a panic
   message that puts a name in without quoting it is not covered, so Koma's own panics carry fixed text only.
-- A session marker is left behind by a crash or a kill only; every orderly end, also a failed start, removes it.
+- A session marker is left behind by a crash, a kill or a worker that is left; every other end removes it, also a start
+  that failed, also before there was a window. `run::run` removes it after the session runner has returned, so no early
+  return of the runner can forget it.
 - The watchdog is never disarmed and ends the process with `abort`.
 - Release builds on Windows use the GUI subsystem: no console window opens, so `--version` prints nothing there; the
   packaging check reads the program's version resource instead and checks the exit code of `--check-runtime`.

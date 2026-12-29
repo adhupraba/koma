@@ -4,13 +4,14 @@
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Once};
 use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
 use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
 use koma_app::lifecycle::{
-    QuestionBridge, StartupDriver, StartupOutcome, end_stages, end_workers, outcome_of, settle,
+    QuestionBridge, StartupDriver, StartupOutcome, close_databases, end_workers, ended_with,
+    outcome_of, settle,
 };
 use koma_app::notifier::{Notifier, RenderPhase};
 use koma_app::online::Online;
@@ -40,7 +41,6 @@ use slint::{CloseRequestResponse, ComponentHandle, Global, RenderingState};
 use crate::gpu;
 
 type JoinedOutcome = (bool, Option<StartupOutcome>);
-type SharedSession = Arc<Mutex<Option<Session>>>;
 /// A picture that can be shown: the image of Slint and the texture behind it.
 type Shown = (slint::Image, wgpu::Texture);
 type Pictures = Artwork<StagedPicture, Shown>;
@@ -94,7 +94,6 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
 
     let activation_cell = Rc::new(RefCell::new(start_activation_server(&window)));
     let question_bridge = wire_restore(&window, &question_bridge_cell);
-    let session = Arc::new(Mutex::new(Some(context.session)));
     // Nothing takes the updates yet; the interface is connected in a later pull request.
     let workers = Arc::new(Workers::new(
         Arc::new(Outbox::new(|| {})),
@@ -104,7 +103,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         &window,
         context.data_path,
         &question_bridge,
-        Arc::clone(&session),
+        context.session,
         Arc::clone(&workers),
     )?;
     let driver_cell = Rc::new(RefCell::new(Some(driver)));
@@ -152,10 +151,8 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         gpu.device,
         bridge,
         window,
-        session,
     );
-    run_result?;
-    ended
+    ended_with(run_result, ended)
 }
 
 fn create_bridge(
@@ -254,7 +251,7 @@ fn start_startup(
     window: &ui::AppWindow,
     data_path: &Path,
     question_bridge: &Arc<QuestionBridge>,
-    session: SharedSession,
+    session: Arc<Session>,
     workers: Arc<Workers>,
 ) -> anyhow::Result<StartupDriver> {
     let data_path = data_path.to_path_buf();
@@ -289,11 +286,7 @@ fn start_startup(
             });
         },
         move |_opened| {
-            if let Ok(guard) = session.lock()
-                && let Some(session) = guard.as_ref()
-            {
-                session.started();
-            }
+            session.started();
             for (file, result) in koma_db::check_files(&check_path) {
                 if let Err(error) = result {
                     tracing::warn!(?file, %error, "database integrity check failed");
@@ -476,7 +469,6 @@ fn finish_shutdown(
     device: wgpu::Device,
     bridge: Bridge,
     window: ui::AppWindow,
-    session: SharedSession,
 ) -> anyhow::Result<Ended> {
     let clock = move || since.elapsed();
     let mut shutdown = Shutdown::new(SHUTDOWN_LIMIT, &clock);
@@ -495,13 +487,7 @@ fn finish_shutdown(
         drop(window);
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
     });
-    end_stages(&mut shutdown, databases, &ended, move || {
-        if let Ok(mut guard) = session.lock()
-            && let Some(session) = guard.take()
-        {
-            session.end();
-        }
-    });
+    close_databases(&mut shutdown, databases);
     let panicked = shutdown.run_through(Stage::End);
     tracing::info!(?panicked, "shut down");
     ended

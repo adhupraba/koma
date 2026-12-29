@@ -407,26 +407,19 @@ fn a_start_that_went_wrong_is_an_error() {
     );
 }
 
-/// Runs the end of a run that ended as `ended`, with marks in the log around the stages.
-fn end(databases: Option<Databases>, ended: &anyhow::Result<Ended>) -> Vec<&'static str> {
+/// Runs the end with `databases`, with marks in the log around the stages.
+fn end(databases: Option<Databases>) -> Vec<&'static str> {
     let ((), written) = logged(|| {
         let clock = || Duration::ZERO;
         let mut shutdown = Shutdown::new(AMPLE, &clock);
         // The stages just after and just before the one of the databases. Steps of one stage run in the order in which
         // they were added, so the later stage is added first and the earlier one last.
         shutdown.on(Stage::Window, |_| tracing::info!("the window goes"));
-        end_stages(&mut shutdown, databases, ended, || {
-            tracing::info!("the session ends");
-        });
+        close_databases(&mut shutdown, databases);
         shutdown.on(Stage::Player, |_| tracing::info!("the player goes"));
         assert!(shutdown.run_through(Stage::End).is_empty());
     });
-    let marks = [
-        "the player goes",
-        "databases closed",
-        "the window goes",
-        "the session ends",
-    ];
+    let marks = ["the player goes", "databases closed", "the window goes"];
     written
         .lines()
         .filter_map(|line| marks.into_iter().find(|mark| line.contains(mark)))
@@ -434,31 +427,30 @@ fn end(databases: Option<Databases>, ended: &anyhow::Result<Ended>) -> Vec<&'sta
 }
 
 #[test]
-fn the_databases_close_before_the_window_and_the_session() {
+fn the_databases_close_between_the_player_and_the_window() {
     let folder = tempfile::tempdir().unwrap();
     let databases = Databases::open(folder.path()).unwrap();
     assert_eq!(
-        end(Some(databases), &Ok(Ended::Normally)),
-        [
-            "the player goes",
-            "databases closed",
-            "the window goes",
-            "the session ends",
-        ]
+        end(Some(databases)),
+        ["the player goes", "databases closed", "the window goes"]
     );
+    // Without databases there is nothing to close.
+    assert_eq!(end(None), ["the player goes", "the window goes"]);
 }
 
 #[test]
-fn the_session_ends_unless_a_worker_is_left() {
-    let without = ["the player goes", "the window goes"];
-    for ended in [Ok(Ended::Quit), Err(anyhow::anyhow!("made up"))] {
-        assert_eq!(
-            end(None, &ended),
-            [without[0], without[1], "the session ends"]
-        );
-    }
-    // The marker stays, so the next start tells that this run was cut short.
-    assert_eq!(end(None, &Ok(Ended::Unjoined)), without);
+fn a_worker_that_is_left_counts_before_an_error_of_the_window() {
+    let failed = || Err(anyhow::anyhow!("cannot run the main window"));
+    let ended = ended_with(failed(), Ok(Ended::Unjoined));
+    assert_eq!(ended.unwrap(), Ended::Unjoined);
+    let ended = ended_with(failed(), Ok(Ended::Normally));
+    assert_eq!(error_of(ended), "cannot run the main window");
+    let ended = ended_with(failed(), Err(anyhow::anyhow!("another")));
+    assert_eq!(error_of(ended), "cannot run the main window");
+    let ended = ended_with(Ok(()), Ok(Ended::Quit));
+    assert_eq!(ended.unwrap(), Ended::Quit);
+    let ended = ended_with(Ok(()), Err(anyhow::anyhow!("another")));
+    assert_eq!(error_of(ended), "another");
 }
 
 #[test]

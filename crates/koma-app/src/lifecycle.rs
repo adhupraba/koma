@@ -255,7 +255,7 @@ pub fn outcome_of(
     }
 }
 
-/// Takes the databases back from the start-up worker, to be closed by [`end_stages`], and says how the run ended.
+/// Takes the databases back from the start-up worker, to be closed by [`close_databases`], and says how the run ended.
 /// `joined` says whether the start-up worker has ended. Call it after every thread that holds the databases was joined.
 ///
 /// The run is [`Ended::Unjoined`] when a worker is late or a clone of the databases is left: they stay open, and the
@@ -297,14 +297,8 @@ pub fn settle(
     }
 }
 
-/// Adds the stages of the end that depend on how the run ended: the databases that [`settle`] gave are closed, and
-/// `end_session` takes the session marker away, unless the run is [`Ended::Unjoined`].
-pub fn end_stages<'a>(
-    shutdown: &mut Shutdown<'a>,
-    databases: Option<Databases>,
-    ended: &anyhow::Result<Ended>,
-    end_session: impl FnOnce() + 'a,
-) {
+/// Adds stage 6 of the end: the databases that [`settle`] gave, if any, are closed.
+pub fn close_databases(shutdown: &mut Shutdown<'_>, databases: Option<Databases>) {
     if let Some(databases) = databases {
         shutdown.on(Stage::Databases, move |_| {
             // Nothing is lost when it fails: the logs of the databases are read at the next start.
@@ -312,9 +306,20 @@ pub fn end_stages<'a>(
             tracing::info!(?closed, "databases closed");
         });
     }
-    // Also when the start failed: only a crash, or a worker that is left, leaves the marker.
-    if !matches!(ended, Ok(Ended::Unjoined)) {
-        shutdown.on(Stage::End, move |_| end_session());
+}
+
+/// How the run ended when the event loop gave `looped`. A worker that is left counts before an error of the loop: the
+/// databases, the session marker and the lock must then stay (ADR-0066).
+///
+/// # Errors
+/// That of the event loop, or else that of `ended`.
+pub fn ended_with(
+    looped: anyhow::Result<()>,
+    ended: anyhow::Result<Ended>,
+) -> anyhow::Result<Ended> {
+    match ended {
+        Ok(Ended::Unjoined) => ended,
+        ended => looped.and(ended),
     }
 }
 

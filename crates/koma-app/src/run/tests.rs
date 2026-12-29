@@ -195,6 +195,76 @@ fn without_folders_koma_does_not_start() {
     assert_eq!(format!("{error:#}"), "the user's home folder is not known");
 }
 
+/// Runs with a session runner of the test's own.
+fn run_session_with(
+    folder: &Path,
+    run_session: &dyn Fn(SessionContext<'_>) -> anyhow::Result<Ended>,
+) -> anyhow::Result<Ended> {
+    let host = Host {
+        dirs: &|| Ok(dirs_below(folder)),
+        on_panic: &|_, _| {},
+        subscribe: &|_, _| {},
+        activation_token: &|| None,
+        notify_running: &|_, _| Err(HandoverError::Unsupported),
+        run_session,
+        expired: || {},
+    };
+    run(&Launch::default(), "0.1.0", &host)
+}
+
+/// The window, its GPU or its start-up thread cannot be made: the session runner gives up before the end of a session.
+#[test]
+fn a_session_that_gives_up_early_leaves_no_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dirs_below(dir.path()).data;
+    // More often than a marker that was left would need to offer safe mode.
+    for _ in 0..3 {
+        let ended = run_session_with(dir.path(), &|_| {
+            Err(anyhow::anyhow!("cannot create the main window"))
+        });
+        assert!(ended.is_err());
+        assert!(!data.join("session").exists());
+    }
+}
+
+#[test]
+fn a_session_that_panics_leaves_the_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dirs_below(dir.path()).data;
+    let panicked = std::panic::catch_unwind(|| {
+        run_session_with(dir.path(), &|context| {
+            context.session.started();
+            panic!("simulated crash")
+        })
+    });
+    assert!(panicked.is_err());
+    assert_eq!(fs::read_to_string(data.join("session")).unwrap(), "running");
+}
+
+#[test]
+fn a_headless_run_says_that_it_started_only_with_open_databases() {
+    for (backups_is_a_file, content) in [(false, "running"), (true, "starting 0")] {
+        let dir = tempfile::tempdir().unwrap();
+        if backups_is_a_file {
+            fs::write(dir.path().join("backups"), "").unwrap();
+        }
+        let (session, _) = Session::begin(dir.path());
+        let launch = Launch::default();
+        let context = SessionContext {
+            data_path: dir.path(),
+            version: "0.1.0",
+            launch: &launch,
+            session: Arc::new(session),
+            expired: || {},
+            pictures: None,
+        };
+        let ended = run_headless(context, &|_| Answer::Quit);
+        assert_eq!(ended.is_err(), backups_is_a_file);
+        let marker = fs::read_to_string(dir.path().join("session")).unwrap();
+        assert_eq!(marker, content);
+    }
+}
+
 #[test]
 fn an_unjoined_worker_keeps_the_lock_held() {
     let dir = tempfile::tempdir().unwrap();
@@ -216,6 +286,8 @@ fn an_unjoined_worker_keeps_the_lock_held() {
         DataFolder::take(&data).unwrap_err(),
         InstanceError::AlreadyRunning
     );
+    // The marker stays too: the next start tells that this run was cut short.
+    assert!(data.join("session").exists());
 }
 
 #[test]
