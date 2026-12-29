@@ -161,8 +161,10 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
 - **[Verify]** An element that keeps an old source and is never drawn again does no harm when its texture is gone: Skia's
   image stays in Slint's cache. Checked with Vulkan's validation layer in step 11, pull request 8 (V-124 in the
   [verify register](../../docs/verify-register.md)).
-- **[Verify]** Recording and submitting 8 MiB of pictures takes at most 0.5 ms (p99) on the UI thread, also while two
-  threads create staged pictures. Not measured yet (V-125).
+- `StagedPicture::new` panics when the device is out of memory, through wgpu's default error handler; it is called on
+  a worker, which catches it.
+- **[Verify]** Recording and submitting 8 MiB of pictures, with the freeing of what earlier frames are done with, takes
+  at most 0.5 ms (p99) on the UI thread, also while two threads create staged pictures. Not measured yet (V-125).
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
   high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
   definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range

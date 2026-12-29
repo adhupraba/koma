@@ -26,17 +26,22 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
   `OneSheet`; genre signs (330 x 130) use `Still` and are drawn 3 % larger than their picture.
 - `decode_to` crops in the middle to the shape of the box, as the cards' `image-fit: cover` does, and then scales down
   what is still larger than the box. It enlarges nothing. So a picture never has more pixels than its box.
+- Every decoded picture is turned as its EXIF orientation says, also the smaller copy that is stored. A picture that is
+  stored as it came keeps its tag and is turned each time it is read.
 - The placeholder and the colour of a stored picture come from `decode_whole`: the whole picture, scaled to fit into
   200 x 300, not from what a card crops.
 - A `PictureId` is the key of the store and the size in physical pixels.
 - `PictureQueue` holds one list of wanted pictures, in the order in which they matter; a caller with several pages joins
-  their lists. A new list replaces the old one and keeps the state of what is in both. Nothing starts while 16 MiB or more are ready to upload. A frame takes at most
-  8 MiB and 64 pictures, but at least one picture. A picture whose load brought nothing is not tried again until it leaves
-  the list or `retry` names its item.
+  their lists. A new list replaces the old one and keeps the state of what is in both. Nothing starts while 16 MiB or
+  more are ready to upload. A frame takes at most 8 MiB and 64 pictures, but at least one picture.
+- An entry keeps every item that the list names for its picture (`items`). A picture whose load brought nothing is not
+  tried again until it leaves the list, gains an item, or `retry` names one of its items. A load that was interrupted
+  must not call `finish`.
 - `PictureCache` holds the values on the GPU within a byte limit (`TEXTURE_BYTES`, 256 MiB). It evicts what was used
   longest ago, never an id in `keep`. When the kept pictures leave no room, the new one is refused and nothing is evicted
   for it.
-- **[Verify]** `PictureCache::add` of 64 list rows into a full cache stays under 0.2 ms. Not measured yet (V-127 in the
+- **[Verify]** `PictureCache::add` of 64 list rows into a full cache takes at most 0.2 ms (p99 over the steps of one
+  sequence, each with its shortest time of five runs). Not measured yet (V-127 in the
   [verify register](../../docs/verify-register.md)).
 - **[Verify]** One picture never needs more than 500 ms to decode and scale. Not measured yet (V-126).
 - Only recognised artwork filenames with `jpg`, `jpeg`, `png`, or `webp` extensions are matched; arbitrary image
@@ -65,6 +70,7 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
 ## How to test
 `cargo test -p koma-artwork`.
 
-`cargo run --release -p koma-artwork --example measure -- make <folder>` writes test pictures of noise (the progressive
-JPEG files need `python3` with Pillow), `... -- decode <folder>` times every picture into every box on one and two
-threads with the peak memory, and `... -- cache` times `PictureCache::add` with a full cache of list rows.
+`cargo run --release -p koma-artwork --example measure -- make <folder>` writes test pictures of noise and, as PNG,
+of gradients with a little noise (the progressive JPEG and WebP files need `python3` with Pillow), `... -- decode
+<folder>` times every picture into every box on one and two threads, each in a process of its own with its peak memory,
+and `... -- cache` times `PictureCache::add` with a full cache of list rows, five times the same sequence.
