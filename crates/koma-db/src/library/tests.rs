@@ -868,10 +868,7 @@ fn a_key_is_missing_since_its_last_item_lost_it() {
     assert!(library.watched(&key(1)));
     library.clean_up(day(81));
     assert!(library.watched(&key(1)));
-    assert_eq!(
-        library.rows("SELECT key FROM old_keys"),
-        [key(1).as_str()]
-    );
+    assert_eq!(library.rows("SELECT key FROM old_keys"), [key(1).as_str()]);
 }
 
 #[test]
@@ -2912,9 +2909,9 @@ const CHANGES: &[Change] = &[
             .databases
             .next_job(day(203), &[koma_core::JobKind::Probe], None)?
             .unwrap();
-        library
-            .databases
-            .write(day(203), |batch| batch.fail_job(job.id, job.attempts, day(204)))
+        library.databases.write(day(203), |batch| {
+            batch.fail_job(job.id, job.attempts, day(204))
+        })
     },
     |library| {
         let job = library
@@ -3746,9 +3743,17 @@ fn a_file_that_comes_back_finds_its_state() {
     assert!(back_un != ItemId(1));
     // Unmatched finds its state after fingerprinting.
     assert_eq!(
-        user.item_state(&library.databases.match_item(back_un).unwrap().unwrap().key.unwrap())
-            .unwrap()
-            .position,
+        user.item_state(
+            &library
+                .databases
+                .match_item(back_un)
+                .unwrap()
+                .unwrap()
+                .key
+                .unwrap()
+        )
+        .unwrap()
+        .position,
         pos
     );
     // Matched finds its state after matching again.
@@ -3843,11 +3848,7 @@ fn two_hundred_files_a_step() {
 
     // 200 removed-source files + 1 missing file returns `true` and cleans the missing file next.
     let library = Library::new();
-    let other = library
-        .databases
-        .user()
-        .add_source("Old", "/old")
-        .unwrap();
+    let other = library.databases.user().add_source("Old", "/old").unwrap();
     for idx in 0..200_u64 {
         let name = format!("r{idx}");
         library.write(day(1), |batch| {

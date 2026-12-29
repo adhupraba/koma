@@ -1716,7 +1716,11 @@ fn an_outage_waits_five_minutes() {
     );
     let job = db
         .databases
-        .next_job(ts(9) + crate::jobs::PROVIDER_BACKOFF, &[JobKind::Enrich], None)
+        .next_job(
+            ts(9) + crate::jobs::PROVIDER_BACKOFF,
+            &[JobKind::Enrich],
+            None,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(job.not_before, ts(9) + crate::jobs::PROVIDER_BACKOFF);
@@ -1771,6 +1775,38 @@ fn an_outage_waits_five_minutes() {
         .unwrap()
         .unwrap();
     assert_eq!(fresh_job.not_before, ts(9) + crate::jobs::PROVIDER_BACKOFF);
+
+    // Expired provider details fall back to local details and still wait at least five minutes.
+    let db_expired = TestDb::new();
+    let item_expired = matched(&db_expired);
+    db_expired
+        .databases
+        .write(ts(1), |batch| {
+            batch.save_details(
+                item_expired,
+                &ItemMetadata::default(),
+                Saved::Provider(ts(1)),
+            )
+        })
+        .unwrap();
+    let expired_at = ts(1) + KEEP_DETAILS_FOR + SECOND;
+    assert_eq!(
+        run(&media, &outage, &pictures).at(&db_expired, expired_at),
+        deferred(item_expired)
+    );
+    let expired_job = db_expired
+        .databases
+        .next_job(
+            expired_at + crate::jobs::PROVIDER_BACKOFF,
+            &[JobKind::Enrich],
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        expired_job.not_before,
+        expired_at + crate::jobs::PROVIDER_BACKOFF
+    );
 }
 
 #[test]
@@ -1785,7 +1821,11 @@ fn a_missing_drive_waits_five_seconds() {
     );
     let job = db
         .databases
-        .next_job(ts(9) + crate::jobs::INITIAL_BACKOFF, &[JobKind::Enrich], None)
+        .next_job(
+            ts(9) + crate::jobs::INITIAL_BACKOFF,
+            &[JobKind::Enrich],
+            None,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(job.not_before, ts(9) + crate::jobs::INITIAL_BACKOFF);
@@ -1802,7 +1842,11 @@ fn a_missing_picture_keeps_its_own_wait() {
     );
     let job = db
         .databases
-        .next_job(ts(9) + crate::jobs::INITIAL_BACKOFF, &[JobKind::Enrich], None)
+        .next_job(
+            ts(9) + crate::jobs::INITIAL_BACKOFF,
+            &[JobKind::Enrich],
+            None,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(job.not_before, ts(9) + crate::jobs::INITIAL_BACKOFF);

@@ -948,7 +948,7 @@ impl LibraryBatch<'_> {
 /// What is missing.
 impl LibraryBatch<'_> {
     /// Deletes up to `limit` files from removed sources first, then files missing for more than 30 days once every
-    /// included source has been listed since. Returns whether more files remain.
+    /// configured source has been listed since. Returns whether more files remain.
     fn clean_up_step(&self, limit: usize) -> Result<bool, DbError> {
         let sources: Vec<i64> = self.user.sources()?.iter().map(|s| s.id.0).collect();
         let sources_json = format!("{sources:?}");
@@ -968,7 +968,7 @@ impl LibraryBatch<'_> {
             let listed: i64 = self.value(sql, [sources_json])?;
             let before = listed.min(self.now - KEPT);
             let probe_left = i64::try_from(left.saturating_add(1)).unwrap_or(i64::MAX);
-            let sql = "SELECT id FROM files WHERE gone < ?1 ORDER BY id LIMIT ?2";
+            let sql = "SELECT id FROM files WHERE gone < ?1 ORDER BY gone, id LIMIT ?2";
             let missing = self.column::<i64>(sql, (before, probe_left))?;
             let more = missing.len() > left;
             to_drop.extend(missing.into_iter().take(left));

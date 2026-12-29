@@ -74,7 +74,13 @@ fn scan_path(root: &Path, list: bool, watch: bool) -> Result<(), Box<dyn Error>>
         search: None,
         enrich: None,
     };
-    let jobs = run_ready_jobs(&databases, &services, SystemTime::now(), usize::MAX, &interrupt)?;
+    let jobs = run_ready_jobs(
+        &databases,
+        &services,
+        SystemTime::now(),
+        usize::MAX,
+        &interrupt,
+    )?;
     let total_elapsed = scan_elapsed + job_start.elapsed();
     let counts = databases.library_counts()?;
 
@@ -177,7 +183,13 @@ fn watch_loop(
                 }
             }
         }
-        let _ = run_ready_jobs(databases, services, SystemTime::now(), usize::MAX, interrupt)?;
+        let _ = run_ready_jobs(
+            databases,
+            services,
+            SystemTime::now(),
+            usize::MAX,
+            interrupt,
+        )?;
     }
     println!("watch stopped (timeout, interrupt, or disconnect)");
     Ok(())
@@ -218,7 +230,13 @@ fn run_bench(count: usize) -> Result<(), Box<dyn Error>> {
             search: None,
             enrich: None,
         };
-        let jobs = run_ready_jobs(&databases, &services, SystemTime::now(), usize::MAX, &interrupt)?;
+        let jobs = run_ready_jobs(
+            &databases,
+            &services,
+            SystemTime::now(),
+            usize::MAX,
+            &interrupt,
+        )?;
         let job_elapsed = job_start.elapsed();
         let total = scan_elapsed + job_elapsed;
         println!(

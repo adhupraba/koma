@@ -3,13 +3,13 @@
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
-/// No job is told to wait longer. A longer time was written with a wrong clock.
-pub const LONGEST_WAIT: Duration = Duration::from_hours(1);
-
 use crate::{
     FileId, FileStat, Interrupt, ItemId, ItemKey, ItemMetadata, LibraryFile, MediaSource,
     MediaTime, SourceError, SourceId, StoreError, VPath,
 };
+
+/// No job is told to wait longer. A longer time was written with a wrong clock.
+pub const LONGEST_WAIT: Duration = Duration::from_hours(1);
 
 /// Dynamic range classification stored on a probed file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

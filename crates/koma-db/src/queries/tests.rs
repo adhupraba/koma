@@ -3065,11 +3065,15 @@ fn a_folder_left_out_before_its_first_scan_is_listed() {
     let other = user.add_source("Other", "/other").unwrap();
     let excluded = VPath::new(library.source, "Hidden").unwrap();
     let nested = VPath::new(library.source, "Films/Old").unwrap();
+    let live_fav = VPath::new(library.source, "Series").unwrap();
     let fav = VPath::new(other, "Favs").unwrap();
     user.set_folder_included(&excluded, false).unwrap();
     user.set_folder_included(&nested, false).unwrap();
+    user.set_folder_favourite(&live_fav, true).unwrap();
     user.set_folder_favourite(&fav, true).unwrap();
     library.file("Films/a.mkv");
+    library.file("Films/Sub/b.mkv");
+    library.file("Series/ep1.mkv");
     let listed = library.databases.library_folders().unwrap();
     assert_eq!(
         listed,
@@ -3083,6 +3087,11 @@ fn a_folder_left_out_before_its_first_scan_is_listed() {
                 path: excluded,
                 included: false,
                 favourite: false,
+            },
+            koma_core::SourceFolder {
+                path: live_fav,
+                included: true,
+                favourite: true,
             },
             koma_core::SourceFolder {
                 path: fav,

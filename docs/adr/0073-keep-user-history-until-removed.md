@@ -31,7 +31,7 @@ Finally, `clean_up` ran in a single transaction with several statements per file
 - **Koma never deletes by itself what the user made**: positions, watched marks, favourites and manual choices in
   `user.db` stay until the user removes them. A command to delete history belongs to pull request 20 (Settings).
 - **`clean_up` deletes only rebuildable rows in `library.db`**: files belonging to removed sources, files missing for
-  more than 30 days (provided every included source has been listed completely since then), and items with no files or
+  more than 30 days (provided every configured source has been listed completely since then), and items with no files or
   episodes left.
 - **`old_keys` is no longer pruned**, so a kept user state from a retired content key cannot mix with a different file
   that later acquires that content.
@@ -47,8 +47,9 @@ Finally, `clean_up` ran in a single transaction with several statements per file
 - Unplugging a drive mounted inside a source or leaving a file missing for months never loses watch history, marks,
   favourites or manual choices.
 - A file that returns after 30 days gets a new row in `library.db` and loses its "added" date, but finds its user state
-  again through its stable key: after fingerprinting for unmatched files, after matching for matched titles, and
-  immediately through `choices` for titles the user chose.
+  again through its stable key: after fingerprinting for unmatched files, after matching for matched titles, and through
+  `choices` (immediately for shows, and after fingerprinting for films, episodes and other videos) for titles the user
+  chose.
 - **Known limit of `copy_state`:** matching copies state from the content key to the match key rather than moving it,
   and "watched" wins over "not watched". If the user watched a film before matching and unmarked it afterward, the old
   watched mark under the content key remains and comes back if the file returns as a new row (the same behaviour as

@@ -969,7 +969,9 @@ fn set_playing_reports_a_missing_items_table() {
     let folder = Folder::new();
     let databases = folder.open();
     sqlite::lock(&databases.library)
-        .execute_batch("DROP TABLE item_files; DROP TABLE credits; DROP TABLE item_genres; DROP TABLE items;")
+        .execute_batch(
+            "DROP TABLE item_files; DROP TABLE credits; DROP TABLE item_genres; DROP TABLE items;",
+        )
         .unwrap();
     assert!(databases.set_playing(Some(ItemId(1))).is_err());
     assert_eq!(sqlite::lock(&databases.library).playing, None);

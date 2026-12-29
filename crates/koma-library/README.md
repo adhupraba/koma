@@ -52,7 +52,8 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   stat-changed and returned un-fingerprinted files, `Probe` for new and stat-changed files, and `Match` immediately
   only for 0-byte new films (not extra parts) and episodes; non-empty files enqueue `Match` after fingerprinting so
   watch history on the content key is preserved (ADR-0063).
-- `jobs` checks `JobStore::playing_item` / `JobWrite::playing_item` inside the write transaction, pauses
+- `jobs` checks `JobWrite::playing_item` inside the write transaction for `run_fingerprint` and `write_match` (and
+  checks `JobStore::playing_item` before running `probe` and `enrich`), pauses
   fingerprinting, probing and enrichment while playback is active, never rekeys or drops the playing item (rolling back
   and deferring if another copy's match would change or remove its key), propagates the show's actual stored TMDB key
   inside the match transaction, preserves `jobs_file_changed` backoff resets on concurrent stat changes, deduplicates

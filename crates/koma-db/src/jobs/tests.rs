@@ -881,7 +881,9 @@ fn job_queue_orders_prioritizes_skips_and_retries() {
 
     // Failing increments attempts and delays until the exact millisecond of not_before.
     let retry_at = day(1) + Duration::from_mins(1);
-    lib.write(day(1), |batch| batch.fail_job(top.id, top.attempts, retry_at));
+    lib.write(day(1), |batch| {
+        batch.fail_job(top.id, top.attempts, retry_at)
+    });
     assert_eq!(
         lib.databases
             .next_job(retry_at - Duration::from_millis(1), &[JobKind::Match], None)
@@ -2252,6 +2254,8 @@ fn retry_source_wakes_every_kind() {
             batch.enqueue_job(JobTarget::Probe(film_file), job_priority::NORMAL)?;
             batch.enqueue_job(JobTarget::Match(film), job_priority::NORMAL)?;
             batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Enrich(film), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Enrich(show), job_priority::NORMAL)?;
             batch.enqueue_job(JobTarget::Enrich(ep), job_priority::NORMAL)?;
             out = (film_file, film, show, ep);
             Ok(())
@@ -2266,16 +2270,43 @@ fn retry_source_wakes_every_kind() {
         JobKind::Match,
         JobKind::Enrich,
     ];
+    let (mut only_attempts, mut only_wait) = (None, None);
     while let Some(job) = lib.databases.next_job(day(1), &all_kinds, None).unwrap() {
         lib.write(day(1), |batch| {
             if job.target == JobTarget::Enrich(ep_a) {
                 batch.count_miss(job.id)?;
                 batch.count_miss(job.id)?;
             }
+            if job.target == JobTarget::Enrich(film_a) {
+                only_attempts = Some(job.id);
+            }
+            if job.target == JobTarget::Enrich(show_a) {
+                only_wait = Some(job.id);
+            }
             batch.fail_job(job.id, job.attempts, later)
         });
     }
-    assert_eq!(lib.databases.next_job(day(1), &all_kinds, None), Ok(None));
+    // `Enrich(film_a)` has only `attempts > 0`; `Enrich(show_a)` has only `not_before > 0`.
+    {
+        let conn = sqlite::lock(&lib.databases.library);
+        conn.execute(
+            "UPDATE jobs SET not_before = 0 WHERE id = ?1",
+            [only_attempts.unwrap().0],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE jobs SET attempts = 0 WHERE id = ?1",
+            [only_wait.unwrap().0],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        lib.databases
+            .next_job(day(1), &all_kinds, None)
+            .unwrap()
+            .map(|j| j.target),
+        Some(JobTarget::Enrich(film_a))
+    );
 
     lib.databases.retry_source(source_a).unwrap();
     let mut woke = Vec::new();
@@ -2294,6 +2325,8 @@ fn retry_source_wakes_every_kind() {
         JobTarget::Probe(file_a),
         JobTarget::Match(film_a),
         JobTarget::Match(show_a),
+        JobTarget::Enrich(film_a),
+        JobTarget::Enrich(show_a),
         JobTarget::Enrich(ep_a),
     ] {
         assert!(woke.contains(&expected), "missing {expected:?} in {woke:?}");
@@ -2304,6 +2337,8 @@ fn retry_source_wakes_every_kind() {
         JobTarget::Probe(file_b),
         JobTarget::Match(film_b),
         JobTarget::Match(show_b),
+        JobTarget::Enrich(film_b),
+        JobTarget::Enrich(show_b),
         JobTarget::Enrich(ep_b),
     ] {
         assert!(!woke.contains(&untouched), "unexpected {untouched:?}");
@@ -2318,5 +2353,7 @@ fn retry_source_wakes_every_kind() {
     assert!(still_waiting.contains(&JobTarget::Probe(file_b)));
     assert!(still_waiting.contains(&JobTarget::Match(film_b)));
     assert!(still_waiting.contains(&JobTarget::Match(show_b)));
+    assert!(still_waiting.contains(&JobTarget::Enrich(film_b)));
+    assert!(still_waiting.contains(&JobTarget::Enrich(show_b)));
     assert!(still_waiting.contains(&JobTarget::Enrich(ep_b)));
 }

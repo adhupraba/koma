@@ -477,6 +477,10 @@ fn search_title(
 
 /// Applies a match write inside one transaction, holding it back untouched when `item` plays and rolling back (then
 /// deferring) if the playing item's key changed or the playing item disappeared (for example by merging a copy).
+///
+/// `apply` only runs `set_match` (`merge` / `join_copy`), which leaves a `None` key untouched unless it merges or
+/// deletes the playing row. Comparing `batch.item_key(id)? != before` therefore catches any drop of a playing item that
+/// already had a key, and if `playing` had `None`, `merge` only fires when `key` matches another row's non-null key.
 fn write_match(
     store: &dyn JobStore,
     job: Job,
@@ -501,7 +505,7 @@ fn write_match(
             && batch.item_key(id)? != before
         {
             rollback = true;
-            return Err(StoreError::Failed(String::new()));
+            return Err(StoreError::Failed("playing item changed".to_owned()));
         }
         batch.complete_job(job.id)
     });
