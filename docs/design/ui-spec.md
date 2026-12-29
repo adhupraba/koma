@@ -92,17 +92,45 @@ Koma finds the films and shows in it and brings their artwork and details here."
   "No matches" with **Clear filters**.
 
 ### 2.3 Files
-- Header "FILES", count of sources, primary **Add files**.
-- **Sources** row: tiles (250 × 120) with the source icon in brass, a status dot (lit = connected) and item count
-  or "Not connected"; name and kind below.
-- **Favourite folders** row: shelf tiles with a starred folder glyph.
-- **Folder page** (pushed): folder title, breadcrumb (Files › source › folder), then up to three sections:
-  **Folders** (tiles 168 × 110, so they share the poster grid's columns), **Films and shows** (posters), and
-  **Other videos** (rows for files whose name gives no clear title, shown by file name). A file with a clear title in its name
-  is in Films or Shows as soon as it is scanned, with the title from its name and a placeholder poster; details and artwork
-  follow when it is found online. When a search finds nothing for it, it stays there and is also listed for review (§2.4) **[Call]**.
-- **Source not connected:** "Travel drive isn't connected. Connect the drive to this computer, then try again.
-  Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet).
+- Header "FILES", the count of sources ("1 source", "4 sources", "No sources"), primary small **Add files**. Without
+  a source, the text of an empty library (§1) is below the header **[Call]**.
+- **Sources** row: tiles (250 × 120) with the source icon in brass, a status dot and one status line; name and kind
+  ("Folder") below. The line, and the dot, **[Call]**:
+
+  | The source | Status line | Dot |
+  |---|---|---|
+  | has not been looked at yet | "Looking…" | unlit |
+  | can be used | "118 videos" ("1 video", "No videos"): the video files it has | lit |
+  | is being scanned | "Scanning…" | lit |
+  | cannot be reached | "Not connected", and the icon is dimmed | unlit |
+  | is an empty folder although Koma knows files of it | "No files found" | unlit |
+
+  A new status changes this line only; the tiles stay where they are.
+- **Favourite folders** row: shelf tiles with a starred folder glyph and the folder's name; not shown without one.
+- **Folder page** (pushed): the folder's name as the title (at the source's root, the source's name), a breadcrumb
+  (Files › source › folder) in which each entry but the last is a button, then up to three sections: **Folders** (tiles
+  168 × 110, so they share the poster grid's columns, by name), **Films and shows** (posters), and **Other videos**
+  (rows for files whose name gives no clear title, shown by file name, with "No clear title in the name"). A file with a
+  clear title in its name is in Films or Shows as soon as it is scanned, with the title from its name and a placeholder
+  poster; details and artwork follow when it is found online. When a search finds nothing for it, it stays there and is
+  also listed for review (§2.4) **[Call]**.
+  - A folder below a source has a round star button at the right of the title, **Add to favourites** or **Remove from
+    favourites** **[Call]**.
+  - A breadcrumb more than three folders deep shows the source, "…" and the last two folders **[Call]**.
+  - When the source cannot be watched completely, the line "Koma checks this folder every hour." is below the
+    breadcrumb.
+  - Until anything about the folder is known, the page says "Looking…".
+  - Until the posters are built (roadmap, phase 1), **Films and shows** are rows with title and year, and the rows of
+    **Other videos** show no picture size **[Call]**.
+  - Names of sources, folders and files are shown as they are, on one line: a control character or a line break becomes
+    a space.
+  - When the lists change, the focus stays on the same entry, else it goes to the next one, else to the one before.
+- **Source not connected:** "Travel drive isn't connected" and "Connect the drive to this computer, then try again.
+  Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet). **Try again** looks
+  at the source again; if it is still the same 3 s later, the toast says "Travel drive is still not connected".
+- **No files found** (an empty folder where Koma knows files): "No files found" and "Koma finds no files in Films. If
+  it is on a drive, connect the drive and try again. Its titles stay in your library until you remove the source." with
+  the same two buttons; the toast says "Koma still finds no files in Films" **[Call]**.
 - **Empty folder:** a large prohibited glyph, "Empty folder", "Videos you put in this folder appear here after
   the next scan." Local images become artwork only when they have a recognised artwork name (design doc §8.4).
 

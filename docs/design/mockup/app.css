@@ -300,9 +300,13 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .src-tile .tile i{font-size:30px;color:var(--brass)}
 .src-tile .tile .st{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dust)}
 .src-tile .tile .st em{width:8px;height:8px;border-radius:50%;background:var(--brass);box-shadow:0 0 6px var(--brass)}
-.src-tile.off .tile i{color:var(--dust-2)}.src-tile.off .tile .st em{background:var(--bulb-off);box-shadow:none}
+.src-tile.off .tile i{color:var(--dust-2)}.src-tile.off .tile .st em,.src-tile.dark .tile .st em{background:var(--bulb-off);box-shadow:none}
+.folder-head{padding-top:96px}
+.folder-head h1{font-size:80px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .crumbs{display:flex;align-items:center;gap:10px;font:500 15px var(--ui);color:var(--dust);padding:16px 48px 0}
 .crumbs b{color:var(--ivory)}
+.hourly{font:400 13px var(--ui);color:var(--dust);padding:12px 48px 0}
+.empty-note .cta{display:flex;gap:12px;margin-top:22px}
 .folder{width:168px}
 .folder .tile{height:110px}
 .sub-h{padding:28px 48px 0;font:700 30px/1 var(--display)}

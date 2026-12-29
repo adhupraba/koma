@@ -476,34 +476,49 @@ ROUTES.films = libRoute('films');
 ROUTES.shows = libRoute('shows');
 
 // ----- Files and folders -----
-ROUTES.files = pg => {
+const srcStatus = s => ({looking:'Looking…', scanning:'Scanning…', offline:'Not connected', empty:'No files found'})[s.state] || (s.items === 1 ? '1 video' : s.items ? s.items + ' videos' : 'No videos');
+const srcTile = s => '<button class="src-tile' + (s.state === 'offline' ? ' off' : s.state === 'looking' || s.state === 'empty' ? ' dark' : '') + '" data-open="folder:' + s.id + '" data-src="' + s.id + '"><span class="tile"><i class="ph ' + s.icon + '"></i><span class="st"><em></em>' + srcStatus(s) + '</span></span><span class="card-t">' + esc(s.name) + '</span><span class="card-s">' + s.kind + '</span></button>';
+const favourites = new Set(['nas/Concert films', 'nas/Animation', 'nas/Home video', 'local/Downloads']);
+ROUTES.files = (pg, demo) => {
   pg.room = null;
-  pg.scroll.innerHTML = '<div class="lib-head"><h1>Files</h1><span class="count">' + SOURCES.length + ' sources</span><div class="lib-tools"><button class="btn primary sm" data-act="add-share"><i class="ph-bold ph-plus"></i>Add files</button></div></div>' +
-    '<section class="row" style="margin-top:36px"><div class="row-head"><h2 class="h">Sources</h2></div><div class="strip">' +
-    SOURCES.map(s => '<button class="src-tile' + (s.state === 'offline' ? ' off' : '') + '" data-open="folder:' + s.id + '" data-src="' + s.id + '"><span class="tile"><i class="ph ' + s.icon + '"></i><span class="st"><em></em>' + (s.state === 'offline' ? 'Not connected' : s.items + ' items') + '</span></span><span class="card-t">' + esc(s.name) + '</span><span class="card-s">' + s.kind + '</span></button>').join('') + '</div></section>' +
-    row('Favourite folders', [['Concert films','nas/Concert films'],['Animation','nas/Animation'],['Home video','nas/Home video'],['Downloads','local/Downloads']].map(([l, p]) => tileCard('ph-folder-star', l, 'folder:' + p, 'shelf')).join('')) + '<div style="height:72px"></div>';
+  const list = demo === 'none' ? [] : demo === 'states' ? STATE_SOURCES : SOURCES;
+  pg.scroll.innerHTML = '<div class="lib-head"><h1>Files</h1><span class="count">' + (list.length === 0 ? 'No sources' : list.length === 1 ? '1 source' : list.length + ' sources') + '</span><div class="lib-tools"><button class="btn primary sm" data-act="add-share"><i class="ph-bold ph-plus"></i>Add files</button></div></div>' +
+    (list.length === 0 ? '<div class="empty-note">Add a folder. Koma finds the films and shows in it and brings their artwork and details here.</div>' :
+    '<section class="row" style="margin-top:36px"><div class="row-head"><h2 class="h">Sources</h2></div><div class="strip">' + list.map(srcTile).join('') + '</div></section>' +
+    row('Favourite folders', [...favourites].map(p => tileCard('ph-folder-star', p.split('/').pop(), 'folder:' + p, 'shelf')).join(''))) + '<div style="height:72px"></div>';
 };
 ROUTES.folder = (pg, path) => {
   pg.room = null;
   const [srcId, ...sub] = path.split('/');
-  const src = SOURCES.find(s => s.id === srcId), info = FOLDERS[srcId] || {folders: [], media: [], loose: []};
+  const src = SOURCES.concat(STATE_SOURCES).find(s => s.id === srcId), info = FOLDERS[srcId] || {folders: [], media: [], loose: []};
   const name = sub.length ? sub[sub.length - 1] : src.name;
-  const crumbs = '<div class="crumbs"><button data-act="tab-files">Files</button>' + [src.name, ...sub].map((c, i, a) => '<i class="ph ph-caret-right"></i>' + (i === a.length - 1 ? '<b>' + esc(c) + '</b>' : '<span>' + esc(c) + '</span>')).join('') + '</div>';
-  const head = '<div class="lib-head" style="padding-top:96px"><h1 class="mid" style="font-size:80px">' + esc(name) + '</h1></div>';
-  if (src.state === 'offline') {
-    pg.scroll.innerHTML = head + crumbs + '<div class="empty-note"><b>' + esc(src.name) + ' isn’t connected</b>Connect the drive to this computer, then try again. Its films stay in your library while it’s away.<div class="cta" style="margin-top:22px"><button class="btn primary" data-act="retry"><i class="ph-bold ph-arrow-clockwise"></i>Try again</button><button class="btn ghost" data-act="remove-src">Remove source</button></div></div>';
+  let parts = [src.name, ...sub].map((c, i) => ({text: c, open: 'folder:' + [srcId, ...sub.slice(0, i)].join('/')}));
+  if (sub.length > 3) parts = [parts[0], {text: '…'}, ...parts.slice(-2)];
+  const crumbs = '<div class="crumbs"><button data-act="tab-files">Files</button>' + parts.map((c, i) => '<i class="ph ph-caret-right"></i>' + (i === parts.length - 1 ? '<b>' + esc(c.text) + '</b>' : c.open ? '<button data-open="' + esc(c.open) + '">' + esc(c.text) + '</button>' : '<span>' + esc(c.text) + '</span>')).join('') + '</div>' +
+    (src.hourly && !src.state.match(/offline|empty/) ? '<p class="hourly">Koma checks this folder every hour.</p>' : '');
+  const star = favourites.has(path);
+  const head = '<div class="lib-head folder-head"><h1>' + esc(name) + '</h1>' + (sub.length ? '<div class="lib-tools"><button class="round' + (star ? ' on' : '') + '" data-act="fav-folder" data-path="' + esc(path) + '" aria-label="' + (star ? 'Remove from favourites' : 'Add to favourites') + '"><i class="ph' + (star ? '-fill' : '') + ' ph-star"></i></button></div>' : '') + '</div>';
+  if (src.state === 'offline' || src.state === 'empty') {
+    pg.scroll.innerHTML = head + crumbs + '<div class="empty-note">' + (src.state === 'offline'
+      ? '<b>' + esc(src.name) + ' isn’t connected</b>Connect the drive to this computer, then try again. Its films stay in your library while it’s away.'
+      : '<b>No files found</b>Koma finds no files in ' + esc(src.name) + '. If it is on a drive, connect the drive and try again. Its titles stay in your library until you remove the source.') +
+      '<div class="cta"><button class="btn primary" data-act="retry" data-src="' + src.id + '"><i class="ph-bold ph-arrow-clockwise"></i>Try again</button><button class="btn ghost" data-act="remove-src" data-src="' + src.id + '">Remove source</button></div></div>';
     return;
   }
+  if (src.state === 'looking') { pg.scroll.innerHTML = head + crumbs + '<div class="empty-note">Looking…</div>'; return; }
   if (sub[0] === 'Home video') {
     pg.scroll.innerHTML = head + crumbs + '<div class="empty-note"><i class="ph ph-prohibit" style="font-size:64px;color:var(--dust-2)"></i><b>Empty folder</b>Videos you put in this folder appear here after the next scan.</div>';
     return;
   }
   const media = sub.length ? (sub[0] === 'Animation' ? ['orbit','kite','moons'] : sub[0] === 'Concert films' ? ['saltwater','atlas'] : FILMS.slice(0, 8).map(x => x.id)) : info.media;
-  const folders = sub.length ? [] : info.folders;
+  const folders = sub.length ? [] : info.folders.slice().sort((a, b) => a.localeCompare(b));
+  const rows = (items, html) => '<div class="loose">' + items.map(html).join('') + '</div>';
   pg.scroll.innerHTML = head + crumbs +
     (folders.length ? '<h2 class="sub-h">Folders</h2><div class="grid">' + folders.map(f => '<button class="tile-card folder" data-open="folder:' + srcId + '/' + f + '"><span class="tile"><i class="ph ph-folder-simple"></i></span><span class="card-t">' + esc(f) + '</span><span class="card-s">Folder</span></button>').join('') + '</div>' : '') +
-    (media.length ? '<h2 class="sub-h">Films and shows</h2><div class="grid">' + media.map(id => posterCard(byId(id), true)).join('') + '</div>' : '') +
-    (!sub.length && info.loose.length ? '<div class="row-head"><h2 class="h">Other videos</h2></div><div class="loose">' + info.loose.map(f => '<button class="list-row" data-play="file" data-name="' + esc(f) + '"><span class="ic"><i class="ph ph-file-video"></i></span><span class="t"><b>' + esc(f) + '</b><span>No clear title in the name</span></span><span class="c">1080p</span><i class="ph ph-play muted"></i></button>').join('') + '</div>' : '') + '<div style="height:72px"></div>';
+    (!media.length ? '' : '<h2 class="sub-h">Films and shows</h2>' + (prefs.titleRows
+      ? rows(media.map(byId), x => '<button class="list-row" data-open="' + x.kind + ':' + x.id + '"><span class="ic"><i class="ph ph-film-strip"></i></span><span class="t"><b>' + esc(x.title) + '</b><span>' + x.year + '</span></span></button>')
+      : '<div class="grid">' + media.map(id => posterCard(byId(id), true)).join('') + '</div>')) +
+    (!sub.length && info.loose.length ? '<h2 class="sub-h">Other videos</h2>' + rows(info.loose, f => '<button class="list-row" data-play="file" data-name="' + esc(f) + '"><span class="ic"><i class="ph ph-file-video"></i></span><span class="t"><b>' + esc(f) + '</b><span>No clear title in the name</span></span>' + (prefs.titleRows ? '' : '<span class="c">1080p</span><i class="ph ph-play muted"></i>') + '</button>') : '') + '<div style="height:72px"></div>';
 };
 
 // ----- Library management -----
@@ -753,8 +768,9 @@ document.addEventListener('click', e => {
     case 'add-share': return addShareSheet();
     case 'edit-home': return editHomeSheet();
     case 'tab-files': return tab('files');
-    case 'retry': return toast('Travel drive is still not connected');
-    case 'remove-src': return confirmSheet('Remove Travel drive?', 'Its films and shows leave your library. The files on the drive are not touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten.', 'Remove', () => { back(); toast('Removed Travel drive'); });
+    case 'fav-folder': favourites.has(t.dataset.path) ? favourites.delete(t.dataset.path) : favourites.add(t.dataset.path); return refresh();
+    case 'retry': { const s = SOURCES.concat(STATE_SOURCES).find(s => s.id === t.dataset.src); return void setTimeout(() => toast(s.state === 'empty' ? 'Koma still finds no files in ' + s.name : s.name + ' is still not connected'), 3000); }
+    case 'remove-src': { const s = SOURCES.concat(STATE_SOURCES).find(s => s.id === t.dataset.src); return confirmSheet('Remove ' + s.name + '?', 'Its films and shows leave your library. The files on the drive are not touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten.', 'Remove', () => { back(); toast('Removed ' + s.name); }); }
     case 'toggle-check': { const c = $('.check', t); c.setAttribute('aria-checked', c.getAttribute('aria-checked') !== 'true'); return; }
     case 'scan': return scanFeedback(t);
     case 'refresh-meta': return refreshSheet(() => toast('Refreshing metadata for ' + CATALOGUE.length + ' titles'));
@@ -1171,7 +1187,7 @@ document.addEventListener('keydown', e => {
 
 // ===================== mock-only panel =====================
 const MOCK = [
-  ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Shows', 'shows'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Drive not connected', 'folder:travel'], ['Empty folder', 'folder:nas/Home video'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
+  ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Shows', 'shows'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Folder, before posters', 'folder-rows:nas'], ['Folder, checked every hour', 'folder:local'], ['Folder, deep down', 'folder:nas/Films/Noir/Restored/1950s'], ['Folder, not looked at yet', 'folder:new'], ['Drive not connected', 'folder:travel'], ['No files found', 'folder:films'], ['Empty folder', 'folder:nas/Home video'], ['Files, every status', 'files:states'], ['Files, no source', 'files:none'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
   ['Player', [['Player', 'player:lantern'], ['Paused', 'player-paused'], ['Gear menu', 'player-menu'], ['Advanced options', 'player-adv'], ['Chapters', 'player-chapters'], ['Playback stats', 'player-stats'], ['Up next', 'player-upnext'], ['Picture in picture', 'player-pip']]],
   ['Sheets and menus', [['Add files', 'sheet:add-share'], ['Add an SMB share', 'sheet:add-smb'], ['Connecting', 'sheet:add-smb-connecting'], ['Edit Home', 'sheet:edit-home'], ['Search metadata', 'sheet:edit-meta'], ['Confirm', 'sheet:confirm'], ['First start notice', 'sheet:online'], ['Database recovery', 'sheet:restore'], ['About Koma', 'sheet:about'], ['Get more subtitles', 'sheet:subs'], ['App menu', 'menu:app'], ['Sort and filter', 'menu:sort'], ['Card context menu', 'menu:ctx'], ['Season picker', 'menu:season'], ['Toast', 'toast']]],
 ];
@@ -1208,8 +1224,9 @@ function runScreen(s) {
     case 'films': return tab('films');
     case 'films-list': libState.films.view = 'list'; return tab('films');
     case 'shows': return tab('shows');
-    case 'files': return tab('files');
+    case 'files': return tab('files', arg);
     case 'folder': tab('files'); return go('folder', arg);
+    case 'folder-rows': prefs.titleRows = true; tab('files'); return go('folder', arg);
     case 'library': tab('home'); return go('library');
     case 'review': tab('home'); go('library'); return go('review');
     case 'search': tab('home'); go('search'); if (arg) after(() => topPage().runSearch(arg)); return;
