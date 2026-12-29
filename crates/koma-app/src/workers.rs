@@ -97,6 +97,9 @@ impl Workers {
     /// Waits until `koma-store` has done every change that waits, and ends it. No view is read any more. Without a
     /// thread the changes are dropped, so that nobody waits for an answer. There is no limit of its own: the watchdog
     /// of the end of the program is one.
+    ///
+    /// Call it from one thread only: a second call during the first one would find no thread and drop the changes that
+    /// the thread still works on.
     pub fn finish_store(&self) {
         // The lock is released before the join: the thread may be waiting for it.
         let handle = lock(&self.state).store.take();

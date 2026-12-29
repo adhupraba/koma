@@ -12,6 +12,10 @@ Since pull request 6b ([plan](../../docs/superpowers/plans/2026-12-29-phase1-ste
 artwork service, which loads stored pictures on two threads and hands them to the frame as textures. No screen asks it
 for a picture yet.
 
+Pull request 7 ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)) adds the thread
+`koma-store`, which saves what the user changes and reads what the pages show. The program starts it once the databases
+are open and ends it at shutdown; the interface is not connected to it yet.
+
 It also verifies that its bundled native libraries (`koma-ffmpeg`, `koma-subs`, and `koma-audio`) load at run time
 (`--check-runtime`), so that packaging, signing and releases can be built and verified
 ([plan 1b](../../docs/superpowers/plans/2026-12-06-phase1-step1b-packaging-release.md),
@@ -54,7 +58,7 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   most eight toasts, and one open wake-up until `take`.
 - `workers::{Workers, WatchedSource}` — what the worker threads share. `databases_open` starts `koma-store`, unless
   `stop` was called or the thread is there; `stop` ends the watch inboxes; `finish_store` returns when every waiting
-  change is done, and drops them when no thread ever ran. The program does not call them yet (Task 12 of the plan of step 11, pull request 7).
+  change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
   before any view, of each kind of view only the newest waits, and at most 256 changes wait. A change that fails tells
   the user and reads the views again. The thread also wakes at least every 30 s, so that a source that hangs shows. After a step that panicked, or a view
@@ -64,8 +68,11 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
 - `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,
-  join_workers}` — missing-GPU dialog text, restore-question request/reply bridge, async `koma-startup` worker thread
-  with post-first-frame gate and bounded join, and the one limit that it and the artwork workers share at the end.
+  join_workers, outcome_of, settle, end_stages}` — missing-GPU dialog text, restore-question request/reply bridge, async
+  `koma-startup` worker thread with post-first-frame gate and bounded join, the one limit that it and the artwork
+  workers share at the end, and what becomes of the databases: `outcome_of` turns the opening of them into the outcome
+  of the start and starts `koma-store`, `settle` takes them back at the end and says how the run ended, and
+  `end_stages` closes them and takes the session marker away.
 - `logfile::LogFiles` — `koma.log` and four older files of 10 MiB (`LOG_FILES`, `LOG_FILE_BYTES`).
 - `logging::{LogThread, LogLines, subscriber, subscribe}` — the thread `koma-log`; only Koma's crates are recorded.
 - `crash::{install_hook, catch_non_fatal, CrashFolder, report, safe_message, safe_place, safe_backtrace}` — crash
@@ -116,6 +123,14 @@ Rules for callers:
   (`@executable_path/../Frameworks`) on the `koma` binary using `cfg` attributes only.
 - A late artwork worker is logged by name and keeps nothing open: the databases close and the session marker goes
   (ADR-0072). A late `koma-startup` still keeps them (ADR-0066).
+- Only the result of the start and `koma-store` hold the databases, and later the scan and job threads; a watch thread
+  never does. At the end they are taken back from their `Arc`: a clone that is left keeps the databases open, with the
+  session marker and the lock
+  ([ADR-0074](../../docs/adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)).
+- The end goes in this order: `Workers::stop`, the restore question is answered with quit, `Workers::finish_store`, the
+  joins, `settle`. So a start-up that opens the databases late starts nothing, and what the user changed is saved.
+- Koma does not go on without `koma-store`: when the thread cannot be started, the start fails as when the databases
+  cannot be opened.
 - `main.rs`, `gpu.rs`, `window.rs` and `build.rs` only pass parameters (coverage exclusions); every decision is in the
   library.
 - Debug builds on Mesa's CPU driver can abort at exit because `i-slint-core` 1.19.1 holds `Backend` (including its

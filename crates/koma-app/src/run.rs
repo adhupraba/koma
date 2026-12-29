@@ -16,6 +16,7 @@ use tracing::Level;
 
 use crate::cli::Launch;
 use crate::crash::CrashFolder;
+use crate::lifecycle::{StartupOutcome, end_stages, outcome_of, settle};
 use crate::logfile::{LOG_FILE_BYTES, LOG_FILES, LogFiles};
 use crate::logging::{LogLines, LogThread, WAITING_LINES};
 use crate::session::Session;
@@ -180,24 +181,14 @@ pub fn run_headless(
     let clock = move || since.elapsed();
     let mut shutdown = Shutdown::new(SHUTDOWN_LIMIT, &clock);
     let session = context.session;
-    let ended = match open_databases_in(context.data_path, &mut |question| ask(question)) {
-        Ok(Some(opened)) => {
-            session.started();
-            shutdown.on(Stage::Databases, move |_| {
-                // Nothing is lost when it fails: the logs of the databases are read at the next start.
-                let closed = opened.databases.close();
-                tracing::info!(?closed, "databases closed");
-            });
-            Ok(Ended::Normally)
-        }
-        Ok(None) => Ok(Ended::Quit),
-        Err(error) => {
-            tracing::error!(%error, "cannot open the databases");
-            Err(error).context("cannot open the databases")
-        }
-    };
-    // Also when the start failed: only a crash leaves the marker.
-    shutdown.on(Stage::End, move |_| session.end());
+    // Nothing is drawn here, so no thread uses the databases.
+    let opened = open_databases_in(context.data_path, &mut |question| ask(question));
+    let outcome = outcome_of(opened, |_| Ok(()));
+    if matches!(outcome, StartupOutcome::Opened(_)) {
+        session.started();
+    }
+    let (databases, ended) = settle(true, Some(outcome));
+    end_stages(&mut shutdown, databases, &ended, move || session.end());
     let watchdog = start_watchdog(SHUTDOWN_LIMIT, context.expired).err();
     let panicked = shutdown.run_through(Stage::End);
     let watchdog_failed = watchdog.as_ref().map(io::Error::kind);

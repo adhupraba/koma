@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use koma_db::{
     Backup, Databases, DbError, DbFile, UserFile, look_at_user, restore_backup, set_aside,
@@ -198,8 +199,8 @@ impl Startup {
 
 /// The open databases, and which backup took the place of `user.db`: its number and date are to be told to the user.
 pub struct Opened {
-    /// Both databases.
-    pub databases: Databases,
+    /// Both databases. Only the threads that write to them may get a clone (ADR-0074).
+    pub databases: Arc<Databases>,
     /// The backup that was restored, if one was.
     pub restored: Option<Backup>,
 }
@@ -249,7 +250,7 @@ pub fn open_databases_in(
             Step::SetAside => Event::SetAside(set_aside(folder, DbFile::User)),
             Step::Run(restored) => {
                 return Ok(opened.map(|databases| Opened {
-                    databases,
+                    databases: Arc::new(databases),
                     restored,
                 }));
             }

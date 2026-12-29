@@ -10,13 +10,17 @@ use std::time::{Instant, SystemTime};
 use anyhow::Context;
 use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
 use koma_app::lifecycle::{
-    QuestionBridge, StartupDriver, StartupOutcome, WORKER_JOIN_LIMIT, join_workers,
+    QuestionBridge, StartupDriver, StartupOutcome, WORKER_JOIN_LIMIT, end_stages, join_workers,
+    outcome_of, settle,
 };
 use koma_app::notifier::{Notifier, RenderPhase};
+use koma_app::online::Online;
+use koma_app::outbox::Outbox;
 use koma_app::run::{Ended, SessionContext};
 use koma_app::session::Session;
 use koma_app::shutdown::{SHUTDOWN_LIMIT, Shutdown, Stage, start_watchdog};
 use koma_app::startup::{Answer, Cause, Question, open_databases_in};
+use koma_app::workers::Workers;
 use koma_core::Redacted;
 use koma_net::DiskCache;
 use koma_platform::{Activation, ActivationServer};
@@ -92,11 +96,17 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let activation_cell = Rc::new(RefCell::new(start_activation_server(&window)));
     let question_bridge = wire_restore(&window, &question_bridge_cell);
     let session = Arc::new(Mutex::new(Some(context.session)));
+    // Nothing takes the updates yet; the interface is connected in a later pull request.
+    let workers = Arc::new(Workers::new(
+        Arc::new(Outbox::new(|| {})),
+        Arc::new(Online::new()),
+    ));
     let driver = start_startup(
         &window,
         context.data_path,
         &question_bridge,
         Arc::clone(&session),
+        Arc::clone(&workers),
     )?;
     let driver_cell = Rc::new(RefCell::new(Some(driver)));
     let joined_outcome: Rc<RefCell<Option<JoinedOutcome>>> = Rc::new(RefCell::new(None));
@@ -111,6 +121,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         Rc::clone(&driver_cell),
         Rc::clone(&joined_outcome),
         Rc::clone(&pictures),
+        workers,
     );
     install_notifier(
         &window,
@@ -245,19 +256,16 @@ fn start_startup(
     data_path: &Path,
     question_bridge: &Arc<QuestionBridge>,
     session: SharedSession,
+    workers: Arc<Workers>,
 ) -> anyhow::Result<StartupDriver> {
     let data_path = data_path.to_path_buf();
     let check_path = data_path.clone();
     let qbridge = Arc::clone(question_bridge);
     let weak = window.as_weak();
     StartupDriver::start(
-        move || match open_databases_in(&data_path, &mut |q| qbridge.ask(q)) {
-            Ok(Some(opened)) => StartupOutcome::Opened(Box::new(opened)),
-            Ok(None) => StartupOutcome::Quit,
-            Err(error) => {
-                tracing::error!(%error, "cannot open the databases");
-                StartupOutcome::Failed(error)
-            }
+        move || {
+            let opened = open_databases_in(&data_path, &mut |q| qbridge.ask(q));
+            outcome_of(opened, |databases| workers.databases_open(databases))
         },
         move |outcome| {
             let restored = match outcome {
@@ -294,6 +302,7 @@ fn start_startup(
     .context("cannot start the startup thread")
 }
 
+#[allow(clippy::too_many_arguments)] // passes each owned resource into the closure that ends it
 fn make_early_shutdown(
     expired: fn(),
     shutdown_clock: Rc<RefCell<Option<Instant>>>,
@@ -302,6 +311,7 @@ fn make_early_shutdown(
     driver_cell: Rc<RefCell<Option<StartupDriver>>>,
     joined_outcome: Rc<RefCell<Option<JoinedOutcome>>>,
     pictures: SharedPictures,
+    workers: Arc<Workers>,
 ) -> impl Fn() + Clone {
     let started = Rc::new(Cell::new(false));
     move || {
@@ -316,8 +326,13 @@ fn make_early_shutdown(
         if let Some(pictures) = pictures.borrow().as_ref() {
             pictures.stop();
         }
+        // Before the question is cancelled: a start-up worker that opens the databases late finds that nothing may
+        // start any more.
+        workers.stop();
         question_bridge.cancel();
         let _ = activation_cell.borrow_mut().take();
+        // Stage 2: what the user changed is saved. The only call, on this thread.
+        workers.finish_store();
         if let Some(mut driver) = driver_cell.borrow_mut().take() {
             *joined_outcome.borrow_mut() = Some(join_workers(
                 WORKER_JOIN_LIMIT,
@@ -474,25 +489,7 @@ fn finish_shutdown(
             let _ = device.poll(wgpu::PollType::wait_indefinitely());
         });
     }
-    let ended = if joined {
-        match outcome {
-            Some(StartupOutcome::Opened(opened)) => {
-                shutdown.on(Stage::Databases, move |_| {
-                    let closed = opened.databases.close();
-                    tracing::info!(?closed, "databases closed");
-                });
-                Ok(Ended::Normally)
-            }
-            Some(StartupOutcome::Quit) | None => Ok(Ended::Quit),
-            Some(StartupOutcome::Panicked) => {
-                Err(anyhow::anyhow!("database startup worker panicked"))
-            }
-            Some(StartupOutcome::Failed(error)) => Err(error).context("cannot open the databases"),
-        }
-    } else {
-        tracing::warn!("startup worker did not exit in time; keeping databases and lock");
-        Ok(Ended::Unjoined)
-    };
+    let (databases, ended) = settle(joined, outcome);
     shutdown.on(Stage::Window, move |_| {
         UI_STATE.with(|slot| {
             drop(slot.borrow_mut().take());
@@ -501,15 +498,13 @@ fn finish_shutdown(
         drop(window);
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
     });
-    if joined {
-        shutdown.on(Stage::End, move |_| {
-            if let Ok(mut guard) = session.lock()
-                && let Some(session) = guard.take()
-            {
-                session.end();
-            }
-        });
-    }
+    end_stages(&mut shutdown, databases, &ended, move || {
+        if let Ok(mut guard) = session.lock()
+            && let Some(session) = guard.take()
+        {
+            session.end();
+        }
+    });
     let panicked = shutdown.run_through(Stage::End);
     tracing::info!(?panicked, "shut down");
     ended

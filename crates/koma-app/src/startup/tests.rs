@@ -1,5 +1,6 @@
 use std::fs;
 use std::io;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use koma_db::{DbFile, UserFile};
@@ -236,7 +237,7 @@ fn marked() -> (TempDir, DataFolder) {
         .unwrap()
         .databases;
     databases.user().set_first_start_notice_seen(true).unwrap();
-    databases.close().unwrap();
+    Arc::into_inner(databases).unwrap().close().unwrap();
     fs::create_dir_all(dir.path().join("backups")).unwrap();
     fs::copy(
         dir.path().join("user.db"),

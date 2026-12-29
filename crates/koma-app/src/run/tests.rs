@@ -289,6 +289,7 @@ fn the_real_log_holds_no_file_name() {
     assert!(log.contains("0.1.0") && !log.contains("Glass"), "{log}");
     assert!(!log.contains(dir.path().to_str().unwrap()), "{log}");
     // The end is logged too: the log ends after the shutdown.
+    assert!(log.contains("databases closed closed=Ok(())"), "{log}");
     assert!(log.contains("shut down"), "{log}");
     assert!(log.contains("watchdog_failed=None"), "{log}");
 }

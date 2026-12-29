@@ -1,16 +1,20 @@
 //! Window-lifecycle coordination that stays pure and unit-tested without a real GPU or window:
 //! missing-GPU messages, the restore-question bridge between `koma-startup` and the UI thread,
-//! and bounded worker join with post-first-frame hooks (step 11 design §4.5, §4.6; ADR-0066).
+//! bounded worker join with post-first-frame hooks, and what becomes of the databases at the end
+//! (step 11 design §4.5, §4.6; ADR-0066, ADR-0074).
 #![forbid(unsafe_code)]
 
 use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use koma_db::DbError;
+use anyhow::Context;
+use koma_db::{Databases, DbError};
 
+use crate::run::Ended;
+use crate::shutdown::{Shutdown, Stage};
 use crate::startup::{Answer, Opened, Question};
 
 /// Documentation URL shown when no supported graphics API (hardware or software) can be opened.
@@ -195,6 +199,93 @@ pub fn join_workers(
     let result = startup(limit);
     artwork(limit.saturating_sub(began.elapsed()));
     result
+}
+
+/// What `open_databases_in` gave, as the outcome of the start-up worker. Logs an error.
+///
+/// `serve` starts `koma-store`, which uses the databases while Koma runs. Without it no page would get data and nothing
+/// that the user changes would be saved, so Koma does not go on: the databases are closed, and the outcome is that of
+/// databases that cannot be opened.
+pub fn outcome_of(
+    result: Result<Option<Opened>, DbError>,
+    serve: impl FnOnce(&Arc<Databases>) -> io::Result<()>,
+) -> StartupOutcome {
+    let served = result.and_then(|opened| {
+        opened
+            // An error drops `opened`, which closes the databases.
+            .map(|opened| serve(&opened.databases).map(|()| opened))
+            .transpose()
+            .map_err(|error| {
+                let kind = error.kind();
+                tracing::error!(?kind, "cannot start koma-store");
+                DbError::from(error)
+            })
+    });
+    match served {
+        Ok(Some(opened)) => StartupOutcome::Opened(Box::new(opened)),
+        Ok(None) => StartupOutcome::Quit,
+        Err(error) => {
+            tracing::error!(%error, "cannot open the databases");
+            StartupOutcome::Failed(error)
+        }
+    }
+}
+
+/// Takes the databases back from the start-up worker, to be closed by [`end_stages`], and says how the run ended.
+/// `joined` says whether the start-up worker has ended. Call it after every thread that holds the databases was joined.
+///
+/// The run is [`Ended::Unjoined`] when a worker is late or a clone of the databases is left: they stay open, and the
+/// session marker and the lock stay (ADR-0066, ADR-0074).
+///
+/// The second value is an error when the databases could not be opened or the start-up worker panicked.
+pub fn settle(
+    joined: bool,
+    outcome: Option<StartupOutcome>,
+) -> (Option<Databases>, anyhow::Result<Ended>) {
+    if !joined {
+        tracing::warn!("a worker did not exit in time; keeping databases and lock");
+        return (None, Ok(Ended::Unjoined));
+    }
+    match outcome {
+        Some(StartupOutcome::Opened(opened)) => {
+            // The proof that no thread is left that could write.
+            if let Some(databases) = Arc::into_inner(opened.databases) {
+                (Some(databases), Ok(Ended::Normally))
+            } else {
+                tracing::error!("a thread still holds the databases; keeping them and the lock");
+                (None, Ok(Ended::Unjoined))
+            }
+        }
+        Some(StartupOutcome::Quit) | None => (None, Ok(Ended::Quit)),
+        Some(StartupOutcome::Panicked) => (
+            None,
+            Err(anyhow::anyhow!("database startup worker panicked")),
+        ),
+        Some(StartupOutcome::Failed(error)) => {
+            (None, Err(error).context("cannot open the databases"))
+        }
+    }
+}
+
+/// Adds the stages of the end that depend on how the run ended: the databases that [`settle`] gave are closed, and
+/// `end_session` takes the session marker away, unless the run is [`Ended::Unjoined`].
+pub fn end_stages<'a>(
+    shutdown: &mut Shutdown<'a>,
+    databases: Option<Databases>,
+    ended: &anyhow::Result<Ended>,
+    end_session: impl FnOnce() + 'a,
+) {
+    if let Some(databases) = databases {
+        shutdown.on(Stage::Databases, move |_| {
+            // Nothing is lost when it fails: the logs of the databases are read at the next start.
+            let closed = databases.close();
+            tracing::info!(?closed, "databases closed");
+        });
+    }
+    // Also when the start failed: only a crash, or a worker that is left, leaves the marker.
+    if !matches!(ended, Ok(Ended::Unjoined)) {
+        shutdown.on(Stage::End, move |_| end_session());
+    }
 }
 
 type OpenFn = Box<dyn FnOnce() -> StartupOutcome + Send>;

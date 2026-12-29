@@ -217,10 +217,13 @@ impl StoreInbox {
         !open
     }
 
-    /// Drops the changes that wait, for when nothing will do them: their senders go with them.
+    /// Drops the changes that wait, for when nothing will do them: their senders go with them. How many is logged.
     pub(crate) fn clear(&self) {
         let left = mem::take(&mut self.lock().changes);
-        drop(left);
+        if !left.is_empty() {
+            let count = left.len();
+            tracing::warn!(count, "changes that waited were dropped");
+        }
     }
 
     /// Ends the thread once the waiting changes are done.
