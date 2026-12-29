@@ -128,7 +128,8 @@ The next start then reads both files completely before it opens them, in the win
 | any other error | logged; the start goes on |
 
 Nothing is checked while `user.db` is missing or empty, also when a restored copy waits: `SQLite` deletes the log beside
-an empty database that it opens, and `koma-db` moves that log away first when it opens the files. The mark goes only
+an empty database that it opens, also when the connection only reads (checked 2026-12-30: without this rule the test loses
+the log beside an empty `user.db`), and `koma-db` moves that log away first when it opens the files. The mark goes only
 after the databases are open, so quitting at the question, a failed start or a crash asks again. A file that cannot be
 set aside, written or removed is logged and does not stop the start.
 
