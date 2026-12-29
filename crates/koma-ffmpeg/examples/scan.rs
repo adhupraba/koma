@@ -18,7 +18,7 @@ use koma_core::{Interrupt, MediaSource, SourceId, TitleKind, TitleOrder, TitleQu
 use koma_db::Databases;
 use koma_ffmpeg::FfmpegProbe;
 use koma_library::jobs::{JobServices, RunPolicy, run_ready_jobs};
-use koma_library::scan::{scan_folder, scan_source};
+use koma_library::scan::{scan_folders, scan_source};
 use koma_library::watch::{FolderWatcher, WatchAction, WatchInbox};
 use koma_sources::LocalSource;
 
@@ -175,19 +175,17 @@ fn watch_loop(
                 );
             }
             WatchAction::ScanFolders(folders) => {
-                for folder in &folders {
-                    let report =
-                        scan_folder(folder, source, databases, SystemTime::now(), interrupt)?;
-                    println!(
-                        "folder rescan: added={} changed={} returned={} gone={} unavailable={} folder_errors={}",
-                        report.added,
-                        report.changed,
-                        report.returned,
-                        report.gone,
-                        report.unavailable,
-                        report.folder_errors
-                    );
-                }
+                let report =
+                    scan_folders(&folders, source, databases, SystemTime::now(), interrupt)?;
+                println!(
+                    "folder rescan: added={} changed={} returned={} gone={} unavailable={} folder_errors={}",
+                    report.added,
+                    report.changed,
+                    report.returned,
+                    report.gone,
+                    report.unavailable,
+                    report.folder_errors
+                );
             }
         }
         let _ = run_ready_jobs(

@@ -389,8 +389,8 @@ impl FolderWatcher {
 ### Task 7: Several Folders in One Scan (`koma-library`)
 **Files:** `koma-library/src/scan.rs`, `crates/koma-ffmpeg/examples/scan.rs`
 
-- [ ] `scan_folder` becomes `scan_folders(folders: &[VPath], ...)` and reads the files of the source once. The folders do not lie in each other (Task 6), so one listing changes nothing the next one needs. Reports are added up.
-- [ ] `MOST_FILES` (500,000, D21): the walk stops, `complete` is false, new `too_many` is true.
+- [x] `scan_folder` becomes `scan_folders(folders: &[VPath], ...)` and reads the files of the source once. The folders do not lie in each other (Task 6), so one listing changes nothing the next one needs. Reports are added up.
+- [x] `MOST_FILES` (500,000, D21): the walk stops, `complete` is false, new `too_many` is true.
 
 **Tests:** `two_folders_read_the_files_once` (the fake counts), `one_missing_folder_does_not_stop_the_other`, `parts_of_a_film_in_two_folders_stay_two_films` (as today), `too_many_files_mark_nothing_as_gone` (the limit is a parameter of a private function).
 

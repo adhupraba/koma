@@ -13,6 +13,10 @@ use koma_core::{
 use crate::name::{self, Tags};
 use crate::title;
 
+/// The most video files that one scan remembers (D21 of the plan of step 11, pull request 7). The names of a scan are kept
+/// in memory, so it needs a bound.
+pub const MOST_FILES: usize = 500_000;
+
 /// Maximum folder nesting depth walked by the scanner.
 const MAX_DEPTH: usize = 64;
 
@@ -58,6 +62,23 @@ pub struct ScanReport {
     pub unavailable: usize,
     /// Subfolder listings that returned an error.
     pub folder_errors: usize,
+    /// More files than one scan remembers: nothing was marked as gone.
+    pub too_many: bool,
+}
+
+impl ScanReport {
+    /// Adds what the scan of another folder of the same source found.
+    fn add(&mut self, other: ScanReport) {
+        self.available &= other.available;
+        self.complete &= other.complete;
+        self.too_many |= other.too_many;
+        self.added += other.added;
+        self.changed += other.changed;
+        self.returned += other.returned;
+        self.gone += other.gone;
+        self.unavailable += other.unavailable;
+        self.folder_errors += other.folder_errors;
+    }
 }
 
 /// Whether `name` is a non-hidden file with a recognised video extension.
@@ -99,11 +120,23 @@ pub fn scan_source(
     now: SystemTime,
     interrupt: &Interrupt,
 ) -> Result<ScanReport, StoreError> {
+    scan_source_with(MOST_FILES, source_id, media, store, now, interrupt)
+}
+
+/// [`scan_source`] with a limit of its own for the files that are remembered.
+fn scan_source_with(
+    most: usize,
+    source_id: SourceId,
+    media: &dyn MediaSource,
+    store: &dyn LibraryStore,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<ScanReport, StoreError> {
     if interrupt.is_triggered() {
         return Ok(ScanReport::default());
     }
     let folders = store.source_folders(source_id)?;
-    let known = store.files(source_id)?;
+    let mut known = store.files(source_id)?;
     let Ok(root_entries) = media.list_with_stat(None) else {
         return Ok(ScanReport::default());
     };
@@ -122,6 +155,7 @@ pub fn scan_source(
         folders: &folders,
         known_paths: &known_paths,
         interrupt,
+        most,
         result: WalkResult::default(),
         queue: VecDeque::new(),
         report: &mut report,
@@ -133,23 +167,36 @@ pub fn scan_source(
         .filter(|file| !is_excluded(&folders, &file.path))
         .collect();
     let diff = diff_files(None, &in_scope, &result, &mut report);
-    apply_diff(store, now, interrupt, &known, diff, &mut report)?;
+    apply_diff(store, now, interrupt, &mut known, diff, &mut report)?;
     if report.complete && !interrupt.is_triggered() {
         store.write(now, &mut |batch| batch.listed(source_id, now))?;
     }
     Ok(report)
 }
 
-/// Scans a single folder inside a source without calling `listed`.
+/// Scans some folders of one source without calling `listed`, and reads the files of the source once for all of them. The
+/// folders must not lie in each other, and all must be in the source of the first one. The reports are added up.
 ///
-/// Excluded or ignored folders return `available: true, complete: true` without touching the store. The scanner
-/// checks the source root and ancestor chain (including the folder itself) before descending, so it never follows
-/// live links or junctions.
+/// Excluded or ignored folders are complete without being touched. The scanner checks the source root and ancestor chain
+/// (including the folder itself) before descending, so it never follows live links or junctions. When the root cannot be
+/// reached, the folders that are left are not tried.
 ///
 /// # Errors
 /// Returns any error produced by `store`.
-pub fn scan_folder(
-    folder: &VPath,
+pub fn scan_folders(
+    folders: &[VPath],
+    media: &dyn MediaSource,
+    store: &dyn LibraryStore,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<ScanReport, StoreError> {
+    scan_folders_with(MOST_FILES, folders, media, store, now, interrupt)
+}
+
+/// [`scan_folders`] with a limit of its own for the files that are remembered.
+fn scan_folders_with(
+    most: usize,
+    folders: &[VPath],
     media: &dyn MediaSource,
     store: &dyn LibraryStore,
     now: SystemTime,
@@ -158,40 +205,77 @@ pub fn scan_folder(
     if interrupt.is_triggered() {
         return Ok(ScanReport::default());
     }
-    let source_id = folder.source();
-    let folders = store.source_folders(source_id)?;
-    if is_excluded(&folders, folder) || folder.path().split('/').any(is_ignored_folder) {
-        return Ok(ScanReport {
-            available: true,
-            complete: true,
-            ..ScanReport::default()
-        });
+    let mut total = ScanReport {
+        available: true,
+        complete: true,
+        ..ScanReport::default()
+    };
+    let Some(first) = folders.first() else {
+        return Ok(total);
+    };
+    let source_id = first.source();
+    let chosen = store.source_folders(source_id)?;
+    let mut known = store.files(source_id)?;
+    let mut room = most;
+    for folder in folders {
+        if interrupt.is_triggered() {
+            total.complete = false;
+            break;
+        }
+        if is_excluded(&chosen, folder) || folder.path().split('/').any(is_ignored_folder) {
+            continue;
+        }
+        let (report, seen) = scan_one_folder(
+            room, folder, media, store, now, interrupt, &chosen, &mut known,
+        )?;
+        room -= seen;
+        total.add(report);
+        if !total.available || total.too_many {
+            break;
+        }
     }
-    let known = store.files(source_id)?;
+    Ok(total)
+}
+
+/// Scans one folder that is taken in, and gives the report and how many files it remembered.
+#[allow(clippy::too_many_arguments)] // what `scan_folders` holds for all folders of one scan
+fn scan_one_folder(
+    most: usize,
+    folder: &VPath,
+    media: &dyn MediaSource,
+    store: &dyn LibraryStore,
+    now: SystemTime,
+    interrupt: &Interrupt,
+    folders: &[SourceFolder],
+    known: &mut Vec<LibraryFile>,
+) -> Result<(ScanReport, usize), StoreError> {
+    let source_id = folder.source();
     let in_scope: Vec<&LibraryFile> = known
         .iter()
-        .filter(|file| file.path.is_in(folder) && !is_excluded(&folders, &file.path))
+        .filter(|file| file.path.is_in(folder) && !is_excluded(folders, &file.path))
         .collect();
     if let Some(report) =
-        check_folder_chain(folder, media, store, now, interrupt, &known, &in_scope)?
+        check_folder_chain(folder, media, store, now, interrupt, known, &in_scope)?
     {
-        return Ok(report);
+        return Ok((report, 0));
     }
     let root_entries = match media.list_with_stat(Some(folder)) {
         Ok(entries) => entries,
         Err(SourceError::NotFound) => {
             // The folder vanished between the ancestor check and listing it; leave it for the next scan.
-            return Ok(ScanReport {
+            let report = ScanReport {
                 available: true,
                 ..ScanReport::default()
-            });
+            };
+            return Ok((report, 0));
         }
         Err(_) => {
-            return Ok(ScanReport {
+            let report = ScanReport {
                 available: true,
                 folder_errors: 1,
                 ..ScanReport::default()
-            });
+            };
+            return Ok((report, 0));
         }
     };
     let mut report = ScanReport {
@@ -203,9 +287,10 @@ pub fn scan_folder(
     let mut walker = Walker {
         source_id,
         media,
-        folders: &folders,
+        folders,
         known_paths: &known_paths,
         interrupt,
+        most,
         result: WalkResult::default(),
         queue: VecDeque::new(),
         report: &mut report,
@@ -213,8 +298,8 @@ pub fn scan_folder(
     walker.walk(Some(folder), root_entries);
     let result = walker.result;
     let diff = diff_files(Some(folder), &in_scope, &result, &mut report);
-    apply_diff(store, now, interrupt, &known, diff, &mut report)?;
-    Ok(report)
+    apply_diff(store, now, interrupt, known, diff, &mut report)?;
+    Ok((report, result.seen_files.len()))
 }
 
 /// Checks the source root and every ancestor component of `folder` before descending.
@@ -311,6 +396,8 @@ struct Walker<'a> {
     folders: &'a [SourceFolder],
     known_paths: &'a BTreeSet<&'a str>,
     interrupt: &'a Interrupt,
+    /// The most files that are remembered.
+    most: usize,
     result: WalkResult,
     queue: VecDeque<VPath>,
     report: &'a mut ScanReport,
@@ -320,6 +407,9 @@ impl Walker<'_> {
     fn walk(&mut self, start: Option<&VPath>, initial_entries: Vec<(Entry, Option<FileStat>)>) {
         self.record_dir(start, initial_entries);
         while let Some(dir) = self.queue.pop_front() {
+            if self.report.too_many {
+                break;
+            }
             if self.interrupt.is_triggered() {
                 self.report.complete = false;
                 break;
@@ -366,6 +456,11 @@ impl Walker<'_> {
                 }
                 EntryKind::File => {
                     if !is_video_file(&entry.name) || is_excluded(self.folders, &child_path) {
+                        continue;
+                    }
+                    if self.result.seen_files.len() >= self.most {
+                        self.report.too_many = true;
+                        self.report.complete = false;
                         continue;
                     }
                     if let Some(stat) = stat {
@@ -438,7 +533,8 @@ fn diff_files(
                     fingerprinted: file.fingerprinted,
                 });
             }
-        } else {
+        } else if !report.too_many {
+            // Where the walk stopped, nothing can be told about a file that was not seen.
             match check_absence(start, &file.path, &walked.listed_dirs) {
                 Absence::Missing => {
                     if !file.gone {
@@ -640,7 +736,7 @@ fn apply_diff(
     store: &dyn LibraryStore,
     now: SystemTime,
     interrupt: &Interrupt,
-    known: &[LibraryFile],
+    known: &mut Vec<LibraryFile>,
     diff: FileDiff,
     report: &mut ScanReport,
 ) -> Result<(), StoreError> {
@@ -703,7 +799,7 @@ fn apply_diff(
 
     let mut part_groups: HashMap<PartGroupKey, Vec<FileId>> = HashMap::new();
     if !needed_folders.is_empty() {
-        for file in known {
+        for file in known.iter() {
             let folder = part_group_folder(file.path.path());
             if !needed_folders.contains(&folder) {
                 continue;
@@ -723,13 +819,23 @@ fn apply_diff(
             report.complete = false;
             return Ok(());
         }
+        let mut added = Vec::new();
         store.write(now, &mut |batch| {
             for (path, stat, kind) in chunk {
-                write_new_item(batch, path, *stat, kind, &mut part_groups)?;
+                let id = write_new_item(batch, path, *stat, kind, &mut part_groups)?;
+                added.push(LibraryFile {
+                    id,
+                    path: path.clone(),
+                    stat: *stat,
+                    gone: false,
+                    fingerprinted: false,
+                });
             }
             Ok(())
         })?;
         report.added += chunk.len();
+        // The next folder of the same scan looks among these for the other parts of a film.
+        known.append(&mut added);
     }
     if interrupt.is_triggered() {
         report.complete = false;
@@ -743,7 +849,7 @@ fn write_new_item(
     stat: FileStat,
     kind: &NewItem,
     part_groups: &mut HashMap<PartGroupKey, Vec<FileId>>,
-) -> Result<(), StoreError> {
+) -> Result<FileId, StoreError> {
     let file_id = batch.save_file(path, stat)?;
     if stat.size > 0 {
         batch.enqueue_job(JobTarget::Fingerprint(file_id), job_priority::FINGERPRINT)?;
@@ -803,7 +909,7 @@ fn write_new_item(
             batch.add_part(item, file_id, 1)?;
         }
     }
-    Ok(())
+    Ok(file_id)
 }
 
 fn find_film_for_part(

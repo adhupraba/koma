@@ -22,8 +22,11 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - `scan::is_video_file(name)` and `scan::is_ignored_folder(name)`: whether a file or folder name is accepted by the scanner.
 - `scan::scan_source(source_id, media, store, now, interrupt) -> ScanReport`: walks a source iteratively, marks missing
   files before writing changes, classifies new video files in batches, and calls `listed` only when complete.
-- `scan::scan_folder(folder, media, store, now, interrupt) -> ScanReport`: scans one folder without calling `listed`,
-  checking the source root and ancestor chain when the folder reports `NotFound`.
+- `scan::scan_folders(folders, media, store, now, interrupt) -> ScanReport`: scans some folders of one source, of which
+  none lies in another, without calling `listed`. It reads the files of the source once, checks the source root and the
+  ancestor chain of each folder, and adds the reports up; a root that cannot be reached ends it.
+- `scan::MOST_FILES` (500,000): the most video files that one scan remembers. Beyond that the report says `too_many`,
+  the scan is incomplete and nothing is marked as gone.
 - `fingerprint::WINDOW` (64 KiB) and `fingerprint::compute(stream, expected_size) -> Result<Option<[u8; 32]>, SourceError>`:
   computes the SHA-256 fingerprint over the first and last 64 KiB (whole file up to 128 KiB, `Ok(None)` for 0-byte
   files or size mismatches, [ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)).
