@@ -210,8 +210,8 @@ impl Databases {
     }
 
     /// Queues the enrichment of every matched title whose details are due: older than [`REFRESH_DETAILS_AFTER`] or
-    /// from the future, or incomplete or of a new release and older than [`REFRESH_INCOMPLETE_AFTER`]. A job that
-    /// already waits stays as it is.
+    /// from the future, or incomplete or of a new release and older than [`REFRESH_INCOMPLETE_AFTER`]; and of every
+    /// matched or kept title whose details were never saved. A job that already waits stays as it is.
     ///
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be written.
@@ -219,14 +219,16 @@ impl Databases {
         let at = now;
         let now = millis(now);
         let span = |span: Duration| i64::try_from(span.as_millis()).unwrap_or(i64::MAX);
+        // Without a time, a title with a match or a kept one has lost its job: it was completed while the title changed.
         let sql = "INSERT INTO jobs (kind, target, priority)
             SELECT 'enrich', id, ?5 FROM items
-            WHERE key GLOB 'tmdb:*' AND (
-                enriched < ?2 OR enriched > ?4
-                OR (enriched < ?3 AND (
-                    overview IS NULL
-                    OR iif(kind = 'episode', backdrop_hash, poster_hash) IS NULL
-                    OR released > date(?1 / 1000, 'unixepoch', '-30 days'))))
+            WHERE (enriched IS NULL AND state IN ('found', 'chosen'))
+                OR key GLOB 'tmdb:*' AND (
+                    enriched < ?2 OR enriched > ?4
+                    OR (enriched < ?3 AND (
+                        overview IS NULL
+                        OR iif(kind = 'episode', backdrop_hash, poster_hash) IS NULL
+                        OR released > date(?1 / 1000, 'unixepoch', '-30 days'))))
             ON CONFLICT (kind, target) DO NOTHING";
         let params = (
             now,
@@ -381,6 +383,26 @@ impl LibraryBatch<'_> {
         Ok(key.map(ItemKey::stored))
     }
 
+    /// Whether `item` is there with this key and state.
+    ///
+    /// # Errors
+    /// See [`LibraryBatch`].
+    pub fn item_is(
+        &self,
+        item: ItemId,
+        key: Option<&ItemKey>,
+        state: MatchState,
+    ) -> Result<bool, DbError> {
+        let row = self.one(
+            "SELECT key, state FROM items WHERE id = ?1",
+            [item.0],
+            |row| <(Option<String>, String)>::try_from(row),
+        )?;
+        Ok(row.is_some_and(|(stored, now)| {
+            stored.as_deref() == key.map(ItemKey::as_str) && match_state(&now) == state
+        }))
+    }
+
     /// Enqueues `Match` jobs for unmatched items attached to the live file at `path` whose content key is ready.
     ///
     /// # Errors
@@ -506,13 +528,17 @@ impl JobStore for Databases {
 }
 
 impl JobWrite for LibraryBatch<'_> {
-    fn save_details(
+    fn item_is(
         &self,
         item: ItemId,
         key: Option<&ItemKey>,
-        metadata: &ItemMetadata,
+        state: MatchState,
     ) -> Result<bool, StoreError> {
-        LibraryBatch::save_details(self, item, key, metadata).map_err(to_store_error)
+        LibraryBatch::item_is(self, item, key, state).map_err(to_store_error)
+    }
+
+    fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), StoreError> {
+        LibraryBatch::save_details(self, item, metadata).map_err(to_store_error)
     }
 
     fn set_fingerprint(

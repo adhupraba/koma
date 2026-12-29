@@ -13,9 +13,7 @@ use koma_core::{
 };
 
 use crate::beside::{self, Beside, LookError};
-use crate::jobs::{
-    EnrichServices, SourceLookup, StepOutcome, backoff_delay, complete_job, defer_job, stop,
-};
+use crate::jobs::{EnrichServices, SourceLookup, StepOutcome, backoff_delay, complete_job, stop};
 
 /// The largest picture of the user that is read.
 const MAX_PICTURE_BYTES: usize = 32 * 1024 * 1024;
@@ -34,9 +32,23 @@ pub(crate) struct Enrichment<'f, 'a> {
     pub(crate) interrupt: &'f Interrupt,
 }
 
+/// What a job does with the library when it is through.
+struct End {
+    /// The details to save, when there are any.
+    save: Option<ItemMetadata>,
+    /// The job is done; otherwise it comes back after its backoff.
+    done: bool,
+}
+
+/// The job could not do anything now.
+const WAIT: End = End {
+    save: None,
+    done: false,
+};
+
 /// What is known about the item whose job runs.
-struct Progress {
-    item: DetailsItem,
+struct Progress<'i> {
+    item: &'i DetailsItem,
     /// Details were saved, and are young enough to keep.
     fresh: bool,
     /// The job has to come back, for a source or a provider that could not be asked.
@@ -45,7 +57,7 @@ struct Progress {
     missed: bool,
 }
 
-impl Progress {
+impl Progress<'_> {
     /// Whether a source that is away can be done without: only for a matched title whose details are too old to keep.
     /// What a provider says is then saved without the files.
     fn goes_without_source(&self) -> bool {
@@ -68,23 +80,27 @@ fn is_fresh(saved: SystemTime, now: SystemTime) -> bool {
 /// # Errors
 /// Returns any [`StoreError`] produced while reading or updating the job store.
 pub(crate) fn run(work: &Enrichment<'_, '_>, item: ItemId) -> Result<StepOutcome, StoreError> {
-    match work.enrich(item) {
-        Ok(outcome) => Ok(outcome),
-        Err(LookError::Away) => defer_job(work.store, work.job, work.now),
-        Err(LookError::Interrupted) => Ok(StepOutcome::Interrupted(work.job.target)),
-        Err(LookError::Store(error)) => Err(error),
-    }
+    let Some(item) = work.store.details_item(item)? else {
+        return complete_job(work.store, work.job, work.now);
+    };
+    let end = match work.enrich(&item) {
+        Ok(end) => end,
+        Err(LookError::Away) => WAIT,
+        Err(LookError::Interrupted) => return Ok(StepOutcome::Interrupted(work.job.target)),
+        Err(LookError::Store(error)) => return Err(error),
+    };
+    work.settle(&item, &end)
 }
 
 impl Enrichment<'_, '_> {
-    fn enrich(&self, item: ItemId) -> Result<StepOutcome, LookError> {
-        let Some(item) = self.store.details_item(item)? else {
-            return Ok(complete_job(self.store, self.job, self.now)?);
-        };
+    fn enrich(&self, item: &DetailsItem) -> Result<End, LookError> {
         // A film or show without a match and not kept shows the name of its file.
         let titled = matches!(item.kind, MatchItemKind::Film | MatchItemKind::Show);
         if titled && matches!(item.state, MatchState::None | MatchState::Review) {
-            return Ok(complete_job(self.store, self.job, self.now)?);
+            return Ok(End {
+                save: None,
+                done: true,
+            });
         }
         let mut progress = Progress {
             fresh: item.saved.is_some_and(|saved| is_fresh(saved, self.now)),
@@ -95,12 +111,20 @@ impl Enrichment<'_, '_> {
         let (beside, nfo) = self.files(&mut progress)?;
         let details = self.details(&mut progress, nfo.as_deref())?;
         let metadata = self.pictures(&mut progress, &beside, details)?;
-        self.save(&progress, &metadata)
+        // What is there is better than the same without a picture.
+        // Fresh details were asked of their provider and read their files, or the job would have stopped by now.
+        if progress.missed && progress.fresh {
+            return Err(LookError::Away);
+        }
+        Ok(End {
+            done: !progress.again && !progress.missed,
+            save: Some(metadata),
+        })
     }
 
     /// The files beside the item and the content of its NFO file.
     fn files(&self, progress: &mut Progress) -> Result<(Beside, Option<Vec<u8>>), LookError> {
-        let read = beside::look(self.store, self.source, &progress.item).and_then(|found| {
+        let read = beside::look(self.store, self.source, progress.item).and_then(|found| {
             let nfo = match &found.nfo {
                 Some(path) => self.read(path, beside::MAX_NFO_BYTES)?,
                 None => None,
@@ -210,27 +234,27 @@ impl Enrichment<'_, '_> {
         Ok(None)
     }
 
-    fn save(&self, progress: &Progress, metadata: &ItemMetadata) -> Result<StepOutcome, LookError> {
-        // What is there is better than the same without a picture.
-        // Fresh details were asked of their provider and read their files, or the job would have stopped by now.
-        if progress.missed && progress.fresh {
-            return Err(LookError::Away);
-        }
-        let again = progress.again || progress.missed;
+    /// Writes what the job ends with, unless the item changed while it ran: then the job stays as that change left it,
+    /// and runs again for what the item is now.
+    fn settle(&self, item: &DetailsItem, end: &End) -> Result<StepOutcome, StoreError> {
         let delay = backoff_delay(self.job.attempts);
         let not_before = self.now.checked_add(delay).unwrap_or(self.now);
-        let item = &progress.item;
-        let mut saved = false;
+        let mut done = false;
         self.store.write_jobs(self.now, &mut |batch| {
-            saved = batch.save_details(item.id, item.key.as_ref(), metadata)?;
-            // With another match the job stays as it is, and runs again for that one.
-            match (saved, again) {
-                (false, _) => Ok(()),
-                (true, false) => batch.complete_job(self.job.id),
-                (true, true) => batch.fail_job(self.job.id, not_before),
+            if !batch.item_is(item.id, item.key.as_ref(), item.state)? {
+                return Ok(());
+            }
+            if let Some(metadata) = &end.save {
+                batch.save_details(item.id, metadata)?;
+            }
+            done = end.done;
+            if done {
+                batch.complete_job(self.job.id)
+            } else {
+                batch.fail_job(self.job.id, not_before)
             }
         })?;
-        Ok(if saved && !again {
+        Ok(if done {
             StepOutcome::Completed(self.job.target)
         } else {
             StepOutcome::Deferred(self.job.target)

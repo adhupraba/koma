@@ -1064,23 +1064,17 @@ impl LibraryBatch<'_> {
         self.save_credits(item.0, &metadata.credits).map(|()| true)
     }
 
-    /// Saves the details of `item` and notes the time, if its key is still `key`. Tells whether it was. Details of
-    /// what the item was matched with before must not replace those of its match now.
+    /// Saves the details of `item` and notes the time. Ask [`LibraryBatch::item_is`] first: details of what the item was
+    /// matched with before must not replace those of its match now.
     ///
     /// # Errors
     /// See [`LibraryBatch`].
-    pub fn save_details(
-        &self,
-        item: ItemId,
-        key: Option<&ItemKey>,
-        metadata: &ItemMetadata,
-    ) -> Result<bool, DbError> {
-        let sql = "UPDATE items SET enriched = ?3 WHERE id = ?1 AND key IS ?2";
-        let params = (item.0, key.map(ItemKey::as_str), self.now);
-        if self.run(sql, params)? == 0 {
-            return Ok(false);
-        }
-        self.save_metadata(item, metadata)
+    pub fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), DbError> {
+        self.run(
+            "UPDATE items SET enriched = ?2 WHERE id = ?1",
+            (item.0, self.now),
+        )?;
+        self.save_metadata(item, metadata).map(drop)
     }
 
     fn save_genres(&self, item: i64, genres: &[String]) -> Result<(), DbError> {

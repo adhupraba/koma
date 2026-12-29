@@ -428,16 +428,23 @@ pub trait JobWrite {
         by_user: bool,
     ) -> Result<Option<ItemId>, StoreError>;
 
-    /// Saves the details of `item` if its key is still `key`, and notes the time. Tells whether it was.
+    /// Whether `item` is still there with this key and state. A job asks before it changes anything about an item that it
+    /// read earlier.
     ///
     /// # Errors
-    /// Fails when the store cannot be written.
-    fn save_details(
+    /// Fails when the store cannot be read.
+    fn item_is(
         &self,
         item: ItemId,
         key: Option<&ItemKey>,
-        metadata: &ItemMetadata,
+        state: MatchState,
     ) -> Result<bool, StoreError>;
+
+    /// Saves the details of `item` and notes the time.
+    ///
+    /// # Errors
+    /// Fails when the store cannot be written.
+    fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), StoreError>;
 
     /// Reads the stored key of `item` inside the current transaction.
     ///

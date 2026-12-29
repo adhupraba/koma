@@ -3035,15 +3035,12 @@ const CHANGES: &[Change] = &[
     |library| {
         let item = item_of(library, "d")?;
         library.databases.write(day(211), |batch| {
-            let key = batch.item_key(item)?;
             let metadata = ItemMetadata {
                 title: Some("The Quiet Lighthouse".to_owned()),
                 overview: Some("An overview.".to_owned()),
                 ..ItemMetadata::default()
             };
-            let saved = batch.save_details(item, key.as_ref(), &metadata)?;
-            assert!(saved);
-            Ok(())
+            batch.save_details(item, &metadata)
         })
     },
     |library| library.databases.queue_old_details(day(400)),

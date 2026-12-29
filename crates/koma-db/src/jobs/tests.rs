@@ -1100,9 +1100,7 @@ const STORE_CHECKS: [StoreCheck; 9] = [
     |s, _, i| s.folder_is_shared(i, SourceId(1), None).map(drop),
     |s, _, i| {
         s.write_jobs(day(3), &mut |batch| {
-            batch
-                .save_details(i, None, &ItemMetadata::default())
-                .map(drop)
+            batch.save_details(i, &ItemMetadata::default())
         })
     },
     |s, f, _| s.file(f).map(drop),
@@ -1119,8 +1117,8 @@ fn saves_and_reads_details(lib: &Library, item: ItemId) {
     store
         .write_jobs(day(2), &mut |batch| {
             let key = ItemKey::movie(99);
-            assert!(batch.save_details(item, Some(&key), &ItemMetadata::default())?);
-            Ok(())
+            assert!(batch.item_is(item, Some(&key), MatchState::Found)?);
+            batch.save_details(item, &ItemMetadata::default())
         })
         .unwrap();
     let details = store.details_item(item).unwrap().unwrap();
@@ -1530,11 +1528,8 @@ fn matched_film(lib: &Library, name: &str, id: u64) -> ItemId {
     film
 }
 
-fn save(lib: &Library, item: ItemId, metadata: &ItemMetadata, at: SystemTime) -> bool {
-    lib.write(at, |batch| {
-        let key = batch.item_key(item)?;
-        batch.save_details(item, key.as_ref(), metadata)
-    })
+fn save(lib: &Library, item: ItemId, metadata: &ItemMetadata, at: SystemTime) {
+    lib.write(at, |batch| batch.save_details(item, metadata));
 }
 
 /// Details that lack nothing that would bring them back early.
@@ -1699,37 +1694,36 @@ fn a_double_episode_gives_its_file_once() {
 fn details_are_saved_with_their_time() {
     let lib = Library::new();
     let film = matched_film(&lib, "a", 7);
-    assert!(save(&lib, film, &complete(), day(5)));
+    save(&lib, film, &complete(), day(5));
     assert_eq!(details_item(&lib, film).saved, Some(day(5)));
     let stored = lib.databases.item_details(film).unwrap().unwrap().metadata;
     assert_eq!(stored.overview.as_deref(), Some("An overview."));
-    assert!(save(&lib, film, &complete(), day(9)));
+    save(&lib, film, &complete(), day(9));
     assert_eq!(details_item(&lib, film).saved, Some(day(9)));
     // A title without a match has details too.
     let (_, kept) = lib.add_film("b", stat(2, day(1)));
-    assert!(save(&lib, kept, &complete(), day(5)));
-    assert!(!save(&lib, ItemId(999), &complete(), day(5)));
+    save(&lib, kept, &complete(), day(5));
+    assert_eq!(details_item(&lib, kept).saved, Some(day(5)));
+    save(&lib, ItemId(999), &complete(), day(5));
 }
 
 #[test]
-fn details_of_another_match_are_not_saved() {
+fn an_item_is_what_it_was_read_as() {
     let lib = Library::new();
     let film = matched_film(&lib, "a", 7);
     let (_, bare) = lib.add_film("b", stat(2, day(1)));
-    let try_save = |item, key: Option<ItemKey>| {
-        lib.write(day(5), |batch| {
-            batch.save_details(item, key.as_ref(), &complete())
-        })
+    let is = |item, key: Option<ItemKey>, state| {
+        lib.write(day(5), |batch| batch.item_is(item, key.as_ref(), state))
     };
-    assert!(!try_save(film, Some(ItemKey::movie(8))));
-    assert!(!try_save(film, None));
-    assert!(!try_save(bare, Some(ItemKey::movie(7))));
-    for item in [film, bare] {
-        assert_eq!(details_item(&lib, item).saved, None);
-        let stored = lib.databases.item_details(item).unwrap().unwrap().metadata;
-        assert_eq!(stored.overview, None);
-    }
-    assert!(try_save(bare, None));
+    let seven = Some(ItemKey::movie(7));
+    assert!(is(film, seven.clone(), MatchState::Found));
+    assert!(!is(film, Some(ItemKey::movie(8)), MatchState::Found));
+    assert!(!is(film, None, MatchState::Found));
+    assert!(!is(film, seven.clone(), MatchState::Chosen));
+    assert!(is(bare, None, MatchState::None));
+    assert!(!is(bare, seven, MatchState::None));
+    assert!(!is(bare, None, MatchState::Review));
+    assert!(!is(ItemId(999), None, MatchState::None));
 }
 
 #[test]
@@ -1748,11 +1742,11 @@ fn forgotten_details_have_no_time() {
 fn a_new_key_makes_saved_details_old() {
     let lib = Library::new();
     // A kept film that gets a match; details of its files are not those of the match.
-    let (file, film) = lib.add_film("a", stat(1, day(1)));
+    let (copy, film) = lib.add_film("a", stat(1, day(1)));
     lib.write(day(1), |batch| batch.keep_name(film));
     save(&lib, film, &complete(), day(5));
     // The first fingerprint gives it a key.
-    fingerprinted(&lib, file, 1);
+    fingerprinted(&lib, copy, 1);
     assert_eq!(details_item(&lib, film).saved, None);
     save(&lib, film, &complete(), day(5));
     matched(&lib, film, &ItemKey::movie(7), true);
@@ -1786,9 +1780,24 @@ fn old_details_are_queued_and_new_ones_are_not() {
         save(&lib, film, &complete(), now - age);
         films.push(film);
     }
-    // Never saved: its job came with its match.
-    matched_film(&lib, "never", 9);
     assert_eq!(old_at(&lib, now), [films[0], films[2]]);
+}
+
+#[test]
+fn a_title_that_was_never_saved_and_lost_its_job_is_queued() {
+    let lib = Library::new();
+    let now = day(1000);
+    let matched_one = matched_film(&lib, "a", 7);
+    let (_, kept) = lib.add_film("b", stat(2, day(1)));
+    lib.write(day(1), |batch| batch.keep_name(kept));
+    // Neither looked at, nor sure: these get nothing.
+    let (_, unsure) = lib.add_film("c", stat(3, day(1)));
+    lib.write(day(1), |batch| batch.needs_review(unsure));
+    lib.add_film("d", stat(4, day(1)));
+    assert_eq!(old_at(&lib, now), [matched_one, kept]);
+    // Once saved, a kept title has nothing that gets old.
+    save(&lib, kept, &complete(), now);
+    assert_eq!(old_at(&lib, now), [matched_one]);
 }
 
 #[test]

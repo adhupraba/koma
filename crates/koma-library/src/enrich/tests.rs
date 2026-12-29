@@ -813,6 +813,51 @@ fn a_match_that_changed_meanwhile_is_not_overwritten() {
 }
 
 #[test]
+fn a_match_made_while_a_title_in_review_is_read_keeps_its_job() {
+    let db = TestDb::new();
+    let item = add(&db, ItemKind::Film, "Glass/Glass.mkv");
+    db.databases
+        .write(ts(1), |batch| batch.needs_review(item))
+        .unwrap();
+    queue(&db, item);
+    let store = InterceptStore::new(&db.databases).after_details_item(|| {
+        db.databases
+            .write(ts(5), |batch| {
+                batch.set_match(item, &ItemKey::movie(7), true)
+            })
+            .unwrap();
+    });
+    let (media, details, pictures) = (beside(&[]), knows(), FakePictures::new());
+    let run = run(&media, &details, &pictures);
+    let outcome = run.on(&store, RunPolicy::default(), ts(9));
+    assert_eq!(outcome, Ok(deferred(item)));
+    assert_eq!(run.at(&db, ts(9)), completed(item));
+    assert_eq!(saved(&db, item), Some(ts(9)));
+}
+
+#[test]
+fn a_failure_for_the_old_match_does_not_hold_up_the_new_one() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    saved_at(&db, item, ts(9));
+    failed(&db, 3);
+    let details = Meanwhile {
+        inner: offline(),
+        change: Mutex::new(Some(Box::new(|| {
+            db.databases
+                .write(ts(5), |batch| {
+                    batch.set_match(item, &ItemKey::movie(8), true)
+                })
+                .unwrap();
+        }))),
+    };
+    let (media, pictures) = (beside(&[]), FakePictures::new());
+    let run = run(&media, &details, &pictures);
+    assert_eq!(run.at(&db, ts(100)), deferred(item));
+    assert_eq!(attempts(&db, item), Some(0));
+}
+
+#[test]
 fn an_item_that_went_away_meanwhile() {
     let db = TestDb::new();
     queue(&db, ItemId(999));

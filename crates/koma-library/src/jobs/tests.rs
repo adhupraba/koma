@@ -121,8 +121,12 @@ pub(crate) struct InterceptStore<'a> {
     pre_choose_on_match: Mutex<Option<(ItemId, ItemKey)>>,
     saw_false: AtomicBool,
     details_item_gone: bool,
+    after_details_item: Mutex<Option<Hook<'a>>>,
     fail_op: Mutex<Option<usize>>,
 }
+
+/// Something that happens to the library while a job runs.
+type Hook<'a> = Box<dyn FnOnce() + Send + 'a>;
 
 impl<'a> InterceptStore<'a> {
     pub(crate) fn new(inner: &'a Databases) -> InterceptStore<'a> {
@@ -135,8 +139,18 @@ impl<'a> InterceptStore<'a> {
             pre_choose_on_match: Mutex::new(None),
             saw_false: AtomicBool::new(false),
             details_item_gone: false,
+            after_details_item: Mutex::new(None),
             fail_op: Mutex::new(None),
         }
+    }
+
+    /// Runs `change` once, right after an item was read for its details.
+    pub(crate) fn after_details_item(
+        self,
+        change: impl FnOnce() + Send + 'a,
+    ) -> InterceptStore<'a> {
+        *self.after_details_item.lock().unwrap() = Some(Box::new(change));
+        self
     }
 
     fn with_forced_false(mut self) -> InterceptStore<'a> {
@@ -199,8 +213,8 @@ impl<'a> InterceptStore<'a> {
     }
 }
 
-struct InterceptWrite<'a> {
-    store: &'a InterceptStore<'a>,
+struct InterceptWrite<'a, 's> {
+    store: &'a InterceptStore<'s>,
     inner: &'a dyn JobWrite,
     force_false: bool,
 }
@@ -234,7 +248,11 @@ impl JobStore for InterceptStore<'_> {
         if self.details_item_gone {
             return Ok(None);
         }
-        JobStore::details_item(self.inner, item)
+        let read = JobStore::details_item(self.inner, item);
+        if let Some(change) = self.after_details_item.lock().unwrap().take() {
+            change();
+        }
+        read
     }
 
     fn folder_is_shared(
@@ -287,7 +305,7 @@ impl JobStore for InterceptStore<'_> {
     }
 }
 
-impl JobWrite for InterceptWrite<'_> {
+impl JobWrite for InterceptWrite<'_, '_> {
     fn set_fingerprint(
         &self,
         file: FileId,
@@ -356,14 +374,19 @@ impl JobWrite for InterceptWrite<'_> {
         self.inner.enqueue_matches_for_file(path)
     }
 
-    fn save_details(
+    fn item_is(
         &self,
         item: ItemId,
         key: Option<&ItemKey>,
-        metadata: &ItemMetadata,
+        state: MatchState,
     ) -> Result<bool, StoreError> {
         self.store.tick()?;
-        self.inner.save_details(item, key, metadata)
+        self.inner.item_is(item, key, state)
+    }
+
+    fn save_details(&self, item: ItemId, metadata: &ItemMetadata) -> Result<(), StoreError> {
+        self.store.tick()?;
+        self.inner.save_details(item, metadata)
     }
 
     fn needs_review(&self, item: ItemId) -> Result<(), StoreError> {

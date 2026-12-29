@@ -553,11 +553,7 @@ pub(crate) fn complete_job(
     Ok(StepOutcome::Completed(job.target))
 }
 
-pub(crate) fn defer_job(
-    store: &dyn JobStore,
-    job: Job,
-    now: SystemTime,
-) -> Result<StepOutcome, StoreError> {
+fn defer_job(store: &dyn JobStore, job: Job, now: SystemTime) -> Result<StepOutcome, StoreError> {
     let not_before = now.checked_add(backoff_delay(job.attempts)).unwrap_or(now);
     store.write_jobs(now, &mut |batch| batch.fail_job(job.id, not_before))?;
     Ok(StepOutcome::Deferred(job.target))
