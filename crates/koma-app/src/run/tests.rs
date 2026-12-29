@@ -310,6 +310,20 @@ fn run_and_look(case: &Case, look: &dyn Fn(Option<&DiskCache>)) -> Ended {
     run(&Launch::default(), "0.1.0", &host).unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn the_cache_folder_is_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let case = Case::new();
+    run_and_look(&case, &|_| {});
+    let mode = fs::metadata(case.dirs().cache)
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
 #[test]
 fn the_session_gets_the_picture_store() {
     let case = Case::new();

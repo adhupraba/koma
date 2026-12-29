@@ -8,8 +8,10 @@ use std::time::Instant;
 use anyhow::Context;
 use koma_artwork::STORE_BYTES;
 use koma_core::Redacted;
-use koma_net::DiskCache;
-use koma_platform::{AppDirs, DirsError, HandoverError, InstanceError, resolve_launch_path};
+use koma_net::{CacheError, DiskCache};
+use koma_platform::{
+    AppDirs, DirsError, HandoverError, InstanceError, create_private, resolve_launch_path,
+};
 use tracing::Level;
 
 use crate::cli::Launch;
@@ -155,9 +157,12 @@ fn run_in_session(
 }
 
 /// The store of pictures in the folder `artwork` of the cache folder. None when that cannot be used: Koma starts without
-/// pictures then, which are not worth a failed start.
+/// pictures then, which are not worth a failed start. The cache folder is made for the user only, when it is not there
+/// yet: the store holds posters, also copies of the user's own picture files.
 fn open_pictures(cache: &Path) -> Option<DiskCache> {
-    DiskCache::open(&cache.join("artwork"), STORE_BYTES)
+    create_private(cache)
+        .map_err(CacheError::from)
+        .and_then(|()| DiskCache::open(&cache.join("artwork"), STORE_BYTES))
         .inspect_err(|error| tracing::warn!(?error, "cannot use the picture store"))
         .ok()
 }
