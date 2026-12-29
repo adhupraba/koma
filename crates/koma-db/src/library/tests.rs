@@ -1862,6 +1862,49 @@ fn episode_of(
 }
 
 #[test]
+fn an_episode_that_gets_another_number_keeps_the_time_of_its_show() {
+    let library = Library::new();
+    let show = library.write(day(1), |batch| {
+        batch.add_show(&show_key("bloom"), "Bloom", None)
+    });
+    let (file, _) = episode_of(&library, show, 1, "e1", 1, day(1));
+    library.gone(file, day(2));
+    episode_of(&library, show, 2, "e2", 1, day(5));
+    assert_eq!(show_days(&library), ["1"]);
+
+    // Of an episode in two parts the other one stays, so no episode is deleted that would tell the show its time.
+    let library = Library::new();
+    let show = library.write(day(1), |batch| {
+        batch.add_show(&show_key("bloom"), "Bloom", None)
+    });
+    let (file, first) = episode_of(&library, show, 1, "p1", 1, day(1));
+    let second = library.change("p2", 2, day(1));
+    library.write(day(1), |batch| batch.add_part(first, second, 2));
+    library.gone(file, day(2));
+    episode_of(&library, show, 2, "e2", 1, day(5));
+    assert_eq!(show_days(&library), ["1"]);
+}
+
+#[test]
+fn an_episode_that_goes_to_another_show_takes_its_time_along() {
+    let library = Library::new();
+    let [first, second] = ["bloom", "apple"]
+        .map(|name| library.write(day(1), |batch| batch.add_show(&show_key(name), name, None)));
+    episode_of(&library, first, 1, "e1", 1, day(1));
+    let (_, moved) = episode_of(&library, first, 2, "e2", 2, day(3));
+    episode_of(&library, second, 1, "a1", 3, day(2));
+    assert_eq!(show_days(&library), ["3", "2"]);
+    // Episodes move only with their whole show today, so this writes what the trigger is there for.
+    sqlite::lock(&library.databases.library)
+        .execute(
+            "UPDATE items SET show = ?1 WHERE id = ?2",
+            [second.0, moved.0],
+        )
+        .unwrap();
+    assert_eq!(show_days(&library), ["1", "3"]);
+}
+
+#[test]
 fn the_time_of_a_show_is_that_of_its_latest_episode() {
     let library = Library::new();
     let add_show =
@@ -2350,6 +2393,16 @@ fn a_film_in_parts_can_be_kept() {
     assert_eq!(library.key_of(item).as_deref(), Some(key(1).as_str()));
     assert_eq!(chosen(&library), both);
 
+    // Kept when only the second part has been read.
+    let library = Library::new();
+    let item = parts(&library);
+    read(&library, 2);
+    keep(&library, item);
+    assert_eq!(library.items(), ["parts|chosen|cd1 1.1, cd2 1.2"]);
+    assert_eq!(library.key_of(item), None);
+    read(&library, 1);
+    assert_eq!(chosen(&library), both);
+
     // In a new library, whichever part is read first.
     for order in [[1, 2], [2, 1]] {
         let library = Library::new();
@@ -2422,6 +2475,12 @@ fn a_show_that_is_taken_back_takes_its_episodes_along() {
     }
     chosen_by_user(&library, chosen, &ItemKey::episode(7, 1, 2));
     chosen_by_user(&library, elsewhere, &ItemKey::episode(9, 1, 3));
+    // A show whose name comes first, with an episode that was matched to one of this match.
+    let other = library.write(day(1), |batch| {
+        batch.add_show(&show_key("apple"), "Apple", None)
+    });
+    let (_, strayed) = episode_of(&library, other, 9, "a1", 5, day(1));
+    library.matched(strayed, &ItemKey::episode(7, 1, 9), day(1));
     user.set_favourite(&ItemKey::show(7), true).unwrap();
     library.watch(&ItemKey::episode(7, 1, 2));
     describe(&library, show);
@@ -2435,6 +2494,8 @@ fn a_show_that_is_taken_back_takes_its_episodes_along() {
             "e1|none|0",
             "e2|none|0",
             "e3|chosen|1",
+            "Apple|none|0",
+            "a1|found|1",
             "e1 better|none|0"
         ]
     );
@@ -2458,6 +2519,12 @@ fn a_show_that_is_taken_back_takes_its_episodes_along() {
     chosen_by_user(&library, show, &ItemKey::show(8));
     let waiting = library.databases.show_episodes_to_match(show).unwrap();
     assert_eq!(waiting.len(), 3);
+
+    // An episode that was taken back is not chosen any more, so new content brings no choice with it.
+    let file = library.change("e2", 30, day(3));
+    library.fingerprint(file, 30, day(3));
+    let choice = user.choice(key(30).as_str(), "1:2");
+    assert_eq!(choice, Ok(None));
 }
 
 #[test]
@@ -2470,7 +2537,11 @@ fn none_on_a_show_without_a_match_leaves_its_episodes() {
     let (_, chosen) = episode_of(&library, show, 2, "e2", 2, day(1));
     library.matched(found, &ItemKey::episode(7, 1, 1), day(1));
     chosen_by_user(&library, chosen, &ItemKey::episode(7, 1, 2));
+    // Details without a match, as from a file beside the videos, are not those of a wrong one.
+    describe(&library, show);
     keep(&library, show);
+    let overview = details(&library, show).overview;
+    assert_eq!(overview.as_deref(), Some("An overview."));
     let sql = "SELECT state, key FROM items ORDER BY id";
     assert_eq!(
         library.rows(sql),

@@ -637,6 +637,11 @@ fn a_match_is_taken_back_as_a_whole_or_not_at_all() {
     let film = ItemKey::movie(1);
     mark(user, &film, true);
     user.choose("file:1:aa", ":", film.as_str()).unwrap();
+    // These stay: another episode of the same content, and other content.
+    let other = [("file:1:aa", "1:2"), ("file:2:bb", ":")];
+    for (item, episode) in other {
+        user.choose(item, episode, film.as_str()).unwrap();
+    }
     let back = TakenBack {
         choices: vec![("file:1:aa".to_owned(), ":".to_owned())],
         states: vec![(film.as_str().to_owned(), "file:1:aa".to_owned())],
@@ -662,4 +667,8 @@ fn a_match_is_taken_back_as_a_whole_or_not_at_all() {
     user.take_back(&back).unwrap();
     assert_eq!(choice(user), None);
     assert_eq!(count(user), 2);
+    for (item, episode) in other {
+        let choice = user.choice(item, episode).unwrap();
+        assert_eq!(choice.as_deref(), Some(film.as_str()));
+    }
 }

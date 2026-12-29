@@ -568,7 +568,7 @@ impl LibraryBatch<'_> {
                 "SELECT content, ",
                 episode!(),
                 " FROM item_files JOIN files ON files.id = file JOIN items ON items.id = item
-                WHERE item = ?1 AND content IS NOT NULL ORDER BY version, part"
+                WHERE item = ?1 AND content IS NOT NULL ORDER BY part"
             );
             let contents = all(&self.library, sql, [item], |row| {
                 <(String, String)>::try_from(row)

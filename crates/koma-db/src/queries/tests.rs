@@ -2498,6 +2498,7 @@ fn item_details_checks_boundaries_and_cascade() {
         "UPDATE items SET wash_rgb = -1 WHERE id = ?1",
         "UPDATE items SET wash_rgb = 16777216 WHERE id = ?1",
         "INSERT INTO item_genres (item, genre) VALUES (?1, '')",
+        "INSERT INTO credits (item, place, role, name) VALUES (?1, 1, 'cast', '')",
     ] {
         assert_eq!(
             DbFile::Library.sqlite(conn.execute(sql, [film.0])),
@@ -2552,6 +2553,29 @@ fn item_details_checks_boundaries_and_cascade() {
         )
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[test]
+fn the_credits_of_one_item_are_not_those_of_another() {
+    let library = Library::new();
+    let films = [
+        (library.film("Glass Harbour", 1994, 1), "Bo Lind"),
+        (library.film("Paper Tide", 2001, 2), "Zed Harrow"),
+    ];
+    for (film, name) in films {
+        let metadata = ItemMetadata {
+            credits: vec![credit(name, CreditRole::Cast, None, None)],
+            ..ItemMetadata::default()
+        };
+        library.write(1, |batch| {
+            assert_eq!(batch.save_metadata(film, &metadata), Ok(true));
+        });
+    }
+    for (film, name) in films {
+        let details = library.databases.item_details(film).unwrap().unwrap();
+        let expected = [credit(name, CreditRole::Cast, None, None)];
+        assert_eq!(details.metadata.credits, expected);
+    }
 }
 
 #[test]
