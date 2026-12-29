@@ -2342,3 +2342,18 @@ fn retry_source_wakes_every_kind() {
         assert!(still_waiting.contains(&expected), "missing {expected:?}");
     }
 }
+
+#[test]
+fn playing_item_is_reported_through_job_traits() {
+    let lib = Library::new();
+    let item = lib.write(day(1), |batch| batch.add_item(ItemKind::Film, "Film", None));
+    assert_eq!(lib.databases.set_playing(Some(item)), Ok(None));
+    assert_eq!(JobStore::playing_item(&lib.databases), Some(item));
+    JobStore::write_jobs(&lib.databases, day(1), &mut |batch| {
+        assert_eq!(batch.playing_item(), Some(item));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(lib.databases.set_playing(None), Ok(None));
+    assert_eq!(JobStore::playing_item(&lib.databases), None);
+}

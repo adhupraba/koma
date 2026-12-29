@@ -3846,6 +3846,22 @@ fn two_hundred_files_a_step() {
     assert_eq!(library.databases.clean_up(day(90)), Ok(false));
     assert!(library.items().is_empty());
 
+    // 200 removed-source files alone finish in one step.
+    let library = Library::new();
+    let other = library.databases.user().add_source("Old", "/old").unwrap();
+    for idx in 0..200_u64 {
+        let name = format!("q{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&VPath::new(other, &name).unwrap(), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)
+        });
+    }
+    library.databases.user().remove_source(other).unwrap();
+    library.listed(library.source, day(90));
+    assert_eq!(library.databases.clean_up(day(90)), Ok(false));
+    assert!(library.items().is_empty());
+
     // 200 removed-source files + 1 missing file returns `true` and cleans the missing file next.
     let library = Library::new();
     let other = library.databases.user().add_source("Old", "/old").unwrap();
