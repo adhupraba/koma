@@ -17,6 +17,7 @@ A cinema house at showtime: warm plum-black rooms, velvet surfaces, ivory type a
 | `velvet` | #2A1820 | `--velvet` | sheets, tiles, artwork placeholders |
 | `velvet-raised` | #3A2230 | `--velvet-2` | top of tile gradients, raised surfaces |
 | `velvet-high` | #4A2C3C | `--velvet-3` | cast placeholder faces |
+| `tile-fill` | 160°, `velvet-raised` → `velvet` | — | tiles without a picture: sources and folders |
 | `surface-control` | `ivory` @ 6% | — | fields, chips, segmented controls, select buttons, ghost buttons (8%) |
 | `surface-hover` | `ivory` @ 5–14% | — | hover fills on rows, icon buttons and menu items |
 | `surface-round` | `ivory` @ 5% | — | round buttons of detail pages |
@@ -198,6 +199,15 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `shelf-inset` | 6 top, 12 bottom | around the cards of a shelf, for their focus rings |
 | `page-top`, `grid-top` | 104, 32 | above a page's title; between that and a grid |
 | `row-head-gap` | 16 | between a row's heading and its shelf |
+| `head-gap`, `page-head-gap` | 24, 36 | beside a page's title; below the Files page's head |
+| `page-bottom`, `folder-top` | 72, 96 | below the last of a page; above a folder page's title |
+| `section-top`, `section-gap`, `list-head-gap` | 28, 18, 8 | above a section of a folder page (and below a grid); between a heading and its grid, or its rows |
+| `note-top`, `note-width` | 56, 560 | what a page says in place of its content |
+| `tools-bottom` | 4 | below the buttons beside a page's title |
+| `tile-inset`, `status-gap`, `status-dot` | 18, 8, 8 | inside a source's tile |
+| `tile-name-height`, `tile-texts-height` | 31, 50 | the name, or name and line, below a tile |
+| `list-row-height`, `list-row-icon` | 64, 44 | rows of a list and their icon's box |
+| `list-inset`, `list-gap`, `list-line-gap` | 12, 20, 4 | inside a row |
 | `card-gap`, `card-line-gap` | 10, 3 | below a card's picture; between its title and subtitle |
 | `card-lift` | 3 | how far the picture of a poster card rises under the pointer |
 | `splash-gap` | 22 | between the wordmark and the bulbs of the splash |
@@ -221,6 +231,7 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `toast` | 52 high, 36 from the bottom, inset 20 start, 10 end, gap 16 | toasts; they rise 12 (`toast-drop`) |
 | `tooltip-inset` | 10 × 6 | tooltips |
 | `icon-*` | round 20, bar 19, menu 18, field 17, button label 16 (14 small), tick 15, check 14, caret 13, window buttons 15 flat and 12 round (drawn as the next odd number of display pixels, so that their thin lines are sharp) | icons by where they are; in a menu they stand in a column of 20 (`icon-menu-column`) |
+| `icon-source`, `icon-tile`, `icon-list-row`, `icon-note` | 30, 38, 20, 64 | on a source's tile, a folder's tile, in a list row, above an empty folder's words |
 
 ## 7. Radius and elevation
 
@@ -305,5 +316,5 @@ buttons; **fill** for play/pause, transport and active states. Main glyphs: `mag
 `speaker-high`, `subtitles`, `list-numbers`, `gear-six`, `picture-in-picture`, `corners-out`, `check-circle`,
 `heart`, `list-plus`, `film-strip`, `folder-simple`, `folder-star`, `books`, `film-slate`, `television-simple`.
 Controls, menus and window buttons also use `caret-right`, `caret-down`, `check`, `x`, `minus`, `square`, `copy`,
-`sliders-horizontal`, `plus`, `keyboard` and `info`. Bundled so far are the ones that `koma-ui` uses
+`sliders-horizontal`, `plus`, `keyboard`, `info`, `desktop`, `file-video`, `prohibit` and `star`. Bundled so far are the ones that `koma-ui` uses
 ([README](../../crates/koma-ui/README.md#fonts-and-icons)).

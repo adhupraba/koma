@@ -4,8 +4,8 @@ Koma's interface in Slint ([ADR-0003](../../docs/adr/0003-slint-ui-with-skia-wgp
 the Marquee design ([ADR-0007](../../docs/adr/0007-centralised-theme-tokens.md)), the components and overlays, and the
 plain Rust modules that decide what the shell does
 ([step 7 design](../../docs/superpowers/specs/2026-12-23-koma-ui-step7-design.md)). The shell around the screens is there
-(top bar, page host, lists, splash); the screens themselves follow in step 11. `examples/gallery.rs` shows everything with
-made-up content.
+(top bar, page host, lists, splash), and of the screens the Files and folder pages; the others follow in step 11.
+`examples/gallery.rs` shows everything with made-up content.
 
 ## Public API
 Rust modules, without Slint types; times are passed in, so none reads a clock:
@@ -31,6 +31,11 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `chrome` — `button_order` of the window buttons ([ADR-0020](../../docs/adr/0020-window-chrome-and-resizing.md)) from the
   desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
   `bind::show_window_buttons` shows them.
+- `files` — `FilesPage` and `FolderPage`: the view-models of the Files page and of one folder page. They take the
+  library's answers (`data`, `listing`, `files`) and the states of the sources in any order and drop what is older;
+  `show` gives what to draw and where the focus goes when entries moved, `chosen` what an element asks for
+  (`FilesIntent`), and `due` with `next_wake` the toast that follows "Try again". Time is passed in. `Debug` of
+  `FilesIntent` has no paths (ADR-0028). Names are drawn as they are, on one line.
 - `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
 - `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which
   opens the confirm sheet and remembers what it asked: `acted` gives the kind that was shown if the action was chosen,
@@ -43,18 +48,21 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 - `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceKind`, `SourceTile`, `FilesData`,
   `FolderData` (`TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
   `returned`), over types of `koma-core`. The data of a page carries the number of its `visit`. `Debug` leaves out names,
-  titles and paths (ADR-0028). No page shows them yet.
+  titles and paths (ADR-0028).
 - `strings` — `Strings`: Fluent messages from `i18n/en/koma.ftl`, with English for missing keys and a pseudo-locale.
 - `shell` — `Shell` joins the focus engine, the pages, the overlays and the key map, and gives the owner an `Event` for
   what it does not do itself (including `Event::SheetClosed(name)` when a sheet starts closing; `sheet_is_open` tells an
-  owner that may have missed it). `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
+  owner that may have missed it). `focused_in` says which element of a page has or had the focus, and `renamed` moves
+  the focus with an item whose number in a list has changed. `open_tab` and `open_page` change the pages, and Back closes the current one when no layer is
   open; `open_main_menu` opens the menu of the top bar, whose choices are events of their own; `reduced` combines the in-app setting and the system's. After an `Event::Chosen` of a `keep_open` item,
   the owner calls `refresh_menu` with the new items: the level, the focus and the scroll position stay.
 
 With Slint types:
 - `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
   result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`;
-  `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global.
+  `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global. `show_files`
+  and `show_folder` draw a view-model on the page with that focus scope; what is chosen there arrives at
+  `FilesBridge.chosen`.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
@@ -66,13 +74,14 @@ Slint:
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
   `CheckBox`, `Slider`, `Field`, `Select`, `Card` (a picture with two lines, all of it one
   button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
-  `TooltipArea` (gives a control a tooltip),
+  `Tile` and `ListRow` (of the Files and folder pages), `TooltipArea` (gives a control a tooltip),
   `ScrollArea` (clips and scrolls, for pages, sheets and menus, with a bar that can be dragged).
 - `ui/overlays/` — `ConfirmSheet` and `NoticeSheet` (both a `Sheet` with their words), `Dialogs`, `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
-- `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`
-  and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
+- `ui/pages/` — `Screen`, the content of a page by its kind, with `FilesScreen`, `FolderScreen` and `FilesBridge`.
+- `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`,
+  `Rows` and `Grid` (only the items near the visible part exist), `Splash`, `WindowButtons`, and the globals `PageBridge`,
   `ListBridge` and `WindowBridge` (order and style of the window buttons, the window's state, and the space that a row at the
   top of the window keeps free for them). While a
   sheet or menu covers it (`PageBridge.covered`), Slint keeps the page as one picture and redraws it only when it changes.
@@ -120,6 +129,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
   gamepad's dead zone, repeat times and turn threshold are constants in `src/input.rs`: they describe the input, not the
   look.
 - An opener has the focus before its layer opens: `Control` focuses itself before `clicked`.
+- A folder page is shown (`show_folder`) as soon as it is open, also while nothing is known: a page without an element
+  gives the focus to none.
 - A page calls `FocusBridge.inserted(scope)` from its `init`, else arrow keys wait for its elements for ever. Elements
   that exist before the `Bridge` need no call unless they are in the main scope.
 - Scope 1 is the top bar (`shell::BAR`), 8 the window buttons (`focus::WINDOW`), pages have scopes from 10 on, and those
@@ -274,7 +285,8 @@ Where the catalogue gives a range, there is one token per element with the mock-
 those of an element in `tests/test-window.slint` that has them as properties: that titles are not cut off, that the ring of a
 square element is square and that a close button keeps its fill under the pointer. The rest of the look (glass, shadows, that
 the bulbs of the spinner do not glow, text as drawn) is checked by eye in the
-gallery: `cargo run -p koma-ui --example gallery` opens a normal window. Its Films page has 10,000 items, and its Shows page
+gallery: `cargo run -p koma-ui --example gallery` opens a normal window. The buttons on its Home page open the Files and
+folder pages in each state. Its Films page has 10,000 items, and its Shows page
 has all controls and the switches for reduced motion, the pseudo-locale and the flat window buttons of Windows. On Linux it
 follows the desktop's button order and reduced motion. It includes `src/bind.rs` as a module of its own,
 because its window is another Slint component than the interface's. It was compared with the mock-up on Linux on 2026-12-23, at
