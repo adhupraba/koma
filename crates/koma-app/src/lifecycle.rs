@@ -7,7 +7,7 @@ use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use koma_db::DbError;
 
@@ -181,6 +181,20 @@ impl StartupDriver {
             }
         }
     }
+}
+
+/// Joins the start-up worker and then the artwork workers, both within one `limit`. A late artwork worker keeps nothing
+/// open (ADR-0072) and is only logged, by the service: the result is that of the start-up worker, whatever `artwork`
+/// answers.
+pub fn join_workers(
+    limit: Duration,
+    startup: impl FnOnce(Duration) -> (bool, Option<StartupOutcome>),
+    artwork: impl FnOnce(Duration) -> bool,
+) -> (bool, Option<StartupOutcome>) {
+    let began = Instant::now();
+    let result = startup(limit);
+    artwork(limit.saturating_sub(began.elapsed()));
+    result
 }
 
 type OpenFn = Box<dyn FnOnce() -> StartupOutcome + Send>;

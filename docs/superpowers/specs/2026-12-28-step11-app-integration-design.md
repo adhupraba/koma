@@ -143,6 +143,11 @@ The workers are interrupted before the wait for `koma-store`, because all thread
 
 If a worker was not joined, the databases stay open and the lock stays held until the process ends. The watchdog stays armed until then, also while the C exit handlers run, and ends the process with `abort`. ADR-0066 has the reasons.
 
+> **Note, 2026-12-29:** stage 1 stops the artwork service. In stage 3 the start-up worker and the artwork workers share
+> the 500 ms, and a late artwork worker does not keep the databases open
+> ([ADR-0072](../../adr/0072-a-late-artwork-worker-does-not-keep-the-databases-open.md)). At `RenderingTeardown` the
+> service gives up its textures before the wait for the GPU.
+
 The renderer comes before the `Player` because its import cache can hold textures whose images belong to FFmpeg's frame pool. In `koma-viewer` Slint's
 `RenderingTeardown` clears the images and the renderer and polls the device until the GPU is idle, the event loop returns, and only then the `Player` goes, followed by a second poll. `koma-app` does the same.
 
@@ -164,6 +169,8 @@ Read in the code on 2026-12-28. Each gap is closed in the pull request that firs
 > **Note, 2026-12-29:** pull request 6a gives `koma-render` the upload memory of a picture with its texture
 > (`StagedPicture`) and adds the picture queue and texture cache to `koma-artwork`. The copies in the rendering notifier
 > follow in pull request 6b.
+>
+> **Note, 2026-12-29:** pull request 6b copies them in the rendering notifier, which closes the gap of step 6.
 
 **Schema.** `schema.rs` says that version 1 may still change because no released Koma opens the files. That ends with pull request 1: a developer's or tester's real `user.db` exists from
 then on. Every later change of either file is a new numbered migration with a fixture test ([ADR-0027](../../adr/0027-data-lifecycle.md)) **[Call]**.
@@ -200,6 +207,9 @@ Each has its own plan, written when its turn comes, and its own review. The muta
 > **Note, 2026-12-29:** pull request 6 is split into 6a (picture sizes, queue, texture cache, upload memory) and 6b (the
 > threads, the frame and the wiring in `koma-app`)
 > ([plan](../plans/2026-12-29-phase1-step11-6-artwork-service.md), D1).
+>
+> **Note, 2026-12-29:** 6b is built: the service with its two threads, the copies in the notifier and the wiring. No screen
+> asks for a picture yet (pull request 8), and `missing` only logs until pull request 7.
 
 Playback (10) comes before Home and the detail pages: it carries the largest risk, gives their buttons something to do, and ends the second program early.
 Pull request 9 is early for the same reason: if real cards miss the frame budget, the later screens are built with the fix.

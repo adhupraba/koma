@@ -16,8 +16,8 @@ pub use blurhash::{DEFAULT_COMPONENTS_X, DEFAULT_COMPONENTS_Y, decode_blurhash, 
 pub use cache::{Added, PictureCache, PictureId, TEXTURE_BYTES};
 pub use colour::{HOUSE_RGB, MAX_WASH_LUMINANCE, extract_wash_rgb, mix_room_rgb, wcag_contrast};
 pub use decode::{
-    DecodedImage, MAX_DECODED_BYTES, MAX_IMAGE_DIM, SizeBucket, decode_to, decode_whole,
-    target_pixels,
+    DecodedImage, FullPicture, MAX_DECODED_BYTES, MAX_IMAGE_DIM, SizeBucket, decode_full,
+    decode_to, decode_whole, target_pixels,
 };
 pub use local::{LocalArtworkRole, classify_local_artwork, find_local_artwork};
 pub use queue::{FRAME_BYTES, FRAME_PICTURES, PictureQueue, READY_BYTES, Wanted};

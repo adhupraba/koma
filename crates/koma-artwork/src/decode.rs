@@ -228,6 +228,41 @@ fn middle(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
     )
 }
 
+/// A decoded picture that is not cropped and scaled yet.
+pub struct FullPicture(DynamicImage);
+
+/// The first step of [`decode_to`], for a caller that may give up between the two: decoding takes most of the time of a
+/// large picture.
+///
+/// # Errors
+/// As [`decode_to`].
+pub fn decode_full(bytes: &[u8]) -> Result<FullPicture, ArtworkError> {
+    decode(bytes).map(FullPicture)
+}
+
+impl FullPicture {
+    /// The second step of [`decode_to`]: the picture for a box of physical pixels.
+    #[must_use]
+    pub fn fit_to(self, size: (u32, u32)) -> DecodedImage {
+        let image = self.0;
+        let (width, height) = (image.width(), image.height());
+        let (box_width, box_height) = (size.0.max(1), size.1.max(1));
+        // One of the two is the whole side, as the cards' `image-fit: cover` shows it.
+        let cut_width = cut(height, box_width, box_height, width);
+        let cut_height = cut(width, box_height, box_width, height);
+        // Cropped before it is scaled, so that the picture in between stays small; the decoded one is freed here.
+        let cropped = middle(image, cut_width, cut_height);
+        let too_large =
+            cut_width.saturating_sub(box_width) != 0 || cut_height.saturating_sub(box_height) != 0;
+        let shown = if too_large {
+            cropped.resize_exact(box_width, box_height, FilterType::Triangle)
+        } else {
+            cropped
+        };
+        rgba_of(&shown)
+    }
+}
+
 /// Decodes a picture to show in a box of physical pixels: cropped in the middle to the shape of the box, scaled down if
 /// it is larger, never enlarged. A box without pixels counts as one of 1 px on that side.
 ///
@@ -235,22 +270,7 @@ fn middle(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
 /// Returns [`ArtworkError::Limit`] when dimensions or decoded RGBA8 size exceed the ADR-0026 limits, and
 /// [`ArtworkError::InvalidImage`] for unsupported formats or corrupt data.
 pub fn decode_to(bytes: &[u8], size: (u32, u32)) -> Result<DecodedImage, ArtworkError> {
-    let image = decode(bytes)?;
-    let (width, height) = (image.width(), image.height());
-    let (box_width, box_height) = (size.0.max(1), size.1.max(1));
-    // One of the two is the whole side, as the cards' `image-fit: cover` shows it.
-    let cut_width = cut(height, box_width, box_height, width);
-    let cut_height = cut(width, box_height, box_width, height);
-    // Cropped before it is scaled, so that the picture in between stays small; the decoded one is freed here.
-    let cropped = middle(image, cut_width, cut_height);
-    let too_large =
-        cut_width.saturating_sub(box_width) != 0 || cut_height.saturating_sub(box_height) != 0;
-    let shown = if too_large {
-        cropped.resize_exact(box_width, box_height, FilterType::Triangle)
-    } else {
-        cropped
-    };
-    Ok(rgba_of(&shown))
+    decode_full(bytes).map(|picture| picture.fit_to(size))
 }
 
 /// `side * numerator / denominator`, rounded, at least 1 and at most `most`.
@@ -467,6 +487,18 @@ pub(crate) mod tests {
     const GREEN: [u8; 4] = [30, 190, 40, 255];
     const BLUE: [u8; 4] = [50, 60, 180, 255];
     const GLASS: [u8; 4] = [210, 220, 70, 128];
+
+    #[test]
+    fn decoding_and_scaling_are_two_steps() {
+        let full = decode_full(&make_png(200, 100, RED)).unwrap();
+        let shown = full.fit_to((48, 72));
+        assert_eq!(size_of(&shown), (48, 72));
+        assert_eq!(pixel(&shown, 47, 71), RED);
+        assert_eq!(
+            decode_full(b"not a picture").err(),
+            Some(ArtworkError::InvalidImage)
+        );
+    }
 
     #[test]
     fn boxes_match_the_theme() {
