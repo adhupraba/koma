@@ -2,22 +2,43 @@
 
 Koma's artwork pipeline ([design](../../docs/superpowers/specs/2026-12-25-koma-artwork-design.md),
 [design doc §8.4](../../docs/superpowers/specs/2026-12-01-koma-design.md#84-artwork)). Handles recognised local
-artwork filenames, header-first bounded decoding and resizing, `BlurHash` placeholders, contrast-clamped room wash
-colours, 256 MiB VRAM LRU budget tracking, and the store that fetches, checks and keeps pictures over `koma-net`
-([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)).
+artwork filenames, header-first bounded decoding, cropping and scaling, `BlurHash` placeholders, contrast-clamped room
+wash colours, the queue of the pictures that pages ask for, the cache of those on the GPU, and the store that fetches,
+checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)).
 
 ## Public API
 - `LocalArtworkRole`, `classify_local_artwork`, `find_local_artwork` (`local`).
-- `SizeBucket`, `DecodedImage`, `MAX_IMAGE_DIM`, `MAX_DECODED_BYTES`, `target_pixels`, `decode_and_resize`
+- `SizeBucket`, `DecodedImage`, `MAX_IMAGE_DIM`, `MAX_DECODED_BYTES`, `target_pixels`, `decode_to`, `decode_whole`
   (`decode`).
 - `DEFAULT_COMPONENTS_X`, `DEFAULT_COMPONENTS_Y`, `encode_blurhash`, `decode_blurhash` (`blurhash`).
 - `HOUSE_RGB`, `MAX_WASH_LUMINANCE`, `extract_wash_rgb`, `mix_room_rgb`, `wcag_contrast` (`colour`).
-- `DEFAULT_VRAM_BUDGET_BYTES`, `TextureBudget` (`budget`).
+- `PictureId`, `PictureCache`, `Added`, `TEXTURE_BYTES` (`cache`).
+- `Wanted`, `PictureQueue`, `READY_BYTES`, `FRAME_BYTES`, `FRAME_PICTURES` (`queue`).
 - `Pictures` (implements `koma_core::PictureStore`), `STORE_BYTES`, `ArtworkAsset`, `process_bytes` (`store`).
 - `ArtworkError` (root).
 
 ## Invariants
 - `#![forbid(unsafe_code)]`; blocking by design, no Tokio runtime (ADR-0031).
+- A `SizeBucket` is the size of a picture on the screen: `Row` 48 x 72, `Candidate` 72 x 108, `Profile` 72 x 72,
+  `UpNext` 150 x 84, `Shelf` 150 x 225, `Grid` 168 x 252, `Still` 320 x 180, `OneSheet` 380 x 570 and `Backdrop`
+  1920 x 1080, at scale 1. Skia filters without mipmaps, so a picture much larger than its box aliases. A test compares
+  the boxes that have a token with `size.slint`. Episode cards and shelf tiles use `Still`, the poster of narrow windows uses
+  `OneSheet`; genre signs (330 x 130) use `Still` and are drawn 3 % larger than their picture.
+- `decode_to` crops in the middle to the shape of the box, as the cards' `image-fit: cover` does, and then scales down
+  what is still larger than the box. It enlarges nothing. So a picture never has more pixels than its box.
+- The placeholder and the colour of a stored picture come from `decode_whole`: the whole picture, scaled to fit into
+  200 x 300, not from what a card crops.
+- A `PictureId` is the key of the store and the size in physical pixels.
+- `PictureQueue` holds one list of wanted pictures, in the order in which they matter; a caller with several pages joins
+  their lists. A new list replaces the old one and keeps the state of what is in both. Nothing starts while 16 MiB or more are ready to upload. A frame takes at most
+  8 MiB and 64 pictures, but at least one picture. A picture whose load brought nothing is not tried again until it leaves
+  the list or `retry` names its item.
+- `PictureCache` holds the values on the GPU within a byte limit (`TEXTURE_BYTES`, 256 MiB). It evicts what was used
+  longest ago, never an id in `keep`. When the kept pictures leave no room, the new one is refused and nothing is evicted
+  for it.
+- **[Verify]** `PictureCache::add` of 64 list rows into a full cache stays under 0.2 ms. Not measured yet (V-127 in the
+  [verify register](../../docs/verify-register.md)).
+- **[Verify]** One picture never needs more than 500 ms to decode and scale. Not measured yet (V-126).
 - Only recognised artwork filenames with `jpg`, `jpeg`, `png`, or `webp` extensions are matched; arbitrary image
   files are never treated as artwork (design doc §8.4).
 - Header dimensions, PNG ancillary chunks, and decoded RGBA8 size are checked against `MAX_IMAGE_DIM` (8,192 px)
@@ -43,3 +64,7 @@ colours, 256 MiB VRAM LRU budget tracking, and the store that fetches, checks an
 
 ## How to test
 `cargo test -p koma-artwork`.
+
+`cargo run --release -p koma-artwork --example measure -- make <folder>` writes test pictures of noise (the progressive
+JPEG files need `python3` with Pillow), `... -- decode <folder>` times every picture into every box on one and two
+threads with the peak memory, and `... -- cache` times `PictureCache::add` with a full cache of list rows.

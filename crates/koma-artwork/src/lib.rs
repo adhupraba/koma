@@ -1,6 +1,6 @@
-//! Koma's artwork pipeline: recognised local filenames, bounded decode/resize, `BlurHash`, room wash colours,
-//! the 256 MiB texture cache, and the store that fetches, checks and keeps pictures (ADR-0026, ADR-0028, ADR-0029,
-//! ADR-0071).
+//! Koma's artwork pipeline: recognised local filenames, bounded decode, crop and scale, `BlurHash`, room wash colours,
+//! the queue of the pictures that pages ask for, the cache of those on the GPU, and the store that fetches, checks and
+//! keeps pictures (ADR-0026, ADR-0028, ADR-0029, ADR-0071).
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 

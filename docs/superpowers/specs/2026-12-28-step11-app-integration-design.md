@@ -63,6 +63,10 @@ Goals:
 
 A view-model gets data and gives back an intent. It knows neither a database nor a thread. `koma-app` turns intents into requests to its workers.
 
+> **Note, 2026-12-29:** the picture queue and the texture cache are plain state in `koma-artwork`, not queues of
+> `koma-app`, so that their mutants link no FFmpeg; the threads stay in `koma-app`
+> ([plan of pull request 6](../plans/2026-12-29-phase1-step11-6-artwork-service.md), D2).
+
 ### 4.2 Threads
 Standard threads with a name and channels, no Tokio: [ADR-0066](../../adr/0066-named-threads-instead-of-tokio.md) has the reasons and the alternatives.
 
@@ -101,6 +105,11 @@ Options for the way from a decoded picture to the screen:
 
 At most 8 MiB are copied per frame **[Call]**, to be measured in pull request 6. Until then a card shows its `BlurHash` colour, and the picture fades in. Textures count against the 256 MiB
 `TextureBudget` of `koma-artwork`.
+
+> **Note, 2026-12-29:** a frame copies at most 8 MiB and at most 64 pictures, but at least one (D12). `PictureCache`
+> replaces `TextureBudget`: it never evicts a picture that a page wants, and refuses a new one when those fill the budget
+> (D9). Each picture has its own upload buffer
+> ([plan of pull request 6](../plans/2026-12-29-phase1-step11-6-artwork-service.md)). The measurement is still to be made.
 
 Files: today artwork lives only in the network cache for 7 days. A store in the cache folder keeps the original files by hash without a time limit and
 evicts by size, least recently used first (1 GiB **[Call]**). The database holds the hash.
@@ -151,6 +160,10 @@ Read in the code on 2026-12-28. Each gap is closed in the pull request that firs
 | `koma-ui` | the shell, but no screen and no view-model | 2, 8 to 20 |
 | `koma-app` | everything of ADR-0028, start-up, shutdown, workers | 1, 2, 20 |
 
+> **Note, 2026-12-29:** pull request 6a gives `koma-render` the upload memory of a picture with its texture
+> (`StagedPicture`) and adds the picture queue and texture cache to `koma-artwork`. The copies in the rendering notifier
+> follow in pull request 6b.
+
 **Schema.** `schema.rs` says that version 1 may still change because no released Koma opens the files. That ends with pull request 1: a developer's or tester's real `user.db` exists from
 then on. Every later change of either file is a new numbered migration with a fixture test ([ADR-0027](../../adr/0027-data-lifecycle.md)) **[Call]**.
 
@@ -182,6 +195,10 @@ Each has its own plan, written when its turn comes, and its own review. The muta
 | 20 | Settings, About with notices, diagnostics export, safe mode, update notice | 7, 10 | 300 |
 | 21 | Gamepads | 11, 13 | 200 |
 | 22 | S2 scenario on both Linux displays, visual checks, fixes; closes step 11 on Linux | all | 150 |
+
+> **Note, 2026-12-29:** pull request 6 is split into 6a (picture sizes, queue, texture cache, upload memory) and 6b (the
+> threads, the frame and the wiring in `koma-app`)
+> ([plan](../plans/2026-12-29-phase1-step11-6-artwork-service.md), D1).
 
 Playback (10) comes before Home and the detail pages: it carries the largest risk, gives their buttons something to do, and ends the second program early.
 Pull request 9 is early for the same reason: if real cards miss the frame budget, the later screens are built with the fix.

@@ -4,6 +4,12 @@
 > `Pictures` (module `store`) fetches, checks and keeps pictures in a store of 2 GiB, a picture from the network for
 > at most 180 days ([ADR-0071](../../adr/0071-details-and-pictures-kept-for-180-days.md),
 > [crate README](../../../crates/koma-artwork/README.md)).
+>
+> **Note, 2026-12-29:** the module `budget` (`TextureBudget`) is gone: `PictureCache` (module `cache`) holds the
+> textures and never evicts a picture that a page wants, and `PictureQueue` (module `queue`) holds what pages ask for.
+> The boxes of `SizeBucket` are now the sizes on the screen, `decode_to` crops to the shape of the box before it scales,
+> and placeholder and colour come from the whole picture (`decode_whole`)
+> ([plan](../plans/2026-12-29-phase1-step11-6-artwork-service.md), D3, D5, D9).
 
 Date: 2026-12-25
 Status: Accepted (implemented in phase 1 step 9-3)
