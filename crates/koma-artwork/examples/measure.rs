@@ -292,19 +292,20 @@ fn time_adds(full: usize, bytes: u64, kept: usize) -> (Vec<f64>, usize) {
 }
 
 /// The criterion is a p99 of 0.2 ms over the steps, each with its shortest time of [`REPEATS`] runs. The largest of
-/// these shows a step that is slow every time; the longest single call also shows one that is slow once.
+/// these shows a step that is slow every time; the longest single call of each run also shows one that is slow once, as
+/// the growth of the map is, which need not come at the same step in each run.
 fn cache() {
     let (width, height) = target_pixels(SizeBucket::Row, 1.33);
     let bytes = u64::from(width) * u64::from(height) * 4;
     let full = usize::try_from(TEXTURE_BYTES / bytes).unwrap_or_default();
     for (case, kept) in [("nothing kept", 0), ("the oldest kept", FRAME_PICTURES)] {
         let mut least = vec![f64::INFINITY; ADDS];
-        let (mut longest, mut refused) = (0.0_f64, 0);
+        let (mut longest, mut refused) = (Vec::with_capacity(REPEATS), 0);
         for _ in 0..REPEATS {
             let (times, filled_refused) = time_adds(full, bytes, kept);
+            longest.push(format!("{:.3}", times.iter().copied().fold(0.0, f64::max)));
             for (least, time) in least.iter_mut().zip(times) {
                 *least = least.min(time);
-                longest = longest.max(time);
             }
             refused += filled_refused;
         }
@@ -312,10 +313,11 @@ fn cache() {
         println!(
             "add {FRAME_PICTURES} rows of {width} x {height} into {full} ({case}, {refused} refused while filling), \
              shortest of {REPEATS} runs for each step: median {:.3} ms, p99 {:.3} ms (at most 0.2), largest {:.3} ms; \
-             longest single call {longest:.3} ms",
+             longest single call of each run {} ms",
             at(&least, 50),
             at(&least, 99),
-            at(&least, 100)
+            at(&least, 100),
+            longest.join(", ")
         );
     }
 }

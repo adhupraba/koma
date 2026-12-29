@@ -362,5 +362,6 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   submit, directly and staged, with the time to fill the staging buffer. `... --example measure art` times what the UI
   thread does in one frame for its pictures (posters, list rows, one backdrop): recording the copies, retiring the
   textures of earlier frames and submitting, which also frees what the GPU is done with. It runs 60 frames a second, alone
-  and with 4K texture copies, beside two threads that stage pictures, and times staging each. Slint's own work for new
+  and with 4K texture copies (whose submit is timed apart too), waits for the GPU only when three frames are open,
+  beside two threads that stage pictures, and times staging each. Slint's own work for new
   textures is not in it.
