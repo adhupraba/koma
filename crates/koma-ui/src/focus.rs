@@ -321,6 +321,27 @@ impl FocusEngine {
         self.focus.as_ref()
     }
 
+    /// The element of `scope` that has the focus, or had it last.
+    #[must_use]
+    pub fn held(&self, scope: Scope) -> Option<&str> {
+        let kept = self.focus.iter().chain(&self.wishes).chain(&self.before);
+        let saved = self.saved.iter().flat_map(|(_, targets)| targets);
+        let mut all = kept.chain(saved);
+        all.find(|target| target.scope == scope)
+            .map(|target| target.id.as_str())
+    }
+
+    /// The element of `scope` that was called `from` is now called `to`: what remembers it goes with it.
+    pub fn rename(&mut self, scope: Scope, from: &str, to: &str) {
+        let kept = self.focus.iter_mut().chain(&mut self.wishes);
+        let saved = self.saved.iter_mut().flat_map(|(_, targets)| targets);
+        for target in kept.chain(&mut self.before).chain(saved) {
+            if target.scope == scope && target.id == from {
+                to.clone_into(&mut target.id);
+            }
+        }
+    }
+
     /// A key was pressed, also one that moves nothing: the ring shows.
     pub fn key_pressed(&mut self) {
         self.ring = true;
@@ -1646,5 +1667,32 @@ mod tests {
         assert_eq!(census(&mut engine, &nodes).target, target(SHEET, "b"));
         engine.request(Direction::Down);
         assert_eq!(census(&mut engine, &nodes).target, target(TOAST, "undo"));
+    }
+
+    #[test]
+    fn the_focus_of_a_scope_is_known_and_follows_a_new_name() {
+        let mut engine = engine();
+        engine.gained(PAGE, "b");
+        assert_eq!(engine.held(PAGE), Some("b"));
+        assert_eq!(engine.held(SHEET), None);
+        engine.rename(PAGE, "b", "c");
+        assert_eq!(engine.focus().cloned(), target(PAGE, "c"));
+        // In the bar, the page's last element is remembered. One of another scope keeps its name.
+        engine.gained(BAR, "c");
+        assert_eq!(engine.held(PAGE), Some("c"));
+        engine.rename(PAGE, "c", "b");
+        assert_eq!(engine.held(PAGE), Some("b"));
+        assert_eq!(engine.focus().cloned(), target(BAR, "c"));
+        engine.gained(PAGE, "c");
+        // While a sheet covers the page, the focus comes back to the new name.
+        assert!(engine.set_scopes(&[BAR, PAGE, SHEET]));
+        assert_eq!(engine.held(PAGE), Some("c"));
+        engine.rename(PAGE, "c", "b");
+        assert_eq!(engine.held(PAGE), Some("b"));
+        assert!(engine.set_scopes(&[BAR, PAGE]));
+        // Also while the census that gives it back still runs.
+        assert_eq!(engine.held(PAGE), Some("b"));
+        engine.rename(PAGE, "b", "a");
+        assert_eq!(census(&mut engine, &window()).target, target(PAGE, "a"));
     }
 }

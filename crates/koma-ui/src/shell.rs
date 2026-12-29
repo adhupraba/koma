@@ -521,6 +521,32 @@ impl Shell {
         });
     }
 
+    /// The element of `scope` that has the focus, or had it last, also in a page that is covered.
+    #[must_use]
+    pub fn focused_in(&self, scope: Scope) -> Option<&str> {
+        self.focus.held(scope)
+    }
+
+    /// The element of `scope` that was called `from` is now called `to`, as when the rows of a list move. The focus
+    /// stays with it, and nothing scrolls.
+    pub fn renamed(&mut self, scope: Scope, from: &str, to: &str) {
+        let focus = self.focus.focus();
+        let focused = focus.is_some_and(|focus| focus.scope == scope && focus.id == from);
+        self.focus.rename(scope, from, to);
+        if !focused {
+            return;
+        }
+        self.aim();
+        // An item without an element takes the focus when it has one; until then the window takes the keys.
+        let missing = list::cell_of(to).is_some_and(|(name, index)| {
+            let mut lists = self.lists.iter();
+            lists.any(|list| list.scope == scope && list.id == name && !list.shown.contains(&index))
+        });
+        if missing {
+            self.state.park += 1;
+        }
+    }
+
     /// A page or an overlay exists since the last turn, in its closed form: it opens, and its elements can take the
     /// focus.
     pub fn inserted(&mut self, scope: Scope, now: Duration) {
@@ -1960,5 +1986,38 @@ mod tests {
         let menu = shell.open_menu(items(), anchor(), ms(0));
         let chosen = Event::Chosen { menu, token: 10 };
         assert_eq!(shell.choose_in_menu("0/0", ms(0)), Some(chosen));
+    }
+
+    #[test]
+    fn a_renamed_element_takes_the_focus_without_a_scroll() {
+        let mut shell = shell();
+        let before = shell.focus_state();
+        assert_eq!(shell.focused_in(PAGE), Some("a"));
+        shell.renamed(PAGE, "a", "b");
+        let after = shell.focus_state();
+        assert_eq!(after.target, Some(target(PAGE, "b")));
+        assert_eq!(
+            (after.serial, after.show, after.park),
+            (before.serial + 1, 0, before.park)
+        );
+        // One that does not have the focus changes nothing, nor the same name in another scope.
+        shell.renamed(PAGE, "a", "x");
+        shell.renamed(BAR, "b", "x");
+        assert_eq!(shell.focus_state(), after);
+    }
+
+    #[test]
+    fn a_renamed_item_without_an_element_leaves_the_keys_to_the_window() {
+        let mut shell = shell();
+        shell.list_shows(PAGE, "rows", 0..3, 10);
+        shell.list_shows(PAGE, "other", 5..9, 10);
+        shell.gained(PAGE, "rows/1", KeyUse::Plain);
+        let park = shell.focus_state().park;
+        shell.renamed(PAGE, "rows/1", "rows/7");
+        assert_eq!(shell.focus_state().park, park + 1);
+        assert_eq!(shell.focus_state().target, Some(target(PAGE, "rows/7")));
+        // It has an element.
+        shell.renamed(PAGE, "rows/7", "rows/2");
+        assert_eq!(shell.focus_state().park, park + 1);
     }
 }
