@@ -344,8 +344,8 @@ pub fn find(&self, ids: &ExternalIds, kind: SearchKind, interrupt: &Interrupt) -
 ### Task 7: Joining NFO and Providers (`koma-metadata`)
 **Files:** `crates/koma-metadata/src/merge.rs`, new `crates/koma-metadata/src/catalogue.rs`, `lib.rs`
 
-- [ ] `merge.rs`: carry `released`. `rank_artwork` sorts stably by the language rank, the source, then likes, most first; area and address go out of the order, so the order of the provider stays (D18).
-- [ ] `catalogue.rs`:
+- [x] `merge.rs`: carry `released`. `rank_artwork` sorts stably by the language rank, the source, then likes, most first; area and address go out of the order, so the order of the provider stays (D18).
+- [x] `catalogue.rs`:
 
 ```rust
 /// Everything that is known about a title, from its NFO file, TMDB and Fanart.tv.
@@ -353,17 +353,17 @@ pub struct Catalogue<'a> { tmdb: &'a TmdbClient<'a>, fanart: &'a FanartClient<'a
 impl DetailsSource for Catalogue<'_> { … }
 ```
 
-- [ ] `hint`: take the first document of the kind (`<movie>` for a film, `<tvshow>` for a show). With a TMDB id call `fetch_movie` or `fetch_show`: when it answers, the id gives the key; when the error `is_final`, go on (D14). Then `find` with the other ids. The title and year always come along. Any other error goes through `map_search_error`, so the match waits. A file that cannot be read gives `NfoHint::default()` and a `debug` line without its name.
-- [ ] `details`, by `request.kind`:
+- [x] `hint`: take the first document of the kind (`<movie>` for a film, `<tvshow>` for a show). With a TMDB id call `fetch_movie` or `fetch_show`: when it answers, the id gives the key; when the error `is_final`, go on (D14). Then `find` with the other ids. The title and year always come along. Any other error goes through `map_search_error`, so the match waits. A file that cannot be read gives `NfoHint::default()` and a `debug` line without its name.
+- [x] `details`, by `request.kind`:
   - Film and Other: the first `<movie>`; `fetch_movie` for `TmdbId::Movie`.
   - Show: the first `<tvshow>`; `fetch_show` for `TmdbId::Show`.
   - Episode: the `<episodedetails>` with the season and number of the file name, else the only one there is; `fetch_season` for `TmdbId::Episode`, and in it the episode with the number of the **key**. The JSON cache of 24 hours makes this one request for each season.
   - An id of another kind than the item, and `local_only`, ask nobody.
-- [ ] D15 for films and shows, before merging: `fn describes(nfo: &ExternalIds, id: TmdbId, provider: Option<&ExternalIds>, chosen: bool) -> bool`. Compare the TMDB ids when the NFO file has one; else the IMDb ids, else those of TheTVDB, when both sides have one; else the answer is `!chosen`. Without a match (a kept title) the NFO file is always used. With `local_only` there is no `provider`, so only the TMDB ids can be compared.
-- [ ] D7: an error that `is_final` is `None`. Everything else goes through `map_search_error`, now `pub(crate)`.
-- [ ] D19: `fanart` is asked with the TMDB id of the film or the TheTVDB id of the show, if `[Poster, Backdrop, ClearLogo]` has one without a candidate in the wanted language. `Interrupted` is passed on; any other failure, also a missing key, gives no pictures and a `debug` line.
-- [ ] D20: one function `shown(Vec<PersonCredit>) -> Vec<PersonCredit>` over the list `[(Cast, 15), (Director, 2), (Writer, 3), (Music, 2), (Editor, 2)]`.
-- [ ] Then the three metadata types become `Details`: addresses by `ArtworkKind` (`Still` goes to `backdrops`), photos beside the credits.
+- [x] D15 for films and shows, before merging: `fn describes(nfo: &ExternalIds, id: TmdbId, provider: Option<&ExternalIds>, chosen: bool) -> bool`. Compare the TMDB ids when the NFO file has one; else the IMDb ids, else those of TheTVDB, when both sides have one; else the answer is `!chosen`. Without a match (a kept title) the NFO file is always used. With `local_only` there is no `provider`, so only the TMDB ids can be compared.
+- [x] D7: an error that `is_final` is `None`. Everything else goes through `map_search_error`, now `pub(crate)`.
+- [x] D19: `fanart` is asked with the TMDB id of the film or the TheTVDB id of the show, if `[Poster, Backdrop, ClearLogo]` has one without a candidate in the wanted language. `Interrupted` is passed on; any other failure, also a missing key, gives no pictures and a `debug` line.
+- [x] D20: one function `shown(Vec<PersonCredit>) -> Vec<PersonCredit>` over the list `[(Cast, 15), (Director, 2), (Writer, 3), (Music, 2), (Editor, 2)]`.
+- [x] Then the three metadata types become `Details`: addresses by `ArtworkKind` (`Still` goes to `backdrops`), photos beside the credits.
 
 **Tests:** `an_nfo_id_is_asked_for_once` (hint and details send one request), `an_nfo_id_that_answers_404_goes_on_to_the_other_ids`, `a_dead_id_alone_leaves_the_title`, `an_nfo_id_waits_when_tmdb_is_away`, `an_nfo_with_an_imdb_id_is_looked_up`, `a_broken_nfo_says_nothing`, `an_nfo_of_another_kind_is_not_used`, `the_nfo_wins_field_by_field`, `an_nfo_of_another_title_is_not_used`, `an_nfo_with_only_an_imdb_id_does_not_override_a_choice` (online: another IMDb id, the same one; the same for TheTVDB), `offline_it_does_not_either` (`local_only` and `chosen`; not chosen it is used), `an_nfo_without_ids_does_not_override_a_choice`, `a_kept_title_uses_its_nfo`, `local_only_asks_nobody`, `without_an_id_nobody_is_asked` (the fake client has no request), `an_episode_comes_from_its_season` (two episodes, one request), `a_double_episode_takes_its_own_document`, `a_deleted_title_has_no_details` (404; its NFO file is still used), `fanart_is_asked_only_for_what_is_missing`, `a_failure_of_fanart_does_not_matter`, `tmdb_first_then_fanart`, `credits_are_limited_and_ordered`, `each_failure_has_its_kind`, `an_interrupt_stops_every_request`.
 

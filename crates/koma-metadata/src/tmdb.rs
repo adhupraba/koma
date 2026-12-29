@@ -342,7 +342,7 @@ fn append_params(url: &str, has_query: bool, params: &[(&str, &str)]) -> String 
     format!("{url}{sep}{}", query.finish())
 }
 
-fn map_search_error(err: MetadataError) -> SearchError {
+pub(crate) fn map_search_error(err: MetadataError) -> SearchError {
     match err {
         MetadataError::Network(NetError::Interrupted) => SearchError::Interrupted,
         MetadataError::Network(NetError::Offline) | MetadataError::MissingKey => {

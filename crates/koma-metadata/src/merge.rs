@@ -1,8 +1,8 @@
 //! Metadata merge rules and artwork ranking.
 //!
 //! Local NFO fields take precedence over TMDB where present. Fanart.tv supplements clear logos, clearart, extra
-//! backdrops and posters. Artwork candidates are deduplicated by URL and ranked by preferred language match, likes
-//! descending, and pixel area descending.
+//! backdrops and posters. Artwork candidates are deduplicated by URL and ranked by preferred language match, source
+//! and likes.
 
 use std::collections::HashSet;
 
@@ -113,8 +113,10 @@ pub fn merge_episode(
 }
 
 /// Ranks and deduplicates artwork candidates across mixed [`ArtworkKind`] values (callers should filter by kind
-/// first when selecting a single role). Sorting runs before deduplication so richer metadata wins when a URL
-/// appears multiple times.
+/// first when selecting a single role): the preferred language, then no language, then the others; within one of
+/// these the NFO file, TMDB and Fanart.tv; then the likes. Equals keep their order, so that the first choice of a
+/// provider stays first. Sorting runs before deduplication so that the better entry wins when a URL appears
+/// multiple times.
 #[must_use]
 pub fn rank_artwork(
     mut candidates: Vec<ArtworkCandidate>,
@@ -124,9 +126,8 @@ pub fn rank_artwork(
     candidates.sort_by(|a, b| {
         language_rank(a.language.as_deref(), pref)
             .cmp(&language_rank(b.language.as_deref(), pref))
+            .then_with(|| a.source.cmp(&b.source))
             .then_with(|| b.likes.cmp(&a.likes))
-            .then_with(|| pixel_area(b).cmp(&pixel_area(a)))
-            .then_with(|| a.url.cmp(&b.url))
     });
     let mut seen = HashSet::new();
     candidates.retain(|item| seen.insert(item.url.clone()));
@@ -141,7 +142,7 @@ fn merge_ids(primary: ExternalIds, fallback: ExternalIds) -> ExternalIds {
     }
 }
 
-fn lang_prefix(lang: &str) -> Option<&str> {
+pub(crate) fn lang_prefix(lang: &str) -> Option<&str> {
     let head = match lang.split_once(['-', '_']) {
         Some((prefix, _)) => prefix,
         None => lang,
@@ -150,7 +151,8 @@ fn lang_prefix(lang: &str) -> Option<&str> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
-fn language_rank(candidate_lang: Option<&str>, preferred_prefix: Option<&str>) -> u8 {
+/// 0 for the preferred language, 1 for no language, 2 for another.
+pub(crate) fn language_rank(candidate_lang: Option<&str>, preferred_prefix: Option<&str>) -> u8 {
     let Some(candidate_prefix) = candidate_lang.and_then(lang_prefix) else {
         return 1;
     };
@@ -159,10 +161,6 @@ fn language_rank(candidate_lang: Option<&str>, preferred_prefix: Option<&str>) -
     } else {
         2
     }
-}
-
-fn pixel_area(candidate: &ArtworkCandidate) -> u64 {
-    u64::from(candidate.width.unwrap_or(0)).saturating_mul(u64::from(candidate.height.unwrap_or(0)))
 }
 
 #[cfg(test)]
@@ -337,39 +335,75 @@ mod tests {
     }
 
     #[test]
-    fn rank_artwork_deduplicates_and_orders_by_language_likes_and_area() {
+    fn rank_artwork_orders_by_language_then_source_then_likes() {
+        let from = |source, url: &str, lang, likes| ArtworkCandidate {
+            source,
+            ..art(url, lang, 500, 750, likes)
+        };
         let ranked = rank_artwork(
             vec![
-                art("https://a.test/fr.jpg", Some("fr"), 2000, 3000, 99),
-                art("https://a.test/neutral.jpg", None, 1000, 1500, 10),
-                art("https://a.test/en-b-small.jpg", Some("en"), 500, 750, 5),
-                art("https://a.test/en-a-small.jpg", Some("en"), 500, 750, 5),
-                art(
-                    "https://a.test/en-z-large.jpg",
-                    Some("en-US"),
-                    1000,
-                    1500,
-                    5,
-                ),
-                art("https://a.test/en-liked.jpg", Some("en"), 500, 750, 20),
-                art("https://a.test/en-liked.jpg", Some("en"), 500, 750, 20),
+                from(ArtworkSource::Fanart, "fanart-en-few", Some("en"), 1),
+                from(ArtworkSource::Fanart, "fanart-none", None, 99),
+                from(ArtworkSource::Tmdb, "tmdb-fr", Some("fr"), 0),
+                from(ArtworkSource::Tmdb, "tmdb-none", None, 0),
+                from(ArtworkSource::Fanart, "fanart-en-many", Some("en-US"), 20),
+                from(ArtworkSource::Tmdb, "tmdb-en", Some("en"), 0),
+                from(ArtworkSource::Nfo, "nfo-en", Some("en"), 0),
             ],
             "en-GB",
         );
         let urls: Vec<&str> = ranked.iter().map(|c| c.url.as_str()).collect();
         assert_eq!(
             urls,
-            vec![
-                "https://a.test/en-liked.jpg",
-                "https://a.test/en-z-large.jpg",
-                "https://a.test/en-a-small.jpg",
-                "https://a.test/en-b-small.jpg",
-                "https://a.test/neutral.jpg",
-                "https://a.test/fr.jpg",
+            [
+                "nfo-en",
+                "tmdb-en",
+                "fanart-en-many",
+                "fanart-en-few",
+                "tmdb-none",
+                "fanart-none",
+                "tmdb-fr",
             ]
         );
+    }
 
-        // Duplicate URL keeps the richer entry even when the weaker copy arrives first.
+    #[test]
+    fn rank_artwork_keeps_the_order_of_the_provider_among_equals() {
+        // Neither the size nor the address decides: the first is the provider's first choice.
+        let ranked = rank_artwork(
+            vec![
+                art("w780/z.jpg", Some("en"), 10, 15, 0),
+                art("original/a.jpg", Some("en"), 1000, 1500, 0),
+                art("m.jpg", Some("en"), 500, 750, 0),
+            ],
+            "en",
+        );
+        let urls: Vec<&str> = ranked.iter().map(|c| c.url.as_str()).collect();
+        assert_eq!(urls, ["w780/z.jpg", "original/a.jpg", "m.jpg"]);
+    }
+
+    #[test]
+    fn rank_artwork_keeps_the_order_of_many_equals() {
+        // A sort that is not stable keeps the order of a short list, so this one is long and mixed.
+        let language = |number: usize| number.is_multiple_of(3).then_some("en");
+        let ranked = rank_artwork(
+            (0..90)
+                .map(|number| art(&format!("{number}"), language(number), 1, 1, 0))
+                .collect(),
+            "en",
+        );
+        let urls: Vec<String> = ranked.into_iter().map(|c| c.url).collect();
+        let expected: Vec<String> = (0..90)
+            .step_by(3)
+            .chain((0..90).filter(|number: &usize| !number.is_multiple_of(3)))
+            .map(|number| format!("{number}"))
+            .collect();
+        assert_eq!(urls, expected);
+    }
+
+    #[test]
+    fn rank_artwork_keeps_one_of_each_address() {
+        // The better of the two stays, even when it comes second.
         let dedup = rank_artwork(
             vec![
                 art("https://a.test/dup.jpg", Some("en_US"), 0, 0, 0),
@@ -379,7 +413,6 @@ mod tests {
         );
         assert_eq!(dedup.len(), 1);
         assert_eq!(dedup[0].likes, 15);
-        assert_eq!(dedup[0].width, Some(1000));
 
         // Empty preferred_lang must not promote Some("") above real languages or None.
         let empty_pref = rank_artwork(
