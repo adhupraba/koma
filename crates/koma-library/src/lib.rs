@@ -4,8 +4,6 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-// The jobs use it from the next commit.
-#[allow(dead_code)]
 mod beside;
 pub mod fingerprint;
 pub mod jobs;

@@ -551,7 +551,7 @@ pub(crate) fn read_small(source: SourceLookup<'_>, path: &VPath, limit: usize, i
 ### Task 12: The NFO File Decides the Match (`koma-library`)
 **Files:** `crates/koma-library/src/jobs.rs`, `jobs/tests.rs`
 
-- [ ] `JobServices` gets one field; without it everything stays as it is today:
+- [x] `JobServices` gets one field; without it everything stays as it is today:
 
 ```rust
 /// What the enrichment needs. Without it, enrichment jobs stay queued and matching ignores NFO files.
@@ -564,15 +564,15 @@ pub struct EnrichServices<'a> {
 }
 ```
 
-- [ ] `run_match` for films and shows, before the search: `details_item`, `look`, `read_small` (1 MiB), `hint` (D14). `Away` defers the job: a search without the NFO file could find another title, and nothing would ask again. An NFO file or folder that cannot be read counts as none (D28), and the search goes on. An error of `hint` is treated as one of `search`.
-- [ ] A key in the hint is accepted at once. Otherwise search with the title and year of the hint and give the same to `score::decide`. When that is not accepted, or there is no title in the hint, do it with those of the item; skip this when both are the same. Only the last answer can send the title to review. What follows `Decision::Accepted` becomes a function `accept` for both.
-- [ ] Nothing is queued here for the details: the triggers do it (D8), and a title in review has none (D10).
+- [x] `run_match` for films and shows, before the search: `details_item`, `look`, `read_small` (1 MiB), `hint` (D14). `Away` defers the job: a search without the NFO file could find another title, and nothing would ask again. An NFO file or folder that cannot be read counts as none (D28), and the search goes on. An error of `hint` is treated as one of `search`.
+- [x] A key in the hint is accepted at once. Otherwise search with the title and year of the hint and give the same to `score::decide`. When that is not accepted, or there is no title in the hint, do it with those of the item; skip this when both are the same. Only the last answer can send the title to review. What follows `Decision::Accepted` becomes a function `accept` for both.
+- [x] Nothing is queued here for the details: the triggers do it (D8), and a title in review has none (D10).
 
 **Tests:** `an_nfo_id_matches_without_a_search`, `an_nfo_id_of_a_show_matches_its_episodes`, `a_title_in_an_nfo_is_searched_first`, `the_file_name_is_tried_when_the_nfo_title_finds_nothing`, `equal_titles_are_searched_once`, `an_unreadable_nfo_does_not_stop_the_match` (file, folder and broken XML), `a_choice_of_the_user_stays_above_the_nfo`, `a_source_that_is_away_defers_the_match` (also an empty mount point), `a_failed_lookup_defers_the_match`, `an_interrupt_leaves_the_match_ready` (in each step), `a_title_in_review_keeps_the_name_of_its_file` (its NFO file has another title and a poster lies beside it), `without_enrichment_matching_reads_no_file`. Every store call fails once.
 
 **Verify:** `cargo test -p koma-library`
 
-- [ ] Count the mutants (Global Constraints).
+- [x] Count the mutants (Global Constraints).
 
 ### Task 13: The Job (`koma-library`)
 **Files:** new `crates/koma-library/src/enrich.rs`, `jobs.rs`, `lib.rs`

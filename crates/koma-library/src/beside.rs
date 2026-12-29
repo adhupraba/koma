@@ -1,7 +1,7 @@
 //! What lies beside the files of an item: an NFO file and pictures (step 11 design §5, ADR-0071).
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use koma_core::{
     DetailsItem, Entry, EntryKind, Interrupt, JobStore, MatchItemKind, RandomAccess, SourceError,
@@ -11,6 +11,9 @@ use koma_core::{
 use crate::jobs::SourceLookup;
 use crate::local::{LocalArtworkRole, classify_local_artwork};
 use crate::name::{is_part_folder, is_season_folder};
+
+/// The largest NFO file that is read.
+pub(crate) const MAX_NFO_BYTES: usize = 1024 * 1024;
 
 /// The files beside an item that say something about it. No `Debug`, because a path prints (ADR-0028).
 #[derive(Default)]
@@ -24,7 +27,7 @@ pub(crate) struct Beside {
 /// Why nothing could be looked at.
 #[derive(Debug)]
 pub(crate) enum LookError {
-    /// Every folder of the item is away: its source is not there.
+    /// Every folder of the item is away: its source is not there. Also for anything else that cannot be asked now.
     Away,
     /// The work was stopped.
     Interrupted,

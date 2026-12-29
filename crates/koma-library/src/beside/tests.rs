@@ -99,7 +99,7 @@ fn expected(paths: [Option<&str>; 4]) -> [Option<String>; 4] {
 const NOTHING: [Option<&str>; 4] = [None; 4];
 
 /// A source with these files and the folders that lead to them, listed against the order of their names.
-fn source(files: &[&str]) -> MemorySource {
+pub(crate) fn source(files: &[&str]) -> MemorySource {
     let mut folders: BTreeMap<Option<String>, BTreeMap<String, EntryKind>> = BTreeMap::new();
     folders.entry(None).or_default();
     for file in files {
@@ -543,18 +543,18 @@ fn an_empty_mount_point_is_away() {
 }
 
 /// A source that fails or answers slowly where a test asks it to.
-struct Faulty {
-    inner: MemorySource,
-    list: Option<SourceError>,
-    open: Option<SourceError>,
-    read: Option<SourceError>,
-    size_known: bool,
-    data: Vec<u8>,
+pub(crate) struct Faulty {
+    pub(crate) inner: MemorySource,
+    pub(crate) list: Option<SourceError>,
+    pub(crate) open: Option<SourceError>,
+    pub(crate) read: Option<SourceError>,
+    pub(crate) size_known: bool,
+    pub(crate) data: Vec<u8>,
     /// The most bytes of one read.
-    chunk: usize,
+    pub(crate) chunk: usize,
 }
 
-fn faulty(inner: MemorySource) -> Faulty {
+pub(crate) fn faulty(inner: MemorySource) -> Faulty {
     Faulty {
         inner,
         list: None,
