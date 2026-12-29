@@ -42,6 +42,16 @@ enum State<S> {
     Settled,
 }
 
+impl<S> State<S> {
+    /// The picture in upload memory and its bytes, when it is ready.
+    fn into_ready(self) -> Option<(S, u64)> {
+        match self {
+            Self::Ready { staged, bytes } => Some((staged, bytes)),
+            Self::Waiting | Self::Loading { .. } | Self::Settled => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Entry<S> {
     id: PictureId,
@@ -106,10 +116,8 @@ impl<S> PictureQueue<S> {
             }
         }
         old.into_values()
-            .filter_map(|entry| match entry.state {
-                State::Ready { staged, .. } => Some(staged),
-                State::Waiting | State::Loading { .. } | State::Settled => None,
-            })
+            .filter_map(|entry| entry.state.into_ready())
+            .map(|(staged, _)| staged)
             .collect()
     }
 
@@ -193,9 +201,10 @@ impl<S> PictureQueue<S> {
                 }
                 !full
             })
-            .filter_map(|entry| match entry.state {
-                State::Ready { staged, bytes } => Some((entry.id, staged, bytes)),
-                State::Waiting | State::Loading { .. } | State::Settled => None,
+            .filter_map(|Entry { id, state, .. }| {
+                state
+                    .into_ready()
+                    .map(|(staged, bytes)| (id, staged, bytes))
             })
             .collect()
     }

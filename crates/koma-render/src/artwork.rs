@@ -130,7 +130,7 @@ fn fill(buffer: &wgpu::Buffer, rgba: &[u8], row: usize, stride: usize) -> Result
 mod tests {
     use super::*;
 
-    use crate::testing::{device, read_rgba8};
+    use crate::testing::{block_on, device, read_rgba8, shared_gpu};
 
     /// Pixels of which no two neighbours and no two channels are alike, alpha among them.
     fn pixels(width: u32, height: u32) -> Vec<u8> {
@@ -214,17 +214,30 @@ mod tests {
             (side + 1, 1, &long[..]),
             (1, side + 1, &long[..]),
         ] {
+            let bytes = rgba.len();
             assert_eq!(
                 StagedPicture::new(device, width, height, rgba).err(),
                 Some(RenderError::Picture),
-                "{width} x {height}, {} bytes",
-                rgba.len()
+                "{width} x {height}, {bytes} bytes"
             );
         }
         // Exactly at the limit of the device, on each side.
         for (width, height) in [(side, 1), (1, side)] {
             assert!(StagedPicture::new(device, width, height, &long[4..]).is_ok());
         }
+    }
+
+    #[test]
+    fn a_lost_device_is_refused() {
+        // A second device of the same adapter, so that the shared one lives on.
+        let descriptor = wgpu::DeviceDescriptor::default();
+        let (device, _queue) =
+            block_on(shared_gpu().adapter.request_device(&descriptor)).expect("a second device");
+        device.destroy();
+        assert_eq!(
+            StagedPicture::new(&device, 1, 1, &[1, 2, 3, 4]).err(),
+            Some(RenderError::StagingFull)
+        );
     }
 
     #[test]
