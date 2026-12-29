@@ -232,14 +232,21 @@ No sheet has a hairline around it, a glass one neither; menus, toasts and toolti
    "None — use the details embedded in the file", candidates (poster, title, year, overview); the current match
    has a brass check, and a title that needs review has none.
 4. **Confirm** (480 wide): question as title, consequence in plain words, **Cancel** and the action named exactly
-   ("Refresh", "Remove").
+   ("Refresh", "Remove"). Closing it in any way is **Cancel**. The two questions, their words **[Call]**:
+   - **Remove source**, "Remove Travel drive?": "Its films and shows leave your library. The files on the drive are not
+     touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten."
+     **Remove**.
+   - **Refresh metadata**, "Refresh all metadata?": "Koma asks again for the details of the films and shows it found
+     online, and gets artwork that is missing or new. What you see now stays until the answers arrive, and your watch
+     history is kept." **Refresh**.
 5. **About**, **Third-party notices**, **Add your key** (masked field; stored in the system keychain).
 6. **Get more subtitles** (glass, over the player): search field, language select, results (language, release
    name, how it matches, rating, downloads, **Use**).
 7. **First start notice** (480 wide), shown once, over the empty Home after the splash: "Titles are looked up online", "Koma looks up
    your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never
    your files. To stop this, turn on Offline mode in Settings, Metadata.", ghost **Open Settings** (opens Settings at Metadata) and primary
-   **OK**. It informs and does not ask: closing it in any way changes nothing. The owner asked for one
+   **OK**. It informs and does not ask: closing it in any way changes nothing, counts as seen, and it does not come back.
+   While another sheet is open, such as database recovery, it waits and comes after that one. The owner asked for one
    notice that names the services and shows how to turn them off; the sheet, its wording and its buttons are a **[Call]**. What it says
    is sent has to match the [privacy statement](../privacy.md).
 8. **Database recovery** (480 wide), shown in place of the splash when `user.db` is damaged or missing and backups exist:

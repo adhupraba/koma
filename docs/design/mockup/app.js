@@ -754,10 +754,10 @@ document.addEventListener('click', e => {
     case 'edit-home': return editHomeSheet();
     case 'tab-files': return tab('files');
     case 'retry': return toast('Travel drive is still not connected');
-    case 'remove-src': return confirmSheet('Remove Travel drive?', 'Its films and shows leave your library. The files on the drive are not touched.', 'Remove', () => { back(); toast('Removed Travel drive'); });
+    case 'remove-src': return confirmSheet('Remove Travel drive?', 'Its films and shows leave your library. The files on the drive are not touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten.', 'Remove', () => { back(); toast('Removed Travel drive'); });
     case 'toggle-check': { const c = $('.check', t); c.setAttribute('aria-checked', c.getAttribute('aria-checked') !== 'true'); return; }
     case 'scan': return scanFeedback(t);
-    case 'refresh-meta': return confirmSheet('Refresh all metadata?', 'Koma downloads details and artwork again for every film and show. Your watched state, ratings and edits are kept.', 'Refresh', () => toast('Refreshing metadata for ' + CATALOGUE.length + ' titles'));
+    case 'refresh-meta': return refreshSheet(() => toast('Refreshing metadata for ' + CATALOGUE.length + ' titles'));
     case 'notices': return noticesSheet();
     case 'api-key': return apiKeySheet();
     case 'review': return editMetaSheet(null, REVIEW[+t.dataset.i]);
@@ -779,6 +779,9 @@ function scanFeedback(btn) {
 function confirmSheet(title, text, okLabel, ok) {
   const s = openSheet({title, width: 480, body: '<p style="color:var(--ivory-2);line-height:calc(var(--nlh-u) * 1.27)">' + esc(text) + '</p>', foot: '<button class="btn sm ghost" data-close>Cancel</button><button class="btn sm primary" id="okb">' + esc(okLabel) + '</button>'});
   $('#okb', s.el).onclick = () => { s.close(); ok(); };
+}
+function refreshSheet(ok) {
+  confirmSheet('Refresh all metadata?', 'Koma asks again for the details of the films and shows it found online, and gets artwork that is missing or new. What you see now stays until the answers arrive, and your watch history is kept.', 'Refresh', ok);
 }
 function aboutSheet() {
   openSheet({title: 'About', width: 560, body: '<div style="font:900 72px/1 var(--display);letter-spacing:.04em">KOMA</div><p class="muted" style="margin-top:6px">Version 0.1.0, free software under the MIT licence.</p><p style="margin:16px 0;color:var(--ivory-2);line-height:calc(var(--nlh-u) * 1.27)">Koma never sends usage data anywhere.</p><div class="group" style="margin:0"><div class="about-slint" style="border-top:0"><div class="box">AboutSlint widget<br>(drawn by Slint)</div><span class="muted" style="font-size:14px">Built with Slint, used under the Slint Royalty-free licence.</span></div></div>',
@@ -1222,7 +1225,7 @@ function runScreen(s) {
     case 'player-upnext': tab('home'); openPlayer('static'); return after(() => { V.currentTime = (V.duration || 160.45) - 19; syncTime(); }, 700);
     case 'player-pip': tab('home'); openPlayer('lantern'); return after(() => togglePip(true), 600);
     case 'sheet': if (arg === 'online') prefs.empty = true; tab('home');
-      return after(() => ({'add-share': () => addShareSheet(), 'add-smb': () => addShareSheet('SMB (Windows share)'), 'add-smb-connecting': () => addShareSheet('SMB (Windows share)'), 'edit-home': editHomeSheet, 'edit-meta': () => editMetaSheet(byId('lantern')), confirm: () => confirmSheet('Refresh all metadata?', 'Koma downloads details and artwork again for every film and show. Your watched state, ratings and edits are kept.', 'Refresh', () => {}), online: onlineSheet, restore: restoreSheet, about: aboutSheet, subs: subsSearchSheet})[arg](), 300);
+      return after(() => ({'add-share': () => addShareSheet(), 'add-smb': () => addShareSheet('SMB (Windows share)'), 'add-smb-connecting': () => addShareSheet('SMB (Windows share)'), 'edit-home': editHomeSheet, 'edit-meta': () => editMetaSheet(byId('lantern')), confirm: () => refreshSheet(() => {}), online: onlineSheet, restore: restoreSheet, about: aboutSheet, subs: subsSearchSheet})[arg](), 300);
     case 'menu': {
       if (arg === 'app') { tab('home'); return after(() => appMenu($('[data-act=app-menu]')), 300); }
       if (arg === 'sort') { tab('films'); return after(() => sortMenu($('[data-act=sort-menu]', topPage().el), 'films'), 300); }
