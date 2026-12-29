@@ -349,6 +349,30 @@ mod tests {
         assert_eq!(ep_fallback.credits.len(), 1);
     }
 
+    /// The catalogue shows none of these.
+    #[test]
+    fn the_nfo_wins_over_the_original_title_and_the_numbers() {
+        let film = |title: &str| FilmMetadata {
+            original_title: Some(title.to_owned()),
+            ..FilmMetadata::default()
+        };
+        let merged = merge_film(Some(film("Own")), Some(film("Remote")), Vec::new(), "en");
+        assert_eq!(merged.original_title.as_deref(), Some("Own"));
+        let show = |title: &str| ShowMetadata {
+            original_title: Some(title.to_owned()),
+            ..ShowMetadata::default()
+        };
+        let merged = merge_show(Some(show("Own")), Some(show("Remote")), Vec::new(), "en");
+        assert_eq!(merged.original_title.as_deref(), Some("Own"));
+        let episode = |season, episode| EpisodeMetadata {
+            season: Some(season),
+            episode: Some(episode),
+            ..EpisodeMetadata::default()
+        };
+        let merged = merge_episode(Some(episode(1, 2)), Some(episode(3, 4)), "en");
+        assert_eq!((merged.season, merged.episode), (Some(1), Some(2)));
+    }
+
     #[test]
     fn credits_of_a_name_match_without_the_spaces_around_it() {
         let person = |name: &str, character: Option<&str>, photo: Option<&str>| PersonCredit {

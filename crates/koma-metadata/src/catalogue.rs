@@ -814,6 +814,82 @@ mod tests {
         assert_eq!(asked(&http), ["tmdb/tv/1"]);
     }
 
+    /// Every field of an NFO file that both films, shows and episodes read.
+    const LOCAL: &str =
+        "<title>Local</title><plot>Local plot</plot><premiered>1994-11-05</premiered>
+        <rating>8.0</rating><director>Local Director</director>
+        <uniqueid type=\"imdb\">tt5</uniqueid><uniqueid type=\"tvdb\">6</uniqueid>";
+
+    /// What [`LOCAL`] gives, with `rest` for what only some kinds have.
+    fn local(rest: ItemMetadata) -> ItemMetadata {
+        ItemMetadata {
+            title: Some("Local".to_owned()),
+            year: Some(1994),
+            imdb: Some("tt5".to_owned()),
+            tvdb: Some(6),
+            released: Some("1994-11-05".to_owned()),
+            overview: Some("Local plot".to_owned()),
+            rating_tenths: Some(80),
+            credits: vec![Credit {
+                name: "Local Director".to_owned(),
+                role: CreditRole::Director,
+                character: None,
+                photo_hash: None,
+            }],
+            ..rest
+        }
+    }
+
+    #[test]
+    fn the_nfo_wins_over_every_field_of_tmdb() {
+        // TMDB says something else in every field.
+        let remote = r#", "title": "Remote", "name": "Remote", "overview": "Remote plot",
+            "tagline": "Remote line", "release_date": "2001-02-03", "first_air_date": "2001-02-03",
+            "runtime": 100, "vote_average": 6.0, "genres": [{"name": "Remote genre"}],
+            "external_ids": {"imdb_id": "tt5", "tvdb_id": 7},
+            "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [{"certification": "R"}]}]},
+            "content_ratings": {"results": [{"iso_3166_1": "US", "rating": "R"}]}"#;
+        let shared = "<genre>Local genre</genre><mpaa>PG</mpaa>";
+        let found = |kind, id, nfo: String| {
+            let http = FakeHttpClient::new();
+            ok(&http, full(remote));
+            details(&http, &request(kind, id, Some(&nfo))).metadata
+        };
+        let film = format!(
+            "<movie>{LOCAL}{shared}<tagline>Local line</tagline><runtime>50</runtime></movie>"
+        );
+        assert_eq!(
+            found(MatchItemKind::Film, FILM, film),
+            local(ItemMetadata {
+                tagline: Some("Local line".to_owned()),
+                certification: Some("PG".to_owned()),
+                runtime_secs: Some(3000),
+                genres: vec!["Local genre".to_owned()],
+                ..ItemMetadata::default()
+            })
+        );
+        let show = format!("<tvshow>{LOCAL}{shared}</tvshow>");
+        assert_eq!(
+            found(MatchItemKind::Show, SHOW, show),
+            local(ItemMetadata {
+                certification: Some("PG".to_owned()),
+                genres: vec!["Local genre".to_owned()],
+                ..ItemMetadata::default()
+            })
+        );
+        let episode = format!("<episodedetails>{LOCAL}<runtime>50</runtime></episodedetails>");
+        let http = FakeHttpClient::new();
+        ok(&http, SEASON);
+        let request = request(episode_kind(Some(2), 3), episode_id(3), Some(&episode));
+        assert_eq!(
+            details(&http, &request).metadata,
+            local(ItemMetadata {
+                runtime_secs: Some(3000),
+                ..ItemMetadata::default()
+            })
+        );
+    }
+
     /// The title that comes out when the NFO file with `ids` meets a film or show with the ids of `provider`.
     fn joined_title(kind: MatchItemKind, ids: &str, provider: &str, chosen: bool) -> String {
         let (id, root) = match kind {
@@ -1123,6 +1199,8 @@ mod tests {
         let backdrop = r#""backdrop_path": "/b.jpg""#;
         let logo = r#""images": {"logos": [{"file_path": "/l.png", "iso_639_1": "en"}]}"#;
         let foreign = r#""images": {"logos": [{"file_path": "/l.png", "iso_639_1": "fr"}]}"#;
+        // A picture without a language does not do for one in the wanted language.
+        let unlabelled = r#""images": {"logos": [{"file_path": "/l.png", "iso_639_1": null}]}"#;
         let body = |members: &[&str]| {
             format!(
                 r#"{{"id": 1, "external_ids": {{"tvdb_id": 6}}, {}}}"#,
@@ -1135,6 +1213,7 @@ mod tests {
             (body(&[poster, logo]), true),
             (body(&[poster, backdrop]), true),
             (body(&[poster, backdrop, foreign]), true),
+            (body(&[poster, backdrop, unlabelled]), true),
         ] {
             for (kind, id, paths) in [
                 (
@@ -1160,6 +1239,43 @@ mod tests {
         ok(&http, br#"{"id": 1}"#.as_slice());
         details(&http, &request(MatchItemKind::Show, SHOW, None));
         assert_eq!(asked(&http), ["tmdb/tv/1"]);
+    }
+
+    #[test]
+    fn the_language_of_the_client_decides_about_the_pictures() {
+        // TMDB chose `p.jpg` and `b.jpg` for the language of the request. The English pictures stand first in the
+        // list, so that only the language puts the French ones before them.
+        let answer = br#"{"id": 1, "poster_path": "/p.jpg", "backdrop_path": "/b.jpg",
+            "external_ids": {"tvdb_id": 6},
+            "images": {
+                "posters": [{"file_path": "/en.jpg", "iso_639_1": "en"}],
+                "logos": [
+                    {"file_path": "/en.png", "iso_639_1": "en"},
+                    {"file_path": "/fr.png", "iso_639_1": "fr"}
+                ]
+            }}"#;
+        for (kind, id, path) in [
+            (MatchItemKind::Film, FILM, "tmdb/movie/1"),
+            (MatchItemKind::Show, SHOW, "tmdb/tv/1"),
+        ] {
+            let http = FakeHttpClient::new();
+            ok(&http, answer.as_slice());
+            let tmdb = TmdbClient::new(&http, keys()).with_language("fr-FR");
+            let fanart = FanartClient::new(&http, keys());
+            let joined = Catalogue::new(&tmdb, &fanart)
+                .details(&request(kind, id, None), &Interrupt::new())
+                .unwrap();
+            // Nothing is missing in French, so Fanart.tv is not asked.
+            assert_eq!(asked(&http), [path]);
+            assert_eq!(
+                joined.logos,
+                [image("original", "fr.png"), image("original", "en.png")]
+            );
+            assert_eq!(
+                joined.posters,
+                [image("w780", "p.jpg"), image("w780", "en.jpg")]
+            );
+        }
     }
 
     #[test]
