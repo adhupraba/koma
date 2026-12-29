@@ -220,8 +220,8 @@ pub trait PictureStore: Send + Sync {
 ### Task 2: A Cache That Can Be the Store (`koma-net`)
 **Files:** `crates/koma-net/src/cache.rs`
 
-- [ ] `CachedEntry` gets `stored: SystemTime`, when it was written (from the header, not from the file's time, which every read changes).
-- [ ] Names. `get` and `put` go through them, so the present files stay valid:
+- [x] `CachedEntry` gets `stored: SystemTime`, when it was written (from the header, not from the file's time, which every read changes).
+- [x] Names. `get` and `put` go through them, so the present files stay valid:
 
 ```rust
 /// The name under which `key` is stored: 64 hexadecimal digits.
@@ -234,9 +234,9 @@ pub fn get_named(&self, name: &str, now: SystemTime) -> Option<CachedEntry>;
 pub fn put_content(&self, body: &[u8], ttl: Duration, now: SystemTime) -> Result<String, CacheError>;
 ```
 
-- [ ] D27: a field `size: Arc<Mutex<Option<u64>>>`, shared by clones. `None` means unknown. A write adds its length; when the size is unknown or above `max_bytes`, the folder is listed, the oldest entries go until 90 % of `max_bytes` is left, and the size is set from the listing. An entry that is replaced counts twice until then, which only lists earlier. `clear` and an entry that `get` removes set it to `None`.
-- [ ] `pub fn sweep(&self, now: SystemTime) -> Result<(), CacheError>` removes every expired entry. It reads only the header of each file. Nothing else deletes an expired entry that nobody asks for, and D2 needs that.
-- [ ] D32: `get`, `get_named` and `sweep` share one function `is_expired(created, ttl, now)`, which is also true when `created` is more than `CLOCK_TOLERANCE` after `now`. Today such an entry never expires. A lifetime of `Duration::MAX` has no end, and only the size limit removes such an entry.
+- [x] D27: a field `size: Arc<Mutex<Option<u64>>>`, shared by clones. `None` means unknown. A write adds its length; when the size is unknown or above `max_bytes`, the folder is listed, the oldest entries go until 90 % of `max_bytes` is left, and the size is set from the listing. An entry that is replaced counts twice until then, which only lists earlier. `clear` and an entry that `get` removes set it to `None`.
+- [x] `pub fn sweep(&self, now: SystemTime) -> Result<(), CacheError>` removes every expired entry. It reads only the header of each file. Nothing else deletes an expired entry that nobody asks for, and D2 needs that.
+- [x] D32: `get`, `get_named` and `sweep` share one function `is_expired(created, ttl, now)`, which is also true when `created` is more than `CLOCK_TOLERANCE` after `now`. Today such an entry never expires. A lifetime of `Duration::MAX` has no end, and only the size limit removes such an entry.
 
 **Tests:** `a_name_finds_what_its_key_stored`, `other_names_are_refused` (`../x`, 63 and 65 digits, upper case, an empty one), `content_is_stored_under_its_own_hash`, `an_entry_tells_when_it_was_stored_after_a_read`, `eviction_leaves_nine_tenths`, `the_folder_is_listed_only_when_the_limit_is_passed` (a file put into the folder by hand is not evicted before that), `clones_share_the_size`, `sweep_removes_expired_entries_only`, `sweep_ignores_other_files`, `an_entry_from_the_future_is_expired` (one day ahead stays, one second more goes, in all three functions), `an_entry_without_an_end_stays`. Adapt `disk_cache_evicts_least_recently_used_and_clears` to 90 %.
 
