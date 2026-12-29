@@ -372,7 +372,7 @@ impl DetailsSource for Catalogue<'_> { … }
 ### Task 8: Documents and Gate of 5b
 - [x] [Privacy](../../privacy.md): TMDB also gets IMDb and TheTVDB ids from NFO files, and TMDB ids from them; Fanart.tv is asked only for what TMDB lacks. [Third-party services](../../integrations/third-party-services.md): the order of D14. A dated note at the top of the [metadata design](../specs/2026-12-25-koma-metadata-design.md).
 - [x] README of `koma-metadata`; `fuzz/README.md` if it describes the result of `parse_nfo`; `docs/architecture/overview.md`; the row about double episodes in the verify register; `docs/progress.md` and `docs/roadmap.md`.
-- [ ] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`.
+- [x] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`.
 
 ---
 
