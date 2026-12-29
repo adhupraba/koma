@@ -11,11 +11,14 @@ pub mod lifecycle;
 pub mod logfile;
 pub mod logging;
 pub mod notifier;
+pub mod online;
 pub mod outbox;
 pub mod run;
 pub mod session;
 pub mod shutdown;
 pub mod startup;
+pub mod store_thread;
+pub mod workers;
 
 use anyhow::Context;
 use cli::{Action, Launch};

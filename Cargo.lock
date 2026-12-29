@@ -2788,6 +2788,7 @@ dependencies = [
  "koma-db",
  "koma-features",
  "koma-ffmpeg",
+ "koma-library",
  "koma-net",
  "koma-platform",
  "koma-render",

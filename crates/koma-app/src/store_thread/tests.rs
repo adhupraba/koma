@@ -1,0 +1,994 @@
+use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use koma_core::{FileStat, ItemKind, RootLook, SourceFolder, SourceState};
+use koma_db::LibraryBatch;
+use tempfile::TempDir;
+
+use super::*;
+use crate::logging::{self, LogThread};
+use crate::outbox::Outbox;
+
+/// Far more than anything here takes, and less than [`REST`], so that only broken code reaches it.
+const LIMIT: Duration = Duration::from_secs(20);
+/// More steps than a test with a few changes needs; the extra ones find nothing to do.
+const STEPS: usize = 12;
+
+struct Fixture {
+    databases: Arc<Databases>,
+    online: Arc<Online>,
+    workers: Arc<Workers>,
+    /// Stepped on the thread of the test; it never rests.
+    store: Store,
+    /// Last, so that the files are closed before it goes.
+    _folder: TempDir,
+}
+
+fn open(folder: &Path) -> Arc<Databases> {
+    Arc::new(Databases::open(folder).ok().unwrap())
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        Fixture::with(tempfile::tempdir().unwrap(), |_| {}, Outbox::new(|| {}))
+    }
+
+    /// Prepares the databases, lets `then` work on the closed files and opens them again.
+    fn prepared(prepare: impl FnOnce(&Databases), then: impl FnOnce(&Path)) -> Fixture {
+        let folder = tempfile::tempdir().unwrap();
+        let databases = Databases::open(folder.path()).ok().unwrap();
+        prepare(&databases);
+        databases.close().unwrap();
+        then(folder.path());
+        Fixture::with(folder, |_| {}, Outbox::new(|| {}))
+    }
+
+    fn with(folder: TempDir, prepare: impl FnOnce(&Databases), outbox: Outbox) -> Fixture {
+        let databases = open(folder.path());
+        prepare(&databases);
+        let online = Arc::new(Online::new());
+        let workers = Arc::new(Workers::new(Arc::new(outbox), Arc::clone(&online)));
+        let store = Store::new(Arc::clone(&databases), Arc::clone(&workers), Duration::ZERO);
+        Fixture {
+            databases,
+            online,
+            workers,
+            store,
+            _folder: folder,
+        }
+    }
+
+    fn inbox(&self) -> &StoreInbox {
+        self.workers.store()
+    }
+
+    fn step(&mut self) {
+        assert!(self.store.step());
+    }
+
+    fn run(&mut self) {
+        for _ in 0..STEPS {
+            self.step();
+        }
+    }
+
+    fn take(&self) -> Updates {
+        self.workers.outbox.take()
+    }
+
+    fn source(&self, name: &str, root: &str) -> SourceId {
+        self.databases.user().add_source(name, root).unwrap()
+    }
+
+    fn names(&self) -> Vec<String> {
+        let sources = self.databases.user().sources().unwrap();
+        sources.into_iter().map(|source| source.name).collect()
+    }
+
+    /// Starts the real thread. The guard ends it, also when the test fails.
+    fn start(&self) -> Ends {
+        self.workers.databases_open(&self.databases).unwrap();
+        Ends(Arc::clone(&self.workers))
+    }
+}
+
+/// Ends the thread of a test, and fails when it does not end.
+struct Ends(Arc<Workers>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.stop();
+        let ended = finish_elsewhere(&self.0).recv_timeout(LIMIT);
+        if !thread::panicking() {
+            ended.unwrap();
+        }
+    }
+}
+
+fn finish_elsewhere(workers: &Arc<Workers>) -> Receiver<()> {
+    let (done, ended) = mpsc::channel();
+    let workers = Arc::clone(workers);
+    thread::spawn(move || {
+        workers.finish_store();
+        done.send(()).ok();
+    });
+    ended
+}
+
+fn wait_for(mut done: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < LIMIT, "it never happened");
+        thread::yield_now();
+    }
+}
+
+fn add(name: &str, root: &str) -> Change {
+    Change::AddSource {
+        name: name.to_owned(),
+        root: root.to_owned(),
+    }
+}
+
+fn play_nothing() -> (Change, Receiver<Option<ItemKey>>) {
+    let (answer, key) = mpsc::channel();
+    (Change::Play { item: None, answer }, key)
+}
+
+fn vpath(source: SourceId, path: &str) -> VPath {
+    VPath::new(source, path).unwrap()
+}
+
+fn file(
+    batch: &LibraryBatch<'_>,
+    source: SourceId,
+    path: &str,
+) -> Result<koma_core::FileId, DbError> {
+    let stat = FileStat {
+        size: 1,
+        modified: UNIX_EPOCH,
+    };
+    batch.save_file(&vpath(source, path), stat)
+}
+
+/// Makes a stored text unreadable: its last bytes are no UTF-8. The databases must be closed.
+fn break_text(folder: &Path, database: &str, stored: &str) {
+    let path = folder.join(database);
+    let mut bytes = fs::read(&path).unwrap();
+    let stored = stored.as_bytes();
+    let found: Vec<usize> = bytes
+        .windows(stored.len())
+        .enumerate()
+        .filter_map(|(at, window)| (window == stored).then_some(at))
+        .collect();
+    assert!(!found.is_empty());
+    for at in found {
+        bytes[at + stored.len() - 2..at + stored.len()].fill(0xFF);
+    }
+    fs::write(&path, bytes).unwrap();
+}
+
+/// Breaks each page that holds `stored`, so that neither reading nor writing it works. The databases must be closed.
+fn break_pages(folder: &Path, database: &str, stored: &str) {
+    const PAGE: usize = 4096;
+    let path = folder.join(database);
+    let mut bytes = fs::read(&path).unwrap();
+    let stored = stored.as_bytes();
+    let mut broken = 0;
+    // Not the first page, which holds the schema.
+    for page in bytes.chunks_mut(PAGE).skip(1) {
+        if page.windows(stored.len()).any(|window| window == stored) {
+            page.fill(0xFF);
+            broken += 1;
+        }
+    }
+    assert!(broken > 0);
+    fs::write(&path, bytes).unwrap();
+}
+
+#[test]
+fn a_read_after_a_change_sees_it() {
+    let mut fixture = Fixture::new();
+    fixture.inbox().show(View::Files, 7);
+    fixture.inbox().change(add("Films", "/films"));
+    let mut first = None;
+    for _ in 0..STEPS {
+        fixture.step();
+        first = first.or(fixture.take().files);
+    }
+    let files = first.unwrap();
+    assert_eq!(files.visit, 7);
+    let names: Vec<&str> = files
+        .sources
+        .iter()
+        .map(|tile| tile.name.as_str())
+        .collect();
+    assert_eq!(names, ["Films"]);
+}
+
+#[test]
+fn changes_keep_their_order() {
+    let mut fixture = Fixture::new();
+    fixture.inbox().change(add("Second", "/b"));
+    fixture.inbox().change(add("Renamed", "/b"));
+    fixture.inbox().change(Change::RemoveSource(SourceId(1)));
+    fixture.inbox().change(add("Zulu", "/b"));
+    fixture.run();
+    let added = |name: &str| Message::SourceAdded(name.to_owned());
+    assert_eq!(
+        fixture.take().messages,
+        [
+            added("Second"),
+            added("Renamed"),
+            Message::SourceRemoved("Renamed".to_owned()),
+            added("Zulu"),
+        ]
+    );
+    assert_eq!(fixture.names(), ["Zulu"]);
+    // The inboxes follow: the removed source has none, the new one has.
+    let zulu = fixture.databases.user().sources().unwrap()[0].id;
+    assert!(fixture.workers.inbox(SourceId(1)).is_none());
+    assert!(fixture.workers.inbox(zulu).is_some());
+}
+
+#[test]
+fn removing_a_source_that_is_not_there_says_nothing() {
+    let mut fixture = Fixture::new();
+    fixture.source("Films", "/films");
+    fixture.run();
+    fixture.take();
+    fixture.inbox().change(Change::RemoveSource(SourceId(7)));
+    fixture.run();
+    assert_eq!(fixture.take().messages, []);
+    assert_eq!(fixture.names(), ["Films"]);
+}
+
+#[test]
+fn a_slot_holds_the_last_wish() {
+    let fixture = Fixture::new();
+    let inbox = fixture.inbox();
+    let folder = |source, folder| View::Folder {
+        source: SourceId(source),
+        folder,
+    };
+    inbox.show(folder(7, None), 7);
+    inbox.show(folder(3, Some(vpath(SourceId(3), "Shows"))), 3);
+    inbox.show(View::Files, 5);
+    let now = Instant::now();
+    assert!(matches!(
+        inbox.next(now),
+        Work::View(View::Folder { source: SourceId(3), folder: Some(path) }, 3) if path.path() == "Shows"
+    ));
+    assert!(matches!(inbox.next(now), Work::View(View::Files, 5)));
+    assert!(matches!(inbox.next(now), Work::Idle));
+}
+
+#[test]
+fn what_was_shown_is_read_again_unless_a_newer_wish_waits() {
+    let fixture = Fixture::new();
+    let inbox = fixture.inbox();
+    let now = Instant::now();
+    inbox.show(View::Files, 7);
+    inbox.show(View::Library, 3);
+    assert!(matches!(inbox.next(now), Work::View(View::Files, 7)));
+    assert!(matches!(inbox.next(now), Work::View(View::Library, 3)));
+    assert!(matches!(inbox.next(now), Work::Idle));
+    inbox.show(View::Files, 9);
+    inbox.again();
+    assert!(matches!(inbox.next(now), Work::View(View::Files, 9)));
+    assert!(matches!(inbox.next(now), Work::View(View::Library, 3)));
+    assert!(matches!(inbox.next(now), Work::Idle));
+    inbox.again();
+    assert!(matches!(inbox.next(now), Work::View(View::Files, 9)));
+}
+
+#[test]
+fn every_change_is_done_before_the_end() {
+    let fixture = Fixture::new();
+    // A batch holds the library, so that the first change waits.
+    let (held, holds) = mpsc::channel();
+    let (gate, open) = mpsc::channel::<()>();
+    let databases = Arc::clone(&fixture.databases);
+    let holder = thread::spawn(move || {
+        databases
+            .write(SystemTime::now(), |_| {
+                held.send(()).unwrap();
+                open.recv_timeout(LIMIT).ok();
+                Ok(())
+            })
+            .is_ok()
+    });
+    holds.recv_timeout(LIMIT).unwrap();
+    let guard = fixture.start();
+    let (play, key) = play_nothing();
+    fixture.inbox().change(play);
+    for root in ["/e", "/a", "/d", "/b", "/c"] {
+        fixture.inbox().change(add(root, root));
+    }
+    fixture.inbox().show(View::Files, 7);
+    fixture.workers.stop();
+    let ended = finish_elsewhere(&fixture.workers);
+    wait_for(|| fixture.inbox().lock().finishing);
+    gate.send(()).unwrap();
+    ended.recv_timeout(LIMIT).unwrap();
+    assert!(holder.join().unwrap());
+    drop(guard);
+    assert_eq!(key.try_recv(), Ok(None));
+    assert_eq!(fixture.names(), ["/e", "/a", "/d", "/b", "/c"]);
+    assert_eq!(fixture.take().files, None);
+}
+
+#[test]
+fn a_change_after_the_end_is_dropped() {
+    let mut fixture = Fixture::new();
+    fixture.online.notice_closed();
+    fixture.online.stored(false);
+    fixture.inbox().finish();
+    fixture.inbox().change(add("Late", "/late"));
+    let (play, key) = play_nothing();
+    fixture.inbox().change(play);
+    // Its sender is gone, so a caller never waits for it.
+    assert_eq!(key.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    // Offline mode still counts at once.
+    fixture.inbox().change(Change::OfflineMode(true));
+    assert!(!fixture.online.may_ask());
+    assert!(!fixture.store.step());
+    assert_eq!(fixture.names(), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_change_says_so_and_shows_the_old_state() {
+    let mut fixture = Fixture::new();
+    fixture.inbox().show(View::Files, 7);
+    fixture.run();
+    fixture.take();
+    // There is no source 7, so this cannot be saved.
+    fixture.inbox().change(Change::IncludeFolder {
+        folder: vpath(SourceId(7), "Films"),
+        included: false,
+    });
+    fixture.run();
+    let updates = fixture.take();
+    assert_eq!(updates.messages, [Message::CannotSave]);
+    assert_eq!(updates.files.map(|files| files.visit), Some(7));
+    // Also what no page asked for.
+    assert!(updates.settings.is_some());
+}
+
+#[test]
+fn a_change_that_works_reads_no_view_again() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    fixture.inbox().show(View::Files, 7);
+    fixture.run();
+    fixture.take();
+    fixture.inbox().change(Change::FavouriteFolder {
+        folder: vpath(films, "Fav"),
+        favourite: true,
+    });
+    fixture.run();
+    let updates = fixture.take();
+    assert_eq!((updates.files, updates.messages), (None, Vec::new()));
+    fixture.inbox().show(View::Files, 7);
+    fixture.run();
+    assert_eq!(
+        fixture.take().files.unwrap().favourites,
+        [vpath(films, "Fav")]
+    );
+}
+
+#[test]
+fn a_failed_offline_switch_leaves_everything_as_stored() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    fixture
+        .databases
+        .user()
+        .set_first_start_notice_seen(true)
+        .unwrap();
+    fixture.run();
+    fixture.take();
+    assert!(fixture.online.may_ask());
+    // The list is full, so the switch is refused: the same path as a save that fails.
+    for _ in 0..MOST_CHANGES {
+        fixture.inbox().change(Change::FavouriteFolder {
+            folder: vpath(films, "Fav"),
+            favourite: true,
+        });
+    }
+    fixture.inbox().change(Change::OfflineMode(true));
+    assert!(!fixture.online.may_ask());
+    for _ in 0..MOST_CHANGES + STEPS {
+        fixture.step();
+    }
+    let updates = fixture.take();
+    assert_eq!(updates.messages, [Message::CannotSave]);
+    assert!(!updates.settings.unwrap().offline);
+    assert!(!fixture.databases.user().offline_mode().unwrap());
+    assert!(fixture.online.may_ask());
+}
+
+#[test]
+fn one_change_more_than_fits_is_refused() {
+    let mut fixture = Fixture::new();
+    for _ in 1..256 {
+        fixture.inbox().change(Change::NoticeSeen);
+    }
+    fixture.inbox().change(add("Last", "/last"));
+    fixture.inbox().change(add("Refused", "/refused"));
+    for _ in 0..256 + STEPS {
+        fixture.step();
+    }
+    assert_eq!(fixture.names(), ["Last"]);
+    assert_eq!(
+        fixture.take().messages,
+        [Message::SourceAdded("Last".to_owned()), Message::CannotSave]
+    );
+}
+
+#[test]
+fn off_and_on_again_never_goes_online() {
+    let mut fixture = Fixture::new();
+    fixture
+        .databases
+        .user()
+        .set_first_start_notice_seen(true)
+        .unwrap();
+    fixture.databases.user().set_offline_mode(true).unwrap();
+    fixture.run();
+    assert!(!fixture.online.may_ask());
+    fixture.inbox().change(Change::OfflineMode(false));
+    fixture.inbox().change(Change::OfflineMode(true));
+    assert!(!fixture.online.may_ask());
+    for _ in 0..STEPS {
+        fixture.step();
+        assert!(!fixture.online.may_ask());
+    }
+    assert!(fixture.databases.user().offline_mode().unwrap());
+    // Without the second wish the first one does put Koma online.
+    fixture.inbox().change(Change::OfflineMode(false));
+    assert!(!fixture.online.may_ask());
+    fixture.run();
+    assert!(fixture.online.may_ask());
+    assert!(!fixture.take().settings.unwrap().offline);
+}
+
+#[test]
+fn turning_offline_mode_on_counts_before_it_is_saved() {
+    let mut fixture = Fixture::new();
+    fixture
+        .databases
+        .user()
+        .set_first_start_notice_seen(true)
+        .unwrap();
+    fixture.run();
+    assert!(fixture.online.may_ask());
+    fixture.inbox().change(Change::OfflineMode(true));
+    assert!(!fixture.online.may_ask());
+    assert!(!fixture.databases.user().offline_mode().unwrap());
+}
+
+#[test]
+fn closing_the_notice_is_saved_and_shown() {
+    let mut fixture = Fixture::new();
+    fixture.run();
+    assert_eq!(
+        fixture.take().settings,
+        Some(SettingsData {
+            offline: false,
+            notice_seen: false
+        })
+    );
+    assert!(!fixture.online.may_ask());
+    fixture.inbox().change(Change::NoticeSeen);
+    fixture.run();
+    assert_eq!(
+        fixture.take().settings,
+        Some(SettingsData {
+            offline: false,
+            notice_seen: true
+        })
+    );
+    assert!(fixture.databases.user().first_start_notice_seen().unwrap());
+    assert!(fixture.online.may_ask());
+}
+
+#[test]
+fn a_notice_that_cannot_be_saved_counts_as_closed() {
+    let mut fixture = Fixture::prepared(
+        |databases| databases.user().set_offline_mode(false).unwrap(),
+        |folder| break_pages(folder, "user.db", "offline-mode"),
+    );
+    fixture.run();
+    fixture.take();
+    assert!(!fixture.online.notice_seen());
+    fixture.inbox().change(Change::NoticeSeen);
+    fixture.run();
+    assert!(fixture.online.notice_seen());
+    assert_eq!(fixture.take().messages, [Message::CannotSave]);
+}
+
+#[test]
+fn settings_that_cannot_be_read_stay_offline_until_they_can() {
+    let mut fixture = Fixture::prepared(
+        |databases| {
+            databases.user().set_first_start_notice_seen(true).unwrap();
+            databases.user().set_offline_mode(false).unwrap();
+        },
+        |folder| break_text(folder, "user.db", "offline-modeoff"),
+    );
+    let text = Text::default();
+    let log = LogThread::start(Box::new(text.clone()), 64).unwrap();
+    tracing::subscriber::with_default(
+        logging::subscriber(log.lines(), tracing::Level::INFO),
+        || fixture.run(),
+    );
+    log.finish();
+    let written = String::from_utf8(text.0.lock().unwrap().clone()).unwrap();
+    assert!(written.contains("SQLite error 0 in user.db"), "{written}");
+    assert!(!fixture.online.may_ask());
+    assert_eq!(fixture.take().settings, None);
+    fixture.databases.user().set_offline_mode(false).unwrap();
+    fixture.step();
+    assert!(fixture.online.may_ask());
+    assert!(fixture.take().settings.is_some());
+}
+
+#[test]
+fn sources_that_cannot_be_read_are_read_again() {
+    let mut fixture = Fixture::prepared(
+        |databases| {
+            databases
+                .user()
+                .add_source("Broken name", "/films")
+                .unwrap();
+        },
+        |folder| break_text(folder, "user.db", "Broken name"),
+    );
+    fixture.inbox().show(View::Files, 7);
+    fixture.run();
+    assert!(fixture.workers.inbox(SourceId(1)).is_none());
+    assert_eq!(fixture.take().files, None);
+    fixture.source("Films", "/films");
+    // At the next wake-up: the sources first, then the view that failed.
+    fixture.run();
+    assert!(fixture.workers.inbox(SourceId(1)).is_some());
+    assert_eq!(fixture.take().files.map(|files| files.visit), Some(7));
+}
+
+#[test]
+fn a_folder_is_listed_also_when_the_library_cannot_be_read() {
+    let mut fixture = Fixture::prepared(
+        |databases| {
+            let films = databases.user().add_source("Films", "/films").unwrap();
+            databases
+                .write(SystemTime::now(), |batch| {
+                    file(batch, films, "Broken folder/a.mkv")
+                })
+                .unwrap();
+        },
+        |folder| break_text(folder, "library.db", "Broken folder"),
+    );
+    fixture.run();
+    fixture.take();
+    fixture.inbox().show(
+        View::Folder {
+            source: SourceId(1),
+            folder: None,
+        },
+        5,
+    );
+    fixture.inbox().show(View::Library, 3);
+    fixture.run();
+    let updates = fixture.take();
+    assert_eq!(updates.library, None);
+    let inbox = fixture.workers.inbox(SourceId(1)).unwrap();
+    assert_eq!(
+        inbox.wait(Instant::now()).list,
+        Some(ListWish {
+            visit: 5,
+            folder: None
+        })
+    );
+}
+
+#[test]
+fn a_panic_does_not_end_the_thread() {
+    let (first, panics) = mpsc::channel();
+    let (on_wake, woken_on) = mpsc::channel();
+    let panicked = AtomicBool::new(false);
+    let outbox = Outbox::new(move || {
+        if panicked.swap(true, Ordering::Relaxed) {
+            on_wake
+                .send(thread::current().name().map(str::to_owned))
+                .ok();
+        } else {
+            first.send(()).ok();
+            panic!("the first wake-up");
+        }
+    });
+    let fixture = Fixture::with(tempfile::tempdir().unwrap(), |_| {}, outbox);
+    let _guard = fixture.start();
+    panics.recv_timeout(LIMIT).unwrap();
+    fixture.take();
+    fixture.inbox().change(add("Films", "/films"));
+    let added = Message::SourceAdded("Films".to_owned());
+    loop {
+        let name = woken_on.recv_timeout(LIMIT).unwrap();
+        assert_eq!(name.as_deref(), Some("koma-store"));
+        if fixture.take().messages.contains(&added) {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_source_that_hangs_is_shown_without_a_message() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    fixture.run();
+    let states = fixture.take().sources.unwrap();
+    assert_eq!(states.sources[0].state, SourceState::Checking);
+    let began = Instant::now().checked_sub(Duration::from_secs(11)).unwrap();
+    fixture
+        .workers
+        .states
+        .lock()
+        .unwrap()
+        .look_begins(films, began);
+    fixture.step();
+    let states = fixture.take().sources.unwrap();
+    assert_eq!(states.sources[0].state, SourceState::Away);
+}
+
+#[test]
+fn a_source_with_files_is_known_to_have_them() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    fixture
+        .databases
+        .write(SystemTime::now(), |batch| file(batch, films, "a.mkv"))
+        .unwrap();
+    fixture.run();
+    let mut states = fixture.workers.states.lock().unwrap();
+    let empty = RootLook {
+        empty: true,
+        device: None,
+    };
+    states.look_ended(films, Some(empty), Instant::now());
+    assert_eq!(states.state(films, Instant::now()), SourceState::Empty);
+}
+
+#[test]
+fn a_choice_of_folders_reads_the_sources_again() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    fixture.run();
+    // Only a new read of the sources finds this.
+    fixture
+        .databases
+        .write(SystemTime::now(), |batch| file(batch, films, "a.mkv"))
+        .unwrap();
+    fixture.inbox().change(Change::IncludeFolder {
+        folder: vpath(films, "Out"),
+        included: false,
+    });
+    fixture.run();
+    let folders = fixture.databases.user().source_folders(films).unwrap();
+    assert!(!folders[0].included);
+    let mut states = fixture.workers.states.lock().unwrap();
+    let empty = RootLook {
+        empty: true,
+        device: None,
+    };
+    states.look_ended(films, Some(empty), Instant::now());
+    assert_eq!(states.state(films, Instant::now()), SourceState::Empty);
+}
+
+#[test]
+fn a_folder_of_a_hanging_drive_does_not_block_the_next_change() {
+    let fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    // The real thread: one that waits for the drive would not come back.
+    let _guard = fixture.start();
+    let folder = Some(vpath(films, "Old"));
+    // Nobody waits on the inbox of the source.
+    fixture.inbox().show(
+        View::Folder {
+            source: films,
+            folder: folder.clone(),
+        },
+        5,
+    );
+    let mut visit = None;
+    wait_for(|| {
+        visit = visit.or(fixture.take().folder.map(|folder| folder.visit));
+        visit.is_some()
+    });
+    assert_eq!(visit, Some(5));
+    fixture.inbox().change(add("Other", "/other"));
+    wait_for(|| fixture.names() == ["Films", "Other"]);
+    let inbox = fixture.workers.inbox(films).unwrap();
+    assert_eq!(
+        inbox.wait(Instant::now()).list,
+        Some(ListWish { visit: 5, folder })
+    );
+}
+
+#[test]
+fn the_files_page_counts_files_and_names_the_favourites() {
+    let mut fixture = Fixture::new();
+    let zulu = fixture.source("Zulu", "/zulu");
+    let alpha = fixture.source("Alpha", "/alpha");
+    fixture
+        .databases
+        .write(SystemTime::now(), |batch| {
+            file(batch, zulu, "b.mkv")?;
+            file(batch, zulu, "a.mkv")
+        })
+        .unwrap();
+    let user = fixture.databases.user();
+    user.set_folder_favourite(&vpath(alpha, "Fav"), true)
+        .unwrap();
+    user.set_folder_included(&vpath(zulu, "Out"), false)
+        .unwrap();
+    fixture.inbox().show(View::Files, 7);
+    fixture.run();
+    let tile = |id, name: &str, items| SourceTile {
+        id,
+        kind: SourceKind::Local,
+        name: name.to_owned(),
+        items,
+    };
+    assert_eq!(
+        fixture.take().files,
+        Some(FilesData {
+            visit: 7,
+            sources: vec![tile(zulu, "Zulu", 2), tile(alpha, "Alpha", 0)],
+            favourites: vec![vpath(alpha, "Fav")],
+        })
+    );
+}
+
+#[test]
+fn a_folder_page_has_each_title_once_and_each_other_video() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    // Added in another order than their paths.
+    let (film, clip, show) = fixture
+        .databases
+        .write(SystemTime::now(), |batch| {
+            let film = batch.add_item(ItemKind::Film, "Zebra", Some(1999))?;
+            batch.add_part(film, file(batch, films, "Mix/b.mkv")?, 1)?;
+            let clip = batch.add_item(ItemKind::Other, "clip", None)?;
+            batch.add_part(clip, file(batch, films, "Mix/e.mkv")?, 1)?;
+            batch.add_part(clip, file(batch, films, "Mix/c.mkv")?, 2)?;
+            let key = ItemKey::unmatched_show("yak", None).unwrap();
+            let show = batch.add_show(&key, "Yak", None)?;
+            for (path, episode) in [("Mix/d.mkv", 2), ("Mix/a.mkv", 1)] {
+                let kind = ItemKind::Episode {
+                    show,
+                    season: Some(1),
+                    episode,
+                };
+                let item = batch.add_item(kind, "Yak", None)?;
+                batch.add_part(item, file(batch, films, path)?, 1)?;
+            }
+            file(batch, films, "Mix/Sub/x.mkv")?;
+            Ok((film, clip, show))
+        })
+        .unwrap();
+    fixture.inbox().show(
+        View::Folder {
+            source: films,
+            folder: Some(vpath(films, "Mix")),
+        },
+        3,
+    );
+    fixture.run();
+    let video = |path: &str| VideoRow {
+        path: vpath(films, path),
+        item: clip,
+    };
+    assert_eq!(
+        fixture.take().folder,
+        Some(FolderData {
+            visit: 3,
+            titles: vec![
+                TitleRow {
+                    item: show,
+                    title: "Yak".to_owned(),
+                    year: None
+                },
+                TitleRow {
+                    item: film,
+                    title: "Zebra".to_owned(),
+                    year: Some(1999)
+                },
+            ],
+            videos: vec![video("Mix/c.mkv"), video("Mix/e.mkv")],
+        })
+    );
+}
+
+#[test]
+fn the_library_page_has_the_numbers_the_sources_and_their_folders() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    let listed = UNIX_EPOCH + Duration::from_secs(1000);
+    fixture
+        .databases
+        .write(SystemTime::now(), |batch| {
+            let key = ItemKey::unmatched_show("yak", None).unwrap();
+            let show = batch.add_show(&key, "Yak", None)?;
+            let episode = |episode| ItemKind::Episode {
+                show,
+                season: Some(1),
+                episode,
+            };
+            let kinds = [
+                ItemKind::Film,
+                ItemKind::Film,
+                episode(1),
+                episode(2),
+                episode(3),
+                ItemKind::Other,
+                ItemKind::Other,
+                ItemKind::Other,
+                ItemKind::Other,
+            ];
+            for (number, kind) in kinds.into_iter().enumerate() {
+                let item = batch.add_item(kind, "Title", None)?;
+                let path = format!("Mix/{number}.mkv");
+                batch.add_part(item, file(batch, films, &path)?, 1)?;
+                if number == 0 {
+                    batch.needs_review(item)?;
+                }
+            }
+            batch.listed(films, listed)
+        })
+        .unwrap();
+    fixture
+        .databases
+        .user()
+        .set_folder_favourite(&vpath(films, "Fav"), true)
+        .unwrap();
+    fixture.inbox().show(View::Library, 9);
+    fixture.run();
+    let folder = |path: &str, favourite| SourceFolder {
+        path: vpath(films, path),
+        included: true,
+        favourite,
+    };
+    assert_eq!(
+        fixture.take().library,
+        Some(LibraryData {
+            visit: 9,
+            films: 2,
+            episodes: 3,
+            others: 4,
+            review: 1,
+            updated: Some(listed),
+            sources: vec![SourceTile {
+                id: films,
+                kind: SourceKind::Local,
+                name: "Films".to_owned(),
+                items: 9,
+            }],
+            folders: vec![folder("Fav", true), folder("Mix", false)],
+        })
+    );
+}
+
+#[test]
+fn a_settings_page_gets_the_settings() {
+    let mut fixture = Fixture::new();
+    fixture.run();
+    fixture.take();
+    fixture.inbox().show(View::Settings, 7);
+    fixture.run();
+    assert!(fixture.take().settings.is_some());
+}
+
+#[test]
+fn play_answers_with_the_key() {
+    let mut fixture = Fixture::new();
+    let films = fixture.source("Films", "/films");
+    let item = fixture
+        .databases
+        .write(SystemTime::now(), |batch| {
+            let item = batch.add_item(ItemKind::Film, "Zebra", None)?;
+            let file = file(batch, films, "a.mkv")?;
+            batch.add_part(item, file, 1)?;
+            let stat = FileStat {
+                size: 1,
+                modified: UNIX_EPOCH,
+            };
+            batch.set_fingerprint(file, stat, &[7; 32])?;
+            Ok(item)
+        })
+        .unwrap();
+    let (answer, key) = mpsc::channel();
+    fixture.inbox().change(Change::Play {
+        item: Some(item),
+        answer,
+    });
+    fixture.run();
+    assert_eq!(key.try_recv(), Ok(Some(ItemKey::file(1, &[7; 32]))));
+}
+
+#[test]
+fn an_answer_that_nobody_waits_for_is_no_error() {
+    let mut fixture = Fixture::new();
+    let (play, key) = play_nothing();
+    drop(key);
+    fixture.inbox().change(play);
+    fixture.inbox().change(add("Films", "/films"));
+    fixture.run();
+    assert_eq!(
+        fixture.take().messages,
+        [Message::SourceAdded("Films".to_owned())]
+    );
+}
+
+#[test]
+fn a_step_rests_until_there_is_news() {
+    let mut fixture = Fixture::new();
+    fixture.store.rest = Duration::from_millis(100);
+    let began = Instant::now();
+    fixture.step();
+    assert!(began.elapsed() >= Duration::from_millis(100));
+}
+
+/// What a waiting thread was woken for.
+fn sleeper(workers: &Arc<Workers>) -> Receiver<&'static str> {
+    let (woken, news) = mpsc::channel();
+    let waiting = Arc::clone(workers);
+    thread::spawn(move || {
+        let until = Instant::now() + Duration::from_hours(1);
+        woken.send(match waiting.store().next(until) {
+            Work::Change(_) => "change",
+            Work::Lost => "lost",
+            Work::View(..) => "view",
+            Work::Idle => "idle",
+            Work::End => "end",
+        })
+    });
+    wait_for(|| workers.store().lock().asleep);
+    news
+}
+
+#[test]
+fn news_wakes_the_thread() {
+    for (news, leave) in [
+        (
+            "change",
+            (|inbox| inbox.change(Change::NoticeSeen)) as fn(&StoreInbox),
+        ),
+        ("view", |inbox| inbox.show(View::Files, 7)),
+        ("end", |inbox| inbox.finish()),
+    ] {
+        let fixture = Fixture::new();
+        let woken = sleeper(&fixture.workers);
+        leave(fixture.inbox());
+        assert_eq!(woken.recv_timeout(LIMIT), Ok(news));
+    }
+}
+
+/// What the log of a test holds.
+#[derive(Clone, Default)]
+struct Text(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Text {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

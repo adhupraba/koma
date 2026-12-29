@@ -26,6 +26,7 @@ koma-audio = { path = "../koma-audio" }
 koma-core = { path = "../koma-core" }
 koma-db = { path = "../koma-db" }
 koma-ffmpeg = { path = "../koma-ffmpeg" }
+koma-library = { path = "../koma-library" }
 koma-net = { path = "../koma-net" }
 koma-platform = { path = "../koma-platform" }
 koma-render = { path = "../koma-render" }
