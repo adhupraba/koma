@@ -74,8 +74,8 @@ The migration of Task 2, the statement of `name_of` (Task 3) and those of Task 5
 ### Task 1: Core Types (`koma-core`)
 **Files:** `crates/koma-core/src/library.rs`, `crates/koma-core/src/lib.rs`, `crates/koma-core/README.md`, `crates/koma-db/src/{lib.rs,library.rs,queries.rs}` and its tests and example (imports)
 
-- [ ] Move `ItemMetadata` and `ItemDetails` from `koma-db` with their documentation and hand-written `Debug` (D5). `koma-db` does not re-export them.
-- [ ] Change `ItemMetadata`: `credits_json` goes, and these come, each documented:
+- [x] Move `ItemMetadata` and `ItemDetails` from `koma-db` with their documentation and hand-written `Debug` (D5). `koma-db` does not re-export them.
+- [x] Change `ItemMetadata`: `credits_json` goes, and these come, each documented:
   ```rust
   pub title: Option<String>,    // None: that of the file's name (D2)
   pub year: Option<u16>,        // as title
@@ -85,8 +85,8 @@ The migration of Task 2, the statement of `name_of` (Task 3) and those of Task 5
   pub credits: Vec<Credit>,     // in the order in which they are shown
   ```
   Its `Debug` adds `has_title`, `has_imdb`, `has_tvdb`, `has_released` and `credits_len`, and nothing of their content.
-- [ ] Add `pub struct Credit { pub name: String, pub role: CreditRole, pub character: Option<String>, pub photo_hash: Option<String> }`, deriving `Clone, PartialEq, Eq`, with a `Debug` that shows only `role`; and `pub enum CreditRole { Director, Writer, Music, Editor, Cast }`, deriving `Clone, Copy, Debug, PartialEq, Eq`.
-- [ ] Do not touch `LibraryWrite` or `JobWrite`. Pull request 5 adds what its job needs.
+- [x] Add `pub struct Credit { pub name: String, pub role: CreditRole, pub character: Option<String>, pub photo_hash: Option<String> }`, deriving `Clone, PartialEq, Eq`, with a `Debug` that shows only `role`; and `pub enum CreditRole { Director, Writer, Music, Editor, Cast }`, deriving `Clone, Copy, Debug, PartialEq, Eq`.
+- [x] Do not touch `LibraryWrite` or `JobWrite`. Pull request 5 adds what its job needs.
 
 **Tests** in the module `tests` of `library.rs`:
 - `debug_output_of_metadata_holds_no_text`: every field filled; none of the texts, ids and hashes appears, and the `has_` and `_len` fields do. `ItemDetails` too;
@@ -97,8 +97,8 @@ The migration of Task 2, the statement of `name_of` (Task 3) and those of Task 5
 ### Task 2: Version 3 of `library.db` (`koma-db`)
 **Files:** `crates/koma-db/src/schema.rs`, `crates/koma-db/src/databases/tests.rs`, new `crates/koma-db/tests/fixtures/library-v2.sql`
 
-- [ ] Write the fixture first: the texts of versions 1 and 2 copied from `schema.rs`, one after the other, then `INSERT` statements, then `PRAGMA application_id = 1265593676; PRAGMA user_version = 2;`. `library-v1.sql` stays. Rows, all synthetic: a film with `credits_json` and metadata; a matched film with two versions; a show under two names whose latest episode is newer than the show; one whose episodes are all older than it; a double episode; an "other" video; a file without an item.
-- [ ] Add the third entry of `CURRENT.library`:
+- [x] Write the fixture first: the texts of versions 1 and 2 copied from `schema.rs`, one after the other, then `INSERT` statements, then `PRAGMA application_id = 1265593676; PRAGMA user_version = 2;`. `library-v1.sql` stays. Rows, all synthetic: a film with `credits_json` and metadata; a matched film with two versions; a show under two names whose latest episode is newer than the show; one whose episodes are all older than it; a double episode; an "other" video; a file without an item.
+- [x] Add the third entry of `CURRENT.library`:
   ```sql
   ALTER TABLE files ADD COLUMN name_title TEXT;
   ALTER TABLE files ADD COLUMN name_year INTEGER;
@@ -123,7 +123,7 @@ The migration of Task 2, the statement of `name_of` (Task 3) and those of Task 5
   UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added) WHERE kind = 'show';
   ```
   Until this version every title came from a name, so the first statements copy the right thing. For a matched film with several versions it is the name of the first one; the others get that name too.
-- [ ] Three triggers keep the time of a show (D6):
+- [x] Three triggers keep the time of a show (D6):
 
   | Trigger | Fires | Does |
   |---|---|---|
@@ -132,7 +132,7 @@ The migration of Task 2, the statement of `name_of` (Task 3) and those of Task 5
   | `show_shrank` | after `DELETE ON items` when `old.show IS NOT NULL` | works out `old.show` again |
 
   "Works out again" is `ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)`: a show whose last episode goes keeps its time until `drop_empty` deletes it. The comment of the entry says what each new column and the time of a show are.
-- [ ] Adapt `databases/tests.rs`: `LATER.library` gets `CURRENT.library[2]` before `FILMS`, `a_newer_library_is_refused` expects `schema: 4`, and the test of version 1 expects `user_version` 3.
+- [x] Adapt `databases/tests.rs`: `LATER.library` gets `CURRENT.library[2]` before `FILMS`, `a_newer_library_is_refused` expects `schema: 4`, and the test of version 1 expects `user_version` 3.
 
 **Tests** in `databases/tests.rs`:
 - `version_2_of_the_library_is_what_was_released`, as the one for version 1;
@@ -143,7 +143,7 @@ The migration of Task 2, the statement of `name_of` (Task 3) and those of Task 5
 ### Task 3: Titles, Ids and Credits of a Provider (`koma-db`)
 **Files:** `crates/koma-db/src/library.rs`, `crates/koma-db/src/queries.rs`, both `tests.rs`
 
-- [ ] `fn name_of(&self, item: i64) -> Result<Option<(String, Option<u16>)>, DbError>`: what the name says, or `None` for an item that does not exist. One statement, so that there is one place that knows the order:
+- [x] `fn name_of(&self, item: i64) -> Result<Option<(String, Option<u16>)>, DbError>`: what the name says, or `None` for an item that does not exist. One statement, so that there is one place that knows the order:
   ```sql
   SELECT title, year FROM (
       SELECT 0 AS a, 0 AS b, name AS c, title, year FROM show_names WHERE show = ?1
@@ -152,11 +152,11 @@ The migration of Task 2, the statement of `name_of` (Task 3) and those of Task 5
       UNION ALL SELECT 9223372036854775807, 0, '', title, year FROM items WHERE id = ?1)
   ORDER BY a, b, c LIMIT 1
   ```
-- [ ] `add_show` writes `title` and `year` into `show_names`; name the columns in that `INSERT`.
-- [ ] `add_part` reads `name_of(item)` **before** it deletes a part that is gone, and stores it in the row of the new file. A new item has the name as its title. A part that joins a film with a match gets the name of the first part, not the provider's title.
-- [ ] `move_file` takes `name_title` and `name_year` from the row of the new file along, always: the new name is the better one, also when the match stays. That makes 12 columns and 13 parameters; `rusqlite` converts up to 16.
-- [ ] `save_metadata` starts with `name_of` and returns `Ok(false)` on `None`. Title and year are those of the metadata, else those of the name, each on its own (D2). A title goes through `clean`, one with nothing but spaces counts as none, and `sort_title` is written with it. It also writes `imdb`, `tvdb` (with the bits kept, as for the size of a file), `released` and the credits: delete, then insert with places from 1 by `(1_i64..).zip(…)`. Names are trimmed, and those without text are left out. The `UPDATE` has 17 parameters and a tuple holds at most 16: use `rusqlite::params!`.
-- [ ] `item_details` gives the title and year that are shown, the ids and the credits by place. The row has 15 columns, one below the limit of a tuple; the credits are a third statement in the same transaction. The role is read with a `match` whose last arm is `_ => CreditRole::Cast`, as `hdr_from_str` does, because the `CHECK` allows no other value.
+- [x] `add_show` writes `title` and `year` into `show_names`; name the columns in that `INSERT`.
+- [x] `add_part` reads `name_of(item)` **before** it deletes a part that is gone, and stores it in the row of the new file. A new item has the name as its title. A part that joins a film with a match gets the name of the first part, not the provider's title.
+- [x] `move_file` takes `name_title` and `name_year` from the row of the new file along, always: the new name is the better one, also when the match stays. That makes 12 columns and 13 parameters; `rusqlite` converts up to 16.
+- [x] `save_metadata` starts with `name_of` and returns `Ok(false)` on `None`. Title and year are those of the metadata, else those of the name, each on its own (D2). A title goes through `clean`, one with nothing but spaces counts as none, and `sort_title` is written with it. It also writes `imdb`, `tvdb` (with the bits kept, as for the size of a file), `released` and the credits: delete, then insert with places from 1 by `(1_i64..).zip(…)`. Names are trimmed, and those without text are left out. The `UPDATE` has 17 parameters and a tuple holds at most 16: use `rusqlite::params!`.
+- [x] `item_details` gives the title and year that are shown, the ids and the credits by place. The row has 15 columns, one below the limit of a tuple; the credits are a third statement in the same transaction. The role is read with a `match` whose last arm is `_ => CreditRole::Cast`, as `hdr_from_str` does, because the `CHECK` allows no other value.
 
 **Tests**
 - `a_provider_names_an_item`: title, year and sort title change; the orders Title and Year and the search follow, and the old title is not found any more;
@@ -184,22 +184,22 @@ No code beyond the triggers of Task 2. The scanner needs no change: `scan_source
 ### Task 5: Marks (`koma-db`)
 **Files:** `crates/koma-db/src/user.rs`, `crates/koma-db/src/queries.rs`, `crates/koma-db/src/lib.rs` (export `Marked`), their tests, `crates/koma-library/src/jobs/tests.rs` (one call)
 
-- [ ] `pub struct Marked`, opaque: for each item its id, the key that was marked, and the position, time and mark that were there, the default if nothing was stored. `marked(&self) -> usize` tells how many items were marked and `without_key(&self) -> usize` how many have no key yet. Its `Debug` shows only these two numbers.
-- [ ] `pub(crate) fn mark(&self, keys: &[String], watched: bool, played: Option<SystemTime>) -> Result<Vec<Before>, DbError>` on `UserDb`, one `Immediate` transaction as in `forget`. `Before` is `pub(crate)` and holds position, time and mark. Read all of them first, because the two episodes of one file can share a key, then for each key
+- [x] `pub struct Marked`, opaque: for each item its id, the key that was marked, and the position, time and mark that were there, the default if nothing was stored. `marked(&self) -> usize` tells how many items were marked and `without_key(&self) -> usize` how many have no key yet. Its `Debug` shows only these two numbers.
+- [x] `pub(crate) fn mark(&self, keys: &[String], watched: bool, played: Option<SystemTime>) -> Result<Vec<Before>, DbError>` on `UserDb`, one `Immediate` transaction as in `forget`. `Before` is `pub(crate)` and holds position, time and mark. Read all of them first, because the two episodes of one file can share a key, then for each key
   ```sql
   INSERT INTO user_state (key, watched, played) VALUES (?1, ?2, ?3)
   ON CONFLICT DO UPDATE SET position = 0, watched = excluded.watched, played = ifnull(excluded.played, played)
   ```
-- [ ] `pub fn undo(&self, marked: &Marked) -> Result<(), DbError>` on `Databases`: reads through `read` the key that each item has now, then `UserDb::restore(&[(&str, &Before)])`, `pub(crate)`, writes position, time and mark back in one transaction, for the old key and for the present one if it differs. The favourite mark stays as it is now. An item that went into another one meanwhile has no key to find; the documentation says that its mark then stays with the other item.
-- [ ] `pub fn set_watched(&self, item: ItemId, watched: bool) -> Result<Marked, DbError>` on `Databases`, in `queries.rs`, because it reads through the reader (D7). The keys, through `read`:
+- [x] `pub fn undo(&self, marked: &Marked) -> Result<(), DbError>` on `Databases`: reads through `read` the key that each item has now, then `UserDb::restore(&[(&str, &Before)])`, `pub(crate)`, writes position, time and mark back in one transaction, for the old key and for the present one if it differs. The favourite mark stays as it is now. An item that went into another one meanwhile has no key to find; the documentation says that its mark then stays with the other item.
+- [x] `pub fn set_watched(&self, item: ItemId, watched: bool) -> Result<Marked, DbError>` on `Databases`, in `queries.rs`, because it reads through the reader (D7). The keys, through `read`:
   ```sql
   SELECT id, key FROM items i
       WHERE (i.id = ?1 AND i.kind <> 'show') OR (i.show = ?1 AND i.id NOT IN temp.hidden)
   ```
   An item without a key, whose file has no fingerprint yet, cannot be marked: it only counts in `without_key`. The documentation says so, and that the caller has to tell the user. It also has the limit of D20.
-- [ ] `pub fn finish(&self, file: FileId, now: SystemTime) -> Result<bool, DbError>` on `Databases` (D9): the keys of all items of the file, then `mark(keys, true, Some(now))`, whose result it drops; tells whether there was a key. The documentation says: call it with the last file of what was played, and save no position for this playback afterwards.
-- [ ] Remove `UserDb::set_watched`. The tests of `koma-db` that need a mark by key use `mark`; the one in `koma-library` marks by item.
-- [ ] `copy_state`: the position is `CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.position WHEN excluded.played = played THEN min(position, excluded.position) ELSE position END` (D17).
+- [x] `pub fn finish(&self, file: FileId, now: SystemTime) -> Result<bool, DbError>` on `Databases` (D9): the keys of all items of the file, then `mark(keys, true, Some(now))`, whose result it drops; tells whether there was a key. The documentation says: call it with the last file of what was played, and save no position for this playback afterwards.
+- [x] Remove `UserDb::set_watched`. The tests of `koma-db` that need a mark by key use `mark`; the one in `koma-library` marks by item.
+- [x] `copy_state`: the position is `CASE WHEN excluded.played > ifnull(played, -1) THEN excluded.position WHEN excluded.played = played THEN min(position, excluded.position) ELSE position END` (D17).
 
 **Tests**
 - `user/tests.rs`: `a_mark_clears_the_position_and_keeps_the_time`, in both directions, and the favourite mark stays; `restore_brings_everything_back`: position, time and mark, for a key without a row too, and a favourite mark that was set meanwhile stays; `two_items_of_one_key_restore_what_was_there`; `a_mark_is_made_for_all_keys_or_none`: deny the second `INSERT`; `of_two_positions_of_one_time_the_smaller_counts`, copied in both directions; `debug_output_of_a_mark_holds_no_key`; extend `only_a_position_sets_when_an_item_was_played`;
@@ -217,27 +217,27 @@ No code beyond the triggers of Task 2. The scanner needs no change: `scan_source
 ### Task 6: Taking a Match Back (`koma-db`)
 **Files:** `crates/koma-db/src/library.rs`, `crates/koma-db/src/user.rs`, `crates/koma-db/src/library/tests.rs`, `crates/koma-library/src/jobs/tests.rs`, new `docs/adr/0070-the-files-own-details-as-a-choice.md`
 
-- [ ] Write the ADR first (D18): "Supersedes in part" ADR-0063 (its calls that a choice is always a match and is never deleted, and that a chosen item with other content needs review), "Refines" ADR-0062, status as for the other decisions of step 11 (Claude, under the owner's delegation). If the number is taken by then, use the next one. In the same commit the status line of ADR-0063 becomes "Accepted; superseded in part by ADR-0070" with a link and the date, in the form of ADR-0027; nothing else in it changes.
-- [ ] `fn split_off(&self, item: i64, version: i64, state: &str) -> Result<i64, DbError>`: a new item of the same kind, show, season, number and time, with `name_title` and `name_year` of the first file of that version as its title, sort title and year; the version becomes its version 1, not chosen. `leave_chosen` uses it with `'review'`. Today it copies title and year of the item, which would now be those of the wrong film.
-- [ ] `fn forget_details(&self, item: i64)`: title, sort title and year of `name_of`; every other column that `save_metadata` writes is NULL; no genres and no credits.
-- [ ] `fn unmatch(&self, item: i64, back: &mut TakenBack) -> Result<Vec<i64>, DbError>`: for an item whose key is not `tmdb:*` only `[item]`. Otherwise:
+- [x] Write the ADR first (D18): "Supersedes in part" ADR-0063 (its calls that a choice is always a match and is never deleted, and that a chosen item with other content needs review), "Refines" ADR-0062, status as for the other decisions of step 11 (Claude, under the owner's delegation). If the number is taken by then, use the next one. In the same commit the status line of ADR-0063 becomes "Accepted; superseded in part by ADR-0070" with a link and the date, in the form of ADR-0027; nothing else in it changes.
+- [x] `fn split_off(&self, item: i64, version: i64, state: &str) -> Result<i64, DbError>`: a new item of the same kind, show, season, number and time, with `name_title` and `name_year` of the first file of that version as its title, sort title and year; the version becomes its version 1, not chosen. `leave_chosen` uses it with `'review'`. Today it copies title and year of the item, which would now be those of the wrong film.
+- [x] `fn forget_details(&self, item: i64)`: title, sort title and year of `name_of`; every other column that `save_metadata` writes is NULL; no genres and no credits.
+- [x] `fn unmatch(&self, item: i64, back: &mut TakenBack) -> Result<Vec<i64>, DbError>`: for an item whose key is not `tmdb:*` only `[item]`. Otherwise:
   - The versions, those with a file that is not gone first: `SELECT version FROM item_files JOIN files ON files.id = file WHERE item = ?1 GROUP BY version ORDER BY min(gone IS NOT NULL), version`. The first keeps the id, `split_off` the others with `'none'`; the result has the same order.
   - For the item and each new one: state `none`, not chosen, and as its key the `content` of its first file that has one, by version and part, or NULL. Do not use `set_content_key` here: it needs `hash`, which is empty while a file waits for its fingerprint (D13). If the content turns out to have changed, `set_content_key` takes the history on to the new key.
   - Note in `back` the content and episode of each file with a `content`, whose choice goes, and the pair of old and new key.
   - Then `forget_details(item)` and `retire` the old key with `missing_since`.
-- [ ] `struct TakenBack { choices: Vec<(String, String)>, states: Vec<(String, String)> }`, private to the crate, and `UserDb::take_back(&self, back: &TakenBack)`, `pub(crate)`: deletes the choices and copies the states in one `Immediate` transaction. The statement of `copy_state` becomes a constant that both use. Nothing in `keep_name` reads `user.db` between the two, so the order is safe, and `user.db` is still written before `library.db` commits.
-- [ ] `fn keep(&self, item: i64)`: `item_files.chosen = 1`, state `chosen`; if the item has a key, `choose` it for the `content` of each of its files that has one; then `join_copies(item)`. Not `remember_choice`: it leaves out files that wait for a fingerprint, which is right for a match and wrong here. Do not go through `match_item`: it joins items with the same key, and the two episodes of one file share theirs.
-- [ ] `pub fn keep_name(&self, item: ItemId) -> Result<Vec<ItemId>, DbError>`: "The user wants what the name of the file says, and no match." Gives the items that have its files now, `item` first; empty when it does not exist.
+- [x] `struct TakenBack { choices: Vec<(String, String)>, states: Vec<(String, String)> }`, private to the crate, and `UserDb::take_back(&self, back: &TakenBack)`, `pub(crate)`: deletes the choices and copies the states in one `Immediate` transaction. The statement of `copy_state` becomes a constant that both use. Nothing in `keep_name` reads `user.db` between the two, so the order is safe, and `user.db` is still written before `library.db` commits.
+- [x] `fn keep(&self, item: i64)`: `item_files.chosen = 1`, state `chosen`; if the item has a key, `choose` it for the `content` of each of its files that has one; then `join_copies(item)`. Not `remember_choice`: it leaves out files that wait for a fingerprint, which is right for a match and wrong here. Do not go through `match_item`: it joins items with the same key, and the two episodes of one file share theirs.
+- [x] `pub fn keep_name(&self, item: ItemId) -> Result<Vec<ItemId>, DbError>`: "The user wants what the name of the file says, and no match." Gives the items that have its files now, `item` first; empty when it does not exist.
   - A film, an episode or another video: `unmatch`, `take_back`, then `keep` each. A copy may have joined an earlier one meanwhile, so give back only those that still exist. Those with a file that is there come first.
   - A show whose key is `tmdb:show:<id>`: `unmatch` each of its episodes with `key GLOB 'tmdb:episode:<id>:*'`, without `keep` (D15). Its key becomes the first of its names, the pair of keys goes into the same `TakenBack`, the old key is retired, the details are forgotten; then one `take_back` for all.
   - Every show, also one without a match, whose episodes stay as they are: the state `chosen`, and for each of its names the choice of that key.
   - The documentation says that the item must not be playing, as for `set_match`.
-- [ ] `use_choice`: when the choice is a `file:` key, `keep` instead of `match_item`. It need not be the item's own: in a film in several parts the choice of each part holds the key of the first. A show goes through `match_item` as today, also with its own name: that joins the other names of the show in a new library.
-- [ ] `set_content_key`: the condition is `(key IS NULL OR key GLOB 'file:*')` in place of the state. It is the same for items without a match, and a kept one now gets the key of its new content with its history (D14), and its first key when it was kept before its fingerprint was known. `hash IS NOT NULL` stays.
-- [ ] `set_fingerprint`: after the loop with `use_choice`, `keep` each item of the file that is `chosen` with a `file:` key. That stores the choice for every part as soon as the key is known, and for new content. The last statement gets `AND key IS NOT NULL`: a kept film whose first part cannot be read has no key, and reading NULL as a `String` fails. `run_fingerprint` hands that error on without deferring the job, so it would stop every library job.
-- [ ] `leave_chosen`: both statements get `key GLOB 'tmdb:*'` (D14). Not "no `file:` key", because a kept item can have none.
-- [ ] `move_file`: "has a match" is `key GLOB 'tmdb:*'` in place of the state. A kept file that was renamed then gets the item of its new name, like one without a match, and `use_choice` keeps that one. `join_copy` still goes by the state: copies of a kept file do join it.
-- [ ] `match_item`: when the old key is `tmdb:*` and differs, and the item does not go into another one, `forget_details` (D16).
+- [x] `use_choice`: when the choice is a `file:` key, `keep` instead of `match_item`. It need not be the item's own: in a film in several parts the choice of each part holds the key of the first. A show goes through `match_item` as today, also with its own name: that joins the other names of the show in a new library.
+- [x] `set_content_key`: the condition is `(key IS NULL OR key GLOB 'file:*')` in place of the state. It is the same for items without a match, and a kept one now gets the key of its new content with its history (D14), and its first key when it was kept before its fingerprint was known. `hash IS NOT NULL` stays.
+- [x] `set_fingerprint`: after the loop with `use_choice`, `keep` each item of the file that is `chosen` with a `file:` key. That stores the choice for every part as soon as the key is known, and for new content. The last statement gets `AND key IS NOT NULL`: a kept film whose first part cannot be read has no key, and reading NULL as a `String` fails. `run_fingerprint` hands that error on without deferring the job, so it would stop every library job.
+- [x] `leave_chosen`: both statements get `key GLOB 'tmdb:*'` (D14). Not "no `file:` key", because a kept item can have none.
+- [x] `move_file`: "has a match" is `key GLOB 'tmdb:*'` in place of the state. A kept file that was renamed then gets the item of its new name, like one without a match, and `use_choice` keeps that one. `join_copy` still goes by the state: copies of a kept file do join it.
+- [x] `match_item`: when the old key is `tmdb:*` and differs, and the item does not go into another one, `forget_details` (D16).
 
 **Tests** in `library/tests.rs` unless another file is named:
 - `a_match_that_is_taken_back_leaves_what_the_name_says`: found and chosen, film and "other"; title, year, key, no details, genres or credits; the search finds the name;
@@ -268,19 +268,19 @@ No code beyond the triggers of Task 2. The scanner needs no change: `scan_source
 ### Task 7: Measurement
 **Files:** `crates/koma-db/examples/measure.rs`, `docs/testing/performance.md`
 
-- [ ] Give the made-up titles a provider's title and 20 credits, and every show episodes with different times.
-- [ ] Add: `set_watched` on a show with its undo, `finish`, `save_metadata`, and `keep_name` on a film with two versions and on a show with 300 matched episodes. There is no budget for them; record them.
-- [ ] Run `cargo run --release -p koma-db --example measure` three times on mains power with nothing else running, and report as the section "Library queries of step 11" does. Measure the time to write the library against `main`, taken in turn, and the migration of a version 2 library of 50,000 items as that section did for version 1.
-- [ ] If a list that a screen asks for is over its budget in any run, the pull request does not go on without a fix. The hero and the genres of films are the closest; nothing here should change them, because neither reads a new column.
-- [ ] If writing the library takes more than 1.5 times as long as on `main`, find out whether the credits or the triggers cost it, and prepare the statement for the credits once for each item before anything else is tried.
+- [x] Give the made-up titles a provider's title and 20 credits, and every show episodes with different times.
+- [x] Add: `set_watched` on a show with its undo, `finish`, `save_metadata`, and `keep_name` on a film with two versions and on a show with 300 matched episodes. There is no budget for them; record them.
+- [x] Run `cargo run --release -p koma-db --example measure` three times on mains power with nothing else running, and report as the section "Library queries of step 11" does. Measure the time to write the library against `main`, taken in turn, and the migration of a version 2 library of 50,000 items as that section did for version 1.
+- [x] If a list that a screen asks for is over its budget in any run, the pull request does not go on without a fix. The hero and the genres of films are the closest; nothing here should change them, because neither reads a new column.
+- [x] If writing the library takes more than 1.5 times as long as on `main`, find out whether the credits or the triggers cost it, and prepare the statement for the credits once for each item before anything else is tried.
 
 ### Task 8: Documents and Gate
-- [ ] `crates/koma-db/README.md`: the public API; the invariants ("the title of an item is the provider's or that of its name, `files.name_title` and `show_names` keep the name", "the time of a show is that of its latest episode; triggers keep it", "an item that is chosen with a `file:` or `name:` key is one that the user wants without a match"); the fixture of version 2. `crates/koma-core/README.md`.
-- [ ] Dated notes at the top of [tables of library.db](../specs/2026-12-24-library-db-tables-design.md) (version 3; its row "Taking a match back, splitting versions" is closed, "making an 'other' video a film" is not) and of [tables of user.db](../specs/2026-12-24-user-db-tables-design.md) (`set_watched` went, `choices` can hold an item's own key and rows of it can be deleted).
-- [ ] `docs/privacy.md`: `user.db` also holds for which files you chose to keep the details of the name. `docs/adr/README.md`: a row for ADR-0070 ("supersedes 0063 in part; refines 0062"), and in the row of ADR-0063 "superseded in part by 0070" with the date.
-- [ ] `docs/architecture/overview.md` (`koma-db`, `koma-core`), `docs/roadmap.md` (step 11 status).
-- [ ] `docs/progress.md`: pull request 3 is merged and leaves "In flight"; this one enters. Remove the findings that it closes: pull request 4 of the database reads; the front of Recently added and "Mark as watched" of the queries; taking a match back and splitting versions of the tables. The notes below and the limits of D13, D14 and D20 go into the deferred findings.
-- [ ] By hand: break each SQL condition and trigger once (Global Constraints).
+- [x] `crates/koma-db/README.md`: the public API; the invariants ("the title of an item is the provider's or that of its name, `files.name_title` and `show_names` keep the name", "the time of a show is that of its latest episode; triggers keep it", "an item that is chosen with a `file:` or `name:` key is one that the user wants without a match"); the fixture of version 2. `crates/koma-core/README.md`.
+- [x] Dated notes at the top of [tables of library.db](../specs/2026-12-24-library-db-tables-design.md) (version 3; its row "Taking a match back, splitting versions" is closed, "making an 'other' video a film" is not) and of [tables of user.db](../specs/2026-12-24-user-db-tables-design.md) (`set_watched` went, `choices` can hold an item's own key and rows of it can be deleted).
+- [x] `docs/privacy.md`: `user.db` also holds for which files you chose to keep the details of the name. `docs/adr/README.md`: a row for ADR-0070 ("supersedes 0063 in part; refines 0062"), and in the row of ADR-0063 "superseded in part by 0070" with the date.
+- [x] `docs/architecture/overview.md` (`koma-db`, `koma-core`), `docs/roadmap.md` (step 11 status).
+- [x] `docs/progress.md`: pull request 3 is merged and leaves "In flight"; this one enters. Remove the findings that it closes: pull request 4 of the database reads; the front of Recently added and "Mark as watched" of the queries; taking a match back and splitting versions of the tables. The notes below and the limits of D13, D14 and D20 go into the deferred findings.
+- [x] By hand: break each SQL condition and trigger once (Global Constraints).
 - [ ] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`. No GPU window is opened.
 
 ## Notes for Later Pull Requests
