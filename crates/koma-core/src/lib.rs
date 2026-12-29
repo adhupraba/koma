@@ -3,6 +3,7 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod details;
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
 // ADR-0049: `pub unsafe fn` seal constructors only; zero unsafe operations.
@@ -20,7 +21,11 @@ pub mod source;
 pub mod subtitle;
 pub mod time;
 
-pub use item::{ItemKey, ItemState, Progress};
+pub use details::{
+    CLOCK_TOLERANCE, Details, DetailsRequest, DetailsSource, KEEP_DETAILS_FOR, NfoHint, Picture,
+    PictureError, PictureStore, REFRESH_DETAILS_AFTER, REFRESH_INCOMPLETE_AFTER,
+};
+pub use item::{ItemKey, ItemState, Progress, TmdbId};
 pub use jobs::{
     FileProbe, HdrKind, Job, JobId, JobKind, JobStore, JobTarget, JobWrite, MatchItem,
     MatchItemKind, MatchState, MediaProbe, ProbeError, ProbeInfo, SearchCandidate, SearchError,

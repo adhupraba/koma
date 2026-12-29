@@ -2,10 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use sha2::{Digest, Sha256};
 
 use crate::{
-    Entry, FileStat, Interrupt, MediaProbe, MediaSource, ProbeError, ProbeInfo, RandomAccess,
-    SearchCandidate, SearchError, SearchKind, SourceError, TitleSearch, VPath,
+    Details, DetailsRequest, DetailsSource, Entry, FileStat, Interrupt, MatchItemKind, MediaProbe,
+    MediaSource, NfoHint, Picture, PictureError, PictureStore, ProbeError, ProbeInfo, RandomAccess,
+    SearchCandidate, SearchError, SearchKind, SourceError, TitleSearch, TmdbId, VPath,
 };
 
 /// A [`RandomAccess`] over bytes in memory, with optional short reads and an injected failure.
@@ -256,6 +260,213 @@ impl TitleSearch for FakeSearch {
     }
 }
 
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a [`FakeDetails`] was asked in one call of [`DetailsSource::details`]: every field of the request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeenRequest {
+    /// The kind of the item.
+    pub kind: MatchItemKind,
+    /// Its match.
+    pub id: Option<TmdbId>,
+    /// Whether the user chose the match.
+    pub chosen: bool,
+    /// Whether no provider was to be asked.
+    pub local_only: bool,
+    /// The content of the NFO file.
+    pub nfo: Option<Vec<u8>>,
+}
+
+/// An in-memory [`DetailsSource`] for tests. A request that asks no provider, with `local_only` or without an id, is
+/// answered by what was set for no id and fails only when interrupted, as the trait promises.
+#[derive(Debug, Default)]
+pub struct FakeDetails {
+    answers: Vec<(MatchItemKind, Option<TmdbId>, Details)>,
+    hints: Vec<(Vec<u8>, NfoHint)>,
+    error: Option<SearchError>,
+    requests: Mutex<Vec<SeenRequest>>,
+    hints_asked: Mutex<Vec<(Vec<u8>, SearchKind)>>,
+}
+
+impl FakeDetails {
+    /// A fake that knows nothing.
+    #[must_use]
+    pub fn new() -> FakeDetails {
+        FakeDetails::default()
+    }
+
+    /// Answers with `details` for an item of `kind` with the match `id`.
+    #[must_use]
+    pub fn with_details(
+        mut self,
+        kind: MatchItemKind,
+        id: Option<TmdbId>,
+        details: Details,
+    ) -> FakeDetails {
+        self.answers.push((kind, id, details));
+        self
+    }
+
+    /// Answers with `hint` for an NFO file of these bytes.
+    #[must_use]
+    pub fn with_hint(mut self, nfo: &[u8], hint: NfoHint) -> FakeDetails {
+        self.hints.push((nfo.to_vec(), hint));
+        self
+    }
+
+    /// Fails every hint, and every request that asks a provider, with `error`.
+    #[must_use]
+    pub fn with_error(mut self, error: SearchError) -> FakeDetails {
+        self.error = Some(error);
+        self
+    }
+
+    /// The calls of [`DetailsSource::details`], in their order.
+    #[must_use]
+    pub fn requests(&self) -> Vec<SeenRequest> {
+        locked(&self.requests).clone()
+    }
+
+    /// The calls of [`DetailsSource::hint`], in their order.
+    #[must_use]
+    pub fn hints_asked(&self) -> Vec<(Vec<u8>, SearchKind)> {
+        locked(&self.hints_asked).clone()
+    }
+}
+
+impl DetailsSource for FakeDetails {
+    fn hint(
+        &self,
+        nfo: &[u8],
+        kind: SearchKind,
+        interrupt: &Interrupt,
+    ) -> Result<NfoHint, SearchError> {
+        if interrupt.is_triggered() {
+            return Err(SearchError::Interrupted);
+        }
+        locked(&self.hints_asked).push((nfo.to_vec(), kind));
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        let set = self.hints.iter().find(|(bytes, _)| bytes == nfo);
+        Ok(set.map(|(_, hint)| hint.clone()).unwrap_or_default())
+    }
+
+    fn details(
+        &self,
+        request: &DetailsRequest<'_>,
+        interrupt: &Interrupt,
+    ) -> Result<Details, SearchError> {
+        if interrupt.is_triggered() {
+            return Err(SearchError::Interrupted);
+        }
+        locked(&self.requests).push(SeenRequest {
+            kind: request.kind,
+            id: request.id,
+            chosen: request.chosen,
+            local_only: request.local_only,
+            nfo: request.nfo.map(<[u8]>::to_vec),
+        });
+        let asked = request.id.filter(|_| !request.local_only);
+        if asked.is_some()
+            && let Some(error) = &self.error
+        {
+            return Err(error.clone());
+        }
+        let set = self
+            .answers
+            .iter()
+            .find(|(kind, id, _)| *kind == request.kind && *id == asked);
+        Ok(set
+            .map(|(_, _, details)| details.clone())
+            .unwrap_or_default())
+    }
+}
+
+/// What a [`FakePictures`] was asked to keep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskedPicture {
+    /// A picture at an address.
+    Url(String),
+    /// A picture of the user, by the bytes of its file.
+    File(Vec<u8>),
+}
+
+/// An in-memory [`PictureStore`] for tests. Every address and file succeeds, except those set to an error. The key is
+/// that of the real store, the SHA-256 of the address or of the bytes; the placeholder and the colour follow from it.
+#[derive(Debug, Default)]
+pub struct FakePictures {
+    failing: Vec<(AskedPicture, PictureError)>,
+    asked: Mutex<Vec<AskedPicture>>,
+}
+
+impl FakePictures {
+    /// A store that takes everything.
+    #[must_use]
+    pub fn new() -> FakePictures {
+        FakePictures::default()
+    }
+
+    /// Fails to keep the picture at `url` with `error`.
+    #[must_use]
+    pub fn with_url_error(mut self, url: &str, error: PictureError) -> FakePictures {
+        self.failing
+            .push((AskedPicture::Url(url.to_owned()), error));
+        self
+    }
+
+    /// Fails to keep a file of these bytes with `error`.
+    #[must_use]
+    pub fn with_file_error(mut self, bytes: &[u8], error: PictureError) -> FakePictures {
+        self.failing
+            .push((AskedPicture::File(bytes.to_vec()), error));
+        self
+    }
+
+    /// What was asked for, in its order.
+    #[must_use]
+    pub fn asked(&self) -> Vec<AskedPicture> {
+        locked(&self.asked).clone()
+    }
+}
+
+impl FakePictures {
+    fn keep(&self, what: &AskedPicture) -> Result<Picture, PictureError> {
+        locked(&self.asked).push(what.clone());
+        if let Some((_, error)) = self.failing.iter().find(|(failing, _)| failing == what) {
+            return Err(*error);
+        }
+        let bytes = match what {
+            AskedPicture::Url(url) => url.as_bytes(),
+            AskedPicture::File(bytes) => bytes,
+        };
+        let digest = Sha256::digest(bytes);
+        let key = digest
+            .iter()
+            .fold(String::new(), |key, byte| key + &format!("{byte:02x}"));
+        Ok(Picture {
+            blurhash: format!("blur:{}", &key[..8]),
+            wash_rgb: [digest[0], digest[1], digest[2]],
+            key,
+        })
+    }
+}
+
+impl PictureStore for FakePictures {
+    fn keep_url(&self, url: &str, interrupt: &Interrupt) -> Result<Picture, PictureError> {
+        if interrupt.is_triggered() {
+            return Err(PictureError::Interrupted);
+        }
+        self.keep(&AskedPicture::Url(url.to_owned()))
+    }
+
+    fn keep_file(&self, bytes: &[u8]) -> Result<Picture, PictureError> {
+        self.keep(&AskedPicture::File(bytes.to_vec()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;
@@ -388,6 +599,170 @@ mod tests {
         assert_eq!(
             probe.probe(&source, &path("ok.mkv"), &interrupt),
             Err(ProbeError::Source(SourceError::Interrupted))
+        );
+    }
+
+    #[test]
+    fn fake_details_answers_by_kind_and_id_and_records_requests() {
+        let of = |title: &str| Details {
+            posters: vec![title.to_owned()],
+            ..Details::default()
+        };
+        let film = Some(TmdbId::Movie(11));
+        let hint = NfoHint {
+            year: Some(1994),
+            ..NfoHint::default()
+        };
+        let fake = FakeDetails::new()
+            .with_details(MatchItemKind::Show, film, of("show"))
+            .with_details(MatchItemKind::Film, None, of("local"))
+            .with_details(MatchItemKind::Film, film, of("provider"))
+            .with_hint(b"other", NfoHint::default())
+            .with_hint(b"nfo", hint.clone());
+        let interrupt = Interrupt::new();
+        let request = |id, chosen, local_only, nfo| DetailsRequest {
+            kind: MatchItemKind::Film,
+            id,
+            chosen,
+            local_only,
+            nfo,
+        };
+
+        let nfo: &[u8] = b"nfo";
+        let asked = [
+            (request(film, true, false, Some(nfo)), of("provider")),
+            (request(film, false, true, None), of("local")),
+            (request(None, false, false, None), of("local")),
+            (
+                request(Some(TmdbId::Movie(12)), false, false, None),
+                Details::default(),
+            ),
+        ];
+        for (request, answer) in &asked {
+            assert_eq!(
+                fake.details(request, &interrupt).as_ref(),
+                Ok(answer),
+                "{request:?}"
+            );
+        }
+        let seen = |id, chosen, local_only, nfo: Option<&[u8]>| SeenRequest {
+            kind: MatchItemKind::Film,
+            id,
+            chosen,
+            local_only,
+            nfo: nfo.map(<[u8]>::to_vec),
+        };
+        assert_eq!(
+            fake.requests(),
+            vec![
+                seen(film, true, false, Some(nfo)),
+                seen(film, false, true, None),
+                seen(None, false, false, None),
+                seen(Some(TmdbId::Movie(12)), false, false, None),
+            ]
+        );
+
+        assert_eq!(fake.hint(b"nfo", SearchKind::Film, &interrupt), Ok(hint));
+        assert_eq!(
+            fake.hint(b"new", SearchKind::Show, &interrupt),
+            Ok(NfoHint::default())
+        );
+        assert_eq!(
+            fake.hints_asked(),
+            vec![
+                (b"nfo".to_vec(), SearchKind::Film),
+                (b"new".to_vec(), SearchKind::Show),
+            ]
+        );
+    }
+
+    #[test]
+    fn fake_details_fails_where_a_provider_is_asked_and_on_an_interrupt() {
+        let fake = FakeDetails::new().with_error(SearchError::Unavailable);
+        let interrupt = Interrupt::new();
+        let request = |id, local_only| DetailsRequest {
+            kind: MatchItemKind::Film,
+            id,
+            chosen: false,
+            local_only,
+            nfo: None,
+        };
+        let film = Some(TmdbId::Movie(11));
+        assert_eq!(
+            fake.details(&request(film, false), &interrupt),
+            Err(SearchError::Unavailable)
+        );
+        assert_eq!(
+            fake.details(&request(film, true), &interrupt),
+            Ok(Details::default())
+        );
+        assert_eq!(
+            fake.details(&request(None, false), &interrupt),
+            Ok(Details::default())
+        );
+        assert_eq!(
+            fake.hint(b"nfo", SearchKind::Film, &interrupt),
+            Err(SearchError::Unavailable)
+        );
+        interrupt.trigger();
+        assert_eq!(
+            fake.details(&request(None, true), &interrupt),
+            Err(SearchError::Interrupted)
+        );
+        assert_eq!(
+            fake.hint(b"nfo", SearchKind::Film, &interrupt),
+            Err(SearchError::Interrupted)
+        );
+    }
+
+    #[test]
+    fn fake_pictures_names_what_it_keeps_and_records_it() {
+        let fake = FakePictures::new()
+            .with_url_error("https://example.test/gone", PictureError::Unusable)
+            .with_url_error("https://example.test/away", PictureError::Unavailable)
+            .with_file_error(b"broken", PictureError::Unusable);
+        let interrupt = Interrupt::new();
+        let url = "https://example.test/a";
+
+        // SHA-256 of "abc", from FIPS 180-2.
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(
+            fake.keep_file(b"abc"),
+            Ok(Picture {
+                key: abc.to_owned(),
+                blurhash: "blur:ba7816bf".to_owned(),
+                wash_rgb: [0xBA, 0x78, 0x16],
+            })
+        );
+        let kept = fake.keep_url(url, &interrupt).unwrap();
+        assert_eq!(kept.key.len(), 64);
+        assert_ne!(kept.key, abc);
+        assert_eq!(fake.keep_url(url, &interrupt), Ok(kept));
+        assert_eq!(
+            fake.keep_url("https://example.test/away", &interrupt),
+            Err(PictureError::Unavailable)
+        );
+        assert_eq!(
+            fake.keep_url("https://example.test/gone", &interrupt),
+            Err(PictureError::Unusable)
+        );
+        assert_eq!(fake.keep_file(b"broken"), Err(PictureError::Unusable));
+        interrupt.trigger();
+        assert_eq!(
+            fake.keep_url(url, &interrupt),
+            Err(PictureError::Interrupted)
+        );
+        let asked = |url: &str| AskedPicture::Url(url.to_owned());
+        assert_eq!(
+            fake.asked(),
+            vec![
+                AskedPicture::File(b"abc".to_vec()),
+                asked(url),
+                asked(url),
+                asked("https://example.test/away"),
+                asked("https://example.test/gone"),
+                AskedPicture::File(b"broken".to_vec()),
+            ]
         );
     }
 

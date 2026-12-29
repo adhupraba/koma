@@ -107,7 +107,7 @@ Tried with SQLite 3.46.1 against the three migrations of pull request 4 (a throw
 ### Task 1: The Contracts (`koma-core`)
 **Files:** `crates/koma-core/src/item.rs`, new `crates/koma-core/src/details.rs`, `lib.rs`, `jobs.rs` (text of `SearchError`), `fakes.rs`
 
-- [ ] `item.rs`: parse a TMDB key in one place. `tmdb_show_id` becomes a call of it and keeps its tests.
+- [x] `item.rs`: parse a TMDB key in one place. `tmdb_show_id` becomes a call of it and keeps its tests.
 
 ```rust
 /// What a key of TMDB stands for.
@@ -129,7 +129,7 @@ impl ItemKey {
 ```
 
   Split at `:`, parse the numbers, build the key again with `ItemKey::movie`, `show` or `episode` and compare it with `self`. That refuses leading zeros, signs and extra parts without a rule for each. `Debug` of `TmdbId` names only the variant.
-- [ ] `details.rs`:
+- [x] `details.rs`:
 
 ```rust
 /// Details of a provider are fetched again after this time (ADR-0071).
@@ -211,7 +211,7 @@ pub trait PictureStore: Send + Sync {
 ```
 
   Every item gets a doc comment, and the traits their "# Errors". `Debug` of `DetailsRequest`, `Details`, `NfoHint` and `Picture` is written by hand and shows only kinds, counts and whether something is there.
-- [ ] `fakes.rs`: `FakeDetails` (answers by item kind and id, a hint by the bytes of the NFO file, an error to give, and a list of the requests it saw, with all their fields) and `FakePictures` (every address and file succeeds with a key made from it, except those set to an error; it lists what it was asked for).
+- [x] `fakes.rs`: `FakeDetails` (answers by item kind and id, a hint by the bytes of the NFO file, an error to give, and a list of the requests it saw, with all their fields) and `FakePictures` (every address and file succeeds with a key made from it, except those set to an error; it lists what it was asked for).
 
 **Tests:** `tmdb_keys_are_read_back`, `keys_koma_would_not_write_are_no_match` (`tmdb:movie:01`, `tmdb:movie:`, `tmdb:movie:1:2`, `tmdb:person:1`, a season above 65535, `file:` and `name:` keys), `debug_shows_no_id_address_or_title`, one test for each fake.
 
