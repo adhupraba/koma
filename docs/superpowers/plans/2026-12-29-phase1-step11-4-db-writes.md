@@ -281,7 +281,7 @@ No code beyond the triggers of Task 2. The scanner needs no change: `scan_source
 - [x] `docs/architecture/overview.md` (`koma-db`, `koma-core`), `docs/roadmap.md` (step 11 status).
 - [x] `docs/progress.md`: pull request 3 is merged and leaves "In flight"; this one enters. Remove the findings that it closes: pull request 4 of the database reads; the front of Recently added and "Mark as watched" of the queries; taking a match back and splitting versions of the tables. The notes below and the limits of D13, D14 and D20 go into the deferred findings.
 - [x] By hand: break each SQL condition and trigger once (Global Constraints).
-- [ ] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`. No GPU window is opened.
+- [x] `cargo mutants --list --in-diff` on the diff to `main`; then `cargo xtask windows --base origin/main`, `cargo xtask macos` and `cargo xtask ci --base origin/main`. No GPU window is opened.
 
 ## Notes for Later Pull Requests
 | For | Note |
