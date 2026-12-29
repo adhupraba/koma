@@ -197,7 +197,7 @@ pub enum TitleKind {
 /// An order of films and shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TitleOrder {
-    /// Added last first.
+    /// Added last first. A show counts from the time of its latest episode, so a new one brings it to the front.
     #[default]
     Added,
     /// By title, without the article in front.
@@ -261,6 +261,112 @@ impl fmt::Debug for ItemFile {
             .field("size", &self.size)
             .finish_non_exhaustive()
     }
+}
+
+/// What a provider or an NFO file tells about a film, a show, an episode or another video. Saving it replaces everything
+/// that was saved before. Its `Debug` shows no title, id, date, text, hash, name or genre (ADR-0028).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ItemMetadata {
+    /// The title; `None` keeps the one that the name of the file gives.
+    pub title: Option<String>,
+    /// The year; `None` keeps the one that the name of the file gives.
+    pub year: Option<u16>,
+    /// The id at `IMDb`, such as `tt0000001`, for its score and Fanart.tv.
+    pub imdb: Option<String>,
+    /// The id at `TheTVDB`, for Fanart.tv.
+    pub tvdb: Option<u64>,
+    /// The release of a film, or the first air date of a show or an episode, as `YYYY-MM-DD`.
+    pub released: Option<String>,
+    /// Synopsis / plot summary.
+    pub overview: Option<String>,
+    /// Short marketing tagline.
+    pub tagline: Option<String>,
+    /// Rating scaled to tenths (`0..=100`).
+    pub rating_tenths: Option<u8>,
+    /// Content certification (for example `PG-13`).
+    pub certification: Option<String>,
+    /// Runtime in seconds (`> 0`).
+    pub runtime_secs: Option<u32>,
+    /// Cached poster artwork key (opaque string stored without format validation).
+    pub poster_hash: Option<String>,
+    /// Cached backdrop artwork key (opaque string stored without format validation).
+    pub backdrop_hash: Option<String>,
+    /// Cached logo artwork key (opaque string stored without format validation).
+    pub logo_hash: Option<String>,
+    /// Compact `BlurHash` placeholder string.
+    pub blurhash: Option<String>,
+    /// Clamped artwork colour used to mix `room` (V-28).
+    pub wash_rgb: Option<[u8; 3]>,
+    /// The people who made it, in the order in which they are shown.
+    pub credits: Vec<Credit>,
+    /// Genre labels associated with the item.
+    pub genres: Vec<String>,
+}
+
+impl fmt::Debug for ItemMetadata {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ItemMetadata")
+            .field("rating_tenths", &self.rating_tenths)
+            .field("runtime_secs", &self.runtime_secs)
+            .field("has_title", &self.title.is_some())
+            .field("has_imdb", &self.imdb.is_some())
+            .field("has_tvdb", &self.tvdb.is_some())
+            .field("has_released", &self.released.is_some())
+            .field("has_overview", &self.overview.is_some())
+            .field("has_poster", &self.poster_hash.is_some())
+            .field("has_backdrop", &self.backdrop_hash.is_some())
+            .field("has_logo", &self.logo_hash.is_some())
+            .field("has_blurhash", &self.blurhash.is_some())
+            .field("has_wash_rgb", &self.wash_rgb.is_some())
+            .field("credits_len", &self.credits.len())
+            .field("genres_len", &self.genres.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The metadata and artwork of an item, as the detail pages read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemDetails {
+    /// Library item identifier.
+    pub id: ItemId,
+    /// Stored metadata and artwork fields. The title and year are those that are shown.
+    pub metadata: ItemMetadata,
+}
+
+/// A person who took part in a title. Its `Debug` shows only the role (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credit {
+    /// The name.
+    pub name: String,
+    /// What the person did.
+    pub role: CreditRole,
+    /// Whom the person plays, for the cast.
+    pub character: Option<String>,
+    /// The key of the person's photo in the artwork cache; `None` without one.
+    pub photo_hash: Option<String>,
+}
+
+impl fmt::Debug for Credit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credit")
+            .field("role", &self.role)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a person did in a title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreditRole {
+    /// Directed it.
+    Director,
+    /// Wrote it.
+    Writer,
+    /// Composed its music.
+    Music,
+    /// Edited it.
+    Editor,
+    /// Played in it.
+    Cast,
 }
 
 /// Why a [`LibraryStore`] read or write failed. Messages carry no paths or titles (ADR-0028).
@@ -444,6 +550,91 @@ mod tests {
             limit: None,
         };
         assert_eq!(TitleQuery::default(), everything);
+    }
+
+    #[test]
+    fn debug_output_of_metadata_holds_no_text() {
+        let metadata = ItemMetadata {
+            title: Some("Glass Harbour".to_owned()),
+            year: Some(1994),
+            imdb: Some("tt0000042".to_owned()),
+            tvdb: Some(7777),
+            released: Some("1994-03-02".to_owned()),
+            overview: Some("A quiet lighthouse".to_owned()),
+            tagline: Some("Light in the fog".to_owned()),
+            rating_tenths: Some(83),
+            certification: Some("PG-13".to_owned()),
+            runtime_secs: Some(6120),
+            poster_hash: Some("poster-sha".to_owned()),
+            backdrop_hash: Some("backdrop-sha".to_owned()),
+            logo_hash: Some("logo-sha".to_owned()),
+            blurhash: Some("L00000".to_owned()),
+            wash_rgb: Some([1, 2, 3]),
+            credits: vec![Credit {
+                name: "Mara Quill".to_owned(),
+                role: CreditRole::Cast,
+                character: Some("Keeper".to_owned()),
+                photo_hash: Some("photo-sha".to_owned()),
+            }],
+            genres: vec!["Mystery".to_owned()],
+        };
+        let details = ItemDetails {
+            id: ItemId(4),
+            metadata: metadata.clone(),
+        };
+        for text in [format!("{metadata:?}"), format!("{details:?}")] {
+            let hidden = [
+                "Glass",
+                "1994",
+                "tt0000042",
+                "7777",
+                "lighthouse",
+                "fog",
+                "PG-13",
+                "-sha",
+                "L00000",
+                "Mara",
+                "Keeper",
+                "Mystery",
+            ];
+            for hidden in hidden {
+                assert!(!text.contains(hidden), "{hidden} in {text}");
+            }
+            for shown in [
+                "has_title: true",
+                "has_imdb: true",
+                "has_tvdb: true",
+                "has_released: true",
+                "has_overview: true",
+                "credits_len: 1",
+                "genres_len: 1",
+                "rating_tenths: Some(83)",
+                "runtime_secs: Some(6120)",
+            ] {
+                assert!(text.contains(shown), "{shown} not in {text}");
+            }
+        }
+        let empty = format!("{:?}", ItemMetadata::default());
+        for shown in [
+            "has_title: false",
+            "has_imdb: false",
+            "has_tvdb: false",
+            "has_released: false",
+            "credits_len: 0",
+        ] {
+            assert!(empty.contains(shown), "{shown} not in {empty}");
+        }
+    }
+
+    #[test]
+    fn debug_output_of_a_credit_holds_no_name() {
+        let credit = Credit {
+            name: "Mara Quill".to_owned(),
+            role: CreditRole::Director,
+            character: Some("Keeper".to_owned()),
+            photo_hash: Some("photo-sha".to_owned()),
+        };
+        assert_eq!(format!("{credit:?}"), "Credit { role: Director, .. }");
     }
 
     #[test]

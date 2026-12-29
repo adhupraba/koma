@@ -165,6 +165,49 @@ pub(crate) const CURRENT: Schemas = Schemas {
         CREATE TRIGGER length_part_dropped AFTER DELETE ON item_files BEGIN
             UPDATE items SET length = (SELECT length FROM item_lengths WHERE item = items.id) WHERE id = old.item;
         END;",
+        "-- name_title and name_year are what the name of a file says about its title. items.title and year are those of the
+        -- metadata, else these; show_names keeps the same for a show. So a provider's title can be taken back.
+        ALTER TABLE files ADD COLUMN name_title TEXT;
+        ALTER TABLE files ADD COLUMN name_year INTEGER;
+        -- Until this version every title came from a name. A file of a double episode takes that of the one added first.
+        UPDATE files SET (name_title, name_year) = (SELECT i.title, i.year FROM item_files l JOIN items i ON i.id = l.item
+            WHERE l.file = files.id ORDER BY i.id LIMIT 1);
+        ALTER TABLE show_names ADD COLUMN title TEXT NOT NULL DEFAULT '';
+        ALTER TABLE show_names ADD COLUMN year INTEGER;
+        -- Not `show`: that name means items.show here.
+        UPDATE show_names SET (title, year) = (SELECT i.title, i.year FROM items i WHERE i.id = show_names.show);
+        -- imdb and tvdb are the ids of a match at IMDb and TheTVDB, released the release of a film or the first air date
+        -- of a show or episode as YYYY-MM-DD. The credits of an item are in the order in which they are shown.
+        ALTER TABLE items ADD COLUMN imdb TEXT;
+        ALTER TABLE items ADD COLUMN tvdb INTEGER;
+        ALTER TABLE items ADD COLUMN released TEXT;
+        ALTER TABLE items DROP COLUMN credits_json;
+        CREATE TABLE credits (
+            item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+            place INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('director', 'writer', 'music', 'editor', 'cast')),
+            name TEXT NOT NULL CHECK (name <> ''),
+            character TEXT,
+            photo_hash TEXT,
+            PRIMARY KEY (item, place)
+        ) STRICT, WITHOUT ROWID;
+        -- added of a show is the latest of its episodes, which triggers keep. An equal time writes nothing. The index gives
+        -- them that time without a walk through the episodes.
+        CREATE INDEX episodes_by_added ON items (show, added) WHERE show IS NOT NULL;
+        UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
+            WHERE kind = 'show';
+        CREATE TRIGGER show_grew AFTER INSERT ON items WHEN new.show IS NOT NULL BEGIN
+            UPDATE items SET added = new.added WHERE id = new.show AND added < new.added;
+        END;
+        CREATE TRIGGER show_changed AFTER UPDATE OF added, show ON items
+        WHEN old.show IS NOT new.show OR (new.show IS NOT NULL AND old.added <> new.added) BEGIN
+            UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
+            WHERE id IN (old.show, new.show);
+        END;
+        CREATE TRIGGER show_shrank AFTER DELETE ON items WHEN old.show IS NOT NULL BEGIN
+            UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
+            WHERE id = old.show;
+        END;",
     ],
     user: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;

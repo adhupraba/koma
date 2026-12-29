@@ -6,12 +6,18 @@ use super::*;
 
 /// One more version of both files, as a later Koma would bring.
 const LATER: Schemas = Schemas {
-    library: &[CURRENT.library[0], CURRENT.library[1], FILMS],
+    library: &[
+        CURRENT.library[0],
+        CURRENT.library[1],
+        CURRENT.library[2],
+        FILMS,
+    ],
     user: &[CURRENT.user[0], FILMS],
 };
 const FILMS: &str = "CREATE TABLE films (title TEXT);";
 /// A `library.db` of version 1, as it was released, with synthetic rows.
 const VERSION_1: &str = include_str!("../../tests/fixtures/library-v1.sql");
+const VERSION_2: &str = include_str!("../../tests/fixtures/library-v2.sql");
 
 struct Folder(TempDir);
 
@@ -163,7 +169,7 @@ fn a_newer_library_is_refused() {
     let error = Databases::open_with(&folder.data(), current_user).err();
     let newer = DbError::Newer {
         file: DbFile::Library,
-        schema: 3,
+        schema: 4,
         koma: env!("CARGO_PKG_VERSION").to_owned(),
     };
     assert_eq!(error, Some(newer));
@@ -186,10 +192,11 @@ fn version_1_of_the_library_is_what_was_released() {
     assert_eq!(schema_of(VERSION_1), schema_of(CURRENT.library[0]));
 }
 
-#[test]
-fn a_library_of_version_1_is_brought_to_the_current_version() {
+/// A folder whose `library.db` was made by `sql`, with a `user.db` that has the source of its rows, and how many rows
+/// each of `tables` had then.
+fn released(sql: &str, tables: &[&str]) -> (Folder, Vec<i64>) {
     let folder = Folder::new();
-    // The source of the rows of the fixture.
+    // The source of the rows of the fixtures.
     let source = folder.open().user().add_source("Films", "/films").unwrap();
     assert_eq!(source.0, 1);
     let id = sqlite::meta(&folder.open().user.connection(), DbFile::User, "id")
@@ -199,23 +206,56 @@ fn a_library_of_version_1_is_brought_to_the_current_version() {
         files::remove(&folder.path(name)).unwrap();
     }
     let connection = Connection::open(folder.path("library.db")).unwrap();
-    connection.execute_batch(VERSION_1).unwrap();
+    connection.execute_batch(sql).unwrap();
     sqlite::set_meta(&connection, DbFile::Library, "user", &id).unwrap();
-    let count = |connection: &Connection, table: &str| -> i64 {
-        let sql = format!("SELECT count(*) FROM {table}");
-        connection.query_row(&sql, [], |row| row.get(0)).unwrap()
-    };
+    let before = tables
+        .iter()
+        .map(|table| count(&connection, table))
+        .collect();
+    (folder, before)
+}
+
+fn count(connection: &Connection, table: &str) -> i64 {
+    let sql = format!("SELECT count(*) FROM {table}");
+    connection.query_row(&sql, [], |row| row.get(0)).unwrap()
+}
+
+/// The rows of an answer, with `|` between the values.
+fn table(connection: &Connection, sql: &str) -> Vec<String> {
+    let mut statement = connection.prepare(sql).unwrap();
+    let columns = statement.column_count();
+    let rows = statement.query_map([], |row| {
+        let values: rusqlite::Result<Vec<_>> = (0..columns)
+            .map(|column| {
+                row.get::<_, rusqlite::types::Value>(column)
+                    .map(|value| match value {
+                        rusqlite::types::Value::Text(text) => text,
+                        rusqlite::types::Value::Integer(number) => number.to_string(),
+                        rusqlite::types::Value::Null => "-".to_owned(),
+                        other => format!("{other:?}"),
+                    })
+            })
+            .collect();
+        values.map(|values| values.join("|"))
+    });
+    rows.unwrap().map(Result::unwrap).collect()
+}
+
+fn version_of(connection: &Connection) -> u32 {
+    connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_library_of_version_1_is_brought_to_the_current_version() {
     let tables = ["items", "files", "item_files", "item_genres"];
-    let before = tables.map(|table| count(&connection, table));
-    drop(connection);
+    let (folder, before) = released(VERSION_1, &tables);
 
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
     let library = sqlite::lock(&databases.library);
-    let version: u32 = library
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version_of(&library), 3);
     // `episodes_by_show` has taken the place of the index by show.
     let old: i64 = library
         .query_row(
@@ -248,8 +288,76 @@ fn a_library_of_version_1_is_brought_to_the_current_version() {
             seconds(900)
         ]
     );
-    assert_eq!(tables.map(|table| count(&library, table)), before);
+    let after: Vec<_> = tables.iter().map(|table| count(&library, table)).collect();
+    assert_eq!(after, before);
     drop(statement);
+    drop(library);
+    assert_eq!(databases.search("harbour").unwrap().films.len(), 1);
+    assert!(!folder.path("backups").exists());
+}
+
+#[test]
+fn version_2_of_the_library_is_what_was_released() {
+    let released = format!("{}\n{}", CURRENT.library[0], CURRENT.library[1]);
+    assert_eq!(schema_of(VERSION_2), schema_of(&released));
+}
+
+#[test]
+fn a_library_of_version_2_is_brought_to_the_current_version() {
+    let tables = ["items", "files", "item_files", "item_genres", "show_names"];
+    let (folder, before) = released(VERSION_2, &tables);
+    let lengths = "SELECT id, length FROM items ORDER BY id";
+    let length = {
+        let connection = Connection::open(folder.path("library.db")).unwrap();
+        table(&connection, lengths)
+    };
+
+    let databases = folder.open();
+    assert_eq!(databases.library_state(), LibraryState::Kept);
+    let library = sqlite::lock(&databases.library);
+    assert_eq!(version_of(&library), 3);
+    let names = "SELECT id, name_title, name_year FROM files ORDER BY id";
+    assert_eq!(
+        table(&library, names),
+        [
+            "1|Glass Harbour|1994",
+            "2|The Paper Tide|2001",
+            "3|The Paper Tide|2001",
+            "4|Part 1|-",
+            "5|Part 2|-",
+            // Of the two episodes of one file, the one that was added first.
+            "6|First Half|2010",
+            "7|clip|-",
+            "8|-|-",
+        ]
+    );
+    let shows = "SELECT name, title, year FROM show_names ORDER BY name";
+    assert_eq!(
+        table(&library, shows),
+        [
+            "name:show:lantern bay uk:|Lantern Bay|2015",
+            "name:show:lantern bay:|Lantern Bay|2015",
+            "name:show:static bloom:|Static Bloom|-",
+        ]
+    );
+    // A show has the time of the latest of its episodes, whether that is newer or older than its own.
+    let times = "SELECT id, added FROM items ORDER BY id";
+    assert_eq!(
+        table(&library, times),
+        [
+            "1|1000", "2|2000", "10|9000", "11|9000", "12|7000", "13|3000", "14|2000", "15|3000",
+            "20|5000",
+        ]
+    );
+    let after: Vec<_> = tables.iter().map(|name| count(&library, name)).collect();
+    assert_eq!(after, before);
+    assert_eq!(table(&library, lengths), length);
+    let new = "SELECT count(imdb), count(tvdb), count(released), (SELECT count(*) FROM credits) FROM items";
+    assert_eq!(table(&library, new), ["0|0|0|0"]);
+    let json = "SELECT count(*) FROM pragma_table_info('items') WHERE name = 'credits_json'";
+    assert_eq!(table(&library, json), ["0"]);
+    let check = "PRAGMA foreign_key_check";
+    assert_eq!(table(&library, check), Vec::<String>::new());
     drop(library);
     assert_eq!(databases.search("harbour").unwrap().films.len(), 1);
     assert!(!folder.path("backups").exists());
@@ -496,7 +604,7 @@ fn a_newer_file_with_unknown_syntax_is_newer_and_not_damaged() {
         let newer = DbError::Newer {
             file,
             schema: match file {
-                DbFile::Library => 3,
+                DbFile::Library => 4,
                 DbFile::User => 2,
             },
             koma: "unknown".to_owned(),

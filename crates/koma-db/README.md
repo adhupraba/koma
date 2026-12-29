@@ -15,8 +15,11 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - `Databases::user() -> &UserDb`, with the types of `koma-core`:
   - `add_source(name, root)`, `sources()`, `remove_source(id)`;
   - `source_folders(id)`, `set_folder_included(path, bool)`, `set_folder_favourite(path, bool)`;
-  - `item_state(key)`, `set_position(key, position, now)`, `set_watched(key, bool)`, `set_favourite(key, bool)`;
+  - `item_state(key)`, `set_position(key, position, now)`, `set_favourite(key, bool)`;
   - `offline_mode()`, `first_start_notice_seen()`, `subtitle_style()` and their `set_` calls.
+- `Databases::set_watched(item, watched)` marks a film, an episode, another video or every episode of a show that can be seen, and returns what
+  it changed as `Marked`; `undo(&marked)` puts it back. `finish(file, now)` marks what a file holds as watched at the end of
+  a video.
 - `Databases::files(source)`: the files that the library knows, also those that are gone, for comparing with a listing.
 - `Databases::file(file)`, `file_probe(file)`, `match_item(item)`, `show_episodes_to_match(show)` and
   `next_job(now, kinds, skip_item)`: reads for probing, matching and the persistent priority job queue.
@@ -27,6 +30,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
     What the user chose is stored there too and applied again when the content or the show is new, but not to other
     content under the same name ([ADR-0063](../../docs/adr/0063-watch-history-follows-the-content.md)). Both can make items one: use the returned id, and no
     id of an item that was read before `set_fingerprint`;
+  - `keep_name(item)`: the user wants what the name of the file says, and no match ([ADR-0070](../../docs/adr/0070-the-files-own-details-as-a-choice.md)).
+    It takes a match back, gives each version its own item again and returns the items that have the files now;
   - `set_probe(file, stat, info)`, `set_probe_error(file, stat, error)`, `save_metadata(item, metadata)`,
     `item_key(item)`, `enqueue_matches_for_file(path)`, `enqueue_job(target, priority)`, `complete_job(job)` and
     `fail_job(job, not_before)`.
@@ -48,7 +53,8 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 - `check_files(folder)`: reads both files completely (`PRAGMA quick_check`) and gives a result for each. The databases may be open.
 - `restore_backup(folder)`: puts the newest usable backup in the place of `user.db` and returns its number and time.
 - `set_aside(folder, file)`: renames a file to `*.corrupt`, so that the next `open` creates a new one.
-- `DbFile`, `DbError`, `ItemMetadata`, `ItemDetails`, `LibraryState`, `UserState`, `UserFile`, `Backup`.
+- `DbFile`, `DbError`, `LibraryState`, `UserState`, `UserFile`, `Backup`, `Marked`; metadata is the `ItemMetadata` and `ItemDetails` of
+  `koma-core`.
 
 ## Invariants
 - Every call blocks; never call it on the UI thread or directly in async code (ADR-0031). No `unsafe`, no Tokio.
@@ -56,6 +62,12 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   deleted after a migration that failed.
 - Close all connections before `set_aside` and `restore_backup`: Windows refuses to move an open file, and elsewhere the open
   connection would go on writing to the file that was moved.
+- `files.name_title` and `show_names` keep what a name says about a title, so that a provider's title can be taken
+  away. An item with a match can show an older title until metadata is saved: a moved or renamed file changes
+  `name_title`, not `items.title`.
+- The time a show was added is that of its latest episode; triggers keep it.
+- An item has a match when its key starts with `tmdb:`. One that is `chosen` with a `file:` or `name:` key is one that the
+  user wants without a match.
 - Errors hold no path and no message of SQLite, which can contain one; use `DbFile::sqlite` for every result of `rusqlite`.
   `Databases` has no `Debug`, because a `rusqlite::Connection` prints its path (rusqlite 0.44.0, 2026-12-24).
 - Whoever creates, migrates, moves or deletes a database holds `files::lock`. `open`, `set_aside` and `restore_backup` take it, so they
@@ -96,10 +108,13 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
 compiler. A test lets every statement of every change fail once, through the authorizer of SQLite (feature `hooks` of `rusqlite`, in tests only). A new
 change gets a line there, and a new question one in `QUESTIONS`. The mutation gate does not change SQL text, so check by hand that a test fails for each condition in a statement. From the first release that opens these files, a new migration needs a test with a file of every released version.
 
-A migration is tested with the schema of the version before it, kept as SQL in `tests/fixtures` (`library-v1.sql` is
-version 1 of `library.db`, with a few made-up rows and the header values). The test builds the file from that text, opens
-it with `Databases::open` and compares what was made. A second test holds the text against the first entry of
-`schema.rs`, so that a released migration cannot change unseen. For a new version, add its fixture and leave the old ones.
+A migration is tested with the schema of an earlier version, kept as SQL in `tests/fixtures` (`library-v1.sql` and
+`library-v2.sql` are versions 1 and 2 of `library.db`, with a few made-up rows and the header values). The test builds the
+file from that text, opens it with `Databases::open` and compares what was made. A second test holds each text against the
+entries of `schema.rs` up to its version, so that a released migration cannot change unseen. For a new version, add its
+fixture and leave the old ones.
 
 `cargo run --release -p koma-db --example measure` measures the questions on made-up libraries of 10,000 and 50,000 items
-([results](../../docs/testing/performance.md#library-queries-of-step-11-2026-12-29)).
+([queries](../../docs/testing/performance.md#library-queries-of-step-11-2026-12-29),
+[writes](../../docs/testing/performance.md#library-writes-of-step-11-2026-12-29)), and times what the user and the player
+change.

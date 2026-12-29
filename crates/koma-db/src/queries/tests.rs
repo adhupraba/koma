@@ -1,11 +1,11 @@
 use std::time::SystemTime;
 
-use koma_core::{FileId, FileStat, ItemKind};
+use koma_core::{Credit, CreditRole, FileId, FileStat, ItemKind};
 use rusqlite::hooks::{AuthAction, Authorization};
 use tempfile::TempDir;
 
 use super::*;
-use crate::LibraryBatch;
+use crate::{LibraryBatch, Marked};
 
 struct Library {
     // Before the folder, because Windows deletes no open file.
@@ -135,13 +135,20 @@ impl Library {
 
     fn watch(&self, item: ItemId) {
         let key = self.card(item).key.unwrap();
-        self.databases.user().set_watched(&key, true).unwrap();
+        let keys = [key.as_str().to_owned()];
+        self.databases.user().mark(&keys, true, None).unwrap();
     }
 
     /// What the player does when a video has run to its end.
     fn finish(&self, item: ItemId, now: u64) {
-        self.position(item, 0, now);
-        self.watch(item);
+        let sql = "SELECT file FROM item_files WHERE item = ?1 ORDER BY version, part DESC LIMIT 1";
+        let library = sqlite::lock(&self.databases.library);
+        let file = library
+            .query_row(sql, [item.0], |row| row.get(0))
+            .map(FileId)
+            .unwrap();
+        drop(library);
+        assert_eq!(self.databases.finish(file, day(now)), Ok(true));
     }
 
     /// The row Continue watching.
@@ -234,8 +241,8 @@ fn full_metadata() -> ItemMetadata {
         logo_hash: Some("logo".to_owned()),
         blurhash: Some("L00000".to_owned()),
         wash_rgb: Some([1, 2, 3]),
-        credits_json: Some("[]".to_owned()),
         genres: vec!["Mystery".to_owned(), "Animation".to_owned()],
+        ..ItemMetadata::default()
     }
 }
 
@@ -1881,7 +1888,7 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 16] = [
+const QUESTIONS: [Question; 19] = [
     |library| library.databases.titles(&ALL).map(drop),
     |library| library.databases.other_videos().map(drop),
     |library| library.databases.featured(5).map(drop),
@@ -1903,6 +1910,9 @@ const QUESTIONS: [Question; 16] = [
     |library| library.databases.to_review().map(drop),
     |library| library.databases.search("a").map(drop),
     |library| library.databases.item_details(ItemId(1)).map(drop),
+    |library| library.databases.set_watched(ItemId(1), true).map(drop),
+    |library| library.databases.undo(&Marked::default()),
+    |library| library.databases.finish(FileId(1), day(1)).map(drop),
 ];
 
 #[test]
@@ -2120,6 +2130,15 @@ fn lists_come_from_indexes() {
         progress.contains("SEARCH e USING COVERING INDEX episodes_by_show (show=?)"),
         "{progress}"
     );
+    // The triggers that keep the time of a show take the latest of its episodes from an index.
+    let latest = plan(
+        &library,
+        "UPDATE items SET added = (SELECT max(e.added) FROM items e WHERE e.show = items.id) WHERE id = ?1",
+    );
+    assert!(
+        latest.contains("SEARCH e USING COVERING INDEX episodes_by_added (show=?)"),
+        "{latest}"
+    );
     let refresh_files = plan(&library, REFRESH_HIDDEN_FILES);
     assert!(
         refresh_files.contains("USING COVERING INDEX files_gone"),
@@ -2282,7 +2301,7 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
     let film = library.film("Glass Harbour", 1994, 1);
     assert_eq!(library.databases.item_details(ItemId(999)), Ok(None));
 
-    let metadata = crate::ItemMetadata {
+    let metadata = ItemMetadata {
         overview: Some("Secret synopsis.".to_owned()),
         tagline: Some("Secret tagline.".to_owned()),
         rating_tenths: Some(83),
@@ -2293,12 +2312,35 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
         logo_hash: Some("logo_secret".to_owned()),
         blurhash: Some("blur_secret".to_owned()),
         wash_rgb: Some([0x12, 0x34, 0x56]),
-        credits_json: Some("[{\"name\":\"Alice\"}]".to_owned()),
         genres: vec![
             "Mystery".to_owned(),
             "  Drama  ".to_owned(),
             "   ".to_owned(),
             "Drama".to_owned(),
+        ],
+        // A combining accent, which is stored composed.
+        title: Some("E\u{301}lan".to_owned()),
+        year: Some(2031),
+        imdb: Some("tt0000042".to_owned()),
+        tvdb: Some(u64::MAX),
+        released: Some("2031-03-02".to_owned()),
+        credits: vec![
+            credit("Zed Harrow", CreditRole::Director, None, None),
+            credit(
+                "  Yara Quill ",
+                CreditRole::Writer,
+                None,
+                Some("photo_secret"),
+            ),
+            credit("   ", CreditRole::Cast, Some("Nobody"), None),
+            credit("Xan Moor", CreditRole::Music, None, None),
+            credit("Wren Vale", CreditRole::Editor, None, None),
+            credit(
+                "Alice Reed",
+                CreditRole::Cast,
+                Some("Keeper"),
+                Some("cast_secret"),
+            ),
         ],
     };
     let dbg = format!("{metadata:?}");
@@ -2314,7 +2356,6 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
         "52",
         "86",
         "0x12",
-        "Alice",
         "Mystery",
     ] {
         assert!(!dbg.contains(secret), "leaked {secret} in {dbg}");
@@ -2328,17 +2369,120 @@ fn item_details_round_trips_metadata_genres_constraints_and_redaction() {
         assert_eq!(batch.save_metadata(film, &metadata), Ok(true));
     });
     let details = library.databases.item_details(film).unwrap().unwrap();
-    let expected = crate::ItemMetadata {
+    let mut credits = metadata.credits.clone();
+    credits[1].name = "Yara Quill".to_owned();
+    credits.remove(2);
+    let expected = ItemMetadata {
         genres: vec!["Drama".to_owned(), "Mystery".to_owned()],
+        title: Some("\u{C9}lan".to_owned()),
+        credits,
         ..metadata
     };
     assert_eq!(
         details,
-        crate::ItemDetails {
+        ItemDetails {
             id: film,
             metadata: expected
         }
     );
+
+    // Saving again replaces all of it, and what is missing is gone.
+    let again = ItemMetadata {
+        credits: vec![credit("Bo Lind", CreditRole::Cast, None, None)],
+        ..ItemMetadata::default()
+    };
+    library.write(2, |batch| {
+        assert_eq!(batch.save_metadata(film, &again), Ok(true));
+    });
+    let expected = ItemMetadata {
+        title: Some("Glass Harbour".to_owned()),
+        year: Some(1994),
+        ..again
+    };
+    let details = library.databases.item_details(film).unwrap().unwrap();
+    assert_eq!(details.metadata, expected);
+}
+
+fn credit(
+    name: &str,
+    role: CreditRole,
+    character: Option<&str>,
+    photo_hash: Option<&str>,
+) -> Credit {
+    Credit {
+        name: name.to_owned(),
+        role,
+        character: character.map(str::to_owned),
+        photo_hash: photo_hash.map(str::to_owned),
+    }
+}
+
+#[test]
+fn a_provider_names_an_item() {
+    let library = Library::new();
+    // The names would put this film last by title and by year.
+    let film = library.film("Zodiac Tide", 1950, 1);
+    library.film("Middle Ground", 2000, 2);
+    let named = ItemMetadata {
+        title: Some("The Aurora".to_owned()),
+        year: Some(2010),
+        ..ItemMetadata::default()
+    };
+    library.describe(film, &named);
+    let card = library.card(film);
+    assert_eq!((card.title.as_str(), card.year), ("The Aurora", Some(2010)));
+    for order in [TitleOrder::Title, TitleOrder::Year] {
+        let query = TitleQuery { order, ..ALL };
+        assert_eq!(library.titles(&query), ["The Aurora", "Middle Ground"]);
+    }
+    assert_eq!(library.search("aurora"), "The Aurora||");
+    assert_eq!(library.search("zodiac"), "||");
+}
+
+#[test]
+fn without_a_title_the_name_stands() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 3)], 1);
+    let names = [
+        (film, "Glass Harbour", Some(1994)),
+        (show, "Static Bloom", None),
+        (episodes[0], "Part 3", None),
+    ];
+    let shown = |item| {
+        let card = library.card(item);
+        (card.title, card.year)
+    };
+    let provider = ItemMetadata {
+        title: Some("Provider".to_owned()),
+        year: Some(2030),
+        ..ItemMetadata::default()
+    };
+    for (item, name, year) in names {
+        for none in [None, Some("  ".to_owned())] {
+            library.describe(item, &provider);
+            assert_eq!(shown(item), ("Provider".to_owned(), Some(2030)));
+            let blank = ItemMetadata {
+                title: none,
+                ..ItemMetadata::default()
+            };
+            library.describe(item, &blank);
+            assert_eq!(shown(item), (name.to_owned(), year));
+        }
+        // The year and the title each on its own.
+        let dated = ItemMetadata {
+            year: Some(1971),
+            ..ItemMetadata::default()
+        };
+        library.describe(item, &dated);
+        assert_eq!(shown(item), (name.to_owned(), Some(1971)));
+        let titled = ItemMetadata {
+            title: Some("Provider".to_owned()),
+            ..ItemMetadata::default()
+        };
+        library.describe(item, &titled);
+        assert_eq!(shown(item), ("Provider".to_owned(), year));
+    }
 }
 
 #[test]
@@ -2346,12 +2490,12 @@ fn item_details_checks_boundaries_and_cascade() {
     let library = Library::new();
     let film = library.film("Glass Harbour", 1994, 1);
     for (rating, runtime, wash) in [(0, 1, [0, 0, 0]), (100, 3600, [255, 255, 255])] {
-        let valid = crate::ItemMetadata {
+        let valid = ItemMetadata {
             rating_tenths: Some(rating),
             runtime_secs: Some(runtime),
             wash_rgb: Some(wash),
             genres: vec!["Drama".to_owned()],
-            ..crate::ItemMetadata::default()
+            ..ItemMetadata::default()
         };
         library.write(1, |batch| {
             assert_eq!(batch.save_metadata(film, &valid), Ok(true));
@@ -2363,6 +2507,7 @@ fn item_details_checks_boundaries_and_cascade() {
         "UPDATE items SET wash_rgb = -1 WHERE id = ?1",
         "UPDATE items SET wash_rgb = 16777216 WHERE id = ?1",
         "INSERT INTO item_genres (item, genre) VALUES (?1, '')",
+        "INSERT INTO credits (item, place, role, name) VALUES (?1, 1, 'cast', '')",
     ] {
         assert_eq!(
             DbFile::Library.sqlite(conn.execute(sql, [film.0])),
@@ -2386,7 +2531,18 @@ fn item_details_checks_boundaries_and_cascade() {
         Err(DbError::UnknownValue(DbFile::Library))
     );
 
-    // Deleting an item cascades into `item_genres`.
+    // Deleting an item cascades into `item_genres` and `credits`.
+    let cast = ItemMetadata {
+        genres: vec!["Drama".to_owned()],
+        credits: vec![credit("Bo Lind", CreditRole::Cast, None, None)],
+        ..ItemMetadata::default()
+    };
+    sqlite::lock(&library.databases.library)
+        .execute("UPDATE items SET wash_rgb = NULL WHERE id = ?1", [film.0])
+        .unwrap();
+    library.write(2, |batch| {
+        assert_eq!(batch.save_metadata(film, &cast), Ok(true));
+    });
     let conn = sqlite::lock(&library.databases.library);
     conn.execute("DELETE FROM items WHERE id = ?1", [film.0])
         .unwrap();
@@ -2398,24 +2554,55 @@ fn item_details_checks_boundaries_and_cascade() {
         )
         .unwrap();
     assert_eq!(count, 0);
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM credits WHERE item = ?1",
+            [film.0],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn the_credits_of_one_item_are_not_those_of_another() {
+    let library = Library::new();
+    let films = [
+        (library.film("Glass Harbour", 1994, 1), "Bo Lind"),
+        (library.film("Paper Tide", 2001, 2), "Zed Harrow"),
+    ];
+    for (film, name) in films {
+        let metadata = ItemMetadata {
+            credits: vec![credit(name, CreditRole::Cast, None, None)],
+            ..ItemMetadata::default()
+        };
+        library.write(1, |batch| {
+            assert_eq!(batch.save_metadata(film, &metadata), Ok(true));
+        });
+    }
+    for (film, name) in films {
+        let details = library.databases.item_details(film).unwrap().unwrap();
+        let expected = [credit(name, CreditRole::Cast, None, None)];
+        assert_eq!(details.metadata.credits, expected);
+    }
 }
 
 #[test]
 fn item_details_validates_constraints_and_errors() {
     let library = Library::new();
     let film = library.film("Glass Harbour", 1994, 1);
-    let seeded = crate::ItemMetadata {
+    let seeded = ItemMetadata {
         genres: vec!["Drama".to_owned()],
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
     library.write(1, |batch| {
         assert_eq!(batch.save_metadata(film, &seeded), Ok(true));
     });
 
     // Overwriting clears old genres; invalid rating/runtime fail constraint check 275.
-    let cleared = crate::ItemMetadata {
+    let cleared = ItemMetadata {
         genres: Vec::new(),
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
     library.write(2, |batch| {
         assert_eq!(batch.save_metadata(film, &cleared), Ok(true));
@@ -2430,13 +2617,13 @@ fn item_details_validates_constraints_and_errors() {
             .genres
             .is_empty()
     );
-    let bad_rating = crate::ItemMetadata {
+    let bad_rating = ItemMetadata {
         rating_tenths: Some(101),
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
-    let bad_runtime = crate::ItemMetadata {
+    let bad_runtime = ItemMetadata {
         runtime_secs: Some(0),
-        ..crate::ItemMetadata::default()
+        ..ItemMetadata::default()
     };
     library.write(3, |batch| {
         assert_eq!(
@@ -2472,4 +2659,382 @@ fn item_details_validates_constraints_and_errors() {
             code: 1
         })
     );
+}
+
+#[test]
+fn a_credit_that_cannot_be_written_or_read_is_an_error() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    // A credit that cannot be written leaves nothing of the change.
+    let cast = ItemMetadata {
+        title: Some("Provider".to_owned()),
+        credits: vec![credit("Bo Lind", CreditRole::Cast, None, None)],
+        ..ItemMetadata::default()
+    };
+    let deny = |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+        AuthAction::Insert {
+            table_name: "credits",
+        } => Authorization::Deny,
+        _ => Authorization::Allow,
+    };
+    sqlite::lock(&library.databases.library)
+        .authorizer(Some(deny))
+        .unwrap();
+    let saved = library
+        .databases
+        .write(day(4), |batch| batch.save_metadata(film, &cast));
+    assert_eq!(
+        saved,
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 23
+        })
+    );
+    sqlite::lock(&library.databases.library)
+        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    assert_eq!(library.card(film).title, "Glass Harbour");
+
+    // The third SELECT of `item_details`.
+    sqlite::lock(&library.databases.library)
+        .execute_batch("DROP TABLE credits;")
+        .unwrap();
+    assert_eq!(
+        library.databases.item_details(film),
+        Err(DbError::Sqlite {
+            file: DbFile::Library,
+            code: 1
+        })
+    );
+}
+
+/// The position in seconds, the time it was saved and the mark that is stored for an item.
+fn stored_of(library: &Library, item: ItemId) -> (i64, Option<i64>, bool) {
+    let key = library.card(item).key.unwrap();
+    stored_under(library, key.as_str())
+}
+
+fn stored_under(library: &Library, key: &str) -> (i64, Option<i64>, bool) {
+    let sql = "SELECT position, played, watched FROM user_state WHERE key = ?1";
+    let connection = library.databases.user().connection();
+    let row = connection.query_row(sql, [key], |row| <(i64, Option<i64>, bool)>::try_from(row));
+    let day = |played: Option<i64>| played.map(|played| played / 86_400_000 - 20_000);
+    row.map_or((0, None, false), |(position, played, watched)| {
+        (position / 1_000_000_000, day(played), watched)
+    })
+}
+
+#[test]
+fn a_show_is_watched_when_it_is_marked() {
+    let library = Library::new();
+    let numbers = [(Some(1), 1), (Some(1), 2), (Some(0), 1), (Some(1), 3)];
+    let (show, episodes) = library.show("Static Bloom", &numbers, 1);
+    let [first, second, special, left_out] = episodes[..] else {
+        unreachable!()
+    };
+    library.finish(first, 1);
+    library.position(second, 60, 2);
+    library.position(left_out, 30, 3);
+    library.gone("Static Bloom/Some(1) 3.mkv");
+    let states = || [first, second, special].map(|item| stored_of(&library, item));
+    let before = states();
+    assert_eq!(library.going(), [second]);
+
+    let marked = library.databases.set_watched(show, true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (3, 0));
+    assert_eq!(library.card(show).progress, Progress::Watched);
+    assert_eq!(library.going(), []);
+    assert_eq!(
+        states(),
+        [(0, Some(1), true), (0, Some(2), true), (0, None, true)]
+    );
+    // The show itself has no mark, and what is left out stays.
+    assert_eq!(stored_of(&library, show), (0, None, false));
+    let key = library.card(left_out).key.unwrap();
+    assert_eq!(stored_under(&library, key.as_str()), (30, Some(3), false));
+
+    let unmarked = library.databases.set_watched(show, false).unwrap();
+    assert_eq!(unmarked.marked(), 3);
+    assert_eq!(library.card(show).progress, Progress::Unwatched);
+    assert_eq!(library.going(), []);
+
+    library.databases.undo(&unmarked).unwrap();
+    assert_eq!(library.card(show).progress, Progress::Watched);
+    library.databases.undo(&marked).unwrap();
+    assert_eq!(states(), before);
+    assert_eq!(library.going(), [second]);
+}
+
+#[test]
+fn marking_a_begun_film_takes_it_out_of_the_row() {
+    let library = Library::new();
+    let films = ["Alpha", "Zeta"].map(|title| library.film(title, 2000, 1));
+    library.position(films[0], 60, 1);
+    library.position(films[1], 60, 2);
+    assert_eq!(library.going(), [films[1], films[0]]);
+    let marked = library.databases.set_watched(films[1], true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (1, 0));
+    assert_eq!(library.going(), [films[0]]);
+    assert_eq!(stored_of(&library, films[1]), (0, Some(2), true));
+    library.databases.undo(&marked).unwrap();
+    assert_eq!(library.going(), [films[1], films[0]]);
+    assert_eq!(stored_of(&library, films[1]), (60, Some(2), false));
+}
+
+#[test]
+fn an_item_without_a_key_cannot_be_marked() {
+    let library = Library::new();
+    // A file whose content is not known yet.
+    let unread = |name: &str| {
+        library.write(1, |batch| {
+            let path = library.path(name);
+            batch.save_file(&path, stat(name)).unwrap()
+        })
+    };
+    let new_file = unread("unread.mkv");
+    let film = library.write(1, |batch| {
+        let item = batch.add_item(ItemKind::Film, "unread", None).unwrap();
+        batch.add_part(item, new_file, 1).unwrap();
+        item
+    });
+    let marked = library.databases.set_watched(film, true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (0, 1));
+    let count = "SELECT count(*) FROM user_state";
+    let count: i64 = library
+        .databases
+        .user()
+        .connection()
+        .query_row(count, [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(library.databases.finish(new_file, day(1)), Ok(false));
+
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    let third = unread("Static Bloom/3.mkv");
+    library.write(1, |batch| {
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(1),
+            episode: 3,
+        };
+        let item = batch.add_item(kind, "Part", None).unwrap();
+        batch.add_part(item, third, 1).unwrap();
+    });
+    let marked = library.databases.set_watched(show, true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (2, 1));
+    let marked = library.databases.set_watched(ItemId(999), true).unwrap();
+    assert_eq!((marked.marked(), marked.without_key()), (0, 0));
+    // An item that has no key any more when a mark is undone is passed over.
+    let (_, episodes) = library.show("Static", &[(Some(1), 1)], 1);
+    let marked = library.databases.set_watched(episodes[0], true).unwrap();
+    let sql = "UPDATE items SET key = NULL WHERE id = ?1";
+    sqlite::lock(&library.databases.library)
+        .execute(sql, [episodes[0].0])
+        .unwrap();
+    assert_eq!(library.databases.undo(&marked), Ok(()));
+}
+
+#[test]
+fn undo_follows_the_item_to_its_match() {
+    // The match is found, or the file gets other content.
+    for case in 0..2 {
+        let library = Library::new();
+        let film = library.film("Glass Harbour", 1994, 1);
+        library.position(film, 60, 1);
+        let old = library.card(film).key.unwrap();
+        let marked = library.databases.set_watched(film, true).unwrap();
+        if case == 0 {
+            let key = ItemKey::movie(7);
+            library.write(1, |batch| batch.set_match(film, &key, false).unwrap());
+        } else {
+            let path = "Glass Harbour 1994.mkv";
+            let same = library.file_id(path);
+            let changed = FileStat {
+                size: 9,
+                ..stat(path)
+            };
+            library.write(1, |batch| {
+                batch.save_file(&library.path(path), changed).unwrap();
+                assert!(batch.set_fingerprint(same, changed, &[9; 32]).unwrap());
+            });
+        }
+        let new = library.card(film).key.unwrap();
+        assert_ne!(new, old);
+        assert_eq!(stored_under(&library, new.as_str()), (0, Some(1), true));
+        library.databases.undo(&marked).unwrap();
+        for key in [old, new] {
+            assert_eq!(
+                stored_under(&library, key.as_str()),
+                (60, Some(1), false),
+                "{case}"
+            );
+        }
+    }
+
+    // An item that went into another one has no key to find, and that is no error.
+    let library = Library::new();
+    let kept = library.film("Glass Harbour", 1994, 1);
+    let other = library.film("Glass Harbour copy", 1994, 1);
+    let marked = library.databases.set_watched(other, true).unwrap();
+    library.write(1, |batch| {
+        batch.set_match(kept, &ItemKey::movie(7), false).unwrap();
+        batch.set_match(other, &ItemKey::movie(7), false).unwrap();
+    });
+    assert_eq!(library.databases.undo(&marked), Ok(()));
+}
+
+/// What the user did under the key of a match, before the match came or after it, is not what the mark left there.
+#[test]
+fn undo_leaves_the_history_that_a_match_brought() {
+    let movie = ItemKey::movie(7);
+    // Under the match: a film that was stopped, one that was finished later, one that was marked by hand against the
+    // mark, and one that was stopped at the very time of the mark. Only one thing sets each apart from what the mark left.
+    for (case, watched) in [
+        ("stopped", true),
+        ("finished", true),
+        ("by hand", false),
+        ("same time", true),
+    ] {
+        let library = Library::new();
+        let film = library.film("Glass Harbour", 1994, 1);
+        if case != "by hand" {
+            library.position(film, 60, 1);
+        }
+        let old = library.card(film).key.unwrap();
+        let earlier = stored_under(&library, old.as_str());
+        let marked = library.databases.set_watched(film, watched).unwrap();
+        let user = library.databases.user();
+        let keys = [movie.as_str().to_owned()];
+        let stop = |number| {
+            let position = MediaTime::from_nanos(77_000_000_000);
+            user.set_position(&movie, position, day(number)).unwrap();
+        };
+        match case {
+            "stopped" => stop(5),
+            "finished" => drop(user.mark(&keys, true, Some(day(5))).unwrap()),
+            "by hand" => drop(user.mark(&keys, true, None).unwrap()),
+            _ => {}
+        }
+        library.write(1, |batch| batch.set_match(film, &movie, false).unwrap());
+        if case == "same time" {
+            stop(1);
+        }
+        let kept = stored_under(&library, movie.as_str());
+        library.databases.undo(&marked).unwrap();
+        assert_eq!(stored_under(&library, old.as_str()), earlier, "{case}");
+        assert_eq!(stored_under(&library, movie.as_str()), kept, "{case}");
+    }
+}
+
+/// A film that was never played has no time, neither before the mark nor after it. A key that neither the mark nor the
+/// match touched stays, also when it holds the same.
+#[test]
+fn undo_takes_a_mark_off_the_key_that_a_match_gave() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let other = library.film("Lantern", 1994, 1);
+    let old = library.card(film).key.unwrap();
+    let marked = library.databases.set_watched(film, true).unwrap();
+    library.watch(other);
+    let movie = ItemKey::movie(7);
+    library.write(1, |batch| batch.set_match(film, &movie, false).unwrap());
+    library.databases.undo(&marked).unwrap();
+    for key in [old, movie] {
+        assert_eq!(stored_under(&library, key.as_str()), (0, None, false));
+    }
+    assert_eq!(stored_of(&library, other), (0, None, true));
+}
+
+#[test]
+fn undo_of_a_show_leaves_the_history_that_a_match_brought() {
+    let library = Library::new();
+    let (show, episodes) = library.show("Static Bloom", &[(Some(1), 1), (Some(1), 2)], 1);
+    library.position(episodes[0], 60, 1);
+    library.position(episodes[1], 30, 2);
+    let old = episodes.iter().map(|&item| library.card(item).key.unwrap());
+    let old: Vec<_> = old.collect();
+    let marked = library.databases.set_watched(show, true).unwrap();
+    let matches = [1, 2].map(|number| ItemKey::episode(7, 1, number));
+    let user = library.databases.user();
+    let keys = [matches[1].as_str().to_owned()];
+    user.mark(&keys, true, Some(day(5))).unwrap();
+    library.write(1, |batch| {
+        for (&episode, key) in episodes.iter().zip(&matches) {
+            batch.set_match(episode, key, false).unwrap();
+        }
+    });
+    library.databases.undo(&marked).unwrap();
+    let states = |keys: &[ItemKey]| -> Vec<_> {
+        let states = keys.iter().map(|key| stored_under(&library, key.as_str()));
+        states.collect()
+    };
+    assert_eq!(states(&old), [(60, Some(1), false), (30, Some(2), false)]);
+    assert_eq!(states(&matches), [(60, Some(1), false), (0, Some(5), true)]);
+}
+
+#[test]
+fn the_end_of_a_file_is_the_end_of_all_its_episodes() {
+    let library = Library::new();
+    let (show, _) = library.show("Static Bloom", &[(Some(1), 3)], 1);
+    let file = library.file("double.mkv");
+    let double = [1, 2].map(|episode| {
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(1),
+            episode,
+        };
+        library.write(1, |batch| {
+            let item = batch.add_item(kind, "Part", None).unwrap();
+            batch.add_part(item, file, 1).unwrap();
+            item
+        })
+    });
+    let third = library.databases.episodes(show).unwrap()[2];
+    for (item, number) in double.into_iter().zip([1, 2]) {
+        let key = ItemKey::episode(7, 1, number);
+        library.write(1, |batch| batch.set_match(item, &key, false).unwrap());
+    }
+    let done = double.map(|item| stored_of(&library, item).2);
+    assert_eq!(done, [false, false]);
+    assert_eq!(library.databases.finish(file, day(2)), Ok(true));
+    let done = double.map(|item| stored_of(&library, item));
+    assert_eq!(done, [(0, Some(2), true); 2]);
+    assert_eq!(library.going(), [third]);
+
+    // A version of its own for one episode holds only that one.
+    for item in double {
+        let key = library.card(item).key.unwrap();
+        let keys = [key.as_str().to_owned()];
+        library.databases.user().mark(&keys, false, None).unwrap();
+    }
+    let own = library.file("own.mkv");
+    library.second_version(double[0], own);
+    assert_eq!(library.databases.finish(own, day(3)), Ok(true));
+    let done = double.map(|item| stored_of(&library, item).2);
+    assert_eq!(done, [true, false]);
+    assert_eq!(library.databases.finish(FileId(999), day(3)), Ok(false));
+}
+
+#[test]
+fn marks_do_not_wait_for_a_batch() {
+    let library = Library::new();
+    let film = library.film("Glass Harbour", 1994, 1);
+    let played = library.file_id("Glass Harbour 1994.mkv");
+    std::thread::scope(|scope| {
+        library.write(2, |batch| {
+            batch.save_file(&library.path("a"), stat("a")).unwrap();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let databases = &library.databases;
+            scope.spawn(move || {
+                let marked = databases.set_watched(film, true);
+                let done = marked.and_then(|marked| {
+                    databases.undo(&marked)?;
+                    databases.finish(played, day(2))
+                });
+                sender.send(done).unwrap();
+            });
+            let done = receiver.recv_timeout(Duration::from_secs(20));
+            assert_eq!(done, Ok(Ok(true)));
+        });
+    });
 }

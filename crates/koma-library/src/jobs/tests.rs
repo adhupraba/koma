@@ -1401,14 +1401,8 @@ fn rename_during_playback_preserves_watch_history_and_copy_joins() {
     let src_v1 = single_film_source("Glass Harbour (1994).mkv", payload, 1);
     scan_source(db.source, &src_v1, &db.databases, ts(1), &Interrupt::new()).unwrap();
     run(&src_v1, None, RunPolicy::default(), 2);
-    let content_key = db
-        .databases
-        .match_item(ItemId(1))
-        .unwrap()
-        .unwrap()
-        .key
-        .unwrap();
-    db.databases.user().set_watched(&content_key, true).unwrap();
+    let marked = db.databases.set_watched(ItemId(1), true).unwrap();
+    assert_eq!(marked.marked(), 1);
     if let Some(old_job) = db
         .databases
         .next_job(ts(2), &[JobKind::Match], None)
@@ -1938,4 +1932,186 @@ fn match_worker_store_errors_propagate() {
             })
             .unwrap();
     });
+}
+
+#[test]
+fn a_kept_title_is_not_searched_again() {
+    let db = TestDb::new();
+    let film = "Glass Harbour (1994).mkv";
+    let listing = |bytes: &[u8], episodes: &[&str]| {
+        let entries = episodes
+            .iter()
+            .map(|name| file_entry(name, name.len() as u64, 1))
+            .collect();
+        let mut source = MemorySource::new()
+            .with_dir(
+                None,
+                vec![
+                    file_entry(film, bytes.len() as u64, 1),
+                    (
+                        Entry {
+                            name: "Signal".to_owned(),
+                            kind: EntryKind::Folder,
+                        },
+                        None,
+                    ),
+                ],
+            )
+            .with_dir(Some("Signal"), entries)
+            .with_file(film, bytes.to_vec());
+        for name in episodes {
+            source = source.with_file(&format!("Signal/{name}"), name.as_bytes().to_vec());
+        }
+        source
+    };
+    let run = |source: &MemorySource, search: Option<&dyn TitleSearch>, at| {
+        let lookup = |_| Some(source as &dyn MediaSource);
+        let services = JobServices {
+            source: &lookup,
+            probe: None,
+            search,
+        };
+        let policy = RunPolicy::default();
+        let interrupt = Interrupt::new();
+        scan_source(db.source, source, &db.databases, ts(at), &interrupt).unwrap();
+        run_ready_jobs(&db.databases, &services, policy, ts(at), 100, &interrupt).unwrap();
+    };
+    let first = listing(b"glass", &["Signal S01E01.mkv"]);
+    run(&first, None, 1);
+    let (film_item, show) = (ItemId(1), ItemId(2));
+    db.databases
+        .write(ts(2), |batch| {
+            batch.keep_name(film_item)?;
+            batch.keep_name(show)
+        })
+        .unwrap();
+
+    let search = glass_harbour_search().with_results(
+        "Signal",
+        None,
+        SearchKind::Show,
+        vec![SearchCandidate {
+            key: ItemKey::show(9),
+            title: "Signal".to_owned(),
+            original_title: None,
+            year: None,
+            kind: SearchKind::Show,
+        }],
+    );
+    let second = listing(b"other glass", &["Signal S01E01.mkv", "Signal S01E02.mkv"]);
+    run(&second, Some(&search), 3);
+    assert_eq!(
+        db.databases.next_job(ts(3), &[JobKind::Match], None),
+        Ok(None)
+    );
+    for (item, prefix) in [(film_item, "file:"), (show, "name:")] {
+        let item = db.databases.match_item(item).unwrap().unwrap();
+        assert_eq!(item.state, MatchState::Chosen);
+        assert!(item.key.unwrap().as_str().starts_with(prefix));
+    }
+}
+
+#[test]
+fn a_copy_of_a_film_with_equal_parts_does_not_stop_the_jobs() {
+    let db = TestDb::new();
+    let third = db
+        .databases
+        .write(ts(1), |batch| {
+            let item = batch.add_item(ItemKind::Film, "parts", None)?;
+            for (part, name) in [(1, "cd1.mkv"), (2, "cd2.mkv")] {
+                let file = batch.save_file(&db.path(name), stat(3, 1))?;
+                batch.add_part(item, file, part)?;
+                batch.enqueue_job(JobTarget::Fingerprint(file), job_priority::NORMAL)?;
+            }
+            batch.set_match(item, &ItemKey::movie(7), false)?;
+            let mut files = Vec::new();
+            for name in ["copy.mkv", "other.mkv"] {
+                let file = batch.save_file(&db.path(name), stat(3, 1))?;
+                let item = batch.add_item(ItemKind::Film, name, None)?;
+                batch.add_part(item, file, 1)?;
+                batch.enqueue_job(JobTarget::Fingerprint(file), job_priority::NORMAL)?;
+                files.push(file);
+            }
+            Ok(files[1])
+        })
+        .unwrap();
+    let source = MemorySource::new()
+        .with_file("cd1.mkv", b"abc".to_vec())
+        .with_file("cd2.mkv", b"abc".to_vec())
+        .with_file("copy.mkv", b"abc".to_vec())
+        .with_file("other.mkv", b"oth".to_vec());
+    let lookup = |_| Some(&source as &dyn MediaSource);
+    let services = JobServices {
+        source: &lookup,
+        probe: None,
+        search: None,
+    };
+    let policy = RunPolicy::default();
+    let report = run_ready_jobs(
+        &db.databases,
+        &services,
+        policy,
+        ts(2),
+        9,
+        &Interrupt::new(),
+    );
+    assert_eq!(
+        report,
+        Ok(RunReport {
+            completed: 4,
+            deferred: 0,
+            interrupted: false
+        })
+    );
+    assert!(db.databases.file(third).unwrap().unwrap().fingerprinted);
+}
+
+#[test]
+fn a_kept_film_with_an_unreadable_part_does_not_stop_the_jobs() {
+    let db = TestDb::new();
+    let other = db
+        .databases
+        .write(ts(1), |batch| {
+            let item = batch.add_item(ItemKind::Film, "parts", None)?;
+            for (part, name) in [(1, "cd1.mkv"), (2, "cd2.mkv")] {
+                let file = batch.save_file(&db.path(name), stat(3, 1))?;
+                batch.add_part(item, file, part)?;
+                batch.enqueue_job(JobTarget::Fingerprint(file), job_priority::NORMAL)?;
+            }
+            batch.keep_name(item)?;
+            let file = batch.save_file(&db.path("other.mkv"), stat(3, 1))?;
+            let other = batch.add_item(ItemKind::Film, "other", None)?;
+            batch.add_part(other, file, 1)?;
+            batch.enqueue_job(JobTarget::Fingerprint(file), job_priority::NORMAL)?;
+            Ok(file)
+        })
+        .unwrap();
+    // The first part cannot be opened.
+    let source = MemorySource::new()
+        .with_file("cd2.mkv", b"two".to_vec())
+        .with_file("other.mkv", b"oth".to_vec());
+    let lookup = |_| Some(&source as &dyn MediaSource);
+    let services = JobServices {
+        source: &lookup,
+        probe: None,
+        search: None,
+    };
+    let policy = RunPolicy::default();
+    let report = run_ready_jobs(
+        &db.databases,
+        &services,
+        policy,
+        ts(2),
+        9,
+        &Interrupt::new(),
+    );
+    assert_eq!(
+        report,
+        Ok(RunReport {
+            completed: 2,
+            deferred: 1,
+            interrupted: false
+        })
+    );
+    assert!(db.databases.file(other).unwrap().unwrap().fingerprinted);
 }

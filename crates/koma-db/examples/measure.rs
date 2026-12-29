@@ -3,7 +3,9 @@
 //! `cargo run --release -p koma-db --example measure` writes a library of 10,000 and one of 50,000 films and episodes to a
 //! temporary folder, asks every question 200 times, and prints the median, the 95th percentile and the longest time in
 //! milliseconds. It then asks the shelf questions again while another thread writes a long batch. Further libraries have
-//! half of their files hidden, or every title added at the same time, as after a first scan.
+//! half of their files hidden, or every title added at the same time, as after a first scan. At the end it times what the
+//! user and the player change on the first two libraries, and what happens to two shows of many episodes that get one
+//! match and are cleaned up later.
 
 // A developer benchmark reports on the terminal.
 #![allow(clippy::print_stdout)]
@@ -17,16 +19,24 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{
-    FileStat, HdrKind, ItemId, ItemKey, ItemKind, MediaTime, ProbeInfo, Progress, SourceId,
-    TitleKind, TitleOrder, TitleQuery, VPath,
+    Credit, CreditRole, FileId, FileStat, HdrKind, ItemId, ItemKey, ItemKind, ItemMetadata,
+    MediaTime, ProbeInfo, Progress, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
 };
-use koma_db::{Databases, DbError, ItemMetadata, LibraryBatch};
+use koma_db::{Databases, DbError, LibraryBatch};
 use rusqlite::Connection;
 
 const RUNS: usize = 200;
 /// How many titles a row of Home asks for, and a page of a grid.
 const ROW: u32 = 60;
 const EPISODES: usize = 24;
+/// How many credits a provider gives a title: four of the crew and the rest of the cast.
+const CREDITS: usize = 20;
+/// How many films with two versions, and how many shows of 300 matched episodes, are taken back.
+const FILMS_TAKEN_BACK: usize = 20;
+const SHOWS_TAKEN_BACK: usize = 5;
+const SHOW_EPISODES: usize = 300;
+/// The episodes of each of the two shows that are made one.
+const LONG_SHOW: usize = 5_000;
 /// Ten batches a day, so that titles are not all equally old: the 500 of one batch share the time they were added.
 const BETWEEN_BATCHES: Duration = Duration::from_mins(144);
 /// How many genres of a first scan have one film and one show each, those added to the library first.
@@ -126,6 +136,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "\n{count} films and episodes, written in {:.1?}",
             started.elapsed()
         );
+        spread_episodes(folder.path())?;
         println!(
             "{:44} {:>7} {:>7} {:>7} {:>7}",
             "ms", "p50", "p95", "longest", "rows"
@@ -142,6 +153,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("{written} files in that batch");
             asked.map_err(Box::<dyn Error>::from)
         })?;
+        changes(&databases, source)?;
+        long_shows(&databases, source)?;
     }
     for count in [10_000, 50_000] {
         half_hidden(count)?;
@@ -166,8 +179,10 @@ fn first_scan(count: usize) -> Result<(), Box<dyn Error>> {
         })?;
         databases.write(SystemTime::now(), |batch| {
             for (number, &title) in titles.iter().rev().take(RARE).enumerate() {
-                let mut rare = metadata(number);
+                let mut rare = metadata(number, "");
                 rare.genres.push(format!("Rare {number}"));
+                // The title of the name stays.
+                rare.title = None;
                 batch.save_metadata(title, &rare)?;
             }
             Ok(())
@@ -200,6 +215,7 @@ fn half_hidden(count: usize) -> Result<(), Box<dyn Error>> {
         })?;
     }
     databases.user().remove_source(removed)?;
+    spread_episodes(folder.path())?;
     println!("\n{count} files, {half} hidden (removed source before clean_up):");
     println!(
         "{:44} {:>7} {:>7} {:>7} {:>7}",
@@ -432,15 +448,229 @@ fn time(name: &str, ask: impl Fn() -> Result<usize, DbError>) -> Result<(), DbEr
         rows = ask()?;
         times.push(started.elapsed());
     }
+    report(name, times, rows);
+    Ok(())
+}
+
+fn report(name: &str, mut times: Vec<Duration>, rows: usize) {
     times.sort();
     let ms = |time: Duration| time.as_secs_f64() * 1000.0;
     println!(
         "{name:44} {:7.2} {:7.2} {:7.2} {rows:7}",
-        ms(times[RUNS / 2]),
-        ms(times[RUNS * 95 / 100]),
-        ms(times[RUNS - 1]),
+        ms(times[times.len() / 2]),
+        ms(times[times.len() * 95 / 100]),
+        ms(times[times.len() - 1]),
+    );
+}
+
+/// Gives the episodes of each show different times, as scans on different days would, which the made-up batches do not.
+fn spread_episodes(folder: &Path) -> Result<(), Box<dyn Error>> {
+    let library = Connection::open(folder.join("library.db"))?;
+    library.execute(
+        "UPDATE items SET added = added + season * 100000000 + episode * 1000000 WHERE kind = 'episode'",
+        [],
+    )?;
+    Ok(())
+}
+
+/// What the user and the player change, each on its own, with the wait for the disk. There is no budget for these.
+fn changes(databases: &Databases, source: SourceId) -> Result<(), DbError> {
+    println!("changes:");
+    let show = databases.titles(&row(Some(TitleKind::Show), None))?[0];
+    let film = databases.titles(&row(Some(TitleKind::Film), None))?[0];
+    let nothing = |_| Ok(());
+    time_changes("set_watched on a show", nothing, |run| {
+        let marked = databases.set_watched(show, run % 2 == 0);
+        marked.map(|marked| marked.marked())
+    })?;
+    let unwatch = |item| move |_| databases.set_watched(item, false).map(drop);
+    time_changes("set_watched on a show, and its undo", unwatch(show), |_| {
+        let marked = databases.set_watched(show, true)?;
+        databases.undo(&marked).map(|()| marked.marked())
+    })?;
+    let played = databases.item_files(film)?[0].id;
+    time_changes("finish", unwatch(film), |_| {
+        databases.finish(played, SystemTime::now()).map(usize::from)
+    })?;
+    let details = [1, 2].map(|number| metadata(number, "Glass Harbour"));
+    time_changes("save_metadata of a film", nothing, |run| {
+        let details = &details[run % 2];
+        databases
+            .write(SystemTime::now(), |batch| {
+                batch.save_metadata(film, details)
+            })
+            .map(usize::from)
+    })?;
+    let films = databases.write(SystemTime::now(), |batch| {
+        (0..FILMS_TAKEN_BACK)
+            .map(|number| two_versions(batch, source, 2_000_000 + 2 * number))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+    keep_names(databases, "keep_name on a film with two versions", &films)?;
+    let shows = databases.write(SystemTime::now(), |batch| {
+        (0..SHOWS_TAKEN_BACK)
+            .map(|number| matched_show(batch, source, number))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+    keep_names(databases, "keep_name on a show of 300 episodes", &shows)
+}
+
+/// Times a change, each time after `prepare`, which is not timed. Every run has to write something else than the one
+/// before: `SQLite` does not write a row that stays as it is, and so does not wait for the disk.
+fn time_changes(
+    name: &str,
+    prepare: impl Fn(usize) -> Result<(), DbError>,
+    change: impl Fn(usize) -> Result<usize, DbError>,
+) -> Result<(), DbError> {
+    let mut times = Vec::with_capacity(RUNS);
+    let mut rows = 0;
+    for run in 0..RUNS {
+        prepare(run)?;
+        let started = Instant::now();
+        rows = change(run)?;
+        times.push(started.elapsed());
+    }
+    report(name, times, rows);
+    Ok(())
+}
+
+/// Takes the match of each of these back, once, and reports the items that the last one left.
+fn keep_names(databases: &Databases, name: &str, items: &[ItemId]) -> Result<(), DbError> {
+    let mut times = Vec::with_capacity(items.len());
+    let mut rows = 0;
+    for &item in items {
+        let started = Instant::now();
+        rows = databases
+            .write(SystemTime::now(), |batch| batch.keep_name(item))?
+            .len();
+        times.push(started.elapsed());
+    }
+    report(name, times, rows);
+    Ok(())
+}
+
+/// Gives two shows of many episodes one match, which makes them one, and cleans that show up when its files have been
+/// gone for a month.
+fn long_shows(databases: &Databases, source: SourceId) -> Result<(), DbError> {
+    let key = ItemKey::show(4_000_000);
+    let mut files = Vec::new();
+    let second = databases.write(SystemTime::now(), |batch| {
+        let first = long_show(batch, source, 0, &mut files)?;
+        batch.set_match(first, &key, false)?;
+        long_show(batch, source, 1, &mut files)
+    })?;
+    let started = Instant::now();
+    databases.write(SystemTime::now(), |batch| {
+        batch.set_match(second, &key, false)
+    })?;
+    println!(
+        "two shows of {LONG_SHOW} episodes made one in {:.1?}",
+        started.elapsed()
+    );
+    databases.write(SystemTime::now(), |batch| {
+        files.iter().try_for_each(|&file| batch.file_gone(file))
+    })?;
+    let later = SystemTime::now() + Duration::from_hours(31 * 24);
+    databases.write(later, |batch| batch.listed(source, later))?;
+    let started = Instant::now();
+    databases.clean_up(later)?;
+    println!(
+        "{} files that were gone cleaned up in {:.1?}",
+        files.len(),
+        started.elapsed()
     );
     Ok(())
+}
+
+/// A show without a match and its episodes, whose files are noted in `files`.
+fn long_show(
+    batch: &LibraryBatch<'_>,
+    source: SourceId,
+    number: usize,
+    files: &mut Vec<FileId>,
+) -> Result<ItemId, DbError> {
+    let name = format!("Long Show {number}");
+    let key = ItemKey::unmatched_show(&name, None).unwrap_or_else(|| ItemKey::show(1));
+    let show = batch.add_show(&key, &name, None)?;
+    for index in number * LONG_SHOW..(number + 1) * LONG_SHOW {
+        let stat = FileStat {
+            size: size(4_000_000 + index),
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        let file = batch.save_file(&path(source, &format!("Long/{index}.mkv")), stat)?;
+        let kind = ItemKind::Episode {
+            show,
+            season: Some((index / 100 + 1) as u16),
+            episode: (index % 100 + 1) as u16,
+        };
+        let item = batch.add_item(kind, &name, None)?;
+        batch.add_part(item, file, 1)?;
+        batch.set_fingerprint(file, stat, &hash(4_000_000 + index))?;
+        files.push(file);
+    }
+    Ok(show)
+}
+
+/// A film with a match and two versions, from the files `number` and the one after it.
+fn two_versions(
+    batch: &LibraryBatch<'_>,
+    source: SourceId,
+    number: usize,
+) -> Result<ItemId, DbError> {
+    let mut matched = Vec::new();
+    for number in [number, number + 1] {
+        let title = title(number);
+        let item = read_file(batch, source, number, ItemKind::Film, &title)?;
+        matched.extend(batch.set_match(item, &ItemKey::movie(number as u64 / 2), false)?);
+        batch.save_metadata(matched[matched.len() - 1], &metadata(number, &title))?;
+    }
+    Ok(matched[0])
+}
+
+/// A show with a match, and 300 episodes with theirs.
+fn matched_show(
+    batch: &LibraryBatch<'_>,
+    source: SourceId,
+    number: usize,
+) -> Result<ItemId, DbError> {
+    let name = format!("Taken Back {number}");
+    let key = ItemKey::unmatched_show(&name, None).unwrap_or_else(|| ItemKey::show(1));
+    let show = batch.add_show(&key, &name, None)?;
+    let tmdb = 3_000_000 + number as u64;
+    batch.set_match(show, &ItemKey::show(tmdb), false)?;
+    batch.save_metadata(show, &metadata(number, &name))?;
+    for index in 0..SHOW_EPISODES {
+        let (season, episode) = ((index / 20 + 1) as u16, (index % 20 + 1) as u16);
+        let kind = ItemKind::Episode {
+            show,
+            season: Some(season),
+            episode,
+        };
+        let file = 3_000_000 + number * SHOW_EPISODES + index;
+        let item = read_file(batch, source, file, kind, &name)?;
+        batch.set_match(item, &ItemKey::episode(tmdb, season, episode), false)?;
+        batch.save_metadata(item, &metadata(file, &name))?;
+    }
+    Ok(show)
+}
+
+/// A file of its own with a fingerprint, and its item.
+fn read_file(
+    batch: &LibraryBatch<'_>,
+    source: SourceId,
+    number: usize,
+    kind: ItemKind,
+    title: &str,
+) -> Result<ItemId, DbError> {
+    let stat = FileStat {
+        size: size(number),
+        modified: SystemTime::UNIX_EPOCH,
+    };
+    let file = batch.save_file(&path(source, &format!("Changes/{number}.mkv")), stat)?;
+    let item = batch.add_item(kind, title, Some(2000))?;
+    batch.add_part(item, file, 1)?;
+    batch.set_fingerprint(file, stat, &hash(number))?;
+    Ok(item)
 }
 
 /// Half films, nearly half episodes, and a few other videos. Of the shows a quarter was never watched and a quarter is watched; of
@@ -542,7 +772,7 @@ fn add(
         if number.is_multiple_of(EPISODES) || number == count / 2 {
             let show_metadata = ItemMetadata {
                 runtime_secs: None,
-                ..metadata(number)
+                ..metadata(number, &show)
             };
             batch.save_metadata(id, &show_metadata)?;
         }
@@ -563,7 +793,7 @@ fn add(
     let item = batch.add_item(kind, &title, Some(year))?;
     // One film in ten has no match, so no metadata: no running time and no backdrop.
     if number >= count / 2 || number % 10 != 9 {
-        batch.save_metadata(item, &metadata(number))?;
+        batch.save_metadata(item, &metadata(number, &title))?;
     }
     batch.add_part(item, file, 1)?;
     batch.set_fingerprint(file, stat, &hash(number))?;
@@ -583,8 +813,8 @@ fn add(
     Ok(file)
 }
 
-/// What a match gives a title, with two of the genres.
-fn metadata(number: usize) -> ItemMetadata {
+/// What a match gives a title, with its title, two of the genres and 20 credits.
+fn metadata(number: usize, title: &str) -> ItemMetadata {
     let first = number % GENRES.len();
     let second = (first + 1 + number / GENRES.len() % (GENRES.len() - 1)) % GENRES.len();
     ItemMetadata {
@@ -598,8 +828,33 @@ fn metadata(number: usize) -> ItemMetadata {
         logo_hash: Some(format!("logo_{number:08x}")),
         blurhash: Some("LGF5]+Yk^6#M@-5c,1J5@[or[Q6.".to_owned()),
         wash_rgb: Some([0x33, 0x2d, 0x30]),
-        credits_json: Some("[{\"name\":\"Synthetic Actor\",\"role\":\"cast\"}]".to_owned()),
         genres: vec![GENRES[first].to_owned(), GENRES[second].to_owned()],
+        title: Some(title.to_owned()),
+        imdb: Some(format!("tt{number:07}")),
+        tvdb: Some(number as u64),
+        released: Some("2000-01-02".to_owned()),
+        credits: (0..CREDITS).map(|place| credit(number, place)).collect(),
+        ..ItemMetadata::default()
+    }
+}
+
+fn credit(number: usize, place: usize) -> Credit {
+    let role = [
+        CreditRole::Director,
+        CreditRole::Writer,
+        CreditRole::Music,
+        CreditRole::Editor,
+    ];
+    let name = format!(
+        "{} {}",
+        FIRST[(number + place) % 24],
+        SECOND[(number / 24 + place) % 24]
+    );
+    Credit {
+        name,
+        role: role.get(place).copied().unwrap_or(CreditRole::Cast),
+        character: (place >= role.len()).then(|| "A character".to_owned()),
+        photo_hash: Some(format!("photo_{number:08x}_{place}")),
     }
 }
 

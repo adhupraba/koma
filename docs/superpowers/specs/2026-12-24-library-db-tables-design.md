@@ -8,6 +8,12 @@ judgement call. Basis: [ADR-0012](../../adr/0012-segment-based-playable-model.md
 `library.db`: `items.length`, the view `item_lengths` with triggers that keep the column, and indexes for the orders by
 rating and length, for the other videos and for the episodes of a show. Version 1 does not change any more.
 
+**Note, 2026-12-29:** step 11, pull request 4 ([plan](../plans/2026-12-29-phase1-step11-4-db-writes.md)) adds version 3 of `library.db`: what a file name says
+(`files.name_title` and `name_year`, `show_names.title` and `year`), the ids and release date of a provider, the table
+`credits` in place of `items.credits_json`, and triggers that keep the time of a show at that of its latest episode. It
+also takes a match back and splits versions ([ADR-0070](../../adr/0070-the-files-own-details-as-a-choice.md)), which
+closes that half of its row below; making an "other" video a film is still open. Version 2 does not change any more.
+
 ## 1. Scope
 `library.db` gets its tables for files, items, versions and parts, and `koma-db` the calls that change them, move the state of an item to a new
 key and forget what has been missing for 30 days. Both files can be used from any thread. Nothing calls it yet.

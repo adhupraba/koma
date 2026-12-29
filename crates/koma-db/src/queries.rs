@@ -9,11 +9,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use koma_core::{
-    Card, CardKind, FileId, Genre, ItemFile, ItemId, ItemKey, ItemState, LibraryCounts, MediaTime,
-    Progress, SearchHits, SourceId, TitleKind, TitleOrder, TitleQuery, VPath,
+    Card, CardKind, Credit, CreditRole, FileId, Genre, ItemDetails, ItemFile, ItemId, ItemKey,
+    ItemMetadata, ItemState, LibraryCounts, MediaTime, Progress, SearchHits, SourceId, TitleKind,
+    TitleOrder, TitleQuery, VPath,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -22,9 +23,10 @@ use rusqlite::{
 
 use crate::Databases;
 use crate::error::{DbError, DbFile};
-use crate::library::{ItemDetails, ItemMetadata, stored_path, unpack_rgb};
+use crate::library::{stored_path, unpack_rgb};
 use crate::sqlite;
 use crate::title::{clean, sort_title};
+use crate::user::{Marked, MarkedItem};
 
 /// An answer needs both files; this one names the errors, because most of what is read comes from it.
 const FILE: DbFile = DbFile::Library;
@@ -440,7 +442,8 @@ fn read_visibility(tx: &Transaction<'_>) -> Result<Visibility, DbError> {
 /// Every call fails with [`DbError::Sqlite`] or [`DbError::Damaged`] when a file cannot be read. The error names
 /// `library.db`, but the cause can be in `user.db` too: ask [`check_files`](crate::check_files) before replacing one.
 impl Databases {
-    /// Films and shows for a grid or a row. Read the cards of those near the visible part with [`Databases::cards`].
+    /// Films and shows for a grid or a row. Read the cards of those near the visible part with [`Databases::cards`]. In
+    /// the order [`TitleOrder::Added`] a show counts from the time of its latest episode.
     ///
     /// The other rows of Home and the search page need no call of their own:
     ///
@@ -753,8 +756,8 @@ impl Databases {
         Ok(hits)
     }
 
-    /// Reads metadata, artwork references, and sorted genres for `item` from a single read snapshot.
-    /// Returns `None` if no item with `item` exists.
+    /// Reads metadata, artwork references, credits in their order and sorted genres for `item` from a single read
+    /// snapshot. The title and year are those that are shown. Returns `None` if no item with `item` exists.
     ///
     /// # Errors
     /// When the database cannot be read or holds an invalid stored value.
@@ -767,7 +770,8 @@ impl Databases {
                 let row = tx
                     .query_row(
                         "SELECT overview, tagline, rating_tenths, certification, runtime_secs,
-                        poster_hash, backdrop_hash, logo_hash, blurhash, wash_rgb, credits_json
+                        poster_hash, backdrop_hash, logo_hash, blurhash, wash_rgb, title, year, imdb, tvdb,
+                        released
                         FROM items WHERE id = ?1",
                         [item.0],
                         |row| DetailsColumns::try_from(row),
@@ -782,9 +786,15 @@ impl Databases {
                         stmt.query_map([item.0], |r| r.get::<_, String>(0))
                             .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
                     })?;
-                Ok(Some((cols, genres)))
+                let credits = tx
+                    .prepare("SELECT role, name, character, photo_hash FROM credits WHERE item = ?1 ORDER BY place")
+                    .and_then(|mut stmt| {
+                        stmt.query_map([item.0], credit)
+                            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+                    })?;
+                Ok(Some((cols, genres, credits)))
             });
-        let Some((cols, genres)) = FILE.sqlite(result)? else {
+        let Some((cols, genres, credits)) = FILE.sqlite(result)? else {
             return Ok(None);
         };
         let (
@@ -798,7 +808,11 @@ impl Databases {
             logo_hash,
             blurhash,
             wash_rgb,
-            credits_json,
+            title,
+            year,
+            imdb,
+            tvdb,
+            released,
         ) = cols;
         let wash_rgb = wash_rgb
             .map(|raw| unpack_rgb(raw).ok_or(DbError::UnknownValue(FILE)))
@@ -816,7 +830,12 @@ impl Databases {
                 logo_hash,
                 blurhash,
                 wash_rgb,
-                credits_json,
+                title: Some(title),
+                year,
+                imdb,
+                tvdb: tvdb.map(i64::cast_unsigned),
+                released,
+                credits,
                 genres,
             },
         }))
@@ -871,6 +890,85 @@ impl Databases {
     }
 }
 
+/// Marks by hand and at the end of a video. None of these calls waits for a batch: they read the keys through the reader
+/// and write `user.db`.
+impl Databases {
+    /// Marks a film, an episode or another video as watched or not, or all episodes of a show that are to be seen, with the
+    /// specials. The positions of all of them go to zero, also when they are marked as not watched, and no time is stored,
+    /// so a mark does not move a show in Continue watching. The show itself gets no mark.
+    ///
+    /// An item without a key, whose file has not been read yet, cannot be marked: it only counts in
+    /// [`Marked::without_key`], and the caller has to tell the user. Marking an episode does not mark the other one of its
+    /// file. A mark that is made while a batch changes the key of the same item can stay under the old key.
+    ///
+    /// Keep what is returned to undo it with [`Databases::undo`].
+    ///
+    /// # Errors
+    /// See [`UserDb`](crate::UserDb).
+    pub fn set_watched(&self, item: ItemId, watched: bool) -> Result<Marked, DbError> {
+        let sql = "SELECT id, key FROM items i
+            WHERE (i.id = ?1 AND i.kind <> 'show') OR (i.show = ?1 AND i.id NOT IN temp.hidden)";
+        let rows = self.read(sql, [item.0], |row| <(i64, Option<String>)>::try_from(row))?;
+        let without_key = rows.iter().filter(|(_, key)| key.is_none()).count();
+        let keyed = rows
+            .into_iter()
+            .filter_map(|(item, key)| key.map(|key| (item, key)));
+        let (ids, keys): (Vec<_>, Vec<_>) = keyed.unzip();
+        let before = self.user().mark(&keys, watched, None)?;
+        let items = ids.into_iter().zip(keys).zip(before);
+        Ok(Marked {
+            items: items
+                .map(|((item, key), before)| MarkedItem { item, key, before })
+                .collect(),
+            watched,
+            without_key,
+        })
+    }
+
+    /// Puts back the position, time and mark that [`Databases::set_watched`] changed, under the key that was marked. The
+    /// favourite mark stays as it is now.
+    ///
+    /// A match or new content may have given the item another key since. Its history gets the same only while it is
+    /// still what the mark left there, so that what was watched under the match is not lost: at no position, marked the
+    /// same way, with the time from before the mark. The mark can therefore stay under the new key. History there that is
+    /// older than the last play before the mark, or only a mark by hand made the same way, can still be replaced. The
+    /// mark of an item that has gone into another one since stays with that one.
+    ///
+    /// # Errors
+    /// See [`UserDb`](crate::UserDb).
+    pub fn undo(&self, marked: &Marked) -> Result<(), DbError> {
+        let ids: Vec<_> = marked.items.iter().map(|item| item.item).collect();
+        let sql = "SELECT id, key FROM items WHERE id IN (SELECT value FROM json_each(?1))";
+        let rows = self.read(sql, [format!("{ids:?}")], |row| {
+            <(i64, Option<String>)>::try_from(row)
+        })?;
+        let present: HashMap<_, _> = rows.into_iter().collect();
+        let old: Vec<_> = marked
+            .items
+            .iter()
+            .map(|item| (item.key.as_str(), item.before))
+            .collect();
+        let changed: Vec<_> = marked
+            .items
+            .iter()
+            .filter_map(|item| Some((present.get(&item.item)?.as_deref()?, item.before)))
+            .collect();
+        self.user().restore(&old, &changed, marked.watched)
+    }
+
+    /// The end of a video: every item of this file is watched, at position zero, played at `now`. Call it with the last file
+    /// of what was played, and save no position for this playback afterwards. Tells whether there was a key to mark.
+    ///
+    /// # Errors
+    /// See [`UserDb`](crate::UserDb).
+    pub fn finish(&self, file: FileId, now: SystemTime) -> Result<bool, DbError> {
+        let sql = "SELECT key FROM item_files JOIN items ON items.id = item WHERE file = ?1 AND key IS NOT NULL";
+        let keys = self.read(sql, [file.0], |row| row.get::<_, String>(0))?;
+        self.user().mark(&keys, true, Some(now))?;
+        Ok(!keys.is_empty())
+    }
+}
+
 /// The kind as it is stored.
 fn kind_name(kind: TitleKind) -> &'static str {
     match kind {
@@ -904,8 +1002,31 @@ type DetailsColumns = (
     Option<String>,
     Option<String>,
     Option<i64>,
+    String,
+    Option<u16>,
+    Option<String>,
+    Option<i64>,
     Option<String>,
 );
+
+/// A row of `credits`.
+fn credit(row: &Row<'_>) -> rusqlite::Result<Credit> {
+    <(String, String, Option<String>, Option<String>)>::try_from(row).map(
+        |(role, name, character, photo_hash)| Credit {
+            name,
+            // The table allows no other role.
+            role: match role.as_str() {
+                "director" => CreditRole::Director,
+                "writer" => CreditRole::Writer,
+                "music" => CreditRole::Music,
+                "editor" => CreditRole::Editor,
+                _ => CreditRole::Cast,
+            },
+            character,
+            photo_hash,
+        },
+    )
+}
 
 /// The columns of `cards`.
 type Columns = (

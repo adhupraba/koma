@@ -986,3 +986,130 @@ p50 / p95 / longest:
   the independent review measured up to 467 ms). Through the index `item_genres_by_genre` they took 86.5 ms with 50,000
   items in the libraries above and 111.6 ms half hidden (three runs), because a genre was walked from the highest id down
   and the genres of the episodes came first.
+
+## Library writes of step 11 (2026-12-29)
+Step 11, pull request 4 adds version 3 of `library.db` (what a file name says, a provider's ids and credits, the time of
+a show) and the writes that go with it. The made-up libraries of
+[the reads](#library-queries-of-step-11-2026-12-29) now also give every title a provider's title, ids, a release date
+and 20 credits, and the episodes of a show different times. Same laptop (AMD Ryzen 7 7840HS, mains power, balanced power
+profile, a desktop session open with other programs running, among them a browser and the desktop's file indexer, which
+used about half a core when it was looked at before the runs), load average 1.8 to 2.5 at the start of each run, bundled
+SQLite 3.55.0. Three runs of
+`cargo run --release -p koma-db --example measure` (the release binary, started directly), taken in turn with three of
+`main`'s. The median and the 95th percentile are the median of the three runs, the longest is that of all. ms,
+p50 / p95 / longest:
+
+| Question | 10,000 items | 50,000 items | 50,000 items, half hidden |
+|---|---|---|---|
+| Row: recently added | 1.4 / 1.4 / 3.1 | 1.4 / 1.5 / 6.3 | 3.7 / 4.0 / 6.6 |
+| Row: unwatched | 2.6 / 2.8 / 4.6 | 3.1 / 3.3 / 5.1 | 6.9 / 7.5 / 10.3 |
+| Row: shows | 1.3 / 1.4 / 1.6 | 1.4 / 1.5 / 3.2 | 3.7 / 4.1 / 5.9 |
+| Row: top rated | 0.4 / 0.5 / 1.8 | 0.5 / 0.5 / 1.1 | 0.5 / 0.5 / 1.0 |
+| Row: documentaries | 0.7 / 0.7 / 2.4 | 1.9 / 2.0 / 3.8 | 1.5 / 1.6 / 2.1 |
+| Row: continue watching | 3.4 / 3.7 / 6.5 | 15.8 / 18.2 / 22.3 | 11.2 / 13.1 / 17.4 |
+| The hero, 5 titles | 3.6 / 3.9 / 5.9 | 16.5 / 19.0 / 26.0 | 16.6 / 19.1 / 23.3 |
+| Films grid, the slowest order and filter | 2.2 / 2.4 / 4.5 | 13.8 / 15.6 / 19.1 | 6.2 / 6.9 / 9.7 |
+| Shows grid, the slowest order and filter | 2.3 / 2.4 / 4.2 | 15.0 / 17.1 / 20.7 | 11.1 / 12.7 / 16.7 |
+| Films of one genre, the slowest order | 0.6 / 0.7 / 2.4 | 3.8 / 4.1 / 5.9 | 1.8 / 1.9 / 3.8 |
+| Favourites | 1.8 / 1.9 / 3.7 | 12.1 / 13.5 / 17.1 | 6.0 / 6.7 / 9.5 |
+| Other videos | 0.0 / 0.0 / 0.0 | 0.0 / 0.1 / 0.1 | 0.1 / 0.1 / 0.6 |
+| Genres of films | 4.3 / 4.5 / 6.9 | 24.5 / 27.5 / 33.3 | 11.1 / 12.2 / 16.1 |
+| Genres of shows | 1.0 / 1.1 / 3.0 | 5.8 / 6.1 / 10.3 | 5.0 / 5.3 / 9.3 |
+| Episode to play | 0.1 / 0.1 / 0.2 | 0.1 / 0.1 / 0.5 | 0.1 / 0.1 / 0.3 |
+| Next episode | 0.0 / 0.0 / 0.1 | 0.0 / 0.0 / 0.1 | 0.0 / 0.0 / 0.1 |
+| Episodes of a show, with cards | 0.2 / 0.2 / 0.3 | 0.2 / 0.2 / 0.2 | 0.1 / 0.1 / 0.3 |
+| Cards of 60 shows | 1.2 / 1.2 / 2.9 | 1.3 / 1.3 / 2.3 | 1.3 / 1.3 / 3.1 |
+| Folder: the root of the source | 0.9 / 0.9 / 2.6 | 5.4 / 5.9 / 8.1 | 2.6 / 2.8 / 5.0 |
+| Counts of the Library page | 1.9 / 2.3 / 4.0 | 10.8 / 12.6 / 18.1 | 9.2 / 9.8 / 15.2 |
+| **Budget for a list, p95** | **10** | **30** | **30** |
+| Both kinds by length, all (no limit) | 2.4 / 2.6 / 4.8 | 15.6 / 17.5 / 19.9 | 10.9 / 11.6 / 15.6 |
+| Both kinds by length, unwatched (no limit) | 4.0 / 4.3 / 6.8 | 25.9 / 28.8 / 32.0 | 16.9 / 19.4 / 24.9 |
+| Both kinds by length, in progress (no limit) | 4.0 / 4.2 / 7.6 | 26.0 / 29.3 / 31.9 | 15.6 / 17.8 / 21.5 |
+| Search "s" | 2.9 / 3.2 / 5.7 | 15.6 / 18.0 / 26.5 | 12.5 / 13.6 / 20.6 |
+| Search with a Chinese letter | 2.5 / 2.8 / 4.7 | 13.5 / 15.5 / 19.5 | 11.1 / 13.3 / 17.9 |
+| **Budget for a search, p95** | – | **50** | **50** |
+
+While another thread writes one long batch:
+
+| Question | 10,000 items | 50,000 items |
+|---|---|---|
+| Row: recently added | 1.5 / 1.6 / 3.3 | 1.6 / 1.7 / 5.3 |
+| Row: unwatched | 2.7 / 2.9 / 4.8 | 3.2 / 3.4 / 5.8 |
+| Row: shows | 1.5 / 1.6 / 3.4 | 1.6 / 1.7 / 4.4 |
+| Row: top rated | 0.6 / 0.7 / 1.5 | 0.6 / 0.7 / 1.0 |
+| Row: documentaries | 0.8 / 0.9 / 1.7 | 2.0 / 2.2 / 3.9 |
+| Row: continue watching | 3.8 / 4.1 / 7.3 | 16.1 / 18.9 / 22.0 |
+| The hero, 5 titles | 4.1 / 4.5 / 7.0 | 16.9 / 19.3 / 24.3 |
+
+After a first scan, where every title has the same `added` time:
+
+| Question | 10,000 items | 50,000 items |
+|---|---|---|
+| Row: recently added | 1.4 / 1.4 / 3.2 | 1.4 / 1.5 / 5.0 |
+| Row: continue watching | 3.4 / 3.7 / 6.3 | 15.7 / 18.1 / 23.1 |
+| The hero, 5 titles | 3.6 / 3.8 / 7.1 | 16.4 / 19.4 / 23.6 |
+| Genres of films | 4.0 / 4.4 / 6.3 | 24.0 / 26.2 / 35.2 |
+| Genres of shows | 1.0 / 1.0 / 2.9 | 5.5 / 5.8 / 10.2 |
+| Both kinds by length, in progress (no limit) | 3.9 / 4.2 / 6.6 | 25.8 / 29.0 / 38.8 |
+| **Budget for a list, p95** | **10** | **30** |
+
+With half of 50,000 files hidden, the row recently added after `set_position` takes 3.9 / 4.6 / 6.5 and looking up
+what is hidden takes 19.0 ms once. With half of 10,000 files hidden, the genres of films take 1.8 / 1.9 / 3.7 and
+those of shows 0.6 / 0.6 / 1.6.
+
+- Every list that a screen asks for is within its budget in every run, in these libraries, half hidden and after a first
+  scan.
+- The unwatched and in-progress grids of both kinds by length, with no limit, stay at the budget of 30 ms with 50,000
+  items, as recorded for the reads: after a first scan one run had 31.0 ms at p95 for the grid in progress, and runs of
+  `main` had up to 30.4 ms.
+- Against `main` the lists are the same within the noise, with one exception: the search for "win" at 10,000 items takes
+  1.1 ms at p95 against 0.6 ms. The cause was not investigated. A likely one, not checked, is that saving metadata now
+  writes the title, which replaces the row of the title in the search index.
+
+Writing the made-up library, median of three runs. `main` stores no provider's title and no credits, so the figures
+also hold the cost of writing those:
+
+| Items | As on `main` (version 2) | Version 3 | Factor |
+|---|---|---|---|
+| 10,000 | 7.5 s | 9.8 s | 1.3 |
+| 50,000 | 37.1 s | 52.3 s | 1.4 |
+
+The times of `main` differ from those of the reads above (49.6 s for 50,000 items), which were taken under other load.
+Credits and triggers were not timed apart.
+
+Opening a version 2 library, which migrates it to version 3, took 56 ms at 10,000 items (14 MB) and 260 ms at 50,000
+(72 MB), the median of three with a throwaway program; opening it again took 1 ms. The libraries were written by
+`main`, so their items have no credits.
+
+What the user and the player change, each timed on its own and each run changing something, so that `user.db` waits for
+the disk. `measure` times the marks and `save_metadata` 200 times, `keep_name` once on each of 20 films and 5 shows.
+There is no budget for them. Median of three separate runs of these timings alone, ms, p50 / p95 / longest:
+
+| Change | 10,000 items | 50,000 items |
+|---|---|---|
+| `set_watched` on a show of 24 episodes | 0.8 / 1.1 / 4.1 | 0.7 / 1.1 / 7.6 |
+| The same and its undo | 1.5 / 1.8 / 7.5 | 1.4 / 1.9 / 4.4 |
+| `finish` | 0.6 / 0.7 / 2.1 | 0.4 / 0.7 / 5.3 |
+| `save_metadata` of a film | 0.3 / 0.4 / 5.9 | 0.2 / 0.3 / 3.3 |
+| `keep_name` on a film with two versions | 2.4 / 6.5 / 10.1 | 2.4 / 6.6 / 6.7 |
+| `keep_name` on a show of 300 matched episodes | 77 / 80 / 81 | 80 / 82 / 84 |
+
+`library.db` does not wait for the disk at a commit (`synchronous = NORMAL`), `user.db` does (`FULL`).
+
+Version 3 then got an index on the episodes of a show by `added`, for the triggers that keep the time of a show.
+Measured with it, by a build of `measure` that only writes the library and then runs its long shows, three runs each
+taken in turn, load average 2.0 to 4.8 at the start of a run:
+
+| Step, median of three runs | `main` (version 2) | Version 3 without the index | Version 3 |
+|---|---|---|---|
+| Writing 10,000 items | 7.5 s | 10.6 s | 9.9 s |
+| Writing 50,000 items | 37.4 s | 52.3 s | 52.3 s |
+| Two shows of 5,000 episodes made one, in the 10,000 library | 16 ms | 5.0 s | 141 ms (42 ms in a later run) |
+| The same in the 50,000 library | 16 ms | 5.0 s | 41 ms |
+| Cleaning up their 10,000 files, 10,000 library | 2.4 s | 9.1 s | 3.5 s |
+| The same in the 50,000 library | 2.7 s | 9.6 s | 3.4 s |
+
+Writing is 1.3 and 1.4 times that of `main`, under the limit of 1.5. Why the merge takes longer in the smaller
+library was not investigated. One full run of `measure` with the index, load average 1.9 at its start and 2.3 at its end, had every list that a
+screen asks for within its budget; the highest p95 at 50,000 items was 29.5 ms (both kinds by length, in progress,
+after a first scan).

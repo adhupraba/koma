@@ -14,6 +14,7 @@ use koma_sources::LocalSource;
 use tempfile::TempDir;
 
 use super::*;
+use crate::jobs::{JobServices, RunPolicy, run_ready_jobs};
 
 const SRC: SourceId = SourceId(1);
 
@@ -1906,4 +1907,126 @@ fn scanner_enqueues_jobs_for_returned_changed_and_zero_byte_items() {
     scan_source(SRC, &part_source, &part_store, t(10), &Interrupt::new()).unwrap();
     let part_jobs = part_store.inner.lock().unwrap().jobs.clone();
     assert!(!part_jobs.contains(&(JobTarget::Match(ItemId(42)), job_priority::NORMAL)));
+}
+
+/// Runs the fingerprint jobs of the files of `media`.
+fn fingerprint_all(db: &TestDb, media: &MemorySource, now: SystemTime) {
+    let lookup = |_| Some(media as &dyn MediaSource);
+    let services = JobServices {
+        source: &lookup,
+        probe: None,
+        search: None,
+    };
+    let policy = RunPolicy::default();
+    let interrupt = Interrupt::new();
+    run_ready_jobs(
+        &db.databases,
+        &services,
+        policy,
+        now,
+        usize::MAX,
+        &interrupt,
+    )
+    .unwrap();
+}
+
+/// The titles of the films and shows, added last first.
+fn recently_added(db: &TestDb) -> Vec<String> {
+    let ids = db.databases.titles(&TitleQuery::default()).unwrap();
+    let cards = db.databases.cards(&ids).unwrap();
+    cards.into_iter().map(|card| card.title).collect()
+}
+
+/// A folder of a show with these episodes of season 1, each file with a content of its own.
+fn show_folder(
+    media: MemorySource,
+    show: &str,
+    episodes: std::ops::RangeInclusive<u8>,
+) -> MemorySource {
+    let names: Vec<_> = episodes
+        .map(|episode| (format!("{show} S01E{episode:02}.mkv"), episode))
+        .collect();
+    let entries = names
+        .iter()
+        .map(|(name, episode)| file_entry(name, content(show, *episode).len() as u64, 1))
+        .collect();
+    let media = media.with_dir(Some(show), entries);
+    names.iter().fold(media, |media, (name, episode)| {
+        media.with_file(&format!("{show}/{name}"), content(show, *episode))
+    })
+}
+
+fn content(show: &str, episode: u8) -> Vec<u8> {
+    format!("{show} {episode}").into_bytes()
+}
+
+#[test]
+fn a_scan_brings_a_show_to_the_front_once() {
+    let db = TestDb::new();
+    let scan = |media: &MemorySource, at| {
+        scan_source(db.source, media, &db.databases, t(at), &Interrupt::new()).unwrap()
+    };
+    // Zeta is added first, so it has the lower id; its new files are stored last.
+    let root = |names: &[&str]| {
+        let mut entries: Vec<_> = names.iter().map(|name| folder_entry(name)).collect();
+        entries.push(file_entry("Gamma (2000).mkv", 5, 1));
+        entries
+    };
+    let film = |media: MemorySource| media.with_file("Gamma (2000).mkv", b"gamma".to_vec());
+    let media = MemorySource::new().with_dir(None, vec![folder_entry("Zeta")]);
+    scan(&show_folder(media, "Zeta", 1..=1), 100);
+    let media =
+        MemorySource::new().with_dir(None, vec![folder_entry("Zeta"), folder_entry("Alpha")]);
+    scan(
+        &show_folder(show_folder(media, "Zeta", 1..=1), "Alpha", 1..=1),
+        150,
+    );
+    let media = film(MemorySource::new().with_dir(None, root(&["Zeta", "Alpha"])));
+    let media = show_folder(show_folder(media, "Zeta", 1..=1), "Alpha", 1..=1);
+    scan(&media, 200);
+    assert_eq!(recently_added(&db), ["Gamma", "Alpha", "Zeta"]);
+
+    // More new episodes than one batch holds.
+    let media = film(MemorySource::new().with_dir(None, root(&["Zeta", "Alpha"])));
+    let media = show_folder(show_folder(media, "Zeta", 1..=36), "Alpha", 1..=36);
+    let report = scan(&media, 300);
+    assert_eq!(report.added, 70);
+    assert_eq!(recently_added(&db), ["Alpha", "Zeta", "Gamma"]);
+    let report = scan(&media, 400);
+    assert_eq!(report.added, 0);
+    assert_eq!(recently_added(&db), ["Alpha", "Zeta", "Gamma"]);
+}
+
+#[test]
+fn renamed_episodes_are_not_news() {
+    let db = TestDb::new();
+    let scan = |media: &MemorySource, at| {
+        scan_source(db.source, media, &db.databases, t(at), &Interrupt::new()).unwrap();
+        fingerprint_all(&db, media, t(at));
+    };
+    let media = MemorySource::new().with_dir(None, vec![folder_entry("Zeta")]);
+    scan(&show_folder(media, "Zeta", 1..=2), 100);
+    let entries = vec![folder_entry("Zeta"), file_entry("Gamma (2000).mkv", 5, 1)];
+    let media = MemorySource::new()
+        .with_dir(None, entries.clone())
+        .with_file("Gamma (2000).mkv", b"gamma".to_vec());
+    scan(&show_folder(media, "Zeta", 1..=2), 200);
+    assert_eq!(recently_added(&db), ["Gamma", "Zeta"]);
+
+    let renamed = |episode: u8| format!("Zeta S01E{episode:02} renamed.mkv");
+    let names = [renamed(1), renamed(2)];
+    let entries_of_show = names
+        .iter()
+        .zip(1..)
+        .map(|(name, episode)| file_entry(name, content("Zeta", episode).len() as u64, 1))
+        .collect();
+    let mut media = MemorySource::new()
+        .with_dir(None, entries)
+        .with_dir(Some("Zeta"), entries_of_show)
+        .with_file("Gamma (2000).mkv", b"gamma".to_vec());
+    for (name, episode) in names.iter().zip(1..) {
+        media = media.with_file(&format!("Zeta/{name}"), content("Zeta", episode));
+    }
+    scan(&media, 300);
+    assert_eq!(recently_added(&db), ["Gamma", "Zeta"]);
 }

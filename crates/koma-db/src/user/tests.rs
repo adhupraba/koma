@@ -25,6 +25,12 @@ fn path(source: SourceId, path: &str) -> VPath {
 /// A change and what is stored after it.
 type Step<'a> = (&'a dyn Fn(&UserDb), ItemState);
 
+/// Marks one item as watched or not, without a time.
+fn mark(user: &UserDb, key: &ItemKey, watched: bool) {
+    user.mark(&[key.as_str().to_owned()], watched, None)
+        .unwrap();
+}
+
 /// When the position of an item was saved.
 fn played(user: &UserDb, key: &ItemKey) -> Option<i64> {
     let sql = "SELECT played FROM user_state WHERE key = ?1";
@@ -112,7 +118,7 @@ fn saving_a_position_keeps_the_marks() {
     let databases = folder.open();
     let user = databases.user();
     let film = ItemKey::movie(1);
-    user.set_watched(&film, true).unwrap();
+    mark(user, &film, true);
     user.set_favourite(&film, true).unwrap();
     let position = MediaTime::from_nanos(5);
     user.set_position(&film, position, UNIX_EPOCH).unwrap();
@@ -180,7 +186,7 @@ fn folders_go_with_their_source_and_item_state_stays() {
             .unwrap();
     }
     let film = ItemKey::movie(1);
-    user.set_watched(&film, true).unwrap();
+    mark(user, &film, true);
     user.remove_source(gone).unwrap();
     assert_eq!(user.source_folders(gone), Ok(vec![]));
     assert_eq!(user.source_folders(kept).unwrap().len(), 1);
@@ -237,10 +243,10 @@ fn each_part_of_an_item_state_is_kept_on_its_own() {
             },
         ),
         (
-            &|user| user.set_watched(&film, true).unwrap(),
+            &|user| mark(user, &film, true),
             ItemState {
                 favourite: true,
-                position: minute,
+                position: MediaTime::ZERO,
                 watched: true,
             },
         ),
@@ -248,13 +254,13 @@ fn each_part_of_an_item_state_is_kept_on_its_own() {
             &|user| user.set_favourite(&film, false).unwrap(),
             ItemState {
                 favourite: false,
-                position: minute,
+                position: MediaTime::ZERO,
                 watched: true,
             },
         ),
         (
             &|user| {
-                user.set_watched(&film, false).unwrap();
+                mark(user, &film, false);
                 user.set_position(&film, MediaTime::ZERO, now).unwrap();
             },
             ItemState::default(),
@@ -275,7 +281,7 @@ fn only_a_position_sets_when_an_item_was_played() {
     let databases = folder.open();
     let user = databases.user();
     let film = ItemKey::movie(1);
-    user.set_watched(&film, true).unwrap();
+    mark(user, &film, true);
     assert_eq!(played(user, &film), None);
     let second = Duration::from_secs(1);
     let save = |time| {
@@ -285,8 +291,13 @@ fn only_a_position_sets_when_an_item_was_played() {
     assert_eq!(save(UNIX_EPOCH + second), Some(1_000));
     assert_eq!(save(UNIX_EPOCH + second * 3), Some(3_000));
     user.set_favourite(&film, true).unwrap();
-    user.set_watched(&film, false).unwrap();
+    mark(user, &film, false);
     assert_eq!(played(user, &film), Some(3_000));
+    // A mark with a time, as the end of a video, sets it.
+    let keys = [film.as_str().to_owned()];
+    user.mark(&keys, true, Some(UNIX_EPOCH + second * 4))
+        .unwrap();
+    assert_eq!(played(user, &film), Some(4_000));
     assert_eq!(save(UNIX_EPOCH - second), Some(0));
 }
 
@@ -312,7 +323,7 @@ fn the_state_that_is_copied_adds_to_the_one_that_is_there() {
         (state.position.as_nanos(), state.watched, state.favourite)
     };
     // The mark of one and the position of the other, which was never played before.
-    user.set_watched(&from, true).unwrap();
+    mark(user, &from, true);
     save(&to, 5, 0);
     copy(&to);
     assert_eq!((state(&to), played(user, &to)), ((5, true, false), Some(0)));
@@ -328,7 +339,8 @@ fn the_state_that_is_copied_adds_to_the_one_that_is_there() {
         let stored = (state(&to).0, played(user, &to).unwrap() / 1_000);
         assert_eq!(stored, expected);
     }
-    user.set_watched(&from, false).unwrap();
+    mark(user, &from, false);
+    save(&from, 6, 3);
     user.set_favourite(&from, true).unwrap();
     for _ in 0..2 {
         copy(&to);
@@ -358,7 +370,7 @@ fn a_forgotten_state_is_gone_unless_it_was_played_since() {
     let databases = folder.open();
     let user = databases.user();
     let keys = [1, 2, 3, 4].map(ItemKey::movie);
-    user.set_watched(&keys[0], true).unwrap();
+    mark(user, &keys[0], true);
     for (key, millis) in keys[1..].iter().zip([999, 1_000, 5]) {
         let time = UNIX_EPOCH + Duration::from_millis(millis);
         user.set_position(key, MediaTime::from_nanos(1), time)
@@ -465,7 +477,9 @@ fn every_call_reports_a_table_that_is_missing() {
         user.set_folder_favourite(&noir, true),
         user.item_state(&film).map(drop),
         user.set_position(&film, MediaTime::ZERO, UNIX_EPOCH),
-        user.set_watched(&film, true),
+        user.mark(&[film.as_str().to_owned()], true, None).map(drop),
+        user.restore(&[(film.as_str(), Before::default())], &[], true),
+        user.restore(&[], &[(film.as_str(), Before::default())], true),
         user.set_favourite(&film, true),
         user.offline_mode().map(drop),
         user.set_offline_mode(true),
@@ -480,5 +494,199 @@ fn every_call_reports_a_table_that_is_missing() {
     });
     for (number, result) in results.into_iter().enumerate() {
         assert_eq!(result, missing, "call {number}");
+    }
+}
+
+#[test]
+fn a_mark_clears_the_position_and_keeps_the_time() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let film = ItemKey::movie(1);
+    let time = UNIX_EPOCH + Duration::from_secs(5);
+    user.set_favourite(&film, true).unwrap();
+    for watched in [true, false] {
+        user.set_position(&film, MediaTime::from_nanos(9), time)
+            .unwrap();
+        mark(user, &film, watched);
+        let state = ItemState {
+            position: MediaTime::ZERO,
+            watched,
+            favourite: true,
+        };
+        assert_eq!(user.item_state(&film), Ok(state));
+        assert_eq!(played(user, &film), Some(5_000));
+    }
+}
+
+#[test]
+fn restore_brings_everything_back() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let (film, fresh) = (ItemKey::movie(1), ItemKey::movie(2));
+    let time = UNIX_EPOCH + Duration::from_secs(5);
+    user.set_position(&film, MediaTime::from_nanos(9), time)
+        .unwrap();
+    let keys = [film.as_str().to_owned(), fresh.as_str().to_owned()];
+    let before = user
+        .mark(&keys, true, Some(UNIX_EPOCH + Duration::from_secs(8)))
+        .unwrap();
+    // A favourite that was made meanwhile stays.
+    user.set_favourite(&film, true).unwrap();
+    let entries: Vec<_> = keys.iter().map(String::as_str).zip(before).collect();
+    user.restore(&entries, &[], true).unwrap();
+    let state = ItemState {
+        position: MediaTime::from_nanos(9),
+        watched: false,
+        favourite: true,
+    };
+    assert_eq!(user.item_state(&film), Ok(state));
+    assert_eq!(played(user, &film), Some(5_000));
+    assert_eq!(user.item_state(&fresh), Ok(ItemState::default()));
+    assert_eq!(played(user, &fresh), None);
+}
+
+#[test]
+fn two_items_of_one_key_restore_what_was_there() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let film = ItemKey::movie(1);
+    user.set_position(&film, MediaTime::from_nanos(9), UNIX_EPOCH)
+        .unwrap();
+    let keys = [film.as_str().to_owned(), film.as_str().to_owned()];
+    let before = user.mark(&keys, true, None).unwrap();
+    let entries: Vec<_> = keys.iter().map(String::as_str).zip(before).collect();
+    user.restore(&entries, &[], true).unwrap();
+    let state = user.item_state(&film).unwrap();
+    assert_eq!(
+        (state.position.as_nanos(), state.watched),
+        (9, false),
+        "read before the first of them was marked"
+    );
+}
+
+#[test]
+fn what_was_marked_wins_over_what_another_item_got_since() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let (watched, other) = (ItemKey::movie(1), ItemKey::movie(2));
+    let keys = [&watched, &other].map(|key| key.as_str().to_owned());
+    user.mark(&keys[..1], true, None).unwrap();
+    let before = user.mark(&keys, true, None).unwrap();
+    // The other item has the key of the watched one now.
+    let marked = [(keys[0].as_str(), before[0])];
+    let changed = [(keys[0].as_str(), before[1])];
+    user.restore(&marked, &changed, true).unwrap();
+    assert!(user.item_state(&watched).unwrap().watched);
+}
+
+#[test]
+fn a_mark_is_made_for_all_keys_or_none() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let keys = [1, 2].map(|id| ItemKey::movie(id).as_str().to_owned());
+    let inserts = std::sync::atomic::AtomicUsize::new(0);
+    let deny = move |context: rusqlite::hooks::AuthContext<'_>| {
+        let insert = matches!(context.action, rusqlite::hooks::AuthAction::Insert { .. });
+        if insert && inserts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            rusqlite::hooks::Authorization::Deny
+        } else {
+            rusqlite::hooks::Authorization::Allow
+        }
+    };
+    user.connection().authorizer(Some(deny)).unwrap();
+    // The statement is prepared for each key, so the second one is refused.
+    let marked = user.mark(&keys, true, None).map(drop);
+    assert_eq!(
+        marked,
+        Err(DbError::Sqlite {
+            file: DbFile::User,
+            code: 23
+        })
+    );
+    assert_eq!(count(user), 0);
+}
+
+#[test]
+fn of_two_positions_of_one_time_the_smaller_counts() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let time = UNIX_EPOCH + Duration::from_secs(5);
+    let (small, large) = (ItemKey::movie(1), ItemKey::movie(2));
+    for (key, nanos) in [(&small, 3), (&large, 8)] {
+        user.set_position(key, MediaTime::from_nanos(nanos), time)
+            .unwrap();
+    }
+    let position = |key| user.item_state(key).unwrap().position.as_nanos();
+    user.copy_state(large.as_str(), small.as_str()).unwrap();
+    assert_eq!(position(&small), 3);
+    user.copy_state(small.as_str(), large.as_str()).unwrap();
+    assert_eq!(position(&large), 3);
+}
+
+#[test]
+fn debug_output_of_a_mark_holds_no_key() {
+    let marked = Marked {
+        items: vec![MarkedItem {
+            item: 1,
+            key: "file:1001:secret".to_owned(),
+            before: Before::default(),
+        }],
+        watched: true,
+        without_key: 2,
+    };
+    assert_eq!(
+        format!("{marked:?}"),
+        "Marked { marked: 1, without_key: 2, .. }"
+    );
+    assert_eq!((marked.marked(), marked.without_key()), (1, 2));
+}
+
+#[test]
+fn a_match_is_taken_back_as_a_whole_or_not_at_all() {
+    let folder = Folder::new();
+    let databases = folder.open();
+    let user = databases.user();
+    let film = ItemKey::movie(1);
+    mark(user, &film, true);
+    user.choose("file:1:aa", ":", film.as_str()).unwrap();
+    // These stay: another episode of the same content, and other content.
+    let other = [("file:1:aa", "1:2"), ("file:2:bb", ":")];
+    for (item, episode) in other {
+        user.choose(item, episode, film.as_str()).unwrap();
+    }
+    let back = TakenBack {
+        choices: vec![("file:1:aa".to_owned(), ":".to_owned())],
+        states: vec![(film.as_str().to_owned(), "file:1:aa".to_owned())],
+    };
+    let deny = |context: rusqlite::hooks::AuthContext<'_>| match context.action {
+        rusqlite::hooks::AuthAction::Insert { .. } => rusqlite::hooks::Authorization::Deny,
+        _ => rusqlite::hooks::Authorization::Allow,
+    };
+    user.connection().authorizer(Some(deny)).unwrap();
+    assert_eq!(
+        user.take_back(&back),
+        Err(DbError::Sqlite {
+            file: DbFile::User,
+            code: 23
+        })
+    );
+    user.connection()
+        .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>)
+        .unwrap();
+    let choice = |user: &UserDb| user.choice("file:1:aa", ":").unwrap();
+    assert_eq!(choice(user).as_deref(), Some(film.as_str()));
+    assert_eq!(count(user), 1);
+    user.take_back(&back).unwrap();
+    assert_eq!(choice(user), None);
+    assert_eq!(count(user), 2);
+    for (item, episode) in other {
+        let choice = user.choice(item, episode).unwrap();
+        assert_eq!(choice.as_deref(), Some(film.as_str()));
     }
 }
