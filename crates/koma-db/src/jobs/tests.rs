@@ -1745,6 +1745,31 @@ fn forgotten_details_have_no_time() {
 }
 
 #[test]
+fn a_new_key_makes_saved_details_old() {
+    let lib = Library::new();
+    // A kept film that gets a match; details of its files are not those of the match.
+    let (file, film) = lib.add_film("a", stat(1, day(1)));
+    lib.write(day(1), |batch| batch.keep_name(film));
+    save(&lib, film, &complete(), day(5));
+    // The first fingerprint gives it a key.
+    fingerprinted(&lib, file, 1);
+    assert_eq!(details_item(&lib, film).saved, None);
+    save(&lib, film, &complete(), day(5));
+    matched(&lib, film, &ItemKey::movie(7), true);
+    assert_eq!(details_item(&lib, film).saved, None);
+    // The same match again changes nothing.
+    save(&lib, film, &complete(), day(5));
+    matched(&lib, film, &ItemKey::movie(7), true);
+    assert_eq!(details_item(&lib, film).saved, Some(day(5)));
+    // An episode of a show in review has the details of its file, until its show is matched.
+    let show = add_show(&lib, "bloom");
+    let (_, episode) = add_numbered(&lib, show, Some(1), 1, 2);
+    save(&lib, episode, &complete(), day(5));
+    matched(&lib, episode, &ItemKey::episode(50, 1, 1), false);
+    assert_eq!(details_item(&lib, episode).saved, None);
+}
+
+#[test]
 fn old_details_are_queued_and_new_ones_are_not() {
     let lib = Library::new();
     let now = day(1000);

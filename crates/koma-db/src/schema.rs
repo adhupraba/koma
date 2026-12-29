@@ -252,6 +252,10 @@ pub(crate) const CURRENT: Schemas = Schemas {
             INSERT INTO jobs (kind, target, priority) VALUES ('enrich', new.id, -10)
             ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0;
         END;
+        -- What was saved for another key says nothing about this one, so it is due again.
+        CREATE TRIGGER enrich_stale AFTER UPDATE OF key ON items WHEN old.key IS NOT new.key BEGIN
+            UPDATE items SET enriched = NULL WHERE id = new.id;
+        END;
         INSERT INTO jobs (kind, target, priority) SELECT 'enrich', id, -10 FROM items
         WHERE kind IN ('episode', 'other') OR state IN ('found', 'chosen');",
     ],

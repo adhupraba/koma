@@ -292,7 +292,6 @@ impl LibraryBatch<'_> {
 
     /// Leaves of an item only what the names say about it: no provider's title, ids, details, credits or genres.
     fn forget_details(&self, item: i64) -> Result<(), DbError> {
-        self.run("UPDATE items SET enriched = NULL WHERE id = ?1", [item])?;
         self.save_metadata(ItemId(item), &ItemMetadata::default())
             .map(drop)
     }
