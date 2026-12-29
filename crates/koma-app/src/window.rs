@@ -4,19 +4,23 @@
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, Once};
+use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
-use koma_app::lifecycle::{QuestionBridge, StartupDriver, StartupOutcome, WORKER_JOIN_LIMIT};
+use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
+use koma_app::lifecycle::{
+    QuestionBridge, StartupDriver, StartupOutcome, WORKER_JOIN_LIMIT, join_workers,
+};
 use koma_app::notifier::{Notifier, RenderPhase};
 use koma_app::run::{Ended, SessionContext};
 use koma_app::session::Session;
 use koma_app::shutdown::{SHUTDOWN_LIMIT, Shutdown, Stage, start_watchdog};
 use koma_app::startup::{Answer, Cause, Question, open_databases_in};
 use koma_core::Redacted;
+use koma_net::DiskCache;
 use koma_platform::{Activation, ActivationServer};
-use koma_render::wgpu;
+use koma_render::{StagedPicture, wgpu};
 use koma_ui::bind::{Bridge, show_restore, show_strings, show_window_buttons};
 use koma_ui::chrome;
 use koma_ui::focus::Scope;
@@ -34,6 +38,15 @@ use crate::gpu;
 
 type JoinedOutcome = (bool, Option<StartupOutcome>);
 type SharedSession = Arc<Mutex<Option<Session>>>;
+/// A picture that can be shown: the image of Slint and the texture behind it.
+type Shown = (slint::Image, wgpu::Texture);
+type Pictures = Artwork<StagedPicture, Shown>;
+/// The artwork service, on the UI thread. None without a store of pictures.
+type SharedPictures = Rc<RefCell<Option<Pictures>>>;
+
+/// Each lets a step of showing a picture that fails be logged once.
+static NO_UPLOAD_MEMORY: Once = Once::new();
+static REFUSED_TEXTURE: Once = Once::new();
 
 /// UI-thread-only state accessed from `upgrade_in_event_loop` closures (which always run on the
 /// UI thread). Cleared before `window::run` drops the window.
@@ -67,6 +80,11 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let question_bridge_cell: Rc<RefCell<Option<Arc<QuestionBridge>>>> =
         Rc::new(RefCell::new(None));
     let bridge = create_bridge(&window, clock, Rc::clone(&question_bridge_cell));
+    let pictures = Rc::new(RefCell::new(start_pictures(
+        &window,
+        context.pictures,
+        gpu.device.clone(),
+    )));
 
     #[cfg(target_os = "linux")]
     follow_desktop(&window);
@@ -92,12 +110,14 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
         Rc::clone(&activation_cell),
         Rc::clone(&driver_cell),
         Rc::clone(&joined_outcome),
+        Rc::clone(&pictures),
     );
     install_notifier(
         &window,
         &driver_cell,
         gpu.device.clone(),
         Rc::clone(&pictures_done),
+        upload_pictures(pictures, gpu.device.clone(), gpu.queue),
     );
 
     let close_early = run_early_shutdown.clone();
@@ -109,6 +129,9 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let run_result = window.run().context("cannot run the main window");
     // Ensure stages 1 to 3 run even when the event loop exited without a close request.
     run_early_shutdown();
+    // It holds the artwork service: after this only the window's hooks do, and they go with the window in stage 7,
+    // before the session marker.
+    drop(run_early_shutdown);
     let (joined, outcome) = joined_outcome.borrow_mut().take().unwrap_or((true, None));
     let since = shutdown_clock.borrow().unwrap_or_else(Instant::now);
     let ended = finish_shutdown(
@@ -278,6 +301,7 @@ fn make_early_shutdown(
     activation_cell: Rc<RefCell<Option<ActivationServer>>>,
     driver_cell: Rc<RefCell<Option<StartupDriver>>>,
     joined_outcome: Rc<RefCell<Option<JoinedOutcome>>>,
+    pictures: SharedPictures,
 ) -> impl Fn() + Clone {
     let started = Rc::new(Cell::new(false));
     move || {
@@ -289,12 +313,106 @@ fn make_early_shutdown(
             let kind = error.kind();
             tracing::warn!(?kind, "could not start shutdown watchdog");
         }
+        if let Some(pictures) = pictures.borrow().as_ref() {
+            pictures.stop();
+        }
         question_bridge.cancel();
         let _ = activation_cell.borrow_mut().take();
         if let Some(mut driver) = driver_cell.borrow_mut().take() {
-            *joined_outcome.borrow_mut() = Some(driver.join_within(WORKER_JOIN_LIMIT));
+            *joined_outcome.borrow_mut() = Some(join_workers(
+                WORKER_JOIN_LIMIT,
+                |limit| driver.join_within(limit),
+                |limit| {
+                    pictures
+                        .borrow_mut()
+                        .as_mut()
+                        .is_none_or(|pictures| pictures.join_within(limit))
+                },
+            ));
         }
     }
+}
+
+/// Starts the artwork service, when there is a store of pictures. Koma goes on without it when its threads cannot be
+/// started.
+fn start_pictures(
+    window: &ui::AppWindow,
+    store: Option<DiskCache>,
+    device: wgpu::Device,
+) -> Option<Pictures> {
+    let store = store?;
+    let weak = window.as_weak();
+    Artwork::start(
+        move |wanted, interrupt| {
+            load_picture(&store, wanted, SystemTime::now(), interrupt, |picture| {
+                let staged =
+                    StagedPicture::new(&device, picture.width, picture.height, &picture.rgba);
+                warn_first(&NO_UPLOAD_MEMORY, "upload memory", staged)
+            })
+        },
+        move || {
+            let _ = weak.upgrade_in_event_loop(|window| window.window().request_redraw());
+        },
+        // Pull request 7 queues the job that brings the picture back.
+        |_item| tracing::debug!("a picture is missing"),
+    )
+    .inspect_err(|error| {
+        let kind = error.kind();
+        tracing::warn!(?kind, "cannot start the artwork threads");
+    })
+    .ok()
+}
+
+/// The hook of the renderer that hands pictures to the frame. The service is borrowed while it runs, so what it calls
+/// must not borrow it again: a model that is changed with the arrived pictures must not call back into the service.
+fn upload_pictures(
+    pictures: SharedPictures,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+) -> impl FnMut(RenderPhase) + 'static {
+    move |phase| {
+        if let Some(pictures) = pictures.borrow_mut().as_mut() {
+            let bin = pictures.bin();
+            pictures.on_phase(
+                phase,
+                |staged| upload(&device, &queue, bin.clone(), staged),
+                |retired| {
+                    let textures: Vec<wgpu::Texture> =
+                        retired.into_iter().map(|(_, texture)| texture).collect();
+                    drop_when_drawn(&queue, bin.clone(), textures);
+                },
+            );
+        }
+    }
+}
+
+/// Records and submits the copies of one frame and wraps each texture for Slint.
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bin: Bin,
+    staged: Vec<StagedPicture>,
+) -> Vec<Option<Shown>> {
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let mut buffers = Vec::with_capacity(staged.len());
+    let shown = staged
+        .into_iter()
+        .map(|picture| {
+            let (texture, buffer) = picture.record(&mut encoder);
+            buffers.push(buffer);
+            // A texture that Slint refuses is dropped here: wgpu keeps it for the copy, and Skia never saw it.
+            let image = slint::Image::try_from(texture.clone());
+            warn_first(&REFUSED_TEXTURE, "texture", image).map(|image| (image, texture))
+        })
+        .collect();
+    queue.submit([encoder.finish()]);
+    drop_when_drawn(queue, bin, buffers);
+    shown
+}
+
+/// Has a worker drop the values when the GPU has finished everything that was submitted before (D13).
+fn drop_when_drawn<V: Send + 'static>(queue: &wgpu::Queue, bin: Bin, values: V) {
+    queue.on_submitted_work_done(move || bin.drop_later(Box::new(values)));
 }
 
 fn install_notifier(
@@ -302,8 +420,10 @@ fn install_notifier(
     driver_cell: &Rc<RefCell<Option<StartupDriver>>>,
     device: wgpu::Device,
     pictures_done: Rc<Cell<bool>>,
+    pictures: impl FnMut(RenderPhase) + 'static,
 ) {
     let notifier = Rc::new(RefCell::new(Notifier::new()));
+    notifier.borrow_mut().register(pictures);
     let weak = window.as_weak();
     let driver_for_frame = Rc::clone(driver_cell);
     let notifier_cb = Rc::clone(&notifier);

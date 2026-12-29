@@ -157,8 +157,8 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   own through wgpu after Skia's work of a frame, so that callback also covers Skia's work before it. Not in
   `AfterRendering`, which comes before the frame is submitted. Read on 2026-12-29 in `i-slint-renderer-skia` 1.19.1
   (`wgpu_30_surface.rs`, `wgpu_30_surface/vulkan.rs`, `lib.rs`) for the
-  [plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md), D13; `koma-app` has no code for it
-  yet (pull request 6b).
+  [plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md), D13. `koma-app` does this in the
+  hook of its artwork service.
 - **[Verify]** An element that keeps an old source and is never drawn again does no harm when its texture is gone: Skia's
   image stays in Slint's cache. Checked with Vulkan's validation layer in step 11, pull request 8 (V-124 in the
   [verify register](../../docs/verify-register.md)).
@@ -166,7 +166,8 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `Queue::submit` frees what nothing else holds. So a caller keeps the upload buffers that `record` gives back and the
   textures that are retired, and lets `Queue::on_submitted_work_done` send both to another thread, which drops them.
   Dropping a buffer at once is correct, only slower: wgpu keeps it alive until the copy is done. Measured on 2026-12-29:
-  posters and list rows 16 % to 36 % less at p99 on both graphics cards, nothing for a single backdrop
+  posters and list rows 16 % to 36 % less at p99 on both graphics cards. A single backdrop gains nothing, and on an
+  idle RTX 4060 its median frame doubled (1.07 to 2.26 ms)
   ([performance](../../docs/testing/performance.md#freeing-on-another-thread)).
 - `StagedPicture::new` panics when the device is out of memory, through wgpu's default error handler; it is called on
   a worker, which catches it.

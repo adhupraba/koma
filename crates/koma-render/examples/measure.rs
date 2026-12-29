@@ -726,7 +726,7 @@ fn measure_art_frames(
     queue: &wgpu::Queue,
     count: u32,
     ready: &Receiver<Fed>,
-    free_on: Option<&Sender<Retired>>,
+    free_on: Option<&Sender<Option<Retired>>>,
     busy: Option<&[wgpu::Texture; 2]>,
 ) -> Result<(), Box<dyn Error>> {
     let mut stage_ms = Vec::with_capacity(ART_FRAMES * count as usize);
@@ -776,8 +776,8 @@ fn measure_art_frames(
         );
         match free_on.cloned() {
             Some(free_on) => queue.on_submitted_work_done(move || {
-                // The other thread lives until every callback has run.
-                let _ = free_on.send(retired);
+                // Refused when the measuring has ended with an error, and what is done with is dropped here then.
+                let _ = free_on.send(Some(retired));
             }),
             None => queue.on_submitted_work_done(move || drop(retired)),
         }
@@ -857,13 +857,25 @@ fn measure_art_beside_threads(
                 }
             });
         }
-        let (free_on, retired) = mpsc::channel::<Retired>();
-        scope.spawn(move || retired.into_iter().for_each(drop));
-        let free_on = elsewhere.then_some(free_on);
-        let measured = measure_art_frames(device, queue, count, &ready, free_on.as_ref(), busy);
-        // The other threads end when these are gone.
+        let (free_on, retired) = mpsc::channel::<Option<Retired>>();
+        scope.spawn(move || {
+            while let Ok(Some(done_with)) = retired.recv() {
+                drop(done_with);
+            }
+        });
+        let measured = measure_art_frames(
+            device,
+            queue,
+            count,
+            &ready,
+            elsewhere.then_some(&free_on),
+            busy,
+        );
+        // The other threads end with these. After an error a callback can still be waiting with a sender, so the freeing
+        // thread is told to end and does not wait for all senders to go.
         stop.store(true, Ordering::Relaxed);
-        drop((ready, free_on));
+        drop(ready);
+        let _ = free_on.send(None);
         measured
     })
 }

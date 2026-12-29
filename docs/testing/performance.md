@@ -1211,14 +1211,17 @@ textures and the buffers from that callback and drops them there. Three runs on 
   ways do not overlap. So `record` now gives back the buffer, and the service of pull request 6b drops what the GPU has
   finished with on its workers. On the idle Radeon 780M posters come from 0.53 to 0.42 ms, so that they now meet the
   0.5 ms that they missed under these conditions.
-- **It does nothing for a backdrop** (one picture), and on the idle RTX 4060 the median backdrop frame became slower,
+- **It does not help a backdrop** (one picture), and on the idle RTX 4060 the median backdrop frame became slower,
   about 1.0 to 2.3 ms, and the p99 a little higher, 5.7 to 6.4 ms. Why was not looked into. A backdrop on the idle
   Radeon now stays below 0.5 ms either way (0.40 ms; 0.57 ms under the conditions above).
 - An empty frame now takes 0.19 to 0.56 ms (p99) on the RTX 4060, not 0.57 to 0.86 ms: the higher figures came from two
   threads that staged without pause.
 - On the RTX 4060 the maximum of a frame was up to 37 ms (a backdrop on the idle card), either way.
-- The two ways ran in a fixed order, this thread first, which these runs cannot tell from the effect. Against that: the
-  empty frames, which the change does not touch, differ by little and in no one direction.
+- The two ways ran in a fixed order, this thread first, which these runs cannot tell from the effect. The empty frames,
+  which the change does not touch, differ by little on the Radeon 780M and in no one direction there. On the RTX 4060
+  "another thread" was slower for them in all six pairs, and with the 4K copies the first way waited for the GPU 5 to 8
+  times in a run and the second never, also without pictures. So the order of the runs may matter on the RTX 4060. The
+  Radeon results are clean, and the decision rests on them.
 
 ### Adding a frame's pictures to the cache
 `cargo run --release -p koma-artwork --example measure -- cache`: 2,000 frames of new list rows (64 × 96) into a full
@@ -1234,6 +1237,29 @@ cache of 10,922, the same calls five times, each step with its shortest time.
 The p99 is far within its 0.2 ms. One call in each run takes 0.8 to 1.9 ms: it is the growth of the cache's `HashMap`. A
 trial that reserved 28,000 places at the start had a longest call of 0.05 to 0.30 ms. Nothing was reserved, because no
 limit is missed and it happens once in a session.
+
+## Artwork service of step 11, pull request 6b (2026-12-29)
+Linux development laptop (AMD Ryzen 7 7840HS, 14 GiB, Ubuntu 26.04.1, mains power, balanced power profile, rustc 1.95.0,
+release build), with a desktop session in which a file indexer (about 73 % of one core) and a web browser of the owner
+ran. The program was built first, and five runs followed one another under the lock that the gates use, so nothing of Koma
+compiled beside them. Load average at the start of a run: 3.3 to 3.7.
+
+`cargo run --release -p koma-app --example artwork`: the service's own work on the UI thread with a full cache of 10,944
+list rows of 64 × 96, over 2,000 steps of scrolling by a screen (64 new rows, four frames of 16) and by a quarter (16 new
+rows, one frame). `before_frame` is timed when it hands over a full frame of 16. The program uses no GPU, so there are no
+figures for each graphics card: **uploading, creating and freeing textures and Slint's work are not in these times**.
+
+| Scrolling | Call | Median ms | p99 ms: median of five runs (lowest to highest) | Longest of all runs ms |
+|---|---|---|---|---|
+| By a screen | `want` | 0.034 | 0.144 (0.109 to 0.145) | 0.35 |
+| By a screen | `before_frame` | 0.021 | 0.083 (0.078 to 0.086) | 2.34 |
+| By a quarter | `want` | 0.031 | 0.130 (0.096 to 0.134) | 0.43 |
+| By a quarter | `before_frame` | 0.025 | 0.093 (0.086 to 0.106) | 1.77 |
+
+- The service's own work has a p99 below 0.15 ms for each call.
+- Every run had a frame of 1.3 to 2.3 ms. Why was not looked into.
+- The upload times of pull request 6a did not hold this work. On the idle Radeon 780M they were 0.37 to 0.42 ms (p99); with
+  the service's part a frame may pass 0.5 ms. Percentiles do not add up, and the two were not measured together (V-125).
 
 ## The enrichment job of step 11, pull request 5c (2026-12-29)
 Two costs that the job pays: listing the folder of a title, which a film in a flat folder pays twice (match and

@@ -76,9 +76,10 @@ Claude with the owner's delegation.
 | [0063](0063-watch-history-follows-the-content.md) | Watch history follows the content and stays with removed sources; refines 0027 and 0062 | Accepted; superseded in part by 0070 (2026-12-29) |
 | [0064](0064-bsl-1-0-for-xxhash-rust.md) | Boost Software License 1.0 for `xxhash-rust` (`notify 9.0.1`); refines 0010 | Accepted (2026-12-24) |
 | [0065](0065-ureq-rustls-and-ring-for-koma-net.md) | `ureq`, `rustls` with `ring`, and `webpki-root-certs` exception for `koma-net`; refines 0010 and 0029 | Accepted (2026-12-25) |
-| [0066](0066-named-threads-instead-of-tokio.md) | Named threads and channels instead of Tokio, and the shutdown order; supersedes 0027 and 0031 in part | Accepted (2026-12-28, Claude under the owner's delegation) |
+| [0066](0066-named-threads-instead-of-tokio.md) | Named threads and channels instead of Tokio, and the shutdown order; supersedes 0027 and 0031 in part | Accepted (2026-12-28, Claude under the owner's delegation); superseded in part by 0072 (2026-12-29) |
 | [0067](0067-weekly-mutation-run-in-six-shards.md) | Weekly mutation run in six shards; supersedes 0041 and 0050 in part | Accepted (Claude, delegated by the owner, 2026-12-28) |
 | [0068](0068-koma-patch-bounding-libass-memory.md) | A patch of Koma's own bounds the memory libass takes; refines 0052 | Proposed (2026-12-28) |
 | [0069](0069-local-windows-and-macos-checks.md) | Local Windows and macOS checks with Wine and `cargo-zigbuild` | Accepted (owner, 2026-12-28) |
 | [0070](0070-the-files-own-details-as-a-choice.md) | The file's own details are a choice; supersedes 0063 in part, refines 0062 | Accepted (2026-12-29, Claude under the owner's delegation) |
 | [0071](0071-details-and-pictures-kept-for-180-days.md) | Details and pictures of other services are kept for at most 180 days; refines 0027 and 0029 | Accepted (2026-12-29, Claude under the owner's delegation) |
+| [0072](0072-a-late-artwork-worker-does-not-keep-the-databases-open.md) | A late artwork worker does not keep the databases open; supersedes 0066 in part | Accepted (2026-12-29, Claude under the owner's delegation) |
