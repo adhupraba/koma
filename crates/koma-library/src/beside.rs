@@ -212,8 +212,12 @@ pub(crate) fn look(
             let path = folder
                 .path
                 .and_then(|path| VPath::new(folder.source, path).ok());
-            if store.folder_is_shared(item.id, folder.source, path.as_ref())? {
-                files.retain(|file| !file.1);
+            let shared =
+                |by_shows| store.folder_is_shared(item.id, folder.source, path.as_ref(), by_shows);
+            if shared(false)? {
+                // Only another show makes `tvshow.nfo` unclear.
+                let nfo_stays = item.kind == MatchItemKind::Show && !shared(true)?;
+                files.retain(|file| !file.1 || nfo_stays && file.0 == Role::Nfo);
             }
         }
         files.sort_by_key(|&(_, whole, name)| (whole, name));

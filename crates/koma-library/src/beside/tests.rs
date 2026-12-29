@@ -449,7 +449,27 @@ fn a_show_at_the_root_of_a_source() {
         library.beside(show, &media),
         expected([Some("tvshow.nfo"), Some("poster.jpg"), None, None])
     );
+    // A film elsewhere in the source: the poster at its root is not clearly the show's any more.
     library.film("Tide", &["Tide/Tide.mkv"]);
+    assert_eq!(
+        library.beside(show, &media),
+        expected([Some("tvshow.nfo"), None, None, None])
+    );
+}
+
+#[test]
+fn only_another_show_makes_the_nfo_of_a_show_folder_unclear() {
+    let library = Library::new();
+    let show = library.show("Bloom");
+    library.episode(show, 1, "Bloom/1.mkv");
+    library.film("Tide", &["Bloom/Extras/Tide.mkv"]);
+    let media = source(&["Bloom/1.mkv", "Bloom/tvshow.nfo", "Bloom/poster.jpg"]);
+    assert_eq!(
+        library.beside(show, &media),
+        expected([Some("Bloom/tvshow.nfo"), None, None, None])
+    );
+    let other = library.show("Reed");
+    library.episode(other, 1, "Bloom/Reed/1.mkv");
     assert_eq!(library.beside(show, &media), expected(NOTHING));
 }
 

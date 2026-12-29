@@ -1097,7 +1097,7 @@ type StoreCheck = fn(&dyn JobStore, FileId, ItemId) -> Result<(), StoreError>;
 /// Every read of the store, and a batch that fails to begin.
 const STORE_CHECKS: [StoreCheck; 9] = [
     |s, _, i| s.details_item(i).map(drop),
-    |s, _, i| s.folder_is_shared(i, SourceId(1), None).map(drop),
+    |s, _, i| s.folder_is_shared(i, SourceId(1), None, false).map(drop),
     |s, _, i| {
         s.write_jobs(day(3), &mut |batch| {
             batch.save_details(i, &ItemMetadata::default(), Saved::Never)
@@ -1125,7 +1125,11 @@ fn saves_and_reads_details(lib: &Library, item: ItemId) {
     assert_eq!(details.saved, Saved::Provider(day(2)));
     assert!(store.item_metadata(item).unwrap().is_some());
     assert_eq!(store.item_metadata(ItemId(999)).unwrap(), None);
-    assert!(!store.folder_is_shared(item, lib.source, None).unwrap());
+    assert!(
+        !store
+            .folder_is_shared(item, lib.source, None, false)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -2009,8 +2013,34 @@ fn a_waiting_refresh_keeps_its_backoff() {
 fn shared(lib: &Library, item: ItemId, folder: Option<&str>) -> bool {
     let folder = folder.map(|folder| lib.path(folder));
     lib.databases
-        .folder_is_shared(item, lib.source, folder.as_ref())
+        .folder_is_shared(item, lib.source, folder.as_ref(), false)
         .unwrap()
+}
+
+/// Whether an episode of another show lies in the folder.
+fn shared_by_shows(lib: &Library, item: ItemId, folder: &str) -> bool {
+    let folder = lib.path(folder);
+    lib.databases
+        .folder_is_shared(item, lib.source, Some(&folder), true)
+        .unwrap()
+}
+
+#[test]
+fn only_episodes_of_another_show_count_as_a_show() {
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    add_numbered(&lib, show, Some(1), 1, 1);
+    named_film(&lib, "x/Tide.mkv", "Tide", None);
+    assert!(shared(&lib, show, Some("x")));
+    assert!(!shared_by_shows(&lib, show, "x"));
+    let other = add_show(&lib, "reed");
+    lib.write(day(1), |batch| {
+        let file = batch.save_file(&lib.path("x/r.mkv"), stat(2, day(1)))?;
+        let episode = add_episode_item(batch, other, 1)?;
+        batch.add_part(episode, file, 1)
+    });
+    assert!(shared_by_shows(&lib, show, "x"));
+    assert!(!shared_by_shows(&lib, other, "x"));
 }
 
 /// A film from a file with this path, whose name says this title and year.

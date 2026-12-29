@@ -182,7 +182,7 @@ impl Databases {
 
     /// Whether `folder` of `source` (`None` for its root) or a folder below it holds a file of another item. The
     /// episodes of a show belong to the show, and another film whose files have the title and year of a file of `item`
-    /// in their names is not another one.
+    /// in their names is not another one. With `by_shows` only the episodes of another show count.
     ///
     /// # Errors
     /// [`DbError::Sqlite`] or [`DbError::Damaged`] when the file cannot be read.
@@ -191,6 +191,7 @@ impl Databases {
         item: ItemId,
         source: SourceId,
         folder: Option<&VPath>,
+        by_shows: bool,
     ) -> Result<bool, DbError> {
         // Every path below the folder starts with its path and `/`, and `0` is the character after `/`. No path starts
         // with the last character there is.
@@ -202,11 +203,13 @@ impl Databases {
                 SELECT 1 FROM files f JOIN item_files l ON l.file = f.id JOIN items i ON i.id = l.item
                 WHERE f.source = ?2 AND f.path >= ?3 AND f.path < ?4 AND f.gone IS NULL
                 AND ifnull(i.show, i.id) <> ?1
+                AND (NOT ?5 OR i.show IS NOT NULL)
                 AND NOT (i.kind = 'film' AND EXISTS (
                     SELECT 1 FROM item_files m JOIN files n ON n.id = m.file
                     WHERE m.item = ?1 AND n.name_title = f.name_title AND n.name_year IS f.name_year)))";
         let library = sqlite::lock(&self.library);
-        FILE.sqlite(library.query_one(sql, (item.0, source.0, first, after), |row| row.get(0)))
+        let params = (item.0, source.0, first, after, by_shows);
+        FILE.sqlite(library.query_one(sql, params, |row| row.get(0)))
     }
 
     /// Queues the enrichment of every matched title whose details are due: older than [`REFRESH_DETAILS_AFTER`] or
@@ -500,8 +503,10 @@ impl JobStore for Databases {
         item: ItemId,
         source: SourceId,
         folder: Option<&VPath>,
+        by_shows: bool,
     ) -> Result<bool, StoreError> {
-        Databases::folder_is_shared(self, item, source, folder).map_err(to_store_error)
+        let shared = Databases::folder_is_shared(self, item, source, folder, by_shows);
+        shared.map_err(to_store_error)
     }
 
     fn file(&self, file: FileId) -> Result<Option<LibraryFile>, StoreError> {

@@ -268,9 +268,10 @@ impl JobStore for InterceptStore<'_> {
         item: ItemId,
         source: SourceId,
         folder: Option<&VPath>,
+        by_shows: bool,
     ) -> Result<bool, StoreError> {
         self.tick()?;
-        JobStore::folder_is_shared(self.inner, item, source, folder)
+        JobStore::folder_is_shared(self.inner, item, source, folder, by_shows)
     }
 
     fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, StoreError> {

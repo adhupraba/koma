@@ -366,7 +366,7 @@ pub trait JobStore: Send + Sync {
 
     /// Whether `folder` of `source` (`None` for its root) or a folder below it holds a file of another item. The
     /// episodes of a show belong to the show, and another film whose files have the title and year of a file of `item`
-    /// in their names is not another one.
+    /// in their names is not another one. With `by_shows` only the episodes of another show count.
     ///
     /// # Errors
     /// Fails when the store cannot be read.
@@ -375,6 +375,7 @@ pub trait JobStore: Send + Sync {
         item: ItemId,
         source: SourceId,
         folder: Option<&VPath>,
+        by_shows: bool,
     ) -> Result<bool, StoreError>;
 
     /// Returns `(episode_id, season, episode)` for episodes of `show` that have a season and are still `none` or
