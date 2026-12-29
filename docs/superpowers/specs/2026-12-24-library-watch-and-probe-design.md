@@ -4,6 +4,10 @@
 - **Roadmap:** phase 1 step 8 (final sub-step: 8-8).
 - **Builds on:** [library jobs design](2026-12-24-library-jobs-design.md), [library scanner design](2026-12-24-library-scanner-design.md), [ADR-0019](../../adr/0019-workspace-and-crate-boundaries.md), [ADR-0027](../../adr/0027-data-lifecycle.md), [ADR-0028](../../adr/0028-diagnostics-without-telemetry.md), [ADR-0031](../../adr/0031-concurrency-and-lifecycle.md).
 
+> **Note, 2026-12-29:** step 11, pull request 7b, replaced `WatchBatcher`, `drain_batch`, `recv_batch` and the event
+> channel with `WatchPlan` and `WatchInbox`, and `scan_folder` with `scan_folders`
+> ([plan of pull request 7](../plans/2026-12-29-phase1-step11-7-sources-and-scans.md), D12 and D13).
+
 ## 1. Goal
 
 Close phase 1 step 8 by connecting the existing scanner, job runner, and local source to:

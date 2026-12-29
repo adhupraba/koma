@@ -4,7 +4,7 @@ use std::fs::{self, DirEntry, File, FileType, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use koma_core::{Entry, EntryKind};
+pub use koma_core::{Entry, EntryKind, RootLook};
 use koma_core::{FileStat, Interrupt, MediaSource, RandomAccess, SourceError, VPath};
 
 /// Names Windows reserves for devices, compared in upper case with the text after the first `.` removed.
@@ -199,6 +199,27 @@ impl LocalSource {
         Ok(found.into_iter().map(Found::with_stat).collect())
     }
 
+    /// Looks at the root: whether it can be listed, and its first entry only.
+    ///
+    /// Like [`LocalSource::list`], this call cannot interrupt an operating-system call that hangs.
+    ///
+    /// # Errors
+    /// `NotFound` when the root is missing or is not a folder, otherwise the mapped IO error.
+    pub fn look_at_root(&self) -> Result<RootLook, SourceError> {
+        let metadata = fs::metadata(&self.root).map_err(below_a_file_is_missing)?;
+        if !metadata.is_dir() {
+            return Err(SourceError::NotFound);
+        }
+        #[cfg(unix)]
+        let device = Some(std::os::unix::fs::MetadataExt::dev(&metadata));
+        #[cfg(not(unix))]
+        let device = None;
+        fs::read_dir(&self.root)
+            .and_then(|entries| is_empty(&mut entries.map(|entry| entry.map(|_| ()))))
+            .map(|empty| RootLook { empty, device })
+            .map_err(SourceError::from)
+    }
+
     /// The sorted entries of a directory, with the Windows component check chosen by the caller, so every system
     /// can test it.
     fn found(&self, dir: Option<&VPath>, windows: bool) -> Result<Vec<Found>, SourceError> {
@@ -268,6 +289,11 @@ impl Found {
         };
         (entry, stat)
     }
+}
+
+/// Whether there is no entry. Takes the first one only, so a look costs the same however full a folder is.
+fn is_empty(entries: &mut dyn Iterator<Item = io::Result<()>>) -> io::Result<bool> {
+    Ok(entries.next().transpose()?.is_none())
 }
 
 fn stat_of(metadata: &Metadata) -> io::Result<FileStat> {
@@ -884,6 +910,78 @@ mod tests {
             [SourceError::NotFound, SourceError::InvalidPath][usize::from(cfg!(windows))];
         let result = source.open(&vpath("CON.mkv"), Interrupt::new());
         assert_eq!(result.err(), Some(expected));
+    }
+
+    // As `look_at_root` gives it.
+    #[allow(clippy::unnecessary_wraps)]
+    fn looked(empty: bool, folder: &Path) -> Result<RootLook, SourceError> {
+        #[cfg(unix)]
+        let device = Some(std::os::unix::fs::MetadataExt::dev(
+            &std::fs::metadata(folder).expect("metadata"),
+        ));
+        #[cfg(not(unix))]
+        let device = {
+            let _ = folder;
+            None
+        };
+        Ok(RootLook { empty, device })
+    }
+
+    #[test]
+    fn a_look_tells_an_empty_root_from_one_with_entries() {
+        let (dir, source) = source_with(&[]);
+        assert_eq!(source.look_at_root(), looked(true, dir.path()));
+        // Anything counts, also what the scanner ignores.
+        std::fs::create_dir(dir.path().join(".hidden")).expect("mkdir");
+        assert_eq!(source.look_at_root(), looked(false, dir.path()));
+    }
+
+    #[test]
+    fn a_look_at_a_missing_root_is_an_error() {
+        let (dir, _) = source_with(&[]);
+        let source = LocalSource::new(dir.path().join("gone"));
+        assert_eq!(source.look_at_root(), Err(SourceError::NotFound));
+    }
+
+    #[test]
+    fn a_root_that_is_a_file_is_an_error() {
+        let (dir, _) = source_with(&[("a.mkv", b"abc")]);
+        let source = LocalSource::new(dir.path().join("a.mkv"));
+        assert_eq!(source.look_at_root(), Err(SourceError::NotFound));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_look_at_an_unreadable_root_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, source) = source_with(&[]);
+        let allow = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode))
+                .expect("set permissions");
+        };
+        allow(0o000);
+        let result = source.look_at_root();
+        allow(0o700);
+        assert_eq!(result, Err(SourceError::PermissionDenied));
+    }
+
+    #[test]
+    fn a_look_reads_no_whole_folder() {
+        let mut reads = 0;
+        let mut entries = std::iter::from_fn(|| {
+            reads += 1;
+            assert_eq!(reads, 1, "read on after the first entry");
+            Some(Ok(()))
+        });
+        assert_eq!(is_empty(&mut entries).ok(), Some(false));
+        assert_eq!(is_empty(&mut std::iter::empty()).ok(), Some(true));
+        // A folder that cannot be read is not an empty one.
+        let mut failing = std::iter::once(Err(Error::from(ErrorKind::PermissionDenied)));
+        assert_eq!(
+            is_empty(&mut failing).map_err(|error| error.kind()),
+            Err(ErrorKind::PermissionDenied)
+        );
     }
 
     #[test]

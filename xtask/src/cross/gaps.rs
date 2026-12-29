@@ -24,7 +24,7 @@ const GPU: &str = "it needs a test GPU adapter, and Wine opens no D3D12 device";
 /// The tests found to fail under Wine 10.0 (2026-12-28). A row goes when Wine learns to run its test.
 pub const GAPS: &[Gap] = &[
     Gap {
-        test: "watch::tests::folder_watcher_reports_errors_and_detects_new_file",
+        test: "watch::tests::a_copy_a_rename_and_a_deletion_are_seen_in_real_folders",
         file: "crates/koma-library/src/watch.rs",
         also: &[],
         reason: WATCH,
