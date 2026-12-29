@@ -239,9 +239,9 @@ impl StagedPicture {
 Picture,
 ```
 
-- [ ] The texture is `Rgba8Unorm` with one mip level and `TEXTURE_BINDING | RENDER_ATTACHMENT | COPY_DST`. The buffer has `MAP_WRITE | COPY_SRC` and `mapped_at_creation`. Rows are padded to 256 bytes.
-- [ ] Check the size against `max_texture_dimension_2d` and `max_buffer_size` before creating anything: wgpu reports such errors to its global handler, not to the caller. A mapping that fails because the device is lost gives `StagingFull`, as in the other rings.
-- [ ] Case `art` of the measure example, on an idle GPU and with 4K texture copies running, while two threads keep creating staged pictures: UI-thread time of recording and submitting one frame's worth (`FRAME_BYTES`, at most 64 pictures) as posters of 200 × 300, as 64 rows of 64 × 96, and as one picture of 1920 × 1080. Report p50, p99 and maximum, and the worker's time to stage each. The output says that Slint's own work for new textures is not in it: a Skia image for each element and the transition.
+- [x] The texture is `Rgba8Unorm` with one mip level and `TEXTURE_BINDING | RENDER_ATTACHMENT | COPY_DST`. The buffer has `MAP_WRITE | COPY_SRC` and `mapped_at_creation`. Rows are padded to 256 bytes.
+- [x] Check the size against `max_texture_dimension_2d` and `max_buffer_size` before creating anything: wgpu reports such errors to its global handler, not to the caller. A mapping that fails because the device is lost gives `StagingFull`, as in the other rings.
+- [x] Case `art` of the measure example, on an idle GPU and with 4K texture copies running, while two threads keep creating staged pictures: UI-thread time of recording and submitting one frame's worth (`FRAME_BYTES`, at most 64 pictures) as posters of 200 × 300, as 64 rows of 64 × 96, and as one picture of 1920 × 1080. Report p50, p99 and maximum, and the worker's time to stage each. The output says that Slint's own work for new textures is not in it: a Skia image for each element and the transition.
 
 **Tests:** `pixels_arrive_unchanged` (read back byte by byte; widths 1, 63, 64, 65; a different value in each channel and corner, alpha among them), `one_pixel_works`, `wrong_sizes_are_refused` (zero width, zero height, one byte too few, one too many, one pixel over the device limit), `two_pictures_in_one_encoder` (different sizes), `the_texture_has_the_agreed_format` (format, usage and mip levels; it does not prove that Slint takes it, see the notes for pull request 8).
 

@@ -9,6 +9,10 @@
 //! time of uploading that cue's box and a full 3840 x 2160 canvas (step 6d), directly and staged. "ui" is the time to
 //! set, draw and submit; "fill" is the copy that the subtitle thread makes, taken here on the same thread in turn. Run it with `measure sub`.
 //!
+//! The `art` case uploads pictures as one frame of the artwork service does: the UI-thread time of recording the copies and
+//! submitting them, on an idle GPU and with 4K texture copies running, while two threads keep creating staged pictures,
+//! and the time to stage one picture beside them. Slint's work for new textures is not in it. Run it with `measure art`.
+//!
 //! Run on the integrated GPU with `DRI_PRIME=0 cargo run --release -p koma-render --example measure`
 //! and on the discrete GPU with `DRI_PRIME=1 cargo run --release -p koma-render --example measure`.
 
@@ -18,6 +22,7 @@
 use std::error::Error;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -30,7 +35,7 @@ use koma_core::{
 use koma_render::frame::{Plane, SemiPlanarFrame, SourceFrame};
 use koma_render::layout::Rect;
 use koma_render::{
-    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, Staging, SubtitleImage,
+    Encoding, FrameTiming, Glass, Output, Renderer, Scaler, StagedPicture, Staging, SubtitleImage,
     SubtitleStaging, TIMESTAMP_COUNT, glass_size,
 };
 
@@ -74,6 +79,15 @@ const SUB_CUE: Rect = Rect {
 const FULL_CANVAS: (u32, u32) = (3840, 2160);
 /// Timed `set_subtitles` calls per box.
 const UPLOADS: usize = 100;
+
+/// The most one frame of the artwork service copies, as `koma_artwork::FRAME_BYTES` and `FRAME_PICTURES`, which this
+/// crate does not depend on.
+const ART_FRAME_BYTES: u32 = 8 * 1024 * 1024;
+const ART_FRAME_PICTURES: u32 = 64;
+/// Timed frames of the `art` case per shape and GPU load.
+const ART_FRAMES: usize = 600;
+/// 4K texture copies submitted before each timed frame of the loaded runs.
+const ART_COPIES: usize = 8;
 
 /// What a direct-upload run draws.
 #[derive(Clone, Copy, Debug)]
@@ -671,6 +685,121 @@ fn measure_staged(
     Ok(())
 }
 
+/// Two 4K textures and copies from one to the other: work that keeps the GPU busy.
+fn submit_4k_copies(device: &wgpu::Device, queue: &wgpu::Queue, textures: &[wgpu::Texture; 2]) {
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    for _ in 0..ART_COPIES {
+        encoder.copy_texture_to_texture(
+            textures[0].as_image_copy(),
+            textures[1].as_image_copy(),
+            textures[0].size(),
+        );
+    }
+    queue.submit([encoder.finish()]);
+}
+
+/// Times one frame's worth of `count` pictures of `size`: staging each, and recording and submitting all of them.
+fn measure_art_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    size: (u32, u32),
+    count: u32,
+    pixels: &[u8],
+    busy: Option<&[wgpu::Texture; 2]>,
+) -> Result<(), Box<dyn Error>> {
+    let mut stage_ms = Vec::with_capacity(ART_FRAMES * count as usize);
+    let mut ui_ms = Vec::with_capacity(ART_FRAMES);
+    for step in 0..(WARMUP + ART_FRAMES) {
+        let mut pictures = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let t0 = Instant::now();
+            pictures.push(StagedPicture::new(device, size.0, size.1, pixels)?);
+            if step >= WARMUP {
+                stage_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        if let Some(textures) = busy {
+            submit_4k_copies(device, queue, textures);
+        }
+
+        let t0 = Instant::now();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let textures: Vec<_> = pictures
+            .into_iter()
+            .map(|picture| picture.record(&mut encoder))
+            .collect();
+        queue.submit([encoder.finish()]);
+        let ui = t0.elapsed().as_secs_f64() * 1000.0;
+
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        drop(textures);
+        if step >= WARMUP {
+            ui_ms.push(ui);
+        }
+    }
+    print_summary("ui record + submit:", &mut ui_ms, true);
+    print_summary("worker stage each:", &mut stage_ms, true);
+    Ok(())
+}
+
+/// The `art` case: posters, list rows and one backdrop, on an idle and a busy GPU, beside two threads that stage.
+fn measure_art(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), Box<dyn Error>> {
+    let copy_texture = || {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("measure 4K copy"),
+            size: wgpu::Extent3d {
+                width: SRC_W,
+                height: SRC_H,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    };
+    let copies = [copy_texture(), copy_texture()];
+    let in_a_frame =
+        |width: u32, height: u32| (ART_FRAME_BYTES / (width * height * 4)).min(ART_FRAME_PICTURES);
+    let shapes = [
+        ("posters", (200, 300), in_a_frame(200, 300)),
+        ("list rows", (64, 96), in_a_frame(64, 96)),
+        ("backdrop", (1920, 1080), 1),
+    ];
+    for (name, size, count) in shapes {
+        let pixels: Vec<u8> = (0..=u8::MAX)
+            .cycle()
+            .take(size.0 as usize * size.1 as usize * 4)
+            .collect();
+        for (load, busy) in [("idle GPU", None), ("4K copies", Some(&copies))] {
+            println!(
+                "\n=== art: {count} {name} of {} x {}, {load} ({ART_FRAMES} frames) ===",
+                size.0, size.1
+            );
+            let stop = AtomicBool::new(false);
+            thread::scope(|scope| {
+                for _ in 0..2 {
+                    scope.spawn(|| {
+                        while !stop.load(Ordering::Relaxed) {
+                            // Refused only for a lost device, which the measuring thread reports.
+                            drop(StagedPicture::new(device, size.0, size.1, &pixels));
+                        }
+                    });
+                }
+                let measured = measure_art_frame(device, queue, size, count, &pixels, busy);
+                stop.store(true, Ordering::Relaxed);
+                measured
+            })?;
+        }
+    }
+    println!(
+        "\nNot in these times: Slint's own work for new textures, a Skia image for each element and the transition."
+    );
+    Ok(())
+}
+
 fn open_device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
@@ -789,6 +918,10 @@ fn make_semi_frame(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let (device, queue) = open_device()?;
+    // Before the video frames are made, which it does not need.
+    if std::env::args().nth(1).as_deref() == Some("art") {
+        return measure_art(&device, &queue);
+    }
     let (planes, strides) = make_4k_hdr10_planes();
     let frame = make_frame(&planes, strides, true);
     let sdr_frame = make_frame(&planes, strides, false);
