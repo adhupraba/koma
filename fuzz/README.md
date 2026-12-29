@@ -52,7 +52,7 @@ eval "$(cargo xtask ffmpeg env)"
 cargo +nightly-2026-12-10 check --manifest-path fuzz/Cargo.toml
 mkdir -p fuzz/corpus/demux
 find crates/koma-ffmpeg/tests/media -type f ! -name 'generate*' -exec cp {} fuzz/corpus/demux/ \;
-for target in subtitle_text srt webvtt ttml microdvd libass_script libass_chunk file_name; do
+for target in subtitle_text srt webvtt ttml microdvd libass_script libass_chunk file_name nfo; do
   mkdir -p "fuzz/corpus/$target"
 done
 cp crates/koma-subs/tests/fixtures/formats/* fuzz/corpus/subtitle_text/
@@ -65,6 +65,9 @@ cp crates/koma-ffmpeg/tests/media/subs-ass.ass fuzz/corpus/libass_chunk/
 printf '%s\0%s' "$(cat crates/koma-ffmpeg/tests/media/subs-ass.ass)" "0,0,Default,,0,0,0,,Hello" > fuzz/corpus/libass_chunk/chunk.bin
 printf '%s' 'Tin Comet (2005)/Season 1/[Group] Tin Comet - S01E01-E02 - Dusk [1080p][1A2B3C4D].mkv' > fuzz/corpus/file_name/episode
 printf '%s' 'Glass.Harbour.1994.Extended.Cut.CD1.1080p.WEB-DL.AAC5.1.H.264-GROUP.mkv' > fuzz/corpus/file_name/film
+printf '%s' '<movie><title>Glass Harbour</title><year>1994</year><uniqueid type="tmdb">42</uniqueid></movie>' > fuzz/corpus/nfo/movie.nfo
+printf '%s' '<tvshow><title>Static Bloom</title><uniqueid type="tvdb">99</uniqueid></tvshow>' > fuzz/corpus/nfo/tvshow.nfo
+printf '%s' '<episodedetails><title>Pilot</title><season>1</season><episode>1</episode></episodedetails>' > fuzz/corpus/nfo/episode.nfo
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu demux -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu probe_mapping -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu subtitle_text -- -max_total_time=60
@@ -75,6 +78,7 @@ cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu microdvd --
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu libass_script -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu libass_chunk -- -max_total_time=60
 cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu file_name -- -max_total_time=60
+cargo +nightly-2026-12-10 fuzz run --target x86_64-unknown-linux-gnu nfo -- -max_total_time=60
 ```
 
 The `subtitle_text` corpus is seeded from all four fixture files under
@@ -94,7 +98,9 @@ A 60-second run on the Linux development machine (2026-12-12, seeded with the te
 found no crash (`cov` at the end: `subtitle_text` 1,901, `srt` 2,461, `webvtt` 2,727, `ttml` 3,691, `microdvd`
 2,369). On 2026-12-22, smoke runs of the two libass targets with `-runs=1000` each found no crash (`cov` at the end:
 `libass_script` 87, `libass_chunk` 129). On 2026-12-24 a 60-second run of `file_name` found no crash (218,014 runs,
-`cov` 1,792).
+`cov` 1,792). On 2026-12-29 a 121-second run of `nfo` with four synthetic seeds, `-rss_limit_mb=2048` and
+`-max_len=16384` found no crash (3,372,868 runs). Inputs of that length cannot show how the memory for namespaces grows,
+which the review of step 11, pull request 5b, found by hand; `parse_nfo` now refuses such files.
 
 ## A crash
 Reproduce it with

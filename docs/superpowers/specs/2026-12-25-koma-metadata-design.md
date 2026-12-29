@@ -4,7 +4,8 @@
 > [plan](../plans/2026-12-29-phase1-step11-5-enrichment.md)):** `parse_nfo` gives every document of a file (several films
 > in `<movies>`, or documents one after another), ignores what follows the last `>` and cuts long texts and lists.
 > `PersonRole` is gone: credits use `CreditRole` of `koma-core` and carry the address of a photo. The metadata records keep
-> the full release date. `TmdbClient` also finds a title by its IMDb or TheTVDB id. Artwork is ranked by language, source
+> the full release date. The people of an NFO file replace those of TMDB role by role and take their photos, and a rating
+> of 0 is none. `TmdbClient` also finds a title by its IMDb or TheTVDB id. Artwork is ranked by language, source
 > and likes, no longer by size. The new module `catalogue` joins the three sources as the `DetailsSource` of `koma-core`.
 > Where the text below says otherwise, this note counts.
 
