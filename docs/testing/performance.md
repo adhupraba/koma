@@ -1095,3 +1095,21 @@ There is no budget for them. Median of three separate runs of these timings alon
 | `keep_name` on a show of 300 matched episodes | 77 / 80 / 81 | 80 / 82 / 84 |
 
 `library.db` does not wait for the disk at a commit (`synchronous = NORMAL`), `user.db` does (`FULL`).
+
+Version 3 then got an index on the episodes of a show by `added`, for the triggers that keep the time of a show.
+Measured with it, by a build of `measure` that only writes the library and then runs its long shows, three runs each
+taken in turn, load average 2.0 to 4.8 at the start of a run:
+
+| Step, median of three runs | `main` (version 2) | Version 3 without the index | Version 3 |
+|---|---|---|---|
+| Writing 10,000 items | 7.5 s | 10.6 s | 9.9 s |
+| Writing 50,000 items | 37.4 s | 52.3 s | 52.3 s |
+| Two shows of 5,000 episodes made one, in the 10,000 library | 16 ms | 5.0 s | 141 ms |
+| The same in the 50,000 library | 16 ms | 5.0 s | 41 ms |
+| Cleaning up their 10,000 files, 10,000 library | 2.4 s | 9.1 s | 3.5 s |
+| The same in the 50,000 library | 2.7 s | 9.6 s | 3.4 s |
+
+Writing is 1.3 and 1.4 times that of `main`, under the limit of 1.5. Why the merge takes longer in the smaller
+library was not investigated. One full run of `measure` with the index, load average 1.9 at its start and 2.3 at its end, had every list that a
+screen asks for within its budget; the highest p95 at 50,000 items was 29.5 ms (both kinds by length, in progress,
+after a first scan).

@@ -62,8 +62,9 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   deleted after a migration that failed.
 - Close all connections before `set_aside` and `restore_backup`: Windows refuses to move an open file, and elsewhere the open
   connection would go on writing to the file that was moved.
-- The title of an item is the provider's or that of its name; `files.name_title` and `show_names` keep the name, so it
-  can come back.
+- `files.name_title` and `show_names` keep what a name says about a title, so that a provider's title can be taken
+  away. An item with a match can show an older title until metadata is saved: a moved or renamed file changes
+  `name_title`, not `items.title`.
 - The time a show was added is that of its latest episode; triggers keep it.
 - An item has a match when its key starts with `tmdb:`. One that is `chosen` with a `file:` or `name:` key is one that the
   user wants without a match.
