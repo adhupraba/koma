@@ -415,7 +415,7 @@ impl ScanQueue {
 }
 ```
 
-- [ ] Joining keeps the place in the order, and the marks `by_user` and `back` when either has them.
+- [x] Joining keeps the place in the order, and the marks `by_user` and `back` when either has them.
 
 **Tests:** `the_clean_up_goes_first`, `then_the_user_then_the_oldest` (sources 7, 3, 5 asked in this order), `a_whole_source_replaces_folders` (both ways), `a_source_that_is_away_waits_and_blocks_nobody`, `playback_holds_back_automatic_scans`, `a_wish_during_playback_makes_the_waiting_scan_the_users`, `a_removed_source_is_forgotten`.
 

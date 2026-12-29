@@ -8,6 +8,7 @@ pub mod fingerprint;
 pub mod jobs;
 pub mod name;
 pub mod scan;
+pub mod scan_queue;
 pub mod score;
 mod title;
 pub mod watch;

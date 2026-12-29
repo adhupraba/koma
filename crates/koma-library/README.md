@@ -34,6 +34,10 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   run_ready_jobs}`: runs persistent priority jobs for fingerprinting, probing and matching through `koma_core::JobStore`,
   `MediaSource`, `MediaProbe` and `TitleSearch`, retrying transient failures with exponential backoff up to one hour
   ([ADR-0027](../../docs/adr/0027-data-lifecycle.md)).
+- `scan_queue::{ScanQueue, ScanTask}`: one waiting request for each source. The whole source takes in folders, and more
+  than 16 folders become the whole source. `next(playing, usable)` gives the clean-up first, then what the user asked
+  for, then the oldest; a source that cannot be used keeps its request, and while a video plays only what the user asked
+  for is given.
 - `watch_plan::WatchPlan` collects the changes of one source until they are worth a scan: a folder is due when it was
   quiet for `SETTLE` (10 s), and at the latest `LONGEST_DELAY` (5 minutes) after its first change. A folder inside a
   waiting one joins it, and more than `MOST_FOLDERS` (16) waiting folders become a scan of the whole source. The time is
