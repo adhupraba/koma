@@ -956,27 +956,26 @@ impl LibraryBatch<'_> {
         let sql = "SELECT id FROM files
             WHERE source NOT IN (SELECT value FROM json_each(?1))
             ORDER BY id LIMIT ?2";
-        let removed = self.column::<i64>(sql, (sources_json.as_str(), probe))?;
-        if removed.len() > limit {
-            self.drop_files(&removed[..limit])?;
-            return Ok(true);
-        }
-        self.drop_files(&removed)?;
-        let left = limit - removed.len();
-        // Without a source, or with one that was never listed completely, nothing is old enough.
-        let sql = "SELECT ifnull(min(ifnull(started, 0)), 0)
-            FROM json_each(?1) LEFT JOIN listings ON source = value";
-        let listed: i64 = self.value(sql, [sources_json])?;
-        let before = listed.min(self.now - KEPT);
-        let probe_left = i64::try_from(left.saturating_add(1)).unwrap_or(i64::MAX);
-        let sql = "SELECT id FROM files WHERE gone < ?1 ORDER BY id LIMIT ?2";
-        let missing = self.column::<i64>(sql, (before, probe_left))?;
-        if missing.len() > left {
-            self.drop_files(&missing[..left])?;
-            return Ok(true);
-        }
-        self.drop_files(&missing)?;
-        Ok(false)
+        let mut to_drop = self.column::<i64>(sql, (sources_json.as_str(), probe))?;
+        let more = if to_drop.len() > limit {
+            to_drop.truncate(limit);
+            true
+        } else {
+            let left = limit - to_drop.len();
+            // Without a source, or with one that was never listed completely, nothing is old enough.
+            let sql = "SELECT ifnull(min(ifnull(started, 0)), 0)
+                FROM json_each(?1) LEFT JOIN listings ON source = value";
+            let listed: i64 = self.value(sql, [sources_json])?;
+            let before = listed.min(self.now - KEPT);
+            let probe_left = i64::try_from(left.saturating_add(1)).unwrap_or(i64::MAX);
+            let sql = "SELECT id FROM files WHERE gone < ?1 ORDER BY id LIMIT ?2";
+            let missing = self.column::<i64>(sql, (before, probe_left))?;
+            let more = missing.len() > left;
+            to_drop.extend(missing.into_iter().take(left));
+            more
+        };
+        self.drop_files(&to_drop)?;
+        Ok(more)
     }
 
     /// Deletes files and the items that are empty then, as [`LibraryBatch::drop_empty`] does.

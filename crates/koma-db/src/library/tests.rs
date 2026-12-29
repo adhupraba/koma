@@ -3868,6 +3868,27 @@ fn two_hundred_files_a_step() {
     assert_eq!(library.items().len(), 1);
     assert_eq!(library.databases.clean_up(day(90)), Ok(false));
     assert!(library.items().is_empty());
+
+    // 201 removed-source files take two steps on the removed-source branch too.
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("Old2", "/old2")
+        .unwrap();
+    for idx in 0..201_u64 {
+        let name = format!("z{idx}");
+        library.write(day(1), |batch| {
+            let file = batch.save_file(&VPath::new(other, &name).unwrap(), stat(idx + 1))?;
+            let item = batch.add_item(ItemKind::Film, &name, None)?;
+            batch.add_part(item, file, 1)
+        });
+    }
+    library.databases.user().remove_source(other).unwrap();
+    assert_eq!(library.databases.clean_up(day(2)), Ok(true));
+    assert_eq!(library.items().len(), 1);
+    assert_eq!(library.databases.clean_up(day(2)), Ok(false));
+    assert!(library.items().is_empty());
 }
 
 #[test]

@@ -33,10 +33,10 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   content of an NFO file. `koma-metadata` implements `DetailsSource`; `koma-artwork` implements `PictureStore`.
 - `jobs` — media probe summary (`HdrKind`, `ProbeInfo`, `FileProbe`, `ProbeError`, `MediaProbe`), title search
   (`SearchKind`, `SearchCandidate`, `SearchError` (also the error of `DetailsSource`), `TitleSearch`), job queue (`JobId`, `JobKind`, `JobTarget`,
-  `job_priority`, `Job`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
-  `JobStore` / `JobWrite` contracts (including `item_key` and `enqueue_matches_for_file`; for enrichment
+  `job_priority`, `Job`, `LONGEST_WAIT`), matcher snapshot (`MatchState`, `MatchItemKind`, `MatchItem`), and the object-safe
+  `JobStore` / `JobWrite` contracts (including `playing_item`, `item_key` and `enqueue_matches_for_file`; for enrichment
   `JobKind::Enrich`, `DetailsItem`, `Saved`, `details_item`, `item_metadata`, `folder_is_shared`, `item_is`,
-  `save_details` and `count_miss`). `ProbeInfo`,
+  `save_details` and `count_miss`; `fail_job` checks `expected_attempts`). `ProbeInfo`,
   `SearchCandidate` and `MatchItem` redact titles, keys and `details_json` from `Debug` (ADR-0028).
 - `FileStat { size, modified }`, `FileId`, `LibraryFile { id, path, stat, gone, fingerprinted }`, `ItemId` and `ItemKind::{Film, Episode, Other}` — what
   `library.db` stores about files and items.
@@ -64,7 +64,7 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   `SourceError::Interrupted` soon after the stream's `Interrupt` is triggered.
 - `Interrupt` — a flag shared by clones: `new()`, `trigger()`, `clear()`, `is_triggered()`.
 - `SourceError` — `NotFound`, `PermissionDenied`, `Unavailable`, `TimedOut`, `Interrupted`, `InvalidPath`, `Panicked`,
-  `Io(ErrorKind)`, with `From<std::io::Error>` (connection and network kinds map to `Unavailable`).
+  `Io(ErrorKind)`, with `From<std::io::Error>` (connection, network, `StaleNetworkFileHandle` and `ResourceBusy` kinds map to `Unavailable`).
 - `PixelFormat` — planar YUV layouts (8, 10 and 12 bit; 10/12 bit are little-endian in 16 bits) plus `Other`:
   `bytes_per_sample()`, `plane_rows(plane, height)` and `plane_row_bytes(plane, width)` (subsampled chroma rounds up; `None` from plane 3 and for `Other`).
 - `ColourDescription { matrix, range, primaries, transfer, chroma }` — all `Unspecified` by default — with

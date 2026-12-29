@@ -1888,7 +1888,7 @@ fn reading_does_not_wait_for_a_batch() {
 type Question = fn(&Library) -> Result<(), DbError>;
 
 /// Every question once.
-const QUESTIONS: [Question; 19] = [
+const QUESTIONS: [Question; 21] = [
     |library| library.databases.titles(&ALL).map(drop),
     |library| library.databases.other_videos().map(drop),
     |library| library.databases.featured(5).map(drop),
@@ -1913,6 +1913,8 @@ const QUESTIONS: [Question; 19] = [
     |library| library.databases.set_watched(ItemId(1), true).map(drop),
     |library| library.databases.undo(&Marked::default()),
     |library| library.databases.finish(FileId(1), day(1)).map(drop),
+    |library| library.databases.has_files(library.source).map(drop),
+    |library| library.databases.library_folders().map(drop),
 ];
 
 #[test]
@@ -3037,4 +3039,79 @@ fn marks_do_not_wait_for_a_batch() {
             assert_eq!(done, Ok(Ok(true)));
         });
     });
+}
+
+#[test]
+fn has_files_counts_missing_ones() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("Other", "/other")
+        .unwrap();
+    assert_eq!(library.databases.has_files(library.source), Ok(false));
+    assert_eq!(library.databases.has_files(other), Ok(false));
+    let file = library.file("film.mkv");
+    assert_eq!(library.databases.has_files(library.source), Ok(true));
+    assert_eq!(library.databases.has_files(other), Ok(false));
+    library.write(2, |batch| batch.file_gone(file).unwrap());
+    assert_eq!(library.databases.has_files(library.source), Ok(true));
+}
+
+#[test]
+fn a_folder_left_out_before_its_first_scan_is_listed() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let other = user.add_source("Other", "/other").unwrap();
+    let excluded = VPath::new(library.source, "Hidden").unwrap();
+    let nested = VPath::new(library.source, "Films/Old").unwrap();
+    let fav = VPath::new(other, "Favs").unwrap();
+    user.set_folder_included(&excluded, false).unwrap();
+    user.set_folder_included(&nested, false).unwrap();
+    user.set_folder_favourite(&fav, true).unwrap();
+    library.file("Films/a.mkv");
+    let listed = library.databases.library_folders().unwrap();
+    assert_eq!(
+        listed,
+        vec![
+            koma_core::SourceFolder {
+                path: VPath::new(library.source, "Films").unwrap(),
+                included: true,
+                favourite: false,
+            },
+            koma_core::SourceFolder {
+                path: excluded,
+                included: false,
+                favourite: false,
+            },
+            koma_core::SourceFolder {
+                path: fav,
+                included: true,
+                favourite: true,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_folder_without_videos_is_not_listed() {
+    let library = Library::new();
+    let user = library.databases.user();
+    let other = user.add_source("Removed", "/removed").unwrap();
+    let gone = library.file("Empty/gone.mkv");
+    library.write(2, |batch| batch.file_gone(gone).unwrap());
+    library.write(1, |batch| {
+        batch
+            .save_file(&VPath::new(other, "Shows/ep.mkv").unwrap(), stat("ep"))
+            .unwrap()
+    });
+    user.remove_source(other).unwrap();
+    assert_eq!(library.databases.library_folders(), Ok(Vec::new()));
+}
+
+#[test]
+fn files_in_the_root_make_no_folder() {
+    let library = Library::new();
+    library.file("root.mkv");
+    assert_eq!(library.databases.library_folders(), Ok(Vec::new()));
 }

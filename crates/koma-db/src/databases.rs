@@ -214,13 +214,14 @@ impl Databases {
                             row.get::<_, Option<String>>(0)
                         })
                         .optional(),
-                )?
-                .flatten()
-                .map(ItemKey::stored),
-            None => None,
+                )
+                .map(|found| found.flatten().map(ItemKey::stored)),
+            None => Ok(None),
         };
-        library.playing = item;
-        Ok(key)
+        key.map(|key| {
+            library.playing = item;
+            key
+        })
     }
 
     /// Moves everything from the write-ahead logs into the files and closes them (ADR-0031). Dropping closes them too,
