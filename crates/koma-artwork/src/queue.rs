@@ -1,13 +1,14 @@
 //! What pages ask for and how far each picture is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::mem;
 
 use koma_core::ItemId;
 
 use crate::cache::PictureId;
 
-/// A picture a page wants, and the item whose enrichment brings it back when its file is gone.
+/// A picture a page wants, and an item whose enrichment brings it back when its file is gone. A picture that several
+/// items show is listed once for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
     /// The picture and its size.
@@ -40,10 +41,18 @@ enum State<S> {
     Settled,
 }
 
+#[derive(Debug)]
+struct Entry<S> {
+    id: PictureId,
+    /// Every item that the list names for this picture: at least one.
+    items: Vec<ItemId>,
+    state: State<S>,
+}
+
 /// What is asked for and how far it is, in the order in which the pictures matter. `S` is a picture in upload memory.
 #[derive(Debug)]
 pub struct PictureQueue<S> {
-    entries: Vec<(Wanted, State<S>)>,
+    entries: Vec<Entry<S>>,
 }
 
 impl<S> Default for PictureQueue<S> {
@@ -61,43 +70,72 @@ impl<S> PictureQueue<S> {
         }
     }
 
-    /// Replaces the list. What is in both lists keeps its state; the rest is dropped. A second entry with the same id is
-    /// ignored. Returns the dropped upload memory, so that the caller can free it after unlocking.
+    /// Replaces the list. What is in both lists keeps its state; the rest is dropped. Entries with the same id are one
+    /// picture, in the place of the first, with all their items. A picture without a file that now has an item it did
+    /// not have waits again. Returns the dropped upload memory, so that the caller can free it after unlocking.
     #[must_use]
     pub fn ask(&mut self, wanted: Vec<Wanted>) -> Vec<S> {
-        let mut old: HashMap<PictureId, State<S>> = mem::take(&mut self.entries)
+        let mut old: HashMap<PictureId, Entry<S>> = mem::take(&mut self.entries)
             .into_iter()
-            .map(|(wanted, state)| (wanted.id, state))
+            .map(|entry| (entry.id.clone(), entry))
             .collect();
-        let mut listed = HashSet::with_capacity(wanted.len());
-        for picture in wanted {
-            if listed.insert(picture.id.clone()) {
-                let state = old.remove(&picture.id).unwrap_or(State::Waiting);
-                self.entries.push((picture, state));
+        let mut places: HashMap<PictureId, usize> = HashMap::with_capacity(wanted.len());
+        for Wanted { id, item } in wanted {
+            if let Some(&place) = places.get(&id) {
+                let items = &mut self.entries[place].items;
+                if !items.contains(&item) {
+                    items.push(item);
+                }
+            } else {
+                places.insert(id.clone(), self.entries.len());
+                self.entries.push(Entry {
+                    id,
+                    items: vec![item],
+                    state: State::Waiting,
+                });
+            }
+        }
+        for entry in &mut self.entries {
+            if let Some(before) = old.remove(&entry.id) {
+                let gained = entry.items.iter().any(|item| !before.items.contains(item));
+                entry.state = match before.state {
+                    State::Settled if gained => State::Waiting,
+                    state => state,
+                };
             }
         }
         old.into_values()
-            .filter_map(|state| match state {
+            .filter_map(|entry| match entry.state {
                 State::Ready { staged, .. } => Some(staged),
                 State::Waiting | State::Loading { .. } | State::Settled => None,
             })
             .collect()
     }
 
+    /// The items that the list names for a picture, empty when it is not in the list. When a load brings no picture,
+    /// each of them is without it.
+    #[must_use]
+    pub fn items(&self, id: &PictureId) -> &[ItemId] {
+        self.entries
+            .iter()
+            .find(|entry| entry.id == *id)
+            .map_or(&[], |entry| &entry.items)
+    }
+
     /// Whether the picture is in the list.
     #[must_use]
     pub fn is_asked(&self, id: &PictureId) -> bool {
-        self.entries.iter().any(|(wanted, _)| wanted.id == *id)
+        self.entries.iter().any(|entry| entry.id == *id)
     }
 
-    /// The first waiting picture, now loading. None while [`READY_BYTES`] or more are ready.
+    /// The first waiting picture, now loading, with the first of its items. None while [`READY_BYTES`] or more are ready.
     // Not an iterator: what is waiting changes between two calls.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Wanted> {
         let ready: u64 = self
             .entries
             .iter()
-            .map(|(_, state)| match state {
+            .map(|entry| match &entry.state {
                 State::Ready { bytes, .. } => *bytes,
                 State::Waiting | State::Loading { .. } | State::Settled => 0,
             })
@@ -105,22 +143,28 @@ impl<S> PictureQueue<S> {
         if ready >= READY_BYTES {
             return None;
         }
-        let (wanted, state) = self
+        let entry = self
             .entries
             .iter_mut()
-            .find(|(_, state)| matches!(state, State::Waiting))?;
-        *state = State::Loading { again: false };
-        Some(wanted.clone())
+            .find(|entry| matches!(entry.state, State::Waiting))?;
+        entry.state = State::Loading { again: false };
+        Some(Wanted {
+            id: entry.id.clone(),
+            item: entry.items[0],
+        })
     }
 
     /// The end of a load: a picture with its bytes, or None when there is none. Without a picture the entry is settled, or
     /// waits again if [`Self::retry`] came meanwhile. Returns a picture that is not loading any more.
+    ///
+    /// A load that was interrupted must not call this: the queue cannot tell its end from that of a newer load of the
+    /// same id, which a late None would settle.
     #[must_use]
     pub fn finish(&mut self, id: &PictureId, picture: Option<(S, u64)>) -> Option<S> {
-        if let Some((_, state)) = self.entries.iter_mut().find(|(wanted, _)| wanted.id == *id)
-            && let State::Loading { again } = *state
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == *id)
+            && let State::Loading { again } = entry.state
         {
-            *state = match picture {
+            entry.state = match picture {
                 Some((staged, bytes)) => State::Ready { staged, bytes },
                 None if again => State::Waiting,
                 None => State::Settled,
@@ -135,8 +179,8 @@ impl<S> PictureQueue<S> {
     pub fn take(&mut self, bytes: u64, pictures: usize) -> Vec<(PictureId, S, u64)> {
         let (mut count, mut total, mut full) = (0, 0, false);
         self.entries
-            .extract_if(.., |(_, state)| {
-                let State::Ready { bytes: size, .. } = state else {
+            .extract_if(.., |entry| {
+                let State::Ready { bytes: size, .. } = &entry.state else {
                     return false;
                 };
                 // The first goes whatever its size, or a large one would wait for ever. After one that does not fit
@@ -148,8 +192,8 @@ impl<S> PictureQueue<S> {
                 }
                 !full
             })
-            .filter_map(|(wanted, state)| match state {
-                State::Ready { staged, bytes } => Some((wanted.id, staged, bytes)),
+            .filter_map(|entry| match entry.state {
+                State::Ready { staged, bytes } => Some((entry.id, staged, bytes)),
                 State::Waiting | State::Loading { .. } | State::Settled => None,
             })
             .collect()
@@ -160,15 +204,16 @@ impl<S> PictureQueue<S> {
     pub fn has_ready(&self) -> bool {
         self.entries
             .iter()
-            .any(|(_, state)| matches!(state, State::Ready { .. }))
+            .any(|entry| matches!(entry.state, State::Ready { .. }))
     }
 
     /// Lets the settled pictures of an item be loaded again, and those that are loading if that load brings nothing.
+    /// A picture of several items is one of each.
     pub fn retry(&mut self, item: ItemId) {
-        for (wanted, state) in &mut self.entries {
-            if wanted.item == item {
-                match state {
-                    State::Settled => *state = State::Waiting,
+        for entry in &mut self.entries {
+            if entry.items.contains(&item) {
+                match &mut entry.state {
+                    State::Settled => entry.state = State::Waiting,
                     State::Loading { again } => *again = true,
                     State::Waiting | State::Ready { .. } => {}
                 }
@@ -212,6 +257,8 @@ mod tests {
     /// The keys of the pictures that start loading now, until none does.
     fn starts(queue: &mut Queue) -> Vec<String> {
         std::iter::from_fn(|| queue.next())
+            // A queue that hands out one picture for ever fails the test and does not fill the memory.
+            .take(16)
             .map(|picture| picture.id.key().to_string())
             .collect()
     }
@@ -295,7 +342,10 @@ mod tests {
         start(&mut queue, "l");
         assert_eq!(queue.finish(&id("s"), None), None);
         ready(&mut queue, "r", 5);
-        assert!(queue.ask(list(&["n", "w", "l", "r", "s"])).is_empty());
+        // In another order, each with the item it had.
+        let pictures = [("n", 5), ("w", 4), ("l", 3), ("r", 2), ("s", 1)];
+        let pictures = pictures.map(|(key, item)| wanted(key, SizeBucket::Grid, item));
+        assert!(queue.ask(pictures.to_vec()).is_empty());
         assert_eq!(starts(&mut queue), ["n", "w"]);
         ready(&mut queue, "l", 7);
         assert_eq!(
@@ -440,6 +490,69 @@ mod tests {
         let mut queue = Queue::new();
         assert!(queue.ask(list(&["b", "a", "b"])).is_empty());
         assert_eq!(starts(&mut queue), ["b", "a"]);
+    }
+
+    /// The picture "a" for each of these items.
+    fn shared(items: &[i64]) -> Vec<Wanted> {
+        items
+            .iter()
+            .map(|item| wanted("a", SizeBucket::Grid, *item))
+            .collect()
+    }
+
+    #[test]
+    fn a_shared_picture_names_every_item() {
+        let mut queue = Queue::new();
+        assert!(queue.ask(shared(&[7, 3, 7])).is_empty());
+        assert_eq!(queue.items(&id("a")), [ItemId(7), ItemId(3)]);
+        assert_eq!(queue.items(&id("b")), [] as [ItemId; 0]);
+        start(&mut queue, "a");
+        assert_eq!(queue.next(), None);
+        assert_eq!(queue.finish(&id("a"), None), None);
+        queue.retry(ItemId(3));
+        start(&mut queue, "a");
+    }
+
+    #[test]
+    fn a_missing_picture_with_a_new_item_is_tried_again() {
+        let mut queue = Queue::new();
+        assert!(queue.ask(shared(&[1])).is_empty());
+        start(&mut queue, "a");
+        assert_eq!(queue.finish(&id("a"), None), None);
+        assert!(queue.ask(shared(&[1, 2])).is_empty());
+        start(&mut queue, "a");
+        assert_eq!(queue.finish(&id("a"), None), None);
+
+        // The same items, and then one fewer: nothing new.
+        assert!(queue.ask(shared(&[2, 1])).is_empty());
+        assert_eq!(queue.next(), None);
+        assert!(queue.ask(shared(&[2])).is_empty());
+        assert_eq!(queue.next(), None);
+        queue.retry(ItemId(1));
+        assert_eq!(queue.next(), None, "the item that left");
+
+        // Another item in its place is a new one.
+        assert!(queue.ask(shared(&[5])).is_empty());
+        start(&mut queue, "a");
+    }
+
+    #[test]
+    fn a_kept_entry_has_the_items_of_the_new_list() {
+        let mut queue = Queue::new();
+        assert!(queue.ask(shared(&[1])).is_empty());
+        start(&mut queue, "a");
+        assert!(queue.ask(shared(&[5])).is_empty());
+        assert_eq!(queue.items(&id("a")), [ItemId(5)]);
+        queue.retry(ItemId(1));
+        assert_eq!(queue.finish(&id("a"), None), None);
+        assert_eq!(queue.next(), None);
+        queue.retry(ItemId(5));
+        start(&mut queue, "a");
+
+        // A new item does not throw away what is ready.
+        ready(&mut queue, "a", 3);
+        assert!(queue.ask(shared(&[5, 6])).is_empty());
+        assert_eq!(take(&mut queue, 100, 64), ["a"]);
     }
 
     #[test]
