@@ -4,6 +4,11 @@ Status: built on `feat/db-user-tables` under the owner's delegation, 2026-12-24.
 judgement call. Basis: [ADR-0027](../../adr/0027-data-lifecycle.md), [ADR-0062](../../adr/0062-item-keys-and-file-identity.md) and the
 [database foundation](2026-12-24-koma-db-foundation-design.md).
 
+**Note, 2026-12-29:** step 11, pull request 4 ([plan](../plans/2026-12-29-phase1-step11-4-db-writes.md)) removes `set_watched(key, bool)`; marks are set by item
+through `Databases` ([README](../../../crates/koma-db/README.md)). A row of `choices` can also hold the item's own `file:`
+or `name:` key, for a file or show that the user keeps without a match, and taking a match back deletes the rows of that
+match ([ADR-0070](../../adr/0070-the-files-own-details-as-a-choice.md)).
+
 ## 1. Scope
 `user.db` gets its tables for sources, folders, the state of items and settings, and `koma-db` the calls that read and write them.
 `koma-core` gets the types they share. Nothing calls them yet.
