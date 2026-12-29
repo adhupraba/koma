@@ -930,9 +930,9 @@ impl Databases {
     ///
     /// A match or new content may have given the item another key since. Its history gets the same only while it is
     /// still what the mark left there, so that what was watched under the match is not lost: at no position, marked the
-    /// same way, with the time from before the mark. The mark can therefore stay under the new key, and history there
-    /// that is only a mark by hand, made the same way, is still replaced. The mark of an item that has gone into another
-    /// one since stays with that one.
+    /// same way, with the time from before the mark. The mark can therefore stay under the new key. History there that is
+    /// older than the last play before the mark, or only a mark by hand made the same way, can still be replaced. The
+    /// mark of an item that has gone into another one since stays with that one.
     ///
     /// # Errors
     /// See [`UserDb`](crate::UserDb).

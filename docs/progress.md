@@ -129,7 +129,7 @@ Step 11, database writes (`feat/db-writes-step11`, 2026-12-29):
 - Limit of taking a match back: if no file of the item ever had a fingerprint, there is no key to copy the history to, and it stays under the match.
 - Limit of "None": the choice of an episode is stored with its number, so a new name with another number loses it, and so does a file that is renamed before its first fingerprint.
 - Limit of marks: a mark that is made while a batch changes the key of the same item can stay under the old key. `keep_name` writes `user.db` near its end and has the same small gap.
-- Limits of undo after a match or new content gave the item another key: the history under that key is put back only while it is still what the mark left (no position, the same mark, the time from before). So the mark can stay there after Undo, and history there that is only a mark by hand, made the same way, is still replaced.
+- Limits of undo after a match or new content gave the item another key: the history under that key is put back only while it is still what the mark left (no position, the same mark, the time from before). So the mark can stay there after Undo, and history there that is older than the last play before the mark, or only a mark by hand, made the same way, can still be replaced.
 - Limits of "None" ([ADR-0062](adr/0062-item-keys-and-file-identity.md)): watched wins when the history moves to the key of the content, so a film that was marked as not watched under the match can be watched again, and the two episodes of a double episode share one mark and position afterwards.
 - A film whose parts have the same content gets one version for each copy of them, and a copy of the second part does not join the copy of the first.
 

@@ -1104,7 +1104,7 @@ taken in turn, load average 2.0 to 4.8 at the start of a run:
 |---|---|---|---|
 | Writing 10,000 items | 7.5 s | 10.6 s | 9.9 s |
 | Writing 50,000 items | 37.4 s | 52.3 s | 52.3 s |
-| Two shows of 5,000 episodes made one, in the 10,000 library | 16 ms | 5.0 s | 141 ms |
+| Two shows of 5,000 episodes made one, in the 10,000 library | 16 ms | 5.0 s | 141 ms (42 ms in a later run) |
 | The same in the 50,000 library | 16 ms | 5.0 s | 41 ms |
 | Cleaning up their 10,000 files, 10,000 library | 2.4 s | 9.1 s | 3.5 s |
 | The same in the 50,000 library | 2.7 s | 9.6 s | 3.4 s |
