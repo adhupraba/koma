@@ -112,21 +112,25 @@ impl<'a> Pictures<'a> {
             return Err(PictureError::Unavailable);
         }
         let request = HttpRequest::get(provider, address).with_max_bytes(MAX_IMAGE_BYTES);
-        let answer = match self.http.send(&request, interrupt) {
-            Ok(response) if response.status == 200 => Ok(response.body),
-            Ok(response) => Err(of_status(response.status)),
+        // Besides the answer: whether the host itself cannot be reached, and not only this picture.
+        let (answer, unreachable) = match self.http.send(&request, interrupt) {
+            Ok(response) if response.status == 200 => (Ok(response.body), false),
+            Ok(response) => {
+                let gateway = matches!(response.status, 429 | 502..=504);
+                (Err(of_status(response.status)), gateway)
+            }
             // The switch for offline mode answers at once: no host was tried.
             Err(NetError::Offline) => return Err(PictureError::Unavailable),
-            Err(error) => Err(of_net(&error)),
+            Err(error) => {
+                let kind = of_net(&error);
+                let unreachable = kind == PictureError::Unavailable;
+                (Err(kind), unreachable)
+            }
         };
-        match &answer {
-            Ok(_) => {
-                self.silent().remove(&provider);
-            }
-            Err(PictureError::Unavailable) => {
-                self.silent().insert(provider, Instant::now());
-            }
-            Err(_) => {}
+        if answer.is_ok() {
+            self.silent().remove(&provider);
+        } else if unreachable {
+            self.silent().insert(provider, Instant::now());
         }
         answer
     }
@@ -150,18 +154,21 @@ impl PictureStore for Pictures<'_> {
         {
             return Ok(kept.clone());
         }
-        match self.load(provider, address.as_str(), interrupt) {
-            Ok(bytes) => {
+        let loaded = self
+            .load(provider, address.as_str(), interrupt)
+            .and_then(|bytes| {
                 let (bytes, asset) = prepare(&bytes)?;
                 self.store
                     .put(url, 200, &bytes, KEEP_DETAILS_FOR, now)
                     .map_err(|error| unwritten(&error))?;
                 Ok(picture(key, asset))
-            }
+            });
+        // A picture that cannot be loaded or written now is still the stored one.
+        match loaded {
             Err(PictureError::Unavailable) => stored
                 .map(|(kept, _)| kept)
                 .ok_or(PictureError::Unavailable),
-            Err(error) => Err(error),
+            answer => answer,
         }
     }
 
@@ -781,6 +788,66 @@ mod tests {
             rig.http.push_ok(OTHER, png(RED));
             assert!(pictures.keep_url(POSTER, &Interrupt::new()).is_err());
             assert!(pictures.keep_url(OTHER, &Interrupt::new()).is_ok());
+        }
+    }
+
+    /// Puts a folder where the stored picture of `target` is while it is asked for, so that it cannot be written.
+    struct Blocking<'a> {
+        inner: &'a FakeHttpClient,
+        target: std::path::PathBuf,
+    }
+
+    impl HttpClient for Blocking<'_> {
+        fn send(
+            &self,
+            request: &HttpRequest,
+            interrupt: &Interrupt,
+        ) -> Result<HttpResponse, NetError> {
+            std::fs::remove_file(&self.target).unwrap();
+            std::fs::create_dir(&self.target).unwrap();
+            self.inner.send(request, interrupt)
+        }
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_written_again_stays_the_stored_one() {
+        let rig = rig();
+        rig.stored(POSTER, &png(BLUE), 48);
+        rig.http.push_ok(POSTER, png(RED));
+        let name = format!("{}.cache", DiskCache::name_of(POSTER));
+        let http = Blocking {
+            inner: &rig.http,
+            target: rig.dir.path().join("artwork").join(name),
+        };
+        let pictures = Pictures::new(&http, &rig.store);
+        assert_eq!(
+            pictures.keep_url(POSTER, &Interrupt::new()),
+            Ok(of_url(POSTER, &png(BLUE)))
+        );
+        assert_eq!(rig.asked(), [POSTER]);
+    }
+
+    #[test]
+    fn only_some_answers_leave_a_host_alone() {
+        for (status, alone) in [
+            (428, false),
+            (429, true),
+            (500, false),
+            (501, false),
+            (502, true),
+            (503, true),
+            (504, true),
+            (505, false),
+            (599, false),
+        ] {
+            let rig = rig();
+            let pictures = rig.pictures();
+            rig.http.push(Ok(answer(status, Vec::new())));
+            rig.http.push_ok(OTHER, png(RED));
+            assert!(pictures.keep_url(POSTER, &Interrupt::new()).is_err());
+            let next = pictures.keep_url(OTHER, &Interrupt::new());
+            assert_eq!(next.is_err(), alone, "{status}");
+            assert_eq!(rig.asked().len(), if alone { 1 } else { 2 }, "{status}");
         }
     }
 

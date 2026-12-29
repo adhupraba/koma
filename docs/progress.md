@@ -132,8 +132,6 @@ Step 11, NFO files and providers (`feat/enrich-metadata-step11`, 2026-12-29):
 Step 11, contracts and picture store (`feat/enrich-pictures-step11`, 2026-12-29):
 - Pull request 5c: `FakeDetails` cannot change the key of an item while it is asked, which the test `a_match_that_changed_meanwhile_is_not_overwritten` of the plan needs, and it answers a `local_only` request with what was set for no id.
 - Merge condition of pull request 7: the job thread does not start without `queue_old_details` and a sweep of both caches, the first time five minutes after the start and then once a day.
-- Pull request 5c or 7: when a picture is loaded again and writing it fails, the answer is `Unavailable`, although an older copy is stored. Fall back to the stored one.
-- Pull request 5c or 7: one answer with any status from 500 to 599 leaves its host alone for 5 minutes. Only network errors, 429 and 502 to 504 should.
 - Pull request 7: with a clock far in the past a sweep removes every entry that has an end, and `queue_old_details` counts all details as old ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)). Neither may run right at the start. `sweep` and `clear` answer `NotFound` while the folder is missing, which is no failure there.
 - Limit: a JPEG that is cut off is accepted and stored: a JPEG of 640 x 480 px cut from 91,850 to 700 bytes still decoded (checked 2026-12-29).
 - Pull request 7: nothing calls `DiskCache::sweep` yet, so an expired entry that nobody reads stays on disk ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)). One `DiskCache` of the folder `artwork` is opened and cloned, and one `Pictures` serves all, or the counted size and the silent hosts are not shared.

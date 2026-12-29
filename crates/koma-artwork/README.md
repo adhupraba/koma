@@ -28,11 +28,12 @@ colours, 256 MiB VRAM LRU budget tracking, and the store that fetches, checks an
   and written again, as JPEG with quality 90 or as PNG when a pixel is transparent; if that copy is not shorter, the
   picture is stored as it came. So a stored picture can still be larger than 1920 px.
 - A picture from the network is stored under the SHA-256 of its address for 180 days. One that was stored less than a
-  day ago is not loaded again; an older one is used when loading fails with `Unavailable`. A stored picture that does
-  not decode counts as absent. A picture of the user is stored under the SHA-256 of the stored bytes, without an end;
+  day ago is not loaded again; an older one is used when loading or writing fails with `Unavailable`. A stored
+  picture that does not decode counts as absent. A picture of the user is stored under the SHA-256 of the stored bytes, without an end;
   its file may have at most 32 MiB.
-- After a host could not be reached (also a `429` or `5xx`), it is sent nothing for 5 minutes. Offline mode, a
-  refused address, a missing picture and an interrupt silence no host.
+- After a network error or an answer `429`, `502`, `503` or `504`, a host is sent nothing for 5 minutes. Offline
+  mode, a refused address, a missing picture, another `5xx` (which tells only of that picture) and an interrupt silence
+  no host.
 - One `Pictures` and one `DiskCache` of the folder `artwork` serve the whole program. Errors and logs hold no address,
   path or image content (ADR-0028).
 - `BlurHash` is computed from a copy of at most `32 × 32`.
