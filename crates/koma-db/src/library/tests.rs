@@ -2951,6 +2951,7 @@ const CHANGES: &[Change] = &[
         let path = library.path("d");
         library.databases.write(day(205), |batch| {
             let _ = batch.item_key(ItemId(1))?;
+            let _ = batch.item_is(ItemId(1), None, koma_core::MatchState::None)?;
             batch.enqueue_matches_for_file(&path)
         })
     },

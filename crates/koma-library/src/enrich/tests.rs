@@ -1416,6 +1416,28 @@ fn a_source_that_goes_away_while_a_picture_is_read() {
 }
 
 #[test]
+fn a_picture_of_the_user_stays_while_the_drive_is_away() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    let (media, details, pictures) = (beside(&["poster.jpg"]), knows(), FakePictures::new());
+    assert_eq!(
+        run(&media, &details, &pictures).at(&db, ts(9)),
+        completed(item)
+    );
+    queue(&db, item);
+    let media = Faulty {
+        read: Some(SourceError::Unavailable),
+        ..faulty(beside(&["poster.jpg"]))
+    };
+    assert_eq!(
+        run(&media, &details, &pictures).at(&db, ts(100)),
+        deferred(item)
+    );
+    assert_eq!(stored(&db, item).poster_hash, file_key(b"poster.jpg"));
+    assert_eq!(saved(&db, item), Saved::Provider(ts(9)));
+}
+
+#[test]
 fn an_nfo_with_only_an_imdb_id_does_not_undo_fix_match() {
     // The source of details leaves such a file out. It needs the match, the choice and the file, also offline.
     for details in [knows(), offline()] {
@@ -1560,7 +1582,7 @@ fn an_interrupt_in_each_step_leaves_the_job_ready() {
     let file_stopped =
         FakePictures::new().with_file_error(b"poster.jpg", PictureError::Interrupted);
     let (stopped, known) = (stopped(), knows());
-    let steps: [(&dyn MediaSource, &dyn DetailsSource, FakePictures); 8] = [
+    let steps: [(&dyn MediaSource, &dyn DetailsSource, FakePictures); 10] = [
         (&listing, &known, store()),
         (&nfo, &known, store()),
         (&plain, &stopped, store()),
@@ -1568,6 +1590,8 @@ fn an_interrupt_in_each_step_leaves_the_job_ready() {
         (&picture, &known, store()),
         (&with_poster, &known, file_stopped),
         (&plain, &known, url_stopped("poster")),
+        (&plain, &known, url_stopped("backdrop")),
+        (&plain, &known, url_stopped("logo")),
         (&plain, &known, url_stopped("photo")),
     ];
     for (number, (media, details, pictures)) in steps.into_iter().enumerate() {

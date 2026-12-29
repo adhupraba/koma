@@ -1125,6 +1125,16 @@ fn saves_and_reads_details(lib: &Library, item: ItemId) {
     assert_eq!(details.saved, Saved::Provider(day(2)));
     assert!(store.item_metadata(item).unwrap().is_some());
     assert_eq!(store.item_metadata(ItemId(999)).unwrap(), None);
+    // The job's own two calls: another state is another item, and a run for a picture is counted.
+    let job = || store.next_job(day(2), &[JobKind::Enrich], None).unwrap();
+    let waiting = job().unwrap();
+    store
+        .write_jobs(day(2), &mut |batch| {
+            assert!(!batch.item_is(item, Some(&ItemKey::movie(99)), MatchState::Chosen)?);
+            batch.count_miss(waiting.id)
+        })
+        .unwrap();
+    assert_eq!(job().unwrap().misses, waiting.misses + 1);
     assert!(
         !store
             .folder_is_shared(item, lib.source, None, false)
@@ -2108,6 +2118,26 @@ fn a_folder_with_another_title_below_it_is_shared() {
     assert!(!shared(&lib, film, Some("Bloom/Extra Film")));
     // An episode in the folder of a film is another title.
     assert!(shared(&lib, film, Some("Bloom")));
+}
+
+#[test]
+fn details_of_files_that_cannot_be_read_are_an_error() {
+    let lib = Library::new();
+    let (_, film) = lib.add_film("a.mkv", stat(1, day(1)));
+    // The files are read after the item.
+    let left = Arc::new(AtomicUsize::new(0));
+    fail_first(&lib.databases, &left);
+    left.store(2, Ordering::SeqCst);
+    assert!(lib.databases.details_item(film).is_err());
+    left.store(0, Ordering::SeqCst);
+    let sql = "UPDATE files SET path = '../a.mkv'";
+    sqlite::lock(&lib.databases.library)
+        .execute(sql, [])
+        .unwrap();
+    assert!(matches!(
+        lib.databases.details_item(film),
+        Err(DbError::UnknownValue(DbFile::Library))
+    ));
 }
 
 #[test]

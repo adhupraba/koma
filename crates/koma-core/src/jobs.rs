@@ -525,6 +525,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn details_wait_behind_matching() {
+        let order = job_priority::DETAILS.cmp(&job_priority::NORMAL);
+        assert_eq!(order, std::cmp::Ordering::Less);
+    }
+
+    #[test]
     fn hdr_kind_defaults_to_sdr() {
         assert_eq!(HdrKind::default(), HdrKind::Sdr);
     }

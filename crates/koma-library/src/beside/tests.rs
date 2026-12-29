@@ -10,6 +10,7 @@ use koma_db::Databases;
 use tempfile::TempDir;
 
 use super::*;
+use crate::jobs::tests::InterceptStore;
 
 struct Library {
     // Dropped before `_dir` so Windows can remove the temporary directory.
@@ -471,6 +472,59 @@ fn only_another_show_makes_the_nfo_of_a_show_folder_unclear() {
     let other = library.show("Reed");
     library.episode(other, 1, "Bloom/Reed/1.mkv");
     assert_eq!(library.beside(show, &media), expected(NOTHING));
+}
+
+#[test]
+fn folders_of_two_sources_are_two_folders() {
+    let library = Library::new();
+    let other = library
+        .databases
+        .user()
+        .add_source("More", "/more")
+        .unwrap();
+    let film = library.film("Glass", &["Glass/a.mkv"]);
+    library
+        .databases
+        .write(UNIX_EPOCH, |batch| {
+            let stat = FileStat {
+                size: 1,
+                modified: UNIX_EPOCH + Duration::from_secs(1),
+            };
+            let path = VPath::new(other, "Glass/b.mkv").unwrap();
+            let copy = batch.save_file(&path, stat)?;
+            batch.add_part(film, copy, 2)
+        })
+        .unwrap();
+    let here = source(&["Glass/a.mkv"]);
+    let there = source(&["Glass/b.mkv", "Glass/poster.jpg"]);
+    let lookup = |id: SourceId| {
+        let media: &dyn MediaSource = if id == other { &there } else { &here };
+        Some(media)
+    };
+    let found = look(&library.databases, &lookup, &library.item(film)).unwrap();
+    let poster = found.poster.unwrap();
+    assert_eq!(
+        (poster.source(), poster.path()),
+        (other, "Glass/poster.jpg")
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_be_asked_about_is_an_error() {
+    let library = Library::new();
+    let show = library.show("Bloom");
+    library.episode(show, 1, "Bloom/1.mkv");
+    library.film("Tide", &["Bloom/Extras/Tide.mkv"]);
+    let media = source(&["Bloom/1.mkv", "Bloom/poster.jpg"]);
+    let lookup = |_: SourceId| Some(&media as &dyn MediaSource);
+    let item = library.item(show);
+    // Whether it is shared, and then whether by another show.
+    for call in [1, 2] {
+        let store = InterceptStore::new(&library.databases);
+        store.fail_on_call(call);
+        let looked = look(&store, &lookup, &item);
+        assert!(matches!(looked, Err(LookError::Store(_))), "call {call}");
+    }
 }
 
 #[test]
