@@ -72,6 +72,13 @@ impl Library {
         })
     }
 
+    fn episodes(&self) -> Vec<ItemId> {
+        let library = sqlite::lock(&self.databases.library);
+        let sql = "SELECT id FROM items WHERE kind = 'episode' ORDER BY id";
+        let ids = all(&library, sql, [], |row| row.get(0)).unwrap();
+        ids.into_iter().map(ItemId).collect()
+    }
+
     fn jobs_count(&self) -> i64 {
         let lib = sqlite::lock(&self.databases.library);
         lib.query_one("SELECT count(*) FROM jobs", [], |row| row.get(0))
@@ -1164,7 +1171,8 @@ fn databases_work_through_the_job_store_trait() {
         })
         .unwrap_err();
     assert_eq!(err, StoreError::Failed("abort".to_owned()));
-    assert_eq!(lib.jobs_count(), 0);
+    // Only the details of the matched film wait.
+    assert_eq!(lib.jobs_count(), 1);
 
     // Read and begin-batch errors map to StoreError.
     let left = Arc::new(AtomicUsize::new(0));
@@ -1190,4 +1198,283 @@ fn databases_work_through_the_job_store_trait() {
         to_store_error(DbError::Damaged(DbFile::Library)),
         StoreError::Damaged
     );
+}
+
+/// The enrichment jobs, as `(target, priority, attempts, not_before)`, by target.
+fn detail_jobs(lib: &Library) -> Vec<(i64, i64, i64, i64)> {
+    let library = sqlite::lock(&lib.databases.library);
+    let sql = "SELECT target, priority, attempts, not_before FROM jobs WHERE kind = 'enrich' ORDER BY target";
+    all(&library, sql, [], |row| {
+        <(i64, i64, i64, i64)>::try_from(row)
+    })
+    .unwrap()
+}
+
+/// The items that wait for their details.
+fn queued(lib: &Library) -> Vec<ItemId> {
+    let jobs = detail_jobs(lib).into_iter();
+    jobs.map(|job| ItemId(job.0)).collect()
+}
+
+fn forget_jobs(lib: &Library) {
+    let library = sqlite::lock(&lib.databases.library);
+    library.execute("DELETE FROM jobs", []).unwrap();
+}
+
+fn matched(lib: &Library, item: ItemId, key: &ItemKey, by_user: bool) {
+    lib.write(day(1), |batch| batch.set_match(item, key, by_user));
+}
+
+fn item_of(lib: &Library, file: FileId) -> ItemId {
+    let library = sqlite::lock(&lib.databases.library);
+    let sql = "SELECT item FROM item_files WHERE file = ?1";
+    ItemId(library.query_one(sql, [file.0], |row| row.get(0)).unwrap())
+}
+
+fn fingerprinted(lib: &Library, file: FileId, content: u8) {
+    let stat = stat(content.into(), day(1));
+    assert!(lib.write(day(1), |batch| {
+        batch.set_fingerprint(file, stat, &[content; 32])
+    }));
+}
+
+fn add_show(lib: &Library, name: &str) -> ItemId {
+    let key = ItemKey::unmatched_show(name, None).unwrap();
+    lib.write(day(1), |batch| batch.add_show(&key, name, None))
+}
+
+/// An episode with a file of its own, fingerprinted with `content`.
+fn add_numbered(
+    lib: &Library,
+    show: ItemId,
+    season: Option<u16>,
+    episode: u16,
+    content: u8,
+) -> (FileId, ItemId) {
+    let added = lib.write(day(1), |batch| {
+        let file = batch.save_file(
+            &lib.path(&format!("{content}.mkv")),
+            stat(content.into(), day(1)),
+        )?;
+        let kind = ItemKind::Episode {
+            show,
+            season,
+            episode,
+        };
+        let item = batch.add_item(kind, "Pilot", None)?;
+        batch.add_part(item, file, 1)?;
+        Ok((file, item))
+    });
+    fingerprinted(lib, added.0, content);
+    added
+}
+
+#[test]
+fn a_match_queues_the_details() {
+    let lib = Library::new();
+    let (_, film) = lib.add_film("a", stat(1, day(1)));
+    assert_eq!(queued(&lib), []);
+    matched(&lib, film, &ItemKey::movie(7), false);
+    assert_eq!(detail_jobs(&lib), [(film.0, -10, 0, 0)]);
+    let show = add_show(&lib, "bloom");
+    assert_eq!(queued(&lib), [film]);
+    matched(&lib, show, &ItemKey::show(7), true);
+    assert_eq!(queued(&lib), [film, show]);
+    // Also for an item that has its match from the start, which no call makes today.
+    let sql = "INSERT INTO items (kind, title, sort_title, added, state) VALUES ('film', 'b', 'b', 0, 'chosen')
+        RETURNING id";
+    let library = sqlite::lock(&lib.databases.library);
+    let born = ItemId(library.query_one(sql, [], |row| row.get(0)).unwrap());
+    drop(library);
+    assert_eq!(queued(&lib), [film, show, born]);
+}
+
+#[test]
+fn an_episode_sent_to_review_keeps_the_wait_of_its_job() {
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    let (_, episode) = add_numbered(&lib, show, Some(1), 1, 1);
+    let library = sqlite::lock(&lib.databases.library);
+    let sql = "UPDATE jobs SET attempts = 4, not_before = 5000 WHERE kind = 'enrich'";
+    library.execute(sql, []).unwrap();
+    drop(library);
+    lib.write(day(1), |batch| batch.needs_review(episode));
+    assert_eq!(detail_jobs(&lib), [(episode.0, -10, 4, 5000)]);
+}
+
+#[test]
+fn another_match_queues_them_again() {
+    let lib = Library::new();
+    let (_, film) = lib.add_film("a", stat(1, day(1)));
+    matched(&lib, film, &ItemKey::movie(7), false);
+    forget_jobs(&lib);
+    matched(&lib, film, &ItemKey::movie(8), true);
+    assert_eq!(queued(&lib), [film]);
+    // Also when both are chosen.
+    forget_jobs(&lib);
+    matched(&lib, film, &ItemKey::movie(9), true);
+    assert_eq!(queued(&lib), [film]);
+}
+
+#[test]
+fn keeping_the_name_queues_them() {
+    let lib = Library::new();
+    let (video, film) = lib.add_film("a", stat(1, day(1)));
+    fingerprinted(&lib, video, 1);
+    lib.write(day(1), |batch| batch.needs_review(film));
+    assert_eq!(queued(&lib), []);
+    // Without a match the key stays, and only the state says that the user keeps the video's details.
+    lib.write(day(1), |batch| batch.keep_name(film));
+    assert_eq!(queued(&lib), [film]);
+    // The same for a film that was never sent to review.
+    let (_, fresh) = lib.add_film("b", stat(2, day(1)));
+    lib.write(day(1), |batch| batch.keep_name(fresh));
+    assert_eq!(queued(&lib), [film, fresh]);
+    forget_jobs(&lib);
+    // A match that is taken back changes the key.
+    matched(&lib, film, &ItemKey::movie(7), true);
+    forget_jobs(&lib);
+    lib.write(day(1), |batch| batch.keep_name(film));
+    assert_eq!(queued(&lib), [film]);
+    let show = add_show(&lib, "bloom");
+    lib.write(day(1), |batch| batch.keep_name(show));
+    assert_eq!(queued(&lib), [film, show]);
+}
+
+#[test]
+fn a_film_without_a_match_queues_nothing() {
+    let lib = Library::new();
+    let (video, film) = lib.add_film("a", stat(1, day(1)));
+    assert_eq!(queued(&lib), []);
+    fingerprinted(&lib, video, 1);
+    assert_eq!(queued(&lib), []);
+    lib.write(day(1), |batch| batch.needs_review(film));
+    assert_eq!(queued(&lib), []);
+    // New content under the name of a chosen film takes the match back.
+    matched(&lib, film, &ItemKey::movie(7), true);
+    forget_jobs(&lib);
+    lib.write(day(2), |batch| {
+        batch.save_file(&lib.path("a"), stat(2, day(2)))
+    });
+    assert!(lib.write(day(2), |batch| {
+        batch.set_fingerprint(video, stat(2, day(2)), &[2; 32])
+    }));
+    let new = item_of(&lib, video);
+    assert_ne!(new, film);
+    assert_eq!(queued(&lib), []);
+}
+
+#[test]
+fn every_new_episode_queues_its_details() {
+    let lib = Library::new();
+    let shows = ["none", "review", "found", "chosen"].map(|name| add_show(&lib, name));
+    lib.write(day(1), |batch| batch.needs_review(shows[1]));
+    matched(&lib, shows[2], &ItemKey::show(2), false);
+    matched(&lib, shows[3], &ItemKey::show(3), true);
+    forget_jobs(&lib);
+    let mut episodes = Vec::new();
+    for (content, show) in (1..).zip(shows) {
+        episodes.push(add_numbered(&lib, show, Some(1), 1, content).1);
+    }
+    episodes.push(add_numbered(&lib, shows[0], None, 2, 9).1);
+    lib.write(day(1), |batch| {
+        let other = batch.add_item(ItemKind::Other, "clip", None)?;
+        episodes.push(other);
+        Ok(())
+    });
+    assert_eq!(queued(&lib), episodes);
+    assert!(detail_jobs(&lib).iter().all(|job| job.1 == -10));
+}
+
+#[test]
+fn an_episode_that_is_split_off_queues_its_details() {
+    // By a match of the show that is taken back: the second version is new, without a match.
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    matched(&lib, show, &ItemKey::show(7), false);
+    let (_, first) = add_numbered(&lib, show, Some(1), 1, 1);
+    let (_, second) = add_numbered(&lib, show, Some(1), 1, 2);
+    let key = ItemKey::episode(7, 1, 1);
+    matched(&lib, first, &key, false);
+    matched(&lib, second, &key, false);
+    forget_jobs(&lib);
+    lib.write(day(1), |batch| batch.keep_name(show));
+    let episodes = lib.episodes();
+    assert_eq!(episodes.len(), 2);
+    let mut expected = episodes.clone();
+    expected.insert(0, show);
+    expected.sort_by_key(|item| item.0);
+    assert_eq!(queued(&lib), expected);
+
+    // By a choice: new content under one of the two versions of a chosen episode.
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    let (_, first) = add_numbered(&lib, show, Some(1), 1, 1);
+    let (file, second) = add_numbered(&lib, show, Some(1), 1, 2);
+    matched(&lib, first, &key, true);
+    matched(&lib, second, &key, true);
+    forget_jobs(&lib);
+    lib.write(day(2), |batch| {
+        batch.save_file(&lib.path("2.mkv"), stat(3, day(2)))
+    });
+    assert!(lib.write(day(2), |batch| {
+        batch.set_fingerprint(file, stat(3, day(2)), &[3; 32])
+    }));
+    let new = item_of(&lib, file);
+    assert_ne!(new, first);
+    assert!(queued(&lib).contains(&new));
+}
+
+#[test]
+fn episodes_of_a_show_that_is_taken_back_queue_theirs() {
+    let lib = Library::new();
+    let show = add_show(&lib, "bloom");
+    matched(&lib, show, &ItemKey::show(7), false);
+    let (_, first) = add_numbered(&lib, show, Some(1), 1, 1);
+    let (_, second) = add_numbered(&lib, show, Some(1), 2, 2);
+    matched(&lib, first, &ItemKey::episode(7, 1, 1), false);
+    matched(&lib, second, &ItemKey::episode(7, 1, 2), false);
+    forget_jobs(&lib);
+    lib.write(day(1), |batch| batch.keep_name(show));
+    assert_eq!(queued(&lib), [show, first, second]);
+}
+
+#[test]
+fn details_wait_behind_matches() {
+    let lib = Library::new();
+    let (_, film) = lib.add_film("a", stat(1, day(1)));
+    matched(&lib, film, &ItemKey::movie(7), false);
+    let priority = detail_jobs(&lib)[0].1;
+    assert!(priority < i64::from(job_priority::NORMAL));
+}
+
+#[test]
+fn choosing_what_was_found_queues_nothing() {
+    let lib = Library::new();
+    let (_, film) = lib.add_film("a", stat(1, day(1)));
+    let (_, other) = lib.add_film("b", stat(2, day(1)));
+    matched(&lib, film, &ItemKey::movie(7), false);
+    matched(&lib, other, &ItemKey::movie(8), true);
+    forget_jobs(&lib);
+    matched(&lib, film, &ItemKey::movie(7), true);
+    matched(&lib, film, &ItemKey::movie(7), true);
+    matched(&lib, other, &ItemKey::movie(8), true);
+    assert_eq!(queued(&lib), []);
+}
+
+#[test]
+fn a_waiting_job_starts_anew_with_another_match() {
+    let lib = Library::new();
+    let (_, film) = lib.add_film("a", stat(1, day(1)));
+    matched(&lib, film, &ItemKey::movie(7), false);
+    let wait = |lib: &Library| {
+        let library = sqlite::lock(&lib.databases.library);
+        let sql = "UPDATE jobs SET attempts = 4, not_before = 5000 WHERE kind = 'enrich'";
+        library.execute(sql, []).unwrap();
+    };
+    wait(&lib);
+    matched(&lib, film, &ItemKey::movie(7), true);
+    assert_eq!(detail_jobs(&lib), [(film.0, -10, 4, 5000)]);
+    matched(&lib, film, &ItemKey::movie(8), true);
+    assert_eq!(detail_jobs(&lib), [(film.0, -10, 0, 0)]);
 }

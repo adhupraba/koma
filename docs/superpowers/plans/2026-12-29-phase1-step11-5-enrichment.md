@@ -390,8 +390,8 @@ impl DetailsSource for Catalogue<'_> { … }
 ### Task 9: Version 4 of `library.db` (`koma-db`)
 **Files:** `crates/koma-db/src/schema.rs`, new `crates/koma-db/tests/fixtures/library-v3.sql`, `crates/koma-db/src/databases/tests.rs`
 
-- [ ] First the fixture of version 3, from the merged `main`, with a matched film, a film in review and one in the state `none`, an "other" video, a show in review with an episode without a season, and jobs of all three kinds, one with attempts and a time.
-- [ ] The fourth entry. The order matters (What Was Checked):
+- [x] First the fixture of version 3, from the merged `main`, with a matched film, a film in review and one in the state `none`, an "other" video, a show in review with an episode without a season, and jobs of all three kinds, one with attempts and a time.
+- [x] The fourth entry. The order matters (What Was Checked):
 
 ```sql
 -- enriched is when the details of an item were last saved, in milliseconds since 1970; NULL when they never were.
@@ -434,7 +434,7 @@ INSERT INTO jobs (kind, target, priority) SELECT 'enrich', id, -10 FROM items
 WHERE kind IN ('episode', 'other') OR state IN ('found', 'chosen');
 ```
 
-- [ ] `databases/tests.rs`: `LATER`, the number of the refused newer version, and the test that opens the new fixture.
+- [x] `databases/tests.rs`: `LATER`, the number of the refused newer version, and the test that opens the new fixture.
 
 **Tests:** `version_3_keeps_its_jobs` (every column, and the next id goes on), `version_4_queues_what_has_no_details_yet` (the matched film, the "other" video and the episode; not the show and the films in `review` and `none`), `old_jobs_still_go_with_their_file_and_item`, `a_changed_file_still_starts_its_jobs_anew`, and one for each case of D8 through the public calls: `a_match_queues_the_details`, `another_match_queues_them_again`, `keeping_the_name_queues_them`, `a_film_without_a_match_queues_nothing` (scanned, sent to review, taken back), `every_new_episode_queues_its_details` (its show in each of the four states, and without a season), `an_episode_that_is_split_off_queues_its_details` (by `unmatch`, state `none`, and by a choice), `episodes_of_a_show_that_is_taken_back_queue_theirs`, `details_wait_behind_matches`, `choosing_what_was_found_queues_nothing`, `a_waiting_job_starts_anew_with_another_match`.
 

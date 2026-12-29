@@ -208,6 +208,52 @@ pub(crate) const CURRENT: Schemas = Schemas {
             UPDATE items SET added = ifnull((SELECT max(e.added) FROM items e WHERE e.show = items.id), added)
             WHERE id = old.show;
         END;",
+        "-- enriched is when the details of an item were last saved, in milliseconds since 1970; NULL when they never were.
+        ALTER TABLE items ADD COLUMN enriched INTEGER;
+        -- A CHECK cannot be changed, so the table is made anew. Its triggers go first, or the renaming fails.
+        DROP TRIGGER jobs_file_dropped;
+        DROP TRIGGER jobs_item_dropped;
+        DROP TRIGGER jobs_file_changed;
+        CREATE TABLE new_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL CHECK (kind IN ('fingerprint', 'probe', 'match', 'enrich')),
+            target INTEGER NOT NULL,
+            priority INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            not_before INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (kind, target)
+        ) STRICT;
+        INSERT INTO new_jobs SELECT id, kind, target, priority, attempts, not_before FROM jobs;
+        DROP TABLE jobs;
+        ALTER TABLE new_jobs RENAME TO jobs;
+        CREATE INDEX jobs_order ON jobs (priority DESC, id);
+        CREATE TRIGGER jobs_file_dropped AFTER DELETE ON files BEGIN
+            DELETE FROM jobs WHERE kind IN ('fingerprint', 'probe') AND target = old.id;
+        END;
+        CREATE TRIGGER jobs_item_dropped AFTER DELETE ON items BEGIN
+            DELETE FROM jobs WHERE kind IN ('match', 'enrich') AND target = old.id;
+        END;
+        CREATE TRIGGER jobs_file_changed AFTER UPDATE OF size, modified ON files
+        WHEN old.size <> new.size OR old.modified <> new.modified BEGIN
+            UPDATE jobs SET attempts = 0, not_before = 0
+            WHERE kind IN ('fingerprint', 'probe') AND target = new.id;
+        END;
+        -- An episode or other video always gets its details, a film or show only with a match or when it is kept. A job
+        -- that waits after a failure starts anew, because it is about something else. Below matching, so that the match
+        -- comes first.
+        CREATE TRIGGER enrich_added AFTER INSERT ON items
+        WHEN new.kind IN ('episode', 'other') OR new.state IN ('found', 'chosen') BEGIN
+            INSERT INTO jobs (kind, target, priority) VALUES ('enrich', new.id, -10)
+            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0;
+        END;
+        CREATE TRIGGER enrich_changed AFTER UPDATE OF key, state ON items
+        WHEN (new.kind IN ('episode', 'other') OR new.state IN ('found', 'chosen'))
+            AND (old.key IS NOT new.key OR (old.state IN ('none', 'review') AND new.state IN ('found', 'chosen'))) BEGIN
+            INSERT INTO jobs (kind, target, priority) VALUES ('enrich', new.id, -10)
+            ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0;
+        END;
+        INSERT INTO jobs (kind, target, priority) SELECT 'enrich', id, -10 FROM items
+        WHERE kind IN ('episode', 'other') OR state IN ('found', 'chosen');",
     ],
     user: &[
         "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
