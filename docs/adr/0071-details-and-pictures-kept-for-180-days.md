@@ -44,8 +44,12 @@ does the rest is not built yet (step 11, pull requests 5c and 6).
   "longer than the network cache".
 - The user's own pictures and NFO texts have no time limit.
 - The 180 days hold only while Koma runs. An expired entry goes when it is read, or with `DiskCache::sweep`; old details
-  are fetched again when their job is queued. `koma-app` has to call both at the start and once a day (step 11, pull
-  request 7). Until then nothing is fetched by the app at all.
+  are fetched again when their job is queued. `koma-app` has to queue old details at the start and once a day, and to
+  sweep once a day, the first time not right at the start (step 11, pull request 7). Until then nothing is fetched by
+  the app at all.
+- With a clock that is far in the past, every entry that has an end looks as if it came from the future and counts as
+  expired: `sweep` then empties the caches, and reading an entry removes it. The user's own pictures, which have no end,
+  stay. This is why the first sweep waits: a computer may set its clock only after it has started.
 - A picture that is used again because loading it failed keeps the time at which it was loaded, so it can end before the
   details that name it. It then comes back as in decision 4.
 - TMDB ids stay as parts of keys in `library.db` and `user.db`. In `user.db` they stay without an end, because watched

@@ -20,6 +20,9 @@ Every request reveals the computer's IP address to the service, like any interne
 descriptive `User-Agent` with the Koma version and no user identifier. Phase 3 services (for example intro
 markers) are added here before they ship.
 
+The address that Koma asks for a picture is always one of `image.tmdb.org` or `assets.fanart.tv`. Only that first
+address is checked: a redirect from there is followed, to any `https` address.
+
 ## Offline mode
 A setting that stops every request to third-party services in the table above; local files and the user's own
 sources keep working ([ADR-0029](adr/0029-network-tls-and-credentials.md)). At the first start a
@@ -35,8 +38,9 @@ notice says that titles are looked up online, names TMDB and Fanart.tv and point
 - Details and pictures from TMDB and Fanart.tv are kept for at most 180 days
   ([ADR-0071](adr/0071-details-and-pictures-kept-for-180-days.md)). The pictures lie in the folder `artwork` of the
   cache folder, at most 2 GiB; a copy of your own picture files is kept there too, without a time limit. The TMDB
-  numbers in the keys of `library.db` and `user.db` stay. The app itself does not fetch or store any of this yet
-  (step 11).
+  numbers in the keys of `library.db` and `user.db` stay. The 180 days hold only while Koma runs and sweeps the
+  cache: what has grown old on a computer where Koma is not started stays there. The app itself does not fetch, store
+  or sweep any of this yet (step 11).
 - Logs and crash reports, with file names, titles, addresses and secrets redacted
   ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)).
 - Passwords and tokens in the OS credential store, never in the database ([ADR-0029](adr/0029-network-tls-and-credentials.md)).
