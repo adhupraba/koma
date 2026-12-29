@@ -61,7 +61,7 @@ enum Waiting {
 pub struct WatchPlan {
     source: SourceId,
     root: PathBuf,
-    left_out: Vec<SourceFolder>,
+    left_out: BTreeMap<String, VPath>,
     waiting: Waiting,
 }
 
@@ -72,7 +72,7 @@ impl WatchPlan {
         WatchPlan {
             source,
             root,
-            left_out,
+            left_out: excluded(source, left_out),
             waiting: Waiting::Folders(BTreeMap::new()),
         }
     }
@@ -87,8 +87,9 @@ impl WatchPlan {
 
     /// Takes new left-out folders. What was chosen differently has to be looked at, so the whole source waits then.
     pub(crate) fn set_left_out(&mut self, left_out: Vec<SourceFolder>, now: Instant) {
-        if self.left_out != left_out {
-            self.left_out = left_out;
+        let next = excluded(self.source, left_out);
+        if self.left_out != next {
+            self.left_out = next;
             self.push_all(now);
         }
     }
@@ -137,7 +138,7 @@ impl WatchPlan {
             self.push_all(now);
             return;
         };
-        if self.left_out.iter().any(|left| left.leaves_out(&folder)) {
+        if self.left_out.values().any(|left| folder.is_in(left)) {
             return;
         }
         self.push_folder(folder, Changes::at(now));
@@ -215,6 +216,15 @@ impl WatchPlan {
             Waiting::Folders(folders) => folders.values().map(|(_, one)| one.due()).min(),
         }
     }
+}
+
+/// Keeps only the excluded folder paths that belong to `source`, independent of order or favourites.
+fn excluded(source: SourceId, folders: Vec<SourceFolder>) -> BTreeMap<String, VPath> {
+    folders
+        .into_iter()
+        .filter(|folder| !folder.included && folder.path.source() == source)
+        .map(|folder| (folder.path.path().to_owned(), folder.path))
+        .collect()
 }
 
 /// Whether an event can change what a scan finds. Reading a file does not.
@@ -601,5 +611,46 @@ mod tests {
         assert_eq!(plan.next_due(), None);
         created(&mut plan, "Excluded/a.mkv", at(20));
         assert_eq!(plan.take_due(at(30)), folders(&["Excluded"]));
+    }
+
+    #[test]
+    fn favourites_and_folder_order_ask_for_no_scan() {
+        let at = clock();
+        let mut plan = WatchPlan::new(
+            SRC,
+            PathBuf::from("/media"),
+            vec![left_out("Beta"), left_out("Alpha")],
+        );
+        // Toggling favourite on an included folder, toggling favourite on an excluded folder,
+        // reordering excluded folders, and an excluded folder from another source ask for nothing.
+        plan.set_left_out(
+            vec![
+                SourceFolder {
+                    path: vpath("Films"),
+                    included: true,
+                    favourite: true,
+                },
+                SourceFolder {
+                    path: vpath("Alpha"),
+                    included: false,
+                    favourite: true,
+                },
+                SourceFolder {
+                    path: vpath("Beta"),
+                    included: false,
+                    favourite: false,
+                },
+                SourceFolder {
+                    path: VPath::new(SourceId(9), "Other").unwrap(),
+                    included: false,
+                    favourite: false,
+                },
+            ],
+            at(0),
+        );
+        assert_eq!(plan.next_due(), None);
+        created(&mut plan, "Alpha/a.mkv", at(0));
+        created(&mut plan, "Other/a.mkv", at(0));
+        assert_eq!(plan.take_due(at(10)), folders(&["Other"]));
     }
 }
