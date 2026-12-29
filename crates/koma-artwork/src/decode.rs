@@ -324,6 +324,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_picture_that_would_need_more_than_32_mib_is_refused() {
+        // One byte a pixel as it is read from the file, four when it is shown.
+        let mut bytes = Cursor::new(Vec::new());
+        image::GrayImage::new(3600, 2600)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        assert_eq!(shrink(&bytes).err(), Some(ArtworkError::Limit));
+        let shown = decode_and_resize(&bytes, SizeBucket::Shelf, 1.0);
+        assert_eq!(shown.err(), Some(ArtworkError::Limit));
+    }
+
+    #[test]
     fn target_pixels_clamps_scale_and_covers_buckets() {
         assert_eq!(target_pixels(SizeBucket::Shelf, 1.0), (200, 300));
         assert_eq!(target_pixels(SizeBucket::Grid, 2.0), (520, 780));

@@ -787,7 +787,10 @@ mod tests {
     fn a_full_disk_is_unavailable() {
         let rig = rig();
         let pictures = rig.pictures();
-        std::fs::remove_dir_all(rig.dir.path().join("artwork")).unwrap();
+        // A file in the place of the folder: nothing can be written there.
+        let folder = rig.dir.path().join("artwork");
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, b"x").unwrap();
         for _ in 0..2 {
             rig.http.push_ok(POSTER, png(RED));
             assert_eq!(

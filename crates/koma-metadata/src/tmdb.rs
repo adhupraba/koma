@@ -1105,11 +1105,12 @@ mod tests {
         assert_eq!(scale_vote(Some(12.0)), Some(100));
         assert_eq!(scale_vote(Some(0.0)), Some(0));
 
-        // Cache write error when cache directory disappears logs and still returns body.
+        // Cache write error when a file takes the place of the cache directory logs and still returns body.
         let dir2 = TempDir::new().unwrap();
         let sub = dir2.path().join("sub");
         let cache = DiskCache::open(&sub, 1024).unwrap();
         std::fs::remove_dir_all(&sub).unwrap();
+        std::fs::write(&sub, b"x").unwrap();
         let http = FakeHttpClient::new();
         http.push_ok(
             "https://api.themoviedb.org/3/tv/7/season/1",

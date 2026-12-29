@@ -89,7 +89,8 @@ impl DiskCache {
     }
 
     /// Stores `body` atomically under `key` with the given `ttl`, evicting the entries that were read longest ago when
-    /// `max_bytes` is passed, down to nine tenths of it. Entries larger than `max_bytes` are ignored without error.
+    /// `max_bytes` is passed, down to nine tenths of it. Entries larger than `max_bytes` are ignored without error; one
+    /// of more than nine tenths of it is stored, and goes again at once when the folder then passes the limit.
     /// A lifetime of [`Duration::MAX`] has no end.
     ///
     /// # Errors
@@ -202,10 +203,9 @@ impl DiskCache {
             .dir
             .join(format!(".tmp-{}-{seq}.part", std::process::id()));
         let encoded = encode_entry(unix_secs(now), ttl_secs, status, body);
-        let write_result = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
+        // The folder can be removed while Koma runs, as cache folders are.
+        let write_result = fs::create_dir_all(&self.dir)
+            .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&tmp))
             .and_then(|mut file| {
                 file.write_all(&encoded)
                     .and_then(|()| file.set_modified(now))
@@ -231,8 +231,9 @@ impl DiskCache {
         Ok(())
     }
 
-    /// Lists the folder and, when the limit is passed, removes the oldest entries until nine tenths of it are left.
-    /// Returns the bytes that stay.
+    /// Lists the folder and, when the limit is passed, removes the oldest entries until no more than nine tenths of it
+    /// are left. The entry that was just written is the newest, and goes too when it is longer than that. Returns the
+    /// bytes that stay.
     fn evict(&self) -> Result<u64, CacheError> {
         self.files(&["cache"])
             .and_then(|mut entries| {
@@ -746,6 +747,61 @@ mod tests {
         fs::remove_dir(&blocker).unwrap();
         put("b").unwrap();
         assert!(!large.exists());
+    }
+
+    #[test]
+    fn a_folder_that_was_removed_is_made_again() {
+        let (_dir, cache) = store(1000);
+        add(&cache, "first", 100);
+        fs::remove_dir_all(&cache.dir).unwrap();
+        add(&cache, "second", 200);
+        assert!(cache.get("second", at(201)).is_some());
+    }
+
+    #[test]
+    fn an_entry_that_was_read_counts_as_new() {
+        let (_dir, cache) = store(1000);
+        // Ten entries of 100 bytes, which is the limit. The lower the number, the older the entry.
+        for n in [4, 0, 9, 2, 7, 1, 5, 8, 3, 6] {
+            add(&cache, &n.to_string(), 100 + n);
+        }
+        assert!(cache.get("0", at(200)).is_some());
+        add(&cache, "new", 300);
+        assert!(has(&cache, "0"), "the entry that was read");
+        assert!(!has(&cache, "1") && !has(&cache, "2"));
+        assert!(has(&cache, "3"));
+    }
+
+    #[test]
+    fn an_entry_of_more_than_nine_tenths_goes_with_the_write_that_passes_the_limit() {
+        let (_dir, cache) = store(1000);
+        // 950 bytes with the header. Alone it is under the limit.
+        let large = [7; 922];
+        let put = |key: &str, secs: u64| {
+            cache
+                .put(key, 200, &large, Duration::from_hours(24), at(secs))
+                .unwrap();
+        };
+        put("alone", 100);
+        assert!(has(&cache, "alone"));
+        cache.clear().unwrap();
+        add(&cache, "small", 200);
+        put("large", 300);
+        assert!(!has(&cache, "small") && !has(&cache, "large"));
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_no_file() {
+        let (_dir, cache) = store(1000);
+        // The finished file cannot take the place of a folder.
+        fs::create_dir(cache.entry_path("blocked")).unwrap();
+        let written = cache.put("blocked", 200, b"x", Duration::from_mins(1), at(100));
+        assert!(written.is_err());
+        let left: Vec<PathBuf> = fs::read_dir(&cache.dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(left, [cache.entry_path("blocked")]);
     }
 
     #[test]

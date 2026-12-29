@@ -27,7 +27,8 @@ platforms.
 - Redirects are followed manually (at most `MAX_REDIRECTS`), `https` -> `http` downgrades are refused, and
   `Authorization`, `Cookie` and `Proxy-Authorization` are stripped on cross-origin redirects.
 - A cache lists its folder at its first write, after a read removed an entry or `clear` was called, and when the counted size
-  passes the limit; it then removes what was read longest ago until nine tenths are left. Clones share the count, so one
+  passes the limit; it then removes what was read longest ago until no more than nine tenths are left. A write makes the
+  folder again when it was removed. Clones share the count, so one
   folder is opened once and cloned: a second `DiskCache::open` of it counts on its own.
 - An entry is expired after its lifetime, and when it was stored more than a day in the future (a clock that was wrong).
   A lifetime of `Duration::MAX` has no end. An expired entry is removed when it is read or by `sweep`, which also
