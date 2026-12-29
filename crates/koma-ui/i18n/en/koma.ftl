@@ -54,3 +54,20 @@ restore-action-restore = Restore backup
 restore-action-empty = Start empty
 restore-action-quit = Quit
 restore-done = Restored backup { $number } from { $date }.
+
+## Confirm sheet
+
+confirm-cancel = Cancel
+confirm-remove-title = Remove { $name }?
+confirm-remove-consequence = Its films and shows leave your library. The files on the drive are not touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten.
+confirm-remove-action = Remove
+confirm-refresh-title = Refresh all metadata?
+confirm-refresh-consequence = Koma asks again for the details of the films and shows it found online, and gets artwork that is missing or new. What you see now stays until the answers arrive, and your watch history is kept.
+confirm-refresh-action = Refresh
+
+## First start notice
+
+notice-title = Titles are looked up online
+notice-body = Koma looks up your films and shows at TMDB and gets more artwork from Fanart.tv. It sends titles, years, catalogue ids and your language, never your files. To stop this, turn on Offline mode in Settings, Metadata.
+notice-open-settings = Open Settings
+notice-ok = OK

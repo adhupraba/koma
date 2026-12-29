@@ -1,6 +1,9 @@
 // The root of the interface: what Rust can reach, and the window.
 import { FocusBridge, KeyRoot } from "focus.slint";
+import { ConfirmBridge } from "overlays/confirm.slint";
+import { Dialogs } from "overlays/dialogs.slint";
 import { Layers } from "overlays/layers.slint";
+import { NoticeBridge } from "overlays/notice.slint";
 import { OverlayBridge } from "overlays/bridge.slint";
 import { RestoreBridge, Sheet } from "overlays/sheet.slint";
 import { CaptionStyle, PageBridge, WindowBridge } from "shell/bridge.slint";
@@ -18,6 +21,8 @@ export { Strings } from "strings.slint";
 export * from "overlays/bridge.slint";
 export { ButtonKind } from "components/button.slint";
 export { RestoreBridge, SheetAction } from "overlays/sheet.slint";
+export { ConfirmBridge } from "overlays/confirm.slint";
+export { NoticeBridge } from "overlays/notice.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "shell/bridge.slint";
 
 // The window without its content. Everything in it receives keys through the shell; the window buttons and the overlays
@@ -83,6 +88,11 @@ export component AppWindow inherits ShellWindow {
                 color: Palette.text-body;
                 wrap: word-wrap;
             }
+        }
+        Dialogs {
+            width: 100%;
+            height: 100%;
+            sheet: state;
         }
     }
 }

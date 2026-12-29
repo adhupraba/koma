@@ -6,10 +6,12 @@
 
 pub mod bind;
 pub mod chrome;
+pub mod confirm;
 pub mod data;
 pub mod focus;
 pub mod input;
 pub mod nav;
+pub mod notice;
 pub mod overlay;
 pub mod pages;
 pub mod restore;

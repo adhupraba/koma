@@ -14,6 +14,9 @@ import { FocusRing } from "../ui/components/focus-ring.slint";
 import { Label } from "../ui/components/label.slint";
 import { Select } from "../ui/components/select.slint";
 import { Glass } from "../ui/components/glass.slint";
+import { ConfirmBridge } from "../ui/overlays/confirm.slint";
+import { Dialogs } from "../ui/overlays/dialogs.slint";
+import { NoticeBridge } from "../ui/overlays/notice.slint";
 import { RestoreBridge, Sheet, SheetAction } from "../ui/overlays/sheet.slint";
 import { OverlayBridge } from "../ui/overlays/bridge.slint";
 import { Control } from "../ui/components/control.slint";
@@ -26,7 +29,7 @@ export { FocusBridge, KeyUse } from "../ui/focus.slint";
 export { Motion, Palette, Radius, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
-export { ButtonKind, RestoreBridge, SheetAction }
+export { ButtonKind, ConfirmBridge, NoticeBridge, RestoreBridge, SheetAction }
 export * from "../ui/overlays/bridge.slint";
 
 component FocusPage inherits Rectangle {
@@ -438,42 +441,53 @@ export component AppWindow inherits ShellWindow {
         used(name) => { root.used(name); }
     }
     if PageBridge.pages.length > 0: TopBar { }
-    for sheet in OverlayBridge.sheets: Sheet {
-        sheet: sheet;
-        title: sheet.name;
-        sheet-width: 2 * Size.poster-grid-width;
-        glass: sheet.name == "Glass sheet";
-        actions: sheet.name == "Sheet with actions" ? [{ text: "Cancel", kind: ButtonKind.ghost }, { text: "Take away", kind: ButtonKind.danger }] : [];
-        acted(index) => { root.used("action " + index); }
-        Button {
-            kind: ButtonKind.primary;
-            scope: sheet.scope;
-            node: "Fine";
-            text: "Fine";
-            clicked => { root.used(sheet.name); }
+    for sheet in OverlayBridge.sheets: Rectangle {
+        width: 100%;
+        height: 100%;
+        if sheet.name != "confirm" && sheet.name != "notice": Sheet {
+            width: 100%;
+            height: 100%;
+            sheet: sheet;
+            title: sheet.name;
+            sheet-width: 2 * Size.poster-grid-width;
+            glass: sheet.name == "Glass sheet";
+            actions: sheet.name == "Sheet with actions" ? [{ text: "Cancel", kind: ButtonKind.ghost }, { text: "Take away", kind: ButtonKind.danger }] : [];
+            acted(index) => { root.used("action " + index); }
+            Button {
+                kind: ButtonKind.primary;
+                scope: sheet.scope;
+                node: "Fine";
+                text: "Fine";
+                clicked => { root.used(sheet.name); }
+            }
+            Button {
+                kind: ButtonKind.danger;
+                scope: sheet.scope;
+                node: "Remove";
+                text: "Remove";
+            }
+            if sheet.name == "Sheet of controls": Slider {
+                scope: sheet.scope;
+                node: "sheet slider";
+                label: "Sheet slider";
+                value: 5;
+                maximum: 10;
+            }
+            if sheet.name == "Sheet of controls": Field {
+                scope: sheet.scope;
+                node: "sheet field";
+                label: "Sheet field";
+            }
+            for index in root.tall ? 20 : 0: Button {
+                scope: sheet.scope;
+                node: "Row " + index;
+                text: "Row " + index;
+            }
         }
-        Button {
-            kind: ButtonKind.danger;
-            scope: sheet.scope;
-            node: "Remove";
-            text: "Remove";
-        }
-        if sheet.name == "Sheet of controls": Slider {
-            scope: sheet.scope;
-            node: "sheet slider";
-            label: "Sheet slider";
-            value: 5;
-            maximum: 10;
-        }
-        if sheet.name == "Sheet of controls": Field {
-            scope: sheet.scope;
-            node: "sheet field";
-            label: "Sheet field";
-        }
-        for index in root.tall ? 20 : 0: Button {
-            scope: sheet.scope;
-            node: "Row " + index;
-            text: "Row " + index;
+        Dialogs {
+            width: 100%;
+            height: 100%;
+            sheet: sheet;
         }
     }
 }

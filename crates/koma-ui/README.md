@@ -32,6 +32,12 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   desktop's setting, their `caption_style` on each system, and `start` and `end`, the room that the top bar leaves for them;
   `bind::show_window_buttons` shows them.
 - `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
+- `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which
+  opens the confirm sheet and remembers what it asked: `acted` gives the kind that was shown if the action was chosen,
+  and every other way to close is Cancel (`closed`). While one question is open, no other replaces it (UI spec §3).
+- `notice` — `NOTICE_SHEET`, `Notice` and `NoticeClosed`: the notice of the first start. `show_if_due` opens it when it
+  was not seen and no other sheet is open; the owner asks again after a sheet closed. `acted` and `closed` give
+  `NoticeClosed` once, with `open_settings` for the button that leads there (UI spec §3).
 - `data` — what `koma-app` gives the Files, folder, Library and Settings pages: `SourceKind`, `SourceTile`, `FilesData`,
   `FolderData` (`TitleRow`, `VideoRow`), `FolderListing`, `LibraryData`, `SettingsData` and `ScanSummary` (including
   `returned`), over types of `koma-core`. The data of a page carries the number of its `visit`. `Debug` leaves out names,
@@ -44,12 +50,14 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
 
 With Slint types:
 - `bind` — `Bridge::new(window, clock, events)` connects a window to a `Shell`; `update` changes the shell and shows the
-  result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`.
+  result; `set_reduced_motion`; `show_strings` fills the `Strings` global; `show_window_buttons` sets the window buttons; `show_restore` fills `RestoreBridge`;
+  `show_confirm` fills `ConfirmBridge`. Both sheets report their buttons through `acted` of their global.
 - `ui` — the generated code of `ui/app.slint`.
 
 Slint:
 - `ui/app.slint` — `ShellWindow`, a window without a frame (except on macOS) that routes keys and draws the window buttons
-  and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set; `AppWindow` adds the `TopBar`, `Page` host, and database recovery `Sheet` (`Size.sheet-dialog-width`).
+  and then menus, tooltips and toasts above its content, and the splash above all while `PageBridge.splash` is set; `AppWindow` adds the `TopBar`, `Page` host, database recovery `Sheet` (`Size.sheet-dialog-width`), and
+  `Dialogs`, which shows the confirm sheet or the first start notice for its name.
 - `ui/focus.slint` — `FocusBridge`, `FocusLink` for an element that can take the focus, `PressArea` for
   what only keeps presses from what is below it, `KeyRoot` for a window.
 - `ui/components/` — `Control` (the base of all that can be pressed), `Button`, `RoundButton`, `Segmented`, `Switch`,
@@ -57,7 +65,7 @@ Slint:
   button; the ring goes around the picture, `lifts` is for posters, and children lie on the picture), `Artwork`, `Bulb`, `Bulbs`, `Spinner`, `Glass`, `Icon`, `Label`, `FocusRing`,
   `TooltipArea` (gives a control a tooltip),
   `ScrollArea` (clips and scrolls, for pages, sheets and menus, with a bar that can be dragged).
-- `ui/overlays/` — `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
+- `ui/overlays/` — `ConfirmSheet` and `NoticeSheet` (both a `Sheet` with their words), `Dialogs`, `Sheet` (its content comes from the screen that uses it; `actions` are the buttons at its foot, which do
   not scroll, and `acted(index)` tells which was used), `Menu`, `Toast`, `Tooltip`, and
   `OverlayBridge`.
 - `ui/shell/` — `Page` (one for each `PageState` of `PageBridge.pages`; its content comes from the screen), `TopBar`, `Shelf`

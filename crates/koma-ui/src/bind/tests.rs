@@ -11,6 +11,8 @@ use std::cell::Cell;
 
 #[path = "tests/pointer.rs"]
 mod pointer;
+#[path = "tests/sheets.rs"]
+mod sheets;
 #[path = "tests/shelf.rs"]
 mod shelf;
 #[path = "tests/shell.rs"]

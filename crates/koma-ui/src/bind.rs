@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::chrome::{self, CaptionStyle, WindowButton};
+use crate::confirm::ConfirmPrompt;
 use crate::focus::{
     Direction, List, Node, Point, Rect, Scope, Size, Target, WINDOW,
     list::{self, Row as Shelf},
@@ -815,6 +816,24 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_restore_action_restore(text("restore-action-restore"));
     global.set_restore_action_empty(text("restore-action-empty"));
     global.set_restore_action_quit(text("restore-action-quit"));
+    global.set_confirm_cancel(text("confirm-cancel"));
+    global.set_confirm_remove_consequence(text("confirm-remove-consequence"));
+    global.set_confirm_remove_action(text("confirm-remove-action"));
+    global.set_confirm_refresh_title(text("confirm-refresh-title"));
+    global.set_confirm_refresh_consequence(text("confirm-refresh-consequence"));
+    global.set_confirm_refresh_action(text("confirm-refresh-action"));
+    global.set_notice_title(text("notice-title"));
+    global.set_notice_body(text("notice-body"));
+    global.set_notice_open_settings(text("notice-open-settings"));
+    global.set_notice_ok(text("notice-ok"));
+}
+
+/// Fills the confirm sheet with the question of `prompt`.
+pub fn show_confirm(window: &ui::AppWindow, prompt: &ConfirmPrompt) {
+    let confirm = ui::ConfirmBridge::get(window);
+    confirm.set_title(prompt.title.as_str().into());
+    confirm.set_consequence(prompt.consequence.as_str().into());
+    confirm.set_action(prompt.action.as_str().into());
 }
 
 /// Fills the database recovery sheet's title, body, and action buttons.
