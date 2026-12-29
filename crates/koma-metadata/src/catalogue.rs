@@ -317,14 +317,15 @@ fn own_episode(
 /// Whether an NFO file with the ids `nfo` describes the title with the TMDB id `id`, for which TMDB gives the ids
 /// `provider`. When no id can be compared, it does unless the user chose the match.
 fn describes(nfo: &ExternalIds, id: u64, provider: Option<&ExternalIds>, chosen: bool) -> bool {
-    if let Some(tmdb) = nfo.tmdb {
-        return tmdb == id;
-    }
     let imdb = nfo
         .imdb
         .as_ref()
         .zip(provider.and_then(|ids| ids.imdb.as_ref()))
         .map(|(one, other)| one.eq_ignore_ascii_case(other));
+    if let Some(tmdb) = nfo.tmdb {
+        // TMDB drops and merges ids, so that a file can name an old one beside the right IMDb id.
+        return tmdb == id || imdb == Some(true);
+    }
     let tvdb = nfo
         .tvdb
         .zip(provider.and_then(|ids| ids.tvdb))
@@ -578,6 +579,29 @@ mod tests {
     }
 
     #[test]
+    fn the_file_that_gave_the_match_by_its_imdb_id_is_used_for_the_details() {
+        // TMDB no longer has the id of the file, so that `/find` with its IMDb id gives the match.
+        for dead in [
+            "<uniqueid type=\"tmdb\">9</uniqueid>",
+            "<uniqueid type=\"tmdb\">0</uniqueid>",
+        ] {
+            let nfo = format!(
+                "<movie><title>Local</title>{dead}<uniqueid type=\"imdb\">tt5</uniqueid></movie>"
+            );
+            let http = FakeHttpClient::new();
+            if dead.contains('9') {
+                status(&http, 404);
+            }
+            ok(&http, br#"{"movie_results": [{"id": 1}]}"#.as_slice());
+            let key = hint(&http, &nfo, SearchKind::Film).unwrap().key;
+            assert_eq!(key, Some(ItemKey::movie(1)), "{dead}");
+            ok(&http, full(PROVIDER_IDS));
+            let found = details(&http, &request(MatchItemKind::Film, FILM, Some(&nfo)));
+            assert_eq!(found.metadata.title.as_deref(), Some("Local"), "{dead}");
+        }
+    }
+
+    #[test]
     fn a_dead_id_alone_leaves_the_title() {
         let http = FakeHttpClient::new();
         status(&http, 404);
@@ -784,7 +808,12 @@ mod tests {
                 // The TMDB id decides, whatever the others say.
                 let same = unique("tmdb", "1") + &unique("imdb", "tt7");
                 assert_eq!(joined_title(kind, &same, PROVIDER_IDS, chosen), "Local");
-                let other = unique("tmdb", "2") + &unique("imdb", "tt5");
+                // But the same IMDb id says that it is the same title; that of TheTVDB does not.
+                let same = unique("tmdb", "2") + &unique("imdb", "TT5");
+                assert_eq!(joined_title(kind, &same, PROVIDER_IDS, chosen), "Local");
+                let other = unique("tmdb", "2") + &unique("imdb", "tt7");
+                assert_eq!(joined_title(kind, &other, PROVIDER_IDS, chosen), "Remote");
+                let other = unique("tmdb", "2") + &unique("tvdb", "6");
                 assert_eq!(joined_title(kind, &other, PROVIDER_IDS, chosen), "Remote");
             }
         }

@@ -304,7 +304,7 @@ fn parse_ids(root: Node<'_, '_>, doc_kind: NfoKind) -> ExternalIds {
         let kind = node.attribute("type").unwrap_or("");
         match kind.to_ascii_lowercase().as_str() {
             "tmdb" => {
-                if let Ok(parsed) = value.parse::<u64>()
+                if let Some(parsed) = number_id(&value)
                     && should_replace(tmdb.map(|(_, d)| d), is_default)
                 {
                     tmdb = Some((parsed, is_default));
@@ -317,7 +317,7 @@ fn parse_ids(root: Node<'_, '_>, doc_kind: NfoKind) -> ExternalIds {
                 imdb = Some((value, is_default));
             }
             "tvdb" => {
-                if let Ok(parsed) = value.parse::<u64>()
+                if let Some(parsed) = number_id(&value)
                     && should_replace(thetvdb.map(|(_, d)| d), is_default)
                 {
                     thetvdb = Some((parsed, is_default));
@@ -331,22 +331,27 @@ fn parse_ids(root: Node<'_, '_>, doc_kind: NfoKind) -> ExternalIds {
         imdb: imdb.map(|(v, _)| v),
         tvdb: thetvdb.map(|(v, _)| v),
     };
+    // Older files have the id in `<id>` only. What a number there stands for is guessed from the kind of the file, so
+    // it counts only when no `<uniqueid>` can be used.
     if let Some(legacy) = child_text(root, "id") {
         if is_imdb_id(&legacy) {
-            if ids.imdb.is_none() {
-                ids.imdb = Some(legacy);
-            }
-        } else if let Ok(num) = legacy.parse::<u64>() {
+            ids.imdb.get_or_insert(legacy);
+        } else if ids == ExternalIds::default()
+            && let Some(number) = number_id(&legacy)
+        {
             if matches!(doc_kind, NfoKind::Show) {
-                if ids.tvdb.is_none() {
-                    ids.tvdb = Some(num);
-                }
-            } else if ids.tmdb.is_none() {
-                ids.tmdb = Some(num);
+                ids.tvdb = Some(number);
+            } else {
+                ids.tmdb = Some(number);
             }
         }
     }
     ids
+}
+
+/// The id that a number stands for; TMDB and `TheTVDB` have none of 0.
+fn number_id(value: &str) -> Option<u64> {
+    value.parse().ok().filter(|&number| number != 0)
 }
 
 fn should_replace(existing_default: Option<bool>, incoming_default: bool) -> bool {
@@ -853,6 +858,46 @@ mod tests {
             children(MAX_XML_NAMESPACES + 1)
         );
         assert_eq!(parse_nfo(two.as_bytes()), Err(MetadataError::NfoLimit));
+    }
+
+    fn ids_of(kind: &str, content: &str) -> (Option<u64>, Option<String>, Option<u64>) {
+        let nfo = format!("<{kind}>{content}</{kind}>");
+        let ids = match parse_one(nfo.as_bytes()).unwrap() {
+            NfoDocument::Film(film) => film.ids,
+            NfoDocument::Show(show) => show.ids,
+            NfoDocument::Episode(episode) => episode.ids,
+        };
+        (ids.tmdb, ids.imdb, ids.tvdb)
+    }
+
+    #[test]
+    fn an_id_of_zero_is_none() {
+        for kind in ["movie", "tvshow"] {
+            let zero =
+                r#"<uniqueid type="tmdb">0</uniqueid><uniqueid type="tvdb">0</uniqueid><id>0</id>"#;
+            assert_eq!(ids_of(kind, zero), (None, None, None), "{kind}");
+        }
+        // A zero does not push out an id, also when it is marked as the default.
+        let kept = r#"<uniqueid type="tmdb">5</uniqueid><uniqueid type="tmdb" default="true">0</uniqueid>
+            <uniqueid type="tvdb">6</uniqueid><uniqueid type="tvdb" default="true">0</uniqueid>"#;
+        assert_eq!(ids_of("movie", kept), (Some(5), None, Some(6)));
+    }
+
+    #[test]
+    fn a_numeric_id_counts_only_without_a_usable_uniqueid() {
+        let same_number = r#"<uniqueid type="tmdb">1399</uniqueid><id>1399</id>"#;
+        assert_eq!(ids_of("tvshow", same_number), (Some(1399), None, None));
+        let imdb = r#"<uniqueid type="imdb">tt0000001</uniqueid><id>123</id>"#;
+        let found = (None, Some("tt0000001".to_owned()), None);
+        assert_eq!(ids_of("tvshow", imdb), found);
+        assert_eq!(ids_of("movie", imdb), found);
+        let other_number = r#"<uniqueid type="tvdb">12</uniqueid><id>123</id>"#;
+        assert_eq!(ids_of("movie", other_number), (None, None, Some(12)));
+        // None of these can be used, so the number is all there is.
+        let unusable = r#"<uniqueid type="tmdb">x</uniqueid><uniqueid type="imdb">12</uniqueid>
+            <uniqueid type="other">7</uniqueid><id>81189</id>"#;
+        assert_eq!(ids_of("tvshow", unusable), (None, None, Some(81189)));
+        assert_eq!(ids_of("movie", unusable), (Some(81189), None, None));
     }
 
     #[test]
