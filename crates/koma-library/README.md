@@ -22,8 +22,11 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
 - `scan::is_video_file(name)` and `scan::is_ignored_folder(name)`: whether a file or folder name is accepted by the scanner.
 - `scan::scan_source(source_id, media, store, now, interrupt) -> ScanReport`: walks a source iteratively, marks missing
   files before writing changes, classifies new video files in batches, and calls `listed` only when complete.
-- `scan::scan_folder(folder, media, store, now, interrupt) -> ScanReport`: scans one folder without calling `listed`,
-  checking the source root and ancestor chain when the folder reports `NotFound`.
+- `scan::scan_folders(folders, media, store, now, interrupt) -> ScanReport`: scans some folders of one source, of which
+  none lies in another, without calling `listed`. It reads the files of the source once, checks the source root and the
+  ancestor chain of each folder, and adds the reports up; a root that cannot be reached ends it.
+- `scan::MOST_FILES` (500,000): the most entries (files and folders of any kind) that one scan remembers. Beyond that
+  the report says `too_many`, the scan is incomplete and nothing is marked as gone.
 - `fingerprint::WINDOW` (64 KiB) and `fingerprint::compute(stream, expected_size) -> Result<Option<[u8; 32]>, SourceError>`:
   computes the SHA-256 fingerprint over the first and last 64 KiB (whole file up to 128 KiB, `Ok(None)` for 0-byte
   files or size mismatches, [ADR-0062](../../docs/adr/0062-item-keys-and-file-identity.md)).
@@ -39,10 +42,31 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   ([ADR-0071](../../docs/adr/0071-details-and-pictures-kept-for-180-days.md)).
 - `local`: which picture a file name is beside a video (poster, backdrop, logo, still and others), moved here from
   `koma-artwork`. Which files a job takes, also NFO files, is decided in the private module `beside`.
-- `watch::{DEFAULT_DEBOUNCE, WatchError, WatchAction, WatchBatcher, drain_batch, FolderWatcher}`: watches a local source
-  recursively via `notify` 9.0.1, ignores non-write access events, skips ignored/excluded folders, collapses nested
-  directories into kept ancestors, escalates lost-event/error signals to `WatchAction::FullRescan`, and maps errors by
-  `ErrorKind` without leaking OS paths (ADR-0028).
+- `source_states::{SourceStates, Seen, WatchCall, LONGEST_LOOK, LONGEST_LISTING, LONGEST_WATCH, BETWEEN_REPLACEMENTS}`:
+  which source can be used. A source is `Checking` until a look at its root has ended, then `Connected`, `Empty` (the root
+  is empty and the library knows files of it) or `Away` (it cannot be listed, or a look has been running for 10 s, a
+  `WatchCall::List` for 30 s, or a `WatchCall::Watch` for 1 minute). A look that ends says whether the source is `Back`
+  (when the last finished look was already `Connected`, a same-device slow look and a changed-device look each return
+  `Back` at most once an hour under their own timer) or whether another device lies at its root (`Replaced`, at most
+  once an hour). `all(now)` gives a `SourcesNow` in which
+  the scanned source is `Stuck` when it is away or one listing has been running for 30 s. The time is passed in.
+- `scan_queue::{ScanQueue, ScanTask}`: one waiting request for each source. The whole source takes in folders, and more
+  than 16 folders become the whole source. `next(playing, usable)` gives the clean-up first, then what the user asked
+  for, then the oldest; a source that cannot be used keeps its request, and while a video plays only what the user asked
+  for is given.
+- `watch_plan::WatchPlan` collects the changes of one source until they are worth a scan: a folder is due when it was
+  quiet for `SETTLE` (10 s), and at the latest `LONGEST_DELAY` (5 minutes) after its first change. A folder inside a
+  waiting one joins it, and more than `MOST_FOLDERS` (16) waiting folders become a scan of the whole source. The time is
+  passed in.
+- `watch::{WatchInbox, FolderWatcher, WatchWork, WatchAction, ListWish, WatchError}`: `FolderWatcher` watches a local
+  source recursively via `notify` 9.0.1 and writes into a `WatchInbox`, which holds the plan and one slot for each wish
+  (look, listing, left-out folders, stop). One thread waits on it with `wait(until)`. The inbox tells when the root itself
+  was moved or deleted (`rewatch`), when the system's watch limit left folders out (`incomplete`) and when the watcher
+  reports nothing any more (`ended`). Lost events (`Flag::Rescan`) set `rewatch` when the resulting `FullRescan` is
+  handed out (at most once per scan, and only for the newest watcher). Errors are mapped by `ErrorKind` without OS paths
+  (ADR-0028). **[Verify]** On Windows (NTFS), whether `notify` reports a last-write change on a top-level folder when a
+  file inside it changes (turning it into a `FullRescan`; V-128), and whether `notify` reports a renamed watched root
+  (V-130).
 
 ## Invariants
 - `name`, `score` and `title` are pure: no IO, no clock, no logging, so no names reach a log (ADR-0028).
@@ -66,6 +90,11 @@ scanner ([design](../../docs/superpowers/specs/2026-12-24-library-scanner-design
   without a match waits for ever. A picture that cannot be had does not hold up the texts: the
   old one stays while the details are under 180 days old, and the job tries again, up to 8 times after an answer of the
   provider. A file that can never be read counts as none.
+- `watch` keeps no queue of events: whatever `notify` reports goes into the plan, which holds at most 16 folders. No
+  lock of the inbox is held while anything else is called, and the waiting thread is woken only for an earlier time than
+  it sleeps for. A new watcher drops what the older one had to say about itself. `WatchPlan` compares only excluded
+  folder paths of its own source, so favourite toggles and order changes ask for no scan. `Debug` of `WatchAction` and
+  `ListWish` leaves folders out.
 - Never panics. `title` is empty only when the path names nothing.
 - The file's own name wins over its folders, except for a short form of a film or episode that its folder names in full;
   a bonus file takes nothing from them.

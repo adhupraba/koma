@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use koma_core::fakes::MemorySource;
@@ -17,6 +18,17 @@ use super::*;
 use crate::jobs::{JobServices, RunPolicy, run_ready_jobs};
 
 const SRC: SourceId = SourceId(1);
+
+/// One folder, as most tests here scan it.
+fn scan_folder(
+    folder: &VPath,
+    media: &dyn MediaSource,
+    store: &dyn LibraryStore,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<ScanReport, StoreError> {
+    scan_folders(std::slice::from_ref(folder), media, store, now, interrupt)
+}
 
 #[test]
 fn every_video_extension_may_stand_in_a_log() {
@@ -107,6 +119,7 @@ struct RecordingState {
     fail_enqueue_at: usize,
     enqueue_calls: usize,
     interrupt_after_write: Option<Interrupt>,
+    file_reads: usize,
     next_file: i64,
     next_item: i64,
     film_for_part: Option<ItemId>,
@@ -157,7 +170,8 @@ impl LibraryStore for RecordingStore {
     }
 
     fn files(&self, _source: SourceId) -> Result<Vec<LibraryFile>, StoreError> {
-        let state = self.inner.lock().unwrap();
+        let mut state = self.inner.lock().unwrap();
+        state.file_reads += 1;
         Self::maybe_fail(&state, "files")?;
         Ok(state.files.clone())
     }
@@ -888,6 +902,121 @@ fn root_level_multi_part_films_group_together() {
     assert_eq!(db.databases.item_files(titles[2]).unwrap().len(), 2);
 }
 
+/// A drive that is unmounted after `after` listings: from then on its mount point is what `root` says, and nothing is
+/// in it.
+struct Unmounting {
+    mounted: MemorySource,
+    after: usize,
+    root: fn() -> DirResult,
+    listed: AtomicUsize,
+}
+
+impl MediaSource for Unmounting {
+    fn list_with_stat(
+        &self,
+        dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        if self.listed.fetch_add(1, Ordering::Relaxed) < self.after {
+            self.mounted.list_with_stat(dir)
+        } else if dir.is_none() {
+            (self.root)()
+        } else {
+            Err(SourceError::NotFound)
+        }
+    }
+
+    fn open(
+        &self,
+        path: &VPath,
+        interrupt: Interrupt,
+    ) -> Result<Box<dyn RandomAccess>, SourceError> {
+        self.mounted.open(path, interrupt)
+    }
+}
+
+/// A folder scan marks nothing, wherever in its listings the drive goes.
+#[test]
+fn an_unmount_during_a_folder_scan_marks_nothing() {
+    let known = |id, path: &str| LibraryFile {
+        id: FileId(id),
+        path: vpath(path),
+        stat: stat(10, 1),
+        gone: false,
+        fingerprinted: false,
+    };
+    let files = vec![
+        known(1, "A/B/Film (1994).mkv"),
+        known(2, "A/B/C/Other (1995).mkv"),
+    ];
+    // What a folder scan of "A/B/C" and of "A/B" lists, in this order: the root, the ancestors, the folder and what
+    // is in it.
+    let mounted = || {
+        MemorySource::new()
+            .with_dir(None, vec![folder_entry("A")])
+            .with_dir(Some("A"), vec![folder_entry("B")])
+            .with_dir(
+                Some("A/B"),
+                vec![folder_entry("C"), file_entry("Film (1994).mkv", 10, 1)],
+            )
+            .with_dir(Some("A/B/C"), vec![file_entry("Other (1995).mkv", 10, 1)])
+    };
+    let gone_roots: [fn() -> DirResult; 2] = [|| Ok(Vec::new()), || Err(SourceError::Unavailable)];
+    let incomplete = ScanReport {
+        available: true,
+        ..ScanReport::default()
+    };
+    let one_error = ScanReport {
+        folder_errors: 1,
+        ..incomplete
+    };
+    let whole = ScanReport {
+        complete: true,
+        ..incomplete
+    };
+    let cases = [
+        (
+            "A/B",
+            [
+                &ScanReport::default(),
+                &incomplete,
+                &incomplete,
+                &one_error,
+                &whole,
+            ],
+        ),
+        (
+            "A/B/C",
+            [
+                &ScanReport::default(),
+                &incomplete,
+                &incomplete,
+                &incomplete,
+                &whole,
+            ],
+        ),
+    ];
+    for (folder, expected) in cases {
+        for root in gone_roots {
+            for (after, expected) in expected.into_iter().enumerate() {
+                let store = RecordingStore::with_files(files.clone());
+                let media = Unmounting {
+                    mounted: mounted(),
+                    after,
+                    root,
+                    listed: AtomicUsize::new(0),
+                };
+                let report =
+                    scan_folder(&vpath(folder), &media, &store, t(10), &Interrupt::new()).unwrap();
+                assert_eq!(&report, expected, "{folder}, gone after {after} listings");
+                assert!(
+                    store.ops().is_empty(),
+                    "{folder}, gone after {after} listings"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn scan_folder_handles_missing_offline_error_and_race_cases() {
     let base_file = LibraryFile {
@@ -899,6 +1028,10 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     };
     let target = vpath("A/B");
     let interrupt = Interrupt::new();
+    let avail = ScanReport {
+        available: true,
+        ..ScanReport::default()
+    };
 
     // 1. Folder listing fails with non-NotFound error -> touches nothing, root was reachable.
     let store = RecordingStore::with_files(vec![base_file.clone()]);
@@ -910,10 +1043,8 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
-            complete: false,
             folder_errors: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
     assert!(store.ops().is_empty());
@@ -938,10 +1069,8 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
-            complete: false,
             unavailable: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
 
@@ -953,10 +1082,8 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
-            complete: false,
             folder_errors: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
 
@@ -966,19 +1093,18 @@ fn scan_folder_handles_missing_offline_error_and_race_cases() {
     assert_eq!(
         report,
         ScanReport {
-            available: true,
             complete: true,
             gone: 1,
-            ..ScanReport::default()
+            ..avail
         }
     );
 
-    // 7. Folder NotFound + ancestor returns NotFound -> deleted.
+    // 7. Folder NotFound + ancestor returns NotFound -> the drive may have gone, so it is left for the next scan.
     let store7 = RecordingStore::with_files(vec![base_file.clone()]);
     let anc_missing = MemorySource::new().with_dir(None, vec![folder_entry("A")]);
     let report = scan_folder(&target, &anc_missing, &store7, t(10), &interrupt).unwrap();
-    assert_eq!(report.gone, 1);
-    assert!(report.complete);
+    assert_eq!(report, avail);
+    assert!(store7.ops().is_empty());
 
     // 8. Folder NotFound + component absent from parent -> deleted.
     let store8 = RecordingStore::with_files(vec![base_file.clone()]);
@@ -2030,4 +2156,313 @@ fn renamed_episodes_are_not_news() {
     }
     scan(&media, 300);
     assert_eq!(recently_added(&db), ["Gamma", "Zeta"]);
+}
+
+fn gone_file(id: i64, path: &str) -> LibraryFile {
+    LibraryFile {
+        id: FileId(id),
+        path: vpath(path),
+        stat: stat(10, 1),
+        gone: false,
+        fingerprinted: false,
+    }
+}
+
+fn films(db: &TestDb) -> Vec<usize> {
+    let query = TitleQuery {
+        kind: Some(TitleKind::Film),
+        order: TitleOrder::Title,
+        ..TitleQuery::default()
+    };
+    let mut files: Vec<usize> = db
+        .databases
+        .titles(&query)
+        .unwrap()
+        .into_iter()
+        .map(|id| db.databases.item_files(id).unwrap().len())
+        .collect();
+    files.sort_unstable();
+    files
+}
+
+#[test]
+fn two_folders_read_the_files_once() {
+    let store = RecordingStore::default();
+    let media = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Beta"), folder_entry("Alpha")])
+        .with_dir(Some("Beta"), vec![file_entry("b.mkv", 1, 1)])
+        .with_dir(Some("Alpha"), vec![file_entry("a.mkv", 1, 1)]);
+    let report = scan_folders(
+        &[vpath("Beta"), vpath("Alpha")],
+        &media,
+        &store,
+        t(10),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        report,
+        ScanReport {
+            available: true,
+            complete: true,
+            added: 2,
+            ..ScanReport::default()
+        }
+    );
+    assert_eq!(store.inner.lock().unwrap().file_reads, 1);
+    // No source is listed by a scan of some folders.
+    assert!(!store.ops().iter().any(|op| op.starts_with("listed")));
+}
+
+#[test]
+fn no_folder_is_nothing_to_do() {
+    let store = RecordingStore::default();
+    let media = MemorySource::new().with_dir_error(None, SourceError::Unavailable);
+    assert_eq!(
+        scan_folders(&[], &media, &store, t(10), &Interrupt::new()).unwrap(),
+        ScanReport {
+            available: true,
+            complete: true,
+            ..ScanReport::default()
+        }
+    );
+    assert_eq!(store.inner.lock().unwrap().file_reads, 0);
+}
+
+#[test]
+fn one_missing_folder_does_not_stop_the_other() {
+    let store = RecordingStore::with_files(vec![gone_file(5, "Gone/Old (1990).mkv")]);
+    let media = MemorySource::new()
+        .with_dir(None, vec![folder_entry("New"), folder_entry("Locked")])
+        .with_dir_error(Some("Locked"), SourceError::PermissionDenied)
+        .with_dir(Some("New"), vec![file_entry("New (2000).mkv", 1, 1)]);
+    let report = scan_folders(
+        &[vpath("Gone"), vpath("Locked"), vpath("New")],
+        &media,
+        &store,
+        t(10),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        report,
+        ScanReport {
+            available: true,
+            complete: false,
+            added: 1,
+            gone: 1,
+            folder_errors: 1,
+            ..ScanReport::default()
+        }
+    );
+    let mut sum = ScanReport {
+        changed: 1,
+        ..ScanReport::default()
+    };
+    sum.add(ScanReport {
+        changed: 2,
+        ..ScanReport::default()
+    });
+    assert_eq!(sum.changed, 3);
+}
+
+#[test]
+fn a_root_that_goes_away_ends_the_scan() {
+    let store = RecordingStore::default();
+    let media = ScriptedSource::new();
+    media.push(None, Ok(vec![folder_entry("A"), folder_entry("B")]));
+    media.push(None, Err(SourceError::Unavailable));
+    media.push(None, Ok(vec![folder_entry("C")]));
+    media.push(Some("A"), Ok(vec![file_entry("a.mkv", 1, 1)]));
+    media.push(Some("C"), Ok(vec![file_entry("c.mkv", 1, 1)]));
+    let report = scan_folders(
+        &[vpath("A"), vpath("B"), vpath("C")],
+        &media,
+        &store,
+        t(10),
+        &Interrupt::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        report,
+        ScanReport {
+            added: 1,
+            ..ScanReport::default()
+        }
+    );
+}
+
+#[test]
+fn a_stop_between_two_folders_leaves_the_scan_incomplete() {
+    let store = RecordingStore::default();
+    let interrupt = Interrupt::new();
+    // The last write of the first folder stops the scan.
+    store.interrupt_after_write(&interrupt);
+    let media = MemorySource::new()
+        .with_dir(None, vec![folder_entry("A"), folder_entry("B")])
+        .with_dir(Some("A"), vec![file_entry("a.mkv", 1, 1)])
+        // It would be counted if it were listed.
+        .with_dir_error(Some("B"), SourceError::PermissionDenied);
+    let report =
+        scan_folders(&[vpath("A"), vpath("B")], &media, &store, t(10), &interrupt).unwrap();
+    assert_eq!(
+        report,
+        ScanReport {
+            available: true,
+            complete: false,
+            added: 1,
+            ..ScanReport::default()
+        }
+    );
+}
+
+#[test]
+fn parts_of_a_film_in_two_folders_stay_two_films() {
+    let db = TestDb::new();
+    let media = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Port"), folder_entry("Port 2")])
+        .with_dir(Some("Port"), vec![file_entry("Port (1994) CD1.mkv", 10, 1)])
+        .with_dir(
+            Some("Port 2"),
+            vec![file_entry("Port (1994) CD2.mkv", 20, 1)],
+        );
+    let folders = [db.path("Port 2"), db.path("Port")];
+    let report = scan_folders(&folders, &media, &db.databases, t(10), &Interrupt::new()).unwrap();
+    assert_eq!(report.added, 2);
+    assert_eq!(films(&db), [1, 1]);
+}
+
+#[test]
+fn parts_in_two_part_folders_become_one_film() {
+    let db = TestDb::new();
+    let media = MemorySource::new()
+        .with_dir(None, vec![folder_entry("Port")])
+        .with_dir(Some("Port"), vec![folder_entry("CD1"), folder_entry("CD2")])
+        .with_dir(
+            Some("Port/CD1"),
+            vec![file_entry("Port (1994) CD1.mkv", 10, 1)],
+        )
+        .with_dir(
+            Some("Port/CD2"),
+            vec![file_entry("Port (1994) CD2.mkv", 20, 1)],
+        );
+    let folders = [db.path("Port/CD2"), db.path("Port/CD1")];
+    let report = scan_folders(&folders, &media, &db.databases, t(10), &Interrupt::new()).unwrap();
+    assert_eq!(report.added, 2);
+    assert_eq!(films(&db), [2]);
+}
+
+/// A source with a folder of two videos, one with two more and one that cannot be listed.
+fn crowded() -> MemorySource {
+    MemorySource::new()
+        .with_dir(
+            None,
+            vec![folder_entry("A"), folder_entry("B"), folder_entry("C")],
+        )
+        .with_dir(
+            Some("A"),
+            vec![file_entry("a1.mkv", 1, 1), file_entry("a2.mkv", 1, 1)],
+        )
+        .with_dir(
+            Some("B"),
+            vec![file_entry("b1.mkv", 1, 1), file_entry("b2.mkv", 1, 1)],
+        )
+        .with_dir_error(Some("C"), SourceError::PermissionDenied)
+}
+
+#[test]
+fn too_many_files_mark_nothing_as_gone() {
+    // Known files that are not there: one in a listed folder, one whose folder went.
+    // `crowded()` has 3 folder entries in its root, 2 videos in `A` and 2 videos in `B` (7 entries in total).
+    let known = || vec![gone_file(8, "A/old.mkv"), gone_file(9, "Gone/old.mkv")];
+    let store = RecordingStore::with_files(known());
+    let report = scan_source_with(4, SRC, &crowded(), &store, t(10), &Interrupt::new()).unwrap();
+    assert_eq!(
+        report,
+        ScanReport {
+            available: true,
+            complete: false,
+            too_many: true,
+            added: 1,
+            ..ScanReport::default()
+        }
+    );
+    // Nothing is marked, the source is not listed, and the walk went no further.
+    let ops = store.ops();
+    assert!(
+        !ops.iter()
+            .any(|op| op.starts_with("gone") || op.starts_with("listed")),
+        "{ops:?}"
+    );
+
+    // Exactly as many as fit are not too many.
+    let store = RecordingStore::default();
+    let report = scan_source_with(7, SRC, &crowded(), &store, t(10), &Interrupt::new()).unwrap();
+    assert!(!report.too_many);
+    assert_eq!((report.added, report.folder_errors), (4, 1));
+}
+
+#[test]
+fn non_video_entries_also_count_against_the_limit() {
+    let media = MemorySource::new().with_dir(
+        None,
+        vec![
+            file_entry("p1.jpg", 1, 1),
+            file_entry("p2.jpg", 1, 1),
+            file_entry("p3.jpg", 1, 1),
+            file_entry("p4.jpg", 1, 1),
+            file_entry("p5.jpg", 1, 1),
+        ],
+    );
+    let known = || {
+        vec![LibraryFile {
+            id: FileId(8),
+            path: vpath("old.mkv"),
+            stat: stat(1, 1),
+            gone: false,
+            fingerprinted: false,
+        }]
+    };
+    let store = RecordingStore::with_files(known());
+    let report = scan_source_with(4, SRC, &media, &store, t(10), &Interrupt::new()).unwrap();
+    assert_eq!(
+        report,
+        ScanReport {
+            available: true,
+            complete: false,
+            too_many: true,
+            added: 0,
+            ..ScanReport::default()
+        }
+    );
+    assert!(
+        !store
+            .ops()
+            .iter()
+            .any(|op| op.starts_with("gone") || op.starts_with("listed"))
+    );
+
+    let store = RecordingStore::with_files(known());
+    let report = scan_source_with(5, SRC, &media, &store, t(10), &Interrupt::new()).unwrap();
+    assert!(!report.too_many);
+    assert!(report.complete);
+    assert_eq!(report.gone, 1);
+}
+
+#[test]
+fn the_folders_of_one_scan_share_the_limit() {
+    let store = RecordingStore::default();
+    let folders = [vpath("A"), vpath("B"), vpath("C")];
+    let report =
+        scan_folders_with(3, &folders, &crowded(), &store, t(10), &Interrupt::new()).unwrap();
+    assert_eq!(
+        report,
+        ScanReport {
+            available: true,
+            complete: false,
+            too_many: true,
+            added: 3,
+            ..ScanReport::default()
+        }
+    );
 }

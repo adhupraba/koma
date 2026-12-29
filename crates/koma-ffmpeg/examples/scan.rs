@@ -11,14 +11,15 @@
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use koma_core::{Interrupt, MediaSource, SourceId, TitleKind, TitleOrder, TitleQuery};
 use koma_db::Databases;
 use koma_ffmpeg::FfmpegProbe;
 use koma_library::jobs::{JobServices, RunPolicy, run_ready_jobs};
-use koma_library::scan::{scan_folder, scan_source};
-use koma_library::watch::{DEFAULT_DEBOUNCE, FolderWatcher, WatchAction};
+use koma_library::scan::{scan_folders, scan_source};
+use koma_library::watch::{FolderWatcher, WatchAction, WatchInbox};
 use koma_sources::LocalSource;
 
 const BENCH_RUNS: usize = 3;
@@ -149,11 +150,17 @@ fn watch_loop(
     services: &JobServices<'_>,
     interrupt: &Interrupt,
 ) -> Result<(), Box<dyn Error>> {
-    let mut watcher = FolderWatcher::new(source_id, root.to_path_buf(), Vec::new())?;
+    let inbox = Arc::new(WatchInbox::new(source_id, Vec::new()));
+    let _watcher = FolderWatcher::new(root.to_path_buf(), &inbox)?;
     println!("watching for changes (Ctrl-C to stop)...");
-    while let Some(action) =
-        watcher.recv_batch(DEFAULT_DEBOUNCE, Duration::from_hours(1), interrupt)
-    {
+    loop {
+        let work = inbox.wait(Instant::now() + Duration::from_hours(1));
+        if work.ended {
+            break;
+        }
+        let Some(action) = work.scan else {
+            continue;
+        };
         match action {
             WatchAction::FullRescan => {
                 let report =
@@ -169,19 +176,17 @@ fn watch_loop(
                 );
             }
             WatchAction::ScanFolders(folders) => {
-                for folder in &folders {
-                    let report =
-                        scan_folder(folder, source, databases, SystemTime::now(), interrupt)?;
-                    println!(
-                        "folder rescan: added={} changed={} returned={} gone={} unavailable={} folder_errors={}",
-                        report.added,
-                        report.changed,
-                        report.returned,
-                        report.gone,
-                        report.unavailable,
-                        report.folder_errors
-                    );
-                }
+                let report =
+                    scan_folders(&folders, source, databases, SystemTime::now(), interrupt)?;
+                println!(
+                    "folder rescan: added={} changed={} returned={} gone={} unavailable={} folder_errors={}",
+                    report.added,
+                    report.changed,
+                    report.returned,
+                    report.gone,
+                    report.unavailable,
+                    report.folder_errors
+                );
             }
         }
         let _ = run_ready_jobs(
@@ -193,7 +198,7 @@ fn watch_loop(
             interrupt,
         )?;
     }
-    println!("watch stopped (timeout, interrupt, or disconnect)");
+    println!("watch stopped (the watcher ended)");
     Ok(())
 }
 

@@ -16,6 +16,9 @@ step by step: each phase 1 step adds the types its consumers need, test-first
   default is Medium, White, Outline.
 - `SourceId(i64)` — a source's id in `user.db`. `Source { id, name, root }` is a source, `SourceFolder { path, included, favourite }`
   what the user chose for one of its folders; `leaves_out(path)` compares whole names. The `Debug` of both leaves names and paths out.
+- `source_state` — what the threads tell the pages about the sources: `SourceState::{Checking, Connected, Empty, Away}`,
+  `ScanNow::{No, Runs, Stuck}`, `SourceNow { id, state, scan, hourly }` and `SourcesNow { revision, sources }`, of which
+  the one with the higher revision is newer. `RootLook { empty, device }` is what a look at the root of a source finds.
 - `Entry { name, kind }` with `EntryKind::{File, Folder, Link, LinkedFolder, Other}` and `MediaSource` (`list_with_stat`, `open`) — the
   blocking source listing and opening contract used by the scanner.
 - `StoreError` (`Damaged`, `Failed`), `LibraryStore` (`source_folders`, `files`, `write`) and `LibraryWrite` (`save_file`,

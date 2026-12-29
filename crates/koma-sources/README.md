@@ -26,6 +26,11 @@ holds the local file source and its safe path joining.
   and for a file whose metadata cannot be read. It is separate from `list` because it costs a system call per entry on
   Unix and touches the targets of links, which looking for sidecars does not need. Both block, so call them off the UI
   thread.
+- `LocalSource::look_at_root() -> Result<RootLook, SourceError>` — whether the root can be listed and is empty, from
+  its first entry only, and on Unix on which device it lies (**[Verify]** that `MetadataExt::dev` stays stable across
+  looks on FUSE, the Flatpak document portal and mounted network file systems; V-129). A missing root or one that is no
+  folder is `NotFound`. It can hang on a dead mount like the listings. `RootLook` is a type of `koma-core`, re-exported
+  here.
 - `LocalFile` implements `RandomAccess` with positional reads (`FileExt::read_at` on Unix, `seek_read` on Windows)
   and reports the current size from the file's metadata.
 - `read_retrying(interrupt, read)` — checks the flag before each attempt, retries the system's `Interrupted`,

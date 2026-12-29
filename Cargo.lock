@@ -3056,6 +3056,7 @@ dependencies = [
  "i-slint-backend-testing",
  "i-slint-common",
  "i-slint-core",
+ "koma-core",
  "koma-features",
  "koma-platform",
  "slint",

@@ -1,26 +1,22 @@
-//! Debounced local folder watcher backed by `notify` (ADR-0027, ADR-0028, ADR-0031).
+//! Watching a local folder with `notify` (ADR-0027, ADR-0028, ADR-0031).
+//!
+//! `notify` writes into a [`WatchInbox`], which holds the [`WatchPlan`] of one source and one slot for each wish of Koma.
+//! One thread waits on it (D12 of the plan of step 11, pull request 7). No queue of events grows while that thread is busy.
 
-use std::collections::BTreeMap;
-use std::path::{Component, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
-use koma_core::{Interrupt, SourceFolder, SourceId, VPath};
-use notify::event::{AccessKind, AccessMode};
+use koma_core::{SourceFolder, SourceId, VPath};
+use notify::event::ModifyKind;
 use notify::{
-    Config, ErrorKind, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
+    Config, ErrorKind, Event, EventHandler, EventKind, EventKindMask, RecommendedWatcher,
+    RecursiveMode, Watcher,
 };
 
-use crate::scan::is_ignored_folder;
-
-/// Default debounce window before a burst of filesystem events is emitted as one batch.
-///
-/// The deadline extends only when a new folder enters the batch or the batch escalates to [`WatchAction::FullRescan`],
-/// preventing starvation during long file copies.
-pub const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(500);
-
-/// Maximum wait per receive slice so [`Interrupt`] stops [`FolderWatcher::recv_batch`] promptly.
-const POLL_SLICE: Duration = Duration::from_millis(25);
+use crate::watch_plan::{WatchPlan, is_change};
 
 /// Why starting a [`FolderWatcher`] failed. Variants carry no OS paths (ADR-0028).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -37,25 +33,327 @@ pub enum WatchError {
     Failed(String),
 }
 
-/// Work requested after draining a batch of filesystem events.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What has to be scanned. Its `Debug` leaves the folders out (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
 pub enum WatchAction {
-    /// Rescan the entire source (events were dropped, root changed, or a watcher error occurred).
+    /// Scan the entire source (events were lost, the root changed, or a watcher error occurred).
     FullRescan,
-    /// Rescan only these folders (already collapsed so no descendant follows an ancestor).
+    /// Scan only these folders, of which none lies in another.
     ScanFolders(Vec<VPath>),
 }
 
-/// Internal message sent from `notify`'s background thread without storing raw error strings or paths.
-enum RawNotice {
-    Event(Event),
-    Error,
+impl fmt::Debug for WatchAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WatchAction::FullRescan => f.write_str("FullRescan"),
+            WatchAction::ScanFolders(folders) => {
+                write!(f, "ScanFolders({} folders)", folders.len())
+            }
+        }
+    }
 }
 
-fn translate_notify_result(result: notify::Result<Event>) -> RawNotice {
-    match result {
-        Ok(event) => RawNotice::Event(event),
-        Err(_) => RawNotice::Error,
+/// A wish for the folders that are on the disk. Its `Debug` leaves the folder out (ADR-0028).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ListWish {
+    /// The visit of the page that asks.
+    pub visit: u64,
+    /// The folder to list, `None` for the root of the source.
+    pub folder: Option<VPath>,
+}
+
+impl fmt::Debug for ListWish {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ListWish")
+            .field("visit", &self.visit)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the watch thread has to do now. Several can be set at once.
+#[derive(Debug, Default)]
+// Each flag is a message of its own, and any number of them can be set at once: no state machine is behind them.
+#[allow(clippy::struct_excessive_bools)]
+pub struct WatchWork {
+    /// The thread has to end. It stays set.
+    pub stop: bool,
+    /// The root has to be looked at.
+    pub look: bool,
+    /// The root itself was moved or deleted, so the watcher follows the wrong folder.
+    pub rewatch: bool,
+    /// The newest wish for a listing.
+    pub list: Option<ListWish>,
+    /// What is due to be scanned.
+    pub scan: Option<WatchAction>,
+    /// A folder cannot be watched because the system's limit is reached.
+    pub incomplete: bool,
+    /// The watcher reports nothing any more.
+    pub ended: bool,
+}
+
+// One flag for each kind of message, as in `WatchWork`.
+#[allow(clippy::struct_excessive_bools)]
+struct Slots {
+    plan: WatchPlan,
+    stop: bool,
+    look: bool,
+    rewatch: bool,
+    list: Option<ListWish>,
+    incomplete: bool,
+    ended: bool,
+    /// The number of the newest watcher.
+    newest: u64,
+    /// Whether the newest watcher reported lost events since the last scan was handed out.
+    lost_events: bool,
+    /// The time the thread sleeps until, while it sleeps and nothing has woken it.
+    sleeps_until: Option<Instant>,
+}
+
+impl Slots {
+    /// Whether something waits that is not bound to a time.
+    fn urgent(&self) -> bool {
+        self.stop
+            || self.look
+            || self.rewatch
+            || self.list.is_some()
+            || self.incomplete
+            || self.ended
+    }
+
+    /// Whether the sleeping thread has to wake. Notes what it then sleeps for, so that it is woken once for each time.
+    fn wake(&mut self) -> bool {
+        let Some(until) = self.sleeps_until else {
+            return false;
+        };
+        if self.urgent() {
+            self.sleeps_until = None;
+            return true;
+        }
+        match self.plan.next_due() {
+            Some(due) if due < until => {
+                self.sleeps_until = Some(due);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Where `notify` and Koma leave their messages for one watch thread (D12).
+pub struct WatchInbox {
+    slots: Mutex<Slots>,
+    changed: Condvar,
+}
+
+impl WatchInbox {
+    /// An empty inbox for `source`, whose folders in `left_out` are not scanned. The root comes with the watcher.
+    #[must_use]
+    pub fn new(source: SourceId, left_out: Vec<SourceFolder>) -> WatchInbox {
+        WatchInbox {
+            slots: Mutex::new(Slots {
+                plan: WatchPlan::new(source, PathBuf::new(), left_out),
+                stop: false,
+                look: false,
+                rewatch: false,
+                list: None,
+                incomplete: false,
+                ended: false,
+                newest: 0,
+                lost_events: false,
+                sleeps_until: None,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    /// Asks for a look at the root.
+    pub fn look_now(&self) {
+        self.change(|slots| slots.look = true);
+    }
+
+    /// Asks for a listing. It replaces one that is still waiting.
+    pub fn list(&self, wish: ListWish) {
+        self.change(|slots| slots.list = Some(wish));
+    }
+
+    /// Takes new left-out folders. Another choice asks for a scan of the whole source.
+    pub fn set_left_out(&self, folders: Vec<SourceFolder>) {
+        self.change(|slots| slots.plan.set_left_out(folders, Instant::now()));
+    }
+
+    /// Ends the thread.
+    pub fn stop(&self) {
+        self.change(|slots| slots.stop = true);
+    }
+
+    /// Waits until there is work or until this time, and takes the work.
+    pub fn wait(&self, until: Instant) -> WatchWork {
+        let mut slots = self.lock();
+        loop {
+            let now = Instant::now();
+            let scan = slots.plan.take_due(now);
+            if scan.is_some() || slots.urgent() || now >= until {
+                slots.sleeps_until = None;
+                let mut rewatch = std::mem::take(&mut slots.rewatch);
+                if scan.is_some() {
+                    rewatch |= std::mem::take(&mut slots.lost_events);
+                }
+                return WatchWork {
+                    stop: slots.stop,
+                    look: std::mem::take(&mut slots.look),
+                    rewatch,
+                    list: slots.list.take(),
+                    scan,
+                    incomplete: std::mem::take(&mut slots.incomplete),
+                    ended: std::mem::take(&mut slots.ended),
+                };
+            }
+            let wake = slots.plan.next_due().map_or(until, |due| due.min(until));
+            slots.sleeps_until = Some(wake);
+            slots = self
+                .changed
+                .wait_timeout(slots, wake.saturating_duration_since(now))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Slots> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes one change and wakes the thread if it has to. Tells whether it did.
+    fn change(&self, change: impl FnOnce(&mut Slots)) -> bool {
+        let mut slots = self.lock();
+        change(&mut slots);
+        let wake = slots.wake();
+        drop(slots);
+        if wake {
+            self.changed.notify_all();
+        }
+        wake
+    }
+
+    /// Makes room for a watcher of `root` and gives its number. What the older one had to say about itself is dropped.
+    fn attach(&self, root: PathBuf) -> u64 {
+        let mut slots = self.lock();
+        slots.plan.set_root(root);
+        slots.newest += 1;
+        slots.rewatch = false;
+        slots.lost_events = false;
+        slots.incomplete = false;
+        slots.ended = false;
+        slots.newest
+    }
+
+    /// Takes in what `notify` says, for the watcher with this number.
+    fn deliver(&self, number: u64, result: notify::Result<Event>, now: Instant) -> bool {
+        self.change(|slots| {
+            let newest = number == slots.newest;
+            match result {
+                // New folders are skipped from here on; the others are still watched.
+                Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
+                    slots.incomplete |= newest;
+                }
+                Err(_) => slots.plan.push_all(now),
+                Ok(event) => {
+                    if event.need_rescan() {
+                        slots.lost_events |= newest;
+                    }
+                    let root = slots.plan.root();
+                    if is_change(&event) && event.paths.iter().any(|path| path == root) {
+                        slots.plan.push_all(now);
+                        slots.look = true;
+                        // Only these say that the folder at the path is another one now.
+                        let gone = matches!(
+                            event.kind,
+                            EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                        );
+                        slots.rewatch |= newest && gone;
+                    } else {
+                        slots.plan.push_event(&event, now);
+                    }
+                }
+            }
+        })
+    }
+
+    fn watcher_ended(&self, number: u64) {
+        self.change(|slots| slots.ended |= number == slots.newest);
+    }
+}
+
+/// The callback of one watcher. `notify` drops it when its thread ends, also by a panic.
+struct Callback {
+    inbox: Arc<WatchInbox>,
+    number: u64,
+    /// Whether its end is news: the watcher runs and nobody has let it go.
+    running: Arc<AtomicBool>,
+}
+
+impl EventHandler for Callback {
+    fn handle_event(&mut self, event: notify::Result<Event>) {
+        self.inbox.deliver(self.number, event, Instant::now());
+    }
+}
+
+impl Drop for Callback {
+    fn drop(&mut self) {
+        if self.running.load(Ordering::Acquire) {
+            self.inbox.watcher_ended(self.number);
+        }
+    }
+}
+
+/// Watches one local source recursively and writes into its [`WatchInbox`].
+pub struct FolderWatcher {
+    running: Arc<AtomicBool>,
+    _watcher: RecommendedWatcher,
+}
+
+impl Drop for FolderWatcher {
+    fn drop(&mut self) {
+        // Before the watcher goes, so that its callback does not report the end.
+        self.running.store(false, Ordering::Release);
+    }
+}
+
+impl FolderWatcher {
+    /// Starts watching `root` recursively. An older watcher of the same inbox counts no more.
+    ///
+    /// # Errors
+    /// Returns [`WatchError`] if the watcher cannot be created or `root` cannot be watched.
+    pub fn new(root: PathBuf, inbox: &Arc<WatchInbox>) -> Result<FolderWatcher, WatchError> {
+        Self::open_with(root, inbox, |callback| {
+            let config = Config::default()
+                .with_follow_symlinks(false)
+                .with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
+            RecommendedWatcher::new(callback, config)
+        })
+    }
+
+    fn open_with(
+        root: PathBuf,
+        inbox: &Arc<WatchInbox>,
+        make: fn(Callback) -> notify::Result<RecommendedWatcher>,
+    ) -> Result<FolderWatcher, WatchError> {
+        let root = canonical_watch_root(root);
+        let running = Arc::new(AtomicBool::new(false));
+        let callback = Callback {
+            inbox: Arc::clone(inbox),
+            number: inbox.attach(root.clone()),
+            running: Arc::clone(&running),
+        };
+        let mut watcher = make(callback).map_err(|err| map_notify_error(&err))?;
+        watcher
+            .watch(&root, RecursiveMode::Recursive)
+            .map_err(|err| map_notify_error(&err))?;
+        // Only from here on is its end news: a watcher that could not be made is reported by the error.
+        running.store(true, Ordering::Release);
+        Ok(FolderWatcher {
+            running,
+            _watcher: watcher,
+        })
     }
 }
 
@@ -66,258 +364,6 @@ fn map_notify_error(error: &notify::Error) -> WatchError {
         ErrorKind::PathNotFound => WatchError::PathNotFound,
         ErrorKind::Io(io_err) => WatchError::Failed(io_err.kind().to_string()),
         _ => WatchError::Failed("backend error".to_owned()),
-    }
-}
-
-/// Collects and collapses raw filesystem events for one source into a [`WatchAction`].
-pub struct WatchBatcher {
-    source: SourceId,
-    root: PathBuf,
-    excluded: Vec<SourceFolder>,
-    full_rescan: bool,
-    folders: BTreeMap<String, VPath>,
-}
-
-impl WatchBatcher {
-    /// Creates a batcher rooted at `root` for `source`, ignoring folders excluded by `excluded`.
-    #[must_use]
-    pub fn new(source: SourceId, root: PathBuf, excluded: Vec<SourceFolder>) -> WatchBatcher {
-        WatchBatcher {
-            source,
-            root,
-            excluded,
-            full_rescan: false,
-            folders: BTreeMap::new(),
-        }
-    }
-
-    /// Incorporates one `notify` event into the pending batch.
-    pub fn push_event(&mut self, event: &Event) {
-        if event.need_rescan() || matches!(event.kind, EventKind::Other) {
-            self.full_rescan = true;
-            return;
-        }
-        let mutating = matches!(
-            event.kind,
-            EventKind::Access(AccessKind::Close(AccessMode::Write))
-                | EventKind::Create(_)
-                | EventKind::Modify(_)
-                | EventKind::Remove(_)
-                | EventKind::Any
-        );
-        if !mutating {
-            return;
-        }
-        if event.paths.is_empty() {
-            self.full_rescan = true;
-            return;
-        }
-        for path in &event.paths {
-            self.record_path(path);
-            if self.full_rescan {
-                return;
-            }
-        }
-    }
-
-    fn record_path(&mut self, path: &std::path::Path) {
-        let Ok(relative) = path.strip_prefix(&self.root) else {
-            self.full_rescan = true;
-            return;
-        };
-        let mut components = Vec::new();
-        for component in relative.components() {
-            if let Component::Normal(name) = component {
-                let Some(text) = name.to_str() else {
-                    self.full_rescan = true;
-                    return;
-                };
-                components.push(text);
-            } else {
-                self.full_rescan = true;
-                return;
-            }
-        }
-        if components.is_empty() {
-            self.full_rescan = true;
-            return;
-        }
-        if components.iter().any(|name| is_ignored_folder(name)) {
-            return;
-        }
-        if components.len() == 1 {
-            self.full_rescan = true;
-            return;
-        }
-        let parent = components[..components.len() - 1].join("/");
-        let Ok(vpath) = VPath::new(self.source, parent) else {
-            self.full_rescan = true;
-            return;
-        };
-        if self.excluded.iter().any(|folder| folder.leaves_out(&vpath)) {
-            return;
-        }
-        self.folders.insert(vpath.path().to_owned(), vpath);
-    }
-
-    /// Marks that a watcher error occurred and the whole source must be rescanned.
-    pub fn push_error(&mut self) {
-        self.full_rescan = true;
-    }
-
-    /// Returns `true` when no rescan or folder is queued yet.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        !self.full_rescan && self.folders.is_empty()
-    }
-
-    /// Returns and clears the accumulated [`WatchAction`], collapsing descendant folders into kept ancestors.
-    #[must_use]
-    pub fn take(&mut self) -> Option<WatchAction> {
-        if self.full_rescan {
-            self.full_rescan = false;
-            self.folders.clear();
-            return Some(WatchAction::FullRescan);
-        }
-        if self.folders.is_empty() {
-            return None;
-        }
-        let mut collapsed: Vec<VPath> = Vec::new();
-        for (_, vpath) in std::mem::take(&mut self.folders) {
-            if collapsed.iter().any(|ancestor| vpath.is_in(ancestor)) {
-                continue;
-            }
-            collapsed.push(vpath);
-        }
-        Some(WatchAction::ScanFolders(collapsed))
-    }
-}
-
-/// Waits up to `timeout` for at least one relevant event, then drains until `debounce` elapses without a new folder
-/// or rescan escalation, or until `interrupt` is triggered.
-///
-/// Overflowing `timeout` or `debounce` values are treated as unbounded waits (stopped by `interrupt` or channel
-/// disconnect) rather than panicking. Returns `None` on timeout, empty disconnect, or interrupt. Any events already
-/// received before a mid-debounce interrupt remain buffered in `batcher` so a later call can still emit them.
-#[must_use]
-pub fn drain_batch(
-    rx: &Receiver<notify::Result<Event>>,
-    batcher: &mut WatchBatcher,
-    debounce: Duration,
-    timeout: Duration,
-    interrupt: &Interrupt,
-) -> Option<WatchAction> {
-    let wait_deadline = Instant::now().checked_add(timeout);
-    while batcher.is_empty() {
-        if interrupt.is_triggered() {
-            return None;
-        }
-        let remaining = remaining_until(wait_deadline)?;
-        match rx.recv_timeout(remaining.min(POLL_SLICE)) {
-            Ok(msg) => apply_notice(batcher, translate_notify_result(msg)),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return None,
-        }
-    }
-
-    let mut quiet_deadline = Instant::now().checked_add(debounce);
-    loop {
-        if interrupt.is_triggered() {
-            return None;
-        }
-        let Some(remaining) = remaining_until(quiet_deadline) else {
-            break;
-        };
-        match rx.recv_timeout(remaining.min(POLL_SLICE)) {
-            Ok(msg) => {
-                let was_full = batcher.full_rescan;
-                let before_len = batcher.folders.len();
-                apply_notice(batcher, translate_notify_result(msg));
-                if batcher.full_rescan != was_full || batcher.folders.len() != before_len {
-                    quiet_deadline = Instant::now().checked_add(debounce);
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    batcher.take()
-}
-
-fn remaining_until(deadline: Option<Instant>) -> Option<Duration> {
-    match deadline {
-        Some(target) => target
-            .checked_duration_since(Instant::now())
-            .filter(|duration| !duration.is_zero()),
-        None => Some(POLL_SLICE),
-    }
-}
-
-fn apply_notice(batcher: &mut WatchBatcher, notice: RawNotice) {
-    match notice {
-        RawNotice::Event(event) => batcher.push_event(&event),
-        RawNotice::Error => batcher.push_error(),
-    }
-}
-
-/// Watches one local source recursively and emits debounced [`WatchAction`] batches.
-pub struct FolderWatcher {
-    _watcher: RecommendedWatcher,
-    rx: Receiver<notify::Result<Event>>,
-    batcher: WatchBatcher,
-}
-
-impl FolderWatcher {
-    /// Starts watching `root` recursively for `source`, filtering out `excluded` folders.
-    ///
-    /// # Errors
-    /// Returns [`WatchError`] if the watcher cannot be created or `root` cannot be watched.
-    pub fn new(
-        source: SourceId,
-        root: PathBuf,
-        excluded: Vec<SourceFolder>,
-    ) -> Result<FolderWatcher, WatchError> {
-        Self::open_with(source, root, excluded, |tx| {
-            let config = Config::default()
-                .with_follow_symlinks(false)
-                .with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
-            RecommendedWatcher::new(
-                move |res| {
-                    let _ = tx.send(res);
-                },
-                config,
-            )
-        })
-    }
-
-    fn open_with(
-        source: SourceId,
-        root: PathBuf,
-        excluded: Vec<SourceFolder>,
-        make: fn(mpsc::Sender<notify::Result<Event>>) -> notify::Result<RecommendedWatcher>,
-    ) -> Result<FolderWatcher, WatchError> {
-        let root = canonical_watch_root(root);
-        let (tx, rx) = mpsc::channel();
-        let mut watcher = make(tx).map_err(|err| map_notify_error(&err))?;
-        watcher
-            .watch(&root, RecursiveMode::Recursive)
-            .map_err(|err| map_notify_error(&err))?;
-        Ok(FolderWatcher {
-            _watcher: watcher,
-            rx,
-            batcher: WatchBatcher::new(source, root, excluded),
-        })
-    }
-
-    /// Waits up to `timeout` for changes and returns one debounced [`WatchAction`], or `None` on timeout,
-    /// disconnect, or `interrupt`.
-    pub fn recv_batch(
-        &mut self,
-        debounce: Duration,
-        timeout: Duration,
-        interrupt: &Interrupt,
-    ) -> Option<WatchAction> {
-        drain_batch(&self.rx, &mut self.batcher, debounce, timeout, interrupt)
     }
 }
 
@@ -334,26 +380,438 @@ fn canonical_watch_root(root: PathBuf) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use notify::event::{CreateKind, EventAttributes, Flag, ModifyKind, RemoveKind};
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::sync::mpsc::{self, Receiver};
+    use std::time::Duration;
+
+    use notify::event::MetadataKind;
+    use notify::event::{
+        AccessKind, AccessMode, CreateKind, EventAttributes, Flag, RemoveKind, RenameMode,
+    };
 
     use super::*;
+    use crate::watch_plan::{LONGEST_DELAY, SETTLE};
 
-    const SRC: SourceId = SourceId(1);
+    const SRC: SourceId = SourceId(7);
+    /// Far more than anything here takes, so that only broken code reaches it.
+    const LIMIT: Duration = Duration::from_secs(20);
+    const LONG: Duration = Duration::from_hours(1);
 
-    fn root() -> PathBuf {
-        PathBuf::from("/media")
+    fn inbox() -> (Arc<WatchInbox>, u64) {
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let number = inbox.attach(PathBuf::from("/media"));
+        (inbox, number)
     }
 
     fn vpath(path: &str) -> VPath {
         VPath::new(SRC, path).unwrap()
     }
 
-    fn event(kind: EventKind, paths: Vec<&str>) -> Event {
-        Event {
+    // As `take_due` gives it.
+    #[allow(clippy::unnecessary_wraps)]
+    fn folders(paths: &[&str]) -> Option<WatchAction> {
+        Some(WatchAction::ScanFolders(
+            paths.iter().map(|path| vpath(path)).collect(),
+        ))
+    }
+
+    // As `notify` gives it to its callback.
+    #[allow(clippy::unnecessary_wraps)]
+    fn event(kind: EventKind, path: &str) -> notify::Result<Event> {
+        Ok(Event {
             kind,
-            paths: paths.into_iter().map(PathBuf::from).collect(),
+            paths: vec![PathBuf::from(path)],
             attrs: EventAttributes::default(),
+        })
+    }
+
+    fn created(path: &str) -> notify::Result<Event> {
+        event(EventKind::Create(CreateKind::File), path)
+    }
+
+    // As `notify` says that events were lost.
+    #[allow(clippy::unnecessary_wraps)]
+    fn lost() -> notify::Result<Event> {
+        Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan))
+    }
+
+    /// Long enough ago that what changed then is due.
+    fn long_ago() -> Instant {
+        Instant::now().checked_sub(SETTLE * 2).unwrap()
+    }
+
+    fn limit_reached() -> notify::Result<Event> {
+        Err(notify::Error::new(ErrorKind::MaxFilesWatch))
+    }
+
+    fn callback(inbox: &Arc<WatchInbox>, number: u64, running: bool) -> Callback {
+        Callback {
+            inbox: Arc::clone(inbox),
+            number,
+            running: Arc::new(AtomicBool::new(running)),
         }
+    }
+
+    /// What waits now, without waiting.
+    fn now(inbox: &WatchInbox) -> WatchWork {
+        inbox.wait(Instant::now())
+    }
+
+    /// What the plan holds, however late it is due.
+    fn planned(inbox: &WatchInbox) -> Option<WatchAction> {
+        inbox.lock().plan.take_due(Instant::now() + LONGEST_DELAY)
+    }
+
+    /// Waits on another thread, so that a wait that does not end fails the test and hangs nothing.
+    fn wait_elsewhere(inbox: &Arc<WatchInbox>, until: Instant) -> Receiver<WatchWork> {
+        let (done, work) = mpsc::channel();
+        let inbox = Arc::clone(inbox);
+        std::thread::spawn(move || done.send(inbox.wait(until)));
+        work
+    }
+
+    /// A waiter that sleeps for an hour, returned once it really does.
+    fn sleeper(inbox: &Arc<WatchInbox>) -> Receiver<WatchWork> {
+        let work = wait_elsewhere(inbox, Instant::now() + LONG);
+        let started = Instant::now();
+        while inbox.lock().sleeps_until.is_none() {
+            assert!(started.elapsed() < LIMIT, "the waiter never slept");
+            std::thread::yield_now();
+        }
+        work
+    }
+
+    #[test]
+    fn a_wish_is_answered_during_a_quiet_wait() {
+        let (inbox, _) = inbox();
+        let wish = ListWish {
+            visit: 3,
+            folder: Some(vpath("Films")),
+        };
+        let work = sleeper(&inbox);
+        inbox.list(wish.clone());
+        assert_eq!(work.recv_timeout(LIMIT).unwrap().list, Some(wish));
+
+        let work = sleeper(&inbox);
+        inbox.look_now();
+        assert!(work.recv_timeout(LIMIT).unwrap().look);
+
+        let work = sleeper(&inbox);
+        inbox.stop();
+        assert!(work.recv_timeout(LIMIT).unwrap().stop);
+        // It stays set, and the others were taken.
+        let work = wait_elsewhere(&inbox, Instant::now() + LONG)
+            .recv_timeout(LIMIT)
+            .unwrap();
+        assert!(work.stop && !work.look && work.list.is_none());
+    }
+
+    #[test]
+    fn a_change_wakes_a_waiting_thread() {
+        let (inbox, number) = inbox();
+        let work = sleeper(&inbox);
+        // Old enough to be due at once.
+        let long_ago = Instant::now().checked_sub(SETTLE * 2).unwrap();
+        inbox.deliver(number, created("/media/Films/a.mkv"), long_ago);
+        assert_eq!(work.recv_timeout(LIMIT).unwrap().scan, folders(&["Films"]));
+    }
+
+    #[test]
+    fn a_wait_ends_at_its_time_or_when_something_is_due() {
+        let (inbox, number) = inbox();
+        inbox.deliver(number, created("/media/Films/a.mkv"), Instant::now());
+        let start = Instant::now();
+        let until = start + Duration::from_millis(30);
+        let work = wait_elsewhere(&inbox, until).recv_timeout(LIMIT).unwrap();
+        assert!(Instant::now() >= until);
+        assert_eq!(work.scan, None);
+
+        // Due in 50 ms: the wait of an hour ends then.
+        let (inbox, number) = self::inbox();
+        let changed = Instant::now()
+            .checked_sub(SETTLE.checked_sub(Duration::from_millis(50)).unwrap())
+            .unwrap();
+        inbox.deliver(number, created("/media/Films/a.mkv"), changed);
+        let work = wait_elsewhere(&inbox, Instant::now() + LONG)
+            .recv_timeout(LIMIT)
+            .unwrap();
+        assert_eq!(work.scan, folders(&["Films"]));
+    }
+
+    #[test]
+    fn a_newer_wish_replaces_the_older() {
+        let (inbox, _) = inbox();
+        for visit in [4, 2] {
+            inbox.list(ListWish {
+                visit,
+                folder: None,
+            });
+        }
+        assert_eq!(now(&inbox).list.map(|wish| wish.visit), Some(2));
+        assert_eq!(now(&inbox).list, None);
+    }
+
+    #[test]
+    fn events_of_one_folder_wake_once() {
+        let (inbox, number) = inbox();
+        let start = Instant::now();
+        inbox.lock().sleeps_until = Some(start + LONG);
+        assert!(inbox.deliver(number, created("/media/Films/a.mkv"), start));
+        for later in 1..1_000 {
+            let time = start + Duration::from_millis(later);
+            assert!(!inbox.deliver(number, created("/media/Films/a.mkv"), time));
+        }
+        // Another folder is due later than what the thread sleeps for.
+        let time = start + Duration::from_secs(2);
+        assert!(!inbox.deliver(number, created("/media/Shows/a.mkv"), time));
+        // A due time equal to what the thread already sleeps for does not wake it again.
+        let equal = start + SETTLE;
+        inbox.lock().sleeps_until = Some(equal);
+        assert!(!inbox.deliver(number, created("/media/Docs/a.mkv"), start));
+        // What has no time wakes it, once.
+        assert!(inbox.deliver(number, limit_reached(), time));
+        assert!(!inbox.deliver(number, limit_reached(), time));
+        // Nobody sleeps: nobody is woken.
+        let (inbox, number) = self::inbox();
+        assert!(!inbox.deliver(number, created("/media/Films/a.mkv"), start));
+    }
+
+    #[test]
+    fn a_dead_watcher_is_told_from_silence() {
+        let (inbox, number) = inbox();
+        let callback = callback(&inbox, number, true);
+        assert!(!now(&inbox).ended);
+        let work = sleeper(&inbox);
+        drop(callback);
+        assert!(work.recv_timeout(LIMIT).unwrap().ended);
+        assert!(!now(&inbox).ended);
+    }
+
+    #[test]
+    fn the_end_of_an_old_watcher_is_ignored() {
+        let (inbox, first) = inbox();
+        let old = callback(&inbox, first, true);
+        let second = inbox.attach(PathBuf::from("/media"));
+        let new = callback(&inbox, second, true);
+        drop(old);
+        assert!(!now(&inbox).ended);
+        drop(new);
+        // Another watcher takes its place before the thread has heard of the end.
+        inbox.attach(PathBuf::from("/media"));
+        assert!(!now(&inbox).ended);
+    }
+
+    #[test]
+    fn a_new_watcher_drops_what_the_old_one_had_to_say_of_itself() {
+        let (inbox, number) = inbox();
+        inbox.deliver(number, limit_reached(), Instant::now());
+        let removed = EventKind::Remove(RemoveKind::Folder);
+        inbox.deliver(number, event(removed, "/media"), Instant::now());
+        inbox.attach(PathBuf::from("/media"));
+        let work = now(&inbox);
+        assert!(!work.rewatch && !work.incomplete);
+        // The look that was asked for is still due.
+        assert!(work.look);
+    }
+
+    #[test]
+    fn lost_events_ask_for_a_new_watcher_when_the_scan_is_handed_out() {
+        let (inbox, number) = inbox();
+        inbox.deliver(number, lost(), Instant::now());
+        // The scan is not due, and until it is, the watcher stays.
+        let work = now(&inbox);
+        assert_eq!((work.scan, work.rewatch), (None, false));
+
+        let (inbox, number) = self::inbox();
+        inbox.deliver(number, lost(), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(work.rewatch);
+        // A second FullRescan without a new watcher asks for none.
+        inbox.deliver(number, created("/media/a.mkv"), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
+    }
+
+    #[test]
+    fn events_lost_again_and_again_give_one_new_watcher_for_each_scan() {
+        let (inbox, mut number) = inbox();
+        for _ in 0..3 {
+            for _ in 0..1_000 {
+                inbox.deliver(number, lost(), long_ago());
+            }
+            assert!(now(&inbox).rewatch);
+            // Nothing more until events are lost again.
+            let work = now(&inbox);
+            assert_eq!((work.scan, work.rewatch), (None, false));
+            number = inbox.attach(PathBuf::from("/media"));
+        }
+        // A scan of the whole source for another reason asks for none.
+        inbox.deliver(number, created("/media/a.mkv"), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
+    }
+
+    #[test]
+    fn only_events_that_the_running_watcher_lost_ask_for_another() {
+        // Those of an older one: the newer one was made after them.
+        let (inbox, first) = inbox();
+        inbox.attach(PathBuf::from("/media"));
+        inbox.deliver(first, lost(), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
+
+        // Lost, and then another watcher was made before the scan was due.
+        let (inbox, number) = self::inbox();
+        inbox.deliver(number, lost(), long_ago());
+        inbox.attach(PathBuf::from("/media"));
+        assert!(!now(&inbox).rewatch);
+
+        // Lost from the newest watcher, then lost from an older one before the scan is handed out.
+        let (inbox, first) = self::inbox();
+        let second = inbox.attach(PathBuf::from("/media"));
+        inbox.deliver(second, lost(), long_ago());
+        inbox.deliver(first, lost(), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(work.rewatch);
+
+        // A moved/deleted root due with FullRescan still asks for rewatch even when no events were lost.
+        let (inbox, number) = self::inbox();
+        let removed = EventKind::Remove(RemoveKind::Folder);
+        inbox.deliver(number, event(removed, "/media"), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(work.rewatch);
+
+        // An error says nothing about the watches, and a folder that cannot be read gives one from every new
+        // watcher: a new watcher for it would never end.
+        let (inbox, number) = self::inbox();
+        let error = notify::Error::io(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        inbox.deliver(number, Err(error), long_ago());
+        let work = now(&inbox);
+        assert_eq!(work.scan, Some(WatchAction::FullRescan));
+        assert!(!work.rewatch);
+    }
+
+    #[test]
+    fn a_watcher_that_never_ran_reports_no_end() {
+        let (inbox, number) = inbox();
+        drop(callback(&inbox, number, false));
+        assert!(!now(&inbox).ended);
+
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("does-not-exist");
+        assert_eq!(
+            FolderWatcher::new(missing, &inbox).err(),
+            Some(WatchError::PathNotFound)
+        );
+        let refused = FolderWatcher::open_with(dir.path().to_path_buf(), &inbox, |_| {
+            Err(notify::Error::new(ErrorKind::MaxFilesWatch))
+        });
+        assert_eq!(refused.err(), Some(WatchError::WatchLimitReached));
+        assert!(!now(&inbox).ended);
+    }
+
+    #[test]
+    fn a_watcher_that_is_let_go_reports_no_end() {
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let dir = tempfile::tempdir().unwrap();
+        let watcher = FolderWatcher::new(dir.path().to_path_buf(), &inbox).unwrap();
+        let running = Arc::clone(&watcher.running);
+        assert!(running.load(Ordering::Acquire));
+        drop(watcher);
+        assert!(!running.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn the_limit_is_reported_and_changes_go_on() {
+        let (inbox, number) = inbox();
+        inbox.deliver(number, limit_reached(), Instant::now());
+        assert_eq!(planned(&inbox), None);
+        let work = now(&inbox);
+        assert!(work.incomplete && !work.look && !work.rewatch);
+        assert!(!now(&inbox).incomplete);
+        inbox.deliver(number, created("/media/Films/a.mkv"), Instant::now());
+        assert_eq!(planned(&inbox), folders(&["Films"]));
+
+        // Any other error means that events may be lost.
+        inbox.deliver(number, Err(notify::Error::generic("lost")), Instant::now());
+        assert_eq!(planned(&inbox), Some(WatchAction::FullRescan));
+        assert!(!now(&inbox).incomplete);
+
+        // The limit of an older watcher says nothing about the new one.
+        inbox.attach(PathBuf::from("/media"));
+        inbox.deliver(number, limit_reached(), Instant::now());
+        assert!(!now(&inbox).incomplete);
+    }
+
+    #[test]
+    fn an_event_on_the_root_asks_for_a_look() {
+        let (inbox, number) = inbox();
+        let rights = EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any));
+        let mut callback = callback(&inbox, number, false);
+        callback.handle_event(event(rights, "/media"));
+        let work = now(&inbox);
+        assert!(work.look && !work.rewatch);
+        assert_eq!(planned(&inbox), Some(WatchAction::FullRescan));
+        // Looking at the root is no change of it.
+        callback.handle_event(event(EventKind::Access(AccessKind::Read), "/media"));
+        assert!(!now(&inbox).look);
+        assert_eq!(planned(&inbox), None);
+        callback.handle_event(created("/media/film.mkv"));
+        assert!(!now(&inbox).look);
+    }
+
+    #[test]
+    fn only_a_moved_or_deleted_root_asks_for_a_new_watcher() {
+        let moved = EventKind::Modify(ModifyKind::Name(RenameMode::From));
+        for kind in [moved, EventKind::Remove(RemoveKind::Folder)] {
+            let (inbox, number) = inbox();
+            inbox.deliver(number, event(kind, "/media"), Instant::now());
+            let work = now(&inbox);
+            assert!(work.look && work.rewatch, "{kind:?}");
+            assert!(!now(&inbox).rewatch);
+            assert_eq!(planned(&inbox), Some(WatchAction::FullRescan));
+
+            // Something directly below the root is moved or deleted.
+            inbox.deliver(number, event(kind, "/media/film.mkv"), Instant::now());
+            let work = now(&inbox);
+            assert!(!work.look && !work.rewatch, "{kind:?}");
+
+            // An older watcher followed another folder.
+            inbox.attach(PathBuf::from("/media"));
+            inbox.deliver(number, event(kind, "/media"), Instant::now());
+            let work = now(&inbox);
+            assert!(work.look && !work.rewatch, "{kind:?}");
+        }
+        for kind in [
+            EventKind::Create(CreateKind::Folder),
+            EventKind::Access(AccessKind::Close(AccessMode::Write)),
+            EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+        ] {
+            let (inbox, number) = inbox();
+            inbox.deliver(number, event(kind, "/media"), Instant::now());
+            assert!(!now(&inbox).rewatch, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn new_left_out_folders_reach_the_plan() {
+        let (inbox, _) = inbox();
+        inbox.set_left_out(Vec::new());
+        assert_eq!(planned(&inbox), None);
+        inbox.set_left_out(vec![SourceFolder {
+            path: vpath("Films"),
+            included: false,
+            favourite: false,
+        }]);
+        assert_eq!(planned(&inbox), Some(WatchAction::FullRescan));
     }
 
     #[test]
@@ -379,409 +837,149 @@ mod tests {
     }
 
     #[test]
-    fn batcher_handles_rescan_errors_and_access_filtering() {
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        assert!(batcher.is_empty());
-        assert_eq!(batcher.take(), None);
-
-        // Non-write access events are ignored.
-        for access in [
-            AccessKind::Open(AccessMode::Any),
-            AccessKind::Read,
-            AccessKind::Close(AccessMode::Read),
-        ] {
-            batcher.push_event(&event(
-                EventKind::Access(access),
-                vec!["/media/Films/a.mkv"],
-            ));
+    fn debug_output_of_work_holds_no_paths() {
+        let work = WatchWork {
+            list: Some(ListWish {
+                visit: 5,
+                folder: Some(vpath("Secret")),
+            }),
+            scan: folders(&["Secret", "Secret 2"]),
+            ..WatchWork::default()
+        };
+        let shown = format!("{work:?} {:?}", WatchAction::FullRescan);
+        assert!(!shown.contains("Secret"), "{shown}");
+        for part in ["visit: 5", "ScanFolders(2 folders)", "FullRescan"] {
+            assert!(shown.contains(part), "{part} in {shown}");
         }
-        assert!(batcher.is_empty());
-
-        // Close-after-write counts as a change.
-        batcher.push_event(&event(
-            EventKind::Access(AccessKind::Close(AccessMode::Write)),
-            vec!["/media/Films/a.mkv"],
-        ));
-        assert!(!batcher.is_empty());
-        assert_eq!(
-            batcher.take(),
-            Some(WatchAction::ScanFolders(vec![vpath("Films")]))
-        );
-        assert!(batcher.is_empty());
-
-        // Rescan flag, EventKind::Other, and errors trigger FullRescan and override folders.
-        let flagged = event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/a.mkv"],
-        )
-        .set_flag(Flag::Rescan);
-        batcher.push_event(&event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/a.mkv"],
-        ));
-        batcher.push_event(&flagged);
-        assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
-
-        batcher.push_event(&event(EventKind::Other, vec!["/media/Films/a.mkv"]));
-        assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
-
-        batcher.push_error();
-        assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
     }
 
-    #[test]
-    fn batcher_collapses_ancestors_and_handles_edge_paths() {
-        let excluded = vec![SourceFolder {
-            path: vpath("Excluded"),
-            included: false,
-            favourite: false,
-        }];
-        let mut batcher = WatchBatcher::new(SRC, root(), excluded);
-        batcher.push_event(&event(
-            EventKind::Create(CreateKind::File),
-            vec![
-                "/media/Shows/Season 1/ep1.mkv",
-                "/media/Shows/ep0.mkv",
-                "/media/Shows 2/ep1.mkv",
-                "/media/.git/HEAD",
-                "/media/@eaDir/thumb.jpg",
-                "/media/Excluded/Sub/film.mkv",
-            ],
-        ));
-        assert_eq!(
-            batcher.take(),
-            Some(WatchAction::ScanFolders(vec![
-                vpath("Shows"),
-                vpath("Shows 2"),
-            ]))
-        );
-
-        // Empty paths, root path, root-level file, outside-root path, and parent-traversal trigger FullRescan.
-        for case in [
-            event(EventKind::Modify(ModifyKind::Any), Vec::new()),
-            event(EventKind::Remove(RemoveKind::Any), vec!["/media"]),
-            event(EventKind::Create(CreateKind::File), vec!["/media/root.mkv"]),
-            event(EventKind::Any, vec!["/media2/Films/a.mkv"]),
-            event(EventKind::Any, vec!["/other/Films/a.mkv"]),
-            event(
-                EventKind::Create(CreateKind::File),
-                vec!["/media/Films/../a.mkv"],
-            ),
-            event(
-                EventKind::Create(CreateKind::File),
-                vec!["/media/Films/bad\0name/a.mkv"],
-            ),
-        ] {
-            batcher.push_event(&case);
-            assert_eq!(batcher.take(), Some(WatchAction::FullRescan), "{case:?}");
-        }
-
-        // Only ignored/excluded entries yield None.
-        batcher.push_event(&event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/.hidden/a.mkv", "/media/Excluded/a.mkv"],
-        ));
-        assert_eq!(batcher.take(), None);
-    }
-
-    #[test]
-    fn batcher_handles_windows_style_backslash_component_safety() {
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        batcher.push_event(&event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/sub/a.mkv"],
-        ));
-        assert_eq!(
-            batcher.take(),
-            Some(WatchAction::ScanFolders(vec![vpath("Films/sub")]))
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn batcher_triggers_full_rescan_on_backslash_component() {
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        batcher.push_event(&event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/sub\\dir/a.mkv"],
-        ));
-        assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn batcher_triggers_full_rescan_on_non_utf8_component() {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
-
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        let bad = root().join(OsStr::from_bytes(b"Films/\xff/a.mkv"));
-        batcher.push_event(&Event {
-            kind: EventKind::Create(CreateKind::File),
-            paths: vec![bad],
-            attrs: EventAttributes::default(),
-        });
-        assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn batcher_triggers_full_rescan_on_non_utf8_component() {
-        use std::ffi::OsString;
-        use std::os::windows::ffi::OsStringExt;
-
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        let bad = root()
-            .join("Films")
-            .join(OsString::from_wide(&[0xD800]))
-            .join("a.mkv");
-        batcher.push_event(&Event {
-            kind: EventKind::Create(CreateKind::File),
-            paths: vec![bad],
-            attrs: EventAttributes::default(),
-        });
-        assert_eq!(batcher.take(), Some(WatchAction::FullRescan));
-    }
-
-    #[test]
-    fn remaining_until_handles_none_past_and_future_deadlines() {
-        assert_eq!(remaining_until(None), Some(POLL_SLICE));
-        assert_eq!(
-            remaining_until(Instant::now().checked_sub(Duration::from_secs(1))),
-            None
-        );
-        let future = remaining_until(Instant::now().checked_add(Duration::from_secs(1)));
-        assert!(future.is_some_and(|d| !d.is_zero()));
-    }
-
-    #[test]
-    fn drain_batch_coalesces_events_and_respects_interrupt_and_disconnect() {
-        let (tx, rx) = mpsc::channel();
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        let interrupt = Interrupt::new();
-
-        // Timeout with empty channel.
-        assert_eq!(
-            drain_batch(
-                &rx,
-                &mut batcher,
-                Duration::from_millis(10),
-                Duration::from_millis(15),
-                &interrupt,
-            ),
-            None
-        );
-
-        // Pre-triggered interrupt returns None immediately.
-        let pre = Interrupt::new();
-        pre.trigger();
-        assert_eq!(
-            drain_batch(
-                &rx,
-                &mut batcher,
-                Duration::from_millis(10),
-                Duration::from_secs(1),
-                &pre,
-            ),
-            None
-        );
-
-        // Ignored access event followed by real events coalesces within debounce window.
-        tx.send(Ok(event(
-            EventKind::Access(AccessKind::Read),
-            vec!["/media/Ignored/a.mkv"],
-        )))
-        .unwrap();
-        tx.send(Ok(event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Shows/Season 1/a.mkv"],
-        )))
-        .unwrap();
-        tx.send(Ok(event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Shows/a.mkv"],
-        )))
-        .unwrap();
-        // Duplicate folder during debounce exercises the unchanged-batch path.
-        tx.send(Ok(event(
-            EventKind::Access(AccessKind::Read),
-            vec!["/media/Shows/a.mkv"],
-        )))
-        .unwrap();
-        assert_eq!(
-            drain_batch(
-                &rx,
-                &mut batcher,
-                Duration::from_millis(30),
-                Duration::from_secs(1),
-                &interrupt,
-            ),
-            Some(WatchAction::ScanFolders(vec![vpath("Shows")]))
-        );
-
-        // Error notice returns FullRescan.
-        tx.send(Err(notify::Error::new(ErrorKind::MaxFilesWatch)))
-            .unwrap();
-        assert_eq!(
-            drain_batch(
-                &rx,
-                &mut batcher,
-                Duration::from_millis(10),
-                Duration::from_secs(1),
-                &interrupt,
-            ),
-            Some(WatchAction::FullRescan)
-        );
-    }
-
-    #[test]
-    fn drain_batch_handles_interrupt_during_debounce_and_disconnect() {
-        let (tx, rx) = mpsc::channel();
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        let interrupt = Interrupt::new();
-
-        // Interrupt during quiet debounce returns None.
-        let tx2_event = event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/a.mkv"],
-        );
-        tx.send(Ok(tx2_event)).unwrap();
-        let int_during = Interrupt::new();
-        let int_clone = int_during.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(15));
-            int_clone.trigger();
-        });
-        assert_eq!(
-            drain_batch(
-                &rx,
-                &mut batcher,
-                Duration::from_millis(500),
-                Duration::from_secs(1),
-                &int_during,
-            ),
-            None
-        );
-
-        // Disconnected empty channel returns None; disconnected after event flushes immediately.
-        let _ = batcher.take();
-        drop(tx);
-        assert_eq!(
-            drain_batch(
-                &rx,
-                &mut batcher,
-                Duration::from_millis(10),
-                Duration::from_secs(1),
-                &interrupt,
-            ),
-            None
-        );
-
-        let (tx3, rx3) = mpsc::channel();
-        tx3.send(Ok(event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/b.mkv"],
-        )))
-        .unwrap();
-        drop(tx3);
-        assert_eq!(
-            drain_batch(&rx3, &mut batcher, Duration::MAX, Duration::MAX, &interrupt,),
-            Some(WatchAction::ScanFolders(vec![vpath("Films")]))
-        );
-    }
-
-    #[test]
-    fn drain_batch_extends_debounce_on_new_folder_and_rescan() {
-        let interrupt = Interrupt::new();
-        let debounce = Duration::from_millis(400);
-
-        // New folder at 150 ms extends debounce to 550 ms so the Rescan event at 470 ms is included.
-        let (tx, rx) = mpsc::channel();
-        let mut batcher = WatchBatcher::new(SRC, root(), Vec::new());
-        tx.send(Ok(event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/a.mkv"],
-        )))
-        .unwrap();
-        let tx_bg = tx.clone();
-        let sender = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(150));
-            let _ = tx_bg.send(Ok(event(
-                EventKind::Create(CreateKind::File),
-                vec!["/media/Shows/a.mkv"],
-            )));
-            std::thread::sleep(Duration::from_millis(320));
-            let _ = tx_bg.send(Ok(event(EventKind::Other, Vec::new())));
-        });
-        let action = drain_batch(
-            &rx,
-            &mut batcher,
-            debounce,
-            Duration::from_secs(2),
-            &interrupt,
-        );
-        sender.join().unwrap();
-        assert_eq!(action, Some(WatchAction::FullRescan));
-
-        // Transitioning to FullRescan at 150 ms also extends the window past 450 ms.
-        let (tx2, rx2) = mpsc::channel();
-        let mut batcher2 = WatchBatcher::new(SRC, root(), Vec::new());
-        tx2.send(Ok(event(
-            EventKind::Create(CreateKind::File),
-            vec!["/media/Films/a.mkv"],
-        )))
-        .unwrap();
+    /// Polls until the inbox holds a planned action or `limit` elapses.
+    fn poll_planned(inbox: &WatchInbox, limit: Duration) -> Option<WatchAction> {
         let start = Instant::now();
-        let tx2_bg = tx2.clone();
-        let sender2 = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(150));
-            let _ = tx2_bg.send(Ok(event(EventKind::Other, Vec::new())));
-        });
-        let action2 = drain_batch(
-            &rx2,
-            &mut batcher2,
-            debounce,
-            Duration::from_secs(2),
-            &interrupt,
-        );
-        let elapsed = start.elapsed();
-        sender2.join().unwrap();
-        assert_eq!(action2, Some(WatchAction::FullRescan));
-        assert!(elapsed >= Duration::from_millis(450), "elapsed={elapsed:?}");
+        loop {
+            if let Some(action) = planned(inbox) {
+                return Some(action);
+            }
+            if start.elapsed() >= limit {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Accepts a real-watcher action: on Linux it must name folders; elsewhere a full rescan satisfies `wanted`.
+    fn absorb_action(wanted: &mut BTreeSet<&Path>, action: WatchAction, linux: bool) -> bool {
+        match action {
+            WatchAction::ScanFolders(found) => {
+                for folder in found {
+                    wanted.remove(Path::new(folder.path()));
+                }
+                true
+            }
+            WatchAction::FullRescan => {
+                wanted.clear();
+                !linux
+            }
+        }
     }
 
     #[test]
-    fn folder_watcher_reports_errors_and_detects_new_file() {
+    fn a_copy_a_rename_and_a_deletion_are_seen_in_real_folders() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("does-not-exist");
-        assert_eq!(
-            FolderWatcher::new(SRC, missing, Vec::new()).err(),
-            Some(WatchError::PathNotFound)
-        );
+        for folder in ["Copies", "Renames/Old", "Deletions"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        std::fs::write(dir.path().join("Deletions/old.mkv"), b"old").unwrap();
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let _watcher = FolderWatcher::new(dir.path().to_path_buf(), &inbox).unwrap();
+        assert_eq!(poll_planned(&inbox, Duration::from_millis(1)), None);
+        assert!(!absorb_action(
+            &mut BTreeSet::new(),
+            WatchAction::FullRescan,
+            true
+        ));
+        assert!(absorb_action(
+            &mut BTreeSet::new(),
+            WatchAction::FullRescan,
+            false
+        ));
+        let mut direct = BTreeSet::from([Path::new("Copies")]);
+        assert!(absorb_action(
+            &mut direct,
+            WatchAction::ScanFolders(vec![vpath("Copies")]),
+            true
+        ));
+        assert!(direct.is_empty());
 
-        // Builder failure path.
-        let builder_err =
-            FolderWatcher::open_with(SRC, dir.path().to_path_buf(), Vec::new(), |_| {
-                Err(notify::Error::new(ErrorKind::MaxFilesWatch))
-            });
-        assert_eq!(builder_err.err(), Some(WatchError::WatchLimitReached));
+        std::fs::write(dir.path().join("Copies/new.mkv"), b"new").unwrap();
+        std::fs::rename(
+            dir.path().join("Renames/Old"),
+            dir.path().join("Renames/New"),
+        )
+        .unwrap();
+        std::fs::remove_file(dir.path().join("Deletions/old.mkv")).unwrap();
 
-        // Real OS watcher receives file creation inside a subfolder.
-        let films = dir.path().join("Films");
-        std::fs::create_dir(&films).unwrap();
-        let mut watcher = FolderWatcher::new(SRC, dir.path().to_path_buf(), Vec::new()).unwrap();
-        std::fs::write(films.join("sample.mkv"), b"data").unwrap();
-        let action = watcher.recv_batch(
-            Duration::from_millis(100),
-            Duration::from_secs(5),
-            &Interrupt::new(),
-        );
+        let mut wanted: BTreeSet<&Path> = ["Copies", "Renames", "Deletions"].map(Path::new).into();
+        while !wanted.is_empty() {
+            let action = poll_planned(&inbox, LIMIT).unwrap();
+            assert!(
+                absorb_action(&mut wanted, action, cfg!(target_os = "linux")),
+                "expected folder scan on linux"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watcher_does_not_follow_symlinks_and_canonicalizes_root() {
+        use std::os::unix::fs::symlink;
+
+        let outer = tempfile::tempdir().unwrap();
+        let root_parent = tempfile::tempdir().unwrap();
+        let root = root_parent.path().join("media");
+        let real_dir = root.join("Real");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        symlink(outer.path(), root.join("Link")).unwrap();
+        let link_root = root_parent.path().join("media-link");
+        symlink(&root, &link_root).unwrap();
+
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let _watcher = FolderWatcher::new(link_root, &inbox).unwrap();
+        let expected_root = std::fs::canonicalize(&root).unwrap();
+        assert_eq!(inbox.lock().plan.root(), expected_root.as_path());
+
+        // Writing through a symlinked directory must not trigger an event for `Link`.
+        std::fs::write(outer.path().join("x.mkv"), b"outside").unwrap();
+        std::fs::write(real_dir.join("a.mkv"), b"inside").unwrap();
+
+        let action = poll_planned(&inbox, LIMIT).unwrap();
         #[cfg(target_os = "linux")]
-        assert_eq!(action, Some(WatchAction::ScanFolders(vec![vpath("Films")])));
+        assert_eq!(action, WatchAction::ScanFolders(vec![vpath("Real")]));
         #[cfg(not(target_os = "linux"))]
         assert!(
-            matches!(action, Some(WatchAction::FullRescan))
-                || matches!(action, Some(WatchAction::ScanFolders(ref folders)) if folders == &[vpath("Films")])
+            action == WatchAction::ScanFolders(vec![vpath("Real")])
+                || action == WatchAction::FullRescan,
+            "unexpected action: {action:?}"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn closing_a_file_opened_for_write_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("CloseOnly");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.mkv");
+        std::fs::write(&file, b"initial").unwrap();
+
+        let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
+        let _watcher = FolderWatcher::new(dir.path().to_path_buf(), &inbox).unwrap();
+
+        // Opening for write and closing without writing emits IN_CLOSE_WRITE only.
+        let handle = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        drop(handle);
+
+        let action = poll_planned(&inbox, LIMIT).unwrap();
+        assert_eq!(action, WatchAction::ScanFolders(vec![vpath("CloseOnly")]));
     }
 }
