@@ -32,6 +32,10 @@ checks and keeps pictures over `koma-net` ([ADR-0071](../../docs/adr/0071-detail
   declares, up to 4 GiB, unchecked and outside `image::Limits` (checked in its sources, 2026-12-29). A tag of a JPEG is
   at most 64 KiB (`zune-jpeg` 0.5.15 copies a segment that is there), and `png` 0.18.1 buffers a chunk as its bytes
   arrive, within its limit, and leaves compressed text packed.
+- A WebP with a `VP8 ` frame that is not of the size of its canvas, or of the animation frame that holds it, is refused
+  from its chunk headers, before it is decoded. `image-webp` 0.2.5 compares the sizes afterwards, so a frame that is too
+  large costs hundreds of megabytes, and in some animations it panics. After `ALPH` in an animation frame it takes the
+  next chunk as the frame whatever its name is. A lossless frame is compared first (checked in its sources, 2026-12-29).
 - The placeholder and the colour of a stored picture come from `decode_whole`: the whole picture, scaled to fit into
   200 x 300, not from what a card crops.
 - A `PictureId` is the key of the store and the size in physical pixels.

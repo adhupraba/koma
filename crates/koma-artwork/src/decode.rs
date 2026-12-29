@@ -124,6 +124,56 @@ fn map_image_error(err: &ImageError) -> ArtworkError {
     }
 }
 
+/// Whether every VP8 frame of a WebP file has the size of what holds it: the canvas, or its animation frame.
+/// `image-webp` 0.2.5 decodes a frame before it compares the two sizes, so that one which is too large costs hundreds of
+/// megabytes, and in some animations it panics. A lossless frame is compared first and needs no check.
+fn webp_frames_fit(file: &[u8], canvas: (u32, u32)) -> bool {
+    riff_chunks(file.get(12..).unwrap_or_default()).all(|(name, data)| match name {
+        b"VP8 " => vp8_fits(data, canvas),
+        b"ANMF" => animation_frame_fits(data),
+        _ => true,
+    })
+}
+
+/// The chunks of a RIFF list: the name of each, and everything from its data on. Not cut at the chunk's length: the
+/// decoder reads a frame of an animation on past it.
+fn riff_chunks(mut list: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    std::iter::from_fn(move || {
+        let (head, rest) = list.split_first_chunk::<8>()?;
+        let length = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+        // A chunk of odd length is followed by a byte of padding.
+        let skip = usize::try_from(length.saturating_add(length & 1)).unwrap_or(usize::MAX);
+        list = rest.get(skip..).unwrap_or_default();
+        Some((&head[..4], rest))
+    })
+}
+
+/// An animation frame: 16 bytes with its place, size and time, then its chunks. After `ALPH` the decoder takes the next
+/// one as the frame, whatever its name.
+fn animation_frame_fits(data: &[u8]) -> bool {
+    let Some((head, inside)) = data.split_first_chunk::<16>() else {
+        return true;
+    };
+    let pixels = |at: usize| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], 0]) + 1;
+    let size = (pixels(6), pixels(9));
+    let mut inside = riff_chunks(inside);
+    match inside.next() {
+        Some((b"VP8 ", frame)) => vp8_fits(frame, size),
+        Some((b"ALPH", _)) => inside.next().is_none_or(|(_, frame)| vp8_fits(frame, size)),
+        _ => true,
+    }
+}
+
+/// Whether a VP8 frame declares this size. One that is too short to declare a size is left to the decoder.
+fn vp8_fits(frame: &[u8], size: (u32, u32)) -> bool {
+    let sides = frame.get(6..).and_then(<[u8]>::first_chunk::<4>);
+    sides.is_none_or(|&[width, width_high, height, height_high]| {
+        // The two upper bits of each side say how to scale it, which the decoder does not do.
+        let length = |low, high| u32::from(u16::from_le_bytes([low, high]) & 0x3FFF);
+        (length(width, width_high), length(height, height_high)) == size
+    })
+}
+
 /// Decodes JPEG, PNG or WebP bytes, after their size was checked from the header (ADR-0026), and turns a JPEG or PNG
 /// picture the way its EXIF orientation says. A WebP picture is shown as it is stored.
 fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
@@ -144,6 +194,9 @@ fn decode(bytes: &[u8]) -> Result<DynamicImage, ArtworkError> {
     let mut header = reader.into_decoder().map_err(|err| map_image_error(&err))?;
     let (width, height) = header.dimensions();
     check_dimensions(width, height)?;
+    if format == ImageFormat::WebP && !webp_frames_fit(bytes, (width, height)) {
+        return Err(ArtworkError::InvalidImage);
+    }
     // Never read from a WebP: `image-webp` 0.2.5 allocates what its EXIF chunk declares, up to 4 GiB, without a check
     // or a limit, and an allocation that fails ends the process (ADR-0026). The tags of JPEG and PNG are copied from
     // bytes that are there, within their limits. A picture whose tag cannot be read is shown as it is stored.
@@ -753,6 +806,185 @@ pub(crate) mod tests {
         let stored = shrunk(&large).1.to_rgba8();
         assert_eq!(stored.dimensions(), (1280, 1920));
         assert_corners(stored.as_raw(), (1280, 1920), upright);
+    }
+
+    /// The data of a `VP8 ` chunk of 16 x 8 red pixels.
+    const RED_VP8: [u8; 52] = [
+        48, 2, 0, 157, 1, 42, 16, 0, 8, 0, 0, 192, 18, 37, 160, 2, 116, 186, 1, 248, 1, 248, 0, 4,
+        104, 0, 0, 254, 250, 33, 151, 255, 119, 154, 176, 211, 119, 245, 173, 255, 245, 163, 159,
+        174, 137, 254, 180, 115, 255, 89, 88, 0,
+    ];
+    /// The data of an `ALPH` chunk of 16 x 8 half transparent pixels.
+    const HALF_ALPH: [u8; 10] = [1, 7, 80, 192, 136, 8, 68, 68, 255, 3];
+    const WITH_ALPHA: u8 = 0b0001_0000;
+    const ANIMATED: u8 = 0b0000_0010;
+
+    /// A RIFF chunk, padded when its length is odd.
+    fn chunk(name: [u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut chunk = name.to_vec();
+        chunk.extend_from_slice(&u32::try_from(data.len()).unwrap().to_le_bytes());
+        chunk.extend_from_slice(data);
+        chunk.resize(8 + data.len().next_multiple_of(2), 0);
+        chunk
+    }
+
+    fn webp(chunks: &[Vec<u8>]) -> Vec<u8> {
+        let body = chunks.concat();
+        let mut file = b"RIFF".to_vec();
+        file.extend_from_slice(&u32::try_from(body.len() + 4).unwrap().to_le_bytes());
+        file.extend_from_slice(b"WEBP");
+        file.extend_from_slice(&body);
+        file
+    }
+
+    /// The three bytes of a number of 24 bits.
+    fn three(number: u32) -> [u8; 3] {
+        let [low, middle, high, _] = number.to_le_bytes();
+        [low, middle, high]
+    }
+
+    /// The header of an extended file with a canvas of this size.
+    fn vp8x(flags: u8, width: u32, height: u32) -> Vec<u8> {
+        let sides = [three(width - 1), three(height - 1)].concat();
+        chunk(*b"VP8X", &[&[flags, 0, 0, 0][..], &sides].concat())
+    }
+
+    /// An animation frame of this size at (`x`, `y`) with these chunks in it.
+    fn anmf((x, y): (u32, u32), (width, height): (u32, u32), inside: &[Vec<u8>]) -> Vec<u8> {
+        let header = [
+            three(x / 2),
+            three(y / 2),
+            three(width - 1),
+            three(height - 1),
+            three(100),
+        ]
+        .concat();
+        chunk(*b"ANMF", &[&header[..], &[0], &inside.concat()].concat())
+    }
+
+    fn animated(canvas: (u32, u32), frame: Vec<u8>) -> Vec<u8> {
+        webp(&[
+            vp8x(ANIMATED | WITH_ALPHA, canvas.0, canvas.1),
+            chunk(*b"ANIM", &[0; 6]),
+            frame,
+        ])
+    }
+
+    fn red() -> Vec<u8> {
+        chunk(*b"VP8 ", &RED_VP8)
+    }
+
+    fn half() -> Vec<u8> {
+        chunk(*b"ALPH", &HALF_ALPH)
+    }
+
+    /// The data of a `VP8 ` chunk that only declares its size.
+    fn declares(width: u16, height: u16) -> Vec<u8> {
+        let mut frame = vec![0, 0, 0, 0x9d, 0x01, 0x2a];
+        frame.extend_from_slice(&width.to_le_bytes());
+        frame.extend_from_slice(&height.to_le_bytes());
+        frame
+    }
+
+    fn assert_red(file: &[u8], size: (u32, u32), alpha: u8) {
+        let shown = decode_whole(file).expect("a picture");
+        assert_eq!((shown.width, shown.height), size);
+        let [r, g, b, a] = shown.rgba.first_chunk().copied().expect("a pixel");
+        // Lossy: near red, and its alpha near the one given.
+        assert!(r > 240 && g < 15 && b < 15, "{r} {g} {b}");
+        assert!(a.abs_diff(alpha) <= 2, "{a}");
+    }
+
+    #[test]
+    fn lossy_alpha_and_animated_webp_are_shown() {
+        assert_red(&webp(&[red()]), (16, 8), 255);
+        let extended = webp(&[vp8x(WITH_ALPHA, 16, 8), half(), red()]);
+        assert_red(&extended, (16, 8), 128);
+        // A chunk of odd length before the frame.
+        let odd = webp(&[vp8x(0, 16, 8), chunk(*b"ICCP", &[1, 2, 3]), red()]);
+        assert_red(&odd, (16, 8), 255);
+        assert_red(
+            &animated((16, 8), anmf((0, 0), (16, 8), &[red()])),
+            (16, 8),
+            255,
+        );
+        let both = animated((16, 8), anmf((0, 0), (16, 8), &[half(), red()]));
+        assert_red(&both, (16, 8), 128);
+        // A frame that is a part of the canvas.
+        let part = animated((32, 24), anmf((0, 0), (16, 8), &[red()]));
+        assert_eq!(
+            decode_whole(&part).map(|shown| (shown.width, shown.height)),
+            Ok((32, 24))
+        );
+    }
+
+    #[test]
+    fn a_frame_that_is_not_of_the_size_of_what_holds_it_is_refused() {
+        for file in [
+            // The canvas is smaller and larger than the frame.
+            webp(&[vp8x(0, 8, 8), red()]),
+            webp(&[vp8x(0, 16, 9), red()]),
+            webp(&[vp8x(0, 8, 8), chunk(*b"ICCP", &[1, 2, 3]), red()]),
+            // `image-webp` 0.2.5 panics on this one.
+            animated((16, 8), anmf((0, 0), (2, 2), &[half(), red()])),
+            animated((16, 8), anmf((0, 0), (8, 8), &[red()])),
+        ] {
+            assert_eq!(decode_whole(&file), Err(ArtworkError::InvalidImage));
+        }
+    }
+
+    #[test]
+    fn every_frame_is_held_to_its_size() {
+        let fits = |file: &[u8], canvas| webp_frames_fit(file, canvas);
+        let frame = |width, height| chunk(*b"VP8 ", &declares(width, height));
+        // Sides of two bytes, under the two bits of scaling, which the decoder does not count.
+        assert!(fits(
+            &webp(&[frame(0xC000 | 0x1234, 0x4000 | 0x2345)]),
+            (0x1234, 0x2345)
+        ));
+        assert!(!fits(&webp(&[frame(0x1235, 0x2345)]), (0x1234, 0x2345)));
+        assert!(!fits(&webp(&[frame(0x1234, 0x2346)]), (0x1234, 0x2345)));
+        // Sides of three bytes in the header of an animation frame, which is placed somewhere.
+        let held = |size, inside: &[Vec<u8>]| {
+            fits(
+                &webp(&[anmf((0x0002_0406, 0x0008_0A0C), size, inside)]),
+                (1, 1),
+            )
+        };
+        assert!(held((0x0123, 0x0456), &[frame(0x0123, 0x0456)]));
+        assert!(!held((0x0001_0123, 0x0456), &[frame(0x0123, 0x0456)]));
+        assert!(!held((0x0123, 0x0001_0456), &[frame(0x0123, 0x0456)]));
+        // After alpha the decoder takes whatever comes as the frame.
+        let other = chunk(*b"JUNK", &declares(9, 9));
+        assert!(held((9, 9), &[half(), other.clone()]));
+        assert!(!held((8, 9), &[half(), other.clone()]));
+        // Without alpha it does not, and it reads no frame after another kind.
+        assert!(held((8, 9), &[other]));
+        assert!(held(
+            (8, 9),
+            &[chunk(*b"VP8L", &[0x2f, 0, 0, 0, 0]), frame(9, 9)]
+        ));
+        // A second frame of the file is held to its size too.
+        let good = anmf((0, 0), (9, 9), &[frame(9, 9)]);
+        let bad = anmf((0, 0), (8, 9), &[frame(9, 9)]);
+        assert!(!fits(&webp(&[good.clone(), bad]), (1, 1)));
+        assert!(fits(&webp(&[good]), (1, 1)));
+    }
+
+    #[test]
+    fn a_broken_webp_is_no_panic() {
+        let file = animated((16, 8), anmf((0, 0), (16, 8), &[half(), red()]));
+        for end in 0..file.len() {
+            let _ = decode_whole(&file[..end]);
+            assert!(webp_frames_fit(&file[..end], (16, 8)), "{end}");
+        }
+        // A length past the end of the file.
+        let mut long = webp(&[vp8x(0, 16, 8), red()]);
+        let at = long.len() - RED_VP8.len() - 4;
+        long[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let _ = decode_whole(&long);
+        assert!(webp_frames_fit(&long, (16, 8)));
+        assert!(!webp_frames_fit(&long, (16, 9)));
     }
 
     #[test]
