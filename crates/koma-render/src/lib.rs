@@ -7,6 +7,7 @@
 pub use wgpu;
 
 pub mod ambient;
+mod artwork;
 mod blur;
 pub mod colour;
 mod device_select;
@@ -30,6 +31,7 @@ pub mod tonemap;
 pub mod transfer;
 pub(crate) mod uniforms;
 
+pub use artwork::StagedPicture;
 pub use glass::glass_size;
 pub use interop::{HwDecodeCap, SharedGpu, open_device};
 pub use renderer::{Encoding, FrameTiming, Glass, Output, Renderer, Scaler, TIMESTAMP_COUNT};

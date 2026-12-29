@@ -120,6 +120,9 @@ pub enum RenderError {
     /// limit.
     #[error("subtitle image does not fit its size")]
     SubtitleImage,
+    /// A picture has no pixels, the wrong number of bytes, or is over a limit of the device.
+    #[error("picture does not fit its size")]
+    Picture,
 }
 
 fn check_plane_bounds(
@@ -411,6 +414,10 @@ mod tests {
         assert_eq!(
             RenderError::SubtitleImage.to_string(),
             "subtitle image does not fit its size"
+        );
+        assert_eq!(
+            RenderError::Picture.to_string(),
+            "picture does not fit its size"
         );
     }
 

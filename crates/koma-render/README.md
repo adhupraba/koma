@@ -41,7 +41,7 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   (`SemiPlanarFrame::check`), and zero-copy hardware picture (`GpuFrame::from_surface` wraps an optional surface with its
   metadata), with `RenderError` variants
   `UnsupportedFormat`, `PlaneMismatch { plane }`, `EmptyTarget`, `StagingFull`, `NoAdapter`, `DeviceOpen`,
-  `HardwareImport`, `GlassTarget`, and `SubtitleImage`.
+  `HardwareImport`, `GlassTarget`, `SubtitleImage` and `Picture`.
 - `interop::{HwDecodeCap, SharedGpu, open_device}` (re-exported at the crate root alongside `pub use wgpu;`) — opens
   Koma's shared OS-native `wgpu` instance, adapter, device and queue (honouring `WGPU_ADAPTER_NAME` and `DRI_PRIME`,
   falling back to `DeviceType::Cpu` software adapters such as `lavapipe` or `WARP` when no hardware GPU exists) and
@@ -123,6 +123,16 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `set_subtitles` then), and `RenderError::SubtitleImage` for an image that `set_subtitles` would refuse or one without
   content. The subtitle thread of `koma-player` uses it.
 
+- `StagedPicture` (re-exported at the crate root) — one picture in upload memory with the texture it goes to (step 11).
+  `StagedPicture::new(device, width, height, rgba)` copies straight-alpha RGBA rows into a new mapped buffer and creates
+  an `Rgba8Unorm` texture with one mip level and `TEXTURE_BINDING | RENDER_ATTACHMENT | COPY_DST | COPY_SRC`; it is the
+  slow part, for a worker thread. `record(encoder)` records the copy and gives the texture, which may be drawn by what is
+  submitted after the encoder, and the buffer that it copies from, for the caller to drop (see the invariants). A zero
+  side, a side above `max_texture_dimension_2d`, a wrong byte length or padded rows above `max_buffer_size` give
+  `RenderError::Picture` before anything is created (wgpu reports such errors to its global handler, not to the caller);
+  a buffer that cannot be mapped, so when the device is lost, gives `RenderError::StagingFull`. Each picture has its own
+  buffer: pictures have many sizes, and a buffer of a ring returns only at a later submit or poll.
+
 - `glass::glass_size(target) -> (u32, u32)` (re-exported at the crate root) — the size of the glass texture for a
   `target`-sized picture: a quarter of each side, rounded up, at least 1. The caller recreates the picture and glass
   textures together on a resize.
@@ -140,6 +150,31 @@ the three-pass GPU pipeline (`renderer`, `textures`, `staging`, and WGSL shaders
   `generation()` on every `reset`. The constants are named [Call]s, tuned at the owner's visual check.
 
 ## Invariants
+- A caller that shows the texture of a `StagedPicture` in Slint must not free it at once: Skia uses textures behind wgpu's
+  back, its image holds no reference and its command buffers go to the raw queue. Keep a texture that is no longer shown
+  until the start of the next frame, and then give it to `Queue::on_submitted_work_done`, which may drop it or send it
+  to be dropped (next but one); Slint submits an encoder of its
+  own through wgpu after Skia's work of a frame, so that callback also covers Skia's work before it. Not in
+  `AfterRendering`, which comes before the frame is submitted. Read on 2026-12-29 in `i-slint-renderer-skia` 1.19.1
+  (`wgpu_30_surface.rs`, `wgpu_30_surface/vulkan.rs`, `lib.rs`) for the
+  [plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-6-artwork-service.md), D13; `koma-app` has no code for it
+  yet (pull request 6b).
+- **[Verify]** An element that keeps an old source and is never drawn again does no harm when its texture is gone: Skia's
+  image stays in Slint's cache. Checked with Vulkan's validation layer in step 11, pull request 8 (V-124 in the
+  [verify register](../../docs/verify-register.md)).
+- Freeing is what costs the UI thread in an upload: each picture has a texture, a view and a buffer of its own, and
+  `Queue::submit` frees what nothing else holds. So a caller keeps the upload buffers that `record` gives back and the
+  textures that are retired, and lets `Queue::on_submitted_work_done` send both to another thread, which drops them.
+  Dropping a buffer at once is correct, only slower: wgpu keeps it alive until the copy is done. Measured on 2026-12-29:
+  posters and list rows 16 % to 36 % less at p99 on both graphics cards, nothing for a single backdrop
+  ([performance](../../docs/testing/performance.md#freeing-on-another-thread)).
+- `StagedPicture::new` panics when the device is out of memory, through wgpu's default error handler; it is called on
+  a worker, which catches it.
+- **[Verify]** A frame of the artwork service (at most 4 MiB and 16 pictures) takes at most 0.5 ms (p99) on the UI
+  thread. Measured on 2026-12-29, with the freeing on another thread
+  ([performance](../../docs/testing/performance.md#freeing-on-another-thread)):
+  met on an idle Radeon 780M (posters, list rows and a 1920 x 1080 backdrop, 0.37 to 0.42 ms), not with 4K copies in the
+  same frame and not on an RTX 4060. Open until real frames are measured (V-125).
 - The guesses (step 5 design, section 5.2), where high definition means at least 1280 samples wide or more than 576 rows
   high: matrix BT.2020 with BT.2020 primaries, else BT.709 in high definition and BT.601 below it; primaries BT.709 in high
   definition, else BT.601 PAL at 576 rows, BT.601 NTSC at 480 or 486 rows, and BT.709 otherwise; transfer BT.1886; range
@@ -285,7 +320,7 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
 
 ## How to test
 - `cargo test -p koma-render`: runs all pure unit tests (`ambient`, `colour`, `transfer`, `tonemap`, `peak`, `readback`, `layout`, `frame`, `uniforms`,
-  `device_select`) and the GPU reference tests (`renderer`, `staging`, `stats`, `subtitles`, `interop`) on the one
+  `device_select`) and the GPU reference tests (`artwork`, `renderer`, `staging`, `stats`, `subtitles`, `interop`) on the one
   device `open_device()` opens (a hardware adapter first, else lavapipe or WARP; fails if none exists, per [ADR-0045](../../docs/adr/0045-gpu-code-tested-against-a-reference.md)).
 - GPU tests share one device, `testing::shared_gpu()`, and must not open a second one. Opening another Vulkan instance
   while other threads use the first races in the Vulkan loader and can end the test process with `SIGSEGV`: one thread was
@@ -334,4 +369,10 @@ Measured with `cargo run --release -p koma-render --example measure` (600 frames
   GPU clock state; compare cases this way ([performance](../../docs/testing/performance.md)). `sub` is the `pq` case with
   a full-width box as high as two lines of text on a 2560 × 1600 subtitle canvas; it also prints the UI-thread time of
   `set_subtitles` for that box and for a full 3840 × 2160 canvas, and for both boxes the UI-thread time to set, draw and
-  submit, directly and staged, with the time to fill the staging buffer.
+  submit, directly and staged, with the time to fill the staging buffer. `... --example measure art` times what the UI
+  thread does in one frame for its pictures (posters, list rows, one backdrop): recording the copies, retiring the
+  textures of earlier frames and submitting, which also frees what the GPU is done with. It runs 60 frames a second, alone
+  and with 4K texture copies (whose submit is timed apart too), waits for the GPU only when three frames are open, and
+  times each case twice: with what the GPU is done with freed on the frame's thread and on another one. A thread stages
+  the pictures of the frames and two more stage with a pause of 15 ms, as long as decoding; it times staging each. Slint's own work for new
+  textures is not in it.
