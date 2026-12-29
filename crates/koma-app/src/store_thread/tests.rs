@@ -5,12 +5,13 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use koma_core::{FileStat, ItemKind, RootLook, SourceFolder, SourceState};
-use koma_db::LibraryBatch;
+use koma_db::{DbFile, LibraryBatch};
 use tempfile::TempDir;
 
 use super::*;
 use crate::logging::tests::logged;
 use crate::outbox::Outbox;
+use crate::startup::{Answer, Cause, Question, open_databases_in};
 
 /// Far more than anything here takes, and less than [`REST`], so that only broken code reaches it.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -24,7 +25,7 @@ struct Fixture {
     /// Stepped on the thread of the test; it never rests.
     store: Store,
     /// Last, so that the files are closed before it goes.
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 fn open(folder: &Path) -> Arc<Databases> {
@@ -50,14 +51,18 @@ impl Fixture {
         let databases = open(folder.path());
         prepare(&databases);
         let online = Arc::new(Online::new());
-        let workers = Arc::new(Workers::new(Arc::new(outbox), Arc::clone(&online)));
+        let workers = Arc::new(Workers::new(
+            Arc::new(outbox),
+            Arc::clone(&online),
+            folder.path().to_path_buf(),
+        ));
         let store = Store::new(Arc::clone(&databases), Arc::clone(&workers), Duration::ZERO);
         Fixture {
             databases,
             online,
             workers,
             store,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -73,6 +78,11 @@ impl Fixture {
         for _ in 0..STEPS {
             self.step();
         }
+    }
+
+    /// Whether the next start is told to check the files.
+    fn marked(&self) -> bool {
+        self.folder.path().join("check-databases").exists()
     }
 
     fn take(&self) -> Updates {
@@ -356,6 +366,8 @@ fn a_failed_change_says_so_and_shows_the_old_state() {
     assert_eq!(updates.files.map(|files| files.visit), Some(7));
     // Also what no page asked for.
     assert!(updates.settings.is_some());
+    // It is no damage.
+    assert!(!fixture.marked());
 }
 
 #[test]
@@ -500,6 +512,81 @@ fn the_switch_does_not_jump_back_while_a_newer_wish_waits() {
     }
     // Nothing while the newer wish waits, and what is stored once it is saved.
     assert_eq!(shown, [true]);
+}
+
+#[test]
+fn an_error_named_library_from_the_reader_is_checked() {
+    let mut fixture = Fixture::prepared(
+        |databases| {
+            databases
+                .user()
+                .add_source("Films", "/media/glass-harbour")
+                .unwrap();
+        },
+        |folder| break_pages(folder, "user.db", "glass-harbour"),
+    );
+    // Only the page of a folder reads now, and it asks the reader, which names `library.db`.
+    fixture.store.settings_due = false;
+    fixture.store.sources_due = false;
+    let read = fixture.databases.folder_items(SourceId(1), None);
+    assert_eq!(read, Err(DbError::Damaged(DbFile::Library)));
+    assert!(!fixture.marked());
+    let view = View::Folder {
+        source: SourceId(1),
+        folder: None,
+    };
+    fixture.inbox().show(view, 7);
+    fixture.step();
+    assert_eq!(fixture.take().messages, [Message::Damaged]);
+    assert!(fixture.marked());
+    // The thread goes on.
+    fixture.inbox().change(add("Shows", "/media/shows"));
+    let (play, key) = play_nothing();
+    fixture.inbox().change(play);
+    fixture.step();
+    fixture.step();
+    assert_eq!(key.try_recv(), Ok(None));
+    // The next start looks at both files and finds that it is `user.db`.
+    let Fixture {
+        databases,
+        store,
+        workers,
+        folder,
+        ..
+    } = fixture;
+    drop((store, workers, databases));
+    let mut asked = Vec::new();
+    let opened = open_databases_in(folder.path(), &mut |question| {
+        asked.push(question);
+        assert!(asked.len() < 3);
+        Answer::Quit
+    })
+    .unwrap();
+    assert!(opened.is_none());
+    assert_eq!(
+        asked,
+        [Question {
+            cause: Cause::Damaged,
+            can_restore: false
+        }]
+    );
+}
+
+#[test]
+fn damage_that_the_store_meets_is_noted() {
+    let mut fixture = Fixture::prepared(
+        |databases| {
+            databases
+                .user()
+                .add_source("Films", "/media/glass-harbour")
+                .unwrap();
+        },
+        |folder| break_pages(folder, "user.db", "glass-harbour"),
+    );
+    fixture.run();
+    let messages = fixture.take().messages;
+    assert_eq!(messages, [Message::Damaged]);
+    assert!(fixture.marked());
 }
 
 #[test]

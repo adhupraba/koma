@@ -14,7 +14,8 @@ for a picture yet.
 
 Pull request 7 ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)) adds the thread
 `koma-store`, which saves what the user changes and reads what the pages show. The program starts it once the databases
-are open and ends it at shutdown; the interface is not connected to it yet.
+are open and ends it at shutdown; the interface is not connected to it yet. It also repairs damaged databases at the
+next start ([below](#damaged-databases)).
 
 It also verifies that its bundled native libraries (`koma-ffmpeg`, `koma-subs`, and `koma-audio`) load at run time
 (`--check-runtime`), so that packaging, signing and releases can be built and verified
@@ -59,6 +60,10 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `workers::{Workers, WatchedSource}` — what the worker threads share. `databases_open` starts `koma-store`, unless
   `stop` was called or the thread is there; `stop` ends the watch inboxes; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
+  `damaged`, from any thread, notes a damaged database for the next start and tells the user once;
+  `first_frame_drawn(sound)` calls it when the check after the first frame found damage.
+- `damage::{mark_damaged, is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
+  `koma_db::check_files` found.
 - `store_thread::{StoreInbox, Change, View}` — what the interface asks of `koma-store`: changes are done in order and
   before any view, of each kind of view only the newest waits, and at most 256 changes wait. A change that fails tells
   the user and reads the views again. The thread also wakes at least every 30 s, so that a source that hangs shows. After a step that panicked, or a view
@@ -80,7 +85,7 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   without writing `unseen`.
 - `session::{Session, Previous}` — the marker that tells how the last run ended.
 - `startup::{open_databases, open_databases_in, DataFolder, Startup, Question, Answer}` — opening the databases, with
-  the questions about a lost or damaged `user.db`.
+  the questions about a lost or damaged `user.db`, and with the check and repair after noted damage.
 - `shutdown::{Shutdown, Stage, start_watchdog, SHUTDOWN_LIMIT}` — the stages of the end
   ([ADR-0066](../../docs/adr/0066-named-threads-instead-of-tokio.md)).
 - `gpu.rs`, `window.rs`, `main.rs` — logic-free binary wiring (coverage exclusions).
@@ -107,6 +112,26 @@ Rules for callers:
 `cargo run --release -p koma-app --example artwork` times `want` and `before_frame` with a full cache, without a GPU
 ([performance](../../docs/testing/performance.md#artwork-service-of-step-11-pull-request-6b-2026-12-29)).
 
+## Damaged databases
+A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
+met in two places: the check of both files after the first frame, and any call of `koma-store` that fails with
+`Damaged`, whichever file the error names. Both call `Workers::damaged`, which writes the file `check-databases` into
+the data folder and sends one toast. `koma-store` goes on.
+
+The next start then reads both files completely before it opens them, in the windowed and the headless run:
+
+| Found | Done |
+|---|---|
+| `user.db` damaged | the user is asked; nothing is touched before the answer |
+| only `library.db` damaged | it is set aside and built again |
+| both sound | `library.db` is set aside, once: the file `library-rebuilt` notes it, until a check finds real damage |
+| any other error | logged; the start goes on |
+
+Nothing is checked while `user.db` is missing or empty, also when a restored copy waits: `SQLite` deletes the log beside
+an empty database that it opens, and `koma-db` moves that log away first when it opens the files. The mark goes only
+after the databases are open, so quitting at the question, a failed start or a crash asks again. A file that cannot be
+set aside, written or removed is logged and does not stop the start.
+
 ## Invariants
 - Nothing that opens a database runs without a `DataFolder`, which holds the single-instance lock. A second launch
   touches neither the log, the session marker nor the databases.
@@ -123,6 +148,7 @@ Rules for callers:
   packaging check reads the program's version resource instead and checks the exit code of `--check-runtime`.
 - `build.rs` sets Linux `DT_RUNPATH` (`$ORIGIN/../lib/koma:$ORIGIN/../lib`) and macOS `LC_RPATH`
   (`@executable_path/../Frameworks`) on the `koma` binary using `cfg` attributes only.
+- `user.db` is never set aside or replaced without the user's answer.
 - A late artwork worker is logged by name and keeps nothing open: the databases close and the session marker goes
   (ADR-0072). A late `koma-startup` still keeps them (ADR-0066).
 - Only the result of the start and `koma-store` hold the databases, and later the scan and job threads; a watch thread

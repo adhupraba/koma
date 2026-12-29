@@ -5,6 +5,8 @@
 #![forbid(unsafe_code)]
 
 use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -14,8 +16,9 @@ use koma_db::Databases;
 use koma_library::source_states::SourceStates;
 use koma_library::watch::{ListWish, WatchInbox};
 
+use crate::damage::mark_damaged;
 use crate::online::Online;
-use crate::outbox::Outbox;
+use crate::outbox::{Message, Outbox};
 use crate::store_thread::{self, StoreInbox};
 
 /// A source with what its watch thread needs.
@@ -35,6 +38,12 @@ pub struct Workers {
     store: StoreInbox,
     pub(crate) states: Mutex<SourceStates>,
     state: Mutex<State>,
+    /// The data folder, for the mark of damage.
+    folder: PathBuf,
+    /// The mark is written.
+    marked: AtomicBool,
+    /// The user was told of damage.
+    told: AtomicBool,
 }
 
 #[derive(Default)]
@@ -53,12 +62,41 @@ struct Watched {
 impl Workers {
     /// No thread runs yet. What is asked of `koma-store` waits until [`Workers::databases_open`].
     #[must_use]
-    pub fn new(outbox: Arc<Outbox>, online: Arc<Online>) -> Self {
+    pub fn new(outbox: Arc<Outbox>, online: Arc<Online>, folder: PathBuf) -> Self {
         Self {
             outbox,
             store: StoreInbox::new(online),
             states: Mutex::default(),
             state: Mutex::default(),
+            folder,
+            marked: AtomicBool::new(false),
+            told: AtomicBool::new(false),
+        }
+    }
+
+    /// Notes that a database is damaged, so that the next start checks and repairs, and tells the user once. Any thread
+    /// may call it, at any time: it takes no lock of the workers and waits for none.
+    pub fn damaged(&self) {
+        // A mark that could not be written is tried again at the next damage.
+        if !self.marked.load(Ordering::Relaxed) {
+            match mark_damaged(&self.folder) {
+                Ok(()) => self.marked.store(true, Ordering::Relaxed),
+                Err(error) => {
+                    let kind = error.kind();
+                    tracing::error!(?kind, "cannot note the damage for the next start");
+                }
+            }
+        }
+        if !self.told.swap(true, Ordering::Relaxed) {
+            self.outbox
+                .put(|updates| updates.messages.push(Message::Damaged));
+        }
+    }
+
+    /// The first frame is on the screen and both files were checked: `sound` is false when one of them is damaged.
+    pub fn first_frame_drawn(&self, sound: bool) {
+        if !sound {
+            self.damaged();
         }
     }
 

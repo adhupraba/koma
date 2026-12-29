@@ -1,3 +1,5 @@
+use std::fs;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -9,6 +11,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::logging::tests::logged;
+use crate::outbox::Message;
 use crate::store_thread::Change;
 
 /// Far more than anything here takes, so that only broken code reaches it.
@@ -19,7 +22,16 @@ const THREE: SourceId = SourceId(3);
 const FIVE: SourceId = SourceId(5);
 
 fn workers_with(outbox: Outbox) -> Arc<Workers> {
-    Arc::new(Workers::new(Arc::new(outbox), Arc::new(Online::new())))
+    // Nothing here reports damage, so nothing is written there.
+    workers_in(outbox, PathBuf::from("no such folder"))
+}
+
+fn workers_in(outbox: Outbox, folder: PathBuf) -> Arc<Workers> {
+    Arc::new(Workers::new(
+        Arc::new(outbox),
+        Arc::new(Online::new()),
+        folder,
+    ))
 }
 
 fn workers() -> Arc<Workers> {
@@ -271,4 +283,70 @@ fn the_states_go_to_the_outbox() {
     let states = workers.outbox.take().sources.unwrap();
     let ids: Vec<SourceId> = states.sources.iter().map(|one| one.id).collect();
     assert_eq!(ids, [SEVEN, THREE]);
+}
+
+#[test]
+fn damage_is_told_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let mark = folder.path().join("check-databases");
+    let workers = workers_in(Outbox::new(|| {}), folder.path().to_path_buf());
+    // A folder in the place of the mark, so that it cannot be written.
+    fs::create_dir(&mark).unwrap();
+    let ((), written) = logged(|| workers.damaged());
+    assert!(written.contains("cannot note the damage"), "{written}");
+    assert!(
+        !written.contains(&folder.path().display().to_string()),
+        "{written}"
+    );
+    assert_eq!(workers.outbox.take().messages, [Message::Damaged]);
+    // The next damage writes it, and tells nothing.
+    fs::remove_dir(&mark).unwrap();
+    let ((), written) = logged(|| workers.damaged());
+    assert_eq!(written, "");
+    assert!(mark.is_file());
+    assert_eq!(workers.outbox.take().messages, []);
+    // Once written it is not written again.
+    fs::remove_file(&mark).unwrap();
+    workers.damaged();
+    assert!(!mark.exists());
+    assert_eq!(workers.outbox.take().messages, []);
+}
+
+#[test]
+fn damage_is_told_once_from_several_threads_also_after_stop() {
+    let folder = tempfile::tempdir().unwrap();
+    let (told, tells) = mpsc::channel();
+    let outbox = Outbox::new(move || {
+        told.send(()).ok();
+    });
+    let workers = workers_in(outbox, folder.path().to_path_buf());
+    workers.stop();
+    let (done, ended) = mpsc::channel();
+    for _ in 0..8 {
+        let (workers, done) = (Arc::clone(&workers), done.clone());
+        thread::spawn(move || {
+            workers.damaged();
+            done.send(()).ok();
+        });
+    }
+    for _ in 0..8 {
+        ended.recv_timeout(LIMIT).unwrap();
+    }
+    assert_eq!(workers.outbox.take().messages, [Message::Damaged]);
+    assert!(folder.path().join("check-databases").is_file());
+    // `take` opened the way for another wake-up: none came after the first one.
+    assert_eq!(tells.try_iter().count(), 1);
+}
+
+#[test]
+fn a_check_after_the_first_frame_reports_damage_only() {
+    let folder = tempfile::tempdir().unwrap();
+    let mark = folder.path().join("check-databases");
+    let workers = workers_in(Outbox::new(|| {}), folder.path().to_path_buf());
+    workers.first_frame_drawn(true);
+    assert!(!mark.exists());
+    assert_eq!(workers.outbox.take().messages, []);
+    workers.first_frame_drawn(false);
+    assert!(mark.is_file());
+    assert_eq!(workers.outbox.take().messages, [Message::Damaged]);
 }

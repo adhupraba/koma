@@ -370,7 +370,7 @@ impl Store {
                 }
             }
             Err(error) => {
-                Store::log(&error);
+                self.log(&error);
                 self.settings_due = true;
             }
         }
@@ -383,7 +383,7 @@ impl Store {
                 self.workers.set_sources(watched, Instant::now());
             }
             Err(error) => {
-                Store::log(&error);
+                self.log(&error);
                 self.sources_due = true;
             }
         }
@@ -418,7 +418,7 @@ impl Store {
                     self.say(message);
                 }
             }
-            Err(error) => Store::log(&error),
+            Err(error) => self.log(&error),
         }
     }
 
@@ -492,7 +492,7 @@ impl Store {
                 .map(|library| self.put(|updates| updates.library = Some(library))),
         };
         if let Err(error) = read {
-            Store::log(&error);
+            self.log(&error);
             self.read_again = true;
         }
     }
@@ -610,9 +610,13 @@ impl Store {
         self.put(|updates| updates.messages.push(message));
     }
 
-    /// The one place for an error of the databases. It holds no path (ADR-0028).
-    fn log(error: &DbError) {
+    /// The one place for an error of the databases, and so for damage. The error holds no path (ADR-0028).
+    fn log(&self, error: &DbError) {
         tracing::warn!(%error, "the databases could not be used");
+        // Whichever file it names: what is read for the pages names `library.db` also for `user.db`.
+        if matches!(error, DbError::Damaged(_)) {
+            self.workers.damaged();
+        }
     }
 }
 

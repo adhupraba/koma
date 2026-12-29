@@ -9,6 +9,7 @@ use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
 use koma_app::artwork::{Artwork, Bin, load_picture, warn_first};
+use koma_app::damage::is_sound;
 use koma_app::lifecycle::{
     QuestionBridge, StartupDriver, StartupOutcome, close_databases, end_workers, ended_with,
     outcome_of, settle,
@@ -98,6 +99,7 @@ pub fn run(context: SessionContext<'_>) -> anyhow::Result<Ended> {
     let workers = Arc::new(Workers::new(
         Arc::new(Outbox::new(|| {})),
         Arc::new(Online::new()),
+        context.data_path.to_path_buf(),
     ));
     let driver = start_startup(
         &window,
@@ -256,6 +258,7 @@ fn start_startup(
 ) -> anyhow::Result<StartupDriver> {
     let data_path = data_path.to_path_buf();
     let check_path = data_path.clone();
+    let checker = Arc::clone(&workers);
     let qbridge = Arc::clone(question_bridge);
     let weak = window.as_weak();
     StartupDriver::start(
@@ -287,11 +290,7 @@ fn start_startup(
         },
         move |_opened| {
             session.started();
-            for (file, result) in koma_db::check_files(&check_path) {
-                if let Err(error) = result {
-                    tracing::warn!(?file, %error, "database integrity check failed");
-                }
-            }
+            checker.first_frame_drawn(is_sound(&koma_db::check_files(&check_path)));
         },
     )
     .context("cannot start the startup thread")

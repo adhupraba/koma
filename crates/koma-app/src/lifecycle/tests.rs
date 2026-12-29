@@ -286,7 +286,9 @@ fn open(folder: &Path) -> Arc<Databases> {
 
 fn workers() -> Arc<Workers> {
     let outbox = Arc::new(Outbox::new(|| {}));
-    Arc::new(Workers::new(outbox, Arc::new(Online::new())))
+    // Nothing here reports damage, so nothing is written there.
+    let folder = "no such folder".into();
+    Arc::new(Workers::new(outbox, Arc::new(Online::new()), folder))
 }
 
 fn error_of(ended: anyhow::Result<Ended>) -> String {

@@ -6,6 +6,7 @@
 pub mod artwork;
 pub mod cli;
 pub mod crash;
+pub mod damage;
 pub mod identity;
 pub mod lifecycle;
 pub mod logfile;
