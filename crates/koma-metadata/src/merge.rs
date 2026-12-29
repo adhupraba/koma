@@ -6,7 +6,9 @@
 
 use std::collections::HashSet;
 
-use crate::types::{ArtworkCandidate, EpisodeMetadata, ExternalIds, FilmMetadata, ShowMetadata};
+use crate::types::{
+    ArtworkCandidate, EpisodeMetadata, ExternalIds, FilmMetadata, PersonCredit, ShowMetadata,
+};
 
 /// Merges optional local NFO metadata, TMDB film metadata and Fanart.tv artwork into one [`FilmMetadata`].
 #[must_use]
@@ -37,11 +39,7 @@ pub fn merge_film(
         },
         rating_tenths: nfo.rating_tenths.or(tmdb.rating_tenths),
         certification: nfo.certification.or(tmdb.certification),
-        credits: if nfo.credits.is_empty() {
-            tmdb.credits
-        } else {
-            nfo.credits
-        },
+        credits: merge_credits(nfo.credits, tmdb.credits),
         artwork: rank_artwork(artwork, preferred_lang),
     }
 }
@@ -73,11 +71,7 @@ pub fn merge_show(
         },
         rating_tenths: nfo.rating_tenths.or(tmdb.rating_tenths),
         certification: nfo.certification.or(tmdb.certification),
-        credits: if nfo.credits.is_empty() {
-            tmdb.credits
-        } else {
-            nfo.credits
-        },
+        credits: merge_credits(nfo.credits, tmdb.credits),
         artwork: rank_artwork(artwork, preferred_lang),
     }
 }
@@ -103,11 +97,7 @@ pub fn merge_episode(
         released: nfo.released.or(tmdb.released),
         runtime_secs: nfo.runtime_secs.or(tmdb.runtime_secs),
         rating_tenths: nfo.rating_tenths.or(tmdb.rating_tenths),
-        credits: if nfo.credits.is_empty() {
-            tmdb.credits
-        } else {
-            nfo.credits
-        },
+        credits: merge_credits(nfo.credits, tmdb.credits),
         artwork: rank_artwork(artwork, preferred_lang),
     }
 }
@@ -132,6 +122,31 @@ pub fn rank_artwork(
     let mut seen = HashSet::new();
     candidates.retain(|item| seen.insert(item.url.clone()));
     candidates
+}
+
+/// For each role, the people of the NFO file in their order when it names anyone in that role, else those of TMDB.
+/// A person of the file takes what the file lacks, the photo and the character, from the person of TMDB with the
+/// same role and name.
+fn merge_credits(nfo: Vec<PersonCredit>, tmdb: Vec<PersonCredit>) -> Vec<PersonCredit> {
+    let name = |credit: &PersonCredit| credit.name.trim().to_lowercase();
+    let mut merged: Vec<PersonCredit> = nfo
+        .into_iter()
+        .map(|mut person| {
+            let same =
+                |other: &&PersonCredit| other.role == person.role && name(other) == name(&person);
+            if let Some(other) = tmdb.iter().find(same) {
+                person.character = person.character.or_else(|| other.character.clone());
+                person.photo = person.photo.or_else(|| other.photo.clone());
+            }
+            person
+        })
+        .collect();
+    let named: Vec<_> = merged.iter().map(|person| person.role).collect();
+    merged.extend(
+        tmdb.into_iter()
+            .filter(|other| !named.contains(&other.role)),
+    );
+    merged
 }
 
 fn merge_ids(primary: ExternalIds, fallback: ExternalIds) -> ExternalIds {
@@ -332,6 +347,38 @@ mod tests {
             "en",
         );
         assert_eq!(ep_fallback.credits.len(), 1);
+    }
+
+    #[test]
+    fn credits_of_a_name_match_without_the_spaces_around_it() {
+        let person = |name: &str, character: Option<&str>, photo: Option<&str>| PersonCredit {
+            name: name.to_owned(),
+            role: CreditRole::Cast,
+            character: character.map(str::to_owned),
+            photo: photo.map(str::to_owned),
+        };
+        let film = |credits| FilmMetadata {
+            credits,
+            ..FilmMetadata::default()
+        };
+        let merged = merge_film(
+            Some(film(vec![person("Ann Actor ", None, None)])),
+            Some(film(vec![person(" Ann Actor", Some("Role"), Some("a"))])),
+            Vec::new(),
+            "en",
+        );
+        assert_eq!(
+            merged.credits,
+            [person("Ann Actor ", Some("Role"), Some("a"))]
+        );
+        // A photo that the file has is kept.
+        let merged = merge_film(
+            Some(film(vec![person("Ann Actor", None, Some("own"))])),
+            Some(film(vec![person("Ann Actor", None, Some("a"))])),
+            Vec::new(),
+            "en",
+        );
+        assert_eq!(merged.credits, [person("Ann Actor", None, Some("own"))]);
     }
 
     #[test]

@@ -1203,6 +1203,233 @@ mod tests {
         assert_eq!(joined.photos[19], Some(image("w185", "1.jpg")));
     }
 
+    const PEOPLE: &str = r#", "title": "Remote", "name": "Remote",
+        "external_ids": {"tvdb_id": 6},
+        "created_by": [{"name": "Cleo Creator", "profile_path": "/creator.jpg"}],
+        "credits": {
+            "crew": [
+                {"name": "Dee Director", "job": "Director", "profile_path": "/director.jpg"},
+                {"name": "Wim Writer", "job": "Writer", "profile_path": "/writer.jpg"},
+                {"name": "Cy Composer", "job": "Music"},
+                {"name": "Ed Editor", "job": "Editor"}
+            ],
+            "cast": [
+                {"name": "Ann Actor", "character": "Remote Ann", "profile_path": "/ann.jpg"},
+                {"name": "Émile Actor", "character": "Remote Emile", "profile_path": "/emile.jpg"}
+            ]
+        }"#;
+
+    /// The role, name, character and photo of each person who is shown.
+    fn people(details: &Details) -> Vec<(CreditRole, &str, Option<&str>, Option<String>)> {
+        assert_eq!(details.photos.len(), details.metadata.credits.len());
+        details
+            .metadata
+            .credits
+            .iter()
+            .zip(&details.photos)
+            .map(|(credit, photo)| {
+                let file = photo
+                    .as_ref()
+                    .map(|address| address.replace("https://image.tmdb.org/t/p/w185/", ""));
+                (
+                    credit.role,
+                    credit.name.as_str(),
+                    credit.character.as_deref(),
+                    file,
+                )
+            })
+            .collect()
+    }
+
+    // The photo of the cases that have one, to stand beside `None`.
+    #[allow(clippy::unnecessary_wraps)]
+    fn photo(name: &str) -> Option<String> {
+        Some(format!("{name}.jpg"))
+    }
+
+    fn actor(name: &str, role: &str) -> String {
+        format!("<actor><name>{name}</name><role>{role}</role></actor>")
+    }
+
+    /// What comes out when an NFO file with `credits` meets TMDB's [`PEOPLE`].
+    fn joined_people(kind: MatchItemKind, credits: &str) -> Details {
+        let (id, root) = match kind {
+            MatchItemKind::Show => (SHOW, "tvshow"),
+            _ => (FILM, "movie"),
+        };
+        let http = FakeHttpClient::new();
+        ok(&http, full(PEOPLE));
+        let nfo = format!("<{root}>{credits}</{root}>");
+        details(&http, &request(kind, id, Some(&nfo)))
+    }
+
+    #[test]
+    fn each_role_comes_from_the_file_when_it_names_anyone_in_it() {
+        // Actors only: TMDB keeps everyone else, and the file's order of the cast counts.
+        let actors = actor("Émile Actor", "") + &actor("Ann Actor", "Own Ann");
+        let found = joined_people(MatchItemKind::Film, &actors);
+        assert_eq!(
+            people(&found),
+            [
+                (
+                    CreditRole::Cast,
+                    "Émile Actor",
+                    Some("Remote Emile"),
+                    photo("emile")
+                ),
+                (CreditRole::Cast, "Ann Actor", Some("Own Ann"), photo("ann")),
+                (
+                    CreditRole::Director,
+                    "Dee Director",
+                    None,
+                    photo("director")
+                ),
+                (CreditRole::Writer, "Wim Writer", None, photo("writer")),
+                (CreditRole::Music, "Cy Composer", None, None),
+                (CreditRole::Editor, "Ed Editor", None, None),
+            ]
+        );
+        // A director and a writer of the file push TMDB's out of their roles only.
+        let found = joined_people(
+            MatchItemKind::Film,
+            "<director>Own Director</director><credits>Own Writer</credits>",
+        );
+        let names: Vec<_> = people(&found).iter().map(|p| (p.0, p.1)).collect();
+        assert_eq!(
+            names,
+            [
+                (CreditRole::Cast, "Ann Actor"),
+                (CreditRole::Cast, "Émile Actor"),
+                (CreditRole::Director, "Own Director"),
+                (CreditRole::Writer, "Own Writer"),
+                (CreditRole::Music, "Cy Composer"),
+                (CreditRole::Editor, "Ed Editor"),
+            ]
+        );
+        assert_eq!(found.photos[2..4], [None, None]);
+    }
+
+    #[test]
+    fn a_person_of_the_file_takes_the_photo_of_the_same_person_only() {
+        // Another letter case is the same name. Another role or another name is another person.
+        let credits = actor("éMILE ACTOR", "")
+            + &actor("Dee Director", "")
+            + &actor("Ann Actress", "")
+            + "<director>dee director</director>";
+        let found = joined_people(MatchItemKind::Film, &credits);
+        assert_eq!(
+            people(&found)[..4],
+            [
+                (
+                    CreditRole::Cast,
+                    "éMILE ACTOR",
+                    Some("Remote Emile"),
+                    photo("emile")
+                ),
+                (CreditRole::Cast, "Dee Director", None, None),
+                (CreditRole::Cast, "Ann Actress", None, None),
+                (
+                    CreditRole::Director,
+                    "dee director",
+                    None,
+                    photo("director")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn photos_stay_beside_their_people_after_the_limits() {
+        let actors: String = (0..15)
+            .map(|number| actor(&format!("Extra {number}"), ""))
+            .collect::<Vec<_>>()
+            .concat();
+        // The last of the fifteen and one too many are both known to TMDB.
+        let credits = actors.replace("Extra 14", "Ann Actor") + &actor("Émile Actor", "");
+        let found = joined_people(MatchItemKind::Film, &credits);
+        let found = people(&found);
+        assert_eq!(found.len(), 19);
+        assert_eq!(
+            found[14],
+            (
+                CreditRole::Cast,
+                "Ann Actor",
+                Some("Remote Ann"),
+                photo("ann")
+            )
+        );
+        assert_eq!(
+            found[15],
+            (
+                CreditRole::Director,
+                "Dee Director",
+                None,
+                photo("director")
+            )
+        );
+    }
+
+    #[test]
+    fn people_of_one_side_alone_are_kept() {
+        // A file that names nobody, and no file at all.
+        let without = joined_people(MatchItemKind::Film, "<title>Local</title>");
+        let http = FakeHttpClient::new();
+        ok(&http, full(PEOPLE));
+        let no_file = details(&http, &request(MatchItemKind::Film, FILM, None));
+        assert_eq!(people(&without), people(&no_file));
+        assert_eq!(people(&without).len(), 6);
+        // No answer of TMDB.
+        let http = FakeHttpClient::new();
+        status(&http, 404);
+        let nfo = format!("<movie>{}</movie>", actor("Ann Actor", "Own Ann"));
+        let alone = details(&http, &request(MatchItemKind::Film, FILM, Some(&nfo)));
+        assert_eq!(
+            people(&alone),
+            [(CreditRole::Cast, "Ann Actor", Some("Own Ann"), None)]
+        );
+    }
+
+    #[test]
+    fn a_show_joins_its_people_the_same_way() {
+        let found = joined_people(
+            MatchItemKind::Show,
+            &(actor("ann actor", "") + "<director>Own Director</director>"),
+        );
+        assert_eq!(
+            people(&found),
+            [
+                (
+                    CreditRole::Cast,
+                    "ann actor",
+                    Some("Remote Ann"),
+                    photo("ann")
+                ),
+                (CreditRole::Director, "Own Director", None, None),
+                // The file names no writer, so the creator stays first.
+                (CreditRole::Writer, "Cleo Creator", None, photo("creator")),
+                (CreditRole::Writer, "Wim Writer", None, photo("writer")),
+                (CreditRole::Music, "Cy Composer", None, None),
+                (CreditRole::Editor, "Ed Editor", None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_episode_joins_its_crew_by_role() {
+        let nfo = "<episodedetails><credits>Own Writer</credits></episodedetails>";
+        let http = FakeHttpClient::new();
+        ok(&http, SEASON);
+        let request = request(episode_kind(Some(2), 3), episode_id(3), Some(nfo));
+        let found = details(&http, &request);
+        assert_eq!(
+            people(&found),
+            [
+                (CreditRole::Director, "Remote Director", None, None),
+                (CreditRole::Writer, "Own Writer", None, None),
+            ]
+        );
+    }
+
     #[test]
     fn each_failure_has_its_kind() {
         for (kind, id) in [
