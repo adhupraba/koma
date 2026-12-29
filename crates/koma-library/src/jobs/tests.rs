@@ -2619,15 +2619,15 @@ fn glass_search_2020() -> FakeSearch {
 }
 
 fn fingerprinted_film(db: &TestDb, title: &str, bytes: &[u8], secs: u64) -> (FileId, ItemId) {
-    let (file, film, _) = db.add_film_with_job(title, bytes, secs, JobKind::Match);
+    let (file_id, item_id, _) = db.add_film_with_job(title, bytes, secs, JobKind::Match);
     let mut hash = [0u8; 32];
     hash[..bytes.len().min(32)].copy_from_slice(&bytes[..bytes.len().min(32)]);
     db.databases
         .write(ts(secs), |batch| {
-            batch.set_fingerprint(file, stat(bytes.len() as u64, secs), &hash)
+            batch.set_fingerprint(file_id, stat(bytes.len() as u64, secs), &hash)
         })
         .unwrap();
-    (file, film)
+    (file_id, item_id)
 }
 
 #[test]
@@ -2739,18 +2739,18 @@ fn a_show_matched_during_playback_leaves_the_playing_episode() {
 fn a_match_of_another_copy_keeps_the_playing_key() {
     let db = TestDb::new();
     let bytes = b"identical-copy-bytes-for-test";
-    let (file_a, film_a) = fingerprinted_film(&db, "Glass Harbour", bytes, 1);
-    let (file_b, film_b) = fingerprinted_film(&db, "Glass Harbour Copy", bytes, 2);
+    let (file_a, item_a) = fingerprinted_film(&db, "Glass Harbour", bytes, 1);
+    let (file_b, item_b) = fingerprinted_film(&db, "Glass Harbour Copy", bytes, 2);
     let key_a = db
         .databases
-        .match_item(film_a)
+        .match_item(item_a)
         .unwrap()
         .unwrap()
         .key
         .unwrap();
     let key_b = db
         .databases
-        .match_item(film_b)
+        .match_item(item_b)
         .unwrap()
         .unwrap()
         .key
@@ -2775,7 +2775,7 @@ fn a_match_of_another_copy_keeps_the_playing_key() {
             run_next_job(&db.databases, &services, ts(10), &Interrupt::new())
         });
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let playing_key = db.databases.set_playing(Some(film_b)).unwrap();
+        let playing_key = db.databases.set_playing(Some(item_b)).unwrap();
         assert_eq!(playing_key, Some(key_b.clone()));
         db.databases
             .user()
@@ -2784,19 +2784,19 @@ fn a_match_of_another_copy_keeps_the_playing_key() {
         release_tx.send(()).unwrap();
         handle.join().unwrap()
     });
-    assert_eq!(outcome, Ok(StepOutcome::Deferred(JobTarget::Match(film_a))));
+    assert_eq!(outcome, Ok(StepOutcome::Deferred(JobTarget::Match(item_a))));
     // Playing item and its key survived; both files remain separate until playback ends.
     assert_eq!(
-        db.databases.match_item(film_b).unwrap().unwrap().key,
+        db.databases.match_item(item_b).unwrap().unwrap().key,
         Some(key_b)
     );
     assert_eq!(
-        db.databases.match_item(film_a).unwrap().unwrap().key,
+        db.databases.match_item(item_a).unwrap().unwrap().key,
         Some(key_a)
     );
     assert_eq!(
         db.databases
-            .next_job(ts(10), &[JobKind::Match], Some(film_b)),
+            .next_job(ts(10), &[JobKind::Match], Some(item_b)),
         Ok(None)
     );
     assert!(file_a != file_b);
@@ -2807,16 +2807,16 @@ fn a_match_of_another_copy_keeps_the_playing_key() {
         db.databases.next_job(
             later - Duration::from_millis(1),
             &[JobKind::Match],
-            Some(film_b)
+            Some(item_b)
         ),
         Ok(None)
     );
     let deferred = db
         .databases
-        .next_job(later, &[JobKind::Match], Some(film_b))
+        .next_job(later, &[JobKind::Match], Some(item_b))
         .unwrap()
         .unwrap();
-    assert_eq!(deferred.target, JobTarget::Match(film_a));
+    assert_eq!(deferred.target, JobTarget::Match(item_a));
     assert_eq!(deferred.attempts, 1);
     db.databases.set_playing(None).unwrap();
     let services = JobServices {
@@ -2827,7 +2827,7 @@ fn a_match_of_another_copy_keeps_the_playing_key() {
     };
     assert_eq!(
         run_next_job(&db.databases, &services, later, &Interrupt::new()),
-        Ok(StepOutcome::Completed(JobTarget::Match(film_a)))
+        Ok(StepOutcome::Completed(JobTarget::Match(item_a)))
     );
     assert_eq!(
         db.databases
@@ -2837,7 +2837,7 @@ fn a_match_of_another_copy_keeps_the_playing_key() {
             .position,
         pos
     );
-    assert!(db.databases.match_item(film_b).unwrap().is_none());
+    assert!(db.databases.match_item(item_b).unwrap().is_none());
 }
 
 #[test]
