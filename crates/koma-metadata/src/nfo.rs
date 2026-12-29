@@ -640,7 +640,19 @@ mod tests {
         );
         let documents = parse_nfo(mixed.as_bytes()).unwrap();
         assert_eq!(titles(&documents), [Some("One"), Some("Film")]);
-        assert!(matches!(documents[1], NfoDocument::Film(_)));
+        assert_eq!(
+            documents[1],
+            NfoDocument::Film(FilmMetadata {
+                title: Some("Film".to_owned()),
+                ..FilmMetadata::default()
+            })
+        );
+        // A show among them is one of the documents too.
+        let shows = "<tvshow><title>A</title></tvshow><tvshow><title>B</title></tvshow>";
+        assert_eq!(
+            titles(&parse_nfo(shows.as_bytes()).unwrap()),
+            [Some("A"), Some("B")]
+        );
     }
 
     #[test]
@@ -676,9 +688,7 @@ mod tests {
                  <genre>{certificate}</genre><director>{title}</director>\
                  <writer>{title}</writer><actor><name>{title}</name><role>{title}</role></actor></movie>"
             );
-            let NfoDocument::Film(film) = parse_one(xml.as_bytes()).unwrap() else {
-                panic!("a film");
-            };
+            let film = parse_film(Document::parse(&xml).unwrap().root_element());
             let name = Some(long('é', 500));
             assert_eq!(film.title, name);
             assert_eq!(film.original_title, name);
@@ -694,9 +704,7 @@ mod tests {
                 "<tvshow><title>{title}</title><originaltitle>{title}</originaltitle>\
                  <outline>{overview}</outline><certification>{certificate}</certification></tvshow>"
             );
-            let NfoDocument::Show(show) = parse_one(show.as_bytes()).unwrap() else {
-                panic!("a show");
-            };
+            let show = parse_show(Document::parse(&show).unwrap().root_element());
             assert_eq!(show.title, name);
             assert_eq!(show.original_title, name);
             assert_eq!(show.overview, Some(long('€', 10_000)));
@@ -705,9 +713,7 @@ mod tests {
             let episode = format!(
                 "<episodedetails><title>{title}</title><plot>{overview}</plot></episodedetails>"
             );
-            let NfoDocument::Episode(episode) = parse_one(episode.as_bytes()).unwrap() else {
-                panic!("an episode");
-            };
+            let episode = parse_episode(Document::parse(&episode).unwrap().root_element());
             assert_eq!(episode.title, name);
             assert_eq!(episode.overview, Some(long('€', 10_000)));
         }
@@ -727,9 +733,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .concat();
             let xml = format!("<movie>{genres}<director>d</director>{actors}</movie>");
-            let NfoDocument::Film(film) = parse_one(xml.as_bytes()).unwrap() else {
-                panic!("a film");
-            };
+            let film = parse_film(Document::parse(&xml).unwrap().root_element());
             assert_eq!(film.genres.len(), 32);
             assert_eq!(film.genres[0], format!("g{}", 31 + extra));
             assert_eq!(film.credits.len(), 200);

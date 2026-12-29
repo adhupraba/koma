@@ -559,6 +559,25 @@ mod tests {
     }
 
     #[test]
+    fn an_nfo_id_of_a_show_gives_its_match() {
+        let http = FakeHttpClient::new();
+        ok(&http, br#"{"id": 1}"#.as_slice());
+        let nfo = "<tvshow><uniqueid type=\"tmdb\">1</uniqueid></tvshow>";
+        assert_eq!(
+            hint(&http, nfo, SearchKind::Show).unwrap().key,
+            Some(ItemKey::show(1))
+        );
+        assert_eq!(asked(&http), ["tmdb/tv/1"]);
+        // Also a show waits when TMDB is away.
+        let http = FakeHttpClient::new();
+        http.push(Err(NetError::Offline));
+        assert_eq!(
+            hint(&http, nfo, SearchKind::Show),
+            Err(SearchError::Unavailable)
+        );
+    }
+
+    #[test]
     fn a_dead_id_alone_leaves_the_title() {
         let http = FakeHttpClient::new();
         status(&http, 404);
