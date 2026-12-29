@@ -361,9 +361,9 @@ impl<S: Send + 'static, T> Artwork<S, T> {
 }
 ```
 
-- [ ] Order: close the open wake (Task 7); retire what left in the last frame; take up to `FRAME_BYTES` and `FRAME_PICTURES`; upload; add all to the cache in one call, with the wanted set as `keep`; remember what left. If more is ready, call `wake` again. Notify the workers, because room is free again.
-- [ ] A picture the cache refuses is not in the returned list, is retired like the others and is set aside. One whose upload failed is set aside too.
-- [ ] `clear` empties the cache and what is set aside, and gives the queue all wanted pictures again (D19).
+- [x] Order: close the open wake (Task 7); retire what left in the last frame; take up to `FRAME_BYTES` and `FRAME_PICTURES`; upload; add all to the cache in one call, with the wanted set as `keep`; remember what left. If more is ready, call `wake` again. Notify the workers, because room is free again.
+- [x] A picture the cache refuses is not in the returned list, is retired like the others and is set aside. One whose upload failed is set aside too.
+- [x] `clear` empties the cache and what is set aside, and gives the queue all wanted pictures again (D19).
 
 **Tests:** `a_frame_without_pictures_does_nothing` (no upload, no retire, no wake), `arrived_pictures_can_be_shown`, `the_rest_comes_with_the_next_frame` (and asks for it once), `a_picture_leaves_one_frame_later` (not in the same frame), `visible_pictures_stay` (a small budget; pages 3 and 7 both keep theirs), `the_page_left_last_leaves_last` (order of use differs from order of arrival), `a_failed_upload_keeps_the_placeholder` (one of three fails, the others arrive under their own ids), `a_picture_dropped_before_its_frame_does_not_block_the_next_wake` (ready, scrolled away, an empty frame, another one ready: a second wake), `a_refused_picture_waits_until_one_leaves` (retired; the same lists again load nothing; a list without another picture loads it, and it is shown), `a_failed_upload_is_tried_again_after_scrolling`, `workers_go_on_after_a_frame` (they had stopped at 16 MiB), `clear_hands_over_everything` (the cache and what waited from the last frame), `after_clear_the_wanted_pictures_load_again`, `after_stop_and_clear_nothing_loads`.
 The budget is a parameter of a private constructor, so that tests need no 256 MiB.

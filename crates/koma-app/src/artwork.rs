@@ -12,7 +12,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use koma_artwork::{
-    DecodedImage, PictureCache, PictureId, PictureQueue, TEXTURE_BYTES, Wanted, decode_full,
+    Added, DecodedImage, FRAME_BYTES, FRAME_PICTURES, PictureCache, PictureId, PictureQueue,
+    TEXTURE_BYTES, Wanted, decode_full,
 };
 use koma_core::{Interrupt, ItemId};
 use koma_net::DiskCache;
@@ -117,9 +118,9 @@ struct State<S> {
     bin: Vec<Box<dyn Send>>,
     /// The workers that have not ended. Without one, nothing is put into the bin.
     alive: usize,
-    /// The workers that wait, so that a test knows that only a notification wakes them.
+    /// Which workers have found nothing to do since the last notification, so that a test knows that they rest.
     #[cfg(test)]
-    asleep: usize,
+    asleep: [bool; WORKERS],
 }
 
 struct Shared<S> {
@@ -137,19 +138,35 @@ impl<S> Shared<S> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn sleep<'a>(&self, state: MutexGuard<'a, State<S>>) -> MutexGuard<'a, State<S>> {
-        #[cfg(test)]
-        let mut state = state;
+    /// Tells the workers that there may be something to do. Every call follows a change of the state.
+    fn notify(&self) {
+        // A test must not take a worker for one that rests before it has seen the change.
         #[cfg(test)]
         {
-            state.asleep += 1;
+            self.lock().asleep = [false; WORKERS];
         }
-        let state = self.work.wait(state);
-        #[allow(unused_mut)] // changed by the count of the tests
-        let mut state = state.unwrap_or_else(PoisonError::into_inner);
+        self.work.notify_all();
+    }
+
+    fn sleep<'a>(
+        &self,
+        #[cfg_attr(not(test), allow(unused_mut))] mut state: MutexGuard<'a, State<S>>,
+        worker: usize,
+    ) -> MutexGuard<'a, State<S>> {
         #[cfg(test)]
         {
-            state.asleep -= 1;
+            state.asleep[worker] = true;
+        }
+        #[cfg(not(test))]
+        let _ = worker;
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut state = self
+            .work
+            .wait(state)
+            .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(test)]
+        {
+            state.asleep[worker] = false;
         }
         state
     }
@@ -172,7 +189,7 @@ impl<S> Shared<S> {
                 self.load_one(worker, &wanted, &interrupt);
                 state = self.lock();
             } else {
-                state = self.sleep(state);
+                state = self.sleep(state, worker);
             }
         }
         state.alive -= 1;
@@ -222,7 +239,7 @@ impl<S> Shared<S> {
         if state.alive > 0 {
             state.bin.push(value);
             drop(state);
-            self.work.notify_all();
+            self.notify();
         } else {
             drop(state);
             drop(value);
@@ -236,7 +253,7 @@ impl<S> Shared<S> {
             interrupt.trigger();
         }
         drop(state);
-        self.work.notify_all();
+        self.notify();
     }
 }
 
@@ -250,6 +267,8 @@ pub struct Artwork<S, T> {
     wanted: HashSet<PictureId>,
     /// Wanted pictures that are not asked for until a picture leaves the wanted ones (D9).
     set_aside: HashSet<PictureId>,
+    /// What left the cache in the last frame and is retired in the next one (D13).
+    left: Vec<T>,
     handles: Vec<JoinHandle<()>>,
     /// Nothing is sent: it closes when the last worker has ended.
     ended: Receiver<Infallible>,
@@ -293,7 +312,7 @@ impl<S: Send + 'static, T> Artwork<S, T> {
             bin: Vec::new(),
             alive: WORKERS,
             #[cfg(test)]
-            asleep: 0,
+            asleep: [false; WORKERS],
         };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
@@ -309,6 +328,7 @@ impl<S: Send + 'static, T> Artwork<S, T> {
             pages: BTreeMap::new(),
             wanted: HashSet::new(),
             set_aside: HashSet::new(),
+            left: Vec::new(),
             handles: Vec::new(),
             ended,
         };
@@ -365,8 +385,8 @@ impl<S: Send + 'static, T> Artwork<S, T> {
             }
         }
         drop(state);
-        self.shared.work.notify_all();
         drop(dropped);
+        self.shared.notify();
     }
 
     /// The picture that can be shown, when it is there.
@@ -385,7 +405,70 @@ impl<S: Send + 'static, T> Artwork<S, T> {
     /// The item's enrichment has ended: its missing pictures are loaded again.
     pub fn retry(&self, item: ItemId) {
         self.shared.lock().queue.retry(item);
-        self.shared.work.notify_all();
+        self.shared.notify();
+    }
+
+    /// Called at the start of each frame, before anything is drawn. Returns the pictures that can be shown from now on.
+    ///
+    /// `upload` gets the pictures of this frame and gives one result for each, None when it failed. `retire` gets the
+    /// textures that left the cache in the frame before. Neither is called with nothing to do, and neither under the
+    /// lock.
+    pub fn before_frame(
+        &mut self,
+        upload: impl FnOnce(Vec<S>) -> Vec<Option<T>>,
+        retire: impl FnOnce(Vec<T>),
+    ) -> Vec<PictureId> {
+        let taken = {
+            let mut state = self.shared.lock();
+            // Also when nothing is taken: what was ready can be gone again, and the next picture must ask anew.
+            state.woken = false;
+            state.queue.take(FRAME_BYTES, FRAME_PICTURES)
+        };
+        // Since the frame before, Slint has replaced its images of these.
+        let left = mem::take(&mut self.left);
+        if !left.is_empty() {
+            retire(left);
+        }
+        if taken.is_empty() {
+            return Vec::new();
+        }
+        let (pictures, staged): (Vec<_>, Vec<_>) = taken
+            .into_iter()
+            .map(|(id, staged, bytes)| ((id, bytes), staged))
+            .unzip();
+        let mut uploaded = Vec::with_capacity(pictures.len());
+        for ((id, bytes), picture) in pictures.into_iter().zip(upload(staged)) {
+            match picture {
+                Some(picture) => uploaded.push((id, picture, bytes)),
+                None => {
+                    self.set_aside.insert(id);
+                }
+            }
+        }
+        let mut arrived: Vec<PictureId> = uploaded.iter().map(|(id, ..)| id.clone()).collect();
+        let Added { left, refused } = self.cache.add(uploaded, &self.wanted);
+        self.left = left;
+        arrived.retain(|id| !refused.contains(id));
+        self.set_aside.extend(refused);
+        let more = {
+            let mut state = self.shared.lock();
+            state.queue.has_ready() && !mem::replace(&mut state.woken, true)
+        };
+        if more {
+            (self.shared.wake)();
+        }
+        // There is room for more in upload memory again.
+        self.shared.notify();
+        arrived
+    }
+
+    /// At teardown: hands over every texture, and asks again for the pictures that pages want.
+    pub fn clear(&mut self, retire: impl FnOnce(Vec<T>)) {
+        let mut all = mem::take(&mut self.left);
+        all.extend(self.cache.drain());
+        retire(all);
+        self.set_aside.clear();
+        self.ask();
     }
 }
 

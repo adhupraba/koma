@@ -250,17 +250,24 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::with_budget(TEXTURE_BYTES)
+    }
+
+    /// A service whose textures may take `limit` bytes.
+    fn with_budget(limit: u64) -> Self {
         let (load, calls) = gated();
         let (wake, wakes) = mpsc::channel();
         let (missing, missed) = mpsc::channel();
-        let service = Artwork::start(
-            load,
-            move || {
+        let service = Artwork::start_with(
+            limit,
+            Box::new(load),
+            Box::new(move || {
                 let _ = wake.send(());
-            },
-            move |item| {
+            }),
+            Box::new(move |item| {
                 let _ = missing.send(item);
-            },
+            }),
+            &mut |name, run| thread::Builder::new().name(name).spawn(run),
         )
         .unwrap();
         Self {
@@ -292,12 +299,12 @@ impl Harness {
 
     /// Waits until both workers are asleep: what they have to do is done, and only a notification wakes them.
     fn asleep(&self) {
-        wait_until(|| self.service.shared.lock().asleep == WORKERS);
+        wait_until(|| self.service.shared.lock().asleep == [true; WORKERS]);
     }
 
     /// Waits until one worker is asleep, while the other one is busy.
     fn one_asleep(&self) {
-        wait_until(|| self.service.shared.lock().asleep == 1);
+        wait_until(|| resting(&self.service) == 1);
     }
 
     fn no_call(&self) {
@@ -308,6 +315,12 @@ impl Harness {
     fn has_ready(&self) -> bool {
         self.service.shared.lock().queue.has_ready()
     }
+}
+
+/// How many workers rest.
+fn resting<S: Send + 'static, T>(service: &Artwork<S, T>) -> usize {
+    let asleep = service.shared.lock().asleep;
+    asleep.iter().filter(|&&asleep| asleep).count()
 }
 
 /// Waits for what another thread does, within the limit.
@@ -727,17 +740,36 @@ fn the_bin_of_ended_workers_drops_at_once() {
     assert_eq!(Some(by.as_str()), thread::current().name());
 }
 
+/// Says whether the lock of a service is free; None once the service is gone.
+type LockState = Box<dyn Fn() -> Option<bool> + Send + Sync>;
+
 /// Tells whether the lock of the service was free when it was called or dropped.
 #[derive(Clone)]
 struct Probe {
-    shared: Arc<OnceLock<Weak<Shared<Probed>>>>,
+    lock: Arc<OnceLock<LockState>>,
     free: Sender<(&'static str, bool)>,
 }
 
 impl Probe {
+    fn new() -> (Self, Receiver<(&'static str, bool)>) {
+        let (free, looked) = mpsc::channel();
+        let lock = Arc::new(OnceLock::new());
+        (Self { lock, free }, looked)
+    }
+
+    fn watch<S: Send + 'static, T>(&self, service: &Artwork<S, T>) {
+        let shared: Weak<Shared<S>> = Arc::downgrade(&service.shared);
+        let free: LockState = Box::new(move || {
+            shared
+                .upgrade()
+                .map(|shared| shared.state.try_lock().is_ok())
+        });
+        assert!(self.lock.set(free).is_ok());
+    }
+
     fn look(&self, here: &'static str) {
-        if let Some(shared) = self.shared.get().and_then(Weak::upgrade) {
-            let _ = self.free.send((here, shared.state.try_lock().is_ok()));
+        if let Some(free) = self.lock.get().and_then(|free| free()) {
+            let _ = self.free.send((here, free));
         }
     }
 }
@@ -753,11 +785,7 @@ impl Drop for Probed {
 
 #[test]
 fn nothing_is_called_or_dropped_under_the_lock() {
-    let (free, looked) = mpsc::channel();
-    let probe = Probe {
-        shared: Arc::new(OnceLock::new()),
-        free,
-    };
+    let (probe, looked) = Probe::new();
     let (calls, called) = mpsc::channel::<Sender<bool>>();
     let load = {
         let probe = probe.clone();
@@ -786,11 +814,7 @@ fn nothing_is_called_or_dropped_under_the_lock() {
         move |_| missing.look("missing"),
     )
     .unwrap();
-    probe
-        .shared
-        .set(Arc::downgrade(&service.shared))
-        .ok()
-        .unwrap();
+    probe.watch(&service);
     let call = || called.recv_timeout(LIMIT).expect("a load");
     // Whether the lock was free there. One worker is held in a load all the time and the test holds nothing while it
     // waits, so only the worker that looks can hold the lock.
@@ -802,7 +826,7 @@ fn nothing_is_called_or_dropped_under_the_lock() {
     };
     service.want(9, rows(&["held"]));
     let held = call();
-    wait_until(|| service.shared.lock().asleep == 1);
+    wait_until(|| resting(&service) == 1);
     // What the two looked at while they could meet at the lock.
     while looked.try_recv().is_ok() {}
 
@@ -815,7 +839,7 @@ fn nothing_is_called_or_dropped_under_the_lock() {
     call().send(true).unwrap();
     assert!(seen("wake"));
     // The other worker is the only one that moves, and it is done when it sleeps.
-    wait_until(|| service.shared.lock().asleep == 1);
+    wait_until(|| resting(&service) == 1);
     service.want(1, rows(&["c"]));
     assert!(seen("dropped by a new list"));
     let c = call();
@@ -855,4 +879,369 @@ fn a_second_thread_that_cannot_start_ends_the_first() {
         Some(io::ErrorKind::WouldBlock)
     );
     first.recv_timeout(LIMIT).expect("the first thread ends");
+}
+
+/// What one frame did. A shown picture is its upload memory's number plus 100.
+#[derive(Debug, PartialEq, Eq)]
+struct Frame {
+    arrived: Vec<String>,
+    uploaded: Option<Vec<u32>>,
+    retired: Option<Vec<u32>>,
+}
+
+fn nothing() -> Frame {
+    Frame {
+        arrived: Vec::new(),
+        uploaded: None,
+        retired: None,
+    }
+}
+
+impl Harness {
+    /// One frame whose upload fails for the pictures of `fails`.
+    fn frame_failing(&mut self, fails: &[u32]) -> Frame {
+        let (mut uploaded, mut retired) = (None, None);
+        let arrived = self.service.before_frame(
+            |staged| {
+                uploaded = Some(staged.clone());
+                staged
+                    .into_iter()
+                    .map(|number| (!fails.contains(&number)).then_some(number + 100))
+                    .collect()
+            },
+            |mut pictures| {
+                pictures.sort_unstable();
+                retired = Some(pictures);
+            },
+        );
+        Frame {
+            arrived: arrived.iter().map(|id| id.key().to_string()).collect(),
+            uploaded,
+            retired,
+        }
+    }
+
+    fn frame(&mut self) -> Frame {
+        self.frame_failing(&[])
+    }
+
+    /// Ends the next loads, each with the number and the bytes of its key, and waits until they are done.
+    fn arrive(&self, pictures: &[(&str, u32, u64)]) {
+        let mut calls = Vec::new();
+        for _ in pictures {
+            let call = self.call();
+            let &(_, staged, bytes) = pictures
+                .iter()
+                .find(|(key, ..)| *key == call.key())
+                .expect("a load of one of these");
+            call.end(Loaded::Ready { staged, bytes });
+            calls.push(call);
+        }
+        self.asleep();
+    }
+
+    /// Takes a page's list, lets its pictures of 10 bytes arrive and draws a frame.
+    fn show(&mut self, page: u64, key: &str, number: u32) -> Frame {
+        self.service.want(page, rows(&[key]));
+        self.arrive(&[(key, number, 10)]);
+        self.frame()
+    }
+
+    fn shown(&self, key: &str) -> Option<u32> {
+        self.service.picture(&row(key).id).copied()
+    }
+
+    fn wake_count(&self) -> usize {
+        self.wakes.try_iter().count()
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
+
+#[test]
+fn a_frame_without_pictures_does_nothing() {
+    let mut h = Harness::new();
+    h.asleep();
+    assert_eq!(h.frame(), nothing());
+    assert_eq!(h.wake_count(), 0);
+}
+
+#[test]
+fn arrived_pictures_can_be_shown() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["b", "a"]));
+    h.arrive(&[("a", 1, 10), ("b", 2, 20)]);
+    assert_eq!(h.shown("a"), None);
+    let frame = h.frame();
+    // In the order of the list.
+    assert_eq!(frame.arrived, ["b", "a"]);
+    assert_eq!(frame.uploaded, Some(vec![2, 1]));
+    assert_eq!(frame.retired, None);
+    assert_eq!((h.shown("a"), h.shown("b")), (Some(101), Some(102)));
+    // What is shown is not loaded again.
+    h.service.want(1, rows(&["b", "a"]));
+    h.no_call();
+}
+
+#[test]
+fn the_rest_comes_with_the_next_frame() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    h.arrive(&[("a", 1, 3 * MIB), ("b", 2, 3 * MIB), ("c", 3, 3 * MIB)]);
+    assert_eq!(h.wake_count(), 1);
+    assert_eq!(h.frame().arrived, ["a"]);
+    assert_eq!(h.wake_count(), 1, "more is ready");
+    // The frame that was asked for has not begun: another picture asks for none.
+    h.service.want(1, rows(&["a", "b", "c", "d"]));
+    h.arrive(&[("d", 4, MIB)]);
+    assert_eq!(h.wake_count(), 0);
+    assert_eq!(h.frame().arrived, ["b"]);
+    assert_eq!(h.wake_count(), 1);
+    assert_eq!(h.frame().arrived, ["c", "d"]);
+    assert_eq!(h.wake_count(), 0, "nothing is left");
+}
+
+#[test]
+fn a_frame_takes_at_most_its_number_of_pictures() {
+    let mut h = Harness::new();
+    let keys: Vec<String> = (0..=FRAME_PICTURES).map(|n| format!("k{n:02}")).collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let pictures: Vec<(&str, u32, u64)> =
+        keys.iter().zip(1..).map(|(key, n)| (*key, n, 1)).collect();
+    h.service.want(1, rows(&keys));
+    h.arrive(&pictures);
+    assert_eq!(h.frame().arrived.len(), FRAME_PICTURES);
+    assert_eq!(h.frame().arrived.len(), 1);
+}
+
+#[test]
+fn a_picture_leaves_one_frame_later() {
+    let mut h = Harness::with_budget(10);
+    h.show(1, "a", 1);
+    let frame = h.show(1, "b", 2);
+    assert_eq!(frame.arrived, ["b"]);
+    assert_eq!(frame.retired, None, "not in the frame in which it leaves");
+    assert_eq!(h.shown("a"), None);
+    assert_eq!(
+        h.frame(),
+        Frame {
+            retired: Some(vec![101]),
+            ..nothing()
+        }
+    );
+    assert_eq!(h.frame(), nothing());
+}
+
+#[test]
+fn visible_pictures_stay() {
+    let mut h = Harness::with_budget(20);
+    h.show(3, "a", 1);
+    h.show(7, "b", 2);
+    let frame = h.show(5, "c", 3);
+    assert_eq!(frame.arrived, [""; 0]);
+    assert_eq!(
+        (h.shown("a"), h.shown("b"), h.shown("c")),
+        (Some(101), Some(102), None)
+    );
+    assert_eq!(h.frame().retired, Some(vec![103]));
+}
+
+#[test]
+fn the_page_left_last_leaves_last() {
+    let mut h = Harness::with_budget(30);
+    h.service.want(1, rows(&["a"]));
+    h.service.want(2, rows(&["b"]));
+    h.service.want(3, rows(&["c"]));
+    h.arrive(&[("a", 1, 10), ("b", 2, 10), ("c", 3, 10)]);
+    // They arrive as c, b, a, and their pages are left as 2, 3, 1.
+    assert_eq!(h.frame().arrived, ["c", "b", "a"]);
+    for page in [2, 3, 1] {
+        h.service.want(page, Vec::new());
+    }
+    for (page, key, number) in [(4, "d", 4), (5, "e", 5), (6, "f", 6)] {
+        h.show(page, key, number);
+    }
+    assert_eq!(
+        (h.shown("b"), h.shown("c"), h.shown("a")),
+        (None, None, None)
+    );
+    // One after the other left, and each a frame later.
+    let mut h = Harness::with_budget(30);
+    h.service.want(1, rows(&["a"]));
+    h.service.want(2, rows(&["b"]));
+    h.service.want(3, rows(&["c"]));
+    h.arrive(&[("a", 1, 10), ("b", 2, 10), ("c", 3, 10)]);
+    h.frame();
+    for page in [2, 3, 1] {
+        h.service.want(page, Vec::new());
+    }
+    h.show(4, "d", 4);
+    assert_eq!(h.show(5, "e", 5).retired, Some(vec![102]));
+    assert_eq!(h.show(6, "f", 6).retired, Some(vec![103]));
+    assert_eq!(h.frame().retired, Some(vec![101]));
+}
+
+#[test]
+fn a_failed_upload_keeps_the_placeholder() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    h.arrive(&[("a", 1, 10), ("b", 2, 10), ("c", 3, 10)]);
+    assert_eq!(h.frame_failing(&[2]).arrived, ["a", "c"]);
+    assert_eq!(
+        (h.shown("a"), h.shown("b"), h.shown("c")),
+        (Some(101), None, Some(103))
+    );
+    // It is not asked for again while nothing leaves.
+    h.service.want(1, rows(&["a", "b", "c"]));
+    h.no_call();
+}
+
+#[test]
+fn a_failed_upload_is_tried_again_after_scrolling() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b"]));
+    h.arrive(&[("a", 1, 10), ("b", 2, 10)]);
+    h.frame_failing(&[1]);
+    h.service.want(1, rows(&["a"]));
+    h.arrive(&[("a", 1, 10)]);
+    assert_eq!(h.frame().arrived, ["a"]);
+}
+
+#[test]
+fn a_picture_dropped_before_its_frame_does_not_block_the_next_wake() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a"]));
+    h.arrive(&[("a", 1, 10)]);
+    assert_eq!(h.wake_count(), 1);
+    h.service.want(1, Vec::new());
+    assert_eq!(h.frame(), nothing());
+    h.service.want(1, rows(&["b"]));
+    h.arrive(&[("b", 2, 10)]);
+    assert_eq!(h.wake_count(), 1);
+}
+
+#[test]
+fn a_refused_picture_waits_until_one_leaves() {
+    let mut h = Harness::with_budget(20);
+    h.service.want(1, rows(&["a", "b", "c"]));
+    h.arrive(&[("a", 1, 10), ("b", 2, 10), ("c", 3, 10)]);
+    assert_eq!(h.frame().arrived, ["a", "b"]);
+    assert_eq!(h.frame().retired, Some(vec![103]));
+    h.service.want(1, rows(&["a", "b", "c"]));
+    h.no_call();
+    h.service.want(1, rows(&["a", "c"]));
+    h.arrive(&[("c", 3, 10)]);
+    assert_eq!(h.frame().arrived, ["c"]);
+    assert_eq!(
+        (h.shown("a"), h.shown("b"), h.shown("c")),
+        (Some(101), None, Some(103))
+    );
+}
+
+#[test]
+fn workers_go_on_after_a_frame() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b", "c"]));
+    let [a, b] = h.two_calls();
+    a.ready_with(koma_artwork::READY_BYTES);
+    h.one_asleep();
+    b.ready();
+    h.no_call();
+    h.frame();
+    assert_eq!(h.call().key(), "c");
+}
+
+#[test]
+fn clear_hands_over_everything() {
+    let mut h = Harness::with_budget(10);
+    h.show(1, "a", 1);
+    h.show(1, "b", 2);
+    let mut retired = None;
+    h.service.clear(|mut pictures| {
+        pictures.sort_unstable();
+        retired = Some(pictures);
+    });
+    // "a" left in the frame before, "b" was in the cache.
+    assert_eq!(retired, Some(vec![101, 102]));
+    assert_eq!(h.shown("b"), None);
+}
+
+#[test]
+fn after_clear_the_wanted_pictures_load_again() {
+    let mut h = Harness::new();
+    h.service.want(1, rows(&["a", "b"]));
+    h.arrive(&[("a", 1, 10), ("b", 2, 10)]);
+    h.frame_failing(&[1]);
+    h.service.clear(|_| {});
+    h.arrive(&[("a", 1, 10), ("b", 2, 10)]);
+    assert_eq!(h.frame().arrived, ["a", "b"]);
+}
+
+#[test]
+fn after_stop_and_clear_nothing_loads() {
+    let mut h = Harness::new();
+    h.show(1, "a", 1);
+    h.service.stop();
+    let mut retired = None;
+    h.service.clear(|pictures| retired = Some(pictures));
+    assert_eq!(retired, Some(vec![101]));
+    assert!(h.service.join_within(LIMIT));
+    assert!(h.calls.try_recv().is_err(), "a load after stop");
+}
+
+#[test]
+fn the_frame_calls_without_the_lock() {
+    let (probe, looked) = Probe::new();
+    let (load, calls) = gated();
+    let wake = probe.clone();
+    let mut service: Artwork<u32, u32> = Artwork::start_with(
+        3 * MIB,
+        Box::new(load),
+        Box::new(move || wake.look("wake")),
+        Box::new(|_| {}),
+        &mut |name, run| thread::Builder::new().name(name).spawn(run),
+    )
+    .unwrap();
+    probe.watch(&service);
+    let asleep = |service: &Artwork<u32, u32>| {
+        wait_until(|| service.shared.lock().asleep == [true; WORKERS]);
+    };
+    let arrive = |count: usize| {
+        for _ in 0..count {
+            let call = calls.recv_timeout(LIMIT).expect("a load");
+            call.ready_with(3 * MIB);
+        }
+    };
+    let frame = |service: &mut Artwork<u32, u32>| {
+        service.before_frame(
+            |staged| {
+                probe.look("upload");
+                staged.into_iter().map(Some).collect()
+            },
+            |_| probe.look("retire"),
+        );
+    };
+    service.want(1, rows(&["a"]));
+    arrive(1);
+    asleep(&service);
+    frame(&mut service);
+    service.want(1, rows(&["b", "c"]));
+    arrive(2);
+    asleep(&service);
+    // The first frame evicts "a" and asks for another frame, the second one retires it.
+    while looked.try_recv().is_ok() {}
+    frame(&mut service);
+    asleep(&service);
+    frame(&mut service);
+    asleep(&service);
+    let seen: Vec<(&str, bool)> = looked.try_iter().collect();
+    assert_eq!(
+        seen,
+        [
+            ("upload", true),
+            ("wake", true),
+            ("retire", true),
+            ("upload", true)
+        ]
+    );
 }
