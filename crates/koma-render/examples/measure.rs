@@ -87,8 +87,8 @@ const UPLOADS: usize = 100;
 
 /// The most one frame of the artwork service copies, as `koma_artwork::FRAME_BYTES` and `FRAME_PICTURES`, which this
 /// crate does not depend on.
-const ART_FRAME_BYTES: u32 = 8 * 1024 * 1024;
-const ART_FRAME_PICTURES: u32 = 64;
+const ART_FRAME_BYTES: u32 = 4 * 1024 * 1024;
+const ART_FRAME_PICTURES: u32 = 16;
 /// Timed frames of the `art` case per shape and GPU load: 600 with the [`WARMUP`] ones.
 const ART_FRAMES: usize = 570;
 /// The GPU is waited for when this many frames are open.

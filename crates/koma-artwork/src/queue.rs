@@ -17,14 +17,15 @@ pub struct Wanted {
     pub item: ItemId,
 }
 
-/// Nothing new is loaded while this much is ready to upload: two frames of upload.
+/// Nothing new is loaded while this much is ready to upload: four frames of upload.
 pub const READY_BYTES: u64 = 16 * 1024 * 1024;
 
-/// How much one frame copies, unless one picture alone is larger.
-pub const FRAME_BYTES: u64 = 8 * 1024 * 1024;
+/// How much one frame copies, unless one picture alone is larger, as a backdrop of 1920 x 1080 is. With 8 MiB and 64
+/// pictures a frame took more than 0.5 ms (p99) on the measured machine (`docs/testing/performance.md`).
+pub const FRAME_BYTES: u64 = 4 * 1024 * 1024;
 
 /// How many pictures one frame copies: each costs a texture, a copy and work in the cache.
-pub const FRAME_PICTURES: usize = 64;
+pub const FRAME_PICTURES: usize = 16;
 
 #[derive(Debug)]
 enum State<S> {
@@ -295,8 +296,8 @@ mod tests {
     #[test]
     fn the_bounds_are_fixed() {
         assert_eq!(READY_BYTES, 16_777_216);
-        assert_eq!(FRAME_BYTES, 8_388_608);
-        assert_eq!(FRAME_PICTURES, 64);
+        assert_eq!(FRAME_BYTES, 4_194_304);
+        assert_eq!(FRAME_PICTURES, 16);
         let mut queue = Queue::default();
         assert_eq!(queue.next(), None);
         assert!(!queue.has_ready());
