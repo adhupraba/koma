@@ -22,5 +22,5 @@ pub use nfo::{
 pub use tmdb::{TMDB_API_BASE, TMDB_CACHE_TTL, TMDB_IMAGE_BASE, TmdbClient, image_url};
 pub use types::{
     ArtworkCandidate, ArtworkKind, ArtworkSource, EpisodeMetadata, ExternalIds, FilmMetadata,
-    MetadataError, PersonCredit, PersonRole, ShowMetadata,
+    MetadataError, PersonCredit, ShowMetadata,
 };

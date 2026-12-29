@@ -3,14 +3,16 @@
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
-use koma_core::{Interrupt, ItemKey, SearchCandidate, SearchError, SearchKind, TitleSearch};
+use koma_core::{
+    CreditRole, Interrupt, ItemKey, SearchCandidate, SearchError, SearchKind, TitleSearch,
+};
 use koma_net::{DiskCache, HttpClient, HttpRequest, MAX_JSON_BYTES, NetError, ProviderId};
 use serde::Deserialize;
 
 use crate::keys::ApiKeys;
 use crate::types::{
     ArtworkCandidate, ArtworkKind, ArtworkSource, EpisodeMetadata, ExternalIds, FilmMetadata,
-    MetadataError, PersonCredit, PersonRole, ShowMetadata,
+    MetadataError, PersonCredit, ShowMetadata,
 };
 
 /// TMDB v3 REST API base URL.
@@ -367,6 +369,7 @@ fn map_movie(raw: TmdbMovie) -> FilmMetadata {
         overview: non_empty(raw.overview),
         tagline: non_empty(raw.tagline),
         year: parse_year(raw.release_date.as_deref()),
+        released: None,
         runtime_secs: raw.runtime.filter(|&m| m > 0).map(|m| m.saturating_mul(60)),
         genres: raw
             .genres
@@ -400,6 +403,7 @@ fn map_show(raw: TmdbShow) -> ShowMetadata {
         original_title: non_empty(raw.original_name),
         overview: non_empty(raw.overview),
         year: parse_year(raw.first_air_date.as_deref()),
+        released: None,
         genres: raw
             .genres
             .unwrap_or_default()
@@ -447,6 +451,7 @@ fn map_episode(raw: TmdbEpisode) -> EpisodeMetadata {
         title: non_empty(raw.name),
         overview: non_empty(raw.overview),
         year: parse_year(raw.air_date.as_deref()),
+        released: None,
         runtime_secs: raw.runtime.filter(|&m| m > 0).map(|m| m.saturating_mul(60)),
         rating_tenths: scale_vote(raw.vote_average),
         credits: Vec::new(),
@@ -458,8 +463,8 @@ fn map_credits(credits: TmdbCredits) -> Vec<PersonCredit> {
     let mut out = Vec::new();
     for member in credits.crew.unwrap_or_default() {
         let role = match member.job.as_deref() {
-            Some("Director") => PersonRole::Director,
-            Some("Writer" | "Screenplay") => PersonRole::Writer,
+            Some("Director") => CreditRole::Director,
+            Some("Writer" | "Screenplay") => CreditRole::Writer,
             _ => continue,
         };
         if let Some(name) = non_empty(member.name) {
@@ -467,6 +472,7 @@ fn map_credits(credits: TmdbCredits) -> Vec<PersonCredit> {
                 name,
                 role,
                 character: None,
+                photo: None,
             });
         }
     }
@@ -474,8 +480,9 @@ fn map_credits(credits: TmdbCredits) -> Vec<PersonCredit> {
         if let Some(name) = non_empty(member.name) {
             out.push(PersonCredit {
                 name,
-                role: PersonRole::Cast,
+                role: CreditRole::Cast,
                 character: non_empty(member.character),
+                photo: None,
             });
         }
     }
@@ -890,9 +897,9 @@ mod tests {
         assert_eq!(film.rating_tenths, Some(83));
         assert_eq!(film.certification.as_deref(), Some("PG-13"));
         assert_eq!(film.credits.len(), 3);
-        assert_eq!(film.credits[0].role, PersonRole::Director);
-        assert_eq!(film.credits[1].role, PersonRole::Writer);
-        assert_eq!(film.credits[2].role, PersonRole::Cast);
+        assert_eq!(film.credits[0].role, CreditRole::Director);
+        assert_eq!(film.credits[1].role, CreditRole::Writer);
+        assert_eq!(film.credits[2].role, CreditRole::Cast);
         assert_eq!(film.artwork.len(), 5);
         assert_eq!(film.artwork[4].kind, ArtworkKind::ClearLogo);
 

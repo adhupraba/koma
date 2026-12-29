@@ -28,6 +28,7 @@ pub fn merge_film(
         overview: nfo.overview.or(tmdb.overview),
         tagline: nfo.tagline.or(tmdb.tagline),
         year: nfo.year.or(tmdb.year),
+        released: nfo.released.or(tmdb.released),
         runtime_secs: nfo.runtime_secs.or(tmdb.runtime_secs),
         genres: if nfo.genres.is_empty() {
             tmdb.genres
@@ -64,6 +65,7 @@ pub fn merge_show(
         original_title: nfo.original_title.or(tmdb.original_title),
         overview: nfo.overview.or(tmdb.overview),
         year: nfo.year.or(tmdb.year),
+        released: nfo.released.or(tmdb.released),
         genres: if nfo.genres.is_empty() {
             tmdb.genres
         } else {
@@ -98,6 +100,7 @@ pub fn merge_episode(
         title: nfo.title.or(tmdb.title),
         overview: nfo.overview.or(tmdb.overview),
         year: nfo.year.or(tmdb.year),
+        released: nfo.released.or(tmdb.released),
         runtime_secs: nfo.runtime_secs.or(tmdb.runtime_secs),
         rating_tenths: nfo.rating_tenths.or(tmdb.rating_tenths),
         credits: if nfo.credits.is_empty() {
@@ -165,7 +168,8 @@ fn pixel_area(candidate: &ArtworkCandidate) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{ArtworkKind, ArtworkSource, PersonCredit, PersonRole};
+    use crate::types::{ArtworkKind, ArtworkSource, PersonCredit};
+    use koma_core::CreditRole;
 
     fn art(url: &str, lang: Option<&str>, w: u32, h: u32, likes: u32) -> ArtworkCandidate {
         ArtworkCandidate {
@@ -183,6 +187,7 @@ mod tests {
     fn merge_film_prefers_nfo_and_fills_gaps_from_tmdb() {
         let nfo = FilmMetadata {
             title: Some("Local Title".to_owned()),
+            released: Some("1994-11-05".to_owned()),
             genres: vec!["Sci-Fi".to_owned()],
             ids: ExternalIds {
                 tmdb: Some(10),
@@ -192,12 +197,14 @@ mod tests {
         };
         let tmdb = FilmMetadata {
             title: Some("Remote Title".to_owned()),
+            released: Some("1995-01-02".to_owned()),
             overview: Some("Remote plot".to_owned()),
             genres: vec!["Drama".to_owned()],
             credits: vec![PersonCredit {
                 name: "Actor".to_owned(),
-                role: PersonRole::Cast,
+                role: CreditRole::Cast,
                 character: None,
+                photo: None,
             }],
             ids: ExternalIds {
                 tmdb: Some(99),
@@ -213,6 +220,7 @@ mod tests {
             "en-US",
         );
         assert_eq!(merged.title.as_deref(), Some("Local Title"));
+        assert_eq!(merged.released.as_deref(), Some("1994-11-05"));
         assert_eq!(merged.overview.as_deref(), Some("Remote plot"));
         assert_eq!(merged.genres, vec!["Sci-Fi"]);
         assert_eq!(merged.credits.len(), 1);
@@ -223,13 +231,15 @@ mod tests {
 
         let fallback_only = merge_film(None, Some(tmdb), Vec::new(), "en");
         assert_eq!(fallback_only.title.as_deref(), Some("Remote Title"));
+        assert_eq!(fallback_only.released.as_deref(), Some("1995-01-02"));
         assert_eq!(fallback_only.genres, vec!["Drama"]);
 
         let nfo_credits = FilmMetadata {
             credits: vec![PersonCredit {
                 name: "Nfo Actor".to_owned(),
-                role: PersonRole::Director,
+                role: CreditRole::Director,
                 character: None,
+                photo: None,
             }],
             ..FilmMetadata::default()
         };
@@ -248,12 +258,14 @@ mod tests {
             }),
             Some(ShowMetadata {
                 title: Some("Remote Show".to_owned()),
+                released: Some("2021-02-03".to_owned()),
                 overview: Some("Show plot".to_owned()),
                 genres: vec!["Drama".to_owned()],
                 credits: vec![PersonCredit {
                     name: "Creator".to_owned(),
-                    role: PersonRole::Writer,
+                    role: CreditRole::Writer,
                     character: None,
+                    photo: None,
                 }],
                 ..ShowMetadata::default()
             }),
@@ -262,6 +274,7 @@ mod tests {
         );
         assert_eq!(show.title.as_deref(), Some("Local Show"));
         assert_eq!(show.overview.as_deref(), Some("Show plot"));
+        assert_eq!(show.released.as_deref(), Some("2021-02-03"));
         assert_eq!(show.genres, vec!["Drama"]);
         assert_eq!(show.credits.len(), 1);
         assert_eq!(show.artwork.len(), 1);
@@ -271,8 +284,9 @@ mod tests {
                 genres: vec!["Comedy".to_owned()],
                 credits: vec![PersonCredit {
                     name: "Local".to_owned(),
-                    role: PersonRole::Director,
+                    role: CreditRole::Director,
                     character: None,
+                    photo: None,
                 }],
                 ..ShowMetadata::default()
             }),
@@ -288,13 +302,15 @@ mod tests {
                 title: Some("Local Ep".to_owned()),
                 credits: vec![PersonCredit {
                     name: "Guest".to_owned(),
-                    role: PersonRole::Cast,
+                    role: CreditRole::Cast,
                     character: None,
+                    photo: None,
                 }],
                 ..EpisodeMetadata::default()
             }),
             Some(EpisodeMetadata {
                 title: Some("Remote Ep".to_owned()),
+                released: Some("2021-02-10".to_owned()),
                 overview: Some("Ep plot".to_owned()),
                 ..EpisodeMetadata::default()
             }),
@@ -302,14 +318,16 @@ mod tests {
         );
         assert_eq!(ep.title.as_deref(), Some("Local Ep"));
         assert_eq!(ep.overview.as_deref(), Some("Ep plot"));
+        assert_eq!(ep.released.as_deref(), Some("2021-02-10"));
         assert_eq!(ep.credits.len(), 1);
         let ep_fallback = merge_episode(
             None,
             Some(EpisodeMetadata {
                 credits: vec![PersonCredit {
                     name: "Remote Guest".to_owned(),
-                    role: PersonRole::Cast,
+                    role: CreditRole::Cast,
                     character: None,
+                    photo: None,
                 }],
                 ..EpisodeMetadata::default()
             }),

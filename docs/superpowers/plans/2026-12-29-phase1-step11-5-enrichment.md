@@ -300,14 +300,14 @@ impl PictureStore for Pictures<'_> { /* below */ }
 ### Task 5: Dates, People and NFO Files (`koma-metadata`)
 **Files:** `crates/koma-metadata/src/types.rs`, `nfo.rs`, `lib.rs`, `fuzz/fuzz_targets/nfo.rs` (compiles unchanged)
 
-- [ ] `types.rs`: `PersonRole` goes (D22). `PersonCredit { name, role: CreditRole, character, photo: Option<String> }`, the photo as an address. `released: Option<String>` in `FilmMetadata`, `ShowMetadata` and `EpisodeMetadata`. `pub(crate) fn full_date(text: &str) -> Option<String>` (D25). `ArtworkSource` derives `PartialOrd` and `Ord` in the order Nfo, Tmdb, Fanart.
-- [ ] `nfo.rs`: `released` from `premiered` for films and shows, from `aired`, else `premiered`, for episodes.
-- [ ] `pub fn parse_nfo(bytes: &[u8]) -> Result<Vec<NfoDocument>, MetadataError>`. All limits stay, and they count for the whole file:
+- [x] `types.rs`: `PersonRole` goes (D22). `PersonCredit { name, role: CreditRole, character, photo: Option<String> }`, the photo as an address. `released: Option<String>` in `FilmMetadata`, `ShowMetadata` and `EpisodeMetadata`. `pub(crate) fn full_date(text: &str) -> Option<String>` (D25). `ArtworkSource` derives `PartialOrd` and `Ord` in the order Nfo, Tmdb, Fanart.
+- [x] `nfo.rs`: `released` from `premiered` for films and shows, from `aired`, else `premiered`, for episodes.
+- [x] `pub fn parse_nfo(bytes: &[u8]) -> Result<Vec<NfoDocument>, MetadataError>`. All limits stay, and they count for the whole file:
   1. Cut the text after its last `>`. Some programs write the address of a web page there, and an `&` in it breaks the XML.
   2. Parse as today. One root gives one document; a root `<movies>` gives one for each `<movie>` in it, and none is `InvalidNfo`.
   3. If that fails for another reason than a limit, take a leading `<?xml … ?>` off, put `<nfo>` and `</nfo>` around the rest and parse again; the children are the documents. Children with other names are left out, and none at all is `InvalidNfo`.
-- [ ] Limits for what is kept, beside the 1 MiB for the file **[Call]**: a title, tagline, name or character 500 characters, an overview 10,000, a certificate or genre 100; 32 genres, 200 credits. Longer texts are cut at a character, further entries are left out. The text goes into the database and onto pages, and a file of 1 MiB can hold a title of 1 MiB.
-- [ ] A file with only the address of a web page stays `InvalidNfo` and counts as no NFO file.
+- [x] Limits for what is kept, beside the 1 MiB for the file **[Call]**: a title, tagline, name or character 500 characters, an overview 10,000, a certificate or genre 100; 32 genres, 200 credits. Longer texts are cut at a character, further entries are left out. The text goes into the database and onto pages, and a file of 1 MiB can hold a title of 1 MiB.
+- [x] A file with only the address of a web page stays `InvalidNfo` and counts as no NFO file.
 
 **Tests:** `dates_are_kept_only_when_complete` (`2020-02-03`; not `2020`, `2020-13-01`, `2020-00-10`, `2020-01-32`, `2020-01-00`, `2020/01/01`, `+020-01-01`, text with other letters), `nfo_files_give_the_date`, `a_file_with_two_episodes_gives_both`, `films_inside_movies_are_read` (one, two, none), `long_texts_are_cut` (at the limit and one more, with letters of several bytes), `long_lists_are_cut`, `a_web_address_after_the_document_is_ignored`, `a_dtd_is_refused_in_both_forms`, `limits_count_for_all_documents`, `a_file_without_a_known_document_is_invalid`.
 

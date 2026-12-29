@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use koma_core::CreditRole;
+
 /// External catalog identifiers associated with a film, show or episode. Its `Debug` omits the identifier values
 /// (ADR-0028).
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -41,8 +43,8 @@ pub enum ArtworkKind {
     Profile,
 }
 
-/// Where an [`ArtworkCandidate`] originated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Where an [`ArtworkCandidate`] originated, in the order in which they are preferred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ArtworkSource {
     /// Local NFO file.
     Nfo,
@@ -84,26 +86,17 @@ impl fmt::Debug for ArtworkCandidate {
     }
 }
 
-/// Role of a person credit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PersonRole {
-    /// Director.
-    Director,
-    /// Writer / screenwriter.
-    Writer,
-    /// Actor / cast member.
-    Cast,
-}
-
 /// A cast or crew entry. Its `Debug` omits the person's name and character role (ADR-0028).
 #[derive(Clone, PartialEq, Eq)]
 pub struct PersonCredit {
     /// Person's display name.
     pub name: String,
-    /// Credit category.
-    pub role: PersonRole,
+    /// What the person did.
+    pub role: CreditRole,
     /// Character name for cast credits.
     pub character: Option<String>,
+    /// The address of a photo of the person.
+    pub photo: Option<String>,
 }
 
 impl fmt::Debug for PersonCredit {
@@ -111,6 +104,7 @@ impl fmt::Debug for PersonCredit {
         f.debug_struct("PersonCredit")
             .field("role", &self.role)
             .field("has_character", &self.character.is_some())
+            .field("has_photo", &self.photo.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -130,6 +124,8 @@ pub struct FilmMetadata {
     pub tagline: Option<String>,
     /// Release year.
     pub year: Option<u16>,
+    /// The release as `YYYY-MM-DD`.
+    pub released: Option<String>,
     /// Runtime in seconds.
     pub runtime_secs: Option<u32>,
     /// Genre labels.
@@ -171,6 +167,8 @@ pub struct ShowMetadata {
     pub overview: Option<String>,
     /// First air year.
     pub year: Option<u16>,
+    /// The first air date as `YYYY-MM-DD`.
+    pub released: Option<String>,
     /// Genre labels.
     pub genres: Vec<String>,
     /// Rating scaled to tenths (`0..=100`).
@@ -211,6 +209,8 @@ pub struct EpisodeMetadata {
     pub overview: Option<String>,
     /// Air year, when known.
     pub year: Option<u16>,
+    /// The first air date as `YYYY-MM-DD`.
+    pub released: Option<String>,
     /// Runtime in seconds.
     pub runtime_secs: Option<u32>,
     /// Rating scaled to tenths (`0..=100`).
@@ -234,6 +234,22 @@ impl fmt::Debug for EpisodeMetadata {
             .field("artwork_len", &self.artwork.len())
             .finish_non_exhaustive()
     }
+}
+
+/// The date if the text is a complete `YYYY-MM-DD` with a month of 1 to 12 and a day of 1 to 31.
+pub(crate) fn full_date(text: &str) -> Option<String> {
+    let shaped = text.len() == 10
+        && text.bytes().enumerate().all(|(at, byte)| {
+            if at == 4 || at == 7 {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        });
+    // Both parts are two digits here, so that they compare as their numbers do.
+    let complete =
+        shaped && ("01"..="12").contains(&&text[5..7]) && ("01"..="31").contains(&&text[8..10]);
+    complete.then(|| text.to_owned())
 }
 
 /// Safe errors produced by `koma-metadata` (ADR-0028).
@@ -278,14 +294,16 @@ mod tests {
             overview: Some("Secret plot details".to_owned()),
             tagline: Some("Secret tagline".to_owned()),
             year: Some(2024),
+            released: Some("2024-03-09".to_owned()),
             runtime_secs: Some(5400),
             genres: vec!["Drama".to_owned()],
             rating_tenths: Some(81),
             certification: Some("PG-13".to_owned()),
             credits: vec![PersonCredit {
                 name: "Alice Example".to_owned(),
-                role: PersonRole::Cast,
+                role: CreditRole::Cast,
                 character: Some("Detective".to_owned()),
+                photo: Some("https://image.example.test/secret-photo.jpg".to_owned()),
             }],
             artwork: vec![ArtworkCandidate {
                 kind: ArtworkKind::Poster,
@@ -311,6 +329,8 @@ mod tests {
             "Alice Example",
             "Detective",
             "secret-poster",
+            "secret-photo",
+            "2024-03-09",
         ] {
             assert!(!dbg.contains(secret), "leaked {secret} in {dbg}");
             assert!(!art_dbg.contains(secret), "leaked {secret} in {art_dbg}");
@@ -322,6 +342,7 @@ mod tests {
         assert!(dbg.contains("has_tmdb: true"));
         assert!(art_dbg.contains("Poster"));
         assert!(credit_dbg.contains("Cast"));
+        assert!(credit_dbg.contains("has_photo: true"));
 
         let show = ShowMetadata {
             ids: ids.clone(),
@@ -355,6 +376,36 @@ mod tests {
         assert!(!ep_dbg.contains("Alice Example"));
         assert!(!ep_dbg.contains("secret-poster"));
         assert!(ep_dbg.contains("season: Some(1)"));
+    }
+
+    #[test]
+    fn dates_are_kept_only_when_complete() {
+        for date in ["2020-02-03", "0001-01-01", "2020-12-31"] {
+            assert_eq!(full_date(date).as_deref(), Some(date));
+        }
+        for date in [
+            "",
+            "2020",
+            "2020-13-01",
+            "2020-00-10",
+            "2020-01-32",
+            "2020-01-00",
+            "2020/01/01",
+            "2020-01/01",
+            "2020/01-01",
+            "+020-01-01",
+            "-020-01-01",
+            "2020-+1-01",
+            "2020-01-+1",
+            "20x0-01-01",
+            "2020-aa-01",
+            "2020-01-011",
+            "2020-1-1",
+            "tenletters",
+            "2020-0é-1",
+        ] {
+            assert_eq!(full_date(date), None, "{date}");
+        }
     }
 
     #[test]
