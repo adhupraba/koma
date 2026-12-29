@@ -2936,7 +2936,7 @@ const CHANGES: &[Change] = &[
             .unwrap();
         library
             .databases
-            .write(day(203), |batch| batch.fail_job(job.id, day(204)))
+            .write(day(203), |batch| batch.fail_job(job.id, job.attempts, day(204)))
     },
     |library| {
         let job = library

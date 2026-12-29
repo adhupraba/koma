@@ -354,8 +354,8 @@ fn move_file_merges_and_preserves_unprobed_job_backoff() {
         .unwrap()
         .unwrap();
     lib.write(day(1), |batch| {
-        batch.fail_job(j5.id, t1)?;
-        batch.fail_job(j5.id, t1)?;
+        batch.fail_job(j5.id, 0, t1)?;
+        batch.fail_job(j5.id, 1, t1)?;
         batch.file_gone(gone5)
     });
     let (new5, _) = lib.add_film("new5.mkv", s2);
@@ -368,7 +368,7 @@ fn move_file_merges_and_preserves_unprobed_job_backoff() {
         .unwrap()
         .unwrap();
     lib.write(day(2), |batch| {
-        batch.fail_job(j5_new.id, t2)?;
+        batch.fail_job(j5_new.id, 0, t2)?;
         batch.set_fingerprint(new5, s2, &[5; 32])
     });
     assert_eq!(
@@ -402,7 +402,7 @@ fn move_file_merges_and_preserves_unprobed_job_backoff() {
         .unwrap()
         .unwrap();
     lib.write(day(2), |batch| {
-        batch.fail_job(j6.id, t1)?;
+        batch.fail_job(j6.id, 0, t1)?;
         batch.set_fingerprint(new6, s2, &[6; 32])
     });
     let moved = lib
@@ -881,7 +881,7 @@ fn job_queue_orders_prioritizes_skips_and_retries() {
 
     // Failing increments attempts and delays until the exact millisecond of not_before.
     let retry_at = day(1) + Duration::from_mins(1);
-    lib.write(day(1), |batch| batch.fail_job(top.id, retry_at));
+    lib.write(day(1), |batch| batch.fail_job(top.id, top.attempts, retry_at));
     assert_eq!(
         lib.databases
             .next_job(retry_at - Duration::from_millis(1), &[JobKind::Match], None)
@@ -980,7 +980,7 @@ fn job_queue_triggers_reset_on_change_and_clean_up_on_delete() {
         .collect();
     lib.write(day(1), |batch| {
         for job_id in to_fail {
-            batch.fail_job(job_id, retry_at)?;
+            batch.fail_job(job_id, 0, retry_at)?;
         }
         Ok(())
     });
@@ -1019,7 +1019,7 @@ fn job_queue_triggers_reset_on_change_and_clean_up_on_delete() {
     );
 
     // Modification-time-only change also resets fingerprint/probe backoff.
-    lib.write(day(1), |batch| batch.fail_job(fp.id, retry_at));
+    lib.write(day(1), |batch| batch.fail_job(fp.id, fp.attempts, retry_at));
     lib.write(day(2), |batch| batch.save_file(&lib.path("a.mkv"), s_time));
     let reset = lib
         .databases
@@ -1183,7 +1183,7 @@ fn databases_work_through_the_job_store_trait() {
                 batch.set_match(item_id, &ItemKey::movie(99), false)?,
                 Some(item_id)
             );
-            batch.fail_job(job.id, day(2))
+            batch.fail_job(job.id, job.attempts, day(1) + LONGEST_WAIT)
         })
         .unwrap();
     assert_eq!(
@@ -2179,4 +2179,144 @@ fn files_that_are_gone_do_not_share() {
     assert!(shared(&lib, film, None));
     gone(&lib, video);
     assert!(!shared(&lib, film, None));
+}
+
+#[test]
+fn a_time_written_by_a_fast_clock_does_not_block() {
+    let lib = Library::new();
+    let (_, item) = lib.add_film("a.mkv", stat(10, day(1)));
+    let job = lib
+        .databases
+        .next_job(day(1), &[JobKind::Match], None)
+        .unwrap()
+        .unwrap_or_else(|| {
+            lib.write(day(1), |batch| {
+                batch.enqueue_job(JobTarget::Match(item), job_priority::NORMAL)
+            });
+            lib.databases
+                .next_job(day(1), &[JobKind::Match], None)
+                .unwrap()
+                .unwrap()
+        });
+    let at_limit = day(1) + LONGEST_WAIT;
+    lib.write(day(1), |batch| batch.fail_job(job.id, 0, at_limit));
+    assert_eq!(
+        lib.databases.next_job(day(1), &[JobKind::Match], None),
+        Ok(None)
+    );
+    let past_limit = at_limit + Duration::from_millis(1);
+    lib.write(day(1), |batch| batch.fail_job(job.id, 1, past_limit));
+    let picked = lib
+        .databases
+        .next_job(day(1), &[JobKind::Match], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(picked.id, job.id);
+    assert_eq!(picked.not_before, past_limit);
+}
+
+#[test]
+fn retry_source_wakes_every_kind() {
+    let lib = Library::new();
+    let s1 = stat(10, day(1));
+    let user = lib.databases.user();
+    let source_a = user.add_source("A", "/a").unwrap();
+    let source_b = user.add_source("B", "/b").unwrap();
+    let later = day(1) + LONGEST_WAIT;
+
+    let add = |source: SourceId, show_name: &str| {
+        let mut out = (FileId(0), ItemId(0), ItemId(0), ItemId(0));
+        lib.write(day(1), |batch| {
+            let film_path = VPath::new(source, "film.mkv").unwrap();
+            let film_file = batch.save_file(&film_path, s1)?;
+            let film = batch.add_item(ItemKind::Film, "Film", None)?;
+            batch.add_part(film, film_file, 1)?;
+            let ep_path = VPath::new(source, "show/ep1.mkv").unwrap();
+            let ep_file = batch.save_file(&ep_path, s1)?;
+            let show = batch.add_show(
+                &ItemKey::unmatched_show(show_name, Some(2021)).unwrap(),
+                "Beacon",
+                Some(2021),
+            )?;
+            let ep = batch.add_item(
+                ItemKind::Episode {
+                    show,
+                    season: Some(1),
+                    episode: 1,
+                },
+                "Beacon",
+                Some(2021),
+            )?;
+            batch.add_part(ep, ep_file, 1)?;
+            batch.enqueue_job(JobTarget::Fingerprint(film_file), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Probe(film_file), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Match(film), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Match(show), job_priority::NORMAL)?;
+            batch.enqueue_job(JobTarget::Enrich(ep), job_priority::NORMAL)?;
+            out = (film_file, film, show, ep);
+            Ok(())
+        });
+        out
+    };
+    let (file_a, film_a, show_a, ep_a) = add(source_a, "beacon-a");
+    let (file_b, film_b, show_b, ep_b) = add(source_b, "beacon-b");
+    let all_kinds = [
+        JobKind::Fingerprint,
+        JobKind::Probe,
+        JobKind::Match,
+        JobKind::Enrich,
+    ];
+    while let Some(job) = lib.databases.next_job(day(1), &all_kinds, None).unwrap() {
+        lib.write(day(1), |batch| {
+            if job.target == JobTarget::Enrich(ep_a) {
+                batch.count_miss(job.id)?;
+                batch.count_miss(job.id)?;
+            }
+            batch.fail_job(job.id, job.attempts, later)
+        });
+    }
+    assert_eq!(lib.databases.next_job(day(1), &all_kinds, None), Ok(None));
+
+    lib.databases.retry_source(source_a).unwrap();
+    let mut woke = Vec::new();
+    let mut ep_a_misses = None;
+    while let Some(job) = lib.databases.next_job(day(1), &all_kinds, None).unwrap() {
+        assert_eq!(job.attempts, 0);
+        assert_eq!(job.not_before, UNIX_EPOCH);
+        if job.target == JobTarget::Enrich(ep_a) {
+            ep_a_misses = Some(job.misses);
+        }
+        woke.push(job.target);
+        lib.write(day(1), |batch| batch.complete_job(job.id));
+    }
+    for expected in [
+        JobTarget::Fingerprint(file_a),
+        JobTarget::Probe(file_a),
+        JobTarget::Match(film_a),
+        JobTarget::Match(show_a),
+        JobTarget::Enrich(ep_a),
+    ] {
+        assert!(woke.contains(&expected), "missing {expected:?} in {woke:?}");
+    }
+    assert_eq!(ep_a_misses, Some(2));
+    for untouched in [
+        JobTarget::Fingerprint(file_b),
+        JobTarget::Probe(file_b),
+        JobTarget::Match(film_b),
+        JobTarget::Match(show_b),
+        JobTarget::Enrich(ep_b),
+    ] {
+        assert!(!woke.contains(&untouched), "unexpected {untouched:?}");
+    }
+    let mut still_waiting = Vec::new();
+    while let Some(job) = lib.databases.next_job(later, &all_kinds, None).unwrap() {
+        assert_eq!(job.attempts, 1);
+        still_waiting.push(job.target);
+        lib.write(later, |batch| batch.complete_job(job.id));
+    }
+    assert!(still_waiting.contains(&JobTarget::Fingerprint(file_b)));
+    assert!(still_waiting.contains(&JobTarget::Probe(file_b)));
+    assert!(still_waiting.contains(&JobTarget::Match(film_b)));
+    assert!(still_waiting.contains(&JobTarget::Match(show_b)));
+    assert!(still_waiting.contains(&JobTarget::Enrich(ep_b)));
 }

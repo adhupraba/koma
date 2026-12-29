@@ -424,9 +424,14 @@ impl JobWrite for InterceptWrite<'_, '_> {
         self.inner.complete_job(job)
     }
 
-    fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), StoreError> {
+    fn fail_job(
+        &self,
+        job: JobId,
+        expected_attempts: u32,
+        not_before: SystemTime,
+    ) -> Result<(), StoreError> {
         self.store.tick()?;
-        self.inner.fail_job(job, not_before)
+        self.inner.fail_job(job, expected_attempts, not_before)
     }
 }
 
@@ -563,8 +568,8 @@ fn backoff_delay_doubles_and_caps_at_one_hour() {
             "attempt={attempt}"
         );
     }
-    assert_eq!(backoff_delay(64), MAX_BACKOFF);
-    assert_eq!(backoff_delay(u32::MAX), MAX_BACKOFF);
+    assert_eq!(backoff_delay(64), LONGEST_WAIT);
+    assert_eq!(backoff_delay(u32::MAX), LONGEST_WAIT);
 }
 
 fn probe_fixture() -> (MemorySource, FakeProbe, FakeSearch) {
@@ -2698,4 +2703,130 @@ fn every_store_call_of_a_match_with_an_nfo_can_fail() {
         // next_job, match_item, details_item, folder_is_shared, the batch and what it writes.
         assert!(failed >= 6, "{failed}");
     }
+}
+
+#[test]
+fn a_deferred_job_is_not_the_next_one() {
+    let db = TestDb::new();
+    let (_, film, _) = db.add_film_with_job("Glass", b"1", 1, JobKind::Match);
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&FakeSearch::new()),
+        enrich: None,
+    };
+    let job = pick_job(&db.databases, &services, RunPolicy::default(), ts(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.target, JobTarget::Match(film));
+    assert_eq!(
+        defer_job(&db.databases, job, ts(1)),
+        Ok(StepOutcome::Deferred(job.target))
+    );
+    assert_eq!(
+        pick_job(&db.databases, &services, RunPolicy::default(), ts(1)),
+        Ok(None)
+    );
+    let later = pick_job(
+        &db.databases,
+        &services,
+        RunPolicy::default(),
+        ts(1) + INITIAL_BACKOFF,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(later.id, job.id);
+    assert_eq!(later.attempts, 1);
+}
+
+#[test]
+fn defer_takes_the_job_that_ran() {
+    let db = TestDb::new();
+    let (_, first_film, _) = db.add_film_with_job("First", b"1", 1, JobKind::Match);
+    let services = JobServices {
+        source: &no_source,
+        probe: None,
+        search: Some(&FakeSearch::new()),
+        enrich: None,
+    };
+    let ran = pick_job(&db.databases, &services, RunPolicy::default(), ts(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(ran.target, JobTarget::Match(first_film));
+
+    let (_, urgent_film, _) = db.add_film_with_job("Urgent", b"2", 2, JobKind::Match);
+    db.databases
+        .write(ts(1), |batch| {
+            batch.enqueue_job(JobTarget::Match(urgent_film), job_priority::VISIBLE)
+        })
+        .unwrap();
+    assert_eq!(
+        defer_job(&db.databases, ran, ts(1)),
+        Ok(StepOutcome::Deferred(JobTarget::Match(first_film)))
+    );
+    let next = pick_job(&db.databases, &services, RunPolicy::default(), ts(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.target, JobTarget::Match(urgent_film));
+    assert_eq!(next.attempts, 0);
+
+    let stopped = Interrupt::new();
+    stopped.trigger();
+    assert_eq!(
+        run_job(
+            &db.databases,
+            &services,
+            RunPolicy::default(),
+            next,
+            ts(1),
+            &stopped
+        ),
+        Ok(StepOutcome::Interrupted(JobTarget::Match(urgent_film)))
+    );
+}
+
+#[test]
+fn a_panic_does_not_undo_the_reset_of_a_new_match() {
+    let db = TestDb::new();
+    let (_, film, _) = db.add_film_with_job("Glass", b"1", 1, JobKind::Match);
+    db.databases
+        .write(ts(1), |batch| {
+            batch.set_match(film, &ItemKey::movie(7), false)
+        })
+        .unwrap();
+    let picked = db
+        .databases
+        .next_job(ts(1), &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    db.databases
+        .write(ts(1), |batch| {
+            batch.fail_job(picked.id, 0, ts(1))
+        })
+        .unwrap();
+    let stale = db
+        .databases
+        .next_job(ts(1), &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stale.attempts, 1);
+
+    // Changing the match fires `enrich_changed`, resetting attempts and not_before on the same row.
+    db.databases
+        .write(ts(2), |batch| {
+            batch.set_match(film, &ItemKey::movie(8), true)
+        })
+        .unwrap();
+    assert_eq!(
+        defer_job(&db.databases, stale, ts(2)),
+        Ok(StepOutcome::Deferred(JobTarget::Enrich(film)))
+    );
+    let fresh = db
+        .databases
+        .next_job(ts(2), &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fresh.id, stale.id);
+    assert_eq!(fresh.attempts, 0);
+    assert_eq!(fresh.not_before, UNIX_EPOCH);
 }

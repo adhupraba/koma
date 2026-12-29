@@ -9,9 +9,9 @@ use std::time::{Duration, SystemTime};
 
 use koma_core::{
     DetailsSource, FileId, FileStat, Interrupt, ItemId, ItemKey, Job, JobKind, JobStore, JobTarget,
-    LibraryFile, MatchItemKind, MatchState, MediaProbe, MediaSource, NfoHint, PictureStore,
-    ProbeError, SearchError, SearchKind, SourceError, SourceId, StoreError, TitleSearch,
-    job_priority,
+    LONGEST_WAIT, LibraryFile, MatchItemKind, MatchState, MediaProbe, MediaSource, NfoHint,
+    PictureStore, ProbeError, SearchError, SearchKind, SourceError, SourceId, StoreError,
+    TitleSearch, job_priority,
 };
 
 use crate::beside::{self, LookError};
@@ -23,16 +23,16 @@ use crate::score::{self, Candidate, Decision, Kind};
 /// Initial retry delay after a job's first failure.
 pub const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 
-/// Maximum retry delay between attempts (ADR-0027).
-pub const MAX_BACKOFF: Duration = Duration::from_hours(1);
+/// How long an enrichment waits at least when the provider gave no answer.
+pub const PROVIDER_BACKOFF: Duration = Duration::from_mins(5);
 
-/// Computes the exponential backoff delay after `prior_attempts` failed attempts, capped at [`MAX_BACKOFF`].
+/// Computes the exponential backoff delay after `prior_attempts` failed attempts, capped at [`LONGEST_WAIT`].
 #[must_use]
 pub fn backoff_delay(prior_attempts: u32) -> Duration {
     1u64.checked_shl(prior_attempts)
         .and_then(|mult| INITIAL_BACKOFF.as_secs().checked_mul(mult))
-        .map_or(MAX_BACKOFF, |secs| {
-            Duration::from_secs(secs).min(MAX_BACKOFF)
+        .map_or(LONGEST_WAIT, |secs| {
+            Duration::from_secs(secs).min(LONGEST_WAIT)
         })
 }
 
@@ -92,20 +92,16 @@ pub struct RunReport {
     pub interrupted: bool,
 }
 
-/// Picks and runs at most one ready job according to `services` and `policy`.
+/// The job that is next with these services and `policy`.
 ///
 /// # Errors
-/// Returns any [`StoreError`] produced while reading or updating the job store.
-pub fn run_next_job(
+/// Returns any [`StoreError`] produced while reading the job store.
+pub fn pick_job(
     store: &dyn JobStore,
     services: &JobServices<'_>,
     policy: RunPolicy,
     now: SystemTime,
-    interrupt: &Interrupt,
-) -> Result<StepOutcome, StoreError> {
-    if interrupt.is_triggered() {
-        return Ok(StepOutcome::Idle);
-    }
+) -> Result<Option<Job>, StoreError> {
     let mut kinds = Vec::with_capacity(4);
     if policy.playing_item.is_none() {
         kinds.push(JobKind::Fingerprint);
@@ -121,11 +117,26 @@ pub fn run_next_job(
         kinds.push(JobKind::Match);
     }
     if kinds.is_empty() {
-        return Ok(StepOutcome::Idle);
+        return Ok(None);
     }
-    let Some(job) = store.next_job(now, &kinds, policy.playing_item)? else {
-        return Ok(StepOutcome::Idle);
-    };
+    store.next_job(now, &kinds, policy.playing_item)
+}
+
+/// Runs `job` with these services and `policy`.
+///
+/// # Errors
+/// Returns any [`StoreError`] produced while reading or updating the job store.
+pub fn run_job(
+    store: &dyn JobStore,
+    services: &JobServices<'_>,
+    policy: RunPolicy,
+    job: Job,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<StepOutcome, StoreError> {
+    if interrupt.is_triggered() {
+        return Ok(StepOutcome::Interrupted(job.target));
+    }
     match job.target {
         JobTarget::Fingerprint(file_id) => {
             if policy.playing_item.is_some() {
@@ -170,6 +181,26 @@ pub fn run_next_job(
             _ => Ok(StepOutcome::Idle),
         },
     }
+}
+
+/// Picks and runs at most one ready job according to `services` and `policy`.
+///
+/// # Errors
+/// Returns any [`StoreError`] produced while reading or updating the job store.
+pub fn run_next_job(
+    store: &dyn JobStore,
+    services: &JobServices<'_>,
+    policy: RunPolicy,
+    now: SystemTime,
+    interrupt: &Interrupt,
+) -> Result<StepOutcome, StoreError> {
+    if interrupt.is_triggered() {
+        return Ok(StepOutcome::Idle);
+    }
+    let Some(job) = pick_job(store, services, policy, now)? else {
+        return Ok(StepOutcome::Idle);
+    };
+    run_job(store, services, policy, job, now, interrupt)
 }
 
 /// Runs up to `max_jobs` ready jobs, stopping early when idle or interrupted.
@@ -344,7 +375,7 @@ fn run_match(
     );
     let hint = match hint {
         Ok(hint) => hint,
-        Err(LookError::Away) => return defer_job(store, job, now),
+        Err(LookError::Away | LookError::ProviderAway) => return defer_job(store, job, now),
         Err(LookError::Interrupted) => return Ok(StepOutcome::Interrupted(job.target)),
         Err(LookError::Store(error)) => return Err(error),
     };
@@ -374,7 +405,8 @@ fn run_match(
 }
 
 /// What the NFO file beside `item` says about its match. A file or folder that cannot be read says nothing. A source that
-/// is not there, or a provider that cannot be asked, is [`LookError::Away`]: the match has to wait.
+/// is not there is [`LookError::Away`], and a provider that cannot be asked is [`LookError::ProviderAway`]: the match
+/// has to wait.
 fn nfo_hint(
     store: &dyn JobStore,
     source: SourceLookup<'_, '_>,
@@ -401,7 +433,7 @@ fn nfo_hint(
 pub(crate) fn stop(error: &SearchError) -> LookError {
     match error {
         SearchError::Interrupted => LookError::Interrupted,
-        _ => LookError::Away,
+        _ => LookError::ProviderAway,
     }
 }
 
@@ -553,8 +585,19 @@ pub(crate) fn complete_job(
     Ok(StepOutcome::Completed(job.target))
 }
 
-fn defer_job(store: &dyn JobStore, job: Job, now: SystemTime) -> Result<StepOutcome, StoreError> {
+/// Puts a job off with its backoff, also one that has panicked. Only changes the row while `attempts` still matches
+/// what `job` was picked with, so a reset in the meantime wins.
+///
+/// # Errors
+/// Returns any [`StoreError`] produced while updating the job store.
+pub fn defer_job(
+    store: &dyn JobStore,
+    job: Job,
+    now: SystemTime,
+) -> Result<StepOutcome, StoreError> {
     let not_before = now.checked_add(backoff_delay(job.attempts)).unwrap_or(now);
-    store.write_jobs(now, &mut |batch| batch.fail_job(job.id, not_before))?;
+    store.write_jobs(now, &mut |batch| {
+        batch.fail_job(job.id, job.attempts, not_before)
+    })?;
     Ok(StepOutcome::Deferred(job.target))
 }

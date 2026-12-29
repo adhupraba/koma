@@ -576,7 +576,7 @@ fn offline_saves_the_local_part_once() {
     assert_eq!(saved(&db, item), Saved::Files);
     assert_eq!(attempts(&db, item), Some(1));
     // The next try saves nothing and asks for nothing but the provider.
-    assert_eq!(run.at(&db, ts(100)), deferred(item));
+    assert_eq!(run.at(&db, ts(400)), deferred(item));
     assert_eq!(saved(&db, item), Saved::Files);
     assert_eq!(details.requests().len(), 3);
     assert_eq!(attempts(&db, item), Some(2));
@@ -700,7 +700,7 @@ fn failed(db: &TestDb, times: u32) {
             .unwrap()
             .unwrap();
         db.databases
-            .write(ts(1), |batch| batch.fail_job(job.id, ts(1)))
+            .write(ts(1), |batch| batch.fail_job(job.id, job.attempts, ts(1)))
             .unwrap();
     }
 }
@@ -1560,12 +1560,17 @@ fn a_job_that_comes_back_waits_longer_each_time() {
         let job = db.databases.next_job(now, &[JobKind::Enrich], None);
         job.unwrap().is_some()
     };
-    // Saved and failed, then not saved and failed.
-    for (at, wait) in [(ts(100), 5), (ts(200), 10)] {
+    // Saved and failed (at least five minutes while the provider is away), then not saved and failed.
+    for (at, wait) in [(ts(100), 300), (ts(500), 300)] {
         assert_eq!(run.at(&db, at), deferred(item));
         assert!(!ready(at + Duration::from_secs(wait - 1)));
         assert!(ready(at + Duration::from_secs(wait)));
     }
+    // Past five minutes, the exponential delay takes over (attempt 6 -> 320 s).
+    failed(&db, 4);
+    assert_eq!(run.at(&db, ts(900)), deferred(item));
+    assert!(!ready(ts(900) + Duration::from_secs(319)));
+    assert!(ready(ts(900) + Duration::from_secs(320)));
 }
 
 /// Answers the request without a provider as interrupted.
@@ -1698,4 +1703,111 @@ fn every_store_call_of_an_enrichment_can_fail() {
         }
         assert!(failures >= calls, "{failures} of {calls}");
     }
+}
+
+#[test]
+fn an_outage_waits_five_minutes() {
+    let media = beside(&[]);
+    let pictures = FakePictures::new();
+    let outage = knows().with_error(SearchError::Failed("down".to_owned()));
+
+    // Bare item falls back to local details, yet still waits at least five minutes.
+    let db = TestDb::new();
+    let item = matched(&db);
+    assert_eq!(
+        run(&media, &outage, &pictures).at(&db, ts(9)),
+        deferred(item)
+    );
+    let job = db
+        .databases
+        .next_job(ts(9) + crate::jobs::PROVIDER_BACKOFF, &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.not_before, ts(9) + crate::jobs::PROVIDER_BACKOFF);
+    assert_eq!(
+        db.databases.next_job(
+            ts(9) + crate::jobs::PROVIDER_BACKOFF - Duration::from_millis(1),
+            &[JobKind::Enrich],
+            None
+        ),
+        Ok(None)
+    );
+
+    // Matched item with drive away too still waits at least five minutes when the provider is down.
+    let db_away = TestDb::new();
+    let item_away = matched(&db_away);
+    let no_drive = MemorySource::new();
+    assert_eq!(
+        run(&no_drive, &outage, &pictures).at(&db_away, ts(9)),
+        deferred(item_away)
+    );
+    let away_job = db_away
+        .databases
+        .next_job(
+            ts(9) + crate::jobs::PROVIDER_BACKOFF,
+            &[JobKind::Enrich],
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(away_job.not_before, ts(9) + crate::jobs::PROVIDER_BACKOFF);
+
+    // Non-bare fresh item returns ProviderAway directly from details() without fallback.
+    let db_fresh = TestDb::new();
+    let item_fresh = matched(&db_fresh);
+    db_fresh
+        .databases
+        .write(ts(1), |batch| {
+            batch.save_details(item_fresh, &ItemMetadata::default(), Saved::Files)
+        })
+        .unwrap();
+    assert_eq!(
+        run(&media, &outage, &pictures).at(&db_fresh, ts(9)),
+        deferred(item_fresh)
+    );
+    let fresh_job = db_fresh
+        .databases
+        .next_job(
+            ts(9) + crate::jobs::PROVIDER_BACKOFF,
+            &[JobKind::Enrich],
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(fresh_job.not_before, ts(9) + crate::jobs::PROVIDER_BACKOFF);
+}
+
+#[test]
+fn a_missing_drive_waits_five_seconds() {
+    let db = TestDb::new();
+    let item = add(&db, ItemKind::Other, "Glass/Glass.mkv");
+    let no_drive = MemorySource::new();
+    let pictures = FakePictures::new();
+    assert_eq!(
+        run(&no_drive, &knows(), &pictures).at(&db, ts(9)),
+        deferred(item)
+    );
+    let job = db
+        .databases
+        .next_job(ts(9) + crate::jobs::INITIAL_BACKOFF, &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.not_before, ts(9) + crate::jobs::INITIAL_BACKOFF);
+}
+
+#[test]
+fn a_missing_picture_keeps_its_own_wait() {
+    let db = TestDb::new();
+    let item = matched(&db);
+    let media = beside(&[]);
+    assert_eq!(
+        run(&media, &knows(), &no_poster()).at(&db, ts(9)),
+        deferred(item)
+    );
+    let job = db
+        .databases
+        .next_job(ts(9) + crate::jobs::INITIAL_BACKOFF, &[JobKind::Enrich], None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.not_before, ts(9) + crate::jobs::INITIAL_BACKOFF);
 }

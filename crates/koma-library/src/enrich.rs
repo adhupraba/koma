@@ -14,7 +14,9 @@ use koma_core::{
 };
 
 use crate::beside::{self, Beside, LookError};
-use crate::jobs::{EnrichServices, SourceLookup, StepOutcome, backoff_delay, complete_job, stop};
+use crate::jobs::{
+    EnrichServices, PROVIDER_BACKOFF, SourceLookup, StepOutcome, backoff_delay, complete_job, stop,
+};
 
 /// The largest picture of the user that is read.
 const MAX_PICTURE_BYTES: usize = 32 * 1024 * 1024;
@@ -41,6 +43,8 @@ struct End {
     done: bool,
     /// It comes back for a picture alone, which counts.
     miss: bool,
+    /// The provider gave no answer, so a retry waits at least [`PROVIDER_BACKOFF`].
+    provider_away: bool,
 }
 
 /// The job could not do anything now.
@@ -48,6 +52,7 @@ const WAIT: End = End {
     save: None,
     done: false,
     miss: false,
+    provider_away: false,
 };
 
 /// What is known about the item whose job runs.
@@ -60,8 +65,10 @@ struct Progress<'i> {
     keeps: bool,
     /// What a provider said is too old to stay (ADR-0071).
     expired: bool,
-    /// The drive or the provider could not be asked.
+    /// The drive could not be read.
     away: bool,
+    /// The provider could not be asked.
+    provider_away: bool,
     /// The provider answered.
     answered: bool,
     /// A picture could not be had now.
@@ -81,6 +88,7 @@ impl<'i> Progress<'i> {
             keeps,
             expired,
             away: false,
+            provider_away: false,
             answered: false,
             unavailable: false,
         }
@@ -113,6 +121,10 @@ pub(crate) fn run(work: &Enrichment<'_, '_>, item: ItemId) -> Result<StepOutcome
     let end = match work.enrich(&item) {
         Ok(end) => end,
         Err(LookError::Away) => WAIT,
+        Err(LookError::ProviderAway) => End {
+            provider_away: true,
+            ..WAIT
+        },
         Err(LookError::Interrupted) => return Ok(StepOutcome::Interrupted(work.job.target)),
         Err(LookError::Store(error)) => return Err(error),
     };
@@ -170,6 +182,7 @@ impl Enrichment<'_, '_> {
             save: (!unchanged).then_some((metadata, obtained)),
             done,
             miss,
+            provider_away: progress.provider_away,
         }
     }
 
@@ -222,7 +235,10 @@ impl Enrichment<'_, '_> {
                 progress.answered = true;
                 Ok(details)
             }
-            Err(LookError::Away) if bare || progress.expired => ask(true),
+            Err(LookError::ProviderAway) if bare || progress.expired => {
+                progress.provider_away = true;
+                ask(true)
+            }
             Err(error) => Err(error),
         }
     }
@@ -316,7 +332,10 @@ impl Enrichment<'_, '_> {
     /// Writes what the job ends with, unless the item changed while it ran: then the job stays as that change left it,
     /// and runs again for what the item is now.
     fn settle(&self, item: &DetailsItem, end: &End) -> Result<StepOutcome, StoreError> {
-        let delay = backoff_delay(self.job.attempts);
+        let mut delay = backoff_delay(self.job.attempts);
+        if end.provider_away {
+            delay = delay.max(PROVIDER_BACKOFF);
+        }
         let not_before = self.now.checked_add(delay).unwrap_or(self.now);
         let mut done = false;
         self.store.write_jobs(self.now, &mut |batch| {
@@ -333,7 +352,7 @@ impl Enrichment<'_, '_> {
             if done {
                 batch.complete_job(self.job.id)
             } else {
-                batch.fail_job(self.job.id, not_before)
+                batch.fail_job(self.job.id, self.job.attempts, not_before)
             }
         })?;
         Ok(if done {

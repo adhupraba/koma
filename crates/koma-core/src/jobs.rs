@@ -1,7 +1,10 @@
 //! Background library jobs, media probing and title search contracts (ADR-0019, ADR-0027, ADR-0031).
 
 use std::fmt;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+/// No job is told to wait longer. A longer time was written with a wrong clock.
+pub const LONGEST_WAIT: Duration = Duration::from_hours(1);
 
 use crate::{
     FileId, FileStat, Interrupt, ItemId, ItemKey, ItemMetadata, LibraryFile, MediaSource,
@@ -513,11 +516,17 @@ pub trait JobWrite {
     /// Fails when the store cannot be written.
     fn complete_job(&self, job: JobId) -> Result<(), StoreError>;
 
-    /// Records a failed attempt for `job` and schedules its next retry at `not_before`.
+    /// Records a failed attempt for `job` and schedules its next retry at `not_before`, only while its stored attempt
+    /// count still equals `expected_attempts`.
     ///
     /// # Errors
     /// Fails when the store cannot be written.
-    fn fail_job(&self, job: JobId, not_before: SystemTime) -> Result<(), StoreError>;
+    fn fail_job(
+        &self,
+        job: JobId,
+        expected_attempts: u32,
+        not_before: SystemTime,
+    ) -> Result<(), StoreError>;
 }
 
 #[cfg(test)]
