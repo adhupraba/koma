@@ -849,6 +849,36 @@ mod tests {
         }
     }
 
+    /// Polls until the inbox holds a planned action or `limit` elapses.
+    fn poll_planned(inbox: &WatchInbox, limit: Duration) -> Option<WatchAction> {
+        let start = Instant::now();
+        loop {
+            if let Some(action) = planned(inbox) {
+                return Some(action);
+            }
+            if start.elapsed() >= limit {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Accepts a real-watcher action: on Linux it must name folders; elsewhere a full rescan satisfies `wanted`.
+    fn absorb_action(wanted: &mut BTreeSet<&Path>, action: WatchAction, linux: bool) -> bool {
+        match action {
+            WatchAction::ScanFolders(found) => {
+                for folder in found {
+                    wanted.remove(Path::new(folder.path()));
+                }
+                true
+            }
+            WatchAction::FullRescan => {
+                wanted.clear();
+                !linux
+            }
+        }
+    }
+
     #[test]
     fn a_copy_a_rename_and_a_deletion_are_seen_in_real_folders() {
         let dir = tempfile::tempdir().unwrap();
@@ -858,6 +888,12 @@ mod tests {
         std::fs::write(dir.path().join("Deletions/old.mkv"), b"old").unwrap();
         let inbox = Arc::new(WatchInbox::new(SRC, Vec::new()));
         let _watcher = FolderWatcher::new(dir.path().to_path_buf(), &inbox).unwrap();
+        assert_eq!(poll_planned(&inbox, Duration::from_millis(1)), None);
+        assert!(!absorb_action(
+            &mut BTreeSet::new(),
+            WatchAction::FullRescan,
+            true
+        ));
 
         std::fs::write(dir.path().join("Copies/new.mkv"), b"new").unwrap();
         std::fs::rename(
@@ -867,25 +903,13 @@ mod tests {
         .unwrap();
         std::fs::remove_file(dir.path().join("Deletions/old.mkv")).unwrap();
 
-        // Not by `wait`, which would sit out the quiet time: what arrives is taken from the plan as it comes.
         let mut wanted: BTreeSet<&Path> = ["Copies", "Renames", "Deletions"].map(Path::new).into();
-        let start = Instant::now();
         while !wanted.is_empty() {
-            assert!(start.elapsed() < LIMIT, "not reported: {wanted:?}");
-            match planned(&inbox) {
-                Some(WatchAction::ScanFolders(found)) => {
-                    for folder in found {
-                        wanted.remove(Path::new(folder.path()));
-                    }
-                }
-                // macOS and Windows may not say which folder.
-                #[cfg(not(target_os = "linux"))]
-                Some(WatchAction::FullRescan) => wanted.clear(),
-                other => {
-                    assert_eq!(other, None, "unexpected action: {other:?}");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            }
+            let action = poll_planned(&inbox, LIMIT).unwrap();
+            assert!(
+                absorb_action(&mut wanted, action, cfg!(target_os = "linux")),
+                "expected folder scan on linux"
+            );
         }
     }
 
@@ -912,14 +936,7 @@ mod tests {
         std::fs::write(outer.path().join("x.mkv"), b"outside").unwrap();
         std::fs::write(real_dir.join("a.mkv"), b"inside").unwrap();
 
-        let start = Instant::now();
-        let action = loop {
-            assert!(start.elapsed() < LIMIT, "no event arrived for Real");
-            if let Some(action) = planned(&inbox) {
-                break action;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
+        let action = poll_planned(&inbox, LIMIT).unwrap();
         #[cfg(target_os = "linux")]
         assert_eq!(action, WatchAction::ScanFolders(vec![vpath("Real")]));
         #[cfg(not(target_os = "linux"))]
@@ -946,14 +963,7 @@ mod tests {
         let handle = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
         drop(handle);
 
-        let start = Instant::now();
-        let action = loop {
-            assert!(start.elapsed() < LIMIT, "close-write event not seen");
-            if let Some(action) = planned(&inbox) {
-                break action;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
+        let action = poll_planned(&inbox, LIMIT).unwrap();
         assert_eq!(action, WatchAction::ScanFolders(vec![vpath("CloseOnly")]));
     }
 }
