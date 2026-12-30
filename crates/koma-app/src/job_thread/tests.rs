@@ -2023,3 +2023,32 @@ fn without_a_tmdb_key_nothing_is_matched() {
             .any(|(k, _, a)| *k == JobKind::Match && *a == 0)
     );
 }
+
+#[test]
+fn refresh_and_upkeep_work_without_caches() {
+    // Upkeep with neither answers nor pictures cache still asks for clean-up.
+    let env = TestEnv::new(1);
+    env.in_session(&mut |jobs| {
+        env.advance(FIRST_UPKEEP);
+        assert_eq!(jobs.step_caught(), Duration::ZERO);
+        assert!(take_clean_up(&env));
+        env.workers.scans.done();
+    });
+
+    // Refresh without an answers cache still queues details and reports Refreshing.
+    let env = TestEnv::with_providers(1, Some("test-key"));
+    env.online.notice_closed();
+    env.online.stored(false);
+    env.in_session(&mut |jobs| {
+        let _ = env.workers.outbox.take();
+        env.workers.refresh_details();
+        assert_eq!(jobs.step_caught(), REST);
+        assert!(
+            env.workers
+                .outbox
+                .take()
+                .messages
+                .contains(&Message::Refreshing(0))
+        );
+    });
+}
