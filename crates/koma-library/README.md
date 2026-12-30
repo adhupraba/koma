@@ -119,6 +119,13 @@ Read in its source on 2026-12-30, not reproduced.
 - On Windows, a read error that it does not handle is sent to the handler once and then ends the watch (`windows.rs`,
   lines 967 to 972). Its thread and the handler live on, so no `ended` follows, only `error`. An error alone is no
   reason for a new watcher at once, because a folder that cannot be read gives one from every new watcher.
+- On Linux, `watch` walks the tree before it is back, and a folder that may not be read is reported to the handler, not
+  to the caller; a test checks this. `lost+found` at the root of an ext4 drive is such a folder. `WatchInbox` therefore
+  ignores errors until `watch` is back, except the watch limit: the folder is not watched, and nothing says so. On
+  Windows a first read that fails is returned by `watch` itself (`windows.rs`, lines 570 to 575).
+- Dropping the Linux watcher only tells its thread to end, which then removes the watches one by one (`inotify.rs`, near
+  line 568). A new watcher of the same folder adds its own meanwhile, so a source that uses most of
+  `max_user_watches` could meet the limit at a renewal and be scanned every hour. **[Verify]** (V-131)
 
 ## How to test
 `cargo test -p koma-library`. A new kind of name gets a row in `src/name/tests.rs`, with a made-up title. The fuzz

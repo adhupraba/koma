@@ -124,11 +124,12 @@ the program and damage trigger. While a video plays only what the user asked for
 used waits until it can, and none is taken while the watch thread of its source takes a turn: a request that waited
 runs once the watcher is there, and what a turn asks for is one scan.
 
-`koma-watch-<n>` looks at the root of source `n` every 30 s and makes a new watcher when the source is back, when another
+`koma-watch-<n>` looks at the root of source `n`, 30 s after the last look ended, and makes a new watcher when the source is back, when another
 device lies at the folder or when the folder was replaced; each new watcher is followed by a scan of the whole source.
 Every 6 hours it scans and makes a new watcher too, because one can stop without saying so; after an error of the
 watcher it does so within an hour. A source that cannot be watched completely is scanned every hour, and the user is
-told once. A source that cannot be reached any more, and a listing that fails, are logged with the number of the source
+told once. A folder below the root that may not be read is not watched and nothing says so; it does not make the
+source scan more often. A source that cannot be reached any more, and a listing that fails, are logged with the number of the source
 and the kind of the error. A call that hangs in a dead folder makes the source count as away (10 s for a look, 30 s
 for a listing, 60 s for making a watcher); no other source waits for it, and at the end of the program the thread is only
 logged.
@@ -139,9 +140,9 @@ without one, and a late listing takes its place. Nothing is sent for a removed s
 
 ## Damaged databases
 A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
-met in two places: the check of both files after the first frame, and any call of `koma-store` that fails with
-`Damaged`, whichever file the error names. Both call `Workers::damaged`, which writes the file `check-databases` into
-the data folder and sends one toast. `koma-store` goes on.
+met in three places: the check of both files after the first frame, and any call of `koma-store` or `koma-scan` that
+fails with `Damaged`, whichever file the error names. All of them call `Workers::damaged`, which writes the file
+`check-databases` into the data folder and sends one toast. `koma-store` goes on; no scan starts any more in this run.
 
 The next start then reads both files completely before it opens them, in the windowed and the headless run:
 
