@@ -517,15 +517,18 @@ fn no_thread_starts_after_stop_has_been_asked_for() {
 fn a_thread_that_the_system_refuses_is_started_at_the_next_try() {
     let (databases, _folder) = databases();
     let workers = workers();
-    let started = noted_starts(&workers, 1);
+    let started = noted_starts(&workers, 2);
     workers.first_frame_drawn(true);
     let ((), written) = logged(|| workers.start_threads(&databases));
     assert!(written.contains("cannot start a thread"), "{written}");
     assert!(written.contains("koma-scan"), "{written}");
     assert!(written.contains("WouldBlock"), "{written}");
+    // Each step tries again, and the log is not filled by it.
+    let ((), written) = logged(|| workers.start_threads(&databases));
+    assert!(!written.contains("cannot start a thread"), "{written}");
     workers.start_threads(&databases);
     workers.start_threads(&databases);
-    assert_eq!(names(&started), ["koma-scan", "koma-scan"]);
+    assert_eq!(names(&started), ["koma-scan"; 3]);
 }
 
 #[test]

@@ -966,6 +966,32 @@ fn a_damaged_library_ends_the_scans() {
 }
 
 #[test]
+fn a_scan_that_was_stopped_still_notes_the_damage() {
+    let fixture = Fixture::new(&[SEVEN]);
+    let interrupt = Interrupt::new();
+    interrupt.trigger();
+    fixture
+        .scans
+        .ended_scan(SEVEN, true, Ok(Err(StoreError::Damaged)), &interrupt);
+    assert_eq!(fixture.take().messages, [Message::Damaged]);
+    assert!(fixture.marked());
+    assert!(!fixture.scans.step_caught());
+}
+
+#[test]
+fn damage_met_when_the_jobs_are_reset_ends_the_scan_without_a_word_of_it() {
+    let fixture = Fixture::new(&[SEVEN]);
+    fixture.scanned(SEVEN, holding(&[HARBOUR]));
+    let fixture = fixture.restarted(|folder| break_pages(folder, "library.db", "fingerprint"));
+    fixture.ask(SEVEN, true);
+    lock(&fixture.workers.scans.state).queue.ask_back(SEVEN);
+    fixture.step();
+    assert_eq!(fixture.take().messages, [Message::Damaged]);
+    assert!(fixture.marked());
+    assert!(!fixture.look_asked(SEVEN));
+}
+
+#[test]
 fn a_scan_that_the_database_refuses_says_that_it_is_not_complete() {
     let fixture = Fixture::new(&[SEVEN]);
     fixture.scanned(SEVEN, holding(&[HARBOUR]));
@@ -1029,7 +1055,13 @@ fn a_library_that_cannot_say_whether_it_has_files_changes_nothing() {
         fixture.take().messages,
         [Message::Damaged, incomplete(SEVEN, 0)]
     );
-    assert!(written.contains("SourceId(7)"), "{written}");
+    let line = written
+        .lines()
+        .find(|line| line.contains("could not use the databases"));
+    assert!(
+        line.is_some_and(|line| line.contains("source=7")),
+        "{written}"
+    );
     assert!(!written.contains("Harbour"), "{written}");
     assert!(fixture.marked());
     assert!(!fixture.has_files(SEVEN));

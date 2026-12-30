@@ -779,6 +779,8 @@ pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favour
 - [ ] Add files: the sheet of UI spec 3.1 with the one group "On this computer" and the entry **Folder**. After the picker: name (from the folder, can be changed), the path, **Cancel** and **Add**. Toast "Films added. Looking for videos." instead of a number that nobody knows yet. **The UI spec changes.** Where no picker exists, the sentence of D27 stands in place of the entry; the pages ask once at the start whether there is one.
 - [ ] Settings: the section Metadata with the one row **Offline mode**.
 
+A `ScanDone` for a source that is no longer in the list is dropped: a removal can cross the end of its scan.
+
 **Tests:** `the_spinner_ends_when_the_last_scan_ends` (three sources, one is away), `the_spinner_ends_when_a_scan_is_stuck` (others wait behind it; also when the user asks only after that), `a_scan_with_an_error_ends_the_spinner`, `the_spinner_ends_when_the_source_is_removed`, `a_scan_of_a_missing_drive_is_not_nothing_new`, `a_left_out_folder_without_files_can_be_taken_in`, `a_failed_switch_goes_back`, `an_empty_name_is_not_accepted`, `without_a_picker_the_sheet_says_so`, `the_review_row_is_gone_at_zero`.
 
 **Commit:** `feat(ui): add library page and add files sheet`
