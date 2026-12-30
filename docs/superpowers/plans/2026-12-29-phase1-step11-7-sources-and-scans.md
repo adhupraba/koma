@@ -811,6 +811,15 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 - [ ] `missing` in `start_pictures` calls `JobInbox::missing`, which puts the item into the set and wakes the thread; so the `Workers` are made before the artwork service. `Updates::retry` goes to `Artwork::retry` from the event loop and never from the hook of the renderer, which has the service borrowed.
 - [ ] The cache of answers is opened in `run.rs` after `create_private`, beside `artwork`, with a limit of 128 MiB **[Call]** (an answer counts for 24 hours, so a small one only asks again), and goes into `SessionContext`. It needs no rights of its own. A cache that cannot be opened is logged; Koma starts without it.
 
+What `koma-ui` of pull request 7f asks of this wiring:
+- Connect the confirm sheet, the notice and `FilesBridge`, and call `Notice::look` each turn.
+- Give a new folder page the last `FilesData` and the last states before its first `show_folder`, else its title is empty and the note of a drive that is away has no name. Call `show_folder` as soon as the page is open, then after every answer and state.
+- Call `FolderPage::due` at `next_wake` for each open folder page, also a covered one, and show the page again.
+- `FolderPage::visit` is for when the user opens the page or comes back to it. A change of the library asks again with the **same** number, else "Looking…" may never end.
+- When a source that was away or empty can be used again, ask for the listing again: the first request went to a drive that was not there.
+- When a source is removed, leave its folder pages and show "Removed <name>" (UI spec 2.3), else they say "Looking…" and then "No answer from the disk".
+- "Open Settings" closes the notice. That no request goes out before the user reaches the Offline switch holds only while there is no source at the first start; check it here.
+
 **Commit:** `feat(app): connect files, scans and jobs`
 
 ### Task 24: The Whole Way (`koma-app`)

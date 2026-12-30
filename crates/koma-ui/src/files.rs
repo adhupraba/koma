@@ -18,7 +18,8 @@ use crate::strings::Strings;
 /// How long after "Try again" the page says that nothing has changed.
 const TRY_AGAIN: Duration = Duration::from_secs(3);
 
-/// How long a folder page that knows of nothing waits for the disk before it says that there is no answer.
+/// How long a folder page that knows of nothing waits for the disk before it says that there is no answer. The library's
+/// answer has no limit here: the thread that reads for the pages tries again by itself.
 const LISTING: Duration = Duration::from_secs(10);
 
 /// The most folders of a breadcrumb that are all shown.
@@ -424,7 +425,8 @@ pub struct FolderPage {
     now: Option<SourcesNow>,
     /// The state at the last "Try again", and when to say that nothing has changed.
     trying: Option<(SourceState, Duration)>,
-    /// The button that has the focus in place of the lists, while the page put it there and it was not moved.
+    /// The button that has the focus in place of the lists: the page put it there, and no `show` has seen the focus
+    /// elsewhere since. A move away and back between two of them is not seen.
     stand_in: Option<String>,
     shown: Shown,
 }
@@ -453,6 +455,10 @@ impl FolderPage {
     }
 
     /// The page asks again, in a later visit, at `now`. What it shows stays until the answers arrive.
+    ///
+    /// A visit is one time the user opens the page or comes back to it. A change of the library asks again with the same
+    /// number: a new one starts the wait for the disk anew and drops a listing that is under way, so a page that got one
+    /// with each change could go on looking for ever.
     pub fn visit(&mut self, visit: u64, now: Duration) {
         self.visit = visit;
         self.asked = now;
@@ -501,9 +507,18 @@ impl FolderPage {
         true
     }
 
-    /// The state of the sources. One that is not newer is dropped.
-    pub fn states(&mut self, now: &SourcesNow) -> bool {
-        newer(&mut self.now, now)
+    /// The state of the sources, as of `now`. One that is not newer is dropped. When a source that was away or empty can
+    /// be used again, the wait for the disk starts anew: nobody asked it while the source was gone. The owner then also
+    /// has to ask for the listing again, with the same visit.
+    pub fn states(&mut self, states: &SourcesNow, now: Duration) -> bool {
+        let gone = |state| matches!(state, SourceState::Away | SourceState::Empty);
+        let was_gone = gone(self.state());
+        let taken = newer(&mut self.now, states);
+        if was_gone && !gone(self.state()) {
+            self.asked = now;
+            self.no_answer = false;
+        }
+        taken
     }
 
     /// What to show now, and where the focus goes from `focused`, the element that has it.

@@ -123,7 +123,8 @@ Koma finds the films and shows in it and brings their artwork and details here."
     breadcrumb.
   - Until anything about the folder is known, the page says "Looking…". If nothing is known to be in the folder and
     the disk has not listed it after 10 s, the page says "No answer from the disk" and "Koma could not read this
-    folder. Go back and open it again to try once more." A list that arrives later takes the note's place **[Call]**.
+    folder. Go back and open it again to try once more." A list that arrives later takes the note's place. When a
+    source that was not connected or had no files can be used again, the 10 s count from then **[Call]**.
   - A folder page opens with the focus on the first entry of its lists (folder, film or video). Without one it is on
     **Try again**, else on **Files** in the breadcrumb; the star gets it only when the user goes there. Lists that
     arrive while the focus is still where the page put it take it to their first entry **[Call]**.
@@ -137,7 +138,8 @@ Koma finds the films and shows in it and brings their artwork and details here."
 - **Source not connected:** "Travel drive isn't connected" and "Connect the drive to this computer, then try again.
   Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet). **Try again** looks
   at the source again; if it is still the same 3 s later, the toast says "Travel drive is still not connected". Pressing
-  it again within those 3 s looks again, but starts no second wait **[Call]**.
+  it again within those 3 s looks again, but starts no second wait **[Call]**. When the source is removed, Koma leaves its
+  folder pages and the toast says "Removed Travel drive" **[Call]**.
 - **No files found** (an empty folder where Koma knows files): "No files found" and "Koma finds no files in Films. If
   it is on a drive, connect the drive and try again. Its titles stay in your library until you remove the source." with
   the same two buttons; the toast says "Koma still finds no files in Films" **[Call]**.

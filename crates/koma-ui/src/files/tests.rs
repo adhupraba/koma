@@ -89,7 +89,7 @@ fn listing(visit: u64, folders: &[&str]) -> FolderListing {
 fn noir() -> FolderPage {
     let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 4, Duration::ZERO);
     assert!(page.files(&files(1, &[DRIVE], &[])));
-    assert!(page.states(&state(1, DRIVE, SourceState::Connected)));
+    assert!(page.states(&state(1, DRIVE, SourceState::Connected), Duration::ZERO));
     page
 }
 
@@ -326,8 +326,8 @@ fn an_older_state_is_dropped() {
     );
 
     let mut page = noir();
-    assert!(page.states(&state(5, DRIVE, SourceState::Away)));
-    assert!(!page.states(&state(5, DRIVE, SourceState::Connected)));
+    assert!(page.states(&state(5, DRIVE, SourceState::Away), Duration::ZERO));
+    assert!(!page.states(&state(5, DRIVE, SourceState::Connected), Duration::ZERO));
     assert_eq!(note(&show(&mut page)).0, "Travel drive isn’t connected");
 }
 
@@ -348,7 +348,7 @@ fn a_source_not_looked_at_is_not_called_away() {
     let view = show(&mut folder);
     assert_eq!(note(&view), ("", "Looking…", false, false));
     // Nothing is offered for a source that may well be there.
-    assert!(folder.states(&state(1, DRIVE, SourceState::Checking)));
+    assert!(folder.states(&state(1, DRIVE, SourceState::Checking), Duration::ZERO));
     let view = show(&mut folder);
     assert_eq!(note(&view), ("", "Looking…", false, false));
     assert_eq!(folder.chosen("try-again", Duration::ZERO), None);
@@ -366,7 +366,7 @@ fn an_empty_source_has_its_own_words() {
 
     let mut folder = FolderPage::new(FILMS, None, 4, Duration::ZERO);
     assert!(folder.files(&files(1, &[FILMS], &[])));
-    assert!(folder.states(&state(1, FILMS, SourceState::Empty)));
+    assert!(folder.states(&state(1, FILMS, SourceState::Empty), Duration::ZERO));
     // What the library still knows stays out of sight.
     assert!(folder.data(data(4, &[(7, "Ember", None)], &[("a.mkv", 5)])));
     let view = show(&mut folder);
@@ -411,7 +411,7 @@ fn a_folder_with_nothing_says_so() {
 fn a_drive_away_says_so_and_offers_two_things() {
     let mut page = noir();
     assert!(page.data(data(4, &[(7, "Ember", None)], &[])));
-    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Away), Duration::ZERO));
     let view = show(&mut page);
     assert_eq!(
         note(&view),
@@ -444,7 +444,10 @@ fn hourly_is_said_only_while_the_source_is_connected() {
         (4, SourceState::Empty, false),
         (5, SourceState::Checking, false),
     ] {
-        assert!(page.states(&states(revision, &[(DRIVE, state, ScanNow::No, true)])));
+        assert!(page.states(
+            &states(revision, &[(DRIVE, state, ScanNow::No, true)]),
+            Duration::ZERO
+        ));
         assert_eq!(show(&mut page).hourly, hourly, "{state:?}");
     }
 }
@@ -455,7 +458,7 @@ fn try_again_says_after_three_seconds_that_nothing_changed() {
     let strings = Strings::english();
     let mut page = noir();
     assert!(page.listing(listing(4, &[])));
-    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Away), Duration::ZERO));
     show(&mut page);
     assert_eq!(page.next_wake(), None);
     assert_eq!(
@@ -465,7 +468,7 @@ fn try_again_says_after_three_seconds_that_nothing_changed() {
     assert_eq!(page.next_wake(), Some(at(3500)));
     assert_eq!(page.due(at(3499), &strings), None);
     // The look finds the same.
-    assert!(page.states(&state(3, DRIVE, SourceState::Away)));
+    assert!(page.states(&state(3, DRIVE, SourceState::Away), Duration::ZERO));
     assert_eq!(
         page.due(at(3500), &strings),
         Some("Travel drive is still not connected".to_owned())
@@ -478,12 +481,12 @@ fn try_again_says_after_three_seconds_that_nothing_changed() {
         page.chosen("try-again", at(4000)),
         Some(FilesIntent::TryAgain(DRIVE))
     );
-    assert!(page.states(&state(4, DRIVE, SourceState::Connected)));
+    assert!(page.states(&state(4, DRIVE, SourceState::Connected), Duration::ZERO));
     assert_eq!(page.due(at(7000), &strings), None);
     assert_eq!(page.next_wake(), None);
 
     // Empty has its own words. Pressing again looks again, but the wait runs on from the first press.
-    assert!(page.states(&state(5, DRIVE, SourceState::Empty)));
+    assert!(page.states(&state(5, DRIVE, SourceState::Empty), Duration::ZERO));
     show(&mut page);
     assert!(page.listing(listing(4, &[])));
     assert!(page.chosen("try-again", at(8000)).is_some());
@@ -763,7 +766,7 @@ fn names_that_look_like_markup_are_shown_as_they_are() {
     assert_eq!(title_texts(&view), [("<u>t</u> u", "")]);
     assert_eq!(video_names(&view), ["&amp;.mkv"]);
     // A sentence takes a name as it is too, cut when it is endless.
-    assert!(folder.states(&state(1, DRIVE, SourceState::Away)));
+    assert!(folder.states(&state(1, DRIVE, SourceState::Away), Duration::ZERO));
     assert_eq!(
         note(&show(&mut folder)).0,
         "<b>bold</b> second $line isn’t connected"
@@ -888,11 +891,55 @@ fn a_listing_in_time_leaves_nothing_to_wait_for() {
 }
 
 #[test]
+fn a_drive_that_comes_back_is_waited_for_anew() {
+    let at = Duration::from_millis;
+    let strings = Strings::english();
+    let looking = ("", "Looking…", false, false);
+    for gone in [SourceState::Away, SourceState::Empty] {
+        let mut page = FolderPage::new(DRIVE, None, 4, at(0));
+        assert!(page.files(&files(1, &[DRIVE], &[])));
+        assert!(page.data(data(4, &[], &[])));
+        assert!(page.states(&state(5, DRIVE, gone), at(0)));
+        assert_eq!(page.due(at(10_000), &strings), None);
+        show(&mut page);
+        assert!(page.chosen("try-again", at(60_000)).is_some());
+        // Not newer, so the drive is not back.
+        assert!(!page.states(&state(4, DRIVE, SourceState::Connected), at(60_500)));
+        assert_eq!(page.next_wake(), Some(at(63_000)));
+        assert!(page.states(&state(6, DRIVE, SourceState::Connected), at(61_000)));
+        assert_eq!(page.due(at(63_000), &strings), None);
+        assert_eq!(note(&show(&mut page)), looking);
+        // A scan is no new return.
+        let scan = states(7, &[(DRIVE, SourceState::Connected, ScanNow::Runs, false)]);
+        assert!(page.states(&scan, at(66_000)));
+        assert_eq!(page.next_wake(), Some(at(71_000)));
+        assert_eq!(page.due(at(70_999), &strings), None);
+        assert_eq!(note(&show(&mut page)), looking);
+        assert_eq!(page.due(at(71_000), &strings), None);
+        assert_eq!(note(&show(&mut page)), NO_ANSWER);
+        assert_eq!(page.due(at(71_001), &strings), None);
+        assert_eq!(note(&show(&mut page)), NO_ANSWER);
+        assert_eq!(page.next_wake(), None);
+    }
+    // Gone in another way is still gone; a listing that comes after the return shows the folders.
+    let mut page = FolderPage::new(DRIVE, None, 4, at(0));
+    assert!(page.states(&state(1, DRIVE, SourceState::Away), at(0)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Empty), at(5000)));
+    assert_eq!(page.next_wake(), Some(at(10_000)));
+    assert!(page.states(&state(3, DRIVE, SourceState::Checking), at(61_000)));
+    assert!(page.states(&state(4, DRIVE, SourceState::Connected), at(64_000)));
+    assert_eq!(page.next_wake(), Some(at(71_000)));
+    assert!(page.listing(listing(4, &["Shows"])));
+    assert_eq!(folders(&show(&mut page)), ["Shows"]);
+    assert_eq!(page.next_wake(), None);
+}
+
+#[test]
 fn the_earlier_wait_wakes_first() {
     let at = Duration::from_millis;
     let strings = Strings::english();
     let mut page = noir();
-    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Away), Duration::ZERO));
     show(&mut page);
     assert!(page.chosen("try-again", at(500)).is_some());
     assert_eq!(page.next_wake(), Some(at(3500)));
@@ -912,7 +959,7 @@ fn a_state_alone_leaves_the_lists_as_they_are() {
     assert!(page.data(data(4, &[(7, "Ember", None)], &[("Noir/b.mkv", 5)])));
     assert!(page.listing(listing(4, &["Noir/Art"])));
     let before = show(&mut page);
-    assert!(page.states(&state(2, DRIVE, SourceState::Connected)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Connected), Duration::ZERO));
     assert!(page.files(&files(2, &[DRIVE], &["Noir"])));
     let after = show(&mut page);
     assert!(Rc::ptr_eq(&before.folders, &after.folders));
@@ -953,7 +1000,7 @@ fn the_focus_starts_on_the_first_entry() {
     assert_eq!(show(&mut page).start, "titles/0");
     assert!(page.listing(listing(4, &["Noir/Art"])));
     assert_eq!(show(&mut page).start, "folders/0");
-    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Away), Duration::ZERO));
     assert_eq!(show(&mut page).start, "try-again");
 }
 
@@ -987,18 +1034,18 @@ fn lists_that_arrive_take_the_focus_the_page_placed() {
     // A button that stands in for the lists hands the focus on when they come back.
     let mut page = noir();
     assert!(page.data(data(4, &film, &[])));
-    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Away), Duration::ZERO));
     page.show(&strings, None);
     assert_eq!(to(&mut page, "try-again"), None);
-    assert!(page.states(&state(3, DRIVE, SourceState::Connected)));
+    assert!(page.states(&state(3, DRIVE, SourceState::Connected), Duration::ZERO));
     assert_eq!(to(&mut page, "try-again"), moved("try-again", "titles/0"));
 
     // Before the focus arrives, the page changes its mind freely.
     let mut page = noir();
     page.show(&strings, None);
-    assert!(page.states(&state(2, DRIVE, SourceState::Away)));
+    assert!(page.states(&state(2, DRIVE, SourceState::Away), Duration::ZERO));
     page.show(&strings, None);
-    assert!(page.states(&state(3, DRIVE, SourceState::Connected)));
+    assert!(page.states(&state(3, DRIVE, SourceState::Connected), Duration::ZERO));
     assert!(page.listing(listing(4, &["Noir/Art"])));
     assert_eq!(page.show(&strings, None).0.start, "folders/0");
     assert_eq!(to(&mut page, "folders/0"), None);

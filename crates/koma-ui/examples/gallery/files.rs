@@ -103,7 +103,7 @@ impl State {
         let path = folder.as_ref().map_or("", VPath::path).to_owned();
         let mut page = FolderPage::new(source, folder, self.visit, self.start.elapsed());
         page.files(&self.files_data());
-        page.states(&now());
+        page.states(&now(), self.start.elapsed());
         // Nothing is known of a source that was not looked at, and nothing of a folder whose disk hangs.
         if source.0 == 6 || path == "Camera card" {
             return page;

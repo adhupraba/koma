@@ -36,7 +36,10 @@ Rust modules, without Slint types; times are passed in, so none reads a clock:
   `show` gives what to draw and where the focus goes when entries moved, `chosen` what an element asks for
   (`FilesIntent`). Time is passed in: at `next_wake` the owner calls `due`, which gives the toast that follows "Try
   again" and ends the wait for a listing (10 s), and shows the page again. The lists of a folder page are made when an
-  answer arrives, not each time it is shown. `FolderView::start` is where the focus goes when the page opens. `Debug` of
+  answer arrives, not each time it is shown. A visit is one time the user opens the page or comes back to it; a change of
+  the library asks again with the same number, else the wait for the disk would start with each change. `states` takes
+  the time too: the wait starts anew when a source that was away or empty can be used again, and the owner then asks
+  for the listing again. `FolderView::start` is where the focus goes when the page opens. `Debug` of
   `FilesIntent` has no paths (ADR-0028). Names are drawn as they are, on one line.
 - `restore` — `RESTORE_SHEET`, `RestoreCause`, `RestoreChoice`, `RestorePrompt`, `RestoreActionView`, `RestoreView`, `format_utc_date`, `format_restored_toast`: pure view-model for the database recovery sheet (UI spec §3).
 - `confirm` — `CONFIRM_SHEET`, `ConfirmKind`, `ConfirmPrompt` (`remove_source`, `refresh_details`) and `Confirm`, which

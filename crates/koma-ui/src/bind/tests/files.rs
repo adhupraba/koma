@@ -121,7 +121,7 @@ impl Stage {
 fn noir(data: FolderData, listing: &[&str]) -> FolderPage {
     let mut page = FolderPage::new(DRIVE, Some(path("Noir")), 1, Duration::ZERO);
     page.files(&sources(&[(DRIVE, "Travel drive")], &[]));
-    page.states(&state(1, SourceState::Connected, false));
+    page.states(&state(1, SourceState::Connected, false), Duration::ZERO);
     page.data(data);
     page.listing(folders(listing));
     page
@@ -318,10 +318,10 @@ fn lists_that_arrive_take_the_focus_from_where_the_page_put_it() {
 fn a_page_that_opens_on_a_drive_that_is_away_starts_on_try_again() {
     let (stage, _, _) = Stage::files();
     let mut page = noir(content(&["Ember"], 0), &["Noir/Art"]);
-    page.states(&state(2, SourceState::Away, false));
+    page.states(&state(2, SourceState::Away, false), Duration::ZERO);
     let scope = stage.folder(&mut page);
     assert_eq!(stage.focused(), "try-again");
-    page.states(&state(3, SourceState::Connected, false));
+    page.states(&state(3, SourceState::Connected, false), Duration::ZERO);
     stage.show_folder(scope, &mut page);
     assert_eq!(stage.focused(), "folders/0");
 }
@@ -357,7 +357,7 @@ fn a_state_alone_leaves_the_rows_of_the_window() {
     let window = ui::FilesBridge::get(&stage.window);
     let rows = || window.invoke_folder(scope.0).row_data(0).unwrap();
     let before = rows();
-    page.states(&state(2, SourceState::Connected, true));
+    page.states(&state(2, SourceState::Connected, true), Duration::ZERO);
     stage.show_folder(scope, &mut page);
     assert!(rows().hourly);
     assert!(rows().videos == before.videos && rows().titles == before.titles);
@@ -385,7 +385,7 @@ fn a_list_is_made_into_rows_once() {
 fn the_note_of_a_folder_is_placed_as_the_mock_up_has_it() {
     let (stage, _, _) = Stage::files();
     let mut page = noir(content(&[], 0), &[]);
-    page.states(&state(2, SourceState::Away, false));
+    page.states(&state(2, SourceState::Away, false), Duration::ZERO);
     stage.folder(&mut page);
     let top = |label: &str| stage.find(label).absolute_position().y;
     let title = top("Travel drive isn’t connected");
@@ -415,7 +415,7 @@ fn the_breadcrumb_and_the_star_work() {
     page.files(&sources(&[(DRIVE, "Travel drive")], &["Noir"]));
     stage.show_folder(scope, &mut page);
     assert!(stage.exists("Remove from favourites"));
-    page.states(&state(2, SourceState::Connected, true));
+    page.states(&state(2, SourceState::Connected, true), Duration::ZERO);
     stage.show_folder(scope, &mut page);
     assert!(stage.exists("Koma checks this folder every hour."));
     // A click that is under way would be lost if the entry were built anew.
@@ -436,7 +436,7 @@ fn a_drive_that_is_away_offers_two_buttons() {
     let (stage, _, chosen) = Stage::files();
     let mut page = noir(content(&["Ember"], 1), &["Noir/Art"]);
     let scope = stage.folder(&mut page);
-    page.states(&state(2, SourceState::Away, false));
+    page.states(&state(2, SourceState::Away, false), Duration::ZERO);
     stage.show_folder(scope, &mut page);
     assert!(stage.exists("Travel drive isn’t connected"));
     assert!(!stage.exists("Ember") && !stage.exists("Art"));
@@ -449,7 +449,7 @@ fn a_drive_that_is_away_offers_two_buttons() {
             (scope.0, "remove".to_owned())
         ]
     );
-    page.states(&state(3, SourceState::Connected, false));
+    page.states(&state(3, SourceState::Connected, false), Duration::ZERO);
     stage.show_folder(scope, &mut page);
     assert!(!stage.exists("Try again"));
     assert!(stage.exists("Ember"));
