@@ -285,12 +285,15 @@ fn remove_dead(
     now: SystemTime,
     interrupt: &Interrupt,
 ) -> io::Result<()> {
-    for path in found.take_while(|_| !interrupt.is_triggered()) {
-        if is_dead(&path, now) {
-            fs::remove_file(&path).or_else(ignore_not_found)?;
-        }
-    }
-    Ok(())
+    found
+        .take_while(|_| !interrupt.is_triggered())
+        .try_for_each(|path| {
+            if is_dead(&path, now) {
+                fs::remove_file(&path).or_else(ignore_not_found)
+            } else {
+                Ok(())
+            }
+        })
 }
 
 fn ignore_not_found(err: io::Error) -> io::Result<()> {
