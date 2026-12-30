@@ -210,31 +210,35 @@ fn a_half_of_an_old_visit_is_dropped() {
 #[test]
 fn a_page_without_a_listing_shows_the_library() {
     let mut page = noir();
-    assert!(page.data(data(
-        4,
-        &[(7, "Ember", Some(2018))],
-        &[
-            ("Noir/b.mkv", 5),
-            ("Noir/sub/deep.mkv", 3),
-            ("Noir/sub/deeper/x.mkv", 9),
-            ("Noir/Art/y.mkv", 1),
-        ],
-    )));
+    // The library gives the files that lie in the folder, and the folders that hold more.
+    let known = |folders: &[&str]| FolderData {
+        folders: folders.iter().map(|folder| path(folder)).collect(),
+        ..data(4, &[(7, "Ember", Some(2018))], &[("Noir/b.mkv", 5)])
+    };
+    assert!(page.data(known(&["Noir/sub", "Noir/Art"])));
     let view = show(&mut page);
     assert_eq!(folders(&view), ["Art", "sub"]);
     assert_eq!(view.folders[1].path, path("Noir/sub"));
     assert_eq!(title_texts(&view), [("Ember", "2018")]);
     assert_eq!(video_names(&view), ["b.mkv"]);
     assert!(view.note.is_none());
-    // The disk's own list takes their place.
+    // The disk's own list takes their place, also one that has no folder.
     assert!(page.listing(listing(4, &["Noir/zoo"])));
     assert_eq!(folders(&show(&mut page)), ["zoo"]);
-    // At the root the first part of a path is the folder.
+    assert!(page.listing(listing(4, &[])));
+    assert_eq!(folders(&show(&mut page)), [""; 0]);
+    assert!(page.data(known(&["Noir/sub"])));
+    assert_eq!(folders(&show(&mut page)), [""; 0]);
+    // A folder that holds nothing but folders is not said to be empty, however long the disk takes.
     let mut root = FolderPage::new(DRIVE, None, 4, Duration::ZERO);
-    assert!(root.data(data(4, &[], &[("Shows/a.mkv", 5), ("b.mkv", 3)])));
+    assert!(root.data(FolderData {
+        folders: vec![path("Shows")],
+        ..data(4, &[], &[])
+    }));
+    root.due(Duration::from_secs(10), &Strings::english());
     let view = show(&mut root);
     assert_eq!(folders(&view), ["Shows"]);
-    assert_eq!(video_names(&view), ["b.mkv"]);
+    assert!(view.note.is_none());
 }
 
 #[test]
