@@ -13,20 +13,28 @@
 #[path = "../src/bind.rs"]
 #[allow(dead_code)] // gallery uses a subset of bind's public helpers
 mod bind;
+#[path = "gallery/files.rs"]
+mod demo;
 #[path = "gallery/measure.rs"]
 mod measure;
 
 // What `bind.rs` finds in the crate; it connects the shell to this window instead of the interface's own.
-use koma_ui::{chrome, focus, input, nav, overlay, pages, restore, scroll, shell, strings};
+use koma_ui::{
+    chrome, confirm, files, focus, input, nav, notice, overlay, pages, restore, scroll, shell,
+    strings,
+};
 
-use bind::{Bridge, show_strings, show_window_buttons};
+use bind::{Bridge, show_confirm, show_strings, show_window_buttons};
+use confirm::{CONFIRM_SHEET, Confirm, ConfirmPrompt};
 use focus::Rect;
+use koma_core::SourceId;
 use nav::{Route, Tab};
+use notice::{NOTICE_SHEET, Notice};
 use overlay::Item;
 use shell::{Anchor, Event, reduced};
 use slint::wgpu_30::wgpu;
 use slint::{ComponentHandle, Global, GraphicsAPI, Image, ModelRc, RenderingState, VecModel};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 use strings::Strings;
@@ -92,7 +100,18 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     let start = Instant::now();
     let shared = Rc::new(OnceCell::<Bridge>::new());
     let events = shared.clone();
+    // No notice is due until its button asks for one.
+    let sheets = Rc::new(RefCell::new((Confirm::default(), Notice::new(true))));
+    let closed = sheets.clone();
     let on_event = move |event| {
+        if let Event::SheetClosed(name) = &event {
+            let (confirm, notice) = &mut *closed.borrow_mut();
+            match name.as_str() {
+                CONFIRM_SHEET => confirm.closed(),
+                NOTICE_SHEET => drop(notice.closed()),
+                _ => {}
+            }
+        }
         if let Some(bridge) = events.get() {
             follow(bridge, event);
         }
@@ -104,6 +123,8 @@ fn open(splash: bool) -> Result<(ui::AppWindow, Bridge), slint::PlatformError> {
     // Until the desktop says otherwise, which only Linux does.
     show_window_buttons(&window, &chrome::button_order(None));
     connect(&window, &bridge);
+    connect_questions(&window, &bridge, &sheets);
+    demo::connect(&window, &bridge);
     ui::PageBridge::get(&window).set_splash(splash);
     bridge.update(|shell, now| shell.open_tab(Tab::Home, now));
     Ok((window, bridge))
@@ -189,6 +210,60 @@ fn connect(window: &ui::AppWindow, bridge: &Bridge) {
                 Strings::english()
             };
             show_strings(&window, &strings);
+        }
+    });
+}
+
+/// The confirm sheet and the first start notice, with a made-up source.
+fn connect_questions(
+    window: &ui::AppWindow,
+    bridge: &Bridge,
+    sheets: &Rc<RefCell<(Confirm, Notice)>>,
+) {
+    let ask = |prompt: fn(&Strings) -> ConfirmPrompt| {
+        let (shell, sheets, weak) = (bridge.clone(), sheets.clone(), window.as_weak());
+        move || {
+            let Some(window) = weak.upgrade() else { return };
+            let strings = if ui::Gallery::get(&window).get_pseudo() {
+                Strings::pseudo()
+            } else {
+                Strings::english()
+            };
+            let prompt = prompt(&strings);
+            if shell.update(|shell, now| sheets.borrow_mut().0.ask(&prompt, shell, now)) {
+                show_confirm(&window, &prompt);
+            }
+        }
+    };
+    let gallery = ui::Gallery::get(window);
+    gallery.on_ask_remove(ask(|strings| {
+        ConfirmPrompt::remove_source(SourceId(7), "Travel drive", strings)
+    }));
+    gallery.on_ask_refresh(ask(ConfirmPrompt::refresh_details));
+    let (shell, asked) = (bridge.clone(), sheets.clone());
+    ui::ConfirmBridge::get(window).on_acted(move |index| {
+        let Ok(index) = usize::try_from(index) else {
+            return;
+        };
+        let kind = shell.update(|shell, now| asked.borrow_mut().0.acted(index, shell, now));
+        if let Some(kind) = kind {
+            let text = format!("Confirmed: {kind:?}");
+            shell.update(|shell, now| shell.show_toast(&text, None, now));
+        }
+    });
+    let (shell, told) = (bridge.clone(), sheets.clone());
+    gallery.on_show_notice(move || {
+        told.borrow_mut().1 = Notice::new(false);
+        shell.update(|shell, now| told.borrow_mut().1.show_if_due(shell, now));
+    });
+    let (shell, told) = (bridge.clone(), sheets.clone());
+    ui::NoticeBridge::get(window).on_acted(move |index| {
+        let Ok(index) = usize::try_from(index) else {
+            return;
+        };
+        let closed = shell.update(|shell, now| told.borrow_mut().1.acted(index, shell, now));
+        if closed.is_some_and(|closed| closed.open_settings) {
+            shell.update(|shell, now| shell.open_page(Route::Settings, now));
         }
     });
 }

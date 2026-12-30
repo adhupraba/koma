@@ -4,10 +4,14 @@
 #![deny(missing_docs)]
 
 pub mod chrome;
+pub mod confirm;
 pub mod data;
+pub mod files;
 pub mod focus;
 pub mod input;
+mod names;
 pub mod nav;
+pub mod notice;
 pub mod overlay;
 pub mod pages;
 pub mod restore;

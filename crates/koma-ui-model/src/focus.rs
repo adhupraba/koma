@@ -175,6 +175,8 @@ pub struct FocusEngine {
     entering: bool,
     /// The elements to give the focus to on entering: the first of them that still exists.
     wishes: Vec<Target>,
+    /// The element that the main scope asked for, if none of the wishes exists.
+    preferred: Option<Target>,
     /// The scopes whose elements are known to exist, with none of them perhaps.
     created: Vec<Scope>,
     queue: VecDeque<Direction>,
@@ -227,6 +229,7 @@ impl FocusEngine {
         self.queue.clear();
         self.nodes.clear();
         self.lists.clear();
+        self.preferred = None;
         self.entering = true;
         self.counting = true;
         true
@@ -315,10 +318,42 @@ impl FocusEngine {
         });
     }
 
+    /// Where the main scope, which still has to get the focus, puts it, rather than on its first element. A place it
+    /// had before still comes first. Nothing happens for another scope, or once the scope had the focus.
+    pub fn prefer(&mut self, scope: Scope, id: &str) {
+        if self.entering && self.active.last() == Some(&scope) {
+            self.preferred = Some(Target {
+                scope,
+                id: id.to_owned(),
+            });
+        }
+    }
+
     /// The element that has the focus.
     #[must_use]
     pub fn focus(&self) -> Option<&Target> {
         self.focus.as_ref()
+    }
+
+    /// The element of `scope` that has the focus, or had it last.
+    #[must_use]
+    pub fn held(&self, scope: Scope) -> Option<&str> {
+        let kept = self.focus.iter().chain(&self.wishes).chain(&self.before);
+        let saved = self.saved.iter().flat_map(|(_, targets)| targets);
+        let mut all = kept.chain(saved);
+        all.find(|target| target.scope == scope)
+            .map(|target| target.id.as_str())
+    }
+
+    /// The element of `scope` that was called `from` is now called `to`: what remembers it goes with it.
+    pub fn rename(&mut self, scope: Scope, from: &str, to: &str) {
+        let kept = self.focus.iter_mut().chain(&mut self.wishes);
+        let saved = self.saved.iter_mut().flat_map(|(_, targets)| targets);
+        for target in kept.chain(&mut self.before).chain(saved) {
+            if target.scope == scope && target.id == from {
+                to.clone_into(&mut target.id);
+            }
+        }
     }
 
     /// A key was pressed, also one that moves nothing: the ring shows.
@@ -386,7 +421,8 @@ impl FocusEngine {
             return None;
         }
         let main = *self.active.last()?;
-        if let Some(wish) = self.wishes.iter().find(|wish| self.exists(wish)) {
+        let mut wishes = self.wishes.iter().chain(&self.preferred);
+        if let Some(wish) = wishes.find(|wish| self.exists(wish)) {
             return Some(wish.clone());
         }
         // A list stands for its first item, which may be scrolled away or not exist yet.
@@ -628,6 +664,48 @@ mod tests {
             [-1, 0, 1].map(|scope| Scope(scope).is_layer()),
             [true, false, false]
         );
+    }
+
+    #[test]
+    fn a_new_page_focuses_what_it_prefers() {
+        let mut engine = FocusEngine::new();
+        engine.set_scopes(&[BAR, PAGE]);
+        engine.prefer(PAGE, "a");
+        engine.prefer(PAGE, "c");
+        // Not the main scope: nothing happens.
+        engine.prefer(BAR, "menu");
+        assert_eq!(census(&mut engine, &window()).target, target(PAGE, "c"));
+        // Once it has the focus, a preference changes nothing.
+        engine.prefer(PAGE, "b");
+        engine.set_scopes(&[BAR, PAGE, SHEET]);
+        census(&mut engine, &[node(SHEET, "ok", 0, 0)]);
+        engine.set_scopes(&[BAR, PAGE]);
+        assert_eq!(census(&mut engine, &window()).target, target(PAGE, "c"));
+    }
+
+    #[test]
+    fn a_preference_that_cannot_be_met_leaves_the_first_element() {
+        let mut engine = FocusEngine::new();
+        engine.set_scopes(&[BAR, PAGE]);
+        engine.prefer(PAGE, "gone");
+        assert_eq!(census(&mut engine, &window()).target, target(PAGE, "a"));
+        // It was for that entry only: a scope that is covered before the focus arrives takes it with it.
+        engine.set_scopes(&[BAR, PAGE, SHEET]);
+        engine.prefer(SHEET, "no");
+        engine.set_scopes(&[BAR, PAGE, SHEET, MENU]);
+        let nodes = [node(SHEET, "no", 0, 2), node(MENU, "first", 0, 1)];
+        assert_eq!(census(&mut engine, &nodes).target, target(MENU, "first"));
+    }
+
+    #[test]
+    fn the_place_a_page_had_comes_before_its_preference() {
+        let mut engine = engine();
+        engine.gained(PAGE, "b");
+        engine.set_scopes(&[BAR, PAGE, SHEET]);
+        census(&mut engine, &[node(SHEET, "ok", 0, 0)]);
+        engine.set_scopes(&[BAR, PAGE]);
+        engine.prefer(PAGE, "c");
+        assert_eq!(census(&mut engine, &window()).target, target(PAGE, "b"));
     }
 
     #[test]
@@ -1646,5 +1724,32 @@ mod tests {
         assert_eq!(census(&mut engine, &nodes).target, target(SHEET, "b"));
         engine.request(Direction::Down);
         assert_eq!(census(&mut engine, &nodes).target, target(TOAST, "undo"));
+    }
+
+    #[test]
+    fn the_focus_of_a_scope_is_known_and_follows_a_new_name() {
+        let mut engine = engine();
+        engine.gained(PAGE, "b");
+        assert_eq!(engine.held(PAGE), Some("b"));
+        assert_eq!(engine.held(SHEET), None);
+        engine.rename(PAGE, "b", "c");
+        assert_eq!(engine.focus().cloned(), target(PAGE, "c"));
+        // In the bar, the page's last element is remembered. One of another scope keeps its name.
+        engine.gained(BAR, "c");
+        assert_eq!(engine.held(PAGE), Some("c"));
+        engine.rename(PAGE, "c", "b");
+        assert_eq!(engine.held(PAGE), Some("b"));
+        assert_eq!(engine.focus().cloned(), target(BAR, "c"));
+        engine.gained(PAGE, "c");
+        // While a sheet covers the page, the focus comes back to the new name.
+        assert!(engine.set_scopes(&[BAR, PAGE, SHEET]));
+        assert_eq!(engine.held(PAGE), Some("c"));
+        engine.rename(PAGE, "c", "b");
+        assert_eq!(engine.held(PAGE), Some("b"));
+        assert!(engine.set_scopes(&[BAR, PAGE]));
+        // Also while the census that gives it back still runs.
+        assert_eq!(engine.held(PAGE), Some("b"));
+        engine.rename(PAGE, "b", "a");
+        assert_eq!(census(&mut engine, &window()).target, target(PAGE, "a"));
     }
 }

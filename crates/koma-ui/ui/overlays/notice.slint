@@ -1,0 +1,29 @@
+// The notice of the first start (UI spec §3).
+import { ButtonKind } from "../components/button.slint";
+import { Label } from "../components/label.slint";
+import { Palette, Size, Type } from "../theme/theme.slint";
+import { Strings } from "../strings.slint";
+import { Sheet } from "sheet.slint";
+
+export global NoticeBridge {
+    // 0 is Open Settings, 1 OK.
+    callback acted(index: int);
+}
+
+export component NoticeSheet inherits Sheet {
+    title: Strings.notice-title;
+    sheet-width: Size.sheet-dialog-width;
+    actions: [
+        { text: Strings.notice-open-settings, kind: ButtonKind.ghost },
+        { text: Strings.notice-ok, kind: ButtonKind.primary },
+    ];
+    acted(index) => {
+        NoticeBridge.acted(index);
+    }
+    Label {
+        style: Type.body;
+        text: Strings.notice-body;
+        color: Palette.text-body;
+        wrap: word-wrap;
+    }
+}

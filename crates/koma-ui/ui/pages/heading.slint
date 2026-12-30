@@ -1,0 +1,14 @@
+import { Label } from "../components/label.slint";
+import { Palette, Space, Type } from "../theme/theme.slint";
+
+// The heading of a row or section of a page.
+export component Heading inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: Space.page-inset;
+    padding-right: Space.page-inset;
+    Label {
+        style: Type.section;
+        text: root.text;
+        color: Palette.text-primary;
+    }
+}

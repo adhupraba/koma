@@ -1,0 +1,60 @@
+// What Rust says about the Files page and the folder pages (files.rs), and what they report.
+
+export struct SourceCell {
+    name: string,
+    status: string,
+    lit: bool,
+    away: bool,
+}
+
+export struct FolderCell {
+    name: string,
+}
+
+export struct TitleCell {
+    title: string,
+    year: string,
+}
+
+export struct VideoCell {
+    name: string,
+}
+
+export struct CrumbCell {
+    text: string,
+    opens: bool,
+    // Where the page is.
+    current: bool,
+}
+
+export struct FilesState {
+    count: string,
+    no-sources: bool,
+    sources: [SourceCell],
+    favourites: [FolderCell],
+}
+
+export struct FolderState {
+    name: string,
+    can-favourite: bool,
+    favourite: bool,
+    crumbs: [CrumbCell],
+    hourly: bool,
+    // What is said in place of the lists, when `note` is set.
+    note: bool,
+    note-title: string,
+    note-body: string,
+    prohibited: bool,
+    actions: bool,
+    folders: [FolderCell],
+    titles: [TitleCell],
+    videos: [VideoCell],
+}
+
+export global FilesBridge {
+    in property <FilesState> files;
+    // The state of the folder page with this scope: none or one, in a model that stays while the page does.
+    pure callback folder(scope: int) -> [FolderState];
+    // An element of one of these pages was chosen.
+    callback chosen(scope: int, node: string);
+}
