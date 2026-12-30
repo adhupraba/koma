@@ -226,6 +226,11 @@ Shell, controls and overlays (from the mock-up, added in step 7):
 | `menu-drop`, `menu-level-slide` | 4, 24 | way of a menu that opens, and of a submenu |
 | `sheet-height` | at most 86% of the window's height, margin 32 | sheets |
 | `sheet-dialog-width` | 480 | confirmation, first-start notice and database recovery sheets |
+| `sheet-add-files-width` | 560 | local Add files sheet |
+| `stat-width`, `stat-inset`, `stat-gap` | 300 max, 24 × 22, 18 | Library stat panels |
+| `group-width`, `opt-height`, `opt-icon-column`, `icon-opt`, `opt-inset`, `opt-gap` | 900 max, 60 min, 28, 22, 20 × 14, 16 | grouped option rows on Library and Settings |
+| `lib-actions-gap` | 12 | between Scan for changes and Refresh metadata |
+| `settings-cats-width`, `settings-cat-height`, `settings-pane-width`, `settings-top`, `settings-gap` | 240, 44, 880 max, 88, 40 | Settings layout |
 | `scroll-bar` | 4 wide, inset 2 | thin bar of a page, sheet or menu that scrolls |
 | `scroll-bar-reach`, `scroll-bar-length-min` | 14, 32 | how far from the edge the pointer gets the bar; the least length of its thumb |
 | `sheet-inset` | 24; head 22 top, 12 bottom, gap 14; body 8 top; foot 14 top, 22 bottom | inside sheets; the foot has a `line` above it and small buttons at the right, `button-gap` apart |

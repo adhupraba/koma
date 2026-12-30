@@ -26,6 +26,9 @@ use std::time::Duration;
 
 #[path = "bind/files.rs"]
 mod files;
+#[path = "bind/pages.rs"]
+mod pages_bind;
+pub use pages_bind::{show_add_files, show_library, show_settings};
 
 /// A window with its shell. Dropping it leaves the window working: the window's callbacks keep it alive.
 #[derive(Clone)]
@@ -863,6 +866,32 @@ pub fn show_strings(window: &ui::AppWindow, strings: &Strings) {
     global.set_folder_empty_body(text("folder-empty-body"));
     global.set_folder_no_answer_title(text("folder-no-answer-title"));
     global.set_folder_no_answer_body(text("folder-no-answer-body"));
+    global.set_library_title(text("library-title"));
+    global.set_library_films(text("library-films"));
+    global.set_library_episodes(text("library-episodes"));
+    global.set_library_others(text("library-others"));
+    global.set_library_review_body(text("library-review-body"));
+    global.set_library_scan(text("library-scan"));
+    global.set_library_scanning(text("library-scanning"));
+    global.set_library_refresh(text("library-refresh"));
+    global.set_library_no_connected(text("library-no-connected"));
+    global.set_toast_scan_nothing_new(text("toast-scan-nothing-new"));
+    global.set_toast_scan_incomplete(text("toast-scan-incomplete"));
+    global.set_add_files_title(text("add-files-title"));
+    global.set_add_files_heading(text("add-files-heading"));
+    global.set_add_files_body(text("add-files-body"));
+    global.set_add_files_local_group(text("add-files-local-group"));
+    global.set_add_files_folder(text("add-files-folder"));
+    global.set_add_files_unavailable(text("add-files-unavailable"));
+    global.set_add_files_name(text("add-files-name"));
+    global.set_add_files_path(text("add-files-path"));
+    global.set_add_files_name_required(text("add-files-name-required"));
+    global.set_add_files_cancel(text("add-files-cancel"));
+    global.set_add_files_add(text("add-files-add"));
+    global.set_settings_title(text("settings-title"));
+    global.set_settings_metadata(text("settings-metadata"));
+    global.set_settings_offline(text("settings-offline"));
+    global.set_settings_offline_body(text("settings-offline-body"));
 }
 
 /// Fills the confirm sheet with the question of `prompt`.

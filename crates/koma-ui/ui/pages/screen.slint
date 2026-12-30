@@ -3,6 +3,8 @@ import { PageKind, PageState } from "../shell/bridge.slint";
 import { FilesBridge, FolderState } from "bridge.slint";
 import { FilesScreen } from "files.slint";
 import { FolderScreen } from "folder.slint";
+import { LibraryScreen } from "library.slint";
+import { SettingsScreen } from "settings.slint";
 
 export component Screen inherits VerticalLayout {
     in property <PageState> page;
@@ -11,6 +13,12 @@ export component Screen inherits VerticalLayout {
     property <[FolderState]> folders: root.page.kind == PageKind.folder ? FilesBridge.folder(root.page.scope) : [];
 
     if root.page.kind == PageKind.files: FilesScreen {
+        scope: root.page.scope;
+    }
+    if root.page.kind == PageKind.library: LibraryScreen {
+        scope: root.page.scope;
+    }
+    if root.page.kind == PageKind.settings: SettingsScreen {
         scope: root.page.scope;
     }
     for folder in root.folders: FolderScreen {

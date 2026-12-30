@@ -1,0 +1,107 @@
+// The Settings page (UI spec §2.8). Phase 1 shows Metadata -> Offline mode.
+import { Icon } from "../components/icon.slint";
+import { Label } from "../components/label.slint";
+import { Switch } from "../components/switch.slint";
+import { Strings } from "../strings.slint";
+import { Icons, Palette, Radius, Size, Space, Type } from "../theme/theme.slint";
+import { SettingsBridge } from "bridge.slint";
+
+export component SettingsScreen inherits HorizontalLayout {
+    in property <int> scope;
+    padding-top: Space.settings-top;
+    padding-left: Space.page-inset;
+    padding-right: Space.page-inset;
+    padding-bottom: Space.page-bottom;
+    spacing: Space.settings-gap;
+    alignment: start;
+
+    VerticalLayout {
+        width: Size.settings-cats-width;
+        alignment: start;
+        spacing: Space.section-gap;
+        Label {
+            style: Type.page-title-settings;
+            text: Strings.settings-title.to-uppercase();
+            color: Palette.text-primary;
+        }
+        Rectangle {
+            height: Size.settings-cat-height;
+            border-radius: Radius.menu-row;
+            background: Palette.accent-tint;
+            HorizontalLayout {
+                padding-left: Space.opt-inset-x;
+                padding-right: Space.opt-inset-x;
+                spacing: Space.opt-gap;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        size: Size.icon-opt;
+                        source: Icons.sliders-horizontal;
+                        color: Palette.accent;
+                    }
+                }
+                Label {
+                    style: Type.nav;
+                    text: Strings.settings-metadata;
+                    color: Palette.text-primary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        max-width: Size.settings-pane-width;
+        alignment: start;
+        spacing: Space.section-gap;
+        Label {
+            style: Type.pane-title;
+            text: Strings.settings-metadata;
+            color: Palette.text-primary;
+        }
+        Rectangle {
+            background: Palette.surface-group;
+            border-radius: Radius.panel;
+            border-width: Size.hairline;
+            border-color: Palette.line;
+
+            HorizontalLayout {
+                min-height: Size.opt-height;
+                padding-left: Space.opt-inset-x;
+                padding-right: Space.opt-inset-x;
+                padding-top: Space.opt-inset-y;
+                padding-bottom: Space.opt-inset-y;
+                spacing: Space.opt-gap;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: Space.list-line-gap;
+                    Label {
+                        style: Type.card-title;
+                        text: Strings.settings-offline;
+                        color: Palette.text-primary;
+                    }
+                    Label {
+                        style: Type.card-subtitle;
+                        text: Strings.settings-offline-body;
+                        color: Palette.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        scope: root.scope;
+                        node: "settings-offline";
+                        label: Strings.settings-offline;
+                        checked: SettingsBridge.offline;
+                        toggled(checked) => {
+                            SettingsBridge.offline-toggled(checked);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
