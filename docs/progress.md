@@ -38,7 +38,7 @@ Still open from earlier steps:
 - HDR10+ and Dolby Vision stay in phase 2, EWA-Lanczos and FSR 1 in phase 3 (owner, 2026-12-19).
 
 ## In flight
-- Step 11, pull request 7c (`feat/store-workers-step11`, 2026-12-30, [plan](superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md), Tasks 10 to 13): [`koma-app`](../crates/koma-app/README.md) gets the one way from the worker threads to the interface, the thread `koma-store` that saves what the user changes and reads what the pages show, `Workers` with the order of the end ([ADR-0074](adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)), and the repair of damaged databases at the next start. Not wired yet: the interface takes nothing from these threads, so no source can be added until 7h and the toast about damage is not seen; the threads for scans and watching come with 7d, the job thread with 7e.
+- Step 11, pull request 7c (`feat/store-workers-step11`, 2026-12-30, [plan](superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md), Tasks 10 to 13): [`koma-app`](../crates/koma-app/README.md) gets the one way from the worker threads to the interface, the thread `koma-store` that saves what the user changes and reads what the pages show, `Workers` with the order of the end ([ADR-0074](adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)), and the repair of damaged databases at the next start. Not wired yet: the interface takes nothing from these threads, so no source can be added until 7h and the toast about damage is not seen; the threads for scans and watching come with 7d, the job thread with 7e. The Linux gate ran on `cd01d8e`, before the fixes of the review of Task 13: 154 mutants, 116 caught, 38 unviable, none missed. That run covered neither Windows nor macOS.
 
 The entries below record recent merged work.
 - Step 11, pull request 7a (merged #170, 2026-12-30, [plan](superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)): waits and `retry_source`, `pick_job`/`run_job`/`defer_job`, five-minute enrichment provider backoff, `set_playing` keeping the playing item's key inside job transactions (including matches of another copy), step-wise `clean_up` keeping user history and `old_keys` ([ADR-0073](adr/0073-keep-user-history-until-removed.md)), `has_files`/`library_folders`, and `StaleNetworkFileHandle`/`ResourceBusy` mapped to `Unavailable`. Known limit of `copy_state`: a film watched before matching and unmarked afterward regains its watched mark if its file returns as a new row (same as after rebuilding `library.db`). An independent review approved it after minor fixes (`write_match` invariant and rollback error, `clean_up_step` `ORDER BY gone, id`, ADR-0073 and README clarifications, strengthened tests, and a bounded `Library::clean_up` test helper loop).
@@ -131,17 +131,16 @@ Open owner rows of the [verify register](verify-register.md):
 - Step 11, pull request 7c: one row of the chosen folders that cannot be read (a path Koma would not write) keeps every
   source unwatched and the Files page empty, with only a log line. Skipping the row could scan a folder that the user
   left out.
-- Limit (7c): a `user.db` of a newer Koma with a syntax that this one does not know may be called damaged by the check,
-  and the user is then asked. It needs a mark of damage and a downgrade at the same time, and nothing is deleted without
-  the answer.
-- Limit (7c): in the same case, a `library.db` of a newer Koma that the check finds sound is set aside once, instead of
-  being refused as newer. It can be built again, and the file is kept.
+- Limit (7c, seen in the review of 2026-12-30): a `user.db` of one byte counts as data, but `SQLite` on Unix takes it
+  for an empty file and deletes the log beside it, in the check as in `Databases::open` (`is_blank`).
 - Limit (7c): the check before the databases are opened cannot be interrupted. Closing Koma while it runs for more than
   500 ms leaves that thread behind, and the next start reports a run that was cut short. How long it takes with a large
   library is not measured.
 - Older than 7c (seen 2026-12-30): the error of a failed `gpu::init` on the terminal can hold a source path of the build
   machine. It is not written to the log. Settle before a release.
 - Later: `artwork.rs` could share the thread group of pull request 7d for starting and joining its threads.
+- `koma-render`'s test `artwork::tests::one_pixel_works` failed once in a full gate (it read 0,0,0,0) and not in 160
+  reruns (2026-12-30). The cause is not known.
 
 Step 11, enrichment job (`feat/enrich-job-step11`, 2026-12-29):
 - Measured 2026-12-29 ([performance](testing/performance.md#the-enrichment-job-of-step-11-pull-request-5c-2026-12-29)): listing a folder with 1,000 videos takes 1.3 ms with a warm cache, so pull request 7 gets no finding; not measured with a cold cache or on a network share.
