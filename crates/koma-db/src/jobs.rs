@@ -16,7 +16,6 @@ use crate::library::{
     FILE, LibraryBatch, all, begin_batch, finish_batch, from_nanos, stored, stored_path,
     to_store_error,
 };
-use crate::sqlite;
 use crate::user::millis;
 
 /// The first ready job of the kinds that are asked for. Left to itself `SQLite` picks the index of `(kind, target)`, and
@@ -40,7 +39,7 @@ impl Databases {
     pub fn file(&self, file: FileId) -> Result<Option<LibraryFile>, DbError> {
         let sql = "SELECT id, source, path, size, modified, gone IS NOT NULL, hash IS NOT NULL
             FROM files WHERE id = ?1";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let row = FILE.sqlite(
             library
                 .connection
@@ -71,7 +70,7 @@ impl Databases {
     pub fn file_probe(&self, file: FileId) -> Result<Option<FileProbe>, DbError> {
         let sql = "SELECT duration, width, height, codec, hdr, probe_json, probe_error
             FROM files WHERE id = ?1";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let row = FILE.sqlite(
             library
                 .connection
@@ -115,7 +114,7 @@ impl Databases {
     pub fn match_item(&self, item: ItemId) -> Result<Option<MatchItem>, DbError> {
         let sql = "SELECT id, kind, show, season, episode, title, year, key, state
             FROM items WHERE id = ?1";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let row = FILE.sqlite(
             library
                 .connection
@@ -154,7 +153,7 @@ impl Databases {
     pub fn details_item(&self, item: ItemId) -> Result<Option<DetailsItem>, DbError> {
         let sql =
             "SELECT kind, show, season, episode, key, state, enriched FROM items WHERE id = ?1";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let row = FILE.sqlite(
             library
                 .connection
@@ -222,7 +221,7 @@ impl Databases {
                 AND NOT (i.kind = 'film' AND EXISTS (
                     SELECT 1 FROM item_files m JOIN files n ON n.id = m.file
                     WHERE m.item = ?1 AND n.name_title = f.name_title AND n.name_year IS f.name_year)))";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let params = (item.0, source.0, first, after, by_shows);
         FILE.sqlite(library.connection.query_one(sql, params, |row| row.get(0)))
     }
@@ -270,7 +269,7 @@ impl Databases {
         let sql = "INSERT INTO jobs (kind, target, priority)
             SELECT 'enrich', id, ?1 FROM items WHERE state IN ('found', 'chosen')
             ON CONFLICT (kind, target) DO UPDATE SET attempts = 0, not_before = 0, misses = 0";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         FILE.sqlite(library.connection.execute(sql, [job_priority::DETAILS]))
     }
 
@@ -291,7 +290,7 @@ impl Databases {
                   WHERE l.item = i.id AND f.gone IS NULL AND f.size <> 0 AND f.hash IS NULL
               )
             ORDER BY i.season, i.episode, i.id";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let rows = all(&library.connection, sql, [show.0], |row| {
             <(i64, u16, u16)>::try_from(row)
         })?;
@@ -320,7 +319,7 @@ impl Databases {
         let max_wait = i64::try_from(LONGEST_WAIT.as_millis()).unwrap_or(i64::MAX);
         let now_ms = millis(now);
         let far = now_ms.saturating_add(max_wait);
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let skip = skip_item.map(|item| item.0);
         FILE.sqlite(
             library
@@ -363,7 +362,7 @@ impl Databases {
                         JOIN item_files l ON l.item = i.id
                         JOIN files f ON f.id = l.file
                         WHERE f.source = ?1 AND i.show IS NOT NULL))))";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         FILE.sqlite(library.connection.execute(sql, [source.0]).map(drop))
     }
 }
@@ -555,7 +554,7 @@ impl LibraryBatch<'_> {
 
 impl JobStore for Databases {
     fn playing_item(&self) -> Option<ItemId> {
-        sqlite::lock(&self.library).playing
+        self.library.lock().playing
     }
 
     fn item_metadata(&self, item: ItemId) -> Result<Option<ItemMetadata>, StoreError> {
@@ -608,7 +607,7 @@ impl JobStore for Databases {
         now: SystemTime,
         change: &mut dyn FnMut(&dyn JobWrite) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
-        let mut library = sqlite::lock(&self.library);
+        let mut library = self.library.lock();
         let playing = library.playing;
         let batch = begin_batch(&mut library.connection, playing, &self.user, now)
             .map_err(to_store_error)?;

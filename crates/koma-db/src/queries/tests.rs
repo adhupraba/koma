@@ -142,7 +142,7 @@ impl Library {
     /// What the player does when a video has run to its end.
     fn finish(&self, item: ItemId, now: u64) {
         let sql = "SELECT file FROM item_files WHERE item = ?1 ORDER BY version, part DESC LIMIT 1";
-        let library = sqlite::lock(&self.databases.library);
+        let library = self.databases.library.lock();
         let file = library
             .query_row(sql, [item.0], |row| row.get(0))
             .map(FileId)
@@ -192,7 +192,7 @@ impl Library {
     /// Makes the file a second version of the item, as a copy with the same match becomes.
     fn second_version(&self, item: ItemId, file: FileId) {
         let sql = "INSERT INTO item_files (item, file, version, part) VALUES (?1, ?2, 2, 1)";
-        let connection = sqlite::lock(&self.databases.library);
+        let connection = self.databases.library.lock();
         connection.execute(sql, [item.0, file.0]).unwrap();
     }
 
@@ -1146,7 +1146,10 @@ fn of_two_films_with_one_key_the_first_stands() {
     let first = library.film("Harbour", 1990, 1);
     let second = library.film("Harbour again", 1991, 2);
     let sql = "UPDATE items SET key = (SELECT key FROM items WHERE id = ?1) WHERE id = ?2";
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute(sql, [first.0, second.0])
         .unwrap();
     library.position(first, 60, 3);
@@ -1222,7 +1225,7 @@ fn titles_that_tie_come_in_the_order_they_were_added() {
 
 /// Gives `first` the key that sorts after that of `second`, against the order of their ids.
 fn keys_against_ids(library: &Library, first: ItemId, second: ItemId) {
-    let connection = sqlite::lock(&library.databases.library);
+    let connection = library.databases.library.lock();
     let key = |item: ItemId| -> String {
         let sql = "SELECT key FROM items WHERE id = ?1";
         connection
@@ -1846,7 +1849,7 @@ fn the_search_follows_the_items() {
     let library = Library::new();
     let film = library.film("Glass Harbour", 1994, 1);
     let change = |sql: &str| {
-        let connection = sqlite::lock(&library.databases.library);
+        let connection = library.databases.library.lock();
         connection.execute(sql, [film.0]).unwrap();
     };
     change("UPDATE items SET title = 'Lantern' WHERE id = ?1");
@@ -1862,7 +1865,7 @@ fn the_search_follows_the_items() {
         assert_eq!(library.search(text), found, "{text}");
     }
     change("DELETE FROM items WHERE id = ?1");
-    let left = sqlite::lock(&library.databases.library).query_row(
+    let left = library.databases.library.lock().query_row(
         "SELECT count(*) FROM search('lantern')",
         [],
         |row| row.get(0),
@@ -2009,7 +2012,7 @@ fn a_path_that_koma_does_not_write_is_an_unknown_value() {
     let library = Library::new();
     let film = library.film("Glass Harbour", 1994, 1);
     library.write(1, |batch| batch.needs_review(film).unwrap());
-    let connection = sqlite::lock(&library.databases.library);
+    let connection = library.databases.library.lock();
     let changed = connection.execute("UPDATE files SET path = 'a\\b'", []);
     assert_eq!(changed, Ok(1));
     drop(connection);
@@ -2561,7 +2564,7 @@ fn item_details_checks_boundaries_and_cascade() {
         });
     }
 
-    let conn = sqlite::lock(&library.databases.library);
+    let conn = library.databases.library.lock();
     for sql in [
         "UPDATE items SET wash_rgb = -1 WHERE id = ?1",
         "UPDATE items SET wash_rgb = 16777216 WHERE id = ?1",
@@ -2596,13 +2599,16 @@ fn item_details_checks_boundaries_and_cascade() {
         credits: vec![credit("Bo Lind", CreditRole::Cast, None, None)],
         ..ItemMetadata::default()
     };
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute("UPDATE items SET wash_rgb = NULL WHERE id = ?1", [film.0])
         .unwrap();
     library.write(2, |batch| {
         assert_eq!(batch.save_metadata(film, &cast), Ok(true));
     });
-    let conn = sqlite::lock(&library.databases.library);
+    let conn = library.databases.library.lock();
     conn.execute("DELETE FROM items WHERE id = ?1", [film.0])
         .unwrap();
     let count: i64 = conn
@@ -2708,7 +2714,10 @@ fn item_details_validates_constraints_and_errors() {
     );
 
     // Dropping `item_genres` exercises the second SELECT error path in `item_details`.
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute_batch("DROP TABLE item_genres;")
         .unwrap();
     assert_eq!(
@@ -2736,7 +2745,10 @@ fn a_credit_that_cannot_be_written_or_read_is_an_error() {
         } => Authorization::Deny,
         _ => Authorization::Allow,
     };
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .authorizer(Some(deny))
         .unwrap();
     let saved = library
@@ -2749,13 +2761,19 @@ fn a_credit_that_cannot_be_written_or_read_is_an_error() {
             code: 23
         })
     );
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
         .unwrap();
     assert_eq!(library.card(film).title, "Glass Harbour");
 
     // The third SELECT of `item_details`.
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute_batch("DROP TABLE credits;")
         .unwrap();
     assert_eq!(
@@ -2887,7 +2905,10 @@ fn an_item_without_a_key_cannot_be_marked() {
     let (_, episodes) = library.show("Static", &[(Some(1), 1)], 1);
     let marked = library.databases.set_watched(episodes[0], true).unwrap();
     let sql = "UPDATE items SET key = NULL WHERE id = ?1";
-    sqlite::lock(&library.databases.library)
+    library
+        .databases
+        .library
+        .lock()
         .execute(sql, [episodes[0].0])
         .unwrap();
     assert_eq!(library.databases.undo(&marked), Ok(()));

@@ -1321,3 +1321,23 @@ p50 and p95, longest of all. ms:
 | Each title waits after a failure already | 48.09 | 50.77 | 60.62 |
 
 Within the 200 ms that the plan gives it.
+
+## `set_playing` lock contention (2026-12-30)
+Pre-7h measurement from the [plan of pull request 7](../superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)
+(Task 25) and [ADR-0076](../adr/0076-fair-mutex-for-library-db-writer.md) on the Linux development machine (AMD Ryzen 7
+7840HS), release build, 50,000-file library, alternating `set_playing(Some)` and `set_playing(None)` for 500 calls
+spaced 20 ms apart. Limits **[Call]**: p99 ≤ 100 ms, longest ≤ 250 ms. The temporary benchmark
+(`crates/koma-db/examples/set_playing.rs`) was removed after the runs.
+
+| Load | `std::sync::Mutex` (1 run; p50 / p99 / max ms) | `parking_lot::FairMutex` (5 runs; median p50 / worst p99 / worst max ms) | Result |
+|---|---|---|---|
+| A: none | 0.031 / 0.198 / 0.228 *(5-run: 0.051 / 0.228 / 0.456)* | 0.050 / 0.180 / 0.490 | pass |
+| B: clean-up of 10,000 removed files (50 steps of 200) | 0.043 / 0.181 / **2,985.939** | 0.059 / 39.463 / **71.217** | pass |
+| C: 50,000 episode matches (no network) | 0.072 / **260.869** / **508.392** | 0.169 / **9.422** / **12.349** | pass |
+| D: B + C + scan batches of 64 | call 0 starved > 2m55s (cancelled) | 2.927 / **56.231** / **77.017** | pass |
+
+Under `std::sync::Mutex`, Linux futex barge-in starved `set_playing` for all 50 consecutive clean-up steps in Load B
+and indefinitely in Load D. Switching `Databases::library` to `parking_lot::FairMutex` ([ADR-0076](../adr/0076-fair-mutex-for-library-db-writer.md))
+eliminates starvation while keeping all three background writers advancing (Load D per run: 50 clean-up steps,
+952–1,111 matches, 1,897–2,221 scan batches). Native Windows confirmation awaits the Windows PC (Wine translates locks
+onto Linux futexes).

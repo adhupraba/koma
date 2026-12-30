@@ -25,7 +25,9 @@ items and settings ([design](../../docs/superpowers/specs/2026-12-24-user-db-tab
   `next_job(now, kinds, skip_item)` (also picking jobs whose `not_before` is more than `LONGEST_WAIT` ahead),
   `retry_source(source)` (resets `attempts` and `not_before` for all jobs of a source, leaving `misses`), and
   `set_playing(item)` (records the playing item under the library lock and returns its key): reads and controls for
-  probing, matching and the persistent priority job queue.
+  probing, matching and the persistent priority job queue. `Databases::library` uses `parking_lot::FairMutex`
+  ([ADR-0076](../../docs/adr/0076-fair-mutex-for-library-db-writer.md)) so back-to-back writers cannot starve
+  `set_playing`.
 - For the enrichment job: `details_item(item)`, `folder_is_shared(item, source, folder, by_shows)` (whether the
   folder, or one below it, holds a file of another item; with `by_shows` only an episode of another show counts) and
   `queue_old_details(now)`, which queues the matched titles whose details are due

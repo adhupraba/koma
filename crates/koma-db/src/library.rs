@@ -18,7 +18,6 @@ use rusqlite::{
 use crate::Databases;
 use crate::error::{DbError, DbFile};
 use crate::jobs::enriched;
-use crate::sqlite;
 use crate::title::{clean, sort_title};
 use crate::user::{TakenBack, UserDb, millis};
 
@@ -40,7 +39,7 @@ impl Databases {
     pub fn files(&self, source: SourceId) -> Result<Vec<LibraryFile>, DbError> {
         let sql = "SELECT id, path, size, modified, gone IS NOT NULL, hash IS NOT NULL
             FROM files WHERE source = ?1 ORDER BY path";
-        let library = sqlite::lock(&self.library);
+        let library = self.library.lock();
         let rows = all(&library.connection, sql, [source.0], |row| {
             <(i64, String, i64, i64, bool, bool)>::try_from(row)
         })?;
@@ -77,7 +76,7 @@ impl Databases {
         now: SystemTime,
         change: impl FnOnce(&LibraryBatch<'_>) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
-        let mut library = sqlite::lock(&self.library);
+        let mut library = self.library.lock();
         let playing = library.playing;
         let batch = begin_batch(&mut library.connection, playing, &self.user, now)?;
         let done = change(&batch)?;
@@ -1229,7 +1228,7 @@ impl LibraryStore for Databases {
         now: SystemTime,
         change: &mut dyn FnMut(&dyn LibraryWrite) -> Result<(), StoreError>,
     ) -> Result<(), StoreError> {
-        let mut library = sqlite::lock(&self.library);
+        let mut library = self.library.lock();
         let playing = library.playing;
         let batch = begin_batch(&mut library.connection, playing, &self.user, now)
             .map_err(to_store_error)?;

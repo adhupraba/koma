@@ -256,7 +256,7 @@ fn a_library_of_version_1_is_brought_to_the_current_version() {
 
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
-    let library = sqlite::lock(&databases.library);
+    let library = databases.library.lock();
     assert_eq!(version_of(&library), 4);
     // `episodes_by_show` has taken the place of the index by show.
     let old: i64 = library
@@ -316,7 +316,7 @@ fn a_library_of_version_2_is_brought_to_the_current_version() {
 
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
-    let library = sqlite::lock(&databases.library);
+    let library = databases.library.lock();
     assert_eq!(version_of(&library), 4);
     let names = "SELECT id, name_title, name_year FROM files ORDER BY id";
     assert_eq!(
@@ -383,7 +383,7 @@ fn version_3_keeps_its_jobs() {
     let (folder, before) = released(VERSION_3, &tables);
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::Kept);
-    let library = sqlite::lock(&databases.library);
+    let library = databases.library.lock();
     assert_eq!(version_of(&library), 4);
     assert_eq!(
         table(&library, JOBS),
@@ -409,7 +409,7 @@ fn version_3_keeps_its_jobs() {
 fn version_4_queues_what_has_no_details_yet() {
     let (folder, _) = released(VERSION_3, &[]);
     let databases = folder.open();
-    let library = sqlite::lock(&databases.library);
+    let library = databases.library.lock();
     let queued = "SELECT target, priority, attempts, not_before FROM jobs
         WHERE kind = 'enrich' ORDER BY target";
     // The "other" video, the kept show, the matched film and the episode; not the show and the films that are in review
@@ -424,7 +424,7 @@ fn version_4_queues_what_has_no_details_yet() {
 fn old_jobs_still_go_with_their_file_and_item() {
     let (folder, _) = released(VERSION_3, &[]);
     let databases = folder.open();
-    let library = sqlite::lock(&databases.library);
+    let library = databases.library.lock();
     library
         .execute_batch("DELETE FROM files WHERE id IN (12, 13); DELETE FROM items WHERE id = 9;")
         .unwrap();
@@ -441,7 +441,7 @@ fn old_jobs_still_go_with_their_file_and_item() {
 fn a_changed_file_still_starts_its_jobs_anew() {
     let (folder, _) = released(VERSION_3, &[]);
     let databases = folder.open();
-    let library = sqlite::lock(&databases.library);
+    let library = databases.library.lock();
     library
         .execute_batch("UPDATE files SET size = 9000 WHERE id = 13;")
         .unwrap();
@@ -465,18 +465,12 @@ fn a_file_without_its_table_is_an_error() {
 fn the_library_of_another_user_file_is_made_anew() {
     let folder = Folder::new();
     let databases = folder.open();
-    sqlite::set_meta(
-        &sqlite::lock(&databases.library),
-        DbFile::Library,
-        "mark",
-        "old",
-    )
-    .unwrap();
+    sqlite::set_meta(&databases.library.lock(), DbFile::Library, "mark", "old").unwrap();
     drop(databases);
     fs::remove_file(folder.path("user.db")).unwrap();
     let databases = folder.open();
     assert_eq!(databases.library_state(), LibraryState::OtherUser);
-    let mark = sqlite::meta(&sqlite::lock(&databases.library), DbFile::Library, "mark");
+    let mark = sqlite::meta(&databases.library.lock(), DbFile::Library, "mark");
     assert_eq!(mark, Ok(None));
     drop(databases);
     assert_eq!(folder.state(), LibraryState::Kept);
@@ -1028,11 +1022,38 @@ fn an_empty_log_and_the_log_of_a_user_file_stay() {
 fn set_playing_reports_a_missing_items_table() {
     let folder = Folder::new();
     let databases = folder.open();
-    sqlite::lock(&databases.library)
+    databases
+        .library
+        .lock()
         .execute_batch(
             "DROP TABLE item_files; DROP TABLE credits; DROP TABLE item_genres; DROP TABLE items;",
         )
         .unwrap();
     assert!(databases.set_playing(Some(ItemId(1))).is_err());
-    assert_eq!(sqlite::lock(&databases.library).playing, None);
+    assert_eq!(databases.library.lock().playing, None);
+}
+
+#[test]
+fn set_playing_succeeds_during_continuous_writes() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
+    let folder = Folder::new();
+    let databases = Arc::new(folder.open());
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer_db = Arc::clone(&databases);
+    let writer_stop = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        while !writer_stop.load(Ordering::Relaxed) {
+            let _ = writer_db.library.lock().execute_batch("SELECT 1;");
+        }
+    });
+    for _ in 0..20 {
+        assert_eq!(databases.set_playing(None).unwrap(), None);
+        thread::sleep(Duration::from_millis(1));
+    }
+    stop.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
 }
