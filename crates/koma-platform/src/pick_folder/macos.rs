@@ -1,4 +1,5 @@
 //! macOS folder dialog stub until a native adapter is built and tested on macOS (D27).
+#![forbid(unsafe_code)]
 
 use std::path::PathBuf;
 

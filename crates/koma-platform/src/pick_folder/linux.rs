@@ -3,6 +3,7 @@
 //! Specification:
 //! <https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html>
 //! (checked 2026-12-31).
+#![forbid(unsafe_code)]
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -275,7 +276,8 @@ mod tests {
                                     break;
                                 }
                             }
-                            Some("OpenFile") => {
+                            _ => {
+                                assert_eq!(member, Some("OpenFile"));
                                 assert_eq!(
                                     header.destination().map(zbus::names::BusName::as_str),
                                     Some(SERVICE)
@@ -311,9 +313,10 @@ mod tests {
                                     token,
                                 });
                                 handle_open(&bus, &header, &mode).await;
-                                break;
+                                if !matches!(mode, PortalMode::SilentOpen) {
+                                    break;
+                                }
                             }
-                            _ => {}
                         }
                     }
                 });
@@ -493,7 +496,9 @@ mod tests {
             "smb://server/share",
             "file://remote/dir",
             "file:///tmp/%ZZ",
+            "file:///tmp/%",
             "file:///tmp/%2",
+            "file:///tmp/%2Z",
             "file:///tmp/a%00b",
             "file:///tmp/a%GGb",
         ] {

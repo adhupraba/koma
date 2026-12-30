@@ -168,12 +168,12 @@ fn an_unreadable_or_missing_path_is_refused() {
         fs::set_permissions(&locked, perms).unwrap();
         // Skip only if running as root, where chmod 000 stays readable.
         let result = check_root(&locked, &[]);
+        let readable_when_locked = fs::read_dir(&locked).is_ok();
         let mut restore = fs::metadata(&locked).unwrap().permissions();
         restore.set_mode(0o700);
         fs::set_permissions(&locked, restore).unwrap();
-        if fs::read_dir(&locked).is_ok() && !cfg!(target_os = "linux") {
-            return;
+        if !readable_when_locked {
+            assert_eq!(result, Err(Refused::NotReadable));
         }
-        assert_eq!(result, Err(Refused::NotReadable));
     }
 }

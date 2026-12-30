@@ -1,4 +1,5 @@
 //! Windows folder dialog stub until a native adapter is built and tested on Windows (D27).
+#![forbid(unsafe_code)]
 
 use std::path::PathBuf;
 

@@ -3,6 +3,7 @@
 //! Linux speaks to `org.freedesktop.portal.FileChooser` over Koma's existing `zbus 5` dependency.
 //! Windows and macOS return [`PickError::Unsupported`] until native adapters are built and tested on
 //! those machines.
+#![forbid(unsafe_code)]
 
 use std::path::PathBuf;
 
