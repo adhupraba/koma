@@ -437,11 +437,7 @@ fn execute_request(
         if !wait.is_zero() && !sleep(wait, interrupt) {
             return Err(NetError::Interrupted);
         }
-        // Looked at after every wait: offline mode can be turned on between two tries.
-        if request.is_third_party && offline.is_offline() {
-            return Err(NetError::Offline);
-        }
-        let outcome = follow_redirects(request, interrupt, transport);
+        let outcome = follow_redirects(request, offline, interrupt, transport);
         match outcome {
             Ok(resp) if is_retryable_status(resp.status) && attempt + 1 < max_attempts => {
                 let delay = retry_delay(attempt, resp.retry_after());
@@ -470,6 +466,7 @@ fn execute_request(
 
 fn follow_redirects(
     initial: &HttpRequest,
+    offline: &OfflineFlag,
     interrupt: &Interrupt,
     transport: &dyn Fn(&HttpRequest) -> Result<HttpResponse, NetError>,
 ) -> Result<HttpResponse, NetError> {
@@ -478,6 +475,10 @@ fn follow_redirects(
     loop {
         if interrupt.is_triggered() {
             return Err(NetError::Interrupted);
+        }
+        // Each hop is a request of its own, after a wait or another answer: offline mode can be on by now.
+        if current.is_third_party && offline.is_offline() {
+            return Err(NetError::Offline);
         }
         let response = transport(&current)?;
         if !is_redirect_status(response.status) {
@@ -897,6 +898,42 @@ mod tests {
     }
 
     #[test]
+    fn no_redirect_is_followed_after_offline_mode() {
+        let offline = OfflineFlag::new(false);
+        let calls = AtomicUsize::new(0);
+        let send = |request: &HttpRequest| {
+            offline.set_offline(false);
+            calls.store(0, Ordering::SeqCst);
+            execute_request(
+                request,
+                &offline,
+                &RateLimiter::new(),
+                RetryConfig::default(),
+                &Interrupt::new(),
+                ok_sleep,
+                // Offline mode goes on while the first answer is on the way.
+                &|hop| {
+                    offline.set_offline(true);
+                    let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
+                    Ok(HttpResponse {
+                        status: if first { 302 } else { 200 },
+                        headers: vec![("Location".to_owned(), "/next".to_owned())],
+                        body: Vec::new(),
+                        final_url: hop.url.clone(),
+                    })
+                },
+            )
+            .map(|response| response.status)
+        };
+        let internet = HttpRequest::get(ProviderId::Custom, "https://api.example.test/item");
+        assert_eq!(send(&internet), Err(NetError::Offline));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // A source of the user's own goes on.
+        assert_eq!(send(&internet.user_source()), Ok(200));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
     fn execute_request_stops_when_retry_sleep_or_interrupt_triggers() {
         let offline = OfflineFlag::new(false);
         let limiter = RateLimiter::new();
@@ -1030,7 +1067,7 @@ mod tests {
 
         // Interrupt triggered mid-redirect aborts before the next hop.
         let mid_stop = Interrupt::new();
-        let mid_err = follow_redirects(&req, &mid_stop, &|hop| {
+        let mid_err = follow_redirects(&req, &OfflineFlag::default(), &mid_stop, &|hop| {
             mid_stop.trigger();
             Ok(HttpResponse {
                 status: 302,
@@ -1064,7 +1101,7 @@ mod tests {
         .with_header("Transfer-Encoding", "chunked")
         .with_header("Accept", "application/json");
 
-        let resp = follow_redirects(&req, &interrupt, &|hop| {
+        let resp = follow_redirects(&req, &OfflineFlag::default(), &interrupt, &|hop| {
             if hop.url.ends_with("/start") {
                 Ok(HttpResponse {
                     status: 303,
@@ -1096,7 +1133,7 @@ mod tests {
         // HEAD -> 303 preserves HEAD and drops payload headers.
         let head_req = HttpRequest::head(ProviderId::Custom, "https://api.example.test/head")
             .with_header("Content-Length", "0");
-        let _ = follow_redirects(&head_req, &interrupt, &|hop| {
+        let _ = follow_redirects(&head_req, &OfflineFlag::default(), &interrupt, &|hop| {
             if hop.url.ends_with("/head") {
                 Ok(HttpResponse {
                     status: 303,
@@ -1118,7 +1155,7 @@ mod tests {
         .unwrap();
 
         // POST -> 302 rewrites to GET and drops payload headers.
-        let _ = follow_redirects(&req, &interrupt, &|hop| {
+        let _ = follow_redirects(&req, &OfflineFlag::default(), &interrupt, &|hop| {
             if hop.url.ends_with("/start") {
                 Ok(HttpResponse {
                     status: 302,
@@ -1155,7 +1192,7 @@ mod tests {
             "https://api.example.test/start",
             b"payload".to_vec(),
         );
-        let _ = follow_redirects(&post_307, &interrupt, &|hop| {
+        let _ = follow_redirects(&post_307, &OfflineFlag::default(), &interrupt, &|hop| {
             if hop.url.ends_with("/start") {
                 Ok(HttpResponse {
                     status: 307,
@@ -1177,7 +1214,7 @@ mod tests {
         .unwrap();
 
         // Redirect without Location returns the response as-is.
-        let no_loc = follow_redirects(&req, &interrupt, &|hop| {
+        let no_loc = follow_redirects(&req, &OfflineFlag::default(), &interrupt, &|hop| {
             Ok(HttpResponse {
                 status: 302,
                 headers: Vec::new(),
@@ -1189,7 +1226,7 @@ mod tests {
         assert_eq!(no_loc.status, 302);
 
         // HTTPS -> HTTP downgrade redirect fails with RedirectDowngrade.
-        let downgrade_err = follow_redirects(&req, &interrupt, &|hop| {
+        let downgrade_err = follow_redirects(&req, &OfflineFlag::default(), &interrupt, &|hop| {
             Ok(HttpResponse {
                 status: 302,
                 headers: vec![(
@@ -1205,7 +1242,7 @@ mod tests {
 
         // Redirect loop hits MAX_REDIRECTS.
         let loop_calls = AtomicUsize::new(0);
-        let loop_err = follow_redirects(&req, &interrupt, &|hop| {
+        let loop_err = follow_redirects(&req, &OfflineFlag::default(), &interrupt, &|hop| {
             let n = loop_calls.fetch_add(1, Ordering::Relaxed);
             assert!(n <= MAX_REDIRECTS as usize, "redirect loop exceeded cap");
             Ok(HttpResponse {
