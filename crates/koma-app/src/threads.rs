@@ -33,10 +33,6 @@ impl ThreadGroup {
     }
 
     /// A group whose threads the system starts.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "koma-scan, in the next commit, is started by it")
-    )]
     pub(crate) fn system() -> Self {
         Self::new(Box::new(|name, run| {
             thread::Builder::new().name(name).spawn(run)
@@ -48,10 +44,6 @@ impl ThreadGroup {
     ///
     /// # Errors
     /// When the system cannot start the thread. `run` is dropped then.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "koma-scan, in the next commit, is started by it")
-    )]
     pub(crate) fn start(&mut self, name: String, run: Box<dyn FnOnce() + Send>) -> io::Result<()> {
         self.handles.retain(|handle| !handle.is_finished());
         let alive = self.alive.clone();

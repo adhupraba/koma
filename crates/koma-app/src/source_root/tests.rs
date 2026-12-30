@@ -8,10 +8,25 @@ use koma_core::{EntryKind, FileStat, Interrupt, RandomAccess, SourceId};
 use super::*;
 use crate::workers::lock;
 
+/// What a test does when a folder is listed, with the path of the folder, `None` for the root. It may block.
+type Hook = Box<dyn FnMut(Option<&str>) + Send>;
+
 /// A source in memory, for the tests of the worker threads.
 #[derive(Default)]
 pub(crate) struct FakeRoot {
     media: Mutex<MemorySource>,
+    hook: Mutex<Option<Hook>>,
+}
+
+impl FakeRoot {
+    /// What the source holds from now on.
+    pub(crate) fn set(&self, media: MemorySource) {
+        *lock(&self.media) = media;
+    }
+
+    pub(crate) fn on_listing(&self, hook: impl FnMut(Option<&str>) + Send + 'static) {
+        *lock(&self.hook) = Some(Box::new(hook));
+    }
 }
 
 impl MediaSource for FakeRoot {
@@ -19,6 +34,12 @@ impl MediaSource for FakeRoot {
         &self,
         dir: Option<&VPath>,
     ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        // Taken out, so that the hook runs under no lock of this root. One that panics is gone.
+        let hook = lock(&self.hook).take();
+        if let Some(mut hook) = hook {
+            hook(dir.map(VPath::path));
+            lock(&self.hook).get_or_insert(hook);
+        }
         lock(&self.media).list_with_stat(dir)
     }
 

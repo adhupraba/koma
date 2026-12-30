@@ -1,4 +1,5 @@
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{self, Receiver};
@@ -15,7 +16,7 @@ use super::*;
 use crate::logging::tests::logged;
 use crate::outbox::Message;
 use crate::source_root::tests::fake_roots;
-use crate::store_thread::Change;
+use crate::store_thread::{Change, Work};
 
 /// Far more than anything here takes, so that only broken code reaches it.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -461,4 +462,165 @@ fn the_writers_and_the_watch_threads_are_waited_for() {
     lock(&workers.state).writers = Some(writers);
     drop((open, open_writer, open_watcher));
     assert!(workers.join_writers(LIMIT));
+}
+
+/// Ends the threads of a test, and fails when they do not end.
+fn end(workers: &Workers) {
+    workers.stop();
+    assert!(workers.join_writers(LIMIT));
+}
+
+/// Notes the names of the threads that are started, and can refuse them. Nothing runs.
+fn noted_starts(workers: &Workers, refused: usize) -> Receiver<String> {
+    let (note, names) = mpsc::channel();
+    let left = AtomicUsize::new(refused);
+    workers.set_writers(ThreadGroup::new(Box::new(move |name, _| {
+        note.send(name).ok();
+        if left.load(Ordering::Relaxed) > 0 {
+            left.fetch_sub(1, Ordering::Relaxed);
+            return Err(io::Error::from(io::ErrorKind::WouldBlock));
+        }
+        thread::Builder::new().spawn(|| {})
+    })));
+    names
+}
+
+fn names(started: &Receiver<String>) -> Vec<String> {
+    started.try_iter().collect()
+}
+
+#[test]
+fn koma_scan_starts_after_the_first_frame_and_once() {
+    let (databases, _folder) = databases();
+    let workers = workers();
+    let started = noted_starts(&workers, 0);
+    workers.start_threads(&databases);
+    assert_eq!(names(&started), [""; 0]);
+    workers.first_frame_drawn(true);
+    workers.start_threads(&databases);
+    workers.start_threads(&databases);
+    assert_eq!(names(&started), ["koma-scan"]);
+}
+
+#[test]
+fn no_thread_starts_after_stop_has_been_asked_for() {
+    let (databases, _folder) = databases();
+    let workers = workers();
+    workers.stop();
+    let started = noted_starts(&workers, 0);
+    workers.first_frame_drawn(true);
+    workers.start_threads(&databases);
+    assert_eq!(names(&started), [""; 0]);
+    // Nothing kept the databases.
+    assert_eq!(Arc::strong_count(&databases), 1);
+}
+
+#[test]
+fn a_thread_that_the_system_refuses_is_started_at_the_next_try() {
+    let (databases, _folder) = databases();
+    let workers = workers();
+    let started = noted_starts(&workers, 1);
+    workers.first_frame_drawn(true);
+    let ((), written) = logged(|| workers.start_threads(&databases));
+    assert!(written.contains("cannot start a thread"), "{written}");
+    assert!(written.contains("koma-scan"), "{written}");
+    assert!(written.contains("WouldBlock"), "{written}");
+    workers.start_threads(&databases);
+    workers.start_threads(&databases);
+    assert_eq!(names(&started), ["koma-scan", "koma-scan"]);
+}
+
+#[test]
+fn koma_scan_ends_at_stop_and_lets_the_databases_go() {
+    let (databases, _folder) = databases();
+    let workers = workers();
+    workers.first_frame_drawn(true);
+    workers.start_threads(&databases);
+    assert_eq!(Arc::strong_count(&databases), 2);
+    end(&workers);
+    assert_eq!(Arc::strong_count(&databases), 1);
+    assert_eq!(Arc::strong_count(&workers), 1);
+}
+
+#[test]
+fn damage_ends_koma_scan() {
+    let folder = tempfile::tempdir().unwrap();
+    let (databases, _folder) = databases();
+    let workers = workers_in(Outbox::new(|| {}), folder.path().to_path_buf());
+    workers.first_frame_drawn(true);
+    workers.start_threads(&databases);
+    workers.damaged();
+    // Without a call to `stop`.
+    assert!(workers.join_writers(LIMIT));
+    assert_eq!(Arc::strong_count(&databases), 1);
+}
+
+/// What waits for `koma-scan`, with all sources usable and nothing playing.
+fn waiting(workers: &Workers) -> Vec<ScanTask> {
+    let mut tasks = Vec::new();
+    for _ in 0..5 {
+        let Some((task, _)) = taken(workers) else {
+            break;
+        };
+        tasks.push(task);
+        workers.scans.done();
+    }
+    tasks
+}
+
+fn wished(source: SourceId) -> ScanTask {
+    ScanTask::Scan {
+        source,
+        action: WatchAction::FullRescan,
+        by_user: true,
+        back: false,
+    }
+}
+
+#[test]
+fn a_wish_to_scan_counts_for_the_sources_that_are_watched() {
+    let workers = workers();
+    workers.set_sources(sources(&[SEVEN, THREE]), Instant::now());
+    workers.scan(Some(FIVE));
+    assert_eq!(waiting(&workers), []);
+    workers.scan(Some(THREE));
+    assert_eq!(waiting(&workers), [wished(THREE)]);
+    workers.scan(None);
+    assert_eq!(waiting(&workers), [wished(SEVEN), wished(THREE)]);
+    assert_eq!(workers.outbox.take().messages, []);
+}
+
+#[test]
+fn a_wish_to_scan_after_damage_is_answered_and_after_stop_is_not() {
+    let folder = tempfile::tempdir().unwrap();
+    let workers = workers_in(Outbox::new(|| {}), folder.path().to_path_buf());
+    workers.set_sources(sources(&[SEVEN]), Instant::now());
+    workers.damaged();
+    assert_eq!(workers.outbox.take().messages, [Message::Damaged]);
+    workers.scan(Some(SEVEN));
+    assert_eq!(workers.outbox.take().messages, [Message::Damaged]);
+    assert_eq!(waiting(&workers), []);
+    workers.stop();
+    workers.scan(None);
+    assert_eq!(workers.outbox.take().messages, []);
+}
+
+#[test]
+fn a_look_again_reaches_the_watch_thread_of_the_source() {
+    let workers = workers();
+    workers.set_sources(sources(&[SEVEN, THREE]), Instant::now());
+    workers.look_again(FIVE);
+    workers.look_again(THREE);
+    let look = |id| workers.inbox(id).unwrap().wait(Instant::now()).look;
+    assert!(look(THREE));
+    assert!(!look(SEVEN));
+}
+
+#[test]
+fn the_first_frame_wakes_koma_store() {
+    let workers = workers();
+    workers.first_frame_drawn(true);
+    let began = Instant::now();
+    assert!(matches!(workers.store().next(began + LIMIT), Work::Idle));
+    assert!(began.elapsed() < LIMIT / 2);
 }
