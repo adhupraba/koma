@@ -14,9 +14,10 @@ for a picture yet.
 
 Pull request 7 ([plan](../../docs/superpowers/plans/2026-12-29-phase1-step11-7-sources-and-scans.md)) adds the thread
 `koma-store`, which saves what the user changes and reads what the pages show. The program starts it once the databases
-are open and ends it at shutdown. After the first frame it starts the thread `koma-scan`, which scans the sources, and
-one thread `koma-watch-<n>` for each source ([below](#scanning-and-watching)). The interface is not connected to any of
-them yet. Pull request 7 also repairs damaged databases at the next start ([below](#damaged-databases)).
+are open and ends it at shutdown. After the first frame it starts the thread `koma-scan`, which scans the sources, the thread `koma-jobs`, which runs
+background library jobs and cache upkeep, and one thread `koma-watch-<n>` for each source
+([below](#scanning-and-watching)). The interface is not connected to any of them yet. Pull request 7 also repairs
+damaged databases at the next start ([below](#damaged-databases)).
 
 It also verifies that its bundled native libraries (`koma-ffmpeg`, `koma-subs`, and `koma-audio`) load at run time
 (`--check-runtime`), so that packaging, signing and releases can be built and verified
@@ -57,11 +58,14 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   step.
 - `outbox::{Outbox, Updates, Message}` — the one way from the worker threads to the interface: the latest snapshot of
   each view (a folder listing of an older visit never replaces a waiting one), the titles to try pictures again for, at
-  most eight toasts, and one open wake-up until `take`.
+  most eight toasts (including `Message::CannotRefresh` when a refresh is requested offline or without a key and
+  `Message::LibraryNotSaved` after three consecutive library write failures on `koma-jobs`), and one open wake-up until
+  `take`.
 - `workers::{Workers, Times}` — what the worker threads share, and how often a watch thread looks (30 s) and scans
   (6 h, or 1 h for a source that cannot be watched). `databases_open` starts `koma-store`, unless
-  `stop` was called or the thread is there; `koma-store` starts `koma-scan` and the watch threads after
-  `first_frame_drawn`; `stop` ends the watch threads and the scans; `finish_store` returns when every waiting
+  `stop` was called or the thread is there; `koma-store` starts `koma-scan`, `koma-jobs` and the watch threads after
+  `first_frame_drawn`; `picture_missing(item)` and `refresh_details()` queue wishes for `koma-jobs` (after damage,
+  `refresh_details` sends `Message::Damaged`); `stop` ends the watch threads, the scans and the jobs; `finish_store` returns when every waiting
   change is done, and drops them, logging how many, when no thread ever ran. Call it from one thread only.
   `damaged`, from any worker thread, notes a damaged database for the next start and tells the user once;
   `first_frame_drawn(sound)` calls it when the check after the first frame found damage, and lets the threads that read
@@ -69,6 +73,11 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
 - `threads::ThreadGroup` — starts and joins a group of named worker threads under one shared limit.
 - `scan_thread::ScanInbox` — the queue and loop (`scan_thread::run`) of `koma-scan`, which scans sources and cleans
   up after removed ones.
+- `job_thread::{JobParts, JobInbox}` — what `koma-jobs` works with (`probe`, `http`, `keys`, optional `answers` and
+  `pictures` caches, built via `JobParts::new(&online, pictures)`) and the inbox/loop (`job_thread::run`) that runs
+  one job per step, gates requests on the notice, key, online switch and picture store, pauses a failing provider for
+  five minutes (`ProviderPause`), handles missing pictures and refreshes, and runs monotonic upkeep (after 5 minutes,
+  then every 24 hours when idle).
 - `source_root::{SourceRoot, SourceMaker, LocalRoot, local_roots}` — what the threads do with the folder of a source:
   look, list, watch and scan. A trait, so that the tests can put a folder in memory in its place, which can hang.
 - `damage::{is_sound, Marks, Note}` — the two marks in the data folder, and the log of what
@@ -78,7 +87,8 @@ here, the Flatpak files in `packaging/flatpak/`); `cargo xtask check-identity` k
   the user and reads the views again. The thread also wakes at least every 30 s, so that a source that hangs shows. After a step that panicked, or a view
   that could not be read, it reads everything again once it has rested.
 - `online::Online` — whether a request may go out: offline until the settings are read and until the first start notice
-  is closed. Turning Offline mode on counts at once, before it is saved.
+  is closed. Turning Offline mode on counts at once, before it is saved. `flag()` clones the shared `OfflineFlag` for
+  `NetClient`.
 - `notifier::{Notifier, RenderPhase, RenderActions}` — single rendering notifier dispatcher shared by first-frame,
   teardown, and future video/artwork hooks.
 - `lifecycle::{no_gpu_message, QuestionBridge, StartupDriver, StartupOutcome, PLATFORMS_DOC_URL, WORKER_JOIN_LIMIT,
@@ -143,10 +153,10 @@ or is wished for a source that is away sends nothing: the page shows "No answer 
 without one, and a late listing takes its place. Nothing is sent for a removed source.
 
 ## Damaged databases
-A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is
-met in three places: the check of both files after the first frame, and any call of `koma-store` or `koma-scan` that
-fails with `Damaged`, whichever file the error names. All of them call `Workers::damaged`, which writes the file
-`check-databases` into the data folder and sends one toast. `koma-store` goes on; no scan starts any more in this run.
+A damaged file has to be closed everywhere before it is replaced, so nothing is repaired while Koma runs. Damage is met in four places: the check of both files after the first frame, and any call of `koma-store`, `koma-scan` or
+`koma-jobs` that fails with `Damaged`, whichever file the error names. All of them call `Workers::damaged`, which writes
+the file `check-databases` into the data folder and sends one toast. `koma-store` goes on; no scan or job starts any
+more in this run.
 
 The next start then reads both files completely before it opens them, in the windowed and the headless run:
 
@@ -183,7 +193,7 @@ set aside, written or removed is logged and does not stop the start.
 - `user.db` is never set aside or replaced without the user's answer.
 - A late artwork worker is logged by name and keeps nothing open: the databases close and the session marker goes
   (ADR-0072). A late `koma-startup` still keeps them (ADR-0066).
-- Only the result of the start, `koma-store` and `koma-scan` hold the databases, and later the job thread; a watch
+- Only the result of the start, `koma-store`, `koma-scan` and `koma-jobs` hold the databases; a watch
   thread never does. At the end they are taken back from their `Arc`: a clone that is left keeps the databases open, with the
   session marker and the lock
   ([ADR-0074](../../docs/adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)).
