@@ -110,7 +110,9 @@ Koma finds the films and shows in it and brings their artwork and details here."
 - **Folder page** (pushed): the folder's name as the title (at the source's root, the source's name), a breadcrumb
   (Files › source › folder) in which each entry but the last is a button, then up to three sections: **Folders** (tiles
   168 × 110, so they share the poster grid's columns, by name), **Films and shows** (posters), and **Other videos**
-  (rows for files whose name gives no clear title, shown by file name, with "No clear title in the name"). A file with a
+  (rows for files whose name gives no clear title, shown by file name, with "No clear title in the name"; by name).
+  Folders and other videos are sorted without regard to capitals, names that differ only there by their exact letters
+  **[Call]**. A file with a
   clear title in its name is in Films or Shows as soon as it is scanned, with the title from its name and a placeholder
   poster; details and artwork follow when it is found online. When a search finds nothing for it, it stays there and is
   also listed for review (§2.4) **[Call]**.
@@ -119,7 +121,14 @@ Koma finds the films and shows in it and brings their artwork and details here."
   - A breadcrumb more than three folders deep shows the source, "…" and the last two folders **[Call]**.
   - When the source cannot be watched completely, the line "Koma checks this folder every hour." is below the
     breadcrumb.
-  - Until anything about the folder is known, the page says "Looking…".
+  - Until anything about the folder is known, the page says "Looking…". If nothing is known to be in the folder and
+    the disk has not listed it after 10 s, the page says "No answer from the disk" and "Koma could not read this
+    folder. Go back and open it again to try once more." A list that arrives later takes the note's place **[Call]**.
+  - A folder page opens with the focus on the first entry of its lists (folder, film or video). Without one it is on
+    **Try again**, else on **Files** in the breadcrumb; the star gets it only when the user goes there. Lists that
+    arrive while the focus is still where the page put it take it to their first entry **[Call]**.
+  - Rows of films and other videos take the focus, but do not light up under the pointer until choosing one does
+    something **[Call]**.
   - Until the posters are built (roadmap, phase 1), **Films and shows** are rows with title and year, and the rows of
     **Other videos** show no picture size **[Call]**.
   - Names of sources, folders and files are shown as they are, on one line: a control character or a line break becomes
@@ -127,7 +136,8 @@ Koma finds the films and shows in it and brings their artwork and details here."
   - When the lists change, the focus stays on the same entry, else it goes to the next one, else to the one before.
 - **Source not connected:** "Travel drive isn't connected" and "Connect the drive to this computer, then try again.
   Its films stay in your library while it's away." **Try again**, **Remove source** (confirm sheet). **Try again** looks
-  at the source again; if it is still the same 3 s later, the toast says "Travel drive is still not connected".
+  at the source again; if it is still the same 3 s later, the toast says "Travel drive is still not connected". Pressing
+  it again within those 3 s looks again, but starts no second wait **[Call]**.
 - **No files found** (an empty folder where Koma knows files): "No files found" and "Koma finds no files in Films. If
   it is on a drive, connect the drive and try again. Its titles stay in your library until you remove the source." with
   the same two buttons; the toast says "Koma still finds no files in Films" **[Call]**.

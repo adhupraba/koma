@@ -506,6 +506,10 @@ ROUTES.folder = (pg, path) => {
     return;
   }
   if (src.state === 'looking') { pg.scroll.innerHTML = head + crumbs + '<div class="empty-note">Looking…</div>'; return; }
+  if (sub[0] === 'Camera card') {
+    pg.scroll.innerHTML = head + crumbs + '<div class="empty-note"><b>No answer from the disk</b>Koma could not read this folder. Go back and open it again to try once more.</div>';
+    return;
+  }
   if (sub[0] === 'Home video') {
     pg.scroll.innerHTML = head + crumbs + '<div class="empty-note"><i class="ph ph-prohibit" style="font-size:64px;color:var(--dust-2)"></i><b>Empty folder</b>Videos you put in this folder appear here after the next scan.</div>';
     return;
@@ -1187,7 +1191,7 @@ document.addEventListener('keydown', e => {
 
 // ===================== mock-only panel =====================
 const MOCK = [
-  ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Shows', 'shows'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Folder, before posters', 'folder-rows:nas'], ['Folder, checked every hour', 'folder:local'], ['Folder, deep down', 'folder:nas/Films/Noir/Restored/1950s'], ['Folder, not looked at yet', 'folder:new'], ['Drive not connected', 'folder:travel'], ['No files found', 'folder:films'], ['Empty folder', 'folder:nas/Home video'], ['Files, every status', 'files:states'], ['Files, no source', 'files:none'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
+  ['Screens', [['Splash', 'splash'], ['Home', 'home'], ['Home, empty library', 'home-empty'], ['Films (grid)', 'films'], ['Films (list)', 'films-list'], ['Shows', 'shows'], ['Files', 'files'], ['Folder', 'folder:nas'], ['Folder, before posters', 'folder-rows:nas'], ['Folder, checked every hour', 'folder:local'], ['Folder, deep down', 'folder:nas/Films/Noir/Restored/1950s'], ['Folder, not looked at yet', 'folder:new'], ['Folder, no answer from the disk', 'folder:nas/Camera card'], ['Drive not connected', 'folder:travel'], ['No files found', 'folder:films'], ['Empty folder', 'folder:nas/Home video'], ['Files, every status', 'files:states'], ['Files, no source', 'files:none'], ['Library', 'library'], ['Titles that need review', 'review'], ['Search', 'search'], ['Search results', 'search:lan'], ['No results', 'search:zzz'], ['Film detail', 'film:lantern'], ['Show detail', 'show:static'], ['Settings', 'settings:appearance'], ['Settings, subtitles', 'settings:subtitles']]],
   ['Player', [['Player', 'player:lantern'], ['Paused', 'player-paused'], ['Gear menu', 'player-menu'], ['Advanced options', 'player-adv'], ['Chapters', 'player-chapters'], ['Playback stats', 'player-stats'], ['Up next', 'player-upnext'], ['Picture in picture', 'player-pip']]],
   ['Sheets and menus', [['Add files', 'sheet:add-share'], ['Add an SMB share', 'sheet:add-smb'], ['Connecting', 'sheet:add-smb-connecting'], ['Edit Home', 'sheet:edit-home'], ['Search metadata', 'sheet:edit-meta'], ['Confirm', 'sheet:confirm'], ['First start notice', 'sheet:online'], ['Database recovery', 'sheet:restore'], ['About Koma', 'sheet:about'], ['Get more subtitles', 'sheet:subs'], ['App menu', 'menu:app'], ['Sort and filter', 'menu:sort'], ['Card context menu', 'menu:ctx'], ['Season picker', 'menu:season'], ['Toast', 'toast']]],
 ];

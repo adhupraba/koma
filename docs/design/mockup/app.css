@@ -307,6 +307,7 @@ h2.h{font:700 30px/1 var(--display);letter-spacing:.01em}
 .crumbs b{color:var(--ivory)}
 .hourly{font:400 13px var(--ui);color:var(--dust);padding:12px 48px 0}
 .empty-note .cta{display:flex;gap:12px;margin-top:22px}
+.empty-note .cta .ghost{color:var(--ivory)}
 .folder{width:168px}
 .folder .tile{height:110px}
 .sub-h{padding:28px 48px 0;font:700 30px/1 var(--display)}
