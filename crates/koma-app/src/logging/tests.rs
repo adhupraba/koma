@@ -1,26 +1,40 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::*;
 
+/// Keeps what a log thread writes.
 #[derive(Clone, Default)]
-struct Text(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Text(Arc<Mutex<Vec<u8>>>);
 
 impl Text {
-    fn get(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    pub(crate) fn get(&self) -> String {
+        let written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8(written.clone()).unwrap()
     }
 }
 
 impl Write for Text {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(buf)
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        written.extend_from_slice(bytes);
+        Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// What `run` logs on this thread, down to `info`.
+pub(crate) fn logged<T>(run: impl FnOnce() -> T) -> (T, String) {
+    let text = Text::default();
+    let log = LogThread::start(Box::new(text.clone()), 64).unwrap();
+    let into_it = subscriber(log.lines(), Level::INFO);
+    let result = tracing::subscriber::with_default(into_it, run);
+    log.finish();
+    (result, text.get())
 }
 
 /// Tells when it is called, and writes when `go` gives something or is closed.

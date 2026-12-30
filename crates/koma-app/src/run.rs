@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -16,6 +17,7 @@ use tracing::Level;
 
 use crate::cli::Launch;
 use crate::crash::CrashFolder;
+use crate::lifecycle::{StartupOutcome, close_databases, outcome_of, settle};
 use crate::logfile::{LOG_FILE_BYTES, LOG_FILES, LogFiles};
 use crate::logging::{LogLines, LogThread, WAITING_LINES};
 use crate::session::Session;
@@ -30,8 +32,9 @@ pub struct SessionContext<'a> {
     pub version: &'a str,
     /// Command-line launch options.
     pub launch: &'a Launch,
-    /// Marks the start-up as succeeded after databases open and the first frame renders.
-    pub session: Session,
+    /// Marks the start-up as succeeded after databases open and the first frame renders. [`run`] ends it, so the
+    /// session runner has no end of its own to remember.
+    pub session: Arc<Session>,
     /// Called on the watchdog thread if shutdown exceeds 3 s.
     pub expired: fn(),
     /// The store of pictures, when its folder can be used.
@@ -77,8 +80,9 @@ pub enum Ended {
 /// Starts Koma and ends it again.
 ///
 /// The order is fixed: folders, crash reporter, the single-instance lock (handing over to the
-/// running instance when already held), log, session marker, session runner, end of the log, and
-/// last the lock (kept held when a worker could not be joined per ADR-0066).
+/// running instance when already held), log, session marker, session runner, end of the session marker,
+/// end of the log, and last the lock. A worker that could not be joined keeps the marker and the lock
+/// (ADR-0066).
 ///
 /// # Errors
 /// What stops Koma from starting. The messages hold no path.
@@ -145,15 +149,22 @@ fn run_in_session(
         crashed,
         "starting"
     );
+    let session = Arc::new(session);
     let context = SessionContext {
         data_path: data.path(),
         version,
         launch,
-        session,
+        session: Arc::clone(&session),
         expired: host.expired,
         pictures: open_pictures(cache),
     };
-    (host.run_session)(context)
+    let ended = (host.run_session)(context);
+    // Every orderly end takes the marker away, also a start that failed before there was a window. A crash does not
+    // get here, and a worker that is left keeps the marker.
+    if !matches!(ended, Ok(Ended::Unjoined)) {
+        session.end();
+    }
+    ended
 }
 
 /// The store of pictures in the folder `artwork` of the cache folder. None when that cannot be used: Koma starts without
@@ -179,26 +190,21 @@ pub fn run_headless(
     let since = Instant::now();
     let clock = move || since.elapsed();
     let mut shutdown = Shutdown::new(SHUTDOWN_LIMIT, &clock);
-    let session = context.session;
-    let ended = match open_databases_in(context.data_path, &mut |question| ask(question)) {
-        Ok(Some(opened)) => {
-            session.started();
-            shutdown.on(Stage::Databases, move |_| {
-                // Nothing is lost when it fails: the logs of the databases are read at the next start.
-                let closed = opened.databases.close();
-                tracing::info!(?closed, "databases closed");
-            });
-            Ok(Ended::Normally)
-        }
-        Ok(None) => Ok(Ended::Quit),
-        Err(error) => {
-            tracing::error!(%error, "cannot open the databases");
-            Err(error).context("cannot open the databases")
-        }
-    };
-    // Also when the start failed: only a crash leaves the marker.
-    shutdown.on(Stage::End, move |_| session.end());
-    let watchdog = start_watchdog(SHUTDOWN_LIMIT, context.expired).err();
+    let SessionContext {
+        data_path,
+        session,
+        expired,
+        ..
+    } = context;
+    // Nothing is drawn here, so no thread uses the databases.
+    let opened = open_databases_in(data_path, &mut |question| ask(question));
+    let outcome = outcome_of(opened, &|_| Ok(()));
+    if matches!(outcome, StartupOutcome::Opened(_)) {
+        session.started();
+    }
+    let (databases, ended) = settle(true, Some(outcome));
+    close_databases(&mut shutdown, databases);
+    let watchdog = start_watchdog(SHUTDOWN_LIMIT, expired).err();
     let panicked = shutdown.run_through(Stage::End);
     let watchdog_failed = watchdog.as_ref().map(io::Error::kind);
     tracing::info!(?panicked, ?watchdog_failed, "shut down");

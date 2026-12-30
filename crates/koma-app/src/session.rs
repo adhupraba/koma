@@ -14,6 +14,9 @@ const STARTING: &str = "starting ";
 
 /// The file `session` in the data folder: there while Koma runs. Use it only while the instance lock is held. A dropped
 /// one stands for a crash: only [`Session::end`] removes the marker.
+///
+/// Shared between threads: end it only after the last thread that may call [`Session::started`] has ended, or that call
+/// brings the marker back.
 pub struct Session {
     marker: PathBuf,
 }
@@ -75,7 +78,7 @@ impl Session {
     }
 
     /// The run ends in an orderly way.
-    pub fn end(self) {
+    pub fn end(&self) {
         if let Err(error) = fs::remove_file(&self.marker) {
             let kind = error.kind();
             tracing::warn!(?kind, "could not remove the session marker");

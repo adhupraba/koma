@@ -513,8 +513,8 @@ impl Outbox {
 pub enum Message { ScanDone(ScanSummary), SourceAdded(String), SourceRemoved(String), Refreshing(u32), CannotSave, Damaged, NotWatched(SourceId) }
 ```
 
-- [ ] `wake` is called without the lock and only when none is open. The interface calls `take` also when a page opens.
-- [ ] At most 8 messages; the same kind for the same source replaces the older one, then the oldest goes.
+- [x] `wake` is called without the lock and only when none is open. The interface calls `take` also when a page opens.
+- [x] At most 8 messages; the same kind for the same source replaces the older one, then the oldest goes.
 
 **Tests:** `many_updates_wake_once`, `an_update_during_take_wakes_again`, `the_latest_of_a_kind_wins`, `an_older_snapshot_never_replaces_a_newer_one` (the newer one still waits, and was taken already), `equal_states_wake_nobody`, `both_halves_of_a_folder_arrive` (both orders, one `take` and two), `nine_messages_keep_the_last_eight`.
 
@@ -542,12 +542,12 @@ impl StoreInbox {
 }
 ```
 
-- [ ] The loop: all changes in order, then the oldest view, then give `SourceStates::all` to `Outbox::put_sources`, which compares it with the last one of **any** thread. Wait at most 30 s. So a look that hangs is shown at most 40 s after it began without anyone telling it.
-- [ ] Each step runs in `catch_non_fatal`. A change that fails sends `CannotSave` and reads the view again, so that a switch goes back to what is stored.
-- [ ] After `OfflineMode`, whether saved or not, `Online` gets what is **stored** (Task 17), but only when no newer `OfflineMode` waits in the list. The look at the list and `Online::stored` happen under the lock of the inbox. The interface puts "on" into the list first and calls `go_offline` after that, so no order of the two threads puts Koma online between them. Then the switch, the file and the requests agree, and if saving "on" fails, the toast and the switch say that Koma is still online. After `NoticeSeen` it is told that the notice was closed, also when that was not saved.
-- [ ] At the start it reads the settings, the sources, their left-out folders and `has_files` (all but the last from `user.db`, the last on the reader's connection).
-- [ ] After a change of sources or folders it reads them again and gives them to `Workers::set_sources`; if that read fails, again at the next wake-up. A new source is scanned as a wish of the user.
-- [ ] `View::Folder` sends `FolderData` from the library and leaves a `ListWish` in the inbox of the watch thread, which sends `FolderListing`. `koma-store` never lists a folder itself, because that can hang.
+- [x] The loop: all changes in order, then the oldest view, then give `SourceStates::all` to `Outbox::put_sources`, which compares it with the last one of **any** thread. Wait at most 30 s. So a look that hangs is shown at most 40 s after it began without anyone telling it.
+- [x] Each step runs in `catch_non_fatal`. A change that fails sends `CannotSave` and reads the view again, so that a switch goes back to what is stored.
+- [x] After `OfflineMode`, whether saved or not, `Online` gets what is **stored** (Task 17), but only when no newer `OfflineMode` waits in the list. The look at the list and `Online::stored` happen under the lock of the inbox. The interface puts "on" into the list first and calls `go_offline` after that, so no order of the two threads puts Koma online between them. Then the switch, the file and the requests agree, and if saving "on" fails, the toast and the switch say that Koma is still online. After `NoticeSeen` it is told that the notice was closed, also when that was not saved.
+- [x] At the start it reads the settings, the sources, their left-out folders and `has_files` (all but the last from `user.db`, the last on the reader's connection).
+- [x] After a change of sources or folders it reads them again and gives them to `Workers::set_sources`; if that read fails, again at the next wake-up. A new source is scanned as a wish of the user (7d).
+- [x] `View::Folder` sends `FolderData` from the library and leaves a `ListWish` in the inbox of the watch thread, which sends `FolderListing`. `koma-store` never lists a folder itself, because that can hang.
 
 **Tests:** `a_read_after_a_change_sees_it`, `changes_keep_their_order`, `a_slot_holds_the_last_wish`, `every_change_is_done_before_the_end` (stop with five waiting), `a_failed_change_says_so_and_shows_the_old_state`, `a_failed_offline_switch_leaves_everything_as_stored`, `off_and_on_again_never_goes_online` (saving "off" waits at a gate until "on" is in the list; `may_ask` is false at each step), `a_panic_does_not_end_the_thread`, `a_source_that_hangs_is_shown_without_a_message`, `a_folder_of_a_hanging_drive_does_not_block_the_next_change`.
 
@@ -577,13 +577,15 @@ impl Starter {
 }
 ```
 
-- [ ] `Opened::databases` becomes `Arc<Databases>`. Taking it back and closing it is a function in `lifecycle.rs`, so that `window.rs` stays without decisions.
-- [ ] One lock holds the handles and the flag "stopping". `finish_store` and `join_within` take the handles **out**, release the lock and join then. `set_sources` after `stop` returns at once and starts nothing.
+- [x] `Opened::databases` becomes `Arc<Databases>`. Taking it back and closing it is a function in `lifecycle.rs`, so that `window.rs` stays without decisions.
+- [x] One lock holds the handles and the flag "stopping". `finish_store` and `join_within` (7d) take the handles **out**, release the lock and join then. `set_sources` after `stop` returns at once and starts nothing.
 - [ ] `join_workers` of 6b gets one more closure, for `Workers::join_within`. It runs after the start-up worker and before artwork with what is left of the limit, and its `false` makes the first value of the result `false`. The log line in `finish_shutdown` then no longer names only the start-up worker.
 - [ ] `Times` holds the long times (10 s, 5 min, 30 s, 6 h) with `Default`; only tests pass others.
-- [ ] Call `SourceStates::set_has_files` before the first look for each source, so an empty mount point does not count as `Connected` until the next look.
+- [x] Call `SourceStates::set_has_files` before the first look for each source, so an empty mount point does not count as `Connected` until the next look.
 
 **Tests:** `nothing_starts_after_stop` (stop at each step of the start), `stop_with_a_waiting_add_source_ends` (the store is held at a gate, a source is waiting, `stop` and `finish_store` are called, the gate opens: the source is saved, no thread is started, all within the limit), `a_writer_that_hangs_keeps_the_databases`, `a_watch_thread_that_hangs_does_not`, `a_late_artwork_worker_holds_no_databases` (it hangs with `missing` and `wake` in its hands; `Arc::try_unwrap` works), `a_forgotten_clone_is_unjoined`, `the_threads_have_their_names`.
+
+**Note (7c, as built):** no `Starter`, `SourceMaker`, `Times`, `scan`, `look_again` or `join_within`, because nothing would use them yet. They, the two open boxes above and the tests `a_writer_that_hangs_keeps_the_databases` and `a_watch_thread_that_hangs_does_not` come with 7d.
 
 **Commit:** `feat(app): own and end the workers`
 
@@ -600,12 +602,12 @@ Event::Checked { library: Result<(), DbError>, user: Result<(), DbError> }
 Event::LibrarySetAside(Result<(), DbError>)
 ```
 
-- [ ] `Look` stays the first step, because the question needs the number of backups.
-- [ ] A missing or empty `user.db`, also when a restored copy waits to take its place, is **not** checked: `open` first saves a log that lies beside such a file (`keep_stray_log`, `databases.rs:353-369`), and nobody has verified that a connection that only reads leaves that log alone. The start goes on as without the mark. Nothing is missed, because `open` begins a new library for a new or restored `user.db` (`databases.rs:192-215`).
-- [ ] `Checked`: is `user.db` damaged, ask as today, with "restore" when there are backups; the library then needs no step of its own, for the same reason. Is only `library.db` damaged, set it aside. Every other error of the check is logged and the start goes on as without the mark.
-- [ ] Both sound: something was not readable all the same, so `library.db` is set aside **once**, and an empty file `library-rebuilt` notes that. When both are sound again at a later start with the mark, nothing is set aside: that is logged, and the toast of `Damaged` in each session tells the user. `library-rebuilt` goes when a check finds real damage.
-- [ ] The mark is removed after `Databases::open` has worked, not before, so quitting at the question or a crash asks again.
-- [ ] `Workers::damaged()`, also called when `check_files` after the first frame finds damage (`sound` is false): the first call writes the mark, stops scans and jobs and sends `Damaged`; later calls do nothing. `koma-store` goes on. If the mark cannot be written, that is logged; the next damage or check writes it.
+- [x] `Look` stays the first step, because the question needs the number of backups.
+- [x] A missing or empty `user.db`, also when a restored copy waits to take its place, is **not** checked: `open` first saves a log that lies beside such a file (`keep_stray_log`, `databases.rs:353-369`), and nobody has verified that a connection that only reads leaves that log alone. The start goes on as without the mark. Nothing is missed, because `open` begins a new library for a new or restored `user.db` (`databases.rs:192-215`).
+- [x] `Checked`: is `user.db` damaged, ask as today, with "restore" when there are backups; the library then needs no step of its own, for the same reason. Is only `library.db` damaged, set it aside. Every other error of the check is logged and the start goes on as without the mark.
+- [x] Both sound: something was not readable all the same, so `library.db` is set aside **once**, and an empty file `library-rebuilt` notes that. When both are sound again at a later start with the mark, nothing is set aside: that is logged, and the toast of `Damaged` in each session tells the user. `library-rebuilt` goes when a check finds real damage.
+- [x] The mark is removed after `Databases::open` has worked, not before, so quitting at the question or a crash asks again.
+- [x] `Workers::damaged()`, also called when `check_files` after the first frame finds damage (`sound` is false): the first call writes the mark, stops scans and jobs (7d, 7e) and sends `Damaged`; later calls do nothing. `koma-store` goes on. If the mark cannot be written, that is logged; the next damage or check writes it.
 
 **Tests:** `deep_damage_is_repaired_at_the_next_start` (a page in the middle of each file is overwritten; `open` alone does not see it, which the test shows first), `a_damaged_user_file_is_asked_about_first` (the library is not set aside before the answer), `the_question_after_a_check_offers_the_backups`, `a_log_beside_a_blank_user_file_is_kept_with_the_mark` (missing and empty; the log is found under the damaged name, byte for byte), `a_sound_library_is_rebuilt_only_once` (the damage is reported in three sessions), `damage_in_user_data_is_never_set_aside_unasked` (byte for byte), `an_error_named_library_from_the_reader_is_checked` (`user.db` is damaged, the read names `Library`), `quitting_at_the_question_asks_again`, `the_mark_goes_after_a_good_start`, `damage_is_told_once`.
 
@@ -619,6 +621,8 @@ Event::LibrarySetAside(Result<(), DbError>)
 
 ### Task 14: `koma-scan` (`koma-app`)
 **Files:** new `crates/koma-app/src/scan_thread.rs`
+
+**From 7c:** a new source is not scanned yet: after `set_sources`, `koma-store` has to call `workers.scan(Some(id))`. `Workers::damaged` notes and tells damage; `koma-scan` and `koma-jobs` look at that before each request and give it their `Interrupt`.
 
 - [ ] Take the next `ScanTask` with what plays and which sources are Connected; read the left-out folders fresh from the database; run `scan_source` or `scan_folders` with a **new** `Interrupt` for each request. `stop` and the removal of the source trigger it.
 - [ ] `now` is read at the start of each request, so shows that were copied one after the other keep their order in Recently added.
@@ -637,6 +641,8 @@ Event::LibrarySetAside(Result<(), DbError>)
 
 ### Task 15: `koma-watch-<n>` (`koma-app`)
 **Files:** new `crates/koma-app/src/watch_thread.rs`
+
+**From 7c:** the inboxes exist: `Workers` makes and stops one `WatchInbox` for each source and hands it left-out folders and wishes for listings. This task adds the threads that wait on them.
 
 - [ ] The loop, with the function that makes a watcher passed in: `look_begins`, look, `look_ended`, states to the `Outbox` when they changed. `Back`, `Replaced` or `rewatch`: drop the old watcher, make a new one, then `ask_back` (D15, D18). Then `WatchInbox::wait` until the earliest of: something due, the next look, the next full scan.
 - [ ] Remember whether a watcher currently exists: if making one fails with `PathNotFound` and the next look succeeds, make one then. Bracket `FolderWatcher::new` (`WatchCall::Watch`) and `ListWish` (`WatchCall::List`) with `SourceStates::call_begins` / `call_ended`.
@@ -679,7 +685,9 @@ impl JobInbox {
 **Commit:** `feat(app): run jobs on koma-jobs`
 
 ### Task 17: When the Provider May Be Asked (`koma-app`)
-**Files:** new `crates/koma-app/src/online.rs`
+**Files:** `crates/koma-app/src/online.rs`
+
+**From 7c:** `online.rs` exists with `go_offline`, `stored`, `notice_closed`, `notice_seen` and `may_ask`; this task extends it.
 
 ```rust
 pub const PROVIDER_PAUSE: Duration = Duration::from_mins(5);
@@ -806,6 +814,8 @@ pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused>;
 
 ### Task 23: Wiring (`koma-app`)
 **Files:** new `crates/koma-app/src/actions.rs`; `run.rs`, `window.rs`, `main.rs`, the exclusions list
+
+**From 7c:** `koma-store` reads no view again after a change that worked, so the interface calls `show` after `change`. `change(OfflineMode(true))` goes offline by itself: the interface makes no `go_offline` call.
 
 - [ ] `window.rs` connects intents to `Workers` and `Outbox::take` to the bridge. Which intent does what is a function in `actions.rs` with tests, and so is the rule that `library_changed` reads a view again at most once a second, the last change always included.
 - [ ] `missing` in `start_pictures` calls `JobInbox::missing`, which puts the item into the set and wakes the thread; so the `Workers` are made before the artwork service. `Updates::retry` goes to `Artwork::retry` from the event loop and never from the hook of the renderer, which has the service borrowed.

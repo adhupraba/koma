@@ -7,7 +7,9 @@
 - **Supersedes in part:** [ADR-0031](0031-concurrency-and-lifecycle.md) (the Tokio runtime and its bridges to Slint, and the shutdown
   order) and [ADR-0027](0027-data-lifecycle.md) (only where the integrity check runs: "on the blocking pool")
 - **Superseded in part by:** [ADR-0072](0072-a-late-artwork-worker-does-not-keep-the-databases-open.md) (2026-12-29: a
-  late artwork worker does not keep the databases and the lock)
+  late artwork worker does not keep the databases and the lock) and by
+  [ADR-0074](0074-late-watch-threads-do-not-keep-the-databases-open.md) (2026-12-30: neither does a late watch thread,
+  and the store worker is joined in stage 2)
 - **Related:** [ADR-0005](0005-zero-copy-hw-decode-into-wgpu.md), [ADR-0025](0025-video-and-ui-composition.md),
   [ADR-0028](0028-diagnostics-without-telemetry.md),
   [ADR-0065](0065-ureq-rustls-and-ring-for-koma-net.md),

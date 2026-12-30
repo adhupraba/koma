@@ -148,6 +148,11 @@ If a worker was not joined, the databases stay open and the lock stays held unti
 > ([ADR-0072](../../adr/0072-a-late-artwork-worker-does-not-keep-the-databases-open.md)). At `RenderingTeardown` the
 > service gives up its textures before the wait for the GPU.
 
+> **Note, 2026-12-30:** `koma-store` ends in stage 2: what waits is saved and the thread is joined there, without a
+> limit, before the other workers are joined in stage 3
+> ([ADR-0074](../../adr/0074-late-watch-threads-do-not-keep-the-databases-open.md)). If it hangs, the watchdog ends the
+> process.
+
 The renderer comes before the `Player` because its import cache can hold textures whose images belong to FFmpeg's frame pool. In `koma-viewer` Slint's
 `RenderingTeardown` clears the images and the renderer and polls the device until the GPU is idle, the event loop returns, and only then the `Player` goes, followed by a second poll. `koma-app` does the same.
 
