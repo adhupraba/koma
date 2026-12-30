@@ -404,9 +404,6 @@ fn execute_request(
     if interrupt.is_triggered() {
         return Err(NetError::Interrupted);
     }
-    if request.is_third_party && offline.is_offline() {
-        return Err(NetError::Offline);
-    }
     if request.is_third_party && request.scheme_policy == SchemePolicy::AllowHttp {
         return Err(NetError::SchemeRejected);
     }
@@ -435,6 +432,10 @@ fn execute_request(
         );
         if !wait.is_zero() && !sleep(wait, interrupt) {
             return Err(NetError::Interrupted);
+        }
+        // Looked at after every wait: offline mode can be turned on between two tries.
+        if request.is_third_party && offline.is_offline() {
+            return Err(NetError::Offline);
         }
         let outcome = follow_redirects(request, interrupt, transport);
         match outcome {
@@ -606,6 +607,7 @@ fn interruptible_sleep(duration: Duration, interrupt: &Interrupt) -> bool {
 mod tests {
     use std::io::Write;
     use std::net::TcpListener;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
@@ -839,6 +841,31 @@ mod tests {
         .unwrap_err();
         assert_eq!(post_err, NetError::Timeout);
         assert_eq!(post_calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn no_retry_goes_out_after_offline_mode() {
+        static SWITCH: OnceLock<OfflineFlag> = OnceLock::new();
+        fn goes_offline_while_waiting(_: Duration, _: &Interrupt) -> bool {
+            SWITCH.get_or_init(OfflineFlag::default).set_offline(true);
+            true
+        }
+        let offline = SWITCH.get_or_init(OfflineFlag::default);
+        let calls = AtomicUsize::new(0);
+        let answer = execute_request(
+            &HttpRequest::get(ProviderId::Custom, "https://api.example.test/item"),
+            offline,
+            &RateLimiter::new(),
+            RetryConfig::default(),
+            &Interrupt::new(),
+            goes_offline_while_waiting,
+            &|_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Err(NetError::Timeout)
+            },
+        );
+        assert_eq!(answer, Err(NetError::Offline));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -664,7 +664,7 @@ mod tests {
         let rig = rig();
         let key = rig.pictures().keep_file(&png(RED)).unwrap().key;
         let later = SystemTime::now() + Duration::from_hours(200 * 24);
-        rig.store.sweep(later).unwrap();
+        rig.store.sweep(later, &Interrupt::new()).unwrap();
         assert!(rig.store.get_named(&key, later).is_some());
     }
 
