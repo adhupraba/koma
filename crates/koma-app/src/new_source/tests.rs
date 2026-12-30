@@ -134,6 +134,13 @@ fn a_path_that_is_not_unicode_is_refused() {
         let wide = [u16::from(b'C'), u16::from(b':'), u16::from(b'\\'), 0xD800];
         let bad = OsString::from_wide(&wide);
         assert_eq!(check_root(Path::new(&bad), &[]), Err(Refused::NotUnicode));
+
+        let dir = tempfile::tempdir().unwrap();
+        let bad_path = std::path::PathBuf::from(&bad);
+        assert_eq!(
+            super::check_root_with(dir.path(), &[], &|_| Ok(bad_path.clone())),
+            Err(Refused::NotUnicode)
+        );
     }
 }
 

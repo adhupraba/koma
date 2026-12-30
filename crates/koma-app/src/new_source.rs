@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use koma_core::{Source, SourceId};
@@ -30,10 +31,18 @@ pub enum Refused {
 /// # Errors
 /// Returns a [`Refused`] reason when `chosen` cannot be used as a source root.
 pub fn check_root(chosen: &Path, sources: &[Source]) -> Result<String, Refused> {
+    check_root_with(chosen, sources, &|path| fs::canonicalize(path))
+}
+
+fn check_root_with(
+    chosen: &Path,
+    sources: &[Source],
+    canonicalize: &dyn Fn(&Path) -> io::Result<PathBuf>,
+) -> Result<String, Refused> {
     if chosen.to_str().is_none() {
         return Err(Refused::NotUnicode);
     }
-    let canon = fs::canonicalize(chosen).map_err(|_| Refused::NotReadable)?;
+    let canon = canonicalize(chosen).map_err(|_| Refused::NotReadable)?;
     let stored = canon.to_str().ok_or(Refused::NotUnicode)?;
     if fs::read_dir(&canon).is_err() {
         return Err(Refused::NotReadable);
