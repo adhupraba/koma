@@ -31,6 +31,35 @@ use crate::user::{Marked, MarkedItem};
 /// An answer needs both files; this one names the errors, because most of what is read comes from it.
 const FILE: DbFile = DbFile::Library;
 
+/// The name of the first folder in the folder ?2 of the source ?1 whose files come after `$after` in the order of the paths.
+/// The paths in the folder are those between ?2 and ?3.
+macro_rules! next_subfolder {
+    ($after:literal) => {
+        concat!(
+            "SELECT substr(path, length(?2) + 1, instr(substr(path, length(?2) + 1), '/') - 1) FROM files
+            WHERE source = ?1 AND path > ",
+            $after,
+            " AND path < ?3 AND instr(substr(path, length(?2) + 1), '/') > 0 AND id NOT IN temp.hidden_files
+            ORDER BY path LIMIT 1"
+        )
+    };
+}
+
+/// Each step seeks to the first file after the folder that the step before found, so the files of a folder are not read
+/// one by one. `0` is the character after `/`.
+const SUBFOLDERS: &str = concat!(
+    "WITH RECURSIVE found (name) AS (
+        SELECT (",
+    next_subfolder!("?2"),
+    ")
+        UNION ALL
+        SELECT (",
+    next_subfolder!("?2 || found.name || '0'"),
+    ") FROM found WHERE name IS NOT NULL
+    )
+    SELECT name FROM found WHERE name IS NOT NULL ORDER BY name"
+);
+
 /// How many words of a search text count. `SQLite` refuses expressions that are too deep.
 const WORDS: usize = 16;
 
@@ -644,6 +673,29 @@ impl Databases {
         })?;
         rows.into_iter()
             .map(|(path, item)| stored_path(source.0, path).map(|path| (path, ItemId(item))))
+            .collect()
+    }
+
+    /// The folders directly in a folder, or in the root of the source, that hold a file of the library somewhere below,
+    /// by name. A folder whose files are all gone or left out is not among them.
+    ///
+    /// # Errors
+    /// When a file cannot be read or a stored path is invalid.
+    pub fn subfolders(
+        &self,
+        source: SourceId,
+        folder: Option<&VPath>,
+    ) -> Result<Vec<VPath>, DbError> {
+        // The range of the paths in the folder, as in `folder_items`.
+        let (from, to) = folder.map_or((String::new(), char::MAX.to_string()), |folder| {
+            (format!("{}/", folder.path()), format!("{}0", folder.path()))
+        });
+        let names = self.read(SUBFOLDERS, (source.0, &from, &to), |row| {
+            row.get::<_, String>(0)
+        })?;
+        names
+            .into_iter()
+            .map(|name| stored_path(source.0, format!("{from}{name}")))
             .collect()
     }
 
