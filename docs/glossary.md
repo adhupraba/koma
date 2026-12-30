@@ -68,6 +68,7 @@
 | Fingerprint | Size plus a hash of the first and last 64 KiB of a file: the key of a file without a match ([ADR-0062](adr/0062-item-keys-and-file-identity.md)) |
 | Set aside | A damaged database file renamed to `*.corrupt`, so that a new one can take its place (`koma-db`) |
 | Unavailable | A source that cannot be reached; its items stay in the library and are not treated as deleted |
+| Away | What the interface calls an unavailable folder of this computer, such as one on a drive that is not connected ("Not connected") |
 | Offline mode | A setting that stops all requests to third-party services ([privacy](privacy.md)) |
 | Diagnostics bundle | A `.zip` with redacted logs and system details that the user exports for a bug report ([ADR-0028](adr/0028-diagnostics-without-telemetry.md)) |
 | Safe mode | Start-up with software decoding and the single-layer composition, for driver problems |

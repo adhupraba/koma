@@ -12,9 +12,13 @@ import { Select } from "../ui/components/select.slint";
 import { Slider } from "../ui/components/slider.slint";
 import { Switch } from "../ui/components/switch.slint";
 import { OverlayBridge, Place, SheetState } from "../ui/overlays/bridge.slint";
+import { ConfirmBridge } from "../ui/overlays/confirm.slint";
+import { Dialogs } from "../ui/overlays/dialogs.slint";
+import { NoticeBridge } from "../ui/overlays/notice.slint";
 import { RestoreBridge, Sheet, SheetAction } from "../ui/overlays/sheet.slint";
 import { CaptionStyle, PageBridge, PageKind, WindowBridge } from "../ui/shell/bridge.slint";
 import { Grid, Shelf } from "../ui/shell/list.slint";
+import { Screen } from "../ui/pages/screen.slint";
 import { Page } from "../ui/shell/page.slint";
 import { TopBar } from "../ui/shell/top-bar.slint";
 import { Icons, Motion, Palette, Radius, Size, Space, Type } from "../ui/theme/theme.slint";
@@ -23,7 +27,8 @@ export { FocusBridge, KeyUse } from "../ui/focus.slint";
 export { Motion, Palette, Size, Space } from "../ui/theme/theme.slint";
 export { Strings } from "../ui/strings.slint";
 export { CaptionStyle, ListBridge, PageBridge, PageKind, PagePlace, PageState, Span, TabName, Thumb, WindowAction, WindowBridge } from "../ui/shell/bridge.slint";
-export { ButtonKind, RestoreBridge, SheetAction }
+export { ButtonKind, ConfirmBridge, NoticeBridge, RestoreBridge, SheetAction }
+export { CrumbCell, FilesBridge, FilesState, FolderCell, FolderState, SourceCell, TitleCell, VideoCell } from "../ui/pages/bridge.slint";
 export * from "../ui/overlays/bridge.slint";
 
 // What the pages ask of gallery.rs.
@@ -36,6 +41,11 @@ export global Gallery {
     in property <bool> system-reduced;
     callback open-film(key: string);
     callback open-sheet(name: string);
+    callback ask-remove();
+    callback ask-refresh();
+    callback show-notice();
+    // The Files page or a folder page in one of its states; gallery/files.rs has the names.
+    callback open-demo(name: string);
     callback toast(undo: bool);
     callback item-menu(anchor: Place);
     callback settings-changed();
@@ -85,12 +95,36 @@ component Line inherits HorizontalLayout {
     @children
 }
 
+// Buttons that open the Files and folder pages in each of their states.
+component Demos inherits VerticalLayout {
+    in property <int> scope;
+    spacing: Space.button-gap;
+    for row[r] in [
+        [{ name: "files", text: "Files" }, { name: "files-none", text: "Files, no source" }, { name: "folder", text: "Folder" }, { name: "hourly", text: "Checked every hour" }, { name: "deep", text: "Deep folder" }],
+        [{ name: "long", text: "10,000 videos" }, { name: "empty", text: "Empty folder" }, { name: "looking", text: "Looking" }, { name: "away", text: "Not connected" }, { name: "no-files", text: "No files found" }],
+    ]: Line {
+        for demo in row: Button {
+            kind: ButtonKind.ghost;
+            small: true;
+            scope: root.scope;
+            node: "demo-" + demo.name;
+            text: demo.text;
+            clicked => {
+                Gallery.open-demo(demo.name);
+            }
+        }
+    }
+}
+
 component HomePage inherits VerticalLayout {
     in property <int> scope;
     padding-bottom: Space.row-gap;
     spacing: Space.row-gap;
     PageTitle {
         text: "Gallery";
+    }
+    Demos {
+        scope: root.scope;
     }
     Line {
         Button {
@@ -200,6 +234,35 @@ component HomePage inherits VerticalLayout {
             text: "Show a toast with Undo";
             clicked => {
                 Gallery.toast(true);
+            }
+        }
+    }
+    Line {
+        Button {
+            kind: ButtonKind.ghost;
+            scope: root.scope;
+            node: "ask-remove";
+            text: "Ask to remove a source";
+            clicked => {
+                Gallery.ask-remove();
+            }
+        }
+        Button {
+            kind: ButtonKind.ghost;
+            scope: root.scope;
+            node: "ask-refresh";
+            text: "Ask to refresh";
+            clicked => {
+                Gallery.ask-refresh();
+            }
+        }
+        Button {
+            kind: ButtonKind.ghost;
+            scope: root.scope;
+            node: "notice";
+            text: "Show the first start notice";
+            clicked => {
+                Gallery.show-notice();
             }
         }
     }
@@ -544,13 +607,28 @@ export component AppWindow inherits ShellWindow {
         if state.kind == PageKind.shows: ControlsPage {
             scope: state.scope;
         }
-        if state.kind != PageKind.home && state.kind != PageKind.films && state.kind != PageKind.shows: PlainPage {
+        if state.kind == PageKind.files || state.kind == PageKind.folder: Screen {
+            page: state;
+            viewport: page.height;
+        }
+        if state.kind != PageKind.home && state.kind != PageKind.films && state.kind != PageKind.shows && state.kind != PageKind.files && state.kind != PageKind.folder: PlainPage {
             scope: state.scope;
-            name: state.key != "" ? state.key : state.kind == PageKind.files ? "Files" : state.kind == PageKind.library ? "Library" : state.kind == PageKind.search ? "Search" : "Settings";
+            name: state.key != "" ? state.key : state.kind == PageKind.library ? "Library" : state.kind == PageKind.search ? "Search" : "Settings";
         }
     }
     TopBar { }
-    for state in OverlayBridge.sheets: GallerySheet {
-        state: state;
+    for state in OverlayBridge.sheets: Rectangle {
+        width: 100%;
+        height: 100%;
+        if state.name != "confirm" && state.name != "notice": GallerySheet {
+            width: 100%;
+            height: 100%;
+            state: state;
+        }
+        Dialogs {
+            width: 100%;
+            height: 100%;
+            sheet: state;
+        }
     }
 }

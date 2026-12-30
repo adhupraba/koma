@@ -32,6 +32,8 @@ slint-build = "~1.19.1"
 i-slint-backend-testing = "~1.19.1"
 # For the phases of a trackpad's events, which Slint's public events do not have. Slint enables its features.
 i-slint-core = { version = "~1.19.1", default-features = false }
+# The made-up content of the gallery and of the tests of the bridge.
+koma-core = { path = "../koma-core" }
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).
 koma-features = { path = "../koma-features" }
 

@@ -747,9 +747,9 @@ Each text that differs from the UI spec, and each state it lacks, goes into the 
 ### Task 19: Confirm and Notice
 **Files:** new `crates/koma-ui-model/src/confirm.rs`, `notice.rs`, sheets in `koma-ui`'s `ui/`, `.ftl` files
 
-- [ ] `ConfirmPrompt { title, consequence, action, kind }` with `ConfirmKind::{RemoveSource(SourceId), RefreshDetails}`. Closing in any way is Cancel. The answer carries the kind that was **shown**.
-- [ ] Remove: "Its films and shows leave your library. The files on the drive are not touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten." The last sentence, because `remove_source` deletes them (`user.rs:67`).
-- [ ] The notice with the text of UI spec 3.7. **OK**, Esc, the scrim and **Open Settings** all give `NoticeClosed`; the last then opens Settings. It is shown when it was not seen and no other sheet is open, else after that sheet.
+- [x] `ConfirmPrompt { title, consequence, action, kind }` with `ConfirmKind::{RemoveSource(SourceId), RefreshDetails}`. Closing in any way is Cancel. The answer carries the kind that was **shown**.
+- [x] Remove: "Its films and shows leave your library. The files on the drive are not touched, and Koma remembers what you watched. Its favourite folders and your choice of folders are forgotten." The last sentence, because `remove_source` deletes them (`user.rs:67`).
+- [x] The notice with the text of UI spec 3.7. **OK**, Esc, the scrim and **Open Settings** all give `NoticeClosed`; the last then opens Settings. It is shown when it was not seen and no other sheet is open, else after that sheet.
 
 **Tests:** `every_way_to_close_the_notice_counts_as_seen`, `the_notice_waits_for_the_recovery_sheet`, `a_seen_notice_is_not_shown`, `escape_cancels_a_removal`, `the_answer_belongs_to_the_prompt_shown`, focus order and labels with the headless backend.
 
@@ -762,10 +762,10 @@ Each text that differs from the UI spec, and each state it lacks, goes into the 
 pub enum FilesIntent { AddFiles, OpenSource(SourceId), OpenFolder(VPath), Favourite(VPath, bool), TryAgain(SourceId), RemoveSource(SourceId) }
 ```
 
-- [ ] The folder page joins `FolderData` and `FolderListing` of **its** visit in the view-model, whichever comes first. Without a listing the folders are those of the known files.
-- [ ] `SourceNow` is kept apart from the tiles, so a new state changes the status line and moves nothing. Status line: "118 items", "Scanning…", "Not connected", "No files found" (Empty), and "Looking…" before the first answer. New in the UI spec: Scanning, Looking, No files found, and on the folder page "Koma checks this folder every hour." and the words of D20.
-- [ ] "Try again" asks for a look; when the state is the same after 3 s, the toast "Travel drive is still not connected" comes.
-- [ ] Data of an old visit is dropped. A newer list keeps the focus on the same entry, else on its neighbour. Lists are virtualised (ADR-0060).
+- [x] The folder page joins `FolderData` and `FolderListing` of **its** visit in the view-model, whichever comes first. Without a listing the folders are those of the known files.
+- [x] `SourceNow` is kept apart from the tiles, so a new state changes the status line and moves nothing. Status line: "118 items", "Scanning…", "Not connected", "No files found" (Empty), and "Looking…" before the first answer. New in the UI spec: Scanning, Looking, No files found, and on the folder page "Koma checks this folder every hour." and the words of D20.
+- [x] "Try again" asks for a look; when the state is the same after 3 s, the toast "Travel drive is still not connected" comes.
+- [x] Data of an old visit is dropped. A newer list keeps the focus on the same entry, else on its neighbour. Lists are virtualised (ADR-0060).
 
 **Tests:** `either_half_can_come_first`, `a_half_of_an_old_visit_is_dropped`, `a_page_without_a_listing_shows_the_library`, `a_state_alone_changes_the_tile`, `focus_stays_on_the_entry_when_one_before_it_goes`, `focus_goes_to_the_neighbour`, `a_source_not_looked_at_is_not_called_away`, `an_empty_source_has_its_own_words`, `a_folder_with_ten_thousand_videos_makes_few_rows`, `names_that_look_like_markup_are_shown_as_they_are`.
 
@@ -833,6 +833,15 @@ that cannot be written with `LibraryNotSaved`. The number of a refresh counts fi
 must not say "films". It also counts titles whose files are missing or left out, so it can be larger than what the
 library shows. Before the notice can be closed, `NetClient` must stop promptly when its `Interrupt` is
 triggered while a call runs: today only the waits between tries do, so a call on the way can make the end `Unjoined`.
+
+What `koma-ui` of pull request 7f asks of this wiring:
+- Connect the confirm sheet, the notice and `FilesBridge`, and call `Notice::look` each turn.
+- Give a new folder page the last `FilesData` and the last states before its first `show_folder`, else its title is empty and the note of a drive that is away has no name. Call `show_folder` as soon as the page is open, then after every answer and state.
+- Call `FolderPage::due` at `next_wake` for each open folder page, also a covered one, and show the page again.
+- `FolderPage::visit` is for when the user opens the page or comes back to it. A change of the library asks again with the **same** number, else "Looking…" may never end.
+- When a source that was away or empty can be used again, ask for the listing again: the first request went to a drive that was not there.
+- When a source is removed, leave its folder pages and show "Removed <name>" (UI spec 2.3), else they say "Looking…" and then "No answer from the disk".
+- "Open Settings" closes the notice. That no request goes out before the user reaches the Offline switch holds only while there is no source at the first start; check it here.
 
 **Commit:** `feat(app): connect files, scans and jobs`
 
