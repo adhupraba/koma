@@ -209,20 +209,21 @@ fn the_spinner_ends_when_the_source_is_removed() {
     page.states(&states(3, &[(4, SourceState::Connected, ScanNow::Runs)]));
     assert_eq!(page.scan_requested(&strings), ScanAction::Run);
     assert!(page.scanning());
+    // While saw_runs is still false, ScanNow::No keeps the source pending (and show reflects it).
     page.states(&states(4, &[(4, SourceState::Connected, ScanNow::No)]));
     assert!(!page.scanning());
-
-    // Also cleared when source disappears from SourcesNow or leaves Connected.
     page.data(data(1, vec![tile(2, "Shows")], vec![], 0));
     page.states(&states(5, &[(2, SourceState::Connected, ScanNow::No)]));
     assert_eq!(page.scan_requested(&strings), ScanAction::Run);
+    page.states(&states(6, &[(2, SourceState::Connected, ScanNow::No)]));
     assert!(page.scanning());
-    page.states(&states(6, &[(2, SourceState::Away, ScanNow::No)]));
+    assert!(page.show(&strings, None).0.scanning);
+    page.states(&states(7, &[(2, SourceState::Away, ScanNow::No)]));
     assert!(!page.scanning());
 
-    page.states(&states(7, &[(2, SourceState::Connected, ScanNow::No)]));
+    page.states(&states(8, &[(2, SourceState::Connected, ScanNow::No)]));
     assert_eq!(page.scan_requested(&strings), ScanAction::Run);
-    page.states(&states(8, &[]));
+    page.states(&states(9, &[]));
     assert!(!page.scanning());
 }
 
@@ -426,15 +427,23 @@ fn debug_redacts_names_and_paths_and_formats_datetime() {
     ));
     let (view, _) = page.show(&strings, None);
     let intent = page.chosen(&view.groups[0].folders[0].node).unwrap();
-    for text in [
-        format!("{page:?}"),
-        format!("{view:?}"),
-        format!("{:?}", view.groups[0]),
-        format!("{:?}", view.groups[0].folders[0]),
-        format!("{intent:?}"),
-        format!("{:?}", LibraryIntent::ScanAll),
-        format!("{:?}", LibraryIntent::RefreshMetadata),
-    ] {
+    let pairs = [
+        (format!("{page:?}"), "LibraryPage"),
+        (format!("{view:?}"), "LibraryView"),
+        (format!("{:?}", view.groups[0]), "LibrarySourceGroup"),
+        (
+            format!("{:?}", view.groups[0].folders[0]),
+            "LibraryFolderRow",
+        ),
+        (format!("{intent:?}"), "IncludeFolder"),
+        (format!("{:?}", LibraryIntent::ScanAll), "ScanAll"),
+        (
+            format!("{:?}", LibraryIntent::RefreshMetadata),
+            "RefreshMetadata",
+        ),
+    ];
+    for (text, marker) in pairs {
+        assert!(text.contains(marker), "{text} missing {marker}");
         assert!(!text.contains("SecretDrive"), "{text}");
         assert!(!text.contains("SecretFolder"), "{text}");
     }

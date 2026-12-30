@@ -104,12 +104,17 @@ fn look_resets_when_sheet_closed_externally() {
         name: "SecretName".to_owned(),
         root: "/secret/path".to_owned(),
     };
-    for text in [
-        format!("{sheet:?}"),
-        format!("{view:?}"),
-        format!("{action:?}"),
-        format!("{:?}", AddFilesAction::PickFolder),
-    ] {
+    let closed_dbg = format!("{:?}", AddFiles::new(false));
+    assert!(closed_dbg.contains("open: false"), "{closed_dbg}");
+    let open_dbg = format!("{sheet:?}");
+    assert!(open_dbg.contains("open: true"), "{open_dbg}");
+    let view_dbg = format!("{view:?}");
+    assert!(view_dbg.contains("AddFilesView"), "{view_dbg}");
+    let add_dbg = format!("{action:?}");
+    assert!(add_dbg.contains("AddSource"), "{add_dbg}");
+    let pick_dbg = format!("{:?}", AddFilesAction::PickFolder);
+    assert!(pick_dbg.contains("PickFolder"), "{pick_dbg}");
+    for text in [open_dbg, closed_dbg, view_dbg, add_dbg, pick_dbg] {
         assert!(!text.contains("SecretName"), "{text}");
         assert!(!text.contains("/secret/path"), "{text}");
     }
