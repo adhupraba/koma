@@ -1,25 +1,30 @@
 //! What the worker threads of Koma share, and who starts and ends them.
 //!
-//! So far there is one thread, `koma-store`. The inboxes of the watch threads are here already, so that a wish for a
-//! listing has its place; the threads that wait on them come with pull request 7d.
+//! `koma-store` does what the user changed and reads the pages, and starts `koma-scan`, which scans the sources. The
+//! inboxes of the watch threads are here already, so that a wish for a listing has its place. The threads that wait on
+//! them are not there yet, so no source becomes Connected and nothing is scanned.
 #![forbid(unsafe_code)]
 
 use std::io;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use koma_core::{Source, SourceFolder, SourceId};
 use koma_db::Databases;
 use koma_library::source_states::SourceStates;
-use koma_library::watch::{ListWish, WatchInbox};
+use koma_library::watch::{ListWish, WatchAction, WatchInbox};
 
 use crate::damage::mark_damaged;
 use crate::online::Online;
 use crate::outbox::{Message, Outbox};
+use crate::scan_thread::{self, ScanInbox};
+use crate::source_root::{SourceMaker, SourceRoot};
 use crate::store_thread::{self, StoreInbox};
+use crate::threads::ThreadGroup;
 
 /// A source with what its watch thread needs.
 pub(crate) struct WatchedSource {
@@ -31,13 +36,16 @@ pub(crate) struct WatchedSource {
     pub has_files: bool,
 }
 
-/// What the worker threads share. Its two locks are never held together, and neither is held over a call to the
-/// databases, an inbox of a watch thread or the outbox.
+/// What the worker threads share. No two of its locks are held together, those of the inboxes included, and none is
+/// held over a call to the databases, a source or the outbox.
 pub struct Workers {
     pub(crate) outbox: Arc<Outbox>,
     store: StoreInbox,
+    pub(crate) scans: ScanInbox,
     pub(crate) states: Mutex<SourceStates>,
     state: Mutex<State>,
+    /// Makes the root of a source.
+    make_root: SourceMaker,
     /// The data folder, for the mark of damage.
     folder: PathBuf,
     /// The mark is written.
@@ -46,37 +54,62 @@ pub struct Workers {
     told: AtomicBool,
 }
 
+/// Whether `koma-scan` was started. It is not started again after it has ended.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    #[default]
+    Due,
+    /// The system refused the last try, and that was logged.
+    Refused,
+    Started,
+}
+
 #[derive(Default)]
 struct State {
     /// Set once: no thread starts and no inbox is made after it.
     stopping: bool,
+    /// The first frame is on the screen: threads that read the folders of the sources may start.
+    may_run: bool,
     store: Option<JoinHandle<()>>,
+    scanning: Start,
+    /// The threads that write to the databases, besides `koma-store`.
+    writers: Option<ThreadGroup>,
+    /// The threads of the sources. They write nothing.
+    watchers: Option<ThreadGroup>,
     watched: Vec<Watched>,
 }
 
 struct Watched {
     id: SourceId,
     inbox: Arc<WatchInbox>,
+    root: Arc<dyn SourceRoot>,
 }
 
 impl Workers {
     /// No thread runs yet. What is asked of `koma-store` waits until [`Workers::databases_open`].
     #[must_use]
-    pub fn new(outbox: Arc<Outbox>, online: Arc<Online>, folder: PathBuf) -> Self {
+    pub fn new(
+        outbox: Arc<Outbox>,
+        online: Arc<Online>,
+        folder: PathBuf,
+        make_root: SourceMaker,
+    ) -> Self {
         Self {
             outbox,
             store: StoreInbox::new(online),
+            scans: ScanInbox::default(),
             states: Mutex::default(),
             state: Mutex::default(),
+            make_root,
             folder,
             marked: AtomicBool::new(false),
             told: AtomicBool::new(false),
         }
     }
 
-    /// Notes that a database is damaged, so that the next start checks and repairs, and tells the user once. Any worker
-    /// thread may call it, at any time: it takes no lock of the workers and waits for none. It writes a file, so the
-    /// thread of the interface must not.
+    /// Notes that a database is damaged, so that the next start checks and repairs, tells the user once and ends
+    /// `koma-scan`. Any worker thread may call it, at any time: it only takes the lock of the scan inbox, which is never
+    /// held over anything that waits. It writes a file, so the thread of the interface must not.
     pub fn damaged(&self) {
         // A mark that could not be written is tried again at the next damage.
         if !self.marked.load(Ordering::Relaxed) {
@@ -92,12 +125,78 @@ impl Workers {
             self.outbox
                 .put(|updates| updates.messages.push(Message::Damaged));
         }
+        self.scans.stop();
     }
 
-    /// The first frame is on the screen and both files were checked: `sound` is false when one of them is damaged.
+    /// The first frame is on the screen and both files were checked: `sound` is false when one of them is damaged. From
+    /// now on the threads that read the folders of the sources may start.
     pub fn first_frame_drawn(&self, sound: bool) {
         if !sound {
             self.damaged();
+        }
+        lock(&self.state).may_run = true;
+        // `koma-store` starts the threads, because it has the databases.
+        self.store.nudge();
+    }
+
+    /// Starts `koma-scan` once the first frame was drawn, unless it was started or Koma ends. `koma-store` calls it in
+    /// each step, so that a thread the system refused is tried again.
+    pub(crate) fn start_threads(self: &Arc<Self>, databases: &Arc<Databases>) {
+        // One hold for the flags and the start, so that no thread starts after `stop`.
+        let mut state = lock(&self.state);
+        if !state.may_run || state.stopping || state.scanning == Start::Started {
+            return;
+        }
+        let (databases, workers) = (Arc::clone(databases), Arc::clone(self));
+        let started = state.writers.get_or_insert_with(ThreadGroup::system).start(
+            "koma-scan".to_owned(),
+            Box::new(move || scan_thread::run(databases, workers)),
+        );
+        let next = if started.is_ok() {
+            Start::Started
+        } else {
+            Start::Refused
+        };
+        // A refusal is logged once, not at each step that tries again.
+        let told = mem::replace(&mut state.scanning, next) == Start::Refused;
+        drop(state);
+        if let Err(error) = started
+            && !told
+        {
+            let kind = error.kind();
+            tracing::error!(?kind, thread = "koma-scan", "cannot start a thread");
+        }
+    }
+
+    /// The user asks for a scan of `source`, or of each source when it is `None`. `ScanDone` answers when it has ended;
+    /// a source that cannot be used waits until it can. After damage the user is told of the damage again instead.
+    pub(crate) fn scan(&self, source: Option<SourceId>) {
+        let wanted: Vec<SourceId> = {
+            let state = lock(&self.state);
+            if state.stopping {
+                return;
+            }
+            state
+                .watched
+                .iter()
+                .map(|one| one.id)
+                .filter(|&id| source.is_none_or(|wanted| wanted == id))
+                .collect()
+        };
+        if self.told.load(Ordering::Relaxed) {
+            self.outbox
+                .put(|updates| updates.messages.push(Message::Damaged));
+            return;
+        }
+        for id in wanted {
+            self.scans.ask(id, WatchAction::FullRescan, true);
+        }
+    }
+
+    /// Asks the watch thread of `source` to look at its root now.
+    pub(crate) fn look_again(&self, source: SourceId) {
+        if let Some(inbox) = self.inbox(source) {
+            inbox.look_now();
         }
     }
 
@@ -121,7 +220,8 @@ impl Workers {
             .map(|handle| state.store = Some(handle))
     }
 
-    /// Ends the watch threads and lets none begin. `koma-store` goes on until [`Workers::finish_store`].
+    /// Ends the watch threads and `koma-scan` and lets none begin. `koma-store` goes on until
+    /// [`Workers::finish_store`].
     pub fn stop(&self) {
         let watched = {
             let mut state = lock(&self.state);
@@ -131,6 +231,7 @@ impl Workers {
         for one in watched {
             one.inbox.stop();
         }
+        self.scans.stop();
     }
 
     /// Waits until `koma-store` has done every change that waits, and ends it. No view is read any more. Without a
@@ -150,9 +251,34 @@ impl Workers {
         self.store.clear();
     }
 
-    /// The sources there are now: the states and the inboxes follow them. A choice of folders that changed counts from
-    /// `now`.
+    /// Whether the threads that write to the databases ended within `limit`. Call it after [`Workers::stop`]. A late one
+    /// keeps the databases, so they must not be closed then (ADR-0066).
+    pub(crate) fn join_writers(&self, limit: Duration) -> bool {
+        // Taken out first: a thread that ends may want the lock.
+        let group = lock(&self.state).writers.take();
+        group.is_none_or(|group| group.join_within(limit))
+    }
+
+    /// Whether the threads of the sources ended within `limit`. A late one holds no databases, so it is only logged.
+    pub(crate) fn join_watchers(&self, limit: Duration) -> bool {
+        let group = lock(&self.state).watchers.take();
+        group.is_none_or(|group| group.join_within(limit))
+    }
+
+    /// Puts `writers` in the place of the threads that the system would start, for a test.
+    #[cfg(test)]
+    pub(crate) fn set_writers(&self, writers: ThreadGroup) {
+        lock(&self.state).writers = Some(writers);
+    }
+
+    /// The sources there are now: the states, the inboxes and the roots follow them. A choice of folders that changed
+    /// counts from `now`. A removed source loses its scan, and the clean-up is asked for.
     pub(crate) fn set_sources(&self, sources: Vec<WatchedSource>, now: Instant) {
+        // Before any lock. Making a root touches no disk, and a source that stays keeps the one it has.
+        let roots: Vec<Arc<dyn SourceRoot>> = sources
+            .iter()
+            .map(|one| (self.make_root)(&one.source))
+            .collect();
         {
             let ids: Vec<SourceId> = sources.iter().map(|one| one.source.id).collect();
             let mut states = lock(&self.states);
@@ -171,21 +297,27 @@ impl Workers {
                 .into_iter()
                 .partition(|old| sources.iter().any(|one| one.source.id == old.id));
             let mut stay = Vec::new();
-            for one in sources {
+            for (one, root) in sources.into_iter().zip(roots) {
                 let id = one.source.id;
                 match watched.iter().find(|old| old.id == id) {
                     Some(old) => stay.push((Arc::clone(&old.inbox), one.folders)),
                     None => watched.push(Watched {
                         id,
                         inbox: Arc::new(WatchInbox::new(id, one.folders)),
+                        root,
                     }),
                 }
             }
             state.watched = watched;
             (removed, stay)
         };
-        for one in removed {
+        for one in &removed {
             one.inbox.stop();
+            self.scans.forget(one.id);
+        }
+        // After the scans were ended: the clean-up runs on their thread, so it takes what they still wrote.
+        if !removed.is_empty() {
+            self.scans.ask_clean_up();
         }
         for (inbox, folders) in stay {
             inbox.set_left_out(folders, now);
@@ -206,6 +338,15 @@ impl Workers {
             .iter()
             .find(|one| one.id == source)
             .map(|one| Arc::clone(&one.inbox))
+    }
+
+    /// The root of `source`.
+    pub(crate) fn root(&self, source: SourceId) -> Option<Arc<dyn SourceRoot>> {
+        lock(&self.state)
+            .watched
+            .iter()
+            .find(|one| one.id == source)
+            .map(|one| Arc::clone(&one.root))
     }
 
     /// Gives the states of the sources at `now` to the outbox, which drops what is equal or older.

@@ -2457,3 +2457,121 @@ fn the_folders_of_one_scan_share_the_limit() {
         }
     );
 }
+
+/// A tree that gives `before` for its first listing, of the root, and `after` from then on.
+struct ChangesAfterTheFirstListing {
+    before: MemorySource,
+    after: MemorySource,
+    listed: AtomicUsize,
+}
+
+impl ChangesAfterTheFirstListing {
+    fn new(before: MemorySource, after: MemorySource) -> Self {
+        Self {
+            before,
+            after,
+            listed: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl MediaSource for ChangesAfterTheFirstListing {
+    fn list_with_stat(
+        &self,
+        dir: Option<&VPath>,
+    ) -> Result<Vec<(Entry, Option<FileStat>)>, SourceError> {
+        if self.listed.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.before.list_with_stat(dir)
+        } else {
+            self.after.list_with_stat(dir)
+        }
+    }
+
+    fn open(
+        &self,
+        _path: &VPath,
+        _interrupt: Interrupt,
+    ) -> Result<Box<dyn RandomAccess>, SourceError> {
+        Err(SourceError::NotFound)
+    }
+}
+
+/// The paths of the files of `db` that are not missing.
+fn present(db: &TestDb) -> Vec<String> {
+    let files = db.databases.files(db.source).unwrap();
+    files
+        .into_iter()
+        .filter(|file| !file.gone)
+        .map(|file| file.path.path().to_owned())
+        .collect()
+}
+
+/// A root with a file and the folders `Kept` and `folder`, each with one film.
+fn root_with(folder: &str, root_file: &str) -> MemorySource {
+    MemorySource::new()
+        .with_dir(
+            None,
+            vec![
+                file_entry(root_file, 10, 1),
+                folder_entry(folder),
+                folder_entry("Kept"),
+            ],
+        )
+        .with_dir(Some(folder), vec![file_entry("Moving (2001).mkv", 10, 1)])
+        .with_dir(Some("Kept"), vec![file_entry("Staying (2002).mkv", 10, 1)])
+}
+
+#[test]
+fn a_folder_renamed_during_the_scan_keeps_its_state() {
+    let db = TestDb::new();
+    let before = root_with("Old", "Root (2000).mkv");
+    let scan = |media: &dyn MediaSource| {
+        scan_source(db.source, media, &db.databases, t(10), &Interrupt::new()).unwrap()
+    };
+    assert_eq!(scan(&before).added, 3);
+    // The root was listed with the old name; then the folder is renamed.
+    let after = root_with("New", "Root (2000).mkv");
+    let report = scan(&ChangesAfterTheFirstListing::new(before, after));
+    assert_eq!(
+        (
+            report.gone,
+            report.added,
+            report.folder_errors,
+            report.complete
+        ),
+        (0, 0, 1, false)
+    );
+    assert_eq!(
+        present(&db),
+        [
+            "Kept/Staying (2002).mkv",
+            "Old/Moving (2001).mkv",
+            "Root (2000).mkv",
+        ]
+    );
+}
+
+#[test]
+fn a_folder_removed_during_the_scan_marks_nothing_else() {
+    let db = TestDb::new();
+    let before = root_with("Removed", "Root (2000).mkv");
+    let scan = |media: &dyn MediaSource| {
+        scan_source(db.source, media, &db.databases, t(10), &Interrupt::new()).unwrap()
+    };
+    assert_eq!(scan(&before).added, 3);
+    let after =
+        MemorySource::new().with_dir(Some("Kept"), vec![file_entry("Staying (2002).mkv", 10, 1)]);
+    let report = scan(&ChangesAfterTheFirstListing::new(
+        before.clone(),
+        after.clone(),
+    ));
+    assert_eq!((report.gone, report.folder_errors), (0, 1));
+    assert_eq!(present(&db).len(), 3);
+
+    // The same when only that folder is scanned: it is there for the check, and gone when it is listed.
+    let checked = ChangesAfterTheFirstListing::new(before, after);
+    let removed = db.path("Removed");
+    let report = scan_folder(&removed, &checked, &db.databases, t(20), &Interrupt::new()).unwrap();
+    assert_eq!((report.gone, report.complete), (0, false));
+    assert_eq!(present(&db).len(), 3);
+}

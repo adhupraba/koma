@@ -30,6 +30,7 @@ koma-library = { path = "../koma-library" }
 koma-net = { path = "../koma-net" }
 koma-platform = { path = "../koma-platform" }
 koma-render = { path = "../koma-render" }
+koma-sources = { path = "../koma-sources" }
 koma-subs = { path = "../koma-subs" }
 koma-ui = { path = "../koma-ui" }
 slint = { version = "~1.19.1", default-features = false, features = [
@@ -114,6 +115,8 @@ OriginalFilename = "koma.exe"
 InternalName = "koma"
 
 [dev-dependencies]
+# The fakes of the traits, for a source in memory.
+koma-core = { path = "../koma-core", features = ["fakes"] }
 # Makes the pictures of the artwork tests; the version and features are koma-artwork's.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 # A dev-dependency, so the program and its packages gain no features: see its README (ADR-0055).

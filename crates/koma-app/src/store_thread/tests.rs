@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -6,11 +7,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use koma_core::{FileStat, ItemKind, RootLook, SourceFolder, SourceState};
 use koma_db::{DbFile, LibraryBatch};
+use koma_library::scan_queue::ScanTask;
+use koma_library::watch::WatchAction;
 use tempfile::TempDir;
 
 use super::*;
 use crate::logging::tests::logged;
 use crate::outbox::Outbox;
+use crate::source_root::tests::fake_roots;
 use crate::startup::{Answer, Cause, Question, open_databases_in};
 
 /// Far more than anything here takes, and less than [`REST`], so that only broken code reaches it.
@@ -55,6 +59,7 @@ impl Fixture {
             Arc::new(outbox),
             Arc::clone(&online),
             folder.path().to_path_buf(),
+            fake_roots(),
         ));
         let store = Store::new(Arc::clone(&databases), Arc::clone(&workers), Duration::ZERO);
         Fixture {
@@ -165,7 +170,7 @@ fn file(
 }
 
 /// Makes a stored text unreadable: its last bytes are no UTF-8. The databases must be closed.
-fn break_text(folder: &Path, database: &str, stored: &str) {
+pub(crate) fn break_text(folder: &Path, database: &str, stored: &str) {
     let path = folder.join(database);
     let mut bytes = fs::read(&path).unwrap();
     let stored = stored.as_bytes();
@@ -182,21 +187,24 @@ fn break_text(folder: &Path, database: &str, stored: &str) {
 }
 
 /// Breaks each page that holds `stored`, so that neither reading nor writing it works. The databases must be closed.
-fn break_pages(folder: &Path, database: &str, stored: &str) {
+pub(crate) fn break_pages(folder: &Path, database: &str, stored: &str) {
     const PAGE: usize = 4096;
     let path = folder.join(database);
     let mut bytes = fs::read(&path).unwrap();
     let stored = stored.as_bytes();
     let mut broken = 0;
-    // Not the first page, which holds the schema.
+    // Not the pages of the schema, the first one and those with its statements: a file without them is replaced.
     for page in bytes.chunks_mut(PAGE).skip(1) {
-        if page.windows(stored.len()).any(|window| window == stored) {
+        let holds = |text: &[u8]| page.windows(text.len()).any(|window| window == text);
+        if holds(stored) && !holds(b"CREATE ") {
             page.fill(0xFF);
             broken += 1;
         }
     }
     assert!(broken > 0);
-    fs::write(&path, bytes).unwrap();
+    // In place, without cutting the file short first: a test also does this to databases that are open.
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.write_all(&bytes).unwrap();
 }
 
 #[test]
@@ -1162,7 +1170,7 @@ fn sleeper(workers: &Arc<Workers>) -> Receiver<&'static str> {
             Work::End => "end",
         })
     });
-    wait_for(|| workers.store().lock().asleep);
+    wait_for(|| workers.store().asleep.load(Ordering::Relaxed));
     news
 }
 
@@ -1175,10 +1183,125 @@ fn news_wakes_the_thread() {
         ),
         ("view", |inbox| inbox.show(View::Files, 7)),
         ("end", |inbox| inbox.finish()),
+        ("idle", |inbox| inbox.nudge()),
     ] {
         let fixture = Fixture::new();
         let woken = sleeper(&fixture.workers);
         leave(fixture.inbox());
         assert_eq!(woken.recv_timeout(LIMIT), Ok(news));
     }
+}
+
+/// What waits for `koma-scan`, with these sources usable.
+fn scans_waiting(workers: &Workers, usable: &[SourceId]) -> Vec<ScanTask> {
+    let mut tasks = Vec::new();
+    for _ in 0..5 {
+        let Some((task, _)) = workers.scans.take(false, usable) else {
+            break;
+        };
+        tasks.push(task);
+        workers.scans.done();
+    }
+    tasks
+}
+
+fn wished(source: SourceId) -> ScanTask {
+    ScanTask::Scan {
+        source,
+        action: WatchAction::FullRescan,
+        by_user: true,
+        back: false,
+    }
+}
+
+const FIRST_THREE: [SourceId; 3] = [SourceId(1), SourceId(2), SourceId(3)];
+
+#[test]
+fn a_new_source_is_scanned_as_a_wish_of_the_user() {
+    let mut fixture = Fixture::new();
+    fixture.source("Films", "/films");
+    fixture.run();
+    // A source that was there is not scanned by this.
+    assert_eq!(scans_waiting(&fixture.workers, &FIRST_THREE), []);
+    fixture.inbox().change(add("Shows", "/shows"));
+    fixture.run();
+    assert_eq!(
+        scans_waiting(&fixture.workers, &FIRST_THREE),
+        [wished(SourceId(2))]
+    );
+    // Asked for once.
+    fixture.inbox().change(Change::OfflineMode(true));
+    fixture.run();
+    fixture.inbox().change(add("More", "/more"));
+    fixture.run();
+    assert_eq!(
+        scans_waiting(&fixture.workers, &FIRST_THREE),
+        [wished(SourceId(3))]
+    );
+}
+
+#[test]
+fn a_new_source_is_scanned_once_the_sources_can_be_read() {
+    let mut fixture = Fixture::prepared(
+        |databases| {
+            databases
+                .user()
+                .add_source("Broken name", "/films")
+                .unwrap();
+        },
+        |folder| break_text(folder, "user.db", "Broken name"),
+    );
+    fixture.run();
+    fixture.inbox().change(add("Shows", "/shows"));
+    fixture.inbox().change(add("Shows again", "/shows"));
+    fixture.run();
+    assert_eq!(scans_waiting(&fixture.workers, &FIRST_THREE), []);
+    // However often its folder is added, a source waits once.
+    assert_eq!(fixture.store.added.len(), 1);
+    // Now the sources can be read.
+    fixture.databases.user().remove_source(SourceId(1)).unwrap();
+    fixture.inbox().change(Change::OfflineMode(true));
+    fixture.run();
+    assert_eq!(
+        scans_waiting(&fixture.workers, &FIRST_THREE),
+        [wished(SourceId(2))]
+    );
+}
+
+#[test]
+fn the_store_starts_koma_scan_after_the_first_frame() {
+    let mut fixture = Fixture::new();
+    fixture.step();
+    // The test and the store have them.
+    assert_eq!(Arc::strong_count(&fixture.databases), 2);
+    fixture.workers.first_frame_drawn(true);
+    fixture.step();
+    assert_eq!(Arc::strong_count(&fixture.databases), 3);
+    fixture.workers.stop();
+    assert!(fixture.workers.join_writers(LIMIT));
+    assert_eq!(Arc::strong_count(&fixture.databases), 2);
+}
+
+#[test]
+fn a_nudge_gives_one_step_after_changes_and_views() {
+    let fixture = Fixture::new();
+    let inbox = fixture.inbox();
+    inbox.nudge();
+    inbox.show(View::Files, 7);
+    inbox.change(Change::NoticeSeen);
+    let began = Instant::now();
+    assert!(matches!(
+        inbox.next(began + LIMIT),
+        Work::Change(Change::NoticeSeen)
+    ));
+    assert!(matches!(
+        inbox.next(began + LIMIT),
+        Work::View(View::Files, 7)
+    ));
+    assert!(matches!(inbox.next(began + LIMIT), Work::Idle));
+    assert!(began.elapsed() < LIMIT / 2);
+    // Only once.
+    let soon = Instant::now() + Duration::from_millis(30);
+    assert!(matches!(inbox.next(soon), Work::Idle));
+    assert!(Instant::now() >= soon);
 }

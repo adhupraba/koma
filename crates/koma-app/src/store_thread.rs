@@ -5,6 +5,8 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::mem;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -90,6 +92,9 @@ pub struct StoreInbox {
     online: Arc<Online>,
     state: Mutex<Slots>,
     news: Condvar,
+    /// Lets a test tell that the thread waits for news. Set under the lock, which the wait then lets go.
+    #[cfg(test)]
+    asleep: AtomicBool,
 }
 
 #[derive(Default)]
@@ -103,9 +108,8 @@ struct Slots {
     /// A change was refused.
     lost: bool,
     finishing: bool,
-    /// Lets a test tell that the thread waits for news.
-    #[cfg(test)]
-    asleep: bool,
+    /// A step is asked for although nothing came.
+    nudged: bool,
 }
 
 /// What [`StoreInbox::next`] found.
@@ -125,6 +129,8 @@ impl StoreInbox {
             online,
             state: Mutex::default(),
             news: Condvar::new(),
+            #[cfg(test)]
+            asleep: AtomicBool::default(),
         }
     }
 
@@ -146,6 +152,12 @@ impl StoreInbox {
             slots.lost = true;
         }
         drop(slots);
+        self.news.notify_one();
+    }
+
+    /// Lets the thread take a step although nothing came.
+    pub(crate) fn nudge(&self) {
+        self.lock().nudged = true;
         self.news.notify_one();
     }
 
@@ -174,14 +186,15 @@ impl StoreInbox {
                 replace_or_push(&mut slots.shown, view.clone(), visit);
                 return Work::View(view, visit);
             }
+            if mem::take(&mut slots.nudged) {
+                return Work::Idle;
+            }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Work::Idle;
             }
             #[cfg(test)]
-            {
-                slots.asleep = true;
-            }
+            self.asleep.store(true, Ordering::Relaxed);
             slots = self
                 .news
                 .wait_timeout(slots, left)
@@ -275,6 +288,9 @@ struct Store {
     rest: Duration,
     /// Of the last read, for the name of a removed one.
     sources: Vec<Source>,
+    /// Sources that were added and are not watched yet: each is scanned once it is. A set, so that it holds no more
+    /// than the sources that were added, also while they cannot be read.
+    added: BTreeSet<SourceId>,
     settings_due: bool,
     sources_due: bool,
     /// Read everything again after a rest without news: a view could not be read, or a step panicked.
@@ -292,6 +308,7 @@ impl Store {
             workers,
             rest,
             sources: Vec::new(),
+            added: BTreeSet::new(),
             settings_due: true,
             sources_due: true,
             read_again: false,
@@ -328,6 +345,8 @@ impl Store {
         if mem::take(&mut self.sources_due) {
             self.read_sources();
         }
+        // Here, because this thread has the databases.
+        self.workers.start_threads(&self.databases);
         // A look that hangs shows here, without anyone telling it. Publishing is the one thing that each step does, so
         // after a panic it waits its turn, lest it panic again and again without a rest.
         if !mem::take(&mut self.panicked) {
@@ -381,6 +400,9 @@ impl Store {
             Ok(watched) => {
                 self.sources = watched.iter().map(|one| one.source.clone()).collect();
                 self.workers.set_sources(watched, Instant::now());
+                for id in mem::take(&mut self.added) {
+                    self.workers.scan(Some(id));
+                }
             }
             Err(error) => {
                 self.log(&error);
@@ -426,8 +448,9 @@ impl Store {
     fn apply(&mut self, change: Change) -> Result<Option<Message>, DbError> {
         let user = self.databases.user();
         match change {
-            Change::AddSource { name, root } => user.add_source(&name, &root).map(|_| {
+            Change::AddSource { name, root } => user.add_source(&name, &root).map(|id| {
                 self.sources_due = true;
+                self.added.insert(id);
                 Some(Message::SourceAdded(name))
             }),
             Change::RemoveSource(id) => user.remove_source(id).map(|()| {
@@ -621,4 +644,4 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
